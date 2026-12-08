@@ -142,6 +142,66 @@ services:
       # plant must not become the signer's audit key. A pre-migration audit PEM is
       # imported once through docker-compose.legacy-audit-key.yml (C0204).
 
+  # EVALUATION ONLY — the one-time signer-operator step, done for you, in order:
+  #   1. verdict-key-init: the control plane's own binary seals its AGID verdict
+  #      key and publishes only the PUBLIC half (it never starts serving here);
+  #   2. signer-init: the signer's own one-shot command pins that public key as
+  #      trust, inside the signer's custody (never over its RPC, AN-4);
+  #   3. trstctl starts only after both completed, so it finds trust at first
+  #      boot and never crash-loops waiting for an operator.
+  # A key that changes later is NOT re-provisioned: the signer refuses it (first
+  # writer wins) and the control plane stops with the manual instruction.
+  # Production (Helm) keeps this an explicit operator step.
+  verdict-key-init:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: release
+      args:
+        COMMIT: "${TRSTCTL_BUILD_COMMIT:-none}"
+        DATE: "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}"
+        GOFIPS140: "${TRSTCTL_IMAGE_GOFIPS140:-off}"
+    image: trstctl-eval:local
+    environment:
+      TRSTCTL_FIPS: "${TRSTCTL_FIPS_REQUIRED:-0}"
+      TRSTCTL_SECRETS_KEK_FILE: /data/secrets/kek.bin
+      TRSTCTL_SIGNER_KEY_STORE_DIR: /data/signer/keys
+    command: ["--export-agid-verdict-key"]
+    depends_on:
+      signer:
+        condition: service_started
+    volumes:
+      - secrets:/data/secrets:ro  # the KEK the signer created; read-only
+      - trstctldata:/data         # the control plane's own custody and public export
+
+  # Runs the signer's own AGID trust one-shot. It mounts the signer key store
+  # read-write, as the signer does, and the control plane's data volume READ-ONLY
+  # (it reads one public file from it).
+  signer-init:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: release
+      args:
+        COMMIT: "${TRSTCTL_BUILD_COMMIT:-none}"
+        DATE: "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}"
+        GOFIPS140: "${TRSTCTL_IMAGE_GOFIPS140:-off}"
+    image: trstctl-eval:local
+    environment:
+      TRSTCTL_FIPS: "${TRSTCTL_FIPS_REQUIRED:-0}"
+    entrypoint: ["/usr/local/bin/trstctl-signer"]
+    command:
+      - "--keystore=/data/signer/keys"
+      - "--agid-provision-verdict-pem=/control-plane/signer/keys/agid-control-plane/reachability-verdict-v1.pub"
+      - "--agid-verdict-key-id=agentid-reach-verdict"
+      - "--agid-provision-wait=2m"
+    depends_on:
+      verdict-key-init:
+        condition: service_completed_successfully
+    volumes:
+      - signerkeys:/data/signer       # the signer's own key store: the trust is written here
+      - trstctldata:/control-plane:ro # the control plane's public export; read-only
+
   trstctl:
     build:
       context: ../..
@@ -166,6 +226,10 @@ services:
         condition: service_healthy
       signer:
         condition: service_started
+      # The signer trusts the control plane's public verdict key before this
+      # service's first start (see verdict-key-init).
+      signer-init:
+        condition: service_completed_successfully
       oidc-keys:
         condition: service_completed_successfully
     environment:
@@ -251,6 +315,11 @@ services:
       # and verify with the certificate-only public trust file below.
       # For production set TRSTCTL_SERVER_TLS_MODE=file with your certificate.
       TRSTCTL_SERVER_TLS_INTERNAL_TRUST_FILE: /public-trust/control-plane.crt
+      # First run (a default organization and a one-time setup link) acts only on
+      # an install with no identity provider, so it stays idle in this stack. A
+      # stack without the bundled provider prints the link into `docker compose
+      # logs` and also writes it for `docker compose exec trstctl trstctl setup-link`.
+      TRSTCTL_SETUP_PRINT_LINK: "always"
       # EVALUATION ONLY — a loopback-only local IdP gives the first operator a
       # real browser session instead of leaving a healthy blank stack behind an
       # unconfigured-login wall. The product default remains authentication-off

@@ -1,0 +1,63 @@
+#!/bin/sh
+# trstctl agent installer, after the payload is laid down.
+#
+# - creates the state directory and, once, the configuration file (never
+#   overwritten afterwards)
+# - fresh install: loads the daemon only if the configuration already names a
+#   control plane (--server=)
+# - upgrade: loads the daemon again, once, only if it was loaded before
+# The installer never deletes /var/db/trstctl-agent or /etc/trstctl-agent.
+set -eu
+
+root="${TRSTCTL_PKG_ROOT:-}"
+launchctl="${TRSTCTL_LAUNCHCTL:-/bin/launchctl}"
+label=io.trstctl.agent
+plist="$root/Library/LaunchDaemons/$label.plist"
+state="$root/var/db/trstctl-agent"
+confdir="$root/etc/trstctl-agent"
+conf="$confdir/agent.env"
+example="$root/usr/local/share/trstctl-agent/agent.env.example"
+marker="$state/.installer-previous"
+
+owner() {
+	# Only root can hand files to root:wheel; the installer always is root.
+	if [ "$(id -u)" = 0 ]; then chown "$@"; fi
+}
+
+mkdir -p "$state" "$confdir"
+chmod 0700 "$state"
+chmod 0750 "$confdir"
+owner root:wheel "$state" "$confdir"
+if [ ! -e "$conf" ]; then
+	cp "$example" "$conf"
+	chmod 0640 "$conf"
+	owner root:wheel "$conf"
+fi
+
+previous=fresh
+if [ -f "$marker" ]; then
+	previous="$(cat "$marker")"
+	rm -f "$marker"
+fi
+
+ready=no
+if grep -Eq '^TRSTCTL_AGENT_ARGS=.*--server=' "$conf"; then ready=yes; fi
+
+# A non-root target volume (installer -target /Volumes/X) is only laid down.
+if [ -n "$root" ] || [ "${3:-/}" = / ]; then
+	case "$previous" in
+		loaded) "$launchctl" bootstrap system "$plist" || true ;;
+		unloaded) ;;
+		fresh)
+			if [ "$ready" = yes ]; then
+				"$launchctl" bootstrap system "$plist" || true
+			fi
+			;;
+	esac
+fi
+
+if [ "$previous" = fresh ] && [ "$ready" = no ]; then
+	echo "trstctl agent installed, not started. Configure $conf, then:"
+	echo "  sudo launchctl bootstrap system /Library/LaunchDaemons/$label.plist"
+fi
+exit 0

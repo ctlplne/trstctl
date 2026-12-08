@@ -38,6 +38,37 @@ Set-Content -LiteralPath $tokenPath -Value 'qa-bootstrap-token-file-only' -NoNew
 
 $MsiTimeoutSeconds = 300
 
+# Every stage is announced and appended to progress.log, so a run that stops
+# shows where.
+function Write-Stage {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $line = '{0} {1}' -f (Get-Date).ToUniversalTime().ToString('o'), $Name
+    Write-Host "::notice::lifecycle stage: $Name"
+    Add-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value $line
+}
+
+# A watchdog in its own process. The steps below each have a deadline, yet the
+# lifecycle has still stopped with no output until the job's own limit, which
+# also discards the log and the evidence upload. If this script is still alive
+# after the limit, the watchdog records what is running and ends it, so the step
+# fails with its log and evidence instead.
+$WatchdogSeconds = 900
+$watchdogScript = @"
+Start-Sleep -Seconds $WatchdogSeconds
+`$out = Join-Path '$EvidenceDirectory' 'watchdog.txt'
+'watchdog fired after $WatchdogSeconds seconds' | Set-Content -LiteralPath `$out
+(sc.exe queryex $serviceName 2>&1 | Out-String) | Add-Content -LiteralPath `$out
+(Get-CimInstance -ClassName Win32_Process -Filter "Name='msiexec.exe' OR Name='trstctl-agent.exe' OR Name='pwsh.exe' OR Name='sc.exe' OR Name='icacls.exe'" |
+    Select-Object ProcessId, ParentProcessId, Name, CreationDate, CommandLine | Format-List | Out-String) | Add-Content -LiteralPath `$out
+Get-Content -LiteralPath `$out | Write-Host
+Stop-Process -Id $PID -Force
+"@
+# Run from a file: a multi-line -Command argument does not survive Start-Process quoting.
+$watchdogPath = Join-Path $EvidenceDirectory 'watchdog.ps1'
+Set-Content -LiteralPath $watchdogPath -Value $watchdogScript
+$watchdog = Start-Process -FilePath 'pwsh' -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$watchdogPath`"" -PassThru -WindowStyle Hidden
+Write-Stage 'start'
+
 # What was running when a step stopped making progress.
 function Write-StuckEvidence {
     param([Parameter(Mandatory = $true)][string]$ReceiptName)
@@ -169,6 +200,7 @@ try {
     # lifecycle assertions. This loopback TCP sink accepts the enrollment TLS
     # connection but deliberately never completes the handshake. No external
     # service, credential, or network access is involved.
+    Write-Stage 'sink'
     $sinkJob = Start-Job -ScriptBlock {
         $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 18443)
         $listener.Start()
@@ -195,16 +227,20 @@ try {
     Set-Content -LiteralPath $caPath -Value "-----BEGIN CERTIFICATE-----`r`n$base64`r`n-----END CERTIFICATE-----`r`n" -NoNewline
 
     $properties = "ENROLLURL=https://127.0.0.1:18443 SERVER=127.0.0.1:19443 SERVERNAME=localhost CABUNDLE=`"$caPath`" BOOTSTRAPTOKENFILE=`"$tokenPath`""
+    Write-Stage '01-install-prior'
     Invoke-Msi -Arguments "/i `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '01-install-prior' | Out-Null
     Assert-ServiceContract -Stage '01-installed-prior'
 
+    Write-Stage '02-scm-stop-start'
     Restart-AgentService -ReceiptName '02-scm-stop-start'
     Assert-ServiceContract -Stage '02-scm-stop-start'
 
+    Write-Stage '03-repair-prior'
     Invoke-Msi -Arguments "/fa `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '03-repair-prior' | Out-Null
     Assert-ServiceContract -Stage '03-repaired-prior'
 
     $priorHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
+    Write-Stage '04-upgrade-current'
     Invoke-Msi -Arguments "/i `"$CurrentMsi`" /qn /norestart $properties" -ReceiptName '04-upgrade-current' | Out-Null
     Assert-ServiceContract -Stage '04-upgraded-current'
     $installedHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
@@ -216,12 +252,15 @@ try {
         throw "upgrade binary is indistinguishable from the prior fixture"
     }
 
+    Write-Stage '05-downgrade-refused'
     $downgradeExit = Invoke-Msi -Arguments "/i `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '05-downgrade-refused' -ExpectFailure
     Assert-ServiceContract -Stage '05-current-preserved-after-downgrade'
 
+    Write-Stage '06-resume-simulation'
     Restart-AgentService -ReceiptName '06-resume-simulation'
     Assert-ServiceContract -Stage '06-resume-simulation'
 
+    Write-Stage '07-uninstall-current'
     Invoke-Msi -Arguments "/x `"$CurrentMsi`" /qn /norestart" -ReceiptName '07-uninstall-current' | Out-Null
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
         throw "uninstall left Windows service $serviceName registered"
@@ -243,6 +282,7 @@ try {
         note = 'A hosted runner can validate SCM stop/start and recovery configuration. A literal machine reboot remains a self-hosted qualification boundary.'
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'windows-msi-lifecycle-summary.json')
 } finally {
+    Write-Stage 'cleanup'
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
         # Bounded cleanup: Stop-Service waits on a pending stop for as long
         # as it lasts, which would run out the job's clock and lose the
@@ -270,4 +310,8 @@ try {
     }
     Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $caPath -Force -ErrorAction SilentlyContinue
+    Write-Stage 'done'
+    if ($null -ne $watchdog -and -not $watchdog.HasExited) {
+        Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue
+    }
 }

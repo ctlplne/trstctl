@@ -188,23 +188,32 @@ func TestServedGatewayCommandAlertRaisesOneAlertWithTheRecordingA275(t *testing.
 		t.Fatalf("the alert's outbox entry = %q %v", outboxStatus, err)
 	}
 
-	// The recording the alert links marks the alerted action.
-	status, body = secretsReq(t, f.h.servedHarness, http.MethodGet, "/api/v1/access/sessions/"+session.ID+"/recording/frames?wait=5", f.auditor, nil)
+	// The recording the alert links marks the alerted action. The gateway writes
+	// the policy frame to the recording after it lets the statement through, so
+	// on a slow machine it can land after the alert was delivered: read the
+	// recording until the frame is there instead of once.
+	marked := false
 	var frames struct {
 		Frames []json.RawMessage `json:"frames"`
 	}
-	if status != http.StatusOK || json.Unmarshal(body, &frames) != nil {
-		t.Fatalf("read the recording = %d %s", status, body)
-	}
-	marked := false
-	for _, raw := range frames.Frames {
-		var fr struct {
-			Event string `json:"e"`
-			Kind  string `json:"kind"`
-			Text  string `json:"v"`
+	for deadline := time.Now().Add(45 * time.Second); !marked && time.Now().Before(deadline); {
+		status, body = secretsReq(t, f.h.servedHarness, http.MethodGet, "/api/v1/access/sessions/"+session.ID+"/recording/frames?wait=5", f.auditor, nil)
+		frames.Frames = nil
+		if status != http.StatusOK || json.Unmarshal(body, &frames) != nil {
+			t.Fatalf("read the recording = %d %s", status, body)
 		}
-		if json.Unmarshal(raw, &fr) == nil && fr.Event == "policy" && fr.Kind == "alerted" && fr.Text == actionID {
-			marked = true
+		for _, raw := range frames.Frames {
+			var fr struct {
+				Event string `json:"e"`
+				Kind  string `json:"kind"`
+				Text  string `json:"v"`
+			}
+			if json.Unmarshal(raw, &fr) == nil && fr.Event == "policy" && fr.Kind == "alerted" && fr.Text == actionID {
+				marked = true
+			}
+		}
+		if !marked {
+			time.Sleep(250 * time.Millisecond)
 		}
 	}
 	if !marked {

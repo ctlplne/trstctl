@@ -48,6 +48,8 @@ func addCredentialActivityPrivacyPolicies(policies map[privacyEventPolicyKey]eve
 	policies[privacyEventPolicyKey{EventDiscoveryFindingSecretMoved, 1}] = discoverySecretMovedPrivacyPolicy()
 	policies[privacyEventPolicyKey{EventDiscoveryFindingSecretConsumerRead, 1}] = discoverySecretConsumerReadPrivacyPolicy()
 	policies[privacyEventPolicyKey{EventDiscoveryFindingSecretResidueChecked, 1}] = discoverySecretResidueCheckedPrivacyPolicy()
+	// The signer-trust receipt rides here too: it is a small audit-only record.
+	policies[privacyEventPolicyKey{EventSignerTrustAutoProvisioned, 1}] = signerTrustAutoProvisionedPrivacyPolicy()
 }
 
 // addCredentialActivityPrivacyShapes registers the same events' payload shapes.
@@ -57,4 +59,5 @@ func addCredentialActivityPrivacyShapes(shapes map[privacyEventPolicyKey]events.
 	shapes[privacyEventPolicyKey{EventDiscoveryFindingSecretMoved, 1}] = privacyPayloadShape[DiscoveryFindingSecretMoved]()
 	shapes[privacyEventPolicyKey{EventDiscoveryFindingSecretConsumerRead, 1}] = privacyPayloadShape[DiscoveryFindingSecretConsumerRead]()
 	shapes[privacyEventPolicyKey{EventDiscoveryFindingSecretResidueChecked, 1}] = privacyPayloadShape[DiscoveryFindingSecretResidueChecked]()
+	shapes[privacyEventPolicyKey{EventSignerTrustAutoProvisioned, 1}] = privacyPayloadShape[SignerTrustAutoProvisioned]()
 }

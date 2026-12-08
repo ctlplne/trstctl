@@ -408,6 +408,199 @@ jobs:
       upload-assets: true
       upload-tag-name: ${{ github.ref_name }}
 
+  # Linux .deb and .rpm packages for the host agent and for the control plane
+  # (trstctl + trstctl-signer + trstctl-cli), amd64 and arm64, built from the
+  # tagged commit. The packager (nfpm) is pinned by version and SHA-256 in
+  # scripts/release/install-nfpm.sh. The packages are published with the same
+  # evidence as the archives: a SHA256SUMS and manifest, and SLSA provenance
+  # (trstctl-os-packages.intoto.jsonl) over every file. They are not
+  # package-signed; verify them with the checksums and the provenance.
+  os-packages:
+    name: OS packages / Linux deb + rpm exact-candidate publish
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [test, required-checks, release-evidence]
+    permissions:
+      contents: write
+    outputs:
+      slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+
+      - name: Install the pinned nfpm
+        run: TRSTCTL_NFPM_INSTALL_DIR="${RUNNER_TEMP}/nfpm" scripts/release/install-nfpm.sh
+
+      - name: Build the exact-commit Linux packages
+        env:
+          TRSTCTL_NFPM: ${{ runner.temp }}/nfpm/nfpm
+          LICENSE_KEYS_B64: ${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+        run: scripts/release/os-packages.sh "$GITHUB_REF_NAME" dist/os-packages
+
+      - name: Verify checksum manifest and executable commit
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          ( cd dist/os-packages && sha256sum -c "trstctl-packages_${version}_SHA256SUMS" )
+          for asset in \
+            "trstctl-agent_${version}_amd64.deb" "trstctl-agent_${version}_arm64.deb" \
+            "trstctl_${version}_amd64.deb" "trstctl_${version}_arm64.deb" \
+            "trstctl-agent-${version}-1.x86_64.rpm" "trstctl-agent-${version}-1.aarch64.rpm" \
+            "trstctl-${version}-1.x86_64.rpm" "trstctl-${version}-1.aarch64.rpm"; do
+            test -s "dist/os-packages/${asset}"
+          done
+
+      # The packages must install, upgrade over an N-1 fixture, remove and purge
+      # on clean distribution images before they are published (amd64 here; the
+      # arm64 packages run the same lifecycle on a native arm64 runner in ci.yml).
+      - name: Install, upgrade, remove and purge the packages in containers
+        env:
+          TRSTCTL_NFPM: ${{ runner.temp }}/nfpm/nfpm
+          LICENSE_KEYS_B64: ${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          TRSTCTL_PKG_ARCHES=amd64 TRSTCTL_PKG_PRIOR=1 scripts/release/os-packages.sh "$GITHUB_REF_NAME" "${RUNNER_TEMP}/os-packages-prior"
+          scripts/ci/linux-package-lifecycle.sh dist/os-packages "${RUNNER_TEMP}/os-packages-prior" "$version"
+
+      - name: Compute Linux package SLSA subjects
+        id: slsa_subjects
+        run: |
+          set -euo pipefail
+          mapfile -t assets < <(find dist/os-packages -maxdepth 1 -type f -print | sort)
+          scripts/release/slsa-subjects.sh files "${RUNNER_TEMP}/trstctl-os-packages.subjects" "${assets[@]}"
+          echo "encoded=$(scripts/release/slsa-subjects.sh encode "${RUNNER_TEMP}/trstctl-os-packages.subjects")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish Linux package assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
+          gh release upload "$GITHUB_REF_NAME" dist/os-packages/* --clobber
+          published="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+          for asset in dist/os-packages/*; do
+            grep -qx "$(basename "$asset")" <<<"$published" || {
+              echo "::error::GitHub Release is missing package asset $(basename "$asset")"
+              exit 1
+            }
+          done
+
+  os-packages-provenance:
+    name: slsa / Linux package provenance
+    needs: [os-packages]
+    if: ${{ github.ref_type == 'tag' }}
+    permissions:
+      contents: write
+      id-token: write
+      actions: read
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
+    with:
+      compile-generator: true
+      base64-subjects: ${{ needs.os-packages.outputs.slsa_subjects }}
+      provenance-name: trstctl-os-packages.intoto.jsonl
+      upload-assets: true
+      upload-tag-name: ${{ github.ref_name }}
+
+  # The macOS agent installer (.pkg: universal binary + LaunchDaemon). It is built
+  # UNSIGNED and not notarized: Apple signing needs the owner's Developer ID
+  # certificates, which no job here holds. scripts/release/macos-pkg.sh signs
+  # when PKG_SIGN_IDENTITY (and PKG_BINARY_SIGN_IDENTITY) are provided, as a
+  # separate later step. The manifest records package_signed=false, and the
+  # install docs say so. Checksums and SLSA provenance cover it like every
+  # other asset.
+  agent-macos-pkg:
+    name: OS packages / macOS agent pkg exact-candidate publish
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    needs: [test, required-checks, release-evidence]
+    permissions:
+      contents: write
+    outputs:
+      slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+
+      - name: Check the installer scripts
+        run: scripts/ci/macos-pkg-lifecycle_selftest.sh
+
+      - name: Build the exact-commit macOS agent package (unsigned)
+        run: scripts/release/macos-pkg.sh "$GITHUB_REF_NAME" dist/macos-pkg
+
+      - name: Verify checksum manifest and executable commit
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          ( cd dist/macos-pkg && shasum -a 256 -c "trstctl-agent-macos_${version}_SHA256SUMS" )
+          pkgutil --expand-full "dist/macos-pkg/trstctl-agent_${version}_darwin_universal.pkg" "${RUNNER_TEMP}/macos-pkg-expanded"
+          "${RUNNER_TEMP}/macos-pkg-expanded/trstctl-agent-component.pkg/Payload/usr/local/bin/trstctl-agent" --version | grep -F "commit $(git rev-parse HEAD)"
+
+      - name: Compute macOS package SLSA subjects
+        id: slsa_subjects
+        run: |
+          set -euo pipefail
+          assets=(dist/macos-pkg/*)
+          scripts/release/slsa-subjects.sh files "${RUNNER_TEMP}/trstctl-agent-macos.subjects" "${assets[@]}"
+          echo "encoded=$(scripts/release/slsa-subjects.sh encode "${RUNNER_TEMP}/trstctl-agent-macos.subjects")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish macOS package assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
+          gh release upload "$GITHUB_REF_NAME" dist/macos-pkg/* --clobber
+          published="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+          for asset in dist/macos-pkg/*; do
+            grep -qx "$(basename "$asset")" <<<"$published" || {
+              echo "::error::GitHub Release is missing macOS package asset $(basename "$asset")"
+              exit 1
+            }
+          done
+
+  agent-macos-pkg-provenance:
+    name: slsa / macOS agent package provenance
+    needs: [agent-macos-pkg]
+    if: ${{ github.ref_type == 'tag' }}
+    permissions:
+      contents: write
+      id-token: write
+      actions: read
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
+    with:
+      compile-generator: true
+      base64-subjects: ${{ needs.agent-macos-pkg.outputs.slsa_subjects }}
+      provenance-name: trstctl-agent-macos.intoto.jsonl
+      upload-assets: true
+      upload-tag-name: ${{ github.ref_name }}
+
   github-action:
     name: GitHub Action / package + publish
     if: ${{ github.ref_type == 'tag' }}
@@ -1557,6 +1750,10 @@ jobs:
       - cli-client-provenance
       - agent-unix
       - agent-unix-provenance
+      - os-packages
+      - os-packages-provenance
+      - agent-macos-pkg
+      - agent-macos-pkg-provenance
       - github-action
       - github-action-provenance
       - hsm-signer-image
@@ -1603,6 +1800,8 @@ jobs:
             npm-audit-dependency-surfaces.json \
             trstctl-cli.intoto.jsonl \
             trstctl-agent-unix.intoto.jsonl \
+            trstctl-os-packages.intoto.jsonl \
+            trstctl-agent-macos.intoto.jsonl \
             trstctl-github-action.intoto.jsonl \
             trstctl-container-and-manifest.intoto.jsonl \
             trstctl-agent-windows.intoto.jsonl \

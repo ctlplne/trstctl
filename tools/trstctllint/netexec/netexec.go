@@ -270,6 +270,17 @@ var reviewedExecUses = map[string]map[string]bool{
 	"internal/server/bundled_pg_verify.go": {
 		"unameMachine": true,
 	},
+	// First-boot signer trust (single binary): the control plane runs the
+	// sibling trstctl-signer's own one-shot --agid-provision-trust command, so the
+	// signer binary validates and writes its trust (AN-4). The program is the
+	// sibling binary resolved beside this executable, argv is fixed flags plus a
+	// path to a public binding the control plane just wrote 0600 in a private
+	// temp directory, no secret is passed, no shell is involved, and the run is
+	// bounded by a timeout. Pinned by TestReviewedExecAllowlistPinsSignerTrustOneShot;
+	// internal/server's TestAutoTrust* tests pin the behavior.
+	"internal/server/agid_auto_trust.go": {
+		"runSignerTrustOneShot": true,
+	},
 	"internal/server/signer_token_command.go": {
 		"Authorize": true,
 	},

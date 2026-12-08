@@ -22,6 +22,7 @@ const (
 	bodyChangeSetFile                      // a change set written as YAML or JSON, from -f (A248)
 	bodyChangeSetApply                     // that change set plus one positional plan digest, wrapped for apply
 	bodyEnabledFlag                        // --enabled=true|false wrapped as {"enabled": bool}
+	bodyUncertainRelease                   // --reason, --acknowledge and --approval-request-id wrapped as an uncertain-delivery release
 )
 
 // Command maps a CLI invocation to one API operation, so the command set is
@@ -725,6 +726,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"tenant", "key-generation", "set"}, Method: "PUT", Path: "/api/v1/tenant/key-generation", Body: bodyFile, Summary: "Turn control-plane key generation on or off for this tenant, with a reason"},
 	{Name: []string{"acme", "caa-policy", "show"}, Method: "GET", Path: "/api/v1/acme/caa-policy", Summary: "Show the CAA issuer this tenant's ACME server checks every order against"},
 	{Name: []string{"acme", "caa-policy", "set"}, Method: "PUT", Path: "/api/v1/acme/caa-policy", Body: bodyFile, Summary: "Set or clear the CAA issuer this tenant's ACME server checks every order against"},
+	{Name: []string{"uncertain-deliveries", "list"}, Method: "GET", Path: "/api/v1/uncertain-deliveries", Query: []string{"limit", "cursor"}, Summary: "List deliveries whose outcome is unknown and that block suspending, erasing or restoring this tenant"},
+	{Name: []string{"uncertain-deliveries", "release"}, Method: "POST", Path: "/api/v1/uncertain-deliveries/{ref}/release", Body: bodyUncertainRelease, Summary: "Open the governed release of one uncertain delivery (--acknowledge \"the remote system may have completed this work\"), or execute the approved one with --approval-request-id"},
 	{Name: []string{"tenant", "single-operator", "get"}, Method: "GET", Path: "/api/v1/tenant/single-operator", Summary: "Show whether the only operator of this tenant may approve their own requests"},
 	{Name: []string{"tenant", "single-operator", "set"}, Method: "PUT", Path: "/api/v1/tenant/single-operator", Body: bodyEnabledFlag, Summary: "Allow or stop allowing the only operator of this tenant to approve their own requests"},
 	{Name: []string{"tenant", "provider-permissions", "get"}, Method: "GET", Path: "/api/v1/tenant/provider-permissions", Summary: "Show what a managed-service provider may do to this tenant"},

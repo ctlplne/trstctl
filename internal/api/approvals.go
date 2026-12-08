@@ -519,6 +519,11 @@ func approvalRecordPermission(resourceKind, action string) (authz.Permission, bo
 		// C0463: adopted revocations are permanent; only those who may adopt
 		// may approve another's adoption.
 		return authz.SSHKRLAdopt, action == "adopt"
+	case projections.UncertainDeliveryApprovalKind:
+		// Releasing a delivery whose outcome is unknown lets the tenant be
+		// suspended, erased or restored over work the remote system may have
+		// done; only a tenant administrator reviews it.
+		return authz.Wildcard, action == projections.UncertainDeliveryApprovalAction
 	case "adcs_request":
 		// N1: a decision on a pending AD CS request is reviewed by those who may issue.
 		return authz.CertsIssue, action == "approve" || action == "deny"

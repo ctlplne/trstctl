@@ -27,6 +27,10 @@ type smtpSession struct {
 	host string
 	tls  bool
 	ext  map[string]string
+	// bodyStarted is set once the server accepted DATA (354) and the message
+	// payload is about to be written: from here a lost connection leaves the
+	// outcome unknown.
+	bodyStarted bool
 }
 
 // plainLineWritten is a test seam: it sees the AUTH line's buffer after the
@@ -173,6 +177,7 @@ func (s *smtpSession) data(msg []byte) error {
 	if _, _, err := s.cmd(354, "DATA"); err != nil {
 		return err
 	}
+	s.bodyStarted = true
 	w := s.text.DotWriter()
 	if _, err := w.Write(msg); err != nil {
 		return err

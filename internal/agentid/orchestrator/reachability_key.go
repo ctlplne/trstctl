@@ -34,7 +34,7 @@ func provisionReachabilityVerdictSigner(floorDir string, wrapper seal.KeyWrapper
 		return nil, reach.VerdictKeyRef{}, err
 	}
 	if err := remote.ProvisionAgentReachabilityKey(context.Background(), key.ID, public.DER); err != nil {
-		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: confirm signer verdict trust (operator public key: %s): %w; this is the one-time signer-operator step: review that public key, run trstctl-signer --keystore <the signer key store> --agid-provision-trust=<binding.json> once, then start again (see docs/getting-started.md, section \"Bare-binary first boot\")", ReachabilityPublicKeyPath(floorDir), err)
+		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: confirm signer verdict trust (operator public key: %s): %w; this is the one-time signer-operator step: review that public key, run trstctl-signer --keystore <the signer key store> --agid-provision-trust=<binding.json> once (or --agid-provision-verdict-pem=<that public key PEM file, or - for stdin> --agid-verdict-key-id=%s), then start again (see docs/getting-started.md, section \"Bare-binary first boot\"). Public key PEM:\n%s", ReachabilityPublicKeyPath(floorDir), err, key.ID, crypto.MarshalPublicKeyPEM(public.DER))
 	}
 	readback, err := remote.ReadAgentReachabilityKey(context.Background(), key.ID)
 	if err != nil || !bytes.Equal(readback, public.DER) {

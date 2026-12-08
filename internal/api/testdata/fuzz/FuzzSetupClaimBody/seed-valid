@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"code\":\"ABCDE-FGHJK-MNPQR-STVWX-YZ0123\",\"username\":\"admin\",\"passphrase\":\"correct horse battery\"}")

@@ -251,6 +251,11 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.listRMMDevices(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/doc-records"):
 		h.listDocRecords(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/uncertain-deliveries"):
+		h.listUncertainDeliveries(w, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") &&
+		strings.Contains(r.URL.Path, "/uncertain-deliveries/") && strings.HasSuffix(r.URL.Path, "/release"):
+		h.releaseUncertainDelivery(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") &&
 		strings.Contains(r.URL.Path, "/rmm-devices/") && strings.HasSuffix(r.URL.Path, "/actions"):
 		h.requestRMMAction(w, r)
@@ -431,6 +436,11 @@ func (h *handler) serveIdempotentMutation(w http.ResponseWriter, r *http.Request
 			status := capture.status
 			if status == 0 {
 				status = http.StatusOK
+			}
+			if errors.Is(capture.err, corestore.ErrTenantOutcomeUncertain) {
+				// Not cached: the refusal lasts until an operator resolves the
+				// uncertain delivery, and the same key must then be able to run.
+				return nil, capture.err
 			}
 			if status >= http.StatusInternalServerError {
 				if errors.Is(capture.err, corestore.ErrTenantServiceBusy) || errors.Is(capture.err, corestore.ErrDatastoreBusy) {
@@ -1444,6 +1454,9 @@ func writeProviderError(w http.ResponseWriter, err error) {
 	status := http.StatusBadRequest
 	code := "bad_request"
 	switch {
+	case errors.Is(err, corestore.ErrTenantOutcomeUncertain):
+		// Needs an operator, like the other state conflicts: 409, no Retry-After.
+		status, code = http.StatusConflict, "customer_outcome_uncertain"
 	case errors.Is(err, corestore.ErrTenantServiceBusy), errors.Is(err, corestore.ErrDatastoreBusy):
 		status, code = http.StatusServiceUnavailable, "customer_work_in_progress"
 		w.Header().Set("Retry-After", "1")
@@ -1483,6 +1496,17 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusConflict, "billing_company_conflict"
 	case errors.Is(err, ErrBillingTargetUnknown):
 		status, code = http.StatusNotFound, "billing_target_unknown"
+	case errors.Is(err, ErrUncertainDeliveriesUnavailable):
+		status, code = http.StatusServiceUnavailable, "uncertain_deliveries_unavailable"
+	case errors.Is(err, orchestrator.ErrUncertainDeliveryLive):
+		status, code = http.StatusConflict, "uncertain_delivery_live"
+	case errors.Is(err, orchestrator.ErrUncertainDeliveryChanged):
+		status, code = http.StatusConflict, "uncertain_delivery_changed"
+	case errors.Is(err, corestore.ErrApprovalNotReady), errors.Is(err, corestore.ErrApprovalExpired), errors.Is(err, corestore.ErrApprovalSuperseded),
+		errors.Is(err, corestore.ErrApprovalConsumed), errors.Is(err, corestore.ErrApprovalDrifted):
+		status, code = http.StatusConflict, "approval_not_usable"
+	case errors.Is(err, corestore.ErrApprovalRequestNotFound), errors.Is(err, corestore.ErrApprovalDigestMismatch):
+		status, code = http.StatusNotFound, "not_found"
 	case errors.Is(err, ErrRMMActionInvalid):
 		status, code = http.StatusBadRequest, "rmm_action_invalid"
 	case errors.Is(err, ErrRMMActionsUnavailable):
@@ -1588,6 +1612,9 @@ func providerDatabaseError(err error) bool {
 }
 
 func retryAfterSeconds(err error) int {
+	if errors.Is(err, corestore.ErrTenantOutcomeUncertain) {
+		return -1 // never clears by waiting; needs an operator
+	}
 	if errors.Is(err, corestore.ErrTenantServiceBusy) || errors.Is(err, corestore.ErrDatastoreBusy) {
 		return 1
 	}

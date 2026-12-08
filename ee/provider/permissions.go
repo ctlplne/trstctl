@@ -25,6 +25,9 @@ const (
 	ClassEnroll    PermissionClass = "enroll"
 	ClassSuspend   PermissionClass = "suspend"
 	ClassOffboard  PermissionClass = "offboard"
+	// ClassRelease is listing a customer's uncertain deliveries and requesting
+	// their release, which lets the customer be suspended, erased or restored.
+	ClassRelease PermissionClass = "release"
 )
 
 const (

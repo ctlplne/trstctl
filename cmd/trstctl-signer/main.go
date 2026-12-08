@@ -60,6 +60,9 @@ func main() {
 	importOfferFingerprint := flag.Bool("import-offer-fingerprint", false, "one-shot: print the fingerprint of the existing CA import offer identity")
 	successorAttestationKey := flag.Bool("pcas-successor-attestation-key", false, "one-shot: create the PCAS successor-attestation key in --keystore if absent, print its public key PEM to stdout and the SHA-256 of its DER to stderr, then exit; pin the PEM on workload agents with --workload-cosign-signer-attestation-key")
 	agentTrustProvision := flag.String("agid-provision-trust", "", "one-shot: install an operator-reviewed public AGID trust binding from JSON into the signer-local keystore")
+	verdictPEM := flag.String("agid-provision-verdict-pem", "", "one-shot: install the control plane's exported public AGID verdict key (a PEM file, typically a read-only mount of the control plane's public export, or - for standard input) as this signer's reachability trust, under --agid-verdict-key-id; the signer builds and validates the binding itself")
+	verdictKeyID := flag.String("agid-verdict-key-id", "", "with --agid-provision-verdict-pem: the verdict key ID to bind (the control plane uses agentid-reach-verdict)")
+	verdictWait := flag.Duration("agid-provision-wait", 0, "with --agid-provision-verdict-pem: wait up to this long for the PEM file to appear (a control plane that has not exported it yet); 0 does not wait")
 	managedKeysConfig := flag.String("managed-keys-config", "", "path to signer-local managed-key provider JSON (credentials must be file references, never argv/env)")
 	tenantKEKConfig := flag.String("tenant-kek-config", "", "path to signer-local tenant KEK custody JSON: the PKCS#11 token and the HSM AES keys that wrap tenant domain KEKs, and the wrapper keys a cloud KMS key wraps through the KMS wrap adapter with an optional cache time limit (credentials must be file references)")
 	authSecret := flag.String("auth-secret", "", "path to the signer content-authorization secret (required for dual-control CA handles)")
@@ -179,7 +182,11 @@ func main() {
 	offlineMode := *offlineInitPolicy != "" || *offlineIssueRequest != "" || *offlineApproveRequest != "" || *offlineGenerateCustodian != "" || *offlinePrepareKit != "" || *pcasRecoveryMode != ""
 	useMTLS := *mtlsListen != ""
 	importOfferMode := *initImportOfferIdentity || *importOfferFingerprint
-	agentTrustMode := *agentTrustProvision != ""
+	if *agentTrustProvision != "" && *verdictPEM != "" {
+		fmt.Fprintln(os.Stderr, "trstctl-signer: --agid-provision-trust and --agid-provision-verdict-pem are two ways to run the same one-shot; use one")
+		os.Exit(2)
+	}
+	agentTrustMode := *agentTrustProvision != "" || *verdictPEM != ""
 	successorAttestationMode := *successorAttestationKey
 	if successorAttestationMode && (offlineMode || importOfferMode || agentTrustMode || *rewrapKeystore || useMTLS || *socket != "") {
 		fmt.Fprintln(os.Stderr, "trstctl-signer: --pcas-successor-attestation-key is a one-shot mode and cannot serve a socket or run another ceremony")
@@ -228,7 +235,11 @@ func main() {
 		os.Exit(1)
 	}
 	if agentTrustMode {
-		if err := runAgentTrustProvision(*agentTrustProvision, *keystore); err != nil {
+		provision := func() error { return runAgentTrustProvision(*agentTrustProvision, *keystore) }
+		if *verdictPEM != "" {
+			provision = func() error { return runVerdictPEMProvision(*verdictPEM, *verdictKeyID, *keystore, *verdictWait) }
+		}
+		if err := provision(); err != nil {
 			fmt.Fprintf(os.Stderr, "trstctl-signer: AGID trust provisioning: %v\n", err)
 			os.Exit(1)
 		}

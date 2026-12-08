@@ -448,6 +448,8 @@ func (c *Coordinator) dependencyChangedBetween(ctx context.Context, tenantID, ke
 				changed = changed || value.KeyID == keyID
 			case depstate.DependencyReleasedV3:
 				changed = changed || value.KeyID == keyID
+			case depstate.DependencyReleasedV4:
+				changed = changed || value.KeyID == keyID
 			case depstate.DependencyErasureDesignatedV1:
 				changed = changed || value.KeyID == keyID
 			case depstate.ReprotectionCompletedV1:

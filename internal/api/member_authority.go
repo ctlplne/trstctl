@@ -25,9 +25,6 @@ func (a *API) memberAdmission(principal authz.Principal, newRoles []string, offb
 		if !principal.Can(authz.AccessRoleAssign, scope) {
 			return errStatus(http.StatusForbidden, "access:role.assign is required to change member authority")
 		}
-		if a.breakglassAdmin != nil && a.breakglassAdmin.IsAdminActor(tenantID, subject) {
-			return errStatus(http.StatusForbidden, "the configured emergency administrator is managed outside tenant member administration")
-		}
 		oldRoles, status, exists, err := a.store.MemberAuthorityTx(ctx, tx, tenantID, subject)
 		if err != nil {
 			return err

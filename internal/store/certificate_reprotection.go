@@ -39,7 +39,24 @@ type CertificateReprotectionCutover struct {
 // statement embedded in the source event names this tenant, agent job,
 // attempt, verified outcome and served successor leaf. Signature verification
 // against the authenticated agent certificate happens before event append.
+// It accepts either receipt shape; a caller that knows the event's schema
+// version uses ValidateCertificateReprotectionCutoverAt.
 func ValidateCertificateReprotectionCutover(tenantID string, cut CertificateReprotectionCutover) error {
+	return validateCertificateReprotectionCutover(tenantID, 0, cut)
+}
+
+// ValidateCertificateReprotectionCutoverAt is the strict form (C0543): at or
+// above CertificateReprotectionCutoverRefSchemaVersion the receipt ID must be
+// the reference shape, below it the legacy shape. An event cannot pick its own
+// interpretation.
+func ValidateCertificateReprotectionCutoverAt(tenantID string, schemaVersion int, cut CertificateReprotectionCutover) error {
+	if schemaVersion <= 0 {
+		schemaVersion = 1
+	}
+	return validateCertificateReprotectionCutover(tenantID, schemaVersion, cut)
+}
+
+func validateCertificateReprotectionCutover(tenantID string, schemaVersion int, cut CertificateReprotectionCutover) error {
 	if tenantID == "" || cut.IdentityID == "" || cut.TargetID == "" || cut.OldCertificateID == "" ||
 		cut.NewCertificateID == "" || cut.OldFingerprint == "" || cut.NewFingerprint == "" ||
 		cut.OldAuthorityID == "" || cut.NewAuthorityID == "" || cut.OldAuthorityID == cut.NewAuthorityID ||
@@ -47,10 +64,12 @@ func ValidateCertificateReprotectionCutover(tenantID string, cut CertificateRepr
 		cut.OldFingerprint == cut.NewFingerprint || cut.ReceiptSignerFingerprint == "" {
 		return ErrCertificateReprotectionConflict
 	}
-	var agentJobID int64
-	var attempt int
-	if _, err := fmt.Sscanf(cut.ReceiptID, "agent-job:%d:%d:verified", &agentJobID, &attempt); err != nil ||
-		agentJobID <= 0 || attempt <= 0 || cut.ReceiptID != fmt.Sprintf("agent-job:%d:%d:verified", agentJobID, attempt) {
+	legacy, ref := AgentJobReceiptShape(cut.ReceiptID)
+	if (!legacy && !ref) || (schemaVersion != 0 && ref != (schemaVersion >= CertificateReprotectionCutoverRefSchemaVersion)) {
+		return ErrCertificateReprotectionConflict
+	}
+	agentJobID, attempt, ok := AgentJobReceiptSignedJob(tenantID, cut.ReceiptID)
+	if !ok {
 		return ErrCertificateReprotectionConflict
 	}
 	sig, err := base64.StdEncoding.DecodeString(cut.ReceiptSignature)

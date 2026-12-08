@@ -221,11 +221,12 @@ func TestServedCAExpiredRequesterLeafReleaseRequiresExactTwoCustodians(t *testin
 		if err != nil {
 			return err
 		}
-		payload := depstate.DependencyReleasedV2{
+		// A new ceremony is at purpose version 4: the release names its mint by event ID.
+		payload := depstate.DependencyReleasedV4{
 			TenantID: h.tenant, KeyID: root.ID,
 			Dependent:     depstate.Dependent{Class: depstate.DependentCredential, ID: secondMint.ID},
-			SourceEventID: secondEvent.ID, SourceSequence: secondEvent.Sequence,
-			Serial: secondInfo.SerialNumber, CertificateSHA256: secondInfo.SHA256Fingerprint,
+			SourceEventID: secondEvent.ID,
+			Serial:        secondInfo.SerialNumber, CertificateSHA256: secondInfo.SHA256Fingerprint,
 			CeremonyID: ceremony.ID, Actor: actor.Subject,
 			Reason: depstate.ReleaseReasonExpiredRequesterCustody, RiskAccepted: true,
 		}

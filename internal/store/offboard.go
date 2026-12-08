@@ -384,6 +384,12 @@ var TenantScopedTables = []string{
 	"tenant_acme_caa_policy",
 	// The tenant's single-operator setting.
 	"tenant_single_operator",
+	// First run: the install state and its setup secrets (hashes only).
+	"install_state",
+	"setup_secrets",
+	// Local sign-in: the credential projection and the ephemeral failure counters.
+	"local_credentials",
+	"local_signin_attempts",
 	// The tenant's provider permissions.
 	"tenant_provider_permissions",
 	// N0220: the tenant's subject-reference key salt. Deleting it destroys the
@@ -407,6 +413,7 @@ var TenantScopedTables = []string{
 	// is tenant history and must leave with the tenant.
 	"agent_job_receipts",
 	"agent_job_attempt_bindings",
+	"agent_job_operator_releases",
 	// A122: ISE CSR IDs recorded per job.
 	"agent_job_appliance_references",
 	// C3: declared segments. An operator's own description of the networks

@@ -31,6 +31,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	corestore "trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 func TestReprotectionOperatorRegistersOnlyCurrentCertificateHostAndSuccessor(t *testing.T) {
@@ -407,7 +408,7 @@ func TestReprotectionOperatorRegistersOnlyCurrentCertificateHostAndSuccessor(t *
 	if err := fixtureOrch.RecordCertificateReprotectionCutover(ctx, tenantA, cutover); err == nil {
 		t.Fatal("cutover without the verified signed receipt was recorded")
 	}
-	cutover.ReceiptStatement = fmt.Sprintf("trstctl-agent-job-receipt/v2\ntenant=%s\nagent=qa-host\njob=%d\nattempt=1\noutcome=verified\nevidence=qa-probe-digest\ndetail=qa-detail-digest\ncredential_fingerprint=%s\nkey_origin=host_agent\nkey_storage=file\nkey_exportable=yes\nkey_generated_by=qa-host\nissued_at=1\n", tenantA, hostID, newCert.Fingerprint)
+	cutover.ReceiptStatement = fmt.Sprintf("trstctl-agent-job-receipt/v2\ntenant=%s\nagent=qa-host\njob=%d\nattempt=1\noutcome=verified\nevidence=qa-probe-digest\ndetail=qa-detail-digest\ncredential_fingerprint=%s\nkey_origin=host_agent\nkey_storage=file\nkey_exportable=yes\nkey_generated_by=qa-host\nissued_at=1\n", tenantA, tenantview.MaskID(tenantA, tenantview.OutboxID, hostID), newCert.Fingerprint)
 	cutover.ReceiptSignature = "cWEtc2lnbmF0dXJl"
 	cutover.ReceiptSignerFingerprint = "qa-agent-certificate-fingerprint"
 	otherIdentityID := uuid.NewString()
@@ -422,11 +423,40 @@ func TestReprotectionOperatorRegistersOnlyCurrentCertificateHostAndSuccessor(t *
 	if ambiguous := post("ambiguous-identity", target.RevisionID, info.SHA256Fingerprint, successor.ID); ambiguous.Code != http.StatusConflict {
 		t.Fatalf("ambiguous certificate identity binding = %d %s, want 409 before new plan append", ambiguous.Code, ambiguous.Body.String())
 	}
-	if err := fixtureOrch.RecordCertificateReprotectionCutover(ctx, tenantA, cutover); err != nil {
+	// C0543: the receipt names the job by the tenant's reference, never by the
+	// outbox row, and it is the shape a host result makes now.
+	if !strings.HasPrefix(cutover.ReceiptID, "agent-job:v2:") ||
+		strings.Contains(cutover.ReceiptID, fmt.Sprintf(":%d:", hostID)) {
+		t.Fatalf("host result receipt %q does not name the job by reference", cutover.ReceiptID)
+	}
+	// Work that began before the upgrade was recorded with the legacy receipt
+	// (the number the agent signed). The same result reported again after the
+	// upgrade, in the reference shape, is that cutover: no second event and no
+	// conflict.
+	wireJob := tenantview.MaskID(tenantA, tenantview.OutboxID, hostID)
+	preUpgrade := cutover
+	preUpgrade.ReceiptID = corestore.AgentJobLegacyVerifiedReceiptID(wireJob, 1)
+	if err := fixtureOrch.RecordCertificateReprotectionCutover(ctx, tenantA, preUpgrade); err != nil {
 		t.Fatalf("signed readback did not atomically cut over certificate and CA selection: %v", err)
 	}
 	if err := fixtureOrch.RecordCertificateReprotectionCutover(ctx, tenantA, cutover); err != nil {
+		t.Fatalf("a legacy first writer was not honored for the same work after the upgrade: %v", err)
+	}
+	if err := fixtureOrch.RecordCertificateReprotectionCutover(ctx, tenantA, cutover); err != nil {
 		t.Fatalf("lost-response cutover replay: %v", err)
+	}
+	var cutoverEvents []events.Event
+	if err := log.Replay(ctx, 0, func(event events.Event) error {
+		if event.TenantID == tenantA && event.Type == "certificate.reprotection_cutover" {
+			cutoverEvents = append(cutoverEvents, event)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cutoverEvents) != 1 || cutoverEvents[0].SchemaVersion != 1 ||
+		!strings.Contains(string(cutoverEvents[0].Data), preUpgrade.ReceiptID) {
+		t.Fatalf("cutover events = %d (first schema %d), want the one legacy first writer", len(cutoverEvents), len(cutoverEvents))
 	}
 	freshSignedRetry := cutover
 	freshSignedRetry.ReceiptStatement = strings.Replace(cutover.ReceiptStatement, "issued_at=1\n", "issued_at=2\n", 1)

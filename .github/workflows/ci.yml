@@ -554,10 +554,12 @@ jobs:
         include:
           - runner: ubuntu-latest
             platform: linux_amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux_arm64
           - runner: macos-latest
             platform: darwin_arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30 # TEST-004
+    timeout-minutes: 45 # TEST-004 (also builds the OS packages and runs their container lifecycle)
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -585,6 +587,62 @@ jobs:
 
       - name: Verify and run them as an operator would
         run: scripts/ci/os-package-check.sh "${RUNNER_TEMP}/cli" "${RUNNER_TEMP}/agent" "${{ matrix.platform }}"
+
+      # Linux .deb and .rpm packages (agent, and the control plane with its signer
+      # and CLI) for this runner's architecture. nfpm is pinned by version and
+      # SHA-256 in the installer script and needs no network to package.
+      - name: Install the pinned nfpm
+        if: ${{ startsWith(matrix.platform, 'linux_') }}
+        run: |
+          scripts/release/install-nfpm_selftest.sh
+          TRSTCTL_NFPM_INSTALL_DIR="${RUNNER_TEMP}/nfpm" scripts/release/install-nfpm.sh
+
+      # The N-1 fixture is a real older version of the same packages (version
+      # 0.0.9, with a different default configuration file), as the Windows job
+      # builds an older MSI. The current candidate is 0.9.9-ci so it upgrades it.
+      - name: Build the current and N-1 fixture Linux packages
+        if: ${{ startsWith(matrix.platform, 'linux_') }}
+        run: |
+          set -euo pipefail
+          arch="${{ matrix.platform }}"
+          arch="${arch#linux_}"
+          export TRSTCTL_NFPM="${RUNNER_TEMP}/nfpm/nfpm" TRSTCTL_PKG_ARCHES="$arch"
+          scripts/release/os-packages.sh 0.9.9-ci "${RUNNER_TEMP}/os-packages"
+          TRSTCTL_PKG_PRIOR=1 scripts/release/os-packages.sh 0.9.9-ci "${RUNNER_TEMP}/os-packages-prior"
+          ( cd "${RUNNER_TEMP}/os-packages" && sha256sum -c trstctl-packages_0.9.9-ci_SHA256SUMS )
+
+      # Real installs on clean Debian, Ubuntu, AlmaLinux and Fedora images: files,
+      # owners, modes, the service account, conffile and state preservation across
+      # an upgrade, the maintainer scripts' systemctl calls (a recording stand-in:
+      # a container has no systemd as PID 1), remove, and purge.
+      - name: Install, upgrade, remove and purge the Linux packages in containers
+        if: ${{ startsWith(matrix.platform, 'linux_') }}
+        run: scripts/ci/linux-package-lifecycle.sh "${RUNNER_TEMP}/os-packages" "${RUNNER_TEMP}/os-packages-prior" 0.9.9-ci
+
+      - name: Upload the Linux packages
+        if: ${{ startsWith(matrix.platform, 'linux_') && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trstctl-os-packages-${{ matrix.platform }}
+          path: ${{ runner.temp }}/os-packages
+          if-no-files-found: warn
+          retention-days: 7  # per-run artifact (CI-L32: keeps the repository artifact list short)
+
+      # The macOS agent package is built unsigned here: signing and notarization
+      # need the owner's Apple Developer ID certificates and are a separate step.
+      - name: Build the macOS agent package and check its installer scripts
+        if: ${{ startsWith(matrix.platform, 'darwin_') }}
+        run: |
+          set -euo pipefail
+          scripts/ci/macos-pkg-lifecycle_selftest.sh
+          scripts/release/macos-pkg.sh 0.9.9-ci "${RUNNER_TEMP}/macos-pkg"
+          pkgutil --check-signature "${RUNNER_TEMP}/macos-pkg/trstctl-agent_0.9.9-ci_darwin_universal.pkg" 2>&1 | tee "${RUNNER_TEMP}/macos-pkg/signature.txt" || true
+          grep -q 'no signature' "${RUNNER_TEMP}/macos-pkg/signature.txt"
+          pkgutil --expand-full "${RUNNER_TEMP}/macos-pkg/trstctl-agent_0.9.9-ci_darwin_universal.pkg" "${RUNNER_TEMP}/macos-pkg-expanded"
+          payload="${RUNNER_TEMP}/macos-pkg-expanded/trstctl-agent-component.pkg/Payload"
+          lipo -info "${payload}/usr/local/bin/trstctl-agent" | grep -F 'x86_64 arm64'
+          plutil -lint "${payload}/Library/LaunchDaemons/io.trstctl.agent.plist"
+          "${payload}/usr/local/bin/trstctl-agent" --version | grep -F "commit $(git rev-parse HEAD)"
 
   perf-gates:
     name: perf smoke + capacity calibration
@@ -3241,10 +3299,9 @@ jobs:
           done
       - name: Bring up the served eval stack
         run: |
-          bash scripts/ci/provision-compose-agid-verdict_selftest.sh
           # --build so we exercise THIS commit's image, not a stale pulled :latest.
+          # The one-shot signer-init service installs the signer's AGID trust itself.
           docker compose -f deploy/docker/docker-compose.yml up -d --build
-          bash scripts/ci/provision-compose-agid-verdict.sh deploy/docker/docker-compose.yml
           # Fail loud: poll /readyz and, if the control plane never serves within the
           # budget, dump the stack logs and FAIL the job (do not silently proceed to a
           # curl that connection-refuses). The control plane self-heals a first-boot
@@ -3871,10 +3928,8 @@ jobs:
       - name: Start the seeded demo stack
         working-directory: .
         run: |
-          # Start the control plane and its dependencies first. The seed waits
-          # for health, which cannot arrive before signer-local trust is installed.
-          docker compose -f deploy/demo/docker-compose.yml up -d --build trstctl
-          bash scripts/ci/provision-compose-agid-verdict.sh deploy/demo/docker-compose.yml
+          # The one-shot signer-init service installs signer-local trust; the seed
+          # waits for health, which cannot arrive before that trust exists.
           docker compose -f deploy/demo/docker-compose.yml up -d --build
 
       - name: Wait for the control plane

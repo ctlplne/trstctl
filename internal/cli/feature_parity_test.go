@@ -463,8 +463,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// C0385 adds the three `attestation-challenge` commands (926).
 	// The tenant single-operator setting adds `tenant single-operator get` and `set` (928).
 	// Tenant-held provider permissions add `tenant provider-permissions get` and `set` (930).
-	if len(out) != 930 {
-		t.Fatalf("CLI commands = %d, want 926", len(out))
+	// The governed release of uncertain deliveries adds `uncertain-deliveries list` and `release` (932).
+	if len(out) != 932 {
+		t.Fatalf("CLI commands = %d, want 932", len(out))
 	}
 	return out
 }

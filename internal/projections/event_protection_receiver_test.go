@@ -3,6 +3,7 @@
 package projections_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -169,6 +170,10 @@ func runPreparationReceiverFixtureMode(t *testing.T, interrupt, missingCustody, 
 	activated, found, err := log.EventByID(t.Context(), request.KeyID)
 	if err != nil || !found || activated.Actor != nil || activated.Protection != nil {
 		t.Fatalf("public activation copied personal attribution or became recursively encrypted: %v", err)
+	}
+	// C0543: new activations name the request by event ID only.
+	if activated.SchemaVersion != eventprivacy.ActivatedSchemaV2 || bytes.Contains(activated.Data, []byte("sequence")) {
+		t.Fatalf("activation is not version 2 without a stream position: v%d %s", activated.SchemaVersion, activated.Data)
 	}
 	private, err := record(actorCtx, events.Event{Type: projections.EventOwnerCreated, TenantID: tenantA, Data: ownerCreated("aaaaaaaa-0000-0000-0000-000000000001", "private-owner")})
 	if err != nil || private.Protection == nil || private.Actor == nil {

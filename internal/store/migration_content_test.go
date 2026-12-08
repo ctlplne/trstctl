@@ -70,6 +70,47 @@ func testMigration0286RetainsCACeremonyEffectSchema(t *testing.T) {
 		})
 }
 
+func testMigration0586AdmitsReferenceReleaseSchema(t *testing.T) {
+	const stable = `SELECT tenant_id::text,ceremony_id::text,key_id::text,certificate_id::text,
+		event_id,event_schema_version,encode(COALESCE(event_payload,''::bytea),'hex'),payload_sha256,status
+		FROM ca_ceremony_effect_commands ORDER BY tenant_id,ceremony_id`
+	insert := `INSERT INTO ca_ceremony_effect_commands
+		(tenant_id,ceremony_id,key_id,certificate_id,operation,event_id,event_time,
+		 event_schema_version,event_actor,actor_sha256,event_payload,payload_sha256)
+		VALUES ($1,$2,$3,$4,'release_managed_ca_leaf',$5,now(),$6,$7,$8,$9,$10)`
+	row := func(ctx context.Context, pool *pgxpool.Pool, tenantID string, n, version int) error {
+		actor, payload := []byte(`{"subject":"operator"}`), []byte(fmt.Sprintf(`{"release":%d}`, n))
+		return func() error {
+			_, err := pool.Exec(ctx, insert, tenantID, fmt.Sprintf("58600000-0000-4000-8000-%012d", n),
+				fmt.Sprintf("58610000-0000-4000-8000-%012d", n), fmt.Sprintf("58620000-0000-4000-8000-%012d", n),
+				fmt.Sprintf("migration-0586-%d", n), version, actor, crypto.SHA256Hex(actor), payload, crypto.SHA256Hex(payload))
+			return err
+		}()
+	}
+	runPopulatedDefaultMigrationHarness(t, 586, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if err := row(ctx, pool, tenantID, i+1, 2+i); err != nil {
+					t.Fatalf("seed pre-0586 release claim: %v", err)
+				}
+			}
+			if err := row(ctx, pool, tenantA, 9, 4); err == nil {
+				t.Fatal("before 0586 a version 4 release claim was accepted")
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			if err := row(ctx, pool, tenantA, 3, 4); err != nil {
+				t.Fatalf("0586 rejected a version 4 release claim: %v", err)
+			}
+			if err := row(ctx, pool, tenantB, 4, 5); err == nil {
+				t.Fatal("0586 accepted an unknown release event schema")
+			}
+			if err := row(ctx, pool, tenantB, 5, 1); err == nil {
+				t.Fatal("0586 accepted a version 1 release event schema")
+			}
+		})
+}
+
 func testMigration0283ClaimsExistingCASignerHandles(t *testing.T) {
 	const stable = `SELECT id::text, tenant_id::text, common_name, status, signer_handle
 		FROM ca_authorities ORDER BY tenant_id, id`
@@ -1333,6 +1374,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	582: true, // TestMigration0582KeepsEmergencyRowsAndMarksNoneSoleOperator
 	583: true, // TestMigration0583KeepsRulesAndStandingApprovalsAndMarksNoneSoleOperator
 	584: true, // TestMigration0584KeepsTokensAndMarksThemApiOrigin
+	586: true, // TestMigrationDataContentBackfills/0586_ca_release_schema_admits_v4
 }
 
 func TestMigration0184BackfillsCTWatchlistAuthorityWithoutLosingCheckpointsAUD70(t *testing.T) {
@@ -2630,6 +2672,7 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0574_federation_peers_start_without_tenant_holds", testMigration0574FederationPeersStartWithoutTenantHolds)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
 	t.Run("0286_ca_release_schema_preserves_v2", testMigration0286RetainsCACeremonyEffectSchema)
+	t.Run("0586_ca_release_schema_admits_v4", testMigration0586AdmitsReferenceReleaseSchema)
 	t.Run("0283_ca_signer_claims_existing_authorities", testMigration0283ClaimsExistingCASignerHandles)
 	t.Run("0272_browser_oidc_binding_starts_unclaimed", testMigration0272BrowserOIDCBindingStartsUnclaimed)
 	t.Run("0268_tenant_member_sequence_starts_unclaimed", testMigration0268TenantMemberSequenceStartsUnclaimed)

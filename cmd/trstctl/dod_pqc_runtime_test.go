@@ -86,6 +86,8 @@ type dodPQCRuntime struct {
 	cfg        *config.Config
 	root       string
 	env        []string
+	// controlLogs returns the launched control plane's combined output.
+	controlLogs func() string
 }
 
 func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, string, *proof.ExternalSubstrate)) (*dodPQCRuntime, *proof.ShippedProcess, *proof.ExternalSubstrate) {
@@ -155,11 +157,7 @@ func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, 
 	// log says what it was doing. Keep its tail on any failure.
 	t.Cleanup(func() {
 		if t.Failed() {
-			logs := control.Logs()
-			if len(logs) > 16<<10 {
-				logs = logs[len(logs)-16<<10:]
-			}
-			t.Logf("control plane log tail:\n%s", logs)
+			t.Logf("control plane log tail:\n%s", dodPQCLogTail(control.Logs(), 16<<10))
 		}
 	})
 	baseURL := "http://127.0.0.1:" + strconv.Itoa(serverPort)
@@ -167,7 +165,7 @@ func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, 
 	dodRightSizeWaitHealthy(t, client, baseURL, control)
 	return &dodPQCRuntime{
 		baseURL: baseURL, token: token, keygenAdmin: keygenAdmin, agentAdmin: agentAdmin, caFile: cfg.CA.CertFile,
-		client: client, cfg: cfg, root: root, env: env,
+		client: client, cfg: cfg, root: root, env: env, controlLogs: control.Logs,
 	}, control, external
 }
 
@@ -236,11 +234,7 @@ func dodRunMultiKeySPIFFEProof(t *testing.T) {
 	if err := dodPQCEnableKeyGeneration(consentCtx, runtime.client, runtime.baseURL, runtime.keygenAdmin, 500*time.Millisecond); err != nil {
 		// Say what the control plane was doing: a consent that times out is a
 		// server that was busy, and only its own log names with what.
-		logs := control.Logs()
-		if len(logs) > 16<<10 {
-			logs = logs[len(logs)-16<<10:]
-		}
-		t.Fatalf("%v\ncontrol plane log tail:\n%s", err, logs)
+		t.Fatalf("%v\ncontrol plane log tail:\n%s", err, dodPQCLogTail(control.Logs(), 16<<10))
 	}
 	dodPQCWaitForSocket(t, runtime.cfg.Protocols.SPIFFE.SocketPath)
 	connection, err := grpc.NewClient("unix://"+runtime.cfg.Protocols.SPIFFE.SocketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -787,8 +781,50 @@ func dodPQCWaitProgress(t *testing.T, runtime *dodPQCRuntime, runID string, acce
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	t.Fatalf("PQC progress did not converge: %s", last)
+	// A progress poll every 150 ms writes one successful http_request line each,
+	// which fills a bounded tail within seconds and hides what the server and
+	// the relay were doing. Print both logs without the successful requests.
+	relayLog, _ := os.ReadFile(filepath.Join(runtime.root, "network-relay.log"))
+	t.Fatalf("PQC progress did not converge: %s\ncontrol plane log (without successful requests):\n%s\nnetwork relay log:\n%s",
+		last, dodPQCLogTail(runtime.controlLogs(), 16<<10), dodPQCLogTail(string(relayLog), 8<<10))
 	return nil
+}
+
+// dodPQCLogTail returns the last limit bytes of logs with the structured
+// access-log lines of successful requests removed. Errors, warnings and every
+// non-request line stay.
+func dodPQCLogTail(logs string, limit int) string {
+	kept := make([]string, 0, 64)
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, `"msg":"http_request"`) && strings.Contains(line, `"level":"INFO"`) &&
+			(strings.Contains(line, `"status":200,`) || strings.Contains(line, `"status":201,`) || strings.Contains(line, `"status":202,`)) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	out := strings.Join(kept, "\n")
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out
+}
+
+func TestPQCLogTailDropsSuccessfulRequestsOnly(t *testing.T) {
+	logs := strings.Join([]string{
+		`{"level":"INFO","msg":"http_request","status":200,"route":"/api/"}`,
+		`{"level":"WARN","msg":"outbox delivery failed","destination":"x"}`,
+		`{"level":"ERROR","msg":"http_request","status":503,"route":"/api/"}`,
+		`{"level":"INFO","msg":"http_request","status":499,"route":"/api/"}`,
+		`plain startup line`,
+	}, "\n")
+	got := dodPQCLogTail(logs, 1<<10)
+	if strings.Contains(got, `"status":200`) || !strings.Contains(got, "outbox delivery failed") ||
+		!strings.Contains(got, `"status":503`) || !strings.Contains(got, `"status":499`) || !strings.Contains(got, "plain startup line") {
+		t.Fatalf("filtered tail = %q", got)
+	}
+	if tail := dodPQCLogTail(strings.Repeat("a", 100), 10); len(tail) != 10 {
+		t.Fatalf("limit not applied: %d", len(tail))
+	}
 }
 
 func number(value any) int {

@@ -462,6 +462,54 @@ the customer's current state. Wait for the work to finish, respect the
 `Retry-After` response header, and retry with the same `Idempotency-Key`.
 A busy response does not mean suspension or deletion has been accepted.
 
+A different refusal, HTTP 409 `customer_outcome_uncertain`, means nothing is
+running. A control-plane delivery was sent, its result was lost, and the remote
+system may still be acting on it. The response names the outbox row, its
+destination, how long ago it was queued and how many attempts are unresolved.
+It carries no `Retry-After` header because it does not clear by itself:
+retrying, waiting or a later successful delivery will not clear it. Do not edit
+the queue to force it. What remains after the proofs listed below is cleared only
+by an **operator release**, an approved and audited command that names exactly what
+it clears.
+
+Release it in four steps:
+
+1. **List what blocks.** The customer's administrator runs
+   `trstctl-cli uncertain-deliveries list` (`GET /api/v1/uncertain-deliveries`). Each
+   entry shows the customer's own reference, the destination, what the delivery was
+   for, how many attempts are unresolved, its age and whether it blocks
+   offboarding and restore. A provider operator reads the same list with
+   `GET /provider/v1/tenants/{id}/uncertain-deliveries`.
+2. **Check with the remote owner.** Confirm in the external CA, secret store, cloud
+   or ticketing system what the call did. The release records that the remote
+   system may have completed the work; it does not undo it.
+3. **Request the release.** `trstctl-cli uncertain-deliveries release <ref> --reason
+   "..." --acknowledge "the remote system may have completed this work"`
+   (`POST /api/v1/uncertain-deliveries/{ref}/release`, or
+   `POST /provider/v1/tenants/{id}/uncertain-deliveries/{ref}/release`). This opens an
+   approval request bound to the exact markers on the row and releases nothing.
+4. **Approve, then execute.** Another administrator approves it with
+   `trstctl-cli approval-requests approve`. A tenant with a single operator and
+   single-operator mode on approves its own request with the single-operator mark.
+   Then repeat the release command with `--approval-request-id`; it clears exactly the
+   markers named in the request. If a marker was added or resolved in between, the
+   release answers 409 and you request a fresh review.
+
+A row is refused while its worker may still be running: it must not be leased and
+its newest marker must be older than the delivery timeout plus one lease. That
+is a guard against live work, never a timer that releases. For a job claimed by an
+agent, the release abandons each attempt that lacks a verified receipt and records
+that as an operator abandon, which is not an agent receipt. It is refused while the
+agent is still enrolled and within its lease.
+
+A provider may list and request a release only when the customer allows the
+`release` class of provider permission (`trstctl-cli tenant provider-permissions set`);
+it is refused by default for a claimed tenant. The customer's own approval rule
+still decides the release, and a token minted on the deployment host
+(`origin: host_cli`) cannot do it for a claimed tenant. The release is recorded in
+the customer's history as `outbox.uncertain_delivery.released` with who asked, who
+approved, why, the destination and the exact markers.
+
 If the lifecycle request loses its database connection, a retained suspension
 event does not prove that the customer is suspended. The final state change and
 its replay both exclude admitted work and check unresolved remote attempts.
@@ -470,15 +518,26 @@ retained event alone as successful suspension or erasure.
 
 Control-plane deliveries retain a separate durable token for each receiver
 invocation. The refusal identifies the outbox row, destination and unresolved
-attempt count. The original invocation clears its token only after completed
-delivery or a proven refusal before receiver I/O. Losing the worker process,
-database session, response or lease does not prove that the remote system stopped;
-neither does a successful later retry. Retention and backup/restore preserve that
-uncertainty. Older unfinished deliveries and multi-attempt successes without
-per-attempt evidence remain unknown after upgrade. Do not remove these records
-or treat repeated HTTP503 responses as permission to force deletion. An unknown
-remote outcome needs receiver-specific reconciliation; generic retry alone cannot
-establish it.
+attempt count. The original invocation clears its token only on evidence:
+completed delivery; a proven failure before any request byte reached the
+receiver (a refused egress policy, missing configuration, DNS failure, refused
+or timed-out connection, or a failed TLS handshake including certificate
+verification); a step that runs wholly inside the control plane and has
+returned, such as certificate issuance and renewal, fleet reissuance batches
+and CRL publication; or, for notification channels only, any HTTP reply from
+the receiver, even an error status, or an SMTP reply, because the receiver
+answered and so handled or refused the message. The delivery still retries or
+fails by its normal policy. A reset, timeout or lost connection after the
+request was written stays uncertain. Calls to an external CA, a secret store, a
+cloud service or an agent also stay uncertain on an error reply, because the
+remote side may still be executing. No timer ever releases a token. Losing the
+worker process, database session, response or lease does not prove that the
+remote system stopped; neither does a successful later retry. Retention and
+backup/restore preserve that uncertainty. Older unfinished deliveries and
+multi-attempt successes without per-attempt evidence remain unknown after
+upgrade. Do not remove these records or treat repeated refusals as permission
+to force deletion. An unknown remote outcome needs receiver-specific
+reconciliation; generic retry alone cannot establish it.
 
 A successful control-plane connector deployment records the completing invocation
 in its delivery event. Recovery can replay that event to release the same hold

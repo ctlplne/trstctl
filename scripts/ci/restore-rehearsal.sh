@@ -268,10 +268,16 @@ if ! python3 "$REPO_ROOT/scripts/ci/wait_outbox_terminal.py" "$A_PG_ID" "$TENANT
 	# Say what the delivery was waiting on: the row's closed error class and
 	# the server's own warnings. Neither carries payloads or credentials.
 	docker exec "$A_PG_ID" psql -XAt -U postgres -d postgres -c \
-		"SELECT destination, status, attempts, coalesce(last_error,''), cardinality(receiver_pending_ids), next_attempt_at - now() FROM outbox WHERE tenant_id='$TENANT' ORDER BY id" >&2 || true
+		"SELECT destination, status, attempts, coalesce(last_error,''), cardinality(receiver_pending_ids), next_attempt_at - now(), coalesce(worker_id,''), lease_until, receiver_pending_ids FROM outbox WHERE tenant_id='$TENANT' ORDER BY id" >&2 || true
 	# The server logs JSON by default: match its "level" field as well as the
 	# text-handler spellings, or this prints nothing and hides the cause.
 	grep -E '"level":"(WARN|ERROR)"|level=(WARN|ERROR)| WARN | ERROR ' "$ROOT/a.log" | cut -c1-600 | tail -40 >&2 || true
+	# A delivered row that still holds a receiver token had an earlier attempt
+	# that neither completed nor failed visibly (attempts>1, no warning above).
+	# Print the server's non-request lines so that attempt shows, and the size of
+	# the log so an empty answer is distinguishable from an unwritten log.
+	printf 'a.log: %s bytes; non-request lines follow\n' "$(wc -c < "$ROOT/a.log")" >&2
+	grep -v '"msg":"http_request"' "$ROOT/a.log" | cut -c1-400 | tail -60 >&2 || true
 	fail "instance A CA delivery did not settle before shutdown"
 fi
 stop_server

@@ -673,6 +673,22 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 			catalogPrivacyRule("/risk_accepted", opaque), catalogPrivacyRule("/revocation_event_id", opaque),
 			catalogPrivacyRule("/revocation_sequence", opaque)),
 	})
+	// C0543: version 4 names the mint and revocation by event ID only. It
+	// carries no source_sequence or revocation_sequence; the revocation ID is
+	// present exactly for a revoked host-custody release.
+	catalog = append(catalog, productionPrivacyEventPolicy{
+		ProductionPrivacyEventSchema: ProductionPrivacyEventSchema{EventType: "dependency.released", SchemaVersion: 4},
+		Policy: catalogPrivacyPolicy(catalogPrivacyPayloadShape(
+			`{"tenant_id":"","key_id":"","dependent":{"class":"credential","id":""},"source_event_id":"","serial":"","certificate_sha256":"","revocation_event_id":"","ceremony_id":"","actor":"","approval_event_ids":[""],"reason":"expired-requester-custody-external-use-risk-accepted","risk_accepted":true}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/revocation_event_id"}}),
+			catalogPrivacyRule("/tenant_id", opaque), catalogPrivacyRule("/key_id", opaque),
+			catalogPrivacyRule("/dependent/class", opaque), catalogPrivacyRule("/dependent/id", opaque),
+			catalogPrivacyRule("/source_event_id", opaque), catalogPrivacyRule("/serial", opaque),
+			catalogPrivacyRule("/certificate_sha256", opaque), catalogPrivacyRule("/revocation_event_id", opaque),
+			catalogPrivacyRule("/ceremony_id", opaque), catalogPrivacyRule("/actor", exact),
+			catalogPrivacyRule("/approval_event_ids/*", opaque), catalogPrivacyRule("/reason", opaque),
+			catalogPrivacyRule("/risk_accepted", opaque)),
+	})
 	// C0543: the KEM re-wrap request names its inventory snapshot by the
 	// tenant's keyed stream reference from version 2 on. The field set is
 	// version 1's; only the meaning of inventory_sequence changed.

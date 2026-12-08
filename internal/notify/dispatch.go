@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/branding"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/netsec"
 )
 
 // S10.2 — the notification template. notify already defines the Alert vocabulary and
@@ -68,6 +69,32 @@ func (noReceiverError) Error() string {
 	return "notify: no configured notification receiver; configure a channel and retry delivery"
 }
 func (noReceiverError) SafeDeliveryClass() string { return "notification_receiver_not_configured" }
+
+// settledError marks a delivery failure after which nothing can still be
+// running on a receiver: either nothing was sent, or the receiver replied (even
+// with an error status) and so handled or refused the message. The outbox uses
+// it to release its receiver-pending marker for notification destinations; the
+// row's retry and failure policy is unchanged. A timeout or reset after the
+// request was written is deliberately not settled.
+type settledError struct{ err error }
+
+func (e *settledError) Error() string         { return e.err.Error() }
+func (e *settledError) Unwrap() error         { return e.err }
+func (e *settledError) DeliverySettled() bool { return true }
+
+// Settled marks err as a failure after which no receiver work can be pending.
+func Settled(err error) error {
+	if err == nil || IsSettled(err) {
+		return err
+	}
+	return &settledError{err: err}
+}
+
+// IsSettled reports whether err (or an error it wraps) is settled.
+func IsSettled(err error) bool {
+	var settled interface{ DeliverySettled() bool }
+	return errors.As(err, &settled) && settled.DeliverySettled()
+}
 
 // RoutingPolicy is the tenant-scoped severity-to-channel matrix used at dispatch
 // time. Channel names are matched against Notifier.Name case-insensitively.
@@ -244,7 +271,7 @@ func (d *Dispatcher) Close() {
 func (d *Dispatcher) Dispatch(ctx context.Context, payload []byte) error {
 	var alert Alert
 	if err := json.Unmarshal(payload, &alert); err != nil {
-		return fmt.Errorf("notify: malformed alert payload: %w", err)
+		return Settled(fmt.Errorf("notify: malformed alert payload: %w", err))
 	}
 	// Compatibility callers do not have the outbox envelope. Use a deterministic
 	// synthetic envelope; the served binary always calls DispatchMessage below.
@@ -260,17 +287,17 @@ func (d *Dispatcher) Dispatch(ctx context.Context, payload []byte) error {
 func (d *Dispatcher) DispatchMessage(ctx context.Context, message DeliveryMessage) error {
 	if strings.TrimSpace(message.TenantID) == "" || strings.TrimSpace(message.Destination) == "" ||
 		strings.TrimSpace(message.IdempotencyKey) == "" || len(message.Payload) == 0 {
-		return fmt.Errorf("notify: delivery message requires tenant, destination, idempotency key, and payload")
+		return Settled(fmt.Errorf("notify: delivery message requires tenant, destination, idempotency key, and payload"))
 	}
 	var alert Alert
 	if err := json.Unmarshal(message.Payload, &alert); err != nil {
-		return fmt.Errorf("notify: malformed alert payload: %w", err)
+		return Settled(fmt.Errorf("notify: malformed alert payload: %w", err))
 	}
 	if alert.TenantID == "" {
 		alert.TenantID = message.TenantID
 	}
 	if alert.TenantID != message.TenantID {
-		return fmt.Errorf("notify: alert tenant does not match outbox tenant")
+		return Settled(fmt.Errorf("notify: alert tenant does not match outbox tenant"))
 	}
 	return d.dispatchAlert(ctx, message, alert)
 }
@@ -293,7 +320,8 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		}
 	}()
 	if err != nil {
-		return err
+		// Channel resolution happens before any send.
+		return Settled(err)
 	}
 	if len(channels) == 0 {
 		return noReceiverError{}
@@ -360,8 +388,9 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		perChannelTimeout   = 5 * time.Second
 	)
 	type channelResult struct {
-		index int
-		err   error
+		index   int
+		err     error
+		settled bool
 	}
 	results := make(chan channelResult, len(ready))
 	jobs := make(chan int)
@@ -376,6 +405,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 			defer workers.Done()
 			for index := range jobs {
 				channelCtx, cancel := context.WithTimeout(ctx, perChannelTimeout)
+				channelCtx, sent := netsec.TraceSend(channelCtx)
 				attempt := ready[index]
 				var err error
 				if channel, ok := attempt.notifier.(DeliveryNotifier); ok {
@@ -384,7 +414,9 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 					err = attempt.notifier.Notify(channelCtx, alert)
 				}
 				cancel()
-				results <- channelResult{index: index, err: err}
+				// An error status, a refusal before the request was written, or a
+				// connect-phase failure leaves nothing pending on the receiver.
+				results <- channelResult{index: index, err: err, settled: IsSettled(err) || sent.BeforeSend(err)}
 			}
 		}()
 	}
@@ -398,8 +430,12 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	close(results)
 
 	byIndex := make([]error, len(ready))
+	unsettled := false
 	for result := range results {
 		byIndex[result.index] = result.err
+		if result.err != nil && !result.settled {
+			unsettled = true
+		}
 	}
 	now := time.Now()
 	for index, attempt := range ready {
@@ -420,10 +456,16 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	if len(failed) > 0 {
 		// Other eligible channels have still been attempted. Persist the
 		// actionable local cause without copying transport errors or secrets.
+		var out error
 		if receiptBindingConflict {
-			return notificationReceiptBindingError{}
+			out = notificationReceiptBindingError{}
+		} else {
+			out = fmt.Errorf("notify: %d channel(s) failed: %s", len(failed), strings.Join(failed, "; "))
 		}
-		return fmt.Errorf("notify: %d channel(s) failed: %s", len(failed), strings.Join(failed, "; "))
+		if !unsettled {
+			return Settled(out)
+		}
+		return out
 	}
 	return nil
 }

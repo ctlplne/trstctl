@@ -672,10 +672,10 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 		if err != nil {
 			return nil, status.Errorf(codes.Unavailable, "CA re-protection result could not be bound to its reviewed plan: %v", err)
 		}
-		// The receipt is named by the job ID the agent signed, so the stored
-		// statement and its ID agree without the control plane's row ID.
+		// The receipt ID names the job by the tenant's reference (C0543); the
+		// validator resolves it to the number the agent signed and compares that
+		// with the statement, so no raw row ID is written.
 		signed := jobReceiptStatement(info, req)
-		cutover.ReceiptID = fmt.Sprintf("agent-job:%d:%d:verified", signed.JobID, req.Attempt)
 		cutover.ReceiptStatement = string(signed.Canonical())
 		cutover.ReceiptSignature = base64.StdEncoding.EncodeToString(req.Signature)
 		cutover.ReceiptSignerFingerprint = info.FingerprintSHA256

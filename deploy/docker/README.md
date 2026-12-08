@@ -7,8 +7,6 @@ Need a populated live-demo environment instead? Use
 [`deploy/demo`](../demo/README.md):
 
 ```bash
-docker compose -f deploy/demo/docker-compose.yml up -d --build trstctl
-bash scripts/ci/provision-compose-agid-verdict.sh deploy/demo/docker-compose.yml
 docker compose -f deploy/demo/docker-compose.yml up -d --build
 ```
 
@@ -20,26 +18,31 @@ PostgreSQL/NATS wiring without demo fixtures.
 ## Evaluate with Docker Compose
 
 ```bash
-docker compose -f deploy/docker/docker-compose.yml up -d --build trstctl
-bash scripts/ci/provision-compose-agid-verdict.sh deploy/docker/docker-compose.yml
-docker compose -f deploy/docker/docker-compose.yml up -d --wait --wait-timeout 180
+docker compose -f deploy/docker/docker-compose.yml up -d --build --wait --wait-timeout 180
 ```
 
 On first boot, the control plane seals an AGID verdict key and exports its
 public half, then refuses to serve until the isolated signer trusts that exact
-public key. The explicit second command performs the signer-local one-shot
-ceremony for this disposable evaluation stack. It carries no private key into
-the signer and does not enable trust-floor writes over RPC. For production,
-review the exported public binding and provision signer trust under your own
-operator procedure; this CI helper deliberately automates the eval step.
+public key. Two one-shot services run before the control plane for this
+disposable evaluation stack: **verdict-key-init** (`trstctl --export-agid-verdict-key`)
+publishes the public half, then **signer-init** runs the signer's own
+`--agid-provision-verdict-pem` command, with the signer's key store mounted
+read-write and the control plane's data volume read-only, so it reads one public
+file. It carries no private key into the signer and does not enable trust-floor
+writes over RPC. The control plane starts only after both, so it does not restart. For
+production, review the exported public binding and provision signer trust under
+your own operator procedure (Helm prints the exact command).
 
-This assembles seven Compose services (one exits after key generation):
+This assembles Compose services (four exit after a one-time job):
 
 - **postgres** — PostgreSQL 16 (the read store; AN-1), health-gated.
 - **nats** — NATS 2.10 with JetStream enabled (the event spine; AN-2).
 - one-shot **oidc-keys** service — creates the stable evaluation IdP keypair.
 - separate **signer** service — owns private-key operations and exposes no TCP
   port; the control plane reaches it only through the shared UDS (AN-4).
+- one-shot **verdict-key-init** and **signer-init** services — publish the
+  control plane's public AGID verdict key and run the signer's own trust
+  one-shot (see above), then exit.
 - **trstctl** — the control plane, built from `deploy/docker/Dockerfile`,
   starting only once Postgres and NATS report healthy.
 - loopback-only **eval-oidc** service — automatically authenticates one disposable

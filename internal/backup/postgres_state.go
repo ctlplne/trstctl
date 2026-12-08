@@ -1423,6 +1423,7 @@ func postgresStateRestoreOrder() ([]string, error) {
 		// agents were handed and what they reported back.
 		"agent_job_receipts",
 		"agent_job_attempt_bindings",
+		"agent_job_operator_releases",
 		// A122: ISE CSR IDs per job; no foreign key, restored beside the
 		// attempt bindings.
 		"agent_job_appliance_references",

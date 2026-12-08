@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/crypto"
@@ -54,6 +55,13 @@ func runAgentTrustProvision(path, floorDir string) error {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return errors.New("AGID trust binding has trailing data or exceeds 1 MiB")
 	}
+	return applyAgentTrustBinding(binding, floorDir)
+}
+
+// applyAgentTrustBinding validates a decoded binding's key and writes the trust
+// into the signer-local floor. Both one-shot entry points end here, so a binding
+// built from a PEM file is held to exactly the checks a JSON binding is.
+func applyAgentTrustBinding(binding agentTrustBinding, floorDir string) error {
 	for _, value := range []string{binding.KeyID, binding.TenantID, binding.AuthRef, binding.Method} {
 		if value != strings.TrimSpace(value) {
 			return errors.New("AGID trust binding contains a non-canonical identifier")
@@ -108,4 +116,69 @@ func runAgentTrustProvision(path, floorDir string) error {
 		return errors.New("AGID trust binding kind must be root_anchor, attestor, or reachability_key")
 	}
 	return nil
+}
+
+// verdictPEMPollInterval is how often --agid-provision-wait looks for the file.
+const verdictPEMPollInterval = 500 * time.Millisecond
+
+// maxVerdictPEMBytes bounds the exported public key file: one SubjectPublicKeyInfo PEM.
+const maxVerdictPEMBytes = 64 << 10
+
+// runVerdictPEMProvision installs the control plane's exported public verdict
+// key as the signer's reachability trust. It is the same one-shot as
+// --agid-provision-trust for a reachability_key binding; the signer builds the
+// binding itself from the PEM, so a deployment whose signer image has no shell
+// or scripting runtime (the Compose signer-init service) needs nothing else. It
+// reads a file and writes the signer's own trust floor; no RPC is involved.
+func runVerdictPEMProvision(pemPath, keyID, floorDir string, wait time.Duration) error {
+	if pemPath == "" || keyID == "" || floorDir == "" {
+		return errors.New("AGID verdict provisioning requires --agid-provision-verdict-pem, --agid-verdict-key-id and --keystore")
+	}
+	if wait < 0 || wait > 10*time.Minute {
+		return errors.New("--agid-provision-wait must be between 0 and 10m")
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		raw, err := readVerdictPEM(pemPath)
+		if err == nil {
+			return applyAgentTrustBinding(agentTrustBinding{Kind: "reachability_key", KeyID: keyID, PublicKeyPEM: string(raw)}, floorDir)
+		}
+		if !errors.Is(err, os.ErrNotExist) || !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(verdictPEMPollInterval)
+	}
+}
+
+// readVerdictPEM reads the exported public key from a regular file, or from
+// standard input when path is "-" (a signer container with no shell and a
+// read-only root takes the reviewed PEM through `kubectl exec -i`).
+func readVerdictPEM(path string) ([]byte, error) {
+	if path == "-" {
+		return readBoundedVerdictPEM(os.Stdin)
+	}
+	f, err := os.Open(path) // #nosec G304 -- explicit operator-selected public input
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxVerdictPEMBytes {
+		return nil, errors.New("AGID verdict public key must be a non-empty regular PEM file of at most 64 KiB")
+	}
+	return readBoundedVerdictPEM(f)
+}
+
+func readBoundedVerdictPEM(r io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxVerdictPEMBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw) > maxVerdictPEMBytes {
+		return nil, errors.New("AGID verdict public key must be a non-empty PEM of at most 64 KiB")
+	}
+	return raw, nil
 }

@@ -6,11 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
-	"trstctl.com/trstctl/internal/breakglass"
 	"trstctl.com/trstctl/internal/config"
-	"trstctl.com/trstctl/internal/crypto"
 )
 
 func TestServedMemberOffboardRequiresRoleAssignment(t *testing.T) {
@@ -134,35 +131,5 @@ func TestServedMemberAuthorityAllowsHeldRolesForNewMember(t *testing.T) {
 		operator, "member-unknown-offboard", map[string]any{"reason": "removed"})
 	if code != http.StatusForbidden {
 		t.Fatalf("unknown member offboard = %d, want 403; body=%s", code, body)
-	}
-}
-
-func TestServedMemberAuthorityPreservesConfiguredEmergencyAdministrator(t *testing.T) {
-	svc := breakglass.NewAdminService(breakglass.AdminConfig{
-		Enabled: true, TenantID: servedTestTenant,
-		Params: crypto.Argon2idParams{MemoryKiB: 1024, Iterations: 1, Parallelism: 1, SaltLen: 16, KeyLen: 32},
-	})
-	if err := svc.SetPassword("recovery-admin", []byte("local-test-password")); err != nil {
-		t.Fatal(err)
-	}
-	h := newOperatingServedHarness(t, config.Protocols{}, func(deps *Deps) {
-		deps.APIOptions = append(deps.APIOptions, api.WithBreakglassAdmin(svc))
-	})
-	admin := seedServedAPIToken(t, t.Context(), h.store, h.tenant, "member-admin", []string{string(authz.Wildcard)})
-	for _, test := range []struct {
-		name, method, path string
-		body               any
-	}{
-		{name: "offboard", method: http.MethodPost, path: "/api/v1/access/members/recovery-admin/offboard",
-			body: map[string]string{"reason": "completed access review"}},
-		{name: "replace", method: http.MethodPut, path: "/api/v1/access/members/recovery-admin",
-			body: map[string]any{"roles": []string{"viewer"}, "source": "manual"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			code, body := doBearer(t, h.ts, test.method, test.path, admin, "member-emergency-"+test.name, test.body)
-			if code != http.StatusForbidden {
-				t.Fatalf("emergency administrator member change = %d, want 403; body=%s", code, body)
-			}
-		})
 	}
 }

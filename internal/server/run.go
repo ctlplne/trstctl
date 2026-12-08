@@ -200,6 +200,10 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 				return err
 			}
 			serverOwnsLog = true
+			if err := recordAutoProvisionedTrust(ctx, st, log, cfg.Signer.KeyStoreDir); err != nil {
+				_ = srv.shutdownForRun(ctx)
+				return err
+			}
 			logger.Info("control plane assembled",
 				slog.String("addr", cfg.Server.Addr), slog.String("tls_mode", cfg.Server.TLS.Mode))
 
@@ -926,6 +930,12 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 	if err != nil {
 		return Deps{}, fmt.Errorf("server.metrics_token_file: %w", err)
 	}
+	var autoTrust *signerTrustOneShot
+	if signer.topology == "child" {
+		if autoTrust, err = newChildSignerTrustOneShot(cfg); err != nil {
+			return Deps{}, err
+		}
+	}
 	if custodyCore == nil {
 		custodyCore, err = newRunTenantCustodyCore(cfg, st, sec.kek, signer.signer)
 		if err != nil {
@@ -1005,7 +1015,10 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		RestoreDrillRPO:      drillRPO,
 		RestoreDrillRTO:      drillRTO,
 		Store:                st, Log: log, Signer: signer.signer, SignerMode: signer.topology, SignTokenProvider: signer.tokenProvider, TenantApprovalProvider: signer.tenantApproval,
-		SignerKeyStoreDir:      cfg.Signer.KeyStoreDir,
+		SignerKeyStoreDir:     cfg.Signer.KeyStoreDir,
+		AutoSignerTrust:       autoTrust,
+		FirstRun:              firstRunSettingsForRun(cfg),
+		AuthSessionSecretFile: cfg.Auth.SessionSecretFile, AuthLocal: cfg.Auth.Local,
 		ManagedKeyCustody:      managedKeyCustodyFromConfig(cfg.ManagedKeys),
 		EgressGuard:            egressGuard,
 		ServiceNowBindings:     serviceNowBindingsFromConfig(cfg.ITSM.ServiceNow),
@@ -1788,6 +1801,8 @@ func (w runtimeWorker) Stop() {
 func leaderRuntimeWork(srv *Server) func(context.Context) {
 	return func(workCtx context.Context) {
 		workers := []runtimeWorker{
+			// First run: the default organization and the one-time setup link.
+			startRuntimeWorker(workCtx, srv.RunFirstRun),
 			startRuntimeWorker(workCtx, srv.RunDispatcher),
 			startRuntimeWorker(workCtx, srv.RunRetention),
 			startRuntimeWorker(workCtx, srv.RunAuditAnchoring),

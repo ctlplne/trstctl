@@ -239,7 +239,7 @@ func (o *TenantOffboarder) executeQuiesced(ctx context.Context, service *Service
 			return ErrMutationConflict
 		}
 		if err != nil {
-			return fmt.Errorf("%w: complete tenant erasure: %v", ErrMutationPersistence, err)
+			return fmt.Errorf("%w: complete tenant erasure: %w", ErrMutationPersistence, err)
 		}
 		if o.afterErase != nil {
 			if err := o.afterErase(); err != nil {

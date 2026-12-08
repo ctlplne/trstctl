@@ -261,7 +261,7 @@ func (c plainWebhook) Notify(ctx context.Context, alert notify.Alert) error {
 	defer func() { _ = resp.Body.Close() }()
 	_ = secret.DrainBounded(resp.Body, 1024)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("tenant channel %q: endpoint returned HTTP %d", c.id, resp.StatusCode)
+		return notify.Settled(fmt.Errorf("tenant channel %q: endpoint returned HTTP %d", c.id, resp.StatusCode))
 	}
 	return nil
 }

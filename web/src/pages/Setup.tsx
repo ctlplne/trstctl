@@ -1,0 +1,194 @@
+import { useEffect, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { Link } from "react-router-dom";
+import { Eyebrow } from "@/components/typography";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { BrandMark } from "@/components/BrandMark";
+import { ErrorState } from "@/components/StatePrimitives";
+import { bootstrapApi } from "@/lib/bootstrapApi";
+import { translateNow } from "@/i18n/I18nProvider";
+
+/** codeFromFragment reads the one-time setup code from the URL fragment
+ * (#code=...). A fragment is never sent to the server, so the code does not
+ * reach access logs or a Referer header; it is only ever POSTed in the body. */
+export function codeFromFragment(hash: string): string {
+  const fragment = hash.startsWith("#") ? hash.slice(1) : hash;
+  for (const part of fragment.split("&")) {
+    const [key, ...rest] = part.split("=");
+    if (key === "code") {
+      try {
+        return decodeURIComponent(rest.join("="));
+      } catch {
+        return "";
+      }
+    }
+  }
+  return "";
+}
+
+const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
+
+/** Setup is the "Claim this install" screen: the first administrator proves
+ * control of the server with the setup link and chooses a passphrase. Nothing
+ * secret is kept in localStorage, sessionStorage, the URL or the query string. */
+export function Setup() {
+  const [initialCode] = useState(() => codeFromFragment(window.location.hash));
+  // One Idempotency-Key per opened form, so a retry after a lost response is
+  // recognized by the server instead of repeating the claim.
+  const idempotencyKey = useRef<string>("");
+  if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
+
+  useEffect(() => {
+    // Take the code out of the address bar and the history entry as soon as it
+    // is in memory.
+    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+
+  const schema = z
+    .object({
+      code: z.string().trim().min(1, translateNow("auth.setup.codeRequired")),
+      username: z
+        .string()
+        .trim()
+        .regex(USERNAME, translateNow("auth.setup.usernameInvalid")),
+      // Passphrase whitespace belongs to the credential; never trim it.
+      passphrase: z.string().refine((value) => Array.from(value).length >= 12, translateNow("auth.setup.passphraseShort")),
+      confirm: z.string(),
+    })
+    .refine((values) => values.passphrase === values.confirm, { message: translateNow("auth.setup.confirmMismatch"), path: ["confirm"] })
+    .refine((values) => values.passphrase.toLowerCase() !== values.username.toLowerCase(), {
+      message: translateNow("auth.setup.passphraseIsName"),
+      path: ["passphrase"],
+    });
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors, isSubmitting },
+  } = useForm<z.infer<typeof schema>>({
+    resolver: zodResolver(schema),
+    defaultValues: { code: initialCode, username: "", passphrase: "", confirm: "" },
+  });
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [alreadyDone, setAlreadyDone] = useState(false);
+
+  const submit = handleSubmit(async (values) => {
+    setSubmitError(null);
+    let claimed = false;
+    try {
+      const response = await fetch("/setup/claim", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": idempotencyKey.current },
+        body: JSON.stringify({ code: values.code, username: values.username, passphrase: values.passphrase }),
+      });
+      if (response.ok) {
+        const body = (await response.json().catch(() => null)) as { status?: string } | null;
+        if (body?.status === "already_set_up") {
+          setAlreadyDone(true);
+          return;
+        }
+        await bootstrapApi.me();
+        claimed = true;
+      } else if (response.status === 422) {
+        const problem = (await response.json().catch(() => null)) as { detail?: string } | null;
+        setSubmitError(problem?.detail ?? translateNow("auth.setup.unavailable"));
+      } else {
+        setSubmitError(
+          translateNow(
+            response.status === 401
+              ? "auth.setup.rejected"
+              : response.status === 429
+                ? "auth.setup.rateLimited"
+                : response.status === 409
+                  ? "auth.setup.nameTaken"
+                  : "auth.setup.unavailable",
+          ),
+        );
+      }
+    } catch {
+      setSubmitError(translateNow("auth.setup.unavailable"));
+    } finally {
+      // Drop the secrets from the form state whatever happened.
+      reset({ code: "", username: values.username, passphrase: "", confirm: "" });
+      values.code = "";
+      values.passphrase = "";
+      values.confirm = "";
+    }
+    // Reload so every session-bound provider boots from the new session, and
+    // land in the setup wizard.
+    if (claimed) window.location.assign("/wizard");
+  });
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-muted/30 p-6">
+      <div className="w-full max-w-sm space-y-6">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <BrandMark size="md" />
+          <div>
+            <Eyebrow as="p">{translateNow("auth.login.eyebrow")}</Eyebrow>
+            <h1 className="text-heading font-semibold tracking-tight">{translateNow("auth.setup.title")}</h1>
+          </div>
+        </div>
+        <Card className="border-border/90 shadow-elevation1">
+          <CardHeader>
+            <CardTitle>{translateNow("auth.setup.title")}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {alreadyDone ? (
+              <div className="space-y-4" role="status">
+                <p className="text-body">{translateNow("auth.setup.alreadyDone")}</p>
+                <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
+                  {translateNow("auth.setup.toSignIn")}
+                </Link>
+              </div>
+            ) : (
+              <form className="space-y-4" onSubmit={submit} noValidate>
+                <p className="text-body text-muted-foreground">{translateNow("auth.setup.body")}</p>
+                <fieldset disabled={isSubmitting} className="space-y-4">
+                  {!initialCode && (
+                    <Field label={translateNow("auth.setup.code")} description={translateNow("auth.setup.codeHelp")} error={errors.code?.message} required>
+                      {(control) => <Input {...control} {...register("code")} autoComplete="off" autoCapitalize="characters" spellCheck={false} />}
+                    </Field>
+                  )}
+                  <Field
+                    label={translateNow("auth.setup.username")}
+                    description={translateNow("auth.setup.usernameHelp")}
+                    error={errors.username?.message}
+                    required
+                  >
+                    {(control) => <Input {...control} {...register("username")} autoComplete="username" autoCapitalize="none" spellCheck={false} />}
+                  </Field>
+                  <Field
+                    label={translateNow("auth.setup.passphrase")}
+                    description={translateNow("auth.setup.passphraseHelp")}
+                    error={errors.passphrase?.message}
+                    required
+                  >
+                    {(control) => <Input {...control} {...register("passphrase")} type="password" autoComplete="new-password" />}
+                  </Field>
+                  <Field label={translateNow("auth.setup.confirm")} error={errors.confirm?.message} required>
+                    {(control) => <Input {...control} {...register("confirm")} type="password" autoComplete="new-password" />}
+                  </Field>
+                  {submitError && <ErrorState title={translateNow("auth.setup.failed")}>{submitError}</ErrorState>}
+                  <Button type="submit" className="min-h-11 w-full" loading={isSubmitting}>
+                    {translateNow("auth.setup.action")}
+                  </Button>
+                </fieldset>
+              </form>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </main>
+  );
+}
+
+export default Setup;

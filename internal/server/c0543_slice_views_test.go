@@ -92,3 +92,24 @@ func TestC0543CeremonyPurposeShowsTenantPositionsNotStreamPositions(t *testing.T
 		t.Fatalf("an unreadable release purpose leaked: %q", got)
 	}
 }
+
+// C0543: a version 4 release purpose names the mint and revocation by event ID
+// and carries no position, so the REST rendering is the stored text; a v4
+// purpose that does carry one is not shown at all.
+func TestC0543ReferenceReleasePurposeIsShownAsStoredAndCarriesNoPosition(t *testing.T) {
+	v4 := depstate.DependencyReleasedV4{TenantID: c0543TenantA, KeyID: "key-1",
+		SourceEventID: "44444444-4444-4444-8444-444444444444", Serial: "01",
+		CertificateSHA256: strings.Repeat("a", 64), RevocationEventID: "55555555-5555-4555-8555-555555555555",
+		Reason: depstate.ReleaseReasonRevokedUnservedHostCustody, RiskAccepted: true}
+	stored := depstate.ReleasePurposeV4(v4)
+	if shown := shownCeremonyPurpose(c0543TenantA, stored); shown != stored {
+		t.Fatalf("a version 4 purpose was changed: %q", shown)
+	}
+	if strings.Contains(stored, "sequence") {
+		t.Fatalf("stored version 4 purpose names a position: %q", stored)
+	}
+	forged := `release-managed-ca-leaf-v4:{"source_event_id":"x","source_sequence":123456}`
+	if got := shownCeremonyPurpose(c0543TenantA, forged); strings.Contains(got, "123456") {
+		t.Fatalf("a version 4 purpose with a position leaked: %q", got)
+	}
+}

@@ -5,7 +5,6 @@ package reprotect
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -79,11 +78,17 @@ func AuthorizeVerifiedHostResult(ctx context.Context, st *corestore.Store, log *
 	if err != nil || crypto.VerifyLeafSignedByCA(cert.CertificateDER, caDER) != nil {
 		return corestore.CertificateReprotectionCutover{}, ErrCredentialPlanTargetChanged
 	}
+	// The receipt names the job by the tenant's reference, never by the raw
+	// outbox row (C0543).
+	receiptID, ok := corestore.AgentJobVerifiedReceiptID(tenantID, jobID, attempt)
+	if !ok {
+		return corestore.CertificateReprotectionCutover{}, ErrExecutorUnavailable
+	}
 	return corestore.CertificateReprotectionCutover{
 		IdentityID: plan.IdentityID, TargetID: plan.TargetID,
 		OldCertificateID: old.ID, OldFingerprint: old.Fingerprint,
 		NewCertificateID: cert.ID, NewFingerprint: cert.Fingerprint,
 		OldAuthorityID: plan.Job.KeyID, NewAuthorityID: plan.SuccessorAuthorityID,
-		JobID: plan.Job.ID, ReceiptID: fmt.Sprintf("agent-job:%d:%d:verified", jobID, attempt),
+		JobID: plan.Job.ID, ReceiptID: receiptID,
 	}, nil
 }

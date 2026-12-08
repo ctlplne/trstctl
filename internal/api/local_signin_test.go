@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"trstctl.com/trstctl/internal/crypto"
+)
+
+var fastHash = crypto.Argon2idParams{MemoryKiB: 64, Iterations: 1, Parallelism: 1}
+
+func TestLocalHashPoolIsBoundedAndAnswersBusyWithoutWaiting(t *testing.T) {
+	a := &API{localSignIn: newLocalSignIn(&LocalSignInConfig{MaxConcurrentHashes: 2, HashParams: fastHash})}
+	if !a.localSignIn.acquire() || !a.localSignIn.acquire() {
+		t.Fatal("the two configured slots were not free")
+	}
+	if a.localSignIn.acquire() {
+		t.Fatal("a third slot was granted over the bound")
+	}
+	// With the pool full, hashing reports busy at once; it does not queue.
+	if _, busy, err := a.hashPassphrase([]byte("a long enough passphrase")); !busy || err != nil {
+		t.Fatalf("busy=%v err=%v, want busy", busy, err)
+	}
+	rec := httptest.NewRecorder()
+	a.writeHashBusy(rec)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("busy answer = %d %v", rec.Code, rec.Header())
+	}
+	a.localSignIn.release()
+	if hash, busy, err := a.hashPassphrase([]byte("a long enough passphrase")); busy || err != nil || !strings.HasPrefix(hash, "$argon2id$") {
+		t.Fatalf("after a release: %q busy=%v err=%v", hash, busy, err)
+	}
+	a.localSignIn.release()
+	if !a.localSignIn.acquire() {
+		t.Fatal("slots leaked")
+	}
+}
+
+func TestLocalDummyHashUsesTheConfiguredParameters(t *testing.T) {
+	l := newLocalSignIn(&LocalSignInConfig{HashParams: fastHash})
+	if len(l.dummy) == 0 {
+		t.Fatal("no stand-in hash")
+	}
+	if ok, err := crypto.VerifyArgon2id(l.dummy, []byte("not the seed")); err != nil || ok {
+		t.Fatalf("stand-in verified a guess: %v %v", ok, err)
+	}
+	if !strings.Contains(string(l.dummy), "m=64,t=1,p=1") {
+		t.Fatalf("stand-in parameters differ from the real ones: %s", l.dummy)
+	}
+}
+
+func TestLocalPassphrasePolicy(t *testing.T) {
+	for pass, ok := range map[string]bool{
+		"correct horse battery":   true,
+		"twelve chars":            true,
+		"short":                   false,
+		"elevenchars":             false,
+		"            ":            false,
+		"first.admin.first.admin": true,
+		"\xff\xfe\xfd\xfc\xfb\xfa\xf9\xf8\xf7\xf6\xf5\xf4": false,
+	} {
+		if err := checkPassphrase([]byte(pass), "someone"); (err == nil) != ok {
+			t.Errorf("checkPassphrase(%q) = %v, want ok=%v", pass, err, ok)
+		}
+	}
+	if err := checkPassphrase([]byte("First.Admin.User"), "first.admin.user"); err == nil {
+		t.Error("a passphrase equal to the user name was accepted")
+	}
+	if err := checkPassphrase([]byte(strings.Repeat("a", maxPassphraseBytes+1)), "x"); err == nil {
+		t.Error("an over-long passphrase was accepted")
+	}
+}
+
+func TestLocalUsernameNormalizes(t *testing.T) {
+	for in, want := range map[string]string{" Admin.One ": "admin.one", "a@b-c_d": "a@b-c_d"} {
+		if got, ok := localUsername(in); !ok || got != want {
+			t.Errorf("localUsername(%q) = %q %v", in, got, ok)
+		}
+	}
+	for _, bad := range []string{"", "ab", "has space", "semi;colon", "ünï", strings.Repeat("a", 65), "trstctl:system"} {
+		if _, ok := localUsername(bad); ok {
+			t.Errorf("localUsername(%q) accepted", bad)
+		}
+	}
+}
+
+func TestPreSessionCSRFCases(t *testing.T) {
+	a := &API{}
+	req := func(mut func(*http.Request)) int {
+		r := httptest.NewRequest(http.MethodPost, "http://trstctl.test/auth/local/login", strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "http://trstctl.test")
+		mut(r)
+		w := httptest.NewRecorder()
+		if a.requireSameOriginJSON(w, r) {
+			return http.StatusOK
+		}
+		return w.Code
+	}
+	cases := []struct {
+		name string
+		mut  func(*http.Request)
+		want int
+	}{
+		{"same origin", func(*http.Request) {}, 200},
+		{"same origin with header", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-origin") }, 200},
+		{"cross origin", func(r *http.Request) { r.Header.Set("Origin", "http://evil.test") }, 403},
+		{"port differs", func(r *http.Request) { r.Header.Set("Origin", "http://trstctl.test:8443") }, 403},
+		{"scheme differs", func(r *http.Request) { r.Header.Set("Origin", "https://trstctl.test") }, 403},
+		{"origin with path", func(r *http.Request) { r.Header.Set("Origin", "http://trstctl.test/x") }, 403},
+		{"null", func(r *http.Request) { r.Header.Set("Origin", "null") }, 403},
+		{"none", func(r *http.Request) { r.Header.Del("Origin") }, 403},
+		{"same-site", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") }, 403},
+		{"cross-site", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, 403},
+		{"form", func(r *http.Request) { r.Header.Set("Content-Type", "application/x-www-form-urlencoded") }, 415},
+		{"plain", func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, 415},
+		{"missing type", func(r *http.Request) { r.Header.Del("Content-Type") }, 415},
+		{"json with charset", func(r *http.Request) { r.Header.Set("Content-Type", "application/json; charset=utf-8") }, 200},
+	}
+	for _, c := range cases {
+		if got := req(c.mut); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
+	}
+	// Under TLS the origin must be https.
+	s := &API{auth: &AuthConfig{Secure: true}}
+	r := httptest.NewRequest(http.MethodPost, "https://trstctl.test/x", nil)
+	r.Header.Set("Origin", "http://trstctl.test")
+	if s.sameOrigin(r) {
+		t.Error("an http origin passed on a TLS install")
+	}
+	r.Header.Set("Origin", "https://trstctl.test")
+	if !s.sameOrigin(r) {
+		t.Error("the https origin was refused on a TLS install")
+	}
+}
+
+func TestClaimDigestBindsKeyUserAndCodeButNotThePassphrase(t *testing.T) {
+	code := []byte("ABCDE-FGHJK-MNPQR-STVWX-YZ0123")
+	base := claimDigest("key-1", "admin", code)
+	if base != claimDigest("key-1", "admin", []byte("abcde fghjk mnpqr stvwx yz0123")) {
+		t.Error("renderings of the same code differ")
+	}
+	for name, d := range map[string]string{
+		"key":  claimDigest("key-2", "admin", code),
+		"user": claimDigest("key-1", "admin2", code),
+		"code": claimDigest("key-1", "admin", []byte("ZZZZZ-FGHJK-MNPQR-STVWX-YZ0123")),
+	} {
+		if d == base {
+			t.Errorf("digest ignores the %s", name)
+		}
+	}
+	if len(base) != 64 {
+		t.Errorf("digest length %d", len(base))
+	}
+}
+
+func FuzzSetupClaimBody(f *testing.F) {
+	for _, s := range []string{
+		`{"code":"ABCDE-FGHJK-MNPQR-STVWX-YZ0123","username":"admin","passphrase":"correct horse battery"}`,
+		`{"code":"","username":"","passphrase":""}`, `{}`, `[]`, `null`, `{"code":1}`,
+		`{"code":"a\u0000b","username":"x","passphrase":"\ud800"}`, `{"unknown":true}`,
+		`{"code":"x","username":"y","passphrase":"z"} trailing`,
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		r := httptest.NewRequest(http.MethodPost, "/setup/claim", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		var req setupClaimRequest
+		err := decodeLDAPAuthBody(httptest.NewRecorder(), r, &req)
+		if err == nil {
+			// Whatever decoded must be policy-checkable without panicking.
+			name, _ := localUsername(req.Username)
+			_ = checkPassphrase(req.Passphrase, name)
+			_ = claimDigest("k", name, req.Code)
+		}
+		req.Code.wipe()
+		req.Passphrase.wipe()
+		for _, b := range req.Passphrase {
+			if b != 0 {
+				t.Fatal("wipe left a byte")
+			}
+		}
+	})
+}
+
+func FuzzLocalLoginBody(f *testing.F) {
+	for _, s := range []string{
+		`{"username":"admin","passphrase":"correct horse battery"}`, `{"username":"","passphrase":""}`,
+		`{}`, `[]`, `{"username":5}`, `{"username":"a","passphrase":"\u0000"}`, `{"username":"a","passphrase":null}`,
+		`{"username":"a","passphrase":"b","extra":1}`, "{\"username\":\"a\",\"passphrase\":\"\xff\"}",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		r := httptest.NewRequest(http.MethodPost, "/auth/local/login", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		var req localLoginRequest
+		if err := decodeLDAPAuthBody(httptest.NewRecorder(), r, &req); err == nil {
+			name, _ := localUsername(req.Username)
+			_ = checkPassphrase(req.Passphrase, name)
+		}
+		req.Passphrase.wipe()
+		for _, b := range req.Passphrase {
+			if b != 0 {
+				t.Fatal("wipe left a byte")
+			}
+		}
+	})
+}

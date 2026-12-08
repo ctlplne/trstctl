@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/config"
 )
@@ -101,6 +102,18 @@ func TestCR064RemovedSecretMemberCannotRedeemRotatedNotificationCredential(t *te
 		"credential_ref": "secret://vault64/prod/token", "enabled": true,
 	}, http.StatusOK)
 	trigger(stayer, "after-reauthorization")
+	// The refused alert is retried on its backoff. On a slow machine it fails a
+	// third time before the channel is re-authorized, which opens this tenant's
+	// circuit for the destination (three consecutive failures, 30 seconds). The
+	// new alert is then held until the circuit's probe, so wait for it instead
+	// of expecting it in the first drain.
+	restored := time.Now().Add(60 * time.Second)
+	for deliveries("after-reauthorization") == 0 && time.Now().Before(restored) {
+		time.Sleep(250 * time.Millisecond)
+		if err := h.srv.Drain(t.Context()); err != nil {
+			t.Fatalf("drain notification: %v", err)
+		}
+	}
 	if got := deliveries("after-reauthorization"); got != 1 {
 		t.Fatalf("currently authorized member could not restore channel delivery: %d deliveries", got)
 	}

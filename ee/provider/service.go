@@ -148,6 +148,10 @@ type Config struct {
 	// core (MSP-9); production supplies the orchestrator once the spine is
 	// assembled. Nil leaves the action route refusing.
 	RMMActions RMMActionQueuer
+	// UncertainDeliveries lists and requests the release of a customer's
+	// uncertain deliveries through core; production supplies it once the spine is
+	// assembled. Nil leaves those routes refusing.
+	UncertainDeliveries UncertainDeliveryAdmin
 	// DocRecords reads each customer's documentation records (MSP-14).
 	DocRecords DocRecordReader
 	// Reports reads customers' signed assurance reports from core (A187). Nil
@@ -231,35 +235,36 @@ type IsolationDrillReport struct {
 // Service enforces provider privilege-domain, license, tenant-band, and
 // break-glass rules over the storage boundary.
 type Service struct {
-	license           *license.Manager
-	store             Store
-	audit             AuditSink
-	mutations         MutationSink
-	offboarding       *TenantOffboarder
-	activity          ActivitySource
-	authenticator     OperatorAuthenticator
-	delegations       DelegationSource
-	access            OperatorAccessStore
-	telemetry         TelemetryReader
-	quotas            QuotaStore
-	brands            BrandStore
-	drills            IsolationDriller
-	tenantConsent     TenantConsentReader
-	tenantPermissions TenantPermissionReader
-	readEvents        readEventLimiter
-	auditStreams      AuditStreamReader
-	templates         TemplateDeps
-	billingTargets    []BillingTarget
-	billingCompanies  BillingCompanyStore
-	billingSyncPushes BillingSyncPushReader
-	psaTickets        PSATicketReader
-	rmmDevices        RMMDeviceReader
-	rmmActions        RMMActionQueuer
-	docRecords        DocRecordReader
-	reports           api.TenantReportReader
-	clock             func() time.Time
-	maxBreakGlassTTL  time.Duration
-	reservedHosts     map[string]bool
+	license             *license.Manager
+	store               Store
+	audit               AuditSink
+	mutations           MutationSink
+	offboarding         *TenantOffboarder
+	activity            ActivitySource
+	authenticator       OperatorAuthenticator
+	delegations         DelegationSource
+	access              OperatorAccessStore
+	telemetry           TelemetryReader
+	quotas              QuotaStore
+	brands              BrandStore
+	drills              IsolationDriller
+	tenantConsent       TenantConsentReader
+	tenantPermissions   TenantPermissionReader
+	readEvents          readEventLimiter
+	auditStreams        AuditStreamReader
+	templates           TemplateDeps
+	billingTargets      []BillingTarget
+	billingCompanies    BillingCompanyStore
+	billingSyncPushes   BillingSyncPushReader
+	psaTickets          PSATicketReader
+	rmmDevices          RMMDeviceReader
+	rmmActions          RMMActionQueuer
+	uncertainDeliveries UncertainDeliveryAdmin
+	docRecords          DocRecordReader
+	reports             api.TenantReportReader
+	clock               func() time.Time
+	maxBreakGlassTTL    time.Duration
+	reservedHosts       map[string]bool
 }
 
 func NewService(cfg Config) *Service {
@@ -299,7 +304,7 @@ func NewService(cfg Config) *Service {
 		delegations: cfg.Delegations, access: cfg.Access, telemetry: telemetry, quotas: cfg.Quotas, brands: cfg.Brands, reservedHosts: reservedBrandHostSet(cfg.ReservedBrandHosts),
 		drills: cfg.Drills, tenantConsent: cfg.TenantConsent, tenantPermissions: cfg.TenantPermissions, auditStreams: cfg.AuditStreams, templates: cfg.Templates, reports: cfg.Reports, clock: clock, maxBreakGlassTTL: maxTTL,
 		billingTargets: append([]BillingTarget(nil), cfg.BillingTargets...), billingCompanies: cfg.BillingCompanies,
-		billingSyncPushes: cfg.BillingSyncPushes, psaTickets: cfg.PSATickets, rmmDevices: cfg.RMMDevices, rmmActions: cfg.RMMActions, docRecords: cfg.DocRecords}
+		billingSyncPushes: cfg.BillingSyncPushes, psaTickets: cfg.PSATickets, rmmDevices: cfg.RMMDevices, rmmActions: cfg.RMMActions, uncertainDeliveries: cfg.UncertainDeliveries, docRecords: cfg.DocRecords}
 }
 
 // ListActivity returns newest-first immutable Provider authority evidence,

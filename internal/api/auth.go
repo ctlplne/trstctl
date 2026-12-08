@@ -210,6 +210,12 @@ type authMethodsResponse struct {
 	// mounted (A81), so the console can offer it.
 	LDAPPasswordChange bool `json:"ldap_password_change"`
 	ProviderPlane      bool `json:"provider_plane"`
+	// LocalSetup says the install is unclaimed and its first administrator can
+	// set up with the one-time link, so the console can say so.
+	LocalSetup bool `json:"local_setup"`
+	// Local says a local passphrase sign-in exists on this install (the first
+	// administrator has claimed it), so the console can offer the form.
+	Local bool `json:"local"`
 }
 
 // authMethods publishes only boolean browser-bootstrap truth: which tenant login
@@ -218,8 +224,10 @@ type authMethodsResponse struct {
 // the SPA needs this public truth so it does not advertise or probe a route that
 // cannot exist. Provider metadata, tenant mappings, license contents, IdP details,
 // and endpoint URLs remain authenticated.
-func (a *API) authMethods(w http.ResponseWriter, _ *http.Request) {
+func (a *API) authMethods(w http.ResponseWriter, r *http.Request) {
 	methods := authMethodsResponse{ProviderPlane: a.providerPlaneAvailable}
+	methods.LocalSetup = a.setupUnclaimed(r.Context())
+	methods.Local = a.localSignInAvailable(r.Context())
 	if a.auth != nil {
 		methods.OIDC = a.auth.OIDCEnabled || a.auth.Exchange != nil || a.auth.VerifyIDToken != nil
 		methods.SAML = a.auth.SAMLEnabled || a.auth.VerifySAMLResponse != nil
@@ -942,7 +950,11 @@ func (a *API) admitLoginSource(ctx context.Context, tenantID, subject, source st
 	if !found || status != "active" || bound == source {
 		return nil
 	}
-	if bound != "" && (len(a.auth.LoginSources) == 0 || slices.Contains(a.auth.LoginSources, bound)) {
+	// "local" is the passphrase kept in this control plane. It is always an
+	// enabled source, so a record bound to it never moves to an identity
+	// provider, and an identity provider that can produce the same subject
+	// string cannot take the record over.
+	if bound == "local" || (bound != "" && (len(a.auth.LoginSources) == 0 || slices.Contains(a.auth.LoginSources, bound))) {
 		return errStatus(http.StatusForbidden, "this account signs in with another login method")
 	}
 	return a.orch.BindMemberLoginSource(ctx, tenantID, subject, source, bound)

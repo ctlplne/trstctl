@@ -88,7 +88,7 @@ func (a *API) putProviderPermissions(w http.ResponseWriter, r *http.Request) {
 		}
 		for class, mode := range body.Operations {
 			if !store.ValidProviderPermissionClass(class) {
-				return 0, nil, errStatus(http.StatusBadRequest, fmt.Sprintf("%q is not a provider-permission class (read, configure, brand, export, enroll, suspend, offboard)", class))
+				return 0, nil, errStatus(http.StatusBadRequest, fmt.Sprintf("%q is not a provider-permission class (read, configure, brand, export, enroll, suspend, offboard, release)", class))
 			}
 			if !store.ValidProviderPermissionMode(mode) {
 				return 0, nil, errStatus(http.StatusBadRequest, fmt.Sprintf("%q is not a mode for class %q (allow or refuse)", mode, class))

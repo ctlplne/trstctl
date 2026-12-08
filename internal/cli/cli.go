@@ -545,9 +545,30 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 	if cmd.Body == bodyEnabledFlag {
 		queryNames = append(append([]string(nil), cmd.Query...), "enabled")
 	}
+	if cmd.Body == bodyUncertainRelease {
+		queryNames = append(append([]string(nil), cmd.Query...), "reason", "acknowledge", "approval_request_id")
+	}
 	positionals, query, bodyFilePath, force, err := splitArgs(args, queryNames)
 	if err != nil {
 		return "", nil, nil, false, err
+	}
+	if cmd.Body == bodyUncertainRelease {
+		release := map[string]string{"reason": query.Get("reason"), "acknowledge": query.Get("acknowledge")}
+		if id := strings.TrimSpace(query.Get("approval_request_id")); id != "" {
+			release["approval_request_id"] = id
+		}
+		for _, name := range []string{"reason", "acknowledge"} {
+			if strings.TrimSpace(release[name]) == "" {
+				return "", nil, nil, false, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), name)
+			}
+		}
+		query.Del("reason")
+		query.Del("acknowledge")
+		query.Del("approval_request_id")
+		body, err = json.Marshal(release)
+		if err != nil {
+			return "", nil, nil, false, err
+		}
 	}
 	if cmd.Body == bodyEnabledFlag {
 		enabled, err := strconv.ParseBool(strings.TrimSpace(query.Get("enabled")))
@@ -873,6 +894,9 @@ func commandUsage(w io.Writer, cmd Command) {
 	if cmd.Body == bodyEnabledFlag {
 		_, _ = fmt.Fprint(w, " --enabled=true|false")
 	}
+	if cmd.Body == bodyUncertainRelease {
+		_, _ = fmt.Fprint(w, " --reason text --acknowledge text [--approval-request-id id]")
+	}
 	if cmd.Body == bodyIntentDigest {
 		_, _ = fmt.Fprint(w, " <intent_digest>")
 	}
@@ -924,6 +948,9 @@ func commandExample(cmd Command) string {
 	}
 	if cmd.Body == bodyEnabledFlag {
 		parts = append(parts, "--enabled=true")
+	}
+	if cmd.Body == bodyUncertainRelease {
+		parts = append(parts, "--reason", "\"the CA was decommissioned\"", "--acknowledge", "\"the remote system may have completed this work\"")
 	}
 	if cmd.Body == bodyIntentDigest {
 		parts = append(parts, "<intent_digest>")

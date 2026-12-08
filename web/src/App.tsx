@@ -25,6 +25,7 @@ function lazyPage<M extends Record<K, ComponentType>, K extends string>(loader: 
 
 // The navigation shell is needed only after a session is resolved. Keep the
 // sign-in entry light while the authenticated shell remains fully available.
+const Setup = lazyPage(() => import("@/pages/Setup"), "Setup");
 const AppShell = lazyPage(() => import("@/components/AppShell"), "AppShell");
 const Dashboard = lazyPage(() => import("@/pages/Dashboard"), "Dashboard");
 const TrustOperations = lazyPage(() => import("@/pages/TrustOperations"), "TrustOperations");
@@ -115,6 +116,15 @@ export function AppRoutes() {
       <ToastProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
+          {/* First-run: the first administrator claims the install with the setup link. */}
+          <Route
+            path="/setup"
+            element={
+              <Suspense fallback={null}>
+                <Setup />
+              </Suspense>
+            }
+          />
           {/* A277: where a fresh sign-in window lands before it reports back. */}
           <Route path="/reauthenticated" element={<Reauthenticated />} />
           {/* L3: provider plane — its own auth, outside the tenant shell. */}

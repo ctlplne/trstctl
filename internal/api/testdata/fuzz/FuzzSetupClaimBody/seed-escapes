@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"code\":\"\\u0000\",\"username\":\"\\ud800\",\"passphrase\":\"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}")

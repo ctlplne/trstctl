@@ -20,6 +20,7 @@ const (
 	ProviderClassEnroll    = "enroll"
 	ProviderClassSuspend   = "suspend"
 	ProviderClassOffboard  = "offboard"
+	ProviderClassRelease   = "release"
 )
 
 // The two modes of a class.
@@ -31,7 +32,7 @@ const (
 // ProviderPermissionClasses lists every class, in display order.
 var ProviderPermissionClasses = []string{
 	ProviderClassRead, ProviderClassConfigure, ProviderClassBrand, ProviderClassExport,
-	ProviderClassEnroll, ProviderClassSuspend, ProviderClassOffboard,
+	ProviderClassEnroll, ProviderClassSuspend, ProviderClassOffboard, ProviderClassRelease,
 }
 
 // claimedProviderDefaults is each class's value for a tenant that has a member
@@ -44,9 +45,10 @@ var claimedProviderDefaults = map[string]string{
 	ProviderClassExport:    ProviderModeRefuse,
 	ProviderClassEnroll:    ProviderModeRefuse,
 	ProviderClassOffboard:  ProviderModeRefuse,
+	ProviderClassRelease:   ProviderModeRefuse,
 }
 
-// ValidProviderPermissionClass reports whether class is one of the seven.
+// ValidProviderPermissionClass reports whether class is one of the eight.
 func ValidProviderPermissionClass(class string) bool {
 	_, ok := claimedProviderDefaults[class]
 	return ok

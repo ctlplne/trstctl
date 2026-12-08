@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"net"
 	"net/mail"
+	"net/textproto"
 	"strings"
 	"sync"
 	"time"
@@ -351,6 +352,18 @@ type plainCredentials struct {
 // and QUIT. Cancellation closes the socket so a stalled relay cannot pin a
 // notification worker. The dispatcher's shorter deadline takes precedence.
 func (s *realSender) Send(ctx context.Context, from string, to []string, msg []byte) (err error) {
+	// Outcome rule: a failure settles the delivery when the message body was
+	// never sent (nothing can have been accepted before the DATA payload is
+	// written), or when the relay answered with an SMTP reply code. A drop,
+	// reset or timeout after the body started stays uncertain: the relay may
+	// have queued the message.
+	var live *smtpSession
+	defer func() {
+		var reply *textproto.Error
+		if err != nil && (live == nil || !live.bodyStarted || errors.As(err, &reply)) {
+			err = notify.Settled(err)
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -380,6 +393,7 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 	if err != nil {
 		return err
 	}
+	live = session
 	defer func() { _ = session.close() }()
 	if err := session.hello(); err != nil {
 		return err

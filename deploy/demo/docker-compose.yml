@@ -150,6 +150,43 @@ services:
       - signerkek:/data/signer-kek
       - managedkeys:/demo-managed-keys:ro
 
+  # EVALUATION ONLY — the signer-operator trust step, done for you, in order:
+  # verdict-key-init has the control plane's own binary seal its AGID verdict key
+  # and publish only the PUBLIC half; signer-init runs the signer's own one-shot
+  # (never its RPC, AN-4) to pin that key inside the signer's custody; the control
+  # plane starts after both. A key that changes later is refused by the signer.
+  verdict-key-init:
+    image: ${TRSTCTL_DEMO_CONTROL_IMAGE:-ctlplne-demo-control:local}
+    pull_policy: never
+    user: "65532:65532"
+    environment:
+      TRSTCTL_SECRETS_KEK_FILE: /data/secrets/kek.bin
+      TRSTCTL_SIGNER_KEY_STORE_DIR: /data/signer/keys
+    command: ["--export-agid-verdict-key"]
+    depends_on:
+      signer:
+        condition: service_started
+    volumes:
+      - secrets:/data/secrets:ro
+      - trstctldata:/data
+
+  signer-init:
+    image: ${TRSTCTL_DEMO_CONTROL_IMAGE:-ctlplne-demo-control:local}
+    pull_policy: never
+    user: "65532:65532"
+    entrypoint: ["/usr/local/bin/trstctl-signer"]
+    command:
+      - "--keystore=/data/signer/keys"
+      - "--agid-provision-verdict-pem=/control-plane/signer/keys/agid-control-plane/reachability-verdict-v1.pub"
+      - "--agid-verdict-key-id=agentid-reach-verdict"
+      - "--agid-provision-wait=2m"
+    depends_on:
+      verdict-key-init:
+        condition: service_completed_successfully
+    volumes:
+      - signerkeys:/data/signer
+      - trstctldata:/control-plane:ro
+
   trstctl:
     build:
       context: ../..
@@ -167,6 +204,8 @@ services:
         condition: service_healthy
       signer:
         condition: service_started
+      signer-init:
+        condition: service_completed_successfully
       localstack:
         condition: service_started
       managedkeys-config:

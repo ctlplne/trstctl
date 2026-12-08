@@ -104,6 +104,7 @@ var RecoveredFromPostgresBackup = []string{
 	// Original agent recipients are operational outbox authority. Neither
 	// lease reclamation nor event replay can reconstruct a lost binding.
 	"agent_job_attempt_bindings",
+	"agent_job_operator_releases",
 	// A122: an appliance's own reference for a job's key request (ISE's CSR
 	// ID). Operational state beside the outbox it belongs to; replay cannot
 	// rebuild it, and losing it would orphan the request on the appliance.
@@ -354,6 +355,9 @@ var Ephemeral = []string{
 	// login into the recovered control plane. The PostgreSQL dump may carry these
 	// rows incidentally, but restore correctness never depends on them.
 	"browser_sessions",
+	// Local sign-in failure counters are runtime throttling state; a restore
+	// that drops them only forgives earlier failures.
+	"local_signin_attempts",
 	// Locators name only live browser cookies. Restored cookies are invalidated,
 	// so these are cleared with the browser-session authority on restore.
 	"oidc_session_locators",

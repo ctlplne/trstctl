@@ -22,7 +22,7 @@ func WithEventProtectionDestructionAuthority(authority *eventprivacy.Destruction
 // fresh SQL check of that committed receiver invocation. Event type alone is
 // never permission to write for a deleted tenant.
 func (o *Orchestrator) RecordEventProtectionControl(ctx context.Context, next events.Event) (events.Event, error) {
-	if o == nil || o.store == nil || o.log == nil || o.proj == nil || next.SchemaVersion != 1 || next.Actor != nil || next.Protection != nil || next.SensitiveErased {
+	if o == nil || o.store == nil || o.log == nil || o.proj == nil || !eventprivacy.ControlSchemaVersionKnown(next.Type, next.SchemaVersion) || next.Actor != nil || next.Protection != nil || next.SensitiveErased {
 		return events.Event{}, errors.New("orchestrator: invalid event protection control")
 	}
 	ctx = events.ContextWithoutActor(ctx)

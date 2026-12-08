@@ -6986,15 +6986,64 @@ func componentSchemas() map[string]*Schema {
 	singleOperatorInput := object(map[string]*Schema{
 		"enabled": {Type: "boolean", Description: "True to let the only operator of this tenant approve their own requests; false to require another approver."},
 	}, "enabled")
+	localPassphraseChange := object(map[string]*Schema{
+		"current_passphrase": {Type: "string", Format: "password", MaxLength: 512, Description: "The passphrase being replaced."},
+		"new_passphrase":     {Type: "string", Format: "password", MinLength: 12, MaxLength: 512, Description: "The new passphrase: at least 12 characters, and not the user name."},
+	}, "current_passphrase", "new_passphrase")
+	localPassphraseChanged := object(map[string]*Schema{
+		"status": {Type: "string", Enum: []string{"changed"}, Description: "Always \"changed\". Every session of the account was ended and this browser was given a new one."},
+	}, "status")
 	providerPermissions := object(map[string]*Schema{
 		"configured": {Type: "boolean", Description: "True once an administrator of this tenant has set a class; false means every class is at its default."},
 		"claimed":    {Type: "boolean", Description: "True once this tenant has at least one active member. Until then every class is allow so the provider can set the tenant up."},
-		"operations": {Type: "object", AdditionalProperties: str(), Description: "Every class (read, configure, brand, export, enroll, suspend, offboard) mapped to its effective mode, allow or refuse."},
+		"operations": {Type: "object", AdditionalProperties: str(), Description: "Every class (read, configure, brand, export, enroll, suspend, offboard, release) mapped to its effective mode, allow or refuse."},
 		"set_by":     str(), "set_at": timestamp(), "guidance": str(),
 	}, "configured", "claimed", "operations", "set_by", "set_at", "guidance")
 	providerPermissionsInput := object(map[string]*Schema{
 		"operations": {Type: "object", AdditionalProperties: str(), Description: "Class to mode (allow or refuse). May name only some classes; the others keep their value."},
 	}, "operations")
+	uncertainDelivery := object(map[string]*Schema{
+		"ref":                       {Type: "integer", Format: "int64", Description: "The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number."},
+		"destination":               str(),
+		"purpose":                   {Type: "string", Description: "What the delivery was for, in plain words, with the identity, certificate, secret or channel it concerned where the queued command names one."},
+		"state":                     {Type: "string", Description: "The delivery's queue state."},
+		"attempts":                  {Type: "integer"},
+		"unresolved_markers":        {Type: "integer", Description: "Delivery attempts whose outcome is unknown: the remote system received the request and nothing says how it ended."},
+		"unresolved_agent_attempts": {Type: "integer", Description: "Agent attempts with neither a verified signed receipt nor an operator abandon record."},
+		"unresolved":                {Type: "integer"},
+		"oldest_at":                 timestamp(),
+		"age_seconds":               {Type: "integer"},
+		"blocks_offboarding":        {Type: "boolean", Description: "True while this row refuses suspending or erasing the tenant."},
+		"blocks_restore":            {Type: "boolean", Description: "True while this row refuses an in-place full restore."},
+		"releasable":                {Type: "boolean", Description: "False while a worker or agent may still be running the work; never true by time alone."},
+		"not_releasable_because":    str(),
+	}, "ref", "destination", "purpose", "state", "attempts", "unresolved_markers", "unresolved_agent_attempts", "unresolved", "oldest_at", "age_seconds", "blocks_offboarding", "blocks_restore", "releasable")
+	uncertainDeliveryList := object(map[string]*Schema{
+		"items": {Type: "array", Items: uncertainDelivery}, "next_cursor": {Type: "string", Description: "Sealed cursor for the next page; absent on the last page."},
+	}, "items")
+	uncertainDeliveryReleaseInput := object(map[string]*Schema{
+		"reason":              {Type: "string", Description: "Why the delivery is released (required, at most 1024 bytes). Recorded with the approvers."},
+		"acknowledge":         {Type: "string", Description: "Must be exactly: the remote system may have completed this work"},
+		"approval_request_id": {Type: "string", Format: "uuid", Description: "The approved request from the first call. Omit it to open the request."},
+	}, "reason", "acknowledge")
+	uncertainDeliveryRelease := object(map[string]*Schema{
+		"state":                    {Type: "string", Description: "pending_approval while the request awaits review; released once it is recorded."},
+		"ref":                      {Type: "integer", Format: "int64"},
+		"destination":              str(),
+		"approval_request_id":      str(),
+		"intent_digest":            str(),
+		"approval_status":          str(),
+		"required_approvals":       {Type: "integer"},
+		"approval_count":           {Type: "integer"},
+		"expires_at":               timestamp(),
+		"released_markers":         {Type: "integer", Description: "Outcome-uncertain markers cleared (or, while pending, that this request covers)."},
+		"abandoned_agent_attempts": {Type: "array", Items: &Schema{Type: "integer"}},
+		"released_by":              str(),
+		"approvers":                {Type: "array", Items: str()},
+		"sole_operator":            {Type: "boolean", Description: "True when the requester approved their own request under single-operator mode."},
+		"released_at":              timestamp(),
+		"next":                     str(),
+	}, "state", "ref", "destination", "approval_request_id", "intent_digest", "approval_status", "required_approvals", "approval_count", "expires_at", "released_markers", "abandoned_agent_attempts", "sole_operator", "next")
 	providerAccessPolicy := object(map[string]*Schema{
 		"configured": {Type: "boolean"}, "require_tenant_consent": {Type: "boolean", Description: "A95: the Provider may use an emergency grant only after this tenant records the configured approvals and no denial for it."},
 		"approvals": {Type: "integer"}, "set_by": str(), "set_at": timestamp(), "guidance": str(),
@@ -9752,7 +9801,13 @@ func componentSchemas() map[string]*Schema {
 		"ACMECAAPolicyInput":                 acmeCAAPolicyInput,
 		"SingleOperator":                     singleOperator,
 		"SingleOperatorInput":                singleOperatorInput,
+		"LocalPassphraseChange":              localPassphraseChange,
+		"LocalPassphraseChanged":             localPassphraseChanged,
 		"ProviderPermissions":                providerPermissions,
+		"UncertainDelivery":                  uncertainDelivery,
+		"UncertainDeliveryList":              uncertainDeliveryList,
+		"UncertainDeliveryReleaseInput":      uncertainDeliveryReleaseInput,
+		"UncertainDeliveryRelease":           uncertainDeliveryRelease,
 		"ProviderPermissionsInput":           providerPermissionsInput,
 		"ProviderAccessPolicy":               providerAccessPolicy,
 		"ProviderAccessPolicyInput":          providerAccessPolicyInput,

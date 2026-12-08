@@ -20,6 +20,7 @@ import (
 
 	"trstctl.com/trstctl/internal/decommission/depstate"
 	decstore "trstctl.com/trstctl/internal/decommission/store"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/projections"
 	corestore "trstctl.com/trstctl/internal/store"
@@ -96,6 +97,9 @@ func newCoreStoreOn(t *testing.T, dbName string) *corestore.Store {
 	if err != nil {
 		t.Fatalf("core store open: %v", err)
 	}
+	// Each test opens its own database; closing the pool keeps the embedded
+	// server under its connection limit as the file grows.
+	t.Cleanup(cs.Close)
 	cs.WithExtraMigrations(decstore.MigrationsFS())
 	if err := cs.Migrate(ctx); err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -458,4 +462,76 @@ func regclass(t *testing.T, s *corestore.Store, table string) *string {
 		t.Fatalf("to_regclass(%s): %v", table, err)
 	}
 	return reg
+}
+
+type stubEventLookup map[string]eventspec.Event
+
+func (s stubEventLookup) EventByID(_ context.Context, id string) (events.Event, bool, error) {
+	e, ok := s[id]
+	return e, ok, nil
+}
+
+// C0543: a version 4 release names its mint by event ID. The projection finds
+// the mint's stream position from the retained event, so it refuses a release
+// it cannot resolve, one whose mint is another tenant's, and one that precedes
+// its mint, and the ledger position is never read from the payload.
+func TestReferenceReleaseIsResolvedFromTheRetainedMintAndRefusedOtherwise(t *testing.T) {
+	core := newCoreStoreOn(t, "vdec_reference_release")
+	repo := decstore.New(core)
+	ctx := context.Background()
+	const caID = "44444444-4444-4444-8444-444444444444"
+	const leafID = "55555555-5555-4555-8555-555555555555"
+	release := mustEncode(t, depstate.DependencyReleasedV4{
+		TenantID: tenantA, KeyID: caID, Dependent: dep(depstate.DependentCredential, leafID),
+		SourceEventID: "issued-leaf-72", Serial: "72", CertificateSHA256: strings.Repeat("a", 64),
+		CeremonyID: "66666666-6666-4666-8666-666666666666", Actor: "operator",
+		ApprovalEventIDs: []string{"approval-one", "approval-two"},
+		Reason:           depstate.ReleaseReasonExpiredRequesterCustody, RiskAccepted: true,
+	}, 18)
+	if strings.Contains(string(release.Data), "sequence") {
+		t.Fatalf("the event names a position: %s", release.Data)
+	}
+	leaf, err := json.Marshal(projections.CAEndEntityInventoried{ID: leafID, CAID: caID, Serial: "72"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued := eventspec.Event{ID: "issued-leaf-72", Type: projections.EventCAEndEntityIssued,
+		TenantID: tenantA, SchemaVersion: projections.CAEndEntityInventorySchemaVersion, Sequence: 17, Data: leaf}
+
+	// No lookup at all: nothing can be resolved, so nothing is released.
+	if err := decstore.NewDependencyProjection(core).Apply(ctx, release); err == nil {
+		t.Fatal("a reference release was projected without a way to find its mint")
+	}
+	// A lookup that does not hold the mint, or holds another tenant's.
+	for name, lookup := range map[string]decstore.EventLookup{
+		"absent": stubEventLookup{},
+		"foreign tenant": stubEventLookup{"issued-leaf-72": func() eventspec.Event {
+			e := issued
+			e.TenantID = tenantB
+			return e
+		}()},
+		"mint after the release": stubEventLookup{"issued-leaf-72": func() eventspec.Event {
+			e := issued
+			e.Sequence = 19
+			return e
+		}()},
+	} {
+		projection := decstore.NewDependencyProjection(core).WithEventLookup(lookup)
+		if err := projection.Apply(ctx, issued); err != nil {
+			t.Fatal(err)
+		}
+		if err := projection.Apply(ctx, release); err == nil {
+			t.Fatalf("%s: a reference release was projected", name)
+		}
+	}
+	state, found, err := repo.FetchKeyState(ctx, tenantA, caID)
+	if err != nil || !found || len(state.Unaccounted()) != 1 {
+		t.Fatalf("a refused reference release changed the checklist: found=%t state=%+v err=%v", found, state, err)
+	}
+	// A ledger position in a version 4 payload is the wrong shape for its version.
+	withPosition := release
+	withPosition.Data = []byte(strings.Replace(string(release.Data), `"serial"`, `"source_sequence":17,"serial"`, 1))
+	if _, err := depstate.Decode(withPosition); err == nil {
+		t.Fatal("a version 4 release carrying a position decoded")
+	}
 }

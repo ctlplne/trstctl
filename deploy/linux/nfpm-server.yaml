@@ -1,0 +1,61 @@
+# nfpm definition for the trstctl control-plane .deb and .rpm: the control plane,
+# its isolated signing service and the API client. Built by
+# scripts/release/os-packages.sh, which stages every source file under
+# ${PKG_STAGE}.
+name: trstctl
+arch: ${PKG_ARCH}
+platform: linux
+version: ${PKG_VERSION}
+version_schema: none
+release: "1"
+section: admin
+priority: optional
+maintainer: trstctl <security@trstctl.com>
+description: |
+  trstctl control plane for non-human identity lifecycle
+
+  The API, web console, orchestrator and event spine, with trstctl-signer (the
+  isolated signing service, started by the control plane as its own process)
+  and trstctl-cli. Runs as the unprivileged trstctl service account under
+  systemd. All state is kept under /var/lib/trstctl and survives upgrade and
+  removal.
+vendor: trstctl
+homepage: https://trstctl.com
+license: BUSL-1.1
+contents:
+  # trstctl-signer must stay in the same directory as trstctl: the control plane
+  # starts its signer from beside its own executable.
+  - src: ${PKG_STAGE}/trstctl
+    dst: /usr/bin/trstctl
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/trstctl-signer
+    dst: /usr/bin/trstctl-signer
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/trstctl-cli
+    dst: /usr/bin/trstctl-cli
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/trstctl.service
+    dst: /usr/lib/systemd/system/trstctl.service
+    file_info:
+      mode: 0644
+  - dst: /etc/trstctl
+    type: dir
+    file_info:
+      mode: 0750
+      owner: root
+      group: trstctl
+  - src: ${PKG_STAGE}/trstctl.env
+    dst: /etc/trstctl/trstctl.env
+    type: config|noreplace
+    file_info:
+      mode: 0640
+      owner: root
+      group: trstctl
+scripts:
+  preinstall: ${PKG_STAGE}/preinstall.sh
+  postinstall: ${PKG_STAGE}/postinstall.sh
+  preremove: ${PKG_STAGE}/preremove.sh
+  postremove: ${PKG_STAGE}/postremove.sh

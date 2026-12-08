@@ -42,6 +42,7 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/server"
 	corestore "trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/uncertain"
 )
 
 // attachEE is the single sanctioned ee/ seam: one lic.Has(feature) block per
@@ -391,6 +392,8 @@ func attachEEProviderAPI(
 		configured.Reports = services
 		// MSP-9: agent actions on customers' RMM devices queue through core.
 		configured.RMMActions = orch
+		// Uncertain deliveries: the provider asks, the customer's approval rule decides.
+		configured.UncertainDeliveries = uncertain.New(orch)
 		return eeprovider.NewHandler(configured), nil
 	}
 	if log == nil {

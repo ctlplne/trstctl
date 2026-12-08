@@ -153,7 +153,7 @@ func (s *Store) ApplyTenantMemberOffboardedTx(ctx context.Context, tx pgx.Tx, m 
 // be bound to (auth.LoginSource's range).
 func ValidMemberLoginSource(source string) bool {
 	switch source {
-	case "oidc", "saml", "ldap", "windows":
+	case "oidc", "saml", "ldap", "windows", "local":
 		return true
 	}
 	return false

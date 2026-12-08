@@ -13550,6 +13550,53 @@ export interface TransitionRequest {
   to: "issued" | "deployed" | "renewing" | "renewal_failed" | "revoked" | "retired";
 }
 
+export interface UncertainDelivery {
+  age_seconds: number;
+  attempts: number;
+  blocks_offboarding: boolean;
+  blocks_restore: boolean;
+  destination: string;
+  not_releasable_because?: string;
+  oldest_at: string;
+  purpose: string;
+  ref: number;
+  releasable: boolean;
+  state: string;
+  unresolved: number;
+  unresolved_agent_attempts: number;
+  unresolved_markers: number;
+}
+
+export interface UncertainDeliveryList {
+  items: { age_seconds: number; attempts: number; blocks_offboarding: boolean; blocks_restore: boolean; destination: string; not_releasable_because?: string; oldest_at: string; purpose: string; ref: number; releasable: boolean; state: string; unresolved: number; unresolved_agent_attempts: number; unresolved_markers: number }[];
+  next_cursor?: string;
+}
+
+export interface UncertainDeliveryRelease {
+  abandoned_agent_attempts: number[];
+  approval_count: number;
+  approval_request_id: string;
+  approval_status: string;
+  approvers?: string[];
+  destination: string;
+  expires_at: string;
+  intent_digest: string;
+  next: string;
+  ref: number;
+  released_at?: string;
+  released_by?: string;
+  released_markers: number;
+  required_approvals: number;
+  sole_operator: boolean;
+  state: string;
+}
+
+export interface UncertainDeliveryReleaseInput {
+  acknowledge: string;
+  approval_request_id?: string;
+  reason: string;
+}
+
 export interface UnownedIdentity {
   detail?: string;
   identity_id: string;

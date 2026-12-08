@@ -498,27 +498,27 @@ func (s *IssuanceService) observeLifetime(tenantID string, cert Certificate) {
 
 func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrator.Message) error {
 	if m.Destination != DestinationExternalCAIssue {
-		return fmt.Errorf("ca: unsupported external issue destination %q", m.Destination)
+		return orchestrator.NoRequestSent(fmt.Errorf("ca: unsupported external issue destination %q", m.Destination))
 	}
 	var payload ExternalIssuePayload
 	if err := json.Unmarshal(m.Payload, &payload); err != nil {
-		return fmt.Errorf("ca: decode external issue payload: %w", err)
+		return orchestrator.NoRequestSent(fmt.Errorf("ca: decode external issue payload: %w", err))
 	}
 	if payload.AuthorityID != s.outboxAuthorityID {
-		return fmt.Errorf("ca: external issue for authority %q delivered to %q", payload.AuthorityID, s.outboxAuthorityID)
+		return orchestrator.NoRequestSent(fmt.Errorf("ca: external issue for authority %q delivered to %q", payload.AuthorityID, s.outboxAuthorityID))
 	}
 	req := payload.IssueRequest()
 	if req.TenantID == "" {
 		req.TenantID = m.TenantID
 	}
 	if req.TenantID != m.TenantID {
-		return fmt.Errorf("ca: external issue tenant mismatch")
+		return orchestrator.NoRequestSent(fmt.Errorf("ca: external issue tenant mismatch"))
 	}
 	if req.ProviderIdempotencyKey == "" {
 		req.ProviderIdempotencyKey = ProviderIdempotencyKey(m.IdempotencyKey)
 	}
 	if req.RequestBinding == "" {
-		return errors.New("ca: external issue payload has no authenticated request binding")
+		return orchestrator.NoRequestSent(errors.New("ca: external issue payload has no authenticated request binding"))
 	}
 	// A certificate already recorded under this issuance's key finishes the
 	// delivery: a held issuance resumed once the CA issued it (N1-L1), or a

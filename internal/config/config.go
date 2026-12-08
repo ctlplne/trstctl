@@ -140,6 +140,7 @@ type Config struct {
 	Transit                   Transit           `json:"transit"`
 	ManagedKeys               ManagedKeys       `json:"managed_keys"`
 	Signer                    Signer            `json:"signer"`
+	Setup                     Setup             `json:"setup"`
 	CA                        CA                `json:"ca"`
 	Protocols                 Protocols         `json:"protocols"`
 	Auth                      Auth              `json:"auth"`
@@ -466,6 +467,15 @@ type Auth struct {
 	SCIM      SCIM      `json:"scim"`
 	ABAC      ABAC      `json:"abac"`
 	APITokens APITokens `json:"api_tokens,omitempty"`
+	// SessionSecretFile is the HMAC secret that signs the browser session
+	// cookie when no identity provider is configured: the local sign-in's
+	// sessions. It is created 0600 on first start and must be shared by every
+	// replica. An identity provider keeps signing with its own
+	// session_secret_file; point that at this file to keep local sessions valid
+	// across the day an identity provider is added.
+	SessionSecretFile string `json:"session_secret_file,omitempty"`
+	// Local configures the local passphrase sign-in of the first administrator.
+	Local AuthLocal `json:"local"`
 }
 
 // DefaultAPITokenMaxLifetime is the longest a served API token lives when the
@@ -3798,6 +3808,11 @@ type Signer struct {
 	// refuses unsupported hardening targets instead of silently dropping
 	// core-dump/ptrace controls, UDS peer UID binding, and locked memory.
 	AllowInsecureDevNonLinux bool `json:"allow_insecure_dev_nonlinux,omitempty"`
+	// AutoTrust controls the first-boot AGID verdict-key trust step in child
+	// mode. "auto" (the default) lets the control plane run the signer's own
+	// one-shot provisioning command when the signer has no trust yet; "off"
+	// keeps the manual operator step. External signers never auto-provision.
+	AutoTrust string `json:"auto_trust,omitempty"`
 
 	// Cross-node mTLS transport for an external signer (SIGNER-005 / design §3,§5.2).
 	// When MTLSAddress is set in external mode the control plane dials the signer
@@ -3828,6 +3843,12 @@ const (
 	// SignerExternal connects to a separately deployed signer over a UDS (Socket)
 	// or, across nodes, an mTLS channel (MTLSAddress, SIGNER-005).
 	SignerExternal = "external"
+
+	// SignerAutoTrustAuto lets a child-mode control plane run the signer's own
+	// one-shot AGID trust provisioning on first boot. SignerAutoTrustOff keeps
+	// the manual operator step.
+	SignerAutoTrustAuto = "auto"
+	SignerAutoTrustOff  = "off"
 )
 
 // MTLSEnabled reports whether the external signer is reached over the cross-node
@@ -4131,7 +4152,9 @@ func Default() *Config {
 		ManagedKeys: ManagedKeys{Enabled: false, Provider: ManagedKeyProviderAWS},
 		// The signer runs as a supervised child by default (single binary); its
 		// keys are sealed under the data directory so a restart preserves the CA.
-		Signer: Signer{Mode: SignerChild, KeyStoreDir: "data/signer/keys", AuthSecretFile: "data/signer/sign-auth.bin", AllowCoResidentAuthorizer: true}, // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+		Signer: Signer{Mode: SignerChild, KeyStoreDir: "data/signer/keys", AuthSecretFile: "data/signer/sign-auth.bin", AllowCoResidentAuthorizer: true, AutoTrust: SignerAutoTrustAuto}, // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+		Setup:  defaultSetup(),
+		Auth:   Auth{SessionSecretFile: DefaultAuthSessionSecretFile, Local: defaultAuthLocal()},
 		// The issuing CA certificate persists so it is stable across restarts. A
 		// baseline certificatePolicies OID is set so every served leaf carries a
 		// policy (RFC 5280 / BR-thin, PKIGOV-001); CDP/AIA URLs are left empty for the
@@ -4376,6 +4399,12 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_SIGNER_TENANT_APPROVAL_COMMAND", &c.Signer.TenantApprovalCommand)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER", &c.Signer.AllowCoResidentAuthorizer)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX", &c.Signer.AllowInsecureDevNonLinux)
+	setString(getenv, "TRSTCTL_SIGNER_AUTO_TRUST", &c.Signer.AutoTrust)
+	setString(getenv, "TRSTCTL_SETUP_FIRST_RUN", &c.Setup.FirstRun)
+	setString(getenv, "TRSTCTL_SETUP_SECRET_TTL", &c.Setup.SecretTTL)
+	setString(getenv, "TRSTCTL_SETUP_PRINT_LINK", &c.Setup.PrintLink)
+	setString(getenv, "TRSTCTL_SETUP_SECRET_FILE", &c.Setup.SecretFile) // #nosec G101 -- names a file path, not a credential value (CWE-798)
+	setString(getenv, "TRSTCTL_SETUP_LINK_FILE", &c.Setup.LinkFile)
 	setString(getenv, "TRSTCTL_SIGNER_MTLS_ADDRESS", &c.Signer.MTLSAddress)
 	setString(getenv, "TRSTCTL_SIGNER_MTLS_SERVER_NAME", &c.Signer.MTLSServerName)
 	setString(getenv, "TRSTCTL_SIGNER_MTLS_CERT_FILE", &c.Signer.MTLSCertFile)
@@ -4692,6 +4721,9 @@ func applyManagedKeysEnv(getenv func(string) string, m *ManagedKeys) {
 // TenantMappings tables are file-only (lists of objects); scalar knobs overlay from
 // the environment like the rest of the config.
 func applyAuthEnv(getenv func(string) string, a *Auth) {
+	setString(getenv, "TRSTCTL_AUTH_SESSION_SECRET_FILE", &a.SessionSecretFile)
+	setBool(getenv, "TRSTCTL_AUTH_LOCAL_ENABLED", &a.Local.Enabled)
+	setInt(getenv, "TRSTCTL_AUTH_LOCAL_MAX_CONCURRENT_HASHES", &a.Local.MaxConcurrentHashes)
 	setString(getenv, "TRSTCTL_AUTH_API_TOKEN_MAX_LIFETIME", &a.APITokens.MaxLifetime)
 	setBool(getenv, "TRSTCTL_AUTH_OIDC_ENABLED", &a.OIDC.Enabled)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_ISSUER", &a.OIDC.Issuer)
@@ -5303,6 +5335,8 @@ func (c *Config) Validate() error {
 		validateOptionalServices,
 		validateBulkheadConfig,
 		validateSignerConfig,
+		validateSetupConfig,
+		validateAuthLocalConfig,
 		validateServedSurfaces,
 		validateGovernanceConfig,
 		validateHierarchyRevocationBaseURL,
@@ -5964,6 +5998,11 @@ func validateSignerConfig(c *Config) []error {
 		if c.Signer.AuthTokenCommand == "" {
 			errs = append(errs, errors.New("signer.auth_token_command is required for production external NATS deployments so privileged signer handles have an independent token provider"))
 		}
+	}
+	switch c.Signer.AutoTrust {
+	case "", SignerAutoTrustAuto, SignerAutoTrustOff:
+	default:
+		errs = append(errs, fmt.Errorf("signer.auto_trust must be %q or %q, got %q", SignerAutoTrustAuto, SignerAutoTrustOff, c.Signer.AutoTrust))
 	}
 	if c.Signer.AllowInsecureDevNonLinux && c.Signer.Mode != SignerChild {
 		errs = append(errs, errors.New("signer.allow_insecure_dev_nonlinux is only valid for local child signer development; external signer deployments must harden the signer process directly"))

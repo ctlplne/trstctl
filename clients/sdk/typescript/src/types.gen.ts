@@ -12401,6 +12401,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/uncertain-deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List deliveries whose outcome is unknown and that block suspending, erasing or restoring this tenant, by the tenant's own references */
+        get: operations["listUncertainDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/uncertain-deliveries/{ref}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release one uncertain delivery: open the governed approval request over its exact markers, or execute an approved one (administrator only) */
+        post: operations["releaseUncertainDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workloads/attestation-challenges": {
         parameters: {
             query?: never;
@@ -26813,7 +26847,7 @@ export interface components {
             /** @description True once an administrator of this tenant has set a class; false means every class is at its default. */
             configured: boolean;
             guidance: string;
-            /** @description Every class (read, configure, brand, export, enroll, suspend, offboard) mapped to its effective mode, allow or refuse. */
+            /** @description Every class (read, configure, brand, export, enroll, suspend, offboard, release) mapped to its effective mode, allow or refuse. */
             operations: {
                 [key: string]: string;
             };
@@ -30283,6 +30317,101 @@ export interface components {
             subject_csr_pem?: string;
             /** @enum {string} */
             to: "issued" | "deployed" | "renewing" | "renewal_failed" | "revoked" | "retired";
+        };
+        UncertainDelivery: {
+            age_seconds: number;
+            attempts: number;
+            /** @description True while this row refuses suspending or erasing the tenant. */
+            blocks_offboarding: boolean;
+            /** @description True while this row refuses an in-place full restore. */
+            blocks_restore: boolean;
+            destination: string;
+            not_releasable_because?: string;
+            /** Format: date-time */
+            oldest_at: string;
+            /** @description What the delivery was for, in plain words, with the identity, certificate, secret or channel it concerned where the queued command names one. */
+            purpose: string;
+            /**
+             * Format: int64
+             * @description The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number.
+             */
+            ref: number;
+            /** @description False while a worker or agent may still be running the work; never true by time alone. */
+            releasable: boolean;
+            /** @description The delivery's queue state. */
+            state: string;
+            unresolved: number;
+            /** @description Agent attempts with neither a verified signed receipt nor an operator abandon record. */
+            unresolved_agent_attempts: number;
+            /** @description Delivery attempts whose outcome is unknown: the remote system received the request and nothing says how it ended. */
+            unresolved_markers: number;
+        };
+        UncertainDeliveryList: {
+            items: {
+                age_seconds: number;
+                attempts: number;
+                /** @description True while this row refuses suspending or erasing the tenant. */
+                blocks_offboarding: boolean;
+                /** @description True while this row refuses an in-place full restore. */
+                blocks_restore: boolean;
+                destination: string;
+                not_releasable_because?: string;
+                /** Format: date-time */
+                oldest_at: string;
+                /** @description What the delivery was for, in plain words, with the identity, certificate, secret or channel it concerned where the queued command names one. */
+                purpose: string;
+                /**
+                 * Format: int64
+                 * @description The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number.
+                 */
+                ref: number;
+                /** @description False while a worker or agent may still be running the work; never true by time alone. */
+                releasable: boolean;
+                /** @description The delivery's queue state. */
+                state: string;
+                unresolved: number;
+                /** @description Agent attempts with neither a verified signed receipt nor an operator abandon record. */
+                unresolved_agent_attempts: number;
+                /** @description Delivery attempts whose outcome is unknown: the remote system received the request and nothing says how it ended. */
+                unresolved_markers: number;
+            }[];
+            /** @description Sealed cursor for the next page; absent on the last page. */
+            next_cursor?: string;
+        };
+        UncertainDeliveryRelease: {
+            abandoned_agent_attempts: number[];
+            approval_count: number;
+            approval_request_id: string;
+            approval_status: string;
+            approvers?: string[];
+            destination: string;
+            /** Format: date-time */
+            expires_at: string;
+            intent_digest: string;
+            next: string;
+            /** Format: int64 */
+            ref: number;
+            /** Format: date-time */
+            released_at?: string;
+            released_by?: string;
+            /** @description Outcome-uncertain markers cleared (or, while pending, that this request covers). */
+            released_markers: number;
+            required_approvals: number;
+            /** @description True when the requester approved their own request under single-operator mode. */
+            sole_operator: boolean;
+            /** @description pending_approval while the request awaits review; released once it is recorded. */
+            state: string;
+        };
+        UncertainDeliveryReleaseInput: {
+            /** @description Must be exactly: the remote system may have completed this work */
+            acknowledge: string;
+            /**
+             * Format: uuid
+             * @description The approved request from the first call. Omit it to open the request.
+             */
+            approval_request_id?: string;
+            /** @description Why the delivery is released (required, at most 1024 bytes). Recorded with the approvers. */
+            reason: string;
         };
         UnownedIdentity: {
             detail?: string;
@@ -67238,6 +67367,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TransitVerify"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUncertainDeliveries: {
+        parameters: {
+            query?: {
+                /** @description maximum rows (1-100, default 20) */
+                limit?: number;
+                /** @description sealed cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UncertainDeliveryList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    releaseUncertainDelivery: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description the tenant's reference for the delivery, as listed */
+                ref: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UncertainDeliveryReleaseInput"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UncertainDeliveryRelease"];
+                };
+            };
+            /** @description The approval request is open and nothing is released yet */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UncertainDeliveryRelease"];
                 };
             };
             /** @description client error */

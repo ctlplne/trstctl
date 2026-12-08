@@ -13,6 +13,7 @@ import (
 //
 // A managed-CA leaf release purpose carries source_sequence and, for a revoked
 // leaf, revocation_sequence: positions in the event stream every tenant shares.
+// (Version 4 purposes carry neither; they are shown as stored.)
 // The stored purpose is compared byte for byte (the ceremony, its approvals
 // and the release event all use it), so the stored text never changes. The
 // response shows the same canonical text with those two positions in the
@@ -24,6 +25,10 @@ import (
 func shownCeremonyPurpose(tenantID, purpose string) string {
 	const prefix = "release-managed-ca-leaf-v"
 	if !strings.HasPrefix(purpose, prefix) {
+		return purpose
+	}
+	if _, relevant, err := depstate.ParseReleasePurposeV4(purpose); err == nil && relevant {
+		// Version 4 names events by ID and carries no position: nothing to mask.
 		return purpose
 	}
 	if revoked, relevant, err := depstate.ParseReleasePurposeV3(purpose); err == nil && relevant {

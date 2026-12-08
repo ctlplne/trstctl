@@ -71,11 +71,88 @@ func (r Review) releasePayloadV3() depstate.DependencyReleasedV3 {
 		RevocationEventID: r.RevocationEventID, RevocationSequence: r.RevocationSequence}
 }
 
+// ReferenceReleaseEnabled selects the purpose and release event a NEW ceremony
+// uses (C0543, M0067). Off, a new ceremony keeps the version 2 or 3 purpose,
+// which carries source_sequence and revocation_sequence. On, it uses the
+// version 4 purpose and dependency.released version 4, which name the mint and
+// revocation by event ID only. A ceremony's purpose never changes after it is
+// opened, so this switch decides only what a ceremony opened from now on uses.
+//
+// Migration 0586 lets the first-writer table of release commands
+// (ca_ceremony_effect_commands) hold event schema version 4, so the switch is
+// on. It stays a variable only so tests can open a ceremony the earlier way.
+var ReferenceReleaseEnabled = true
+
+// Release purpose versions a ceremony can carry.
+const (
+	PurposeV2 = 2 // expired requester custody, mint position in the purpose
+	PurposeV3 = 3 // revoked host custody, mint and revocation positions in the purpose
+	PurposeV4 = 4 // event IDs only
+)
+
+func (r Review) releasePayloadV4() depstate.DependencyReleasedV4 {
+	return depstate.DependencyReleasedV4{
+		TenantID: r.TenantID, KeyID: r.KeyID,
+		Dependent:     depstate.Dependent{Class: depstate.DependentCredential, ID: r.CertificateID},
+		SourceEventID: r.SourceEventID, Serial: r.Serial, CertificateSHA256: r.CertificateSHA256,
+		RevocationEventID: r.RevocationEventID, Reason: r.Reason, RiskAccepted: r.RiskAccepted,
+	}
+}
+
+// Purpose is the purpose a new ceremony for this review opens with.
 func (r Review) Purpose() string {
+	if ReferenceReleaseEnabled {
+		return depstate.ReleasePurposeV4(r.releasePayloadV4())
+	}
 	if r.Reason == depstate.ReleaseReasonRevokedUnservedHostCustody {
 		return depstate.ReleasePurposeV3(r.releasePayloadV3())
 	}
 	return depstate.ReleasePurposeV2(r.releasePayload())
+}
+
+// PurposeAt renders the purpose of the given version for this review. A
+// ceremony opened before an upgrade keeps its purpose, so the executor asks for
+// the version the stored ceremony carries. It is empty for a version that
+// cannot express the review's reason (version 2 for a revoked leaf, version 3
+// for an expired one).
+func (r Review) PurposeAt(version int) string {
+	revoked := r.Reason == depstate.ReleaseReasonRevokedUnservedHostCustody
+	switch {
+	case version == PurposeV2 && !revoked:
+		return depstate.ReleasePurposeV2(r.releasePayload())
+	case version == PurposeV3 && revoked:
+		return depstate.ReleasePurposeV3(r.releasePayloadV3())
+	case version == PurposeV4:
+		return depstate.ReleasePurposeV4(r.releasePayloadV4())
+	}
+	return ""
+}
+
+// ReleaseEventAt is the dependency.released payload that completes a ceremony
+// of the given purpose version, without ceremony and approval evidence.
+func (r Review) releaseEventAt(version int) depstate.Payload {
+	switch version {
+	case PurposeV4:
+		return r.releasePayloadV4()
+	case PurposeV3:
+		return r.releasePayloadV3()
+	default:
+		return r.releasePayload()
+	}
+}
+
+// PurposeVersionOf reads the version of a release ceremony purpose. It is zero
+// for a purpose that is not a managed-CA leaf release.
+func PurposeVersionOf(purpose string) int {
+	switch {
+	case strings.HasPrefix(purpose, "release-managed-ca-leaf-v4:"):
+		return PurposeV4
+	case strings.HasPrefix(purpose, "release-managed-ca-leaf-v3:"):
+		return PurposeV3
+	case strings.HasPrefix(purpose, "release-managed-ca-leaf-v2:"):
+		return PurposeV2
+	}
+	return 0
 }
 
 type Reviewer struct {

@@ -21,7 +21,6 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/backup"
-	"trstctl.com/trstctl/internal/breakglass"
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
@@ -118,6 +117,8 @@ type API struct {
 	retirementChecklist    RetirementChecklistSource
 	auth                   *AuthConfig
 	providerPlaneAvailable bool
+	setupStatus            func(context.Context) (string, error)
+	localSignIn            *localSignIn
 
 	managedOfferingProviderTenantID string
 	// deploymentTenantCount overrides the store's bounded tenant count in tests.
@@ -159,7 +160,6 @@ type API struct {
 	breakglassIssuer        BreakglassIssuer
 	breakglassCeremonies    BreakglassCeremonyService
 	breakglassRotation      BreakglassRotationService
-	breakglassAdmin         *breakglass.AdminService
 	caHierarchy             CAHierarchyService
 	edgeDelegations         EdgeDelegationService
 	eventProtection         EventProtectionService
@@ -339,6 +339,8 @@ type config struct {
 	retirementChecklist    RetirementChecklistSource
 	auth                   *AuthConfig
 	providerPlaneAvailable bool
+	setupStatus            func(context.Context) (string, error)
+	localSignIn            *LocalSignInConfig
 
 	managedOfferingProviderTenantID string
 
@@ -364,7 +366,6 @@ type config struct {
 	breakglassIssuer           BreakglassIssuer
 	breakglassCeremonies       BreakglassCeremonyService
 	breakglassRotation         BreakglassRotationService
-	breakglassAdmin            *breakglass.AdminService
 	caHierarchy                CAHierarchyService
 	edgeDelegations            EdgeDelegationService
 	eventProtection            EventProtectionService
@@ -687,6 +688,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		retirementChecklist:       cfg.retirementChecklist,
 		auth:                      cfg.auth,
 		providerPlaneAvailable:    cfg.providerPlaneAvailable,
+		setupStatus:               cfg.setupStatus,
+		localSignIn:               newLocalSignIn(cfg.localSignIn),
 		scim:                      cfg.scim,
 
 		agentTokens:                 cfg.agentTokens,
@@ -714,7 +717,6 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		breakglassIssuer:            cfg.breakglassIssuer,
 		breakglassCeremonies:        cfg.breakglassCeremonies,
 		breakglassRotation:          cfg.breakglassRotation,
-		breakglassAdmin:             cfg.breakglassAdmin,
 		caHierarchy:                 cfg.caHierarchy,
 		edgeDelegations:             cfg.edgeDelegations,
 		eventProtection:             cfg.eventProtection,
@@ -900,6 +902,20 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	// This public response contains booleans only: no issuer, tenant mapping,
 	// endpoint, or other configuration detail crosses the pre-auth boundary.
 	mux.HandleFunc("GET /auth/methods", a.authMethods)
+	// The install's first-run state: one public route that returns the state
+	// word and nothing else. Registered like /auth/* outside the route registry.
+	if a.setupStatus != nil {
+		mux.HandleFunc("GET /setup/status", a.getSetupStatus)
+	}
+	// First-administrator claim and local sign-in: public pre-session routes,
+	// outside the route registry like /auth/*. They need the shared session
+	// issuer, so they exist only when the composition attached sessions.
+	if a.localSignIn != nil && a.auth != nil && a.auth.Sessions != nil && a.store != nil && a.orch != nil {
+		mux.HandleFunc("POST /auth/local/login", a.authLocalLogin)
+		if a.setupStatus != nil {
+			mux.HandleFunc("POST /setup/claim", a.setupClaim)
+		}
+	}
 	// The browser SSO login + session bridge for the web UI. These routes are
 	// registered outside the route registry so they stay out of the CLI/OpenAPI
 	// surface.
@@ -937,9 +953,6 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		}
 		mux.HandleFunc("GET /auth/me", a.authMe)
 		mux.HandleFunc("POST /auth/logout", a.authLogout)
-	}
-	if a.breakglassAdmin != nil && a.breakglassAdmin.Enabled() {
-		mux.HandleFunc("POST /auth/breakglass/login", a.authBreakglassAdminLogin)
 	}
 	// Agent enrollment (S5.1/F15/F54). Bootstrap uses a one-time token and lives on
 	// the control-plane HTTPS surface. Renewal requires a verified agent mTLS client

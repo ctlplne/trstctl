@@ -23,6 +23,10 @@ interface AuthState {
   kerberosAvailable: boolean;
   ntlmAvailable: boolean;
   ldapPasswordChangeAvailable: boolean;
+  /** Passphrase sign-in kept in this control plane is available (first administrator claimed). */
+  localAvailable: boolean;
+  /** The install is waiting for its first administrator to claim it. */
+  localSetupAvailable: boolean;
   preview: boolean;
   previewAvailable: boolean;
   startPreview: () => void;
@@ -49,6 +53,8 @@ const AuthContext = createContext<AuthState>({
   kerberosAvailable: false,
   ntlmAvailable: false,
   ldapPasswordChangeAvailable: false,
+  localAvailable: false,
+  localSetupAvailable: false,
   preview: false,
   previewAvailable: false,
   startPreview: () => {},
@@ -76,6 +82,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           kerberosAvailable: false,
           ntlmAvailable: false,
           ldapPasswordChangeAvailable: false,
+          localAvailable: false,
+          localSetupAvailable: false,
           preview: true,
           previewAvailable: true,
         }
@@ -89,6 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           kerberosAvailable: false,
           ntlmAvailable: false,
           ldapPasswordChangeAvailable: false,
+          localAvailable: false,
+          localSetupAvailable: false,
           preview: false,
           previewAvailable: previewAllowed,
         },
@@ -110,6 +120,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       kerberosAvailable: current.kerberosAvailable,
       ntlmAvailable: current.ntlmAvailable,
       ldapPasswordChangeAvailable: current.ldapPasswordChangeAvailable,
+      localAvailable: current.localAvailable,
+      localSetupAvailable: current.localSetupAvailable,
       preview: true,
       previewAvailable: true,
     }));
@@ -130,6 +142,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         kerberosAvailable: current.kerberosAvailable,
         ntlmAvailable: current.ntlmAvailable,
         ldapPasswordChangeAvailable: current.ldapPasswordChangeAvailable,
+        localAvailable: current.localAvailable,
+        localSetupAvailable: current.localSetupAvailable,
         preview: false,
         previewAvailable: previewAllowed,
       }));
@@ -157,6 +171,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         kerberosAvailable: current.kerberosAvailable,
         ntlmAvailable: current.ntlmAvailable,
         ldapPasswordChangeAvailable: current.ldapPasswordChangeAvailable,
+        localAvailable: current.localAvailable,
+        localSetupAvailable: current.localSetupAvailable,
         preview: false,
         previewAvailable: previewAllowed,
       }));
@@ -175,7 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // but it must not evict an already-authenticated operator.
       const methods = await api
         .authMethods()
-        .catch(() => ({ oidc: false, saml: false, ldap: false, kerberos: false, ntlm: false, ldap_password_change: false }));
+        .catch(() => ({ oidc: false, saml: false, ldap: false, kerberos: false, ntlm: false, ldap_password_change: false, local: false, local_setup: false }));
       try {
         const user = await api.me();
         if (!active || previewRef.current) return;
@@ -191,6 +207,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           kerberosAvailable: methods.kerberos ?? false,
           ntlmAvailable: methods.ntlm ?? false,
           ldapPasswordChangeAvailable: methods.ldap_password_change ?? false,
+          localAvailable: methods.local ?? false,
+          localSetupAvailable: methods.local_setup ?? false,
           preview: false,
           previewAvailable: import.meta.env.DEV,
         });
@@ -209,6 +227,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             kerberosAvailable: methods.kerberos ?? false,
             ntlmAvailable: methods.ntlm ?? false,
             ldapPasswordChangeAvailable: methods.ldap_password_change ?? false,
+            localAvailable: methods.local ?? false,
+            localSetupAvailable: methods.local_setup ?? false,
             preview: false,
             previewAvailable: import.meta.env.DEV,
           });
@@ -223,6 +243,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             kerberosAvailable: methods.kerberos ?? false,
             ntlmAvailable: methods.ntlm ?? false,
             ldapPasswordChangeAvailable: methods.ldap_password_change ?? false,
+            localAvailable: methods.local ?? false,
+            localSetupAvailable: methods.local_setup ?? false,
             preview: false,
             previewAvailable: import.meta.env.DEV,
           });

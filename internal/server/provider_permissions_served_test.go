@@ -47,7 +47,7 @@ func TestServedTenantProviderPermissions(t *testing.T) {
 
 	// Unclaimed: no member yet, so every class allows.
 	v := get(reader)
-	if v.Claimed || v.Configured || len(v.Operations) != 7 || !strings.Contains(v.Guidance, "Until this tenant has its first member") {
+	if v.Claimed || v.Configured || len(v.Operations) != 8 || !strings.Contains(v.Guidance, "Until this tenant has its first member") {
 		t.Fatalf("unclaimed view = %+v", v)
 	}
 	for class, mode := range v.Operations {
@@ -66,7 +66,7 @@ func TestServedTenantProviderPermissions(t *testing.T) {
 	}
 	v = get(reader)
 	want := map[string]string{"read": "allow", "configure": "allow", "brand": "allow", "suspend": "allow",
-		"export": "refuse", "enroll": "refuse", "offboard": "refuse"}
+		"export": "refuse", "enroll": "refuse", "offboard": "refuse", "release": "refuse"}
 	if !v.Claimed {
 		t.Fatal("tenant with a member reads as unclaimed")
 	}

@@ -86,17 +86,7 @@ func (w *Sweeper) Sweep(ctx context.Context) (int64, error) {
 		    AND queued.delivered_at IS NOT NULL
 		    AND queued.delivered_at < $1
 		    AND cardinality(queued.receiver_pending_ids) = 0
-		    AND queued.claim_attempts >= 0
-		    AND (queued.claim_attempts <> 0 OR queued.claimed_by_agent_id IS NULL)
-		    AND queued.claim_attempts = (
-		        SELECT count(*) FROM agent_job_receipts AS receipt
-		         WHERE receipt.tenant_id = queued.tenant_id AND receipt.job_id = queued.id
-		           AND receipt.attempt BETWEEN 1 AND queued.claim_attempts
-		           AND receipt.state = 'verified'
-		           AND receipt.outcome IN ('executed','verified','verify_failed','failed')
-		           AND receipt.statement <> '' AND receipt.signature <> ''
-		           AND receipt.signer_fingerprint <> ''
-		    )
+		    AND `+store.AgentAttemptsResolvedSQL("queued")+`
 		    AND (
 		        queued.destination <> 'endpoint.renew'
 		        OR queued.idempotency_key NOT LIKE 'host-renew:renew:%'

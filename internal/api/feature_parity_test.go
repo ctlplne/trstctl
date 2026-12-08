@@ -423,8 +423,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// C0385 adds the three TPM quote challenge operations (855).
 	// The tenant single-operator setting adds getSingleOperator and putSingleOperator (857).
 	// The tenant provider permissions add getProviderPermissions and putProviderPermissions (859).
-	if len(out) != 859 {
-		t.Fatalf("OpenAPI operationIds = %d, want 859", len(out))
+	// The governed release of uncertain deliveries adds listUncertainDeliveries and releaseUncertainDelivery (861).
+	if len(out) != 861 {
+		t.Fatalf("OpenAPI operationIds = %d, want 861", len(out))
 	}
 	return out
 }

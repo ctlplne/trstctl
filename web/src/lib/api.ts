@@ -828,6 +828,9 @@ import type {
   ControlPlaneKeygenInput,
   SingleOperator,
   SingleOperatorInput,
+  UncertainDeliveryList,
+  UncertainDeliveryRelease,
+  UncertainDeliveryReleaseInput,
 } from "./api-types.gen";
 
 // Re-export the generated, contract-bound resource types under the names the SPA uses.
@@ -1063,6 +1066,7 @@ export type { OwnershipConflictList, OwnershipConflict, OwnershipImportResult } 
 export type { CMDBReconcileRunNow, CMDBReconcileSchedule, CMDBReconcileScheduleInput } from "./api-types.gen";
 export type { ControlPlaneKeygen, ControlPlaneKeygenInput } from "./api-types.gen";
 export type { SingleOperator, SingleOperatorInput } from "./api-types.gen";
+export type { UncertainDelivery, UncertainDeliveryList, UncertainDeliveryRelease, UncertainDeliveryReleaseInput } from "./api-types.gen";
 
 /** Marks an approval as the tenant's only operator approving their own request; sent only from the distinct console action. */
 export type SingleOperatorApprovalOptions = { singleOperator?: boolean };
@@ -1944,6 +1948,10 @@ export interface AuthMethods {
   ntlm?: boolean;
   /** The LDAP self-service password change route is mounted (A81). */
   ldap_password_change?: boolean;
+  /** Passphrase sign-in is available: the first administrator has claimed the install. */
+  local?: boolean;
+  /** The install is unclaimed and waiting for its first administrator. */
+  local_setup?: boolean;
   /** Boolean-only public preflight. Provider identity, license, and customer
    * metadata remain inside the separately authenticated Provider plane. */
   provider_plane: boolean;
@@ -2399,6 +2407,8 @@ export interface Api {
   /** Whether the only operator of this tenant may approve their own requests; changing it needs an administrator. */
   singleOperator(): Promise<SingleOperator>;
   putSingleOperator(input: SingleOperatorInput, idempotencyKey?: string): Promise<SingleOperator>;
+  uncertainDeliveries(): Promise<UncertainDeliveryList>;
+  releaseUncertainDelivery(ref: number, input: UncertainDeliveryReleaseInput, idempotencyKey?: string): Promise<UncertainDeliveryRelease>;
   /** A95: the customer's side of Provider emergency access. */
   providerAccessPolicy(): Promise<ProviderAccessPolicy>;
   putProviderAccessPolicy(input: { require_tenant_consent: boolean; approvals?: number }, idempotencyKey?: string): Promise<ProviderAccessPolicy>;
@@ -3357,6 +3367,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   putControlPlaneKeygen: (input, idempotencyKey) => mutate<ControlPlaneKeygen>("PUT", "/api/v1/tenant/key-generation", input, idempotencyKey),
   singleOperator: () => req<SingleOperator>("/api/v1/tenant/single-operator"),
   putSingleOperator: (input, idempotencyKey) => mutate<SingleOperator>("PUT", "/api/v1/tenant/single-operator", input, idempotencyKey),
+  uncertainDeliveries: () => req<UncertainDeliveryList>("/api/v1/uncertain-deliveries?limit=100"),
+  releaseUncertainDelivery: (ref, input, idempotencyKey) =>
+    mutate<UncertainDeliveryRelease>("POST", `/api/v1/uncertain-deliveries/${encodeURIComponent(String(ref))}/release`, input, idempotencyKey),
   providerAccessPolicy: () => req<ProviderAccessPolicy>("/api/v1/provider-access/policy"),
   putProviderAccessPolicy: (input, idempotencyKey) => mutate<ProviderAccessPolicy>("PUT", "/api/v1/provider-access/policy", input, idempotencyKey),
   providerAccessRequests: async () => {

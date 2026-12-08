@@ -1,0 +1,16 @@
+#!/bin/sh
+# Starts the trstctl agent with the arguments in /etc/trstctl-agent/agent.env
+# (launchd has no environment-file setting). The file is root-owned, so sourcing
+# it as shell is no wider than the daemon itself.
+set -eu
+conf=/etc/trstctl-agent/agent.env
+if [ ! -r "$conf" ]; then
+	echo "trstctl-agent: $conf is missing or unreadable" >&2
+	exit 78
+fi
+TRSTCTL_AGENT_ARGS=
+# shellcheck disable=SC1090
+. "$conf"
+set -f
+# shellcheck disable=SC2086
+exec /usr/local/bin/trstctl-agent $TRSTCTL_AGENT_ARGS

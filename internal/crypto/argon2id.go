@@ -15,6 +15,16 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
+// Bounds VerifyArgon2id accepts in a stored hash. The defaults used by
+// HashArgon2id are well inside them.
+const (
+	argon2idMaxMemoryKiB  = 1 << 20 // 1 GiB
+	argon2idMaxIterations = 16
+	argon2idMinSaltLen    = 8
+	argon2idMinKeyLen     = 16
+	argon2idMaxKeyLen     = 64
+)
+
 type Argon2idParams struct {
 	MemoryKiB   uint32
 	Iterations  uint32
@@ -66,6 +76,13 @@ func VerifyArgon2id(encoded, password []byte) (bool, error) {
 	}
 	defer secret.Wipe(salt)
 	defer secret.Wipe(want)
+	// A stored hash is parsed before it is trusted: a record with an absurd cost
+	// would turn one sign-in into a memory or CPU bomb, and an empty digest
+	// would compare equal to an empty result.
+	if p.MemoryKiB == 0 || p.MemoryKiB > argon2idMaxMemoryKiB || p.Iterations == 0 || p.Iterations > argon2idMaxIterations ||
+		p.Parallelism == 0 || len(salt) < argon2idMinSaltLen || len(want) < argon2idMinKeyLen || len(want) > argon2idMaxKeyLen {
+		return false, errors.New("argon2id: parameters out of the accepted range")
+	}
 	got := argon2.IDKey(password, salt, p.Iterations, p.MemoryKiB, p.Parallelism, uint32(len(want))) // #nosec G115 -- length of a stored KDF hash, far under the uint32 bound (CWE-190)
 	defer secret.Wipe(got)
 	return subtle.ConstantTimeCompare(got, want) == 1, nil

@@ -62,6 +62,8 @@ var providerOperations = []providerOperation{
 	{"GET", "/provider/v1/tenants/{id}/template-drift", "getProviderTenantTemplateDrift", "Read a delegated customer's drift from the template version it was last applied", "200", "", "ProviderTemplateDrift", false, false, false},
 	{"GET", "/provider/v1/tenants/{id}/assurance-reports", "listProviderAssuranceReports", "List a delegated customer's signed assurance report runs, newest first, with the key that signs them", "200", "", "ProviderAssuranceReports", false, false, false},
 	{"GET", "/provider/v1/tenants/{id}/assurance-reports/{run_id}", "getProviderAssuranceReport", "Download one signed assurance report run exactly as archived, verified before it is returned", "200", "", "ProviderSignedReport", false, false, false},
+	{"GET", "/provider/v1/tenants/{id}/uncertain-deliveries", "listProviderTenantUncertainDeliveries", "List a customer's deliveries whose outcome is unknown, when the customer allows the release class", "200", "", "ProviderUncertainDeliveries", false, false, false},
+	{"POST", "/provider/v1/tenants/{id}/uncertain-deliveries/{ref}/release", "requestProviderTenantUncertainRelease", "Open or complete the customer's governed release of one uncertain delivery; the customer's approval rule decides", "200", "ProviderUncertainReleaseRequest", "ProviderUncertainRelease", false, false, false},
 	{"POST", "/provider/v1/isolation-drill", "runProviderIsolationDrill", "Run the customer isolation drill", "200", "", "ProviderIsolationDrill", false, false, false},
 	{"POST", "/provider/v1/breakglass", "requestProviderBreakGlass", "Request time-bounded emergency customer access", "201", "ProviderBreakGlassRequest", "ProviderBreakGlassGrant", false, false, false},
 	{"POST", "/provider/v1/breakglass/{id}/consent", "consentProviderBreakGlass", "Record one distinct custodian decision", "200", "ProviderBreakGlassConsent", "ProviderBreakGlassGrant", false, false, false},
@@ -99,6 +101,10 @@ func providerOpenAPIDocument(saml, scim bool) map[string]any {
 		if strings.Contains(route.path, "{id}") {
 			params = append(params, map[string]any{"name": "id", "in": "path", "required": true,
 				"description": "Exact customer, operator, grant, or SCIM resource identifier from this path.", "schema": map[string]any{"type": "string"}})
+		}
+		if strings.Contains(route.path, "{ref}") {
+			params = append(params, map[string]any{"name": "ref", "in": "path", "required": true,
+				"description": "The customer's reference for the delivery, as listed.", "schema": map[string]any{"type": "integer"}})
 		}
 		if strings.Contains(route.path, "{run_id}") {
 			params = append(params, map[string]any{"name": "run_id", "in": "path", "required": true,
@@ -297,6 +303,9 @@ func providerOpenAPISchemas() map[string]any {
 		"ProviderDocRecords": object(map[string]any{
 			"records": map[string]any{"type": "array", "items": providerSchemaRef("ProviderDocRecord")},
 		}, "records"),
+		"ProviderUncertainDeliveries":     object(map[string]any{"items": array(map[string]any{"type": "object"}), "next_cursor": str}, "items"),
+		"ProviderUncertainReleaseRequest": object(map[string]any{"reason": str, "acknowledge": str, "approval_request_id": str}, "reason", "acknowledge"),
+		"ProviderUncertainRelease":        object(map[string]any{"state": str, "approval_request_id": str, "approval_status": str, "ref": integer, "released_markers": integer, "next": str}, "state", "approval_request_id", "ref"),
 		"ProviderRMMActionRequest": object(map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"install", "upgrade", "remove"}},
 		}, "action"),

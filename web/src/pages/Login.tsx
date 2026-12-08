@@ -11,9 +11,10 @@ import { ErrorState } from "@/components/StatePrimitives";
 import { translateNow } from "@/i18n/I18nProvider";
 
 const LDAPLoginForm = lazy(() => import("./login/LDAPLoginForm"));
+const LocalLoginForm = lazy(() => import("./login/LocalLoginForm"));
 
 export function Login() {
-  const { oidcAvailable, samlAvailable, ldapAvailable, kerberosAvailable, ntlmAvailable, ldapPasswordChangeAvailable, previewAvailable, startPreview } =
+  const { oidcAvailable, samlAvailable, ldapAvailable, kerberosAvailable, ntlmAvailable, ldapPasswordChangeAvailable, localAvailable, localSetupAvailable, previewAvailable, startPreview } =
     useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -30,7 +31,8 @@ export function Login() {
   const showSAML = samlAvailable;
   const showKerberos = kerberosAvailable && !reauth;
   const showNTLM = ntlmAvailable && !reauth;
-  const browserLoginAvailable = oidcAvailable || showSAML || ldapAvailable || showKerberos || showNTLM;
+  const showLocal = localAvailable && !reauth;
+  const browserLoginAvailable = oidcAvailable || showSAML || ldapAvailable || showKerberos || showNTLM || localAvailable;
 
   function enterPreview() {
     startPreview();
@@ -137,6 +139,21 @@ export function Login() {
                 />
               </Suspense>
             )}
+            {showLocal && (
+              <Suspense
+                fallback={
+                  <p role="status" className="mt-4 text-body">
+                    {translateNow("app.loading")}
+                  </p>
+                }
+              >
+                <LocalLoginForm
+                  returnTo={searchParams.get("return_to") ?? undefined}
+                  secondary={oidcAvailable || showSAML || showKerberos || showNTLM || ldapAvailable}
+                />
+              </Suspense>
+            )}
+            {localSetupAvailable && !browserLoginAvailable && <p className="mt-4 text-body">{translateNow("auth.local.setupPending")}</p>}
             {previewAvailable && !reauth && (
               <div className="mt-4 border-t border-border pt-4">
                 <p className="mb-3 text-caption text-muted-foreground">{translateNow("source.preview.uses.sample.data.in.this.browser.a.7b39b478d2")}</p>

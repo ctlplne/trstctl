@@ -69,7 +69,7 @@ func (reader SourceKeys) WithKey(ctx context.Context, ref eventprotect.KeyRef, v
 		if err != nil {
 			return err
 		}
-		if !found || meta.Type != EventActivated || meta.DeclaredKeyID != "" || meta.SchemaVersion != 1 {
+		if !found || meta.Type != EventActivated || meta.DeclaredKeyID != "" || !ControlSchemaVersionKnown(EventActivated, meta.SchemaVersion) {
 			return ErrSource
 		}
 		lifetime, found, err := reader.Policy.LifetimeForKey(readCtx, ref)

@@ -46,6 +46,11 @@ func (h *caHierarchyService) fillManagedLeafReleasePreview(
 func (h *caHierarchyService) enrichManagedLeafReleaseCeremony(
 	ctx context.Context, tenantID string, response api.CAKeyCeremony, purpose string,
 ) (api.CAKeyCeremony, error) {
+	if reference, relevant, err := depstate.ParseReleasePurposeV4(purpose); err != nil {
+		return api.CAKeyCeremony{}, err
+	} else if relevant {
+		return h.enrichReferenceReleaseCeremony(ctx, tenantID, response, reference)
+	}
 	reviewed, relevant, err := depstate.ParseReleasePurposeV2(purpose)
 	if err != nil {
 		return api.CAKeyCeremony{}, err
@@ -96,4 +101,39 @@ func caReleaseReview(tenantID string, review release.Review) *api.CAReleaseCerem
 		Subject: review.Subject, NotAfter: &notAfter,
 		Reason: review.Reason, RiskAccepted: review.RiskAccepted,
 	}
+}
+
+// enrichReferenceReleaseCeremony shows the review of a version 4 release
+// ceremony (C0543). The purpose names the mint and revocation by event ID only;
+// the positions the API has always shown, in the tenant's own form, are found
+// from the retained events here, server side, and masked as before.
+func (h *caHierarchyService) enrichReferenceReleaseCeremony(
+	ctx context.Context, tenantID string, response api.CAKeyCeremony, reviewed depstate.DependencyReleasedV4,
+) (api.CAKeyCeremony, error) {
+	if reviewed.TenantID != tenantID {
+		return api.CAKeyCeremony{}, fmt.Errorf("%w: release ceremony tenant differs from request", api.ErrCAHierarchyConflict)
+	}
+	maskedPosition := func(eventID string) uint64 {
+		if eventID == "" || h.log == nil {
+			return 0
+		}
+		event, found, err := h.log.EventByID(ctx, eventID)
+		if err != nil || !found || event.TenantID != tenantID || event.ID != eventID {
+			return 0
+		}
+		return tenantview.Mask(tenantID, tenantview.StreamPosition, event.Sequence)
+	}
+	review := api.CAReleaseCeremonyReview{
+		KeyID: reviewed.KeyID, CertificateID: reviewed.Dependent.ID,
+		SourceEventID: reviewed.SourceEventID, SourceSequence: maskedPosition(reviewed.SourceEventID),
+		RevocationEventID: reviewed.RevocationEventID, RevocationSequence: maskedPosition(reviewed.RevocationEventID),
+		Serial: reviewed.Serial, CertificateSHA256: reviewed.CertificateSHA256,
+		Reason: reviewed.Reason, RiskAccepted: reviewed.RiskAccepted,
+	}
+	response.ReleaseReview = &review
+	if cert, lookupErr := h.store.GetCertificate(ctx, tenantID, reviewed.Dependent.ID); lookupErr == nil {
+		response.ReleaseReview.Subject = cert.Subject
+		response.ReleaseReview.NotAfter = cert.NotAfter
+	}
+	return response, nil
 }

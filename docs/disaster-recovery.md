@@ -516,6 +516,20 @@ key custody. A full read-model `--rebuild` is for an existing intact deployment
 whose independent PostgreSQL state and original event history are still present;
 it does not turn an event-only artifact into a full recovery point.
 
+An in-place full restore, like a suspension or erasure, refuses a tenant that has
+a control-plane delivery whose outcome is uncertain: an attempt that was sent
+and whose result was lost keeps its receiver-pending marker, and the refusal
+names the outbox row, destination and age. Nothing is running, so waiting does
+not clear it. A marker clears only on evidence (a completed delivery, a failure
+proven to occur before any request byte was written, a step that runs wholly
+inside the control plane, or a notification receiver's reply); no timer or later
+success releases it. For what remains, a tenant administrator lists the blocking
+rows with `trstctl-cli uncertain-deliveries list` and releases each one with
+`trstctl-cli uncertain-deliveries release <ref>`. The release is an approved,
+audited command that clears exactly the markers it names and records who asked,
+who approved and why; do not edit the outbox to force a restore. The CLI refusal
+of `--full-restore-dir` names the same list and release.
+
 For a tenant still sealed after a key-domain rewrap, recovery refuses an event
 and PostgreSQL sealed-copy pair that differs. Unseal that tenant before an
 ordinary rebuild, or make a new full backup after unsealing. Do not clear the

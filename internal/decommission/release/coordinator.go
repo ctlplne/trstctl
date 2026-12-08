@@ -87,7 +87,7 @@ func (f lockedCertificateFacts) validate(review Review, now time.Time) error {
 
 func NewCoordinator(store *corestore.Store, log *events.Log) *Coordinator {
 	return &Coordinator{store: store, log: log, reviewer: NewReviewer(store, log),
-		projection: decstore.NewDependencyProjection(store)}
+		projection: decstore.NewDependencyProjection(store).WithEventLookup(log)}
 }
 
 // Execute reserves an exact event before publishing it. Once the PostgreSQL
@@ -135,6 +135,14 @@ func (c *Coordinator) Execute(ctx context.Context, tenantID, keyID, ceremonyID s
 		v = retained
 	case depstate.DependencyReleasedV3:
 		v = retained.DependencyReleasedV2
+	case depstate.DependencyReleasedV4:
+		// Version 4 carries no positions; the fields compared below are the
+		// ones every version shares.
+		v = depstate.DependencyReleasedV2{TenantID: retained.TenantID, KeyID: retained.KeyID,
+			Dependent: retained.Dependent, SourceEventID: retained.SourceEventID, Serial: retained.Serial,
+			CertificateSHA256: retained.CertificateSHA256, CeremonyID: retained.CeremonyID,
+			Actor: retained.Actor, ApprovalEventIDs: retained.ApprovalEventIDs,
+			Reason: retained.Reason, RiskAccepted: retained.RiskAccepted}
 	default:
 		return Receipt{}, fmt.Errorf("%w: ceremony has no supported release event", ErrConflict)
 	}
@@ -162,6 +170,20 @@ func (c *Coordinator) claim(ctx context.Context, tenantID, keyID, ceremonyID str
 	review, err := c.reviewer.Preview(ctx, tenantID, keyID, request, time.Now().UTC())
 	if err != nil {
 		return command, err
+	}
+	// A ceremony keeps the purpose it was opened with. One opened before an
+	// upgrade (version 2 or 3, which carry stream positions) completes with the
+	// release event of that version; a new one (version 4) names events by ID.
+	// The purpose of a ceremony never changes, so reading it here is the same
+	// answer the locked comparison below gives.
+	opened, err := c.store.GetKeyCeremony(ctx, tenantID, ceremonyID)
+	if err != nil {
+		return command, err
+	}
+	version := PurposeVersionOf(opened.Purpose)
+	purpose := review.PurposeAt(version)
+	if version == 0 || purpose == "" || (version == PurposeV4 && !ReferenceReleaseEnabled) {
+		return command, fmt.Errorf("%w: ceremony purpose is not a release this server can complete", ErrConflict)
 	}
 	err = c.store.WithPrivacyRecoveryBarrier(ctx, tenantID, "CA dependent release claim", func(barrierCtx context.Context) error {
 		return c.store.WithTenant(barrierCtx, tenantID, func(tx pgx.Tx) error {
@@ -211,23 +233,32 @@ func (c *Coordinator) claim(ctx context.Context, tenantID, keyID, ceremonyID str
 				}
 			}
 			ceremony, approvals, err := c.store.ValidateKeyCeremonyWithApprovalEvidenceTx(
-				barrierCtx, tx, tenantID, ceremonyID, review.Purpose())
+				barrierCtx, tx, tenantID, ceremonyID, purpose)
 			if err != nil {
 				return err
 			}
 			if ceremony.Threshold < 2 || !corestore.KeyCeremonyEvidenceMeetsThreshold(ceremony.Threshold, approvals) {
 				return ErrConflict
 			}
-			v := review.releasePayload()
-			v.CeremonyID, v.Actor = ceremonyID, actor.Subject
+			var approvalIDs []string
 			for _, approval := range approvals {
-				v.ApprovalEventIDs = append(v.ApprovalEventIDs, approval.EventID)
+				approvalIDs = append(approvalIDs, approval.EventID)
 			}
-			slices.Sort(v.ApprovalEventIDs)
-			var payload depstate.Payload = v
-			if review.Reason == depstate.ReleaseReasonRevokedUnservedHostCustody {
-				payload = depstate.DependencyReleasedV3{DependencyReleasedV2: v,
-					RevocationEventID: review.RevocationEventID, RevocationSequence: review.RevocationSequence}
+			slices.Sort(approvalIDs)
+			var payload depstate.Payload
+			switch version {
+			case PurposeV4:
+				v := review.releasePayloadV4()
+				v.CeremonyID, v.Actor, v.ApprovalEventIDs = ceremonyID, actor.Subject, approvalIDs
+				payload = v
+			case PurposeV3:
+				v := review.releasePayloadV3()
+				v.CeremonyID, v.Actor, v.ApprovalEventIDs = ceremonyID, actor.Subject, approvalIDs
+				payload = v
+			default:
+				v := review.releasePayload()
+				v.CeremonyID, v.Actor, v.ApprovalEventIDs = ceremonyID, actor.Subject, approvalIDs
+				payload = v
 			}
 			ev, err := depstate.Encode(payload)
 			if err != nil {

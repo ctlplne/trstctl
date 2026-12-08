@@ -226,6 +226,20 @@ type Deps struct {
 	// provisioning seams; external signer deployments can leave it empty or point it
 	// at their operator-managed shared directory.
 	SignerKeyStoreDir string
+	// AutoSignerTrust runs the signer's own one-shot AGID trust provisioning on
+	// first boot. Set only by Run, only in child signer mode with
+	// signer.auto_trust=auto; nil leaves the manual operator step.
+	AutoSignerTrust *signerTrustOneShot
+	// FirstRun carries the first-run settings (default organization and one-time
+	// setup link). Nil leaves first run off: no default organization, no link,
+	// and no /setup/status route.
+	FirstRun *FirstRunSettings
+	// AuthSessionSecretFile is the HMAC secret file for the browser session
+	// cookie when no identity provider is configured (auth.session_secret_file).
+	AuthSessionSecretFile string
+	// AuthLocal switches on the local passphrase sign-in and the first-administrator
+	// claim (auth.local). The zero value leaves them off.
+	AuthLocal config.AuthLocal
 	// ManagedKeyFactory is supplied only by the tagged EE attach seam when the
 	// Enterprise BYOK feature is licensed and configured. Nil leaves the
 	// /api/v1/managed-keys/* surface unmounted, so Community receives 404.
@@ -845,6 +859,8 @@ type Deps struct {
 
 // Server is the assembled control plane.
 type Server struct {
+	// firstRun is the leader-only first-run step; nil when first run is off.
+	firstRun *firstRunner
 	// ticketStatusCursors holds each ServiceNow schedule's place in its waiting
 	// set between approval reads (ticketStatusCursor by tenant, source, table).
 	ticketStatusCursors sync.Map
@@ -1788,6 +1804,10 @@ func (s *Server) configureMutationSpine(
 	)
 	s.outbox = orchestrator.NewOutbox(d.Store,
 		orchestrator.WithExcludedDestinations(store.EventKeyPreparationDestination, store.EventKeyDestructionDestination),
+		// Each listed destination runs wholly inside the handler call, so a
+		// returned error proves it stopped. See callBoundedOutboxDestinations
+		// for the one-line reason per destination.
+		orchestrator.WithCallBoundedDestinations(callBoundedOutboxDestinationNames()...),
 		orchestrator.WithTenantServiceCheck(d.TenantServiceCheck),
 		orchestrator.WithDeliveryTimeout(d.OutboxDeliveryTimeout),
 		orchestrator.WithDeliveryTimeoutObserver(func(m orchestrator.Message) {
@@ -2065,6 +2085,10 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 	// through the public auth bootstrap so the browser can fail closed without
 	// probing the intentionally dark /provider/v1 namespace.
 	defaults = append(defaults, api.WithProviderPlaneAvailable(d.ProviderHandler != nil))
+	if d.FirstRun != nil {
+		s.firstRun = newFirstRunner(d)
+		defaults = append(defaults, api.WithSetupStatus(s.firstRun.Status))
+	}
 	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID))
 	defaults = append(defaults, api.WithComplianceReportArchive(d.AuditArchiveDir), api.WithComplianceReportObjectStore(d.ArchiveObjectStore))
 	defaults = append(defaults, api.WithFirstIssuanceRetry(s), eventProtectionAPIOption(d, orch), s.auditArchiveAPIOption(d, orch), secretScanHooksAPIOption(d), secretScanHookCloneCredentialsAPIOption(d), api.WithSecretRepoPrivateEgressCeiling(d.SecretRepoPrivateEgressCIDRs), api.WithTenantPrivateEgressCeiling(d.TenantPrivateEgressCIDRs))
@@ -2660,7 +2684,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 			FeatureObserver:       s.featureObserver(),
 			SignerKeyStoreDir:     d.SignerKeyStoreDir,
 			AGIDEvidenceCustody:   s.agidEvidenceCustody(),
-			AGIDReachabilityKeys:  s.agidReachabilityKeys(),
+			AGIDReachabilityKeys:  newAutoTrustReachabilityKeys(s.agidReachabilityKeys(), d.AutoSignerTrust, d.SignerKeyStoreDir, d.Logger),
 			Minter:                s.successionMinter(),
 			IssuanceGate:          s.issuanceGate(),
 			KEMCustody:            s.kemCustody(),
@@ -3313,6 +3337,9 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/v1/", apiHandler)
 	mux.Handle("/auth/", publicHandler)
+	// Only the status route: /setup itself is the console page that claims the install.
+	mux.Handle("GET /setup/status", publicHandler)
+	mux.Handle("POST /setup/claim", publicHandler)
 	mux.Handle("/enroll/", publicHandler)
 	mux.Handle("/scim/", publicHandler)
 	if s.revoc != nil || s.caHierarchy != nil {

@@ -46,6 +46,9 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	repo := decstore.New(cfg.Store)
 	retirementProjection := retirement.NewProjection(cfg.Store, orchestrator.NewOutbox(cfg.Store))
 	dependencyProjection := decstore.NewDependencyProjection(cfg.Store)
+	if cfg.Log != nil {
+		dependencyProjection.WithEventLookup(cfg.Log)
+	}
 	return &Runtime{
 		Store:                     repo,
 		ReprotectionOutboxFactory: reprotect.NewLicensedOutboxFactory(reprotect.WithStore(repo)),

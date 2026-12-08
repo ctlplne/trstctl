@@ -42,6 +42,7 @@ func (o *Outbox) beginRemoteDelivery(ctx context.Context, claim claimedOutboxEnt
 		// not by itself transfer this attempt. The row lock and exact attempt
 		// predicates let its owner renew only if recovery has not happened.
 		tag, err := tx.Exec(ctx, `UPDATE outbox SET receiver_pending_ids=array_append(receiver_pending_ids,$12::uuid),
+			receiver_marker_at=$13,
 			lease_until=GREATEST(lease_until,$5)
 			WHERE tenant_id=$1 AND id=$2 AND status='processing' AND worker_id=$3
 			AND attempts=$4 AND destination=$6 AND idempotency_key=$7
@@ -49,7 +50,7 @@ func (o *Outbox) beginRemoteDelivery(ctx context.Context, claim claimedOutboxEnt
 			AND COALESCE(required_agent_role,'')=$10 AND retry_attempt_limit=$11`,
 			claim.msg.TenantID, claim.id, o.workerID, claim.attempts, until,
 			claim.msg.Destination, claim.msg.IdempotencyKey, claim.msg.Payload,
-			claim.msg.EffectLane, claim.msg.RequiredAgentRole, claim.retryAttemptLimit, attemptID)
+			claim.msg.EffectLane, claim.msg.RequiredAgentRole, claim.retryAttemptLimit, attemptID, now)
 		current = tag.RowsAffected() == 1
 		return err
 	})

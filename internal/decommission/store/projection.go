@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/decommission/depstate"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/projections"
 	corestore "trstctl.com/trstctl/internal/store"
@@ -21,10 +22,29 @@ import (
 // DependencyProjection maintains the bounded, indexed retirement checklist from
 // the same immutable issuance and disposition events that the signer gate folds.
 // Its writes join the core rebuild transaction and can be replayed after a crash.
-type DependencyProjection struct{ store *corestore.Store }
+type DependencyProjection struct {
+	store *corestore.Store
+	log   EventLookup
+}
+
+// EventLookup finds a retained event by ID. A release that names its mint by
+// event ID only (dependency.released version 4) resolves the mint's stream
+// sequence here, server side, because the event carries no position.
+type EventLookup interface {
+	EventByID(ctx context.Context, eventID string) (events.Event, bool, error)
+}
 
 func NewDependencyProjection(store *corestore.Store) *DependencyProjection {
 	return &DependencyProjection{store: store}
+}
+
+// WithEventLookup gives the projection the retained log it resolves mint events
+// from. Without one a version 4 release is refused: it cannot be checked.
+func (p *DependencyProjection) WithEventLookup(log EventLookup) *DependencyProjection {
+	if p != nil && log != nil {
+		p.log = log
+	}
+	return p
 }
 
 func (p *DependencyProjection) Name() string { return "vdec.dependencies" }
@@ -144,6 +164,8 @@ func (p *DependencyProjection) ApplyTx(ctx context.Context, tx pgx.Tx, ev events
 		return p.applySourceBoundRelease(ctx, tx, ev, v, position, nil)
 	case depstate.DependencyReleasedV3:
 		return p.applySourceBoundRelease(ctx, tx, ev, v.DependencyReleasedV2, position, &v)
+	case depstate.DependencyReleasedV4:
+		return p.applyReferenceRelease(ctx, tx, ev, v, position)
 	case depstate.DependencyErasureDesignatedV1:
 		return p.applyBoundChange(ctx, tx, ev.TenantID, v.TenantID, v.KeyID, v.Dependent, position, dependencyErasure)
 	case depstate.ReprotectionCompletedV1:
@@ -234,6 +256,89 @@ func (p *DependencyProjection) applySourceBoundRelease(ctx context.Context, tx p
 		return err
 	}
 	return p.store.ApplyKeyCeremonyCompletedTx(ctx, tx, envelopeTenant, v.CeremonyID, ev.Time)
+}
+
+// applyReferenceRelease projects a release that names its mint and revocation
+// by event ID (C0543). The positions the version 2 and 3 payloads carried are
+// found here instead: the mint's sequence from the retained event, the
+// revocation's from the authority fence row that holds its event ID. Both are
+// raw, compared server side, and never written into an event or an API field.
+func (p *DependencyProjection) applyReferenceRelease(ctx context.Context, tx pgx.Tx, ev eventspec.Event, v depstate.DependencyReleasedV4, position int64) error {
+	revoked := v.Reason == depstate.ReleaseReasonRevokedUnservedHostCustody
+	envelopeTenant := ev.TenantID
+	if envelopeTenant == "" || v.TenantID != envelopeTenant || v.KeyID == "" ||
+		v.Dependent.Class != depstate.DependentCredential || v.Dependent.ID == "" ||
+		v.SourceEventID == "" || v.CertificateSHA256 == "" || v.Serial == "" || v.CeremonyID == "" ||
+		v.Actor == "" || !v.RiskAccepted || len(v.ApprovalEventIDs) < 1 ||
+		(!revoked && v.Reason != depstate.ReleaseReasonExpiredRequesterCustody) ||
+		revoked != (v.RevocationEventID != "") {
+		return fmt.Errorf("vdec dependencies: reference release lacks exact public source, approval, or risk evidence")
+	}
+	if p.log == nil {
+		return fmt.Errorf("vdec dependencies: reference release cannot resolve its mint event: no event log")
+	}
+	source, found, err := p.log.EventByID(ctx, v.SourceEventID)
+	if err != nil {
+		return err
+	}
+	if !found || source.TenantID != envelopeTenant || source.ID != v.SourceEventID ||
+		source.Sequence == 0 || source.Sequence > math.MaxInt64 {
+		return fmt.Errorf("vdec dependencies: reference release names no retained mint event of this tenant")
+	}
+	sourcePosition := int64(source.Sequence) // #nosec G115 -- rejected above MaxInt64 immediately above (CWE-190)
+	if sourcePosition >= position {
+		return fmt.Errorf("vdec dependencies: reference release precedes its managed CA mint")
+	}
+	var registered int64
+	var accounted, released *int64
+	if err := tx.QueryRow(ctx, `SELECT registered_ordinal, accounted_ordinal, released_ordinal
+		FROM decommission_dependents WHERE tenant_id=$1 AND key_id=$2 AND dependent_class=$3 AND dependent_id=$4 FOR UPDATE`,
+		envelopeTenant, v.KeyID, string(v.Dependent.Class), v.Dependent.ID).Scan(&registered, &accounted, &released); err != nil {
+		return fmt.Errorf("vdec dependencies: reference release has no registered dependent: %w", err)
+	}
+	if registered <= 0 || registered != sourcePosition ||
+		(accounted != nil && (*accounted != position || released == nil || *released != position)) {
+		return fmt.Errorf("vdec dependencies: reference release source position or outstanding state changed")
+	}
+	var issuanceEventID, fingerprint, serial string
+	var der []byte
+	if err := tx.QueryRow(ctx, `SELECT issuance_event_id,fingerprint,serial,certificate_der
+		FROM certificates WHERE tenant_id=$1 AND id=$2`, envelopeTenant, v.Dependent.ID).
+		Scan(&issuanceEventID, &fingerprint, &serial, &der); err != nil {
+		return fmt.Errorf("vdec dependencies: reference release has no exact inventory leaf: %w", err)
+	}
+	if issuanceEventID != v.SourceEventID || serial != v.Serial ||
+		!strings.EqualFold(fingerprint, v.CertificateSHA256) || crypto.SHA256Hex(der) != v.CertificateSHA256 {
+		return fmt.Errorf("vdec dependencies: reference release differs from issued public certificate")
+	}
+	if revoked {
+		var eventID, receiptDigest, status string
+		var receiptSequence int64
+		if err := tx.QueryRow(ctx, `SELECT event_id,projected_sequence,fingerprint,status
+			FROM certificate_revocation_authority_fences WHERE tenant_id=$1 AND ca_id=$2 AND serial=$3`,
+			envelopeTenant, v.KeyID, v.Serial).Scan(&eventID, &receiptSequence, &receiptDigest, &status); err != nil {
+			return fmt.Errorf("vdec dependencies: revoked release has no indexed local revocation: %w", err)
+		}
+		if status != "completed" || eventID != v.RevocationEventID || receiptDigest != v.CertificateSHA256 ||
+			receiptSequence <= sourcePosition || receiptSequence >= position {
+			return fmt.Errorf("vdec dependencies: revoked release differs from indexed local revocation")
+		}
+	}
+	if err := validateReferenceReleaseApprovals(ctx, tx, envelopeTenant, v); err != nil {
+		return err
+	}
+	if err := upsertDependencyChange(ctx, tx, envelopeTenant, v.KeyID, v.Dependent, position, dependencyRelease); err != nil {
+		return err
+	}
+	if err := p.store.CompleteCACeremonyEffectCommandTx(ctx, tx, envelopeTenant, v.CeremonyID, ev); err != nil {
+		return err
+	}
+	return p.store.ApplyKeyCeremonyCompletedTx(ctx, tx, envelopeTenant, v.CeremonyID, ev.Time)
+}
+
+func validateReferenceReleaseApprovals(ctx context.Context, tx pgx.Tx, tenantID string, v depstate.DependencyReleasedV4) error {
+	return validateSourceBoundReleaseApprovals(ctx, tx, tenantID, depstate.DependencyReleasedV2{
+		CeremonyID: v.CeremonyID, ApprovalEventIDs: v.ApprovalEventIDs}, depstate.ReleasePurposeV4(v))
 }
 
 func validateSourceBoundReleaseApprovals(ctx context.Context, tx pgx.Tx, tenantID string, v depstate.DependencyReleasedV2, expectedPurpose string) error {

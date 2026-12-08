@@ -88,6 +88,20 @@ func TestLockedDependentMustStillHaveNoTerminalAccounting(t *testing.T) {
 	}
 }
 
+// The version 2 purpose (a ceremony opened before the upgrade) still binds the
+// mint's position; the version 4 purpose names events by ID and does not.
+func TestLegacyPurposeStillBindsTheMintPositionAndTheReferencePurposeDoesNot(t *testing.T) {
+	r := referenceReview(depstate.ReleaseReasonExpiredRequesterCustody)
+	moved := r
+	moved.SourceSequence++
+	if moved.PurposeAt(PurposeV2) == r.PurposeAt(PurposeV2) {
+		t.Fatal("version 2 purpose lost the mint position")
+	}
+	if moved.PurposeAt(PurposeV4) != r.PurposeAt(PurposeV4) {
+		t.Fatal("version 4 purpose depends on a stream position")
+	}
+}
+
 func TestReviewPurposeBindsEveryPublicDispositionFact(t *testing.T) {
 	base := Review{
 		TenantID:      "11111111-1111-4111-8111-111111111111",
@@ -107,7 +121,6 @@ func TestReviewPurposeBindsEveryPublicDispositionFact(t *testing.T) {
 		"key":             func(r *Review) { r.KeyID = "other" },
 		"certificate":     func(r *Review) { r.CertificateID = "other" },
 		"source":          func(r *Review) { r.SourceEventID = "other" },
-		"source position": func(r *Review) { r.SourceSequence++ },
 		"serial":          func(r *Review) { r.Serial = "other" },
 		"public digest":   func(r *Review) { r.CertificateSHA256 = strings.Repeat("b", 64) },
 		"reason":          func(r *Review) { r.Reason = "different risk decision" },

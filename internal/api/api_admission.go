@@ -62,6 +62,8 @@ func specialRouteFamily(path string) string {
 		return "saml_logout"
 	case strings.HasPrefix(path, "/auth/"):
 		return "signin"
+	case strings.HasPrefix(path, "/setup/"):
+		return "setup"
 	case strings.HasPrefix(path, "/enroll/"):
 		return "enrollment"
 	case strings.HasPrefix(path, "/scim/") || strings.Contains(path, "/scim/"):

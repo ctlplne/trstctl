@@ -55,10 +55,12 @@ type Session struct {
 
 // LoginSource maps a browser login method to the identity source a member
 // record is bound to. Kerberos and NTLM both authenticate the same Windows
-// directory account, so they are one source. An unknown method has no source.
+// directory account, so they are one source. "local" is the passphrase kept in
+// this control plane (first-administrator claim and local sign-in). An unknown
+// method has no source.
 func LoginSource(method string) string {
 	switch method {
-	case "oidc", "saml", "ldap":
+	case "oidc", "saml", "ldap", "local":
 		return method
 	case "kerberos", "ntlm":
 		return "windows"

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
 )
@@ -293,6 +294,68 @@ func DefiniteNoEffect(err error) error {
 	return &DefiniteNoEffectError{cause: err}
 }
 
+// NoRequestSentError proves that this one delivery attempt wrote no request to
+// the receiver (a connect, DNS, TLS or egress-policy refusal, or a missing
+// configuration found before any send). It releases only this attempt's
+// receiver-pending marker. It deliberately says nothing about the row: an
+// earlier attempt may have reached the receiver, so unlike DefiniteNoEffect it
+// never lets a terminal callback record a permanent failed fact, and it still
+// counts toward the destination's circuit because an unreachable receiver is a
+// health signal.
+type NoRequestSentError struct{ cause error }
+
+func (e *NoRequestSentError) Error() string {
+	if e.cause == nil {
+		return "outbox delivery sent no request"
+	}
+	return e.cause.Error()
+}
+func (e *NoRequestSentError) Unwrap() error { return e.cause }
+
+// NoRequestSent marks err as a failure of an attempt that sent nothing.
+func NoRequestSent(err error) error {
+	if err == nil || IsNoRequestSent(err) {
+		return err
+	}
+	return &NoRequestSentError{cause: err}
+}
+
+// IsNoRequestSent reports whether err carries the per-attempt proof.
+func IsNoRequestSent(err error) bool {
+	var none *NoRequestSentError
+	return errors.As(err, &none)
+}
+
+// ReceiverRepliedError marks a delivery failure for which the receiver
+// answered: it handled or refused the request, so no executor is left running
+// on its side. Only notification destinations may report it; a CA, a secret
+// store or an agent that answers with an error may still be executing.
+type ReceiverRepliedError struct{ cause error }
+
+func (e *ReceiverRepliedError) Error() string {
+	if e.cause == nil {
+		return "receiver replied"
+	}
+	return e.cause.Error()
+}
+func (e *ReceiverRepliedError) Unwrap() error { return e.cause }
+
+// ReceiverReplied marks err as a failure the receiver answered. The row keeps
+// its normal retry and failure policy; only the receiver-pending marker is
+// settled.
+func ReceiverReplied(err error) error {
+	if err == nil || IsReceiverReplied(err) {
+		return err
+	}
+	return &ReceiverRepliedError{cause: err}
+}
+
+// IsReceiverReplied reports whether err carries the typed reply proof.
+func IsReceiverReplied(err error) bool {
+	var replied *ReceiverRepliedError
+	return errors.As(err, &replied)
+}
+
 // IsDefiniteNoEffect reports whether the delivery path supplied the typed proof.
 func IsDefiniteNoEffect(err error) bool {
 	var definite *DefiniteNoEffectError
@@ -308,6 +371,7 @@ func IsDefiniteNoEffect(err error) bool {
 // operation, like the idempotency-key GC.
 type Outbox struct {
 	excludedDestinations      []string
+	callBoundedDestinations   map[string]bool
 	tenantServiceCheck        tenancy.ServiceCheck
 	store                     *store.Store
 	backoff                   func(attempts int) time.Duration
@@ -336,6 +400,31 @@ type Option func(*Outbox)
 // It does not prevent another independently admitted box from owning that work.
 func WithExcludedDestinations(destinations ...string) Option {
 	return func(o *Outbox) { o.excludedDestinations = append([]string(nil), destinations...) }
+}
+
+// IsCallBounded reports whether destination was declared call-bounded on this
+// box, so served wiring can be checked against the intended set.
+func (o *Outbox) IsCallBounded(destination string) bool {
+	return o.callBoundedDestinations[destination]
+}
+
+// WithCallBoundedDestinations declares destinations whose handler does all of
+// its work inside the Deliver call: it spawns no work that outlives the call and
+// makes no remote request whose execution continues after the call returns, and
+// its effects are idempotent per outbox key. For these a returned error, of any
+// kind, proves this invocation stopped, so its durable receiver-pending token is
+// released at return. Only an invocation that never returns (a crashed or
+// stalled worker) keeps its token, which is the case the token exists for. Do not
+// list a destination that calls a remote receiver or an agent: a timed-out
+// remote call may still be executing, and a later retry succeeding does not
+// prove otherwise.
+func WithCallBoundedDestinations(destinations ...string) Option {
+	return func(o *Outbox) {
+		o.callBoundedDestinations = make(map[string]bool, len(destinations))
+		for _, destination := range destinations {
+			o.callBoundedDestinations[destination] = true
+		}
+	}
 }
 
 // WithTenantServiceCheck refuses new deliveries for a paused tenant without
@@ -848,14 +937,26 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 		deliverCtx, cancel = context.WithTimeout(ctx, o.deliveryTimeout)
 	}
 	claim.msg.ReceiverAttemptID = attemptID
-	deliverErr := h.Deliver(deliverCtx, claim.msg)
+	// Trace every net/http request this attempt makes. A failure that returns
+	// before any request byte was written is proof the receiver did nothing,
+	// whichever client the handler used (connect, DNS, TLS and egress-policy
+	// refusals); anything after the first written byte stays uncertain. This
+	// is a per-attempt proof (NoRequestSent), not a row-level DefiniteNoEffect.
+	traceCtx, sendTrace := netsec.TraceSend(deliverCtx)
+	deliverErr := h.Deliver(traceCtx, claim.msg)
+	if sendTrace.BeforeSend(deliverErr) && !IsDeliveryDeferred(deliverErr) {
+		deliverErr = NoRequestSent(deliverErr)
+	}
 	// Only this invocation can release its durable hold. A timeout or generic
 	// transport error leaves uncertainty even when a later retry succeeds.
 	// Refusing an existing at-most-once claim proves this invocation never ran
 	// its receiver callback. Release this new probe's hold, keeping every older
 	// unknown invocation intact; ErrEffectIndeterminate alone is not this proof.
 	var existingClaim existingAtMostOnceClaimError
-	if deliverErr == nil || IsDefiniteNoEffect(deliverErr) || IsDeliveryDeferred(deliverErr) || errors.As(deliverErr, &existingClaim) {
+	// A call-bounded handler has stopped once Deliver returns, whatever it
+	// returned, so its own token can be released; no other invocation's is touched.
+	if deliverErr == nil || IsDefiniteNoEffect(deliverErr) || IsDeliveryDeferred(deliverErr) || errors.As(deliverErr, &existingClaim) ||
+		IsReceiverReplied(deliverErr) || IsNoRequestSent(deliverErr) || o.callBoundedDestinations[claim.msg.Destination] {
 		if err := o.completeRemoteDelivery(ctx, claim, attemptID); err != nil {
 			cancel()
 			destroyDeliveryError(deliverErr)

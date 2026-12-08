@@ -47,6 +47,10 @@ import (
 // misbehaving/compromised endpoint cannot drive unbounded allocation.
 const maxTokenResponseBytes = 1 << 20 // 1 MiB
 
+// localSessionTTL is how long a locally signed-in session lives (the same 12
+// hours the identity-provider sessions default to).
+const localSessionTTL = 12 * time.Hour
+
 type oidcClientSecretSource func(context.Context) ([]byte, error)
 
 // decodeIDToken extracts the id_token from an RFC 6749 token-endpoint JSON
@@ -157,6 +161,21 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 	} else if extra.NTLM != nil {
 		mergeNTLMAuthConfig(base, extra.NTLM)
 	}
+	// Local sign-in rides on the same session issuer the identity providers use,
+	// so a cookie it issues verifies whatever is configured. With no identity
+	// provider the base config exists only to carry sessions: that is what makes
+	// /auth/me and /auth/logout work for a locally signed-in administrator.
+	localEnabled := d.AuthLocal.Enabled && d.Store != nil
+	if base == nil && localEnabled {
+		sessionSecret, err := loadOrCreateNamedSessionSecret("auth.session_secret_file", d.AuthSessionSecretFile)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		base = &api.AuthConfig{
+			Sessions: newBrowserSessionIssuer(sessionSecret, localSessionTTL, d.Store),
+			Secure:   d.SecurityHeaders.TLS,
+		}
+	}
 	if base != nil {
 		// C0065: the login sources a member record can be bound to.
 		for _, method := range browserLoginMethods(oidcCfg, extra) {
@@ -165,6 +184,13 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 			}
 		}
 		options = append(options, api.WithAuth(*base))
+		if localEnabled {
+			local := api.LocalSignInConfig{MaxConcurrentHashes: d.AuthLocal.MaxConcurrentHashes}
+			if d.FirstRun != nil {
+				local.LinkFile = d.FirstRun.Setup.LinkFile
+			}
+			options = append(options, api.WithLocalSignIn(local))
+		}
 	}
 	if extra.SCIM != nil {
 		options = append(options, api.WithSCIM(*extra.SCIM))

@@ -1,6 +1,69 @@
 ## [Unreleased]
 
 ### Added
+- An operator can now release a delivery whose outcome stayed unknown, so a tenant that could never
+  be suspended, erased or restored in place after a timeout or dropped connection to an external CA,
+  secret store, cloud API or ticketing system can be. `GET /api/v1/uncertain-deliveries` lists each
+  blocking row by the tenant's own masked reference with its destination, plain-words purpose,
+  unresolved attempts, age and whether it blocks offboarding and restore;
+  `POST /api/v1/uncertain-deliveries/{ref}/release` takes a reason and the acknowledgment "the remote
+  system may have completed this work". The release is governed: it opens an approval request bound to
+  the exact marker tokens and unresolved agent attempts (a second administrator approves, or the
+  requester approves with the single-operator mark when the tenant has that mode), and the second
+  call naming `approval_request_id` clears exactly that set, answering 409 if a marker was added or
+  resolved since. A row with a lease, a marker younger than the delivery timeout plus one lease, or an
+  enrolled agent within its lease is refused; nothing releases by time. For an agent-claimed job the
+  release records an operator abandon (migration 0588, `agent_job_operator_releases`) that is separate
+  from the agent's signed receipt, and the quiescence check and retention sweep count both. Each release
+  is the event `outbox.uncertain_delivery.released` (requester, approvers, reason, destination, row
+  reference, released markers). `trstctl-cli uncertain-deliveries list|release`, a new `release`
+  provider-permission class (refused by default for a claimed tenant) for
+  `/provider/v1/tenants/{id}/uncertain-deliveries`, and a runbook; the uncertain-outcome refusals now name
+  the route and the action.
+- A fresh install with no identity provider and no provider tenant now registers one
+  default organization ("My organization", actor `trstctl:first-run`) at first start and
+  issues a one-time setup secret for its first administrator (130 random bits, 60 minutes,
+  `setup.first_run`, `setup.secret_ttl`, `setup.print_link`, `setup.secret_file`,
+  `setup.link_file`). Only the secret's domain-separated SHA-256 is stored, in the new
+  `install.setup_secret.issued` and `install.setup_secret.revoked` events (and
+  `install.claimed`, written by the claim step that follows), projected into the
+  `install_state` and `setup_secrets` tables (migration 0587, tenant RLS). The service
+  prints `https://<host>:<port>/setup#code=<secret>` with the certificate fingerprint on a
+  terminal, and otherwise writes a `0600` link file that `trstctl setup-link` prints; the
+  secret never goes through the log. A restart while unclaimed issues a new secret and
+  ends the old one. `GET /setup/status` returns only the install state, and
+  `GET /auth/methods` gains `local_setup`. Claiming the link arrives in the next release.
+- First boot no longer needs a manual signer trust step on the single binary or on
+  Docker Compose. The control plane exports only the public half of its AGID verdict
+  key. The single binary then runs the signer's own one-shot command
+  (`trstctl-signer --agid-provision-trust`) against the same key store, so the signer
+  binary validates and writes the trust; it happens only when the signer has no trust
+  yet, a different or changed key still stops startup with the manual command, and an
+  external signer is never provisioned this way. The serving signer picks the trust up
+  without a restart. `TRSTCTL_SIGNER_AUTO_TRUST=off` (`signer.auto_trust`) keeps the
+  manual step. Each tenant's history records a `signer.trust.auto_provisioned` event
+  (key ID and public-key fingerprint, no key material), written once per tenant, at the
+  first start after the tenant exists. In the Compose evaluation and demo stacks a
+  one-shot `verdict-key-init` service (`trstctl --export-agid-verdict-key`) publishes the
+  public key, then a one-shot `signer-init` service runs the signer's new
+  `--agid-provision-verdict-pem` one-shot (with `--agid-verdict-key-id` and
+  `--agid-provision-wait`) inside the signer's custody, all before the control plane
+  starts, so `docker compose up --wait` converges by itself and `scripts/ci/provision-compose-agid-verdict.sh` is retired. Helm keeps
+  the step explicit, and `NOTES.txt` and the install guide now show the exact
+  `kubectl exec -i ... -c signer` command (the reviewed PEM goes on standard input).
+- Linux `.deb` and `.rpm` packages (amd64 and arm64) for the host agent (`trstctl-agent`)
+  and the control plane (`trstctl`, with `trstctl-signer` and `trstctl-cli`), and a macOS
+  `.pkg` for the agent (a universal binary and a LaunchDaemon). One command installs and
+  one upgrades: `apt install ./file.deb`, `dnf install ./file.rpm`,
+  `installer -package file.pkg -target /`. Each runs as its own unprivileged account under a
+  hardened systemd unit, keeps its settings in a file upgrades never overwrite and its
+  state (database, sealed keys, agent identity) under `/var/lib/trstctl` or
+  `/var/lib/trstctl-agent`, which upgrade, removal and purge never delete. The control
+  plane runs the signer as its own supervised child process, as in single-node mode. The
+  packages are released with the checksum manifest and SLSA provenance of the other
+  archives. They are not package-signed, and the macOS package is not Apple-signed or
+  notarized yet (set `PKG_SIGN_IDENTITY` to sign it later). The control plane is not
+  packaged for macOS. See [Install](docs/install.md#linux-packages-control-plane-and-agent).
 - A per-tenant single-operator setting (`GET` and `PUT /api/v1/tenant/single-operator`,
   `trstctl-cli tenant single-operator get` and `set --enabled=true|false`). It is off
   until a tenant administrator turns it on, each change is a
@@ -2067,6 +2130,19 @@
 
 ### Fixed
 
+- An outbox delivery now releases its receiver-pending marker on evidence only, so failed attempts no longer pile up markers that block tenant suspend, erasure and in-place restore. A failure that provably happened before any request byte was written (egress or SSRF refusal, missing configuration, DNS failure, refused or timed-out connection, TLS handshake or certificate failure) settles that attempt, found centrally for every net/http client through a per-attempt send trace. A reset or timeout after the request was written stays uncertain, and no timer releases anything.
+- Notification deliveries settle on a receiver reply: any HTTP status from a webhook, Slack, Teams, PagerDuty, Opsgenie, SMS, SIEM or tenant channel, or an SMTP reply code (or any failure before the message body was sent), releases the marker while the row keeps its normal retry and failure policy. A drop after the message body started stays uncertain. External CA, secret-sync, cloud and other non-notification destinations still treat an error reply as uncertain.
+- `ca.renew`, fleet reissuance batches, migration appliance issuance, certificate CRL publication and rotation verification join `ca.issue` as call-bounded outbox destinations (each runs wholly inside the handler call), and a served test now pins the set.
+- A tenant suspend, erasure or restore blocked by an uncertain delivery no longer answers 503 `customer_work_in_progress` with `Retry-After: 1` as if it would finish. Provider now answers 409 `customer_outcome_uncertain` without `Retry-After`, naming the outbox row, destination, age and unresolved attempts, and the erasure path keeps that reason instead of flattening it into a generic persistence failure. The operator-journey and disaster-recovery pages describe the condition as it is today.
+
+- A built-in `ca.issue` delivery whose first attempt returned an error and whose
+  retry succeeded no longer keeps a stale receiver-pending token on its delivered
+  row. That token blocked offboarding, restore admission, outbox retention and the
+  restore-rehearsal gate forever. Destinations whose handler does all of its work
+  inside the call (`ca.issue`) now release an invocation's own hold when it returns,
+  whatever it returned; an invocation that never returns, such as a crashed or
+  stalled worker, still keeps its hold, and remote destinations are unchanged.
+
 - The repository builds seven programs instead of nine. The KMS wrap adapter is
   `trstctl-signer kms-wrap` (the signer runs a copy of itself as a separate process); a
   configured `trstctl-kms-wrap` path still works for one release with a warning. The
@@ -3849,6 +3925,7 @@
 - The `agent.revocation.directive` event (schema 2) names its determining watermark by the tenant's keyed reference instead of the deployment-wide stream sequence (C0543, M0067). The reader resolves the reference to the raw position before it folds or compares, version 1 events still resolve, and a version 2 event with a raw watermark (or a version 1 event with a reference) is refused. The directive row and the signed aggregate evidence keep the raw watermark and are unchanged, so evidence verifies exactly as before; a tenant that holds an aggregate evidence artifact still reads the raw watermark and ledger head in it. A directive written against an empty ledger stays version 1.
 - The `nhi.kem.rewrap.requested` event (schema 2) names the inventory snapshot by the tenant's keyed reference instead of the deployment-wide stream sequence, and every event of the request carries a request digest computed over the request with the reference, under its own domain (C0543, M0067). The version 1 digest was a plain SHA-256 over JSON that held the raw position, so a tenant could confirm a guess of the position by hashing it. Version 1 events and digests still verify; the outbox payload carries the reference and the worker resolves it to bound the re-wrap; a request queued by an older replica with the raw position keeps its version 1 request event and digest when one exists and is recorded as version 2 otherwise. A request with an empty inventory has nothing to name and stays version 1. A client that retries the same `Idempotency-Key` across the upgrade after the first attempt wrote a version 1 request gets a 409 for the changed event.
 - The `secret.rotation_schedule.ran` event (schema 4) names the tenant registration and the schedule configuration event by the tenant's keyed reference instead of the deployment-wide stream sequence, and a new due edge runs under a reference identity (C0543, M0067). The version 3 run ID, command key, terminal event ID and request binding were hashes over the raw registration sequence while every other input is known to the tenant, so the sequence could be solved for from the readable `run_id`; they are now hashed over the keyed reference. A due edge an older replica already claimed keeps its raw identity and finishes at schema 3, so it is never run twice; the database keeps the raw positions (identity version 3, no migration), the projection resolves references before it stores or compares, and either identity counts as the previous edge on a rebuild. Version 3 events still replay, a reference under version 3 or a raw value under version 4 is refused, and an older replica refuses a version 4 event, so stop old replicas before this one ticks. The aggregate tick key is a one-way hash kept in row-level-secured tables and never shown, so it is unchanged.
+- The `tenant.event_protection.activated` event (schema 2) no longer carries the deployment-wide stream position of the retained request (C0543, M0067). The request is named by its event ID alone, and every reader takes its position from the log itself; no tenant-view key is needed to read it. Version 1 stays valid for retained history, and a version 1 activation is re-emitted as version 1. The shape is strict per version (version 1 requires the position, version 2 forbids it) and a newer version is refused with `ErrUnknownSchemaVersion`. A replica older than this release refuses a version 2 activation and stops projecting at it until upgraded, so upgrade every replica before turning on event protection for a tenant.
 - A request cut off by its deadline while appending an event no longer leaves the
   tenant stuck. The server now checks whether the event reached the log: if it did,
   the request's activity completes; if it provably did not, it settles as no effect;
@@ -5177,6 +5254,8 @@
 - `reprotection.credential_plan_recorded` names the dependency ledger watermark (`job.ledger_position`) by the tenant's keyed stream reference instead of the raw event-stream position, which counts every tenant's events (C0543, M0067). New plans are written at schema 2 in the same field; the conversion happens only where the plan is recorded and loaded, so the shared job model and the signer are unchanged, and the host job payload and outbox command never carried the position to an agent. Version 1 plans still resolve, a retained version 1 plan and the same plan written by a current replica are one event, the position is compared as the raw value it stands for, and a plan at a newer schema version is refused with the typed unknown-version error. Upgrade every replica before registering new plans: an older replica refuses version 2.
 - The renewal failure event and its retained alert name the failed host job by the tenant's keyed reference instead of the raw outbox row (C0543, M0067). A failure whose alert carries a host job is now `identity.renewal_failed` at schema 10: `renewal_job_id` holds the reference and the "Failed host job N" text holds the same number the API shows. Other lifecycle transitions and a failure without a job keep their versions. A failure retained in the earlier shape is recovered as the same event (no second event or alert), and the notification API and every delivery channel show one number for retained and new alerts. An older replica refuses schema 10, so upgrade every replica before a host reports a failed renewal.
 - A host agent's CSR certificate is recorded under `agentcsr:v2:<ref>:<slot>:<digest>`, where `<ref>` is the tenant's keyed reference for the renewal job, instead of `agentcsr:<job>:<slot>:<digest>` with the raw outbox row (C0543, M0067). The key is stored in the certificate row and written into the tenant-readable `certificate.recorded` event, so the raw row counted every tenant's outbound work. The event is schema 6 (version 4's fields, validity anchor optional): a reference key is required at 6 and refused below it, a legacy key is still accepted at versions 1 and 4 for replay, and an older replica refuses a version 6 event. Every match and parse of the key (renewal rollback, revocation binding, identity bindings, held and superseded host jobs, external CA recovery, the signed custody and rotation checks, CA re-protection) takes both shapes by whole segment. A retry across the upgrade looks for the legacy key first, in the certificates and in the signing's retained state, so a host CSR signed or begun before the upgrade is completed under its legacy key and never signed twice; its remaining event, if it was not yet recorded, is the one raw-key event of that job. No migration. Stop older replicas before this one signs host CSRs: an older replica does not see a reference key and would sign the same job's CSR again.
+- The receipt ID of a verified host job in `certificate.reprotection_cutover` names the job by the tenant's keyed reference (`agent-job:v2:<ref>:<attempt>:verified`) instead of the number in the agent's signed statement, which an event written before agents were given per-tenant numbers carried as the raw outbox row (C0543, M0067). The event is schema 2 (version 1's fields): a reference receipt is required at 2 and refused at 1, the legacy `agent-job:<job>:<attempt>:verified` shape stays valid at version 1 for replay, and both are parsed by whole segment. The server resolves the reference to the job the agent signed and compares that with the statement. A cutover begun before the upgrade is honored: a retry in the new shape finds the retained version 1 event as the same cutover (same job and attempt, same signed observation), so no second cutover is written. An older replica refuses schema 2: stop older replicas before a host result arrives. No migration.
+- A managed-CA leaf release no longer carries the mint's or the revocation's event-stream position (C0543, M0067). Release ceremony purpose version 4 and `dependency.released` schema 4 name the mint and the revocation by event ID only; the server finds the raw positions from the retained events and checks that the revocation follows the mint and the release follows both, in the signer's fold (two paths), in the dependency projection and in the signer gate. A version 4 payload that carries any position is refused. A ceremony keeps the purpose it was opened with: one opened before the upgrade (version 2 or 3) still verifies and completes with the matching release event, and every approval and key share stays bound to its original text. The release review API still shows the tenant's own form of the positions. A reader that does not know a `dependency.released` version refuses it instead of skipping it. New ceremonies open at version 4; migration 0586 widens the first-writer table of release commands to admit schema 4.
 
 ### Fixed
 

@@ -270,3 +270,10 @@ func TestReviewedExecAllowlistPinsTenantApprovalCommand(t *testing.T) {
 		t.Fatalf("internal/server/tenant_approval_command.go reviewed exec allowlist = %#v, want %#v", got, want)
 	}
 }
+
+func TestReviewedExecAllowlistPinsSignerTrustOneShot(t *testing.T) {
+	want := map[string]bool{"runSignerTrustOneShot": true}
+	if got := reviewedExecUses["internal/server/agid_auto_trust.go"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("internal/server/agid_auto_trust.go reviewed exec allowlist = %#v, want %#v", got, want)
+	}
+}

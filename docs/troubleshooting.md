@@ -32,12 +32,16 @@ The control plane only starts once Postgres and NATS report healthy
 - Check the datastore health: `docker compose -f deploy/docker/docker-compose.yml ps`.
 - Inspect the control-plane logs: `docker compose -f deploy/docker/docker-compose.yml logs trstctl`.
 - `AGID verdict key must be provisioned locally by the signer operator` means
-  the control plane exported its public verdict key and refused to let the
-  control-plane RPC install trust. In the disposable Compose eval stack, run
-  `bash scripts/ci/provision-compose-agid-verdict.sh deploy/docker/docker-compose.yml`
-  and wait for the restarting control plane to become healthy. For production,
-  review the public binding and install it through the signer one-shot under
-  the operator's custody procedure; keep both custody volumes intact.
+  the control plane exported its public verdict key and the signer has no trust
+  for it yet. In the disposable Compose eval stack the one-shot `verdict-key-init`
+  and `signer-init` services install it before the control plane starts; if it
+  is still reported, read `docker compose -f deploy/docker/docker-compose.yml logs verdict-key-init signer-init`.
+  A single binary installs it itself unless `TRSTCTL_SIGNER_AUTO_TRUST=off`. A
+  message that the key is `bound to another authority` means the signer already
+  holds a different key (changed or replaced control-plane custody): nothing
+  re-provisions it. For production, review the public binding and install it
+  through the signer one-shot under the operator's custody procedure
+  (`kubectl exec ... -c signer` on Helm); keep both custody volumes intact.
 - A configuration error (see above) will show in those logs; the container's
   health check runs `trstctl -check-config`.
 - `discovery finding identity conflict` is a fail-closed event-history diagnostic,

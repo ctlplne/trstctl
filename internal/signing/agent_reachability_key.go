@@ -40,7 +40,7 @@ func (s *Server) ProvisionAgentReachabilityKey(ctx context.Context, req *signerp
 	}
 	stored, err := s.agentReachabilityKeys.ReadVerdictSigner(ctx, req.GetKeyId())
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, status.Error(codes.PermissionDenied, "AGID verdict key must be provisioned locally by the signer operator")
+		return nil, status.Error(codes.PermissionDenied, agentTrustUnprovisionedMessage)
 	}
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, "signer AGID reachability trust floor is unavailable")

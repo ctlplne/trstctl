@@ -18884,6 +18884,69 @@ TransitionRequest = TypedDict(
     total=False,
 )
 
+UncertainDelivery = TypedDict(
+    'UncertainDelivery',
+    {
+        'age_seconds': int,
+        'attempts': int,
+        'blocks_offboarding': bool,
+        'blocks_restore': bool,
+        'destination': str,
+        'not_releasable_because': str,
+        'oldest_at': str,
+        'purpose': str,
+        'ref': int,
+        'releasable': bool,
+        'state': str,
+        'unresolved': int,
+        'unresolved_agent_attempts': int,
+        'unresolved_markers': int,
+    },
+    total=False,
+)
+
+UncertainDeliveryList = TypedDict(
+    'UncertainDeliveryList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+UncertainDeliveryRelease = TypedDict(
+    'UncertainDeliveryRelease',
+    {
+        'abandoned_agent_attempts': list[int],
+        'approval_count': int,
+        'approval_request_id': str,
+        'approval_status': str,
+        'approvers': list[str],
+        'destination': str,
+        'expires_at': str,
+        'intent_digest': str,
+        'next': str,
+        'ref': int,
+        'released_at': str,
+        'released_by': str,
+        'released_markers': int,
+        'required_approvals': int,
+        'sole_operator': bool,
+        'state': str,
+    },
+    total=False,
+)
+
+UncertainDeliveryReleaseInput = TypedDict(
+    'UncertainDeliveryReleaseInput',
+    {
+        'acknowledge': str,
+        'approval_request_id': str,
+        'reason': str,
+    },
+    total=False,
+)
+
 UnownedIdentity = TypedDict(
     'UnownedIdentity',
     {

@@ -72,7 +72,7 @@ func (s *Store) ReserveCACeremonyEffectCommandTx(ctx context.Context, tx pgx.Tx,
 	ev := command.Event
 	if command.TenantID == "" || command.CeremonyID == "" || command.KeyID == "" || command.CertificateID == "" || ev.ID == "" ||
 		ev.TenantID != command.TenantID || ev.Type != "dependency.released" ||
-		(ev.SchemaVersion != 2 && ev.SchemaVersion != 3) || ev.Time.IsZero() || ev.Actor == nil || len(ev.Data) == 0 ||
+		(ev.SchemaVersion != 2 && ev.SchemaVersion != 3 && ev.SchemaVersion != 4) || ev.Time.IsZero() || ev.Actor == nil || len(ev.Data) == 0 ||
 		!ev.Time.Equal(ev.Time.UTC().Truncate(time.Microsecond)) {
 		return errors.New("store: incomplete CA ceremony effect command")
 	}

@@ -373,14 +373,15 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 func (r *externalCARegistry) DeliverExternalCAIssue(ctx context.Context, m orchestrator.Message) error {
 	var payload ca.ExternalIssuePayload
 	if err := json.Unmarshal(m.Payload, &payload); err != nil {
-		return fmt.Errorf("server: decode external CA issue payload: %w", err)
+		return orchestrator.NoRequestSent(fmt.Errorf("server: decode external CA issue payload: %w", err))
 	}
 	entry, ok := r.byID[payload.AuthorityID]
 	if !ok {
-		return fmt.Errorf("server: external CA outbox authority %q is not configured", payload.AuthorityID)
+		// Nothing was sent: no authority is configured to send to.
+		return orchestrator.NoRequestSent(fmt.Errorf("server: external CA outbox authority %q is not configured", payload.AuthorityID))
 	}
 	if !entry.boundTo(m.TenantID) {
-		return fmt.Errorf("server: external CA outbox tenant is not bound to authority %q", payload.AuthorityID)
+		return orchestrator.NoRequestSent(fmt.Errorf("server: external CA outbox tenant is not bound to authority %q", payload.AuthorityID))
 	}
 	ctx = context.WithValue(ctx, externalCAOperationRefContextKey{}, m.IdempotencyKey)
 	return entry.svc.DeliverExternalIssue(ctx, m)

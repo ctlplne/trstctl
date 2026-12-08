@@ -3,6 +3,7 @@
 package depstate
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -22,6 +23,9 @@ const (
 	SchemaV1 = 1
 	SchemaV2 = 2
 	SchemaV3 = 3
+	// SchemaV4 is dependency.released without a stream position (C0543): the
+	// release names its mint and revocation events by event ID only.
+	SchemaV4 = 4
 	// ReleaseReasonExpiredRequesterCustody is deliberately a bounded reason
 	// code. Free text inside a custodian-approved immutable purpose would make
 	// subject erasure change the approval binding on replay.
@@ -111,6 +115,74 @@ type DependencyReleasedV3 struct {
 }
 
 func (DependencyReleasedV3) isDepStatePayload() {}
+
+// DependencyReleasedV4 is the managed-CA leaf release that carries no event
+// stream position (C0543, M0067). Versions 2 and 3 carry source_sequence and
+// revocation_sequence, positions in the stream every tenant shares, in bytes the
+// tenant reads. Version 4 names the immutable mint (and, for a revoked leaf,
+// the revocation) by event ID alone. A reader that must order them resolves the
+// raw sequences itself from the retained events it finds by ID and checks that
+// the revocation follows the mint and the release follows both.
+//
+// RevocationEventID is present exactly when Reason is
+// ReleaseReasonRevokedUnservedHostCustody. The decoder refuses a payload that
+// carries any other field, so a version 4 event cannot also carry a position.
+type DependencyReleasedV4 struct {
+	TenantID          string    `json:"tenant_id"`
+	KeyID             string    `json:"key_id"`
+	Dependent         Dependent `json:"dependent"`
+	SourceEventID     string    `json:"source_event_id"`
+	Serial            string    `json:"serial"`
+	CertificateSHA256 string    `json:"certificate_sha256"`
+	RevocationEventID string    `json:"revocation_event_id,omitempty"`
+	CeremonyID        string    `json:"ceremony_id"`
+	Actor             string    `json:"actor"`
+	ApprovalEventIDs  []string  `json:"approval_event_ids"`
+	Reason            string    `json:"reason"`
+	RiskAccepted      bool      `json:"risk_accepted"`
+}
+
+func (DependencyReleasedV4) isDepStatePayload() {}
+
+// ReleasePurposeV4 is the ceremony purpose of a release whose mint and
+// revocation are named by event ID only. It is a new string for new ceremonies:
+// a ceremony opened with a version 2 or 3 purpose keeps that purpose for its
+// whole life and completes with the matching release event version.
+func ReleasePurposeV4(v DependencyReleasedV4) string {
+	public := struct {
+		TenantID          string    `json:"tenant_id"`
+		KeyID             string    `json:"key_id"`
+		Dependent         Dependent `json:"dependent"`
+		SourceEventID     string    `json:"source_event_id"`
+		Serial            string    `json:"serial"`
+		CertificateSHA256 string    `json:"certificate_sha256"`
+		RevocationEventID string    `json:"revocation_event_id,omitempty"`
+		Reason            string    `json:"reason"`
+		RiskAccepted      bool      `json:"risk_accepted"`
+	}{v.TenantID, v.KeyID, v.Dependent, v.SourceEventID, v.Serial, v.CertificateSHA256,
+		v.RevocationEventID, strings.TrimSpace(v.Reason), v.RiskAccepted}
+	raw, _ := json.Marshal(public) // fixed scalar structure cannot fail to marshal
+	return releasePurposePrefixV4 + string(raw)
+}
+
+// ParseReleasePurposeV4 reads a version 4 purpose. relevant is false for any
+// other purpose. A text that carries a field outside the purpose (a position)
+// or is not the canonical rendering is an error.
+func ParseReleasePurposeV4(purpose string) (DependencyReleasedV4, bool, error) {
+	if !strings.HasPrefix(purpose, releasePurposePrefixV4) {
+		return DependencyReleasedV4{}, false, nil
+	}
+	var review DependencyReleasedV4
+	dec := json.NewDecoder(strings.NewReader(strings.TrimPrefix(purpose, releasePurposePrefixV4)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&review); err != nil {
+		return DependencyReleasedV4{}, true, err
+	}
+	if ReleasePurposeV4(review) != purpose {
+		return DependencyReleasedV4{}, true, fmt.Errorf("depstate: reference release ceremony purpose is not canonical")
+	}
+	return review, true, nil
+}
 
 func ReleasePurposeV3(v DependencyReleasedV3) string {
 	public := struct {
@@ -236,6 +308,8 @@ func Encode(p Payload) (eventspec.Event, error) {
 		return marshalEvent(TypeDependencyReleased, SchemaV2, v.TenantID, v)
 	case DependencyReleasedV3:
 		return marshalEvent(TypeDependencyReleased, SchemaV3, v.TenantID, v)
+	case DependencyReleasedV4:
+		return marshalEvent(TypeDependencyReleased, SchemaV4, v.TenantID, v)
 	case DependencyErasureDesignatedV1:
 		return marshalEvent(TypeDependencyErasureDesignated, SchemaV1, v.TenantID, v)
 	case ReprotectionCompletedV1:
@@ -264,6 +338,21 @@ func Decode(e eventspec.Event) (Payload, error) {
 	case TypeDependencyRegistered:
 		return decodeKnown[DependencyRegisteredV1](e, ver)
 	case TypeDependencyReleased:
+		if ver > SchemaV4 {
+			// A release changes what a key's retirement may do. A reader that
+			// does not know the version refuses it rather than skip it, so an
+			// older replica cannot read past a release it cannot judge.
+			return nil, &eventspec.UnknownSchemaVersionError{Family: "depstate", Type: e.Type, Version: ver, Known: SchemaV4}
+		}
+		if ver == SchemaV4 {
+			var p DependencyReleasedV4
+			dec := json.NewDecoder(bytes.NewReader(e.Data))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&p); err != nil {
+				return nil, fmt.Errorf("depstate: decode %s v%d: %w", e.Type, ver, err)
+			}
+			return p, nil
+		}
 		if ver == SchemaV3 {
 			return decodeVersion[DependencyReleasedV3](e, ver, SchemaV3)
 		}

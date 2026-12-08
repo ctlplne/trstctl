@@ -1416,6 +1416,8 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		policies[key] = policy
 	}
 	addCredentialActivityPrivacyPolicies(policies)
+	addInstallSetupPrivacyPolicies(policies)
+	addLocalSignInPrivacyPolicies(policies)
 	addSecretProjectPrivacyPolicies(policies)
 	addRehearsalPrivacyPolicies(policies)
 	addAccessBundlePrivacyPolicies(policies)
@@ -1443,6 +1445,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	addEventProtectionPrivacyPolicies(policies)
 	addSSHTrustFleetPrivacyPolicies(policies)
 	addSSHKRLAdoptionPrivacyPolicies(policies)
+	addUncertainDeliveryPrivacyPolicies(policies)
 	addServiceDependentPrivacyPolicies(policies)
 	addWindowsLocalAccountPrivacyPolicies(policies)
 	addWindowsLocalRotationPrivacyPolicies(policies)
@@ -1465,6 +1468,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	policies[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = relayEgress
 	copyOutboxRefPolicies(policies)
 	copyCertificateAgentCSRPolicies(policies)
+	copyCertificateReprotectionCutoverPolicies(policies)
 	copyStreamRefPolicies(policies)
 	return policies
 }
@@ -2066,6 +2070,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addEventProtectionPrivacyShapes(shapes)
 	addSSHTrustFleetPrivacyShapes(shapes)
 	addSSHKRLAdoptionPrivacyShapes(shapes)
+	addUncertainDeliveryPrivacyShapes(shapes)
 	addServiceDependentPrivacyShapes(shapes)
 	addWindowsLocalAccountPrivacyShapes(shapes)
 	addWindowsLocalRotationPrivacyShapes(shapes)
@@ -2083,6 +2088,8 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addKeyVaultDisablePrivacyShapes(shapes)
 	addSlackAppPrivacyShapes(shapes)
 	addCredentialActivityPrivacyShapes(shapes)
+	addInstallSetupPrivacyShapes(shapes)
+	addLocalSignInPrivacyShapes(shapes)
 	addSecretProjectPrivacyShapes(shapes)
 	addRehearsalPrivacyShapes(shapes)
 	addAccessBundlePrivacyShapes(shapes)
@@ -2092,6 +2099,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = privacyPayloadShape[AgentHeartbeat]()
 	copyOutboxRefPolicies(shapes)
 	copyCertificateAgentCSRPolicies(shapes)
+	copyCertificateReprotectionCutoverPolicies(shapes)
 	copyStreamRefPolicies(shapes)
 	return shapes
 }
@@ -2426,6 +2434,7 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 	shapes[privacyEventPolicyKey{EventDynamicSecretLeaseRevocationRetryRequested, DynamicSecretRevocationReferenceSchemaVersion}] = privacyPayloadShape[DynamicSecretLeaseRevocationRetryRequestedV3]()
 	copyOutboxRefPolicies(shapes)
 	copyCertificateAgentCSRPolicies(shapes)
+	copyCertificateReprotectionCutoverPolicies(shapes)
 	copyStreamRefPolicies(shapes)
 	return shapes
 }

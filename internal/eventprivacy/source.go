@@ -122,7 +122,7 @@ func (policy SourcePolicy) replayLifetimesThrough(ctx context.Context, tenantID 
 		byKey := make(map[string]*Lifetime)
 		seen := make(map[string]events.EnvelopeMetadata)
 		err := reader.ReplayTenantMetadataTypesThrough(readCtx, tenantID, 1, head, []string{eventRegistered, eventOffboarded, EventRequested, EventActivated, EventHoldClearance, EventDestroyed}, func(meta events.EnvelopeMetadata) error {
-			if meta.SchemaVersion != 1 {
+			if !ControlSchemaVersionKnown(meta.Type, meta.SchemaVersion) {
 				return ErrSource
 			}
 			if first, duplicate := seen[meta.ID]; duplicate {
@@ -190,11 +190,16 @@ func (policy SourcePolicy) replayLifetimesThrough(ctx context.Context, tenantID 
 				current.Request = &RequestSource{Meta: meta, Body: request}
 			case EventActivated:
 				activation, err := ParseActivated(event)
-				if err != nil || current.Request == nil || activation.Requested() != current.Request.Body || activation.RequestedEventID != current.Request.Meta.ID || activation.RequestedSequence != current.Request.Meta.Sequence || !activation.RequestedAt.Equal(current.Request.Meta.Time) {
+				// The request must be retained EARLIER in this tenant's lifetime:
+				// a version 2 activation carries no position to prove it, so the
+				// fold's own stream order does (a request that follows the
+				// activation is not yet current here and is refused).
+				if err != nil || current.Request == nil || activation.Requested() != current.Request.Body || !activation.NamesRequest(current.Request.Meta) ||
+					current.Request.Meta.Sequence >= meta.Sequence || activation.SchemaVersion != meta.SchemaVersion {
 					return ErrSource
 				}
 				if current.Activation != nil {
-					if current.Activation.Meta.ID != meta.ID || !current.Activation.Meta.Time.Equal(meta.Time) || current.Activation.Body.Creation.Digest() != activation.Creation.Digest() {
+					if current.Activation.Meta.ID != meta.ID || !current.Activation.Meta.Time.Equal(meta.Time) || current.Activation.Meta.SchemaVersion != meta.SchemaVersion || current.Activation.Body.Creation.Digest() != activation.Creation.Digest() {
 						return ErrSource
 					}
 					return nil

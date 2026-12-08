@@ -5,7 +5,6 @@ package eventprivacy
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 
 	"trstctl.com/trstctl/internal/eventprotect"
 	"trstctl.com/trstctl/internal/events"
@@ -47,8 +46,8 @@ func (verifier ActivationVerifier) WithVerifiedPreappendActivation(ctx context.C
 			return err
 		}
 		if life.Registration.ID != activation.RegistrationIdentity || life.Request == nil || life.Activation != nil || life.Offboard != nil ||
-			activation.Requested() != life.Request.Body || activation.RequestedEventID != life.Request.Meta.ID ||
-			activation.RequestedSequence != life.Request.Meta.Sequence || !activation.RequestedAt.Equal(life.Request.Meta.Time) {
+			activation.Requested() != life.Request.Body || !activation.NamesRequest(life.Request.Meta) ||
+			life.Request.Meta.Sequence >= event.Sequence {
 			return ErrSource
 		}
 		return verifier.Custody.WithCustodyFence(readCtx, activation.Creation.Ref, func(fenced context.Context) error {
@@ -85,10 +84,10 @@ func (verifier ActivationVerifier) WithVerifiedActivation(ctx context.Context, e
 		// offboard is retained. This is creation readback/settlement only; the
 		// preparation receiver still refuses any offboarded lifetime. Current
 		// custody below must remain active, and destruction is never waived.
-		if !found || life.Request == nil || life.Activation == nil || life.Activation.Meta.ID != event.ID || life.Activation.Meta.Sequence != event.Sequence || !life.Activation.Meta.Time.Equal(event.Time) {
+		if !found || life.Request == nil || life.Activation == nil || life.Activation.Meta.ID != event.ID || life.Activation.Meta.Sequence != event.Sequence || !life.Activation.Meta.Time.Equal(event.Time) || life.Activation.Meta.SchemaVersion != event.SchemaVersion {
 			return ErrSource
 		}
-		wire, err := json.Marshal(life.Activation.Body)
+		wire, err := life.Activation.Body.Wire()
 		if err != nil || !bytes.Equal(wire, event.Data) {
 			return ErrSource
 		}

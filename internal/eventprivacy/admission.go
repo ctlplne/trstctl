@@ -131,11 +131,10 @@ func (admission SourceAdmission) EventProtectionFor(ctx context.Context, event e
 func (admission SourceAdmission) activationDecision(ctx context.Context, event events.Event, lifetime Lifetime) (events.EventProtectionDecision, error) {
 	activation, err := parseActivated(event, false)
 	if err != nil || admission.Custody == nil || lifetime.Request == nil || activation.Requested() != lifetime.Request.Body ||
-		activation.RequestedEventID != lifetime.Request.Meta.ID || activation.RequestedSequence != lifetime.Request.Meta.Sequence ||
-		!activation.RequestedAt.Equal(lifetime.Request.Meta.Time) || (lifetime.Activation == nil && lifetime.Offboard != nil) {
+		!activation.NamesRequest(lifetime.Request.Meta) || (lifetime.Activation == nil && lifetime.Offboard != nil) {
 		return events.EventProtectionDecision{}, ErrSource
 	}
-	if lifetime.Activation != nil && lifetime.Activation.Body.Creation.Digest() != activation.Creation.Digest() {
+	if lifetime.Activation != nil && (lifetime.Activation.Body.Creation.Digest() != activation.Creation.Digest() || lifetime.Activation.Body.SchemaVersion != activation.SchemaVersion) {
 		return events.EventProtectionDecision{}, ErrSource
 	}
 	creation, err := admission.Custody.CreationEvidence(ctx, activation.Creation.Ref)

@@ -175,3 +175,7 @@ type postError struct {
 func (e *postError) Error() string {
 	return fmt.Sprintf("webhook: status %d (response body redacted)", e.status)
 }
+
+// DeliverySettled reports that the receiver answered with an error status, so
+// nothing is still running on its side (notification outcome rule).
+func (e *postError) DeliverySettled() bool { return true }

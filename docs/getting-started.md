@@ -12,7 +12,7 @@ you preserve the error and inspect service health.
 
 New to the product? Read the [six-tool product map](product-map.md) first.
 
-Three Compose steps build, provision signer trust, and start the blank evaluation services. You then trust
+One Compose command builds and starts the blank evaluation services; the signer trust step happens by itself. You then trust
 one certificate-only file, sign in through the loopback-only local identity
 provider, and follow the in-product wizard. The control plane is usually ready
 about two minutes after a cached build; a first image download/build takes
@@ -21,16 +21,16 @@ longer. Issuance itself is sub-second (measured under
 the optional agent-install step.
 
 If you want a pre-populated demo environment instead of a blank
-first-run, run the demo stack's three startup steps from the repository root:
+first-run, start the demo stack from the repository root:
 
 ```bash
-docker compose -f deploy/demo/docker-compose.yml up -d --build trstctl
-bash scripts/ci/provision-compose-agid-verdict.sh deploy/demo/docker-compose.yml
 docker compose -f deploy/demo/docker-compose.yml up -d --build
 ```
 
-The second step installs the control plane's public AGID verdict key in the
-isolated signer after the operator has reviewed the binding. This stack
+Two one-shot services run first: `verdict-key-init` has the control plane's
+own binary publish its public AGID verdict key, and `signer-init` installs that
+key as the isolated signer's trust, using the signer's own one-shot command
+inside the signer's custody. This stack
 serves a seeded UI (owners, certificates, secrets, transit keys, managed keys)
 with local SSO at <https://127.0.0.1:9443>. Everything below uses the blank
 stack at <https://localhost:8443>; the two can run side by side. The demo seed
@@ -80,16 +80,18 @@ if test -n "$(git status --porcelain --untracked-files=normal)"; then
   export TRSTCTL_BUILD_COMMIT="${TRSTCTL_BUILD_COMMIT}-dirty"
 fi
 export TRSTCTL_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-docker compose -f deploy/docker/docker-compose.yml up -d --build trstctl
-bash scripts/ci/provision-compose-agid-verdict.sh deploy/docker/docker-compose.yml
 docker compose -f deploy/docker/docker-compose.yml up --build --detach --wait --wait-timeout 180
 ```
 
-The control plane's first boot exports only its AGID verdict public key, then
-waits for the isolated signer's trust floor. The second command installs that
-public key through the signer one-shot for this disposable eval stack. It does
-not grant the control plane a signer trust-write RPC. A production operator
-must review and install the binding under their own custody procedure.
+Before the control plane starts, a one-shot `verdict-key-init` service runs
+`trstctl --export-agid-verdict-key`, which seals the control plane's AGID verdict
+key and publishes only its public half. A second one-shot, `signer-init`, mounts
+the signer's key store and the control plane's volume read-only, and runs the
+signer's own `--agid-provision-verdict-pem` command. The control plane then
+starts with trust already in place, so it never stops and restarts. This is the
+disposable eval stack only: the control plane has no signer trust-write RPC, and a key that
+changes later is refused by the signer rather than re-provisioned. A production
+operator reviews and installs the binding under their own custody procedure.
 
 These build arguments stamp the control plane and separate signer from the same
 checkout. A `-dirty` suffix means tracked or untracked work was present; it does
@@ -157,13 +159,19 @@ blank stack also enables the agent mTLS gRPC channel for the wizard at
 
 ### Bare-binary first boot
 
-The bare `trstctl` binary cannot finish its very first start on its own. It
-creates the control plane's AGID verdict key, publishes only the public half, and
-stops with `AGID verdict key must be provisioned locally by the signer operator`.
-That is deliberate: the isolated signer accepts a verdict key only from a
-local operator step, never over its RPC. Compose performs that step with
-`scripts/ci/provision-compose-agid-verdict.sh`; on the bare binary you run the
-same one-time step yourself. This path is for **evaluation only**.
+The bare `trstctl` binary finishes its very first start on its own. On first boot
+it creates the control plane's AGID verdict key and publishes only the public
+half. Because the signer is its own supervised child process under the same
+account and key store, the control plane then runs the signer's own one-shot
+provisioning command (`trstctl-signer --agid-provision-trust`) with a public
+binding it builds from that key. The signer binary validates and writes the
+trust, exactly as when you run it by hand, and the serving signer reads it
+without a restart. The log says `signer trust provisioned automatically`. This
+happens only when the signer has no trust yet. If it already holds a different
+key (a changed or tampered file), the control plane does not re-provision: it
+stops and names the manual command. An external signer is never provisioned
+this way. Set `TRSTCTL_SIGNER_AUTO_TRUST=off` to keep the manual step. This path
+is for **evaluation only**.
 
 ```bash
 make build                              # binaries in ./bin; trstctl-signer must stay beside trstctl
@@ -175,16 +183,53 @@ mkdir trstctl-eval && cd trstctl-eval   # all state is written under ./data
 # for anything but evaluation. On Linux, leave it out.
 export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
 
-"$BIN/trstctl"   # first boot: exports the public key, then stops with the message above
+"$BIN/trstctl"   # first boot serves; stop it with Ctrl-C or SIGTERM to create the first token
+```
 
-# Review data/signer/keys/agid-control-plane/reachability-verdict-v1.pub, then
-# install it as the signer's trust floor (once per keystore).
+With `TRSTCTL_SIGNER_AUTO_TRUST=off` the first start stops with `AGID verdict key
+must be provisioned locally by the signer operator`. Review
+`data/signer/keys/agid-control-plane/reachability-verdict-v1.pub`, then install it
+once per keystore and start again:
+
+```bash
 printf '{"kind":"reachability_key","key_id":"agentid-reach-verdict","public_key_pem":"%s"}\n' \
   "$(awk '{printf "%s\\n", $0}' data/signer/keys/agid-control-plane/reachability-verdict-v1.pub)" \
   > agid-binding.json
 "$BIN/trstctl-signer" --keystore data/signer/keys --agid-provision-trust=agid-binding.json \
   --allow-insecure-dev-nonlinux   # non-Linux only; omit on Linux
 ```
+
+#### The one-time setup link
+
+On a fresh install with no identity provider configured, the control plane also
+registers one default organization, named **My organization**, and issues a one-time
+setup secret for the first administrator. Only a hash of the secret is stored: the
+secret is never written to the log, an event or a support bundle. How you get it
+depends on where the service runs:
+
+- **A terminal.** The service prints `https://<host>:<port>/setup#code=<secret>`
+  to the terminal, the server certificate's SHA-256 fingerprint, and a note that
+  the browser warning is expected for the built-in certificate. The secret sits in
+  the URL fragment, so a browser never sends it to the server.
+- **No terminal** (a service manager, a container). The service writes the link to
+  `data/setup/first-admin-link.txt` (directory `0700`, file `0600`) and logs only
+  that path. Run `trstctl setup-link` on the same host, or
+  `docker compose exec trstctl trstctl setup-link` in a container, to print it. The
+  command reads only that file, so it works while the service runs.
+- **Automation.** `TRSTCTL_SETUP_SECRET_FILE` pre-seeds the secret from a file (for
+  example a Kubernetes Secret). It is read, never printed, and works for 24 hours
+  from the first boot.
+
+The link works for 60 minutes (`TRSTCTL_SETUP_SECRET_TTL`, at most 24 hours).
+Restarting the service while the install is unclaimed issues a new link and ends
+the old one. `GET /setup/status` answers `{"state":"unclaimed"}`, `claimed` or
+`disabled` and nothing else. Set `TRSTCTL_SETUP_FIRST_RUN=off` for a provider or
+multi-organization deployment: nothing is registered and no link is issued.
+
+**Claiming the link is not available yet.** The page that takes the link, lets the
+first administrator choose a passphrase and signs them in arrives with the next
+release. Until then, sign in to the API with the first token below. The Compose
+evaluation stack bundles an identity provider, so it does not issue a setup link.
 
 With the built-in event store the first token must be created while the service
 is stopped. A lone evaluator needs `--scopes '*'`: the default scopes exclude

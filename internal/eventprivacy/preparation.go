@@ -4,7 +4,6 @@ package eventprivacy
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"trstctl.com/trstctl/internal/eventprotect"
@@ -101,7 +100,7 @@ func (receiver PreparationReceiver) prepareUnderCustody(ctx context.Context, com
 	if err != nil {
 		return events.Event{}, err
 	}
-	activation := Activated{RegistrationIdentity: command.RegistrationIdentity, OperationID: command.Ref.ID, KeyID: command.Ref.ID, RetentionNanos: command.RetentionNanos, RequestedEventID: command.RequestedEventID, RequestedSequence: command.RequestedSequence, RequestedAt: command.RequestedAt, Creation: creation}
+	activation := Activated{RegistrationIdentity: command.RegistrationIdentity, OperationID: command.Ref.ID, KeyID: command.Ref.ID, RetentionNanos: command.RetentionNanos, RequestedEventID: command.RequestedEventID, RequestedAt: command.RequestedAt, Creation: creation, SchemaVersion: ActivatedSchemaVersion}
 	at := creation.CreatedAt
 	if lifetime.Activation != nil {
 		if creation.Digest() != lifetime.Activation.Body.Creation.Digest() {
@@ -110,9 +109,11 @@ func (receiver PreparationReceiver) prepareUnderCustody(ctx context.Context, com
 		activation = lifetime.Activation.Body
 		at = lifetime.Activation.Meta.Time
 	}
-	wire, err := json.Marshal(activation)
+	// A retained activation is re-emitted at the version it was written: a
+	// version 1 activation stays version 1 forever.
+	wire, err := activation.Wire()
 	if err != nil {
 		return events.Event{}, err
 	}
-	return events.Event{ID: command.Ref.ID, Type: EventActivated, TenantID: command.Ref.TenantID, SchemaVersion: 1, Time: at, Data: wire}, nil
+	return events.Event{ID: command.Ref.ID, Type: EventActivated, TenantID: command.Ref.TenantID, SchemaVersion: activation.SchemaVersion, Time: at, Data: wire}, nil
 }

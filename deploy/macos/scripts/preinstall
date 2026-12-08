@@ -1,0 +1,26 @@
+#!/bin/sh
+# trstctl agent installer, before the payload is laid down. On an upgrade it
+# unloads the running daemon and remembers whether it was loaded, so the new
+# payload's postinstall can load it again exactly once.
+#
+# TRSTCTL_PKG_ROOT and TRSTCTL_LAUNCHCTL exist so scripts/ci/macos-pkg-lifecycle_selftest.sh
+# can run this script against a scratch directory; the installer sets neither.
+set -eu
+
+root="${TRSTCTL_PKG_ROOT:-}"
+launchctl="${TRSTCTL_LAUNCHCTL:-/bin/launchctl}"
+label=io.trstctl.agent
+plist="$root/Library/LaunchDaemons/$label.plist"
+state="$root/var/db/trstctl-agent"
+marker="$state/.installer-previous"
+
+if [ -e "$plist" ]; then
+	mkdir -p "$state"
+	if "$launchctl" print "system/$label" >/dev/null 2>&1; then
+		echo loaded >"$marker"
+		"$launchctl" bootout "system/$label" || true
+	else
+		echo unloaded >"$marker"
+	fi
+fi
+exit 0

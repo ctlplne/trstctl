@@ -417,7 +417,12 @@ import (
 // Version 149 carries the tenant's provider permissions; an older snapshot
 // would restore a claimed tenant with its refusals gone, so the provider could
 // act where the tenant had said no.
-const SnapshotFormatVersion = 149
+// Version 150 carries the install state and setup secret hashes; an older
+// snapshot would restore an unclaimed install without its live secret record.
+// Version 151 carries the local sign-in credentials (Argon2id hashes) and the
+// install claim digest; an older snapshot would restore a claimed install whose
+// administrator cannot sign in.
+const SnapshotFormatVersion = 151
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -595,7 +600,12 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	"tenant_single_operator",
 	// Format 149: the tenant's provider permissions; same pairing with
 	// ReadModelTables.
-	"tenant_provider_permissions"}
+	"tenant_provider_permissions",
+	// Format 150: the install state and setup secret hashes; same pairing with
+	// ReadModelTables.
+	"install_state", "setup_secrets",
+	// Format 151: the local sign-in credentials; same pairing with ReadModelTables.
+	"local_credentials"}
 
 // joinReadModel renders the read-model table list for a TRUNCATE, matching the set
 // the rebuild path empties so a snapshot restore starts from the same clean slate.
@@ -992,7 +1002,10 @@ SELECT jsonb_build_object(
   'ca_crl_parts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_crl_parts t),
   'tenant_acme_caa_policy', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_acme_caa_policy t),
   'tenant_single_operator', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_single_operator t),
-  'tenant_provider_permissions', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_provider_permissions t)
+  'tenant_provider_permissions', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_provider_permissions t),
+  'install_state', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM install_state t),
+  'setup_secrets', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM setup_secrets t),
+  'local_credentials', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_credentials t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

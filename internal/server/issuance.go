@@ -527,6 +527,14 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 				// retries until a channel is configured, which clears it.
 				return orchestrator.DefiniteNoEffect(err)
 			}
+			if notify.IsSettled(err) {
+				// Every failing channel either never sent, or its receiver
+				// replied (even with an error status): nothing is still
+				// running there, so the attempt settles. The row still
+				// retries and fails by its normal policy. A timeout or reset
+				// after the request was written is not settled.
+				return orchestrator.ReceiverReplied(err)
+			}
 			return err
 		}
 		if strings.HasPrefix(m.Destination, "transparency.") {

@@ -215,12 +215,21 @@ func Fold(seq []eventspec.Event) (Projection, error) {
 				return nil, fmt.Errorf("depstate: fold event %d (%s): %w", i, e.Type, err)
 			}
 		}
+		if released, ok := payload.(DependencyReleasedV4); ok {
+			if err := b.validateReferenceRelease(e, released); err != nil {
+				return nil, fmt.Errorf("depstate: fold event %d (%s): %w", i, e.Type, err)
+			}
+		}
 		b.apply(c.op, c.dependent)
 		if released, ok := payload.(DependencyReleasedV2); ok {
 			delete(b.ceremonies, released.CeremonyID)
 			delete(ceremonyIndex, released.CeremonyID)
 		}
 		if released, ok := payload.(DependencyReleasedV3); ok {
+			delete(b.ceremonies, released.CeremonyID)
+			delete(ceremonyIndex, released.CeremonyID)
+		}
+		if released, ok := payload.(DependencyReleasedV4); ok {
 			delete(b.ceremonies, released.CeremonyID)
 			delete(ceremonyIndex, released.CeremonyID)
 		}
@@ -317,11 +326,19 @@ func (f *KeyFolder) apply(e eventspec.Event) error {
 				return err
 			}
 		}
+		if released, ok := payload.(DependencyReleasedV4); ok {
+			if err := f.builder.validateReferenceRelease(e, released); err != nil {
+				return err
+			}
+		}
 		f.builder.apply(change.op, change.dependent)
 		if released, ok := payload.(DependencyReleasedV2); ok {
 			delete(f.builder.ceremonies, released.CeremonyID)
 		}
 		if released, ok := payload.(DependencyReleasedV3); ok {
+			delete(f.builder.ceremonies, released.CeremonyID)
+		}
+		if released, ok := payload.(DependencyReleasedV4); ok {
 			delete(f.builder.ceremonies, released.CeremonyID)
 		}
 		f.builder.advance(ledgerPosition(e, f.position))
@@ -336,13 +353,17 @@ const (
 	caCeremonyCancelled    = "ca.ceremony.cancelled"
 	releasePurposePrefix   = "release-managed-ca-leaf-v2:"
 	releasePurposePrefixV3 = "release-managed-ca-leaf-v3:"
+	releasePurposePrefixV4 = "release-managed-ca-leaf-v4:"
 )
 
 func releasePurposeKey(purpose string) (string, bool) {
 	prefix := releasePurposePrefix
-	if strings.HasPrefix(purpose, releasePurposePrefixV3) {
+	switch {
+	case strings.HasPrefix(purpose, releasePurposePrefixV4):
+		prefix = releasePurposePrefixV4
+	case strings.HasPrefix(purpose, releasePurposePrefixV3):
 		prefix = releasePurposePrefixV3
-	} else if !strings.HasPrefix(purpose, releasePurposePrefix) {
+	case !strings.HasPrefix(purpose, releasePurposePrefix):
 		return "", false
 	}
 	var review struct {
@@ -498,6 +519,8 @@ func payloadChange(p Payload) (change, bool) {
 	case DependencyReleasedV2:
 		return change{v.TenantID, v.KeyID, v.Dependent, opRelease}, true
 	case DependencyReleasedV3:
+		return change{v.TenantID, v.KeyID, v.Dependent, opRelease}, true
+	case DependencyReleasedV4:
 		return change{v.TenantID, v.KeyID, v.Dependent, opRelease}, true
 	case DependencyErasureDesignatedV1:
 		return change{v.TenantID, v.KeyID, v.Dependent, opErase}, true

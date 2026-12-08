@@ -1,0 +1,54 @@
+[Unit]
+Description=trstctl control plane
+Documentation=https://trstctl.com/docs/install/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Single-node shape: the control plane starts trstctl-signer, which sits beside
+# it in /usr/bin, as its own supervised child process. The signer holds the CA
+# private keys in its own address space and is reached only over a private Unix
+# socket (AN-4); the control plane never links or loads key material.
+Type=simple
+User=trstctl
+Group=trstctl
+# /etc/trstctl/trstctl.env is a configuration file that upgrades never
+# overwrite. Every setting is a TRSTCTL_* environment variable.
+EnvironmentFile=-/etc/trstctl/trstctl.env
+Environment=HOME=/var/lib/trstctl
+WorkingDirectory=/var/lib/trstctl
+ExecStart=/usr/bin/trstctl
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=120s
+UMask=0077
+
+# The signer locks key pages in memory (mlock). An unprivileged service needs a
+# raised RLIMIT_MEMLOCK for that; the limit is bounded rather than infinity.
+LimitMEMLOCK=268435456
+LimitCORE=0
+
+# Hardening. All state (database, event log, sealed key store) lives under
+# /var/lib/trstctl. The signer applies its own process hardening on top.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/trstctl
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

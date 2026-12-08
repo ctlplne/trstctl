@@ -51976,7 +51976,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Every class (read, configure, brand, export, enroll, suspend, offboard) mapped to its effective mode, allow or refuse.",
+            "description": "Every class (read, configure, brand, export, enroll, suspend, offboard, release) mapped to its effective mode, allow or refuse.",
             "type": "object"
           },
           "set_at": {
@@ -64482,6 +64482,267 @@
         },
         "required": [
           "to"
+        ],
+        "type": "object"
+      },
+      "UncertainDelivery": {
+        "properties": {
+          "age_seconds": {
+            "type": "integer"
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "blocks_offboarding": {
+            "description": "True while this row refuses suspending or erasing the tenant.",
+            "type": "boolean"
+          },
+          "blocks_restore": {
+            "description": "True while this row refuses an in-place full restore.",
+            "type": "boolean"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "not_releasable_because": {
+            "type": "string"
+          },
+          "oldest_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "purpose": {
+            "description": "What the delivery was for, in plain words, with the identity, certificate, secret or channel it concerned where the queued command names one.",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "releasable": {
+            "description": "False while a worker or agent may still be running the work; never true by time alone.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "The delivery's queue state.",
+            "type": "string"
+          },
+          "unresolved": {
+            "type": "integer"
+          },
+          "unresolved_agent_attempts": {
+            "description": "Agent attempts with neither a verified signed receipt nor an operator abandon record.",
+            "type": "integer"
+          },
+          "unresolved_markers": {
+            "description": "Delivery attempts whose outcome is unknown: the remote system received the request and nothing says how it ended.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ref",
+          "destination",
+          "purpose",
+          "state",
+          "attempts",
+          "unresolved_markers",
+          "unresolved_agent_attempts",
+          "unresolved",
+          "oldest_at",
+          "age_seconds",
+          "blocks_offboarding",
+          "blocks_restore",
+          "releasable"
+        ],
+        "type": "object"
+      },
+      "UncertainDeliveryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "age_seconds": {
+                  "type": "integer"
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "blocks_offboarding": {
+                  "description": "True while this row refuses suspending or erasing the tenant.",
+                  "type": "boolean"
+                },
+                "blocks_restore": {
+                  "description": "True while this row refuses an in-place full restore.",
+                  "type": "boolean"
+                },
+                "destination": {
+                  "type": "string"
+                },
+                "not_releasable_because": {
+                  "type": "string"
+                },
+                "oldest_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "purpose": {
+                  "description": "What the delivery was for, in plain words, with the identity, certificate, secret or channel it concerned where the queued command names one.",
+                  "type": "string"
+                },
+                "ref": {
+                  "description": "The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "releasable": {
+                  "description": "False while a worker or agent may still be running the work; never true by time alone.",
+                  "type": "boolean"
+                },
+                "state": {
+                  "description": "The delivery's queue state.",
+                  "type": "string"
+                },
+                "unresolved": {
+                  "type": "integer"
+                },
+                "unresolved_agent_attempts": {
+                  "description": "Agent attempts with neither a verified signed receipt nor an operator abandon record.",
+                  "type": "integer"
+                },
+                "unresolved_markers": {
+                  "description": "Delivery attempts whose outcome is unknown: the remote system received the request and nothing says how it ended.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ref",
+                "destination",
+                "purpose",
+                "state",
+                "attempts",
+                "unresolved_markers",
+                "unresolved_agent_attempts",
+                "unresolved",
+                "oldest_at",
+                "age_seconds",
+                "blocks_offboarding",
+                "blocks_restore",
+                "releasable"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Sealed cursor for the next page; absent on the last page.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "UncertainDeliveryRelease": {
+        "properties": {
+          "abandoned_agent_attempts": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "approval_count": {
+            "type": "integer"
+          },
+          "approval_request_id": {
+            "type": "string"
+          },
+          "approval_status": {
+            "type": "string"
+          },
+          "approvers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "intent_digest": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          },
+          "ref": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "released_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "released_by": {
+            "type": "string"
+          },
+          "released_markers": {
+            "description": "Outcome-uncertain markers cleared (or, while pending, that this request covers).",
+            "type": "integer"
+          },
+          "required_approvals": {
+            "type": "integer"
+          },
+          "sole_operator": {
+            "description": "True when the requester approved their own request under single-operator mode.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "pending_approval while the request awaits review; released once it is recorded.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "ref",
+          "destination",
+          "approval_request_id",
+          "intent_digest",
+          "approval_status",
+          "required_approvals",
+          "approval_count",
+          "expires_at",
+          "released_markers",
+          "abandoned_agent_attempts",
+          "sole_operator",
+          "next"
+        ],
+        "type": "object"
+      },
+      "UncertainDeliveryReleaseInput": {
+        "properties": {
+          "acknowledge": {
+            "description": "Must be exactly: the remote system may have completed this work",
+            "type": "string"
+          },
+          "approval_request_id": {
+            "description": "The approved request from the first call. Omit it to open the request.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the delivery is released (required, at most 1024 bytes). Recorded with the approvers.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "acknowledge"
         ],
         "type": "object"
       },
@@ -120322,6 +120583,158 @@
         ],
         "summary": "Verify a transit signature",
         "x-trstctl-permission": "keys:read"
+      }
+    },
+    "/api/v1/uncertain-deliveries": {
+      "get": {
+        "operationId": "listUncertainDeliveries",
+        "parameters": [
+          {
+            "description": "maximum rows (1-100, default 20)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "sealed cursor from a previous page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UncertainDeliveryList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List deliveries whose outcome is unknown and that block suspending, erasing or restoring this tenant, by the tenant's own references",
+        "x-trstctl-permission": "*"
+      }
+    },
+    "/api/v1/uncertain-deliveries/{ref}/release": {
+      "post": {
+        "operationId": "releaseUncertainDelivery",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the tenant's reference for the delivery, as listed",
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UncertainDeliveryReleaseInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UncertainDeliveryRelease"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UncertainDeliveryRelease"
+                }
+              }
+            },
+            "description": "The approval request is open and nothing is released yet"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Release one uncertain delivery: open the governed approval request over its exact markers, or execute an approved one (administrator only)",
+        "x-trstctl-permission": "*"
       }
     },
     "/api/v1/workloads/attestation-challenges": {

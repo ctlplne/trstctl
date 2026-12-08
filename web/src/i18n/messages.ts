@@ -2864,6 +2864,77 @@ export const messages = {
   },
   "auth.ldap.rateLimited": { defaultMessage: "Too many sign-in attempts. Wait a moment and try again.", description: "LDAP rate limit recovery." },
   "auth.ldap.failed": { defaultMessage: "Sign-in failed", description: "LDAP submission error heading." },
+  "auth.local.username": { defaultMessage: "User name", description: "Local sign-in user name label." },
+  "auth.local.passphrase": { defaultMessage: "Passphrase", description: "Local sign-in passphrase label." },
+  "auth.local.action": { defaultMessage: "Sign in with passphrase", description: "Submits the local user name and passphrase." },
+  "auth.local.usernameRequired": { defaultMessage: "Enter your user name.", description: "Local sign-in user name validation." },
+  "auth.local.passphraseRequired": { defaultMessage: "Enter your passphrase.", description: "Local sign-in passphrase validation." },
+  "auth.local.failed": { defaultMessage: "Sign-in failed", description: "Local sign-in error heading." },
+  "auth.local.rejected": {
+    defaultMessage: "The user name or passphrase was not accepted. Check them and try again.",
+    description: "Local sign-in refusal; it never says which of the two was wrong.",
+  },
+  "auth.local.rateLimited": {
+    defaultMessage: "Too many sign-in attempts. Wait a few minutes and try again.",
+    description: "Local sign-in throttle recovery.",
+  },
+  "auth.local.unavailable": {
+    defaultMessage: "Sign-in could not be completed. Try again; if it continues, contact your administrator.",
+    description: "Local sign-in transport or server failure.",
+  },
+  "auth.local.setupPending": {
+    defaultMessage: "This install is waiting for its first administrator. Open the setup link the server printed, or run trstctl setup-link on the server.",
+    description: "Hint on the login page while the install is unclaimed.",
+  },
+  "auth.setup.title": { defaultMessage: "Claim this install", description: "Heading of the first administrator claim screen." },
+  "auth.setup.body": {
+    defaultMessage: "Choose the user name and passphrase of the first administrator. The setup link you opened proves you control this server; it works once.",
+    description: "Explains the first administrator claim.",
+  },
+  "auth.setup.code": { defaultMessage: "Setup code", description: "Field label for the one-time setup code." },
+  "auth.setup.codeHelp": {
+    defaultMessage: "It is in the setup link after #code=. If you opened the link, it is already filled in.",
+    description: "Help text for the setup code field.",
+  },
+  "auth.setup.codeRequired": { defaultMessage: "Enter the setup code from the setup link.", description: "Setup code validation." },
+  "auth.setup.username": { defaultMessage: "Administrator user name", description: "Claim form user name label." },
+  "auth.setup.usernameHelp": {
+    defaultMessage: "3 to 64 letters, digits, dots, dashes, underscores or @.",
+    description: "Help text for the administrator user name.",
+  },
+  "auth.setup.usernameInvalid": {
+    defaultMessage: "Use 3 to 64 letters, digits, dots, dashes, underscores or @.",
+    description: "Claim form user name validation.",
+  },
+  "auth.setup.passphrase": { defaultMessage: "Passphrase", description: "Claim form passphrase label." },
+  "auth.setup.passphraseHelp": {
+    defaultMessage: "At least 12 characters. A few ordinary words work well. It cannot be your user name.",
+    description: "Help text for the new passphrase.",
+  },
+  "auth.setup.passphraseShort": { defaultMessage: "Use at least 12 characters.", description: "Claim form passphrase validation." },
+  "auth.setup.passphraseIsName": { defaultMessage: "The passphrase cannot be your user name.", description: "Claim form passphrase validation." },
+  "auth.setup.confirm": { defaultMessage: "Confirm passphrase", description: "Claim form passphrase confirmation label." },
+  "auth.setup.confirmMismatch": { defaultMessage: "The passphrases do not match.", description: "Claim form confirmation validation." },
+  "auth.setup.action": { defaultMessage: "Create administrator", description: "Submits the first administrator claim." },
+  "auth.setup.failed": { defaultMessage: "The install was not claimed", description: "Claim error heading." },
+  "auth.setup.rejected": {
+    defaultMessage: "The setup code was not accepted. It may be wrong, expired or already used. Run trstctl setup-link on the server for a fresh link.",
+    description: "Claim refusal; wrong, expired, used and replaced codes read the same.",
+  },
+  "auth.setup.rateLimited": {
+    defaultMessage: "Too many attempts. Wait a few minutes and try again.",
+    description: "Claim throttle recovery.",
+  },
+  "auth.setup.nameTaken": { defaultMessage: "That user name is already in use. Choose another.", description: "Claim user name conflict." },
+  "auth.setup.unavailable": {
+    defaultMessage: "The claim could not be completed. Try again; if it continues, check the server log.",
+    description: "Claim transport or server failure.",
+  },
+  "auth.setup.alreadyDone": {
+    defaultMessage: "This install is already set up. Sign in with the administrator you created.",
+    description: "Shown when a claim is replayed after it already succeeded.",
+  },
+  "auth.setup.toSignIn": { defaultMessage: "Go to sign-in", description: "Link from the claim screen to the sign-in page." },
   "auth.login.eyebrow": {
     defaultMessage: "Credentials for machines and apps",
     description: "Plain-language product category above the login heading.",
@@ -10408,6 +10479,66 @@ export const messages = {
     defaultMessage:
       "Every terminal report is signed by the agent with the key behind its channel certificate, so the record of what an agent did is evidence this control plane could not have produced on its own. A refusal means an agent believes it did work this ledger will not record — either its clock has drifted or its signature is not from the certificate it connected with.",
     description: "A1: signed agent job receipt health on the Operations agent job ledger panel.",
+  },
+  "operations.uncertain.heading": {
+    defaultMessage: "Deliveries with an unknown outcome",
+    description: "Heading of the Operations panel listing uncertain outbox deliveries.",
+  },
+  "operations.uncertain.description": {
+    defaultMessage: "An external call whose answer was lost may or may not have happened, so suspending, erasing or restoring this tenant is refused until an administrator releases it. Releasing needs the tenant's approval rule.",
+    description: "Operations panel explanation of uncertain deliveries.",
+  },
+  "operations.uncertain.unresolved": {
+    defaultMessage: "{count, plural, one {# unresolved attempt} other {# unresolved attempts}}",
+    description: "Unresolved attempts on an uncertain delivery.",
+  },
+  "operations.uncertain.blocks": {
+    defaultMessage: "Blocks suspending, erasing and restoring this tenant.",
+    description: "Uncertain delivery blocks offboarding.",
+  },
+  "operations.uncertain.noBlock": {
+    defaultMessage: "Does not block offboarding or restore.",
+    description: "Uncertain delivery does not block.",
+  },
+  "operations.uncertain.reason": {
+    defaultMessage: "Reason for the release",
+    description: "Reason field of the release form.",
+  },
+  "operations.uncertain.acknowledge": {
+    defaultMessage: "I understand the remote system may have completed this work.",
+    description: "Acknowledgment checkbox on the release form.",
+  },
+  "operations.uncertain.release": {
+    defaultMessage: "Release",
+    description: "Open the release form.",
+  },
+  "operations.uncertain.request": {
+    defaultMessage: "Request release",
+    description: "Open the approval request for a release.",
+  },
+  "operations.uncertain.complete": {
+    defaultMessage: "Complete release",
+    description: "Run the release once approved.",
+  },
+  "operations.uncertain.cancel": {
+    defaultMessage: "Cancel",
+    description: "Close the release form.",
+  },
+  "operations.uncertain.requested": {
+    defaultMessage: "Approval request opened. Have it approved, then complete the release.",
+    description: "Release request opened.",
+  },
+  "operations.uncertain.openApprovals": {
+    defaultMessage: "Open approvals",
+    description: "Link to the approvals page.",
+  },
+  "operations.uncertain.released": {
+    defaultMessage: "{count, plural, one {Released # marker.} other {Released # markers.}}",
+    description: "Release executed.",
+  },
+  "operations.uncertain.failed": {
+    defaultMessage: "The release could not be completed.",
+    description: "Release failed.",
   },
   "operations.jobs.heading": {
     defaultMessage: "Agent job ledger",

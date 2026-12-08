@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,5 +86,39 @@ func TestTenantRemoteWorkSurvivesLeaseExpiryAndRetention(t *testing.T) {
 	}
 	if n, err := sweep.Sweep(ctx); err != nil || n != 1 {
 		t.Fatalf("terminal history not reclaimed: %d %v", n, err)
+	}
+}
+
+// The refusal for an uncertain delivery says what it is: not running work, not
+// self-clearing, and it names the row, its destination and its age. It still
+// matches ErrTenantServiceBusy so the lifecycle gates keep their behavior.
+func TestUncertainDeliveryRefusalNamesTheRowAndIsNotRetryableWork(t *testing.T) {
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	ctx := t.Context()
+	var id int64
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO outbox(tenant_id,destination,effect_lane,payload,idempotency_key,status,receiver_pending_ids,created_at)
+			VALUES($1,'external-ca.issue','external-ca.issue','{}','uncertain-refusal','pending',ARRAY['0f0f0f0f-0000-4000-8000-000000000001'::uuid],now()-interval '3 hours') RETURNING id`,
+			tenantA).Scan(&id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := s.RequireTenantAgentWorkQuiescent(ctx, tenantA)
+	if !errors.Is(err, store.ErrTenantOutcomeUncertain) || !errors.Is(err, store.ErrTenantServiceBusy) {
+		t.Fatalf("uncertain delivery refusal=%v, want ErrTenantOutcomeUncertain that still matches ErrTenantServiceBusy", err)
+	}
+	var detail *store.UncertainOutcomeError
+	if !errors.As(err, &detail) || detail.OutboxID != id || detail.Destination != "external-ca.issue" || detail.Age < 2*time.Hour || detail.Pending != 1 {
+		t.Fatalf("refusal does not name the blocking row: %+v", detail)
+	}
+	text := err.Error()
+	for _, want := range []string{"external-ca.issue", "3h", "will not clear by itself", "retrying the request will not help"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("refusal text %q lacks %q", text, want)
+		}
+	}
+	if strings.Contains(text, "retry the same request after it finishes") {
+		t.Errorf("refusal still claims the work will finish: %q", text)
 	}
 }

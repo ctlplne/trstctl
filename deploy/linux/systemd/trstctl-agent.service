@@ -1,0 +1,47 @@
+[Unit]
+Description=trstctl host agent
+Documentation=https://trstctl.com/docs/install/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=trstctl-agent
+Group=trstctl-agent
+# The package ships /etc/trstctl-agent/agent.env as a configuration file that
+# upgrades never overwrite. It holds the agent's command-line arguments.
+EnvironmentFile=-/etc/trstctl-agent/agent.env
+WorkingDirectory=/var/lib/trstctl-agent
+ExecStart=/usr/bin/trstctl-agent $TRSTCTL_AGENT_ARGS
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+# Hardening. The agent keeps its identity key and certificate under
+# /var/lib/trstctl-agent and writes nowhere else by default. A host that deploys
+# certificates into other directories opens exactly those directories in a
+# drop-in (systemctl edit trstctl-agent) with ReadWritePaths=; see
+# docs/install.md.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/trstctl-agent
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

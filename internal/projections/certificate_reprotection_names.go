@@ -34,7 +34,7 @@ func (p *Projector) backfillCertificateReprotectionIssuerNames(ctx context.Conte
 		if err := json.Unmarshal(e.Data, &cut); err != nil {
 			return fmt.Errorf("projections: decode CA re-protection cutover for name recovery: %w", err)
 		}
-		if err := store.ValidateCertificateReprotectionCutover(e.TenantID, cut); err != nil {
+		if err := store.ValidateCertificateReprotectionCutoverAt(e.TenantID, schemaVersionOf(e), cut); err != nil {
 			return err
 		}
 		// Tenant offboarding removes this read model. Replaying retained history

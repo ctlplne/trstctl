@@ -24,7 +24,12 @@ func (o *Orchestrator) RecordCertificateReprotectionCutover(ctx context.Context,
 	if o == nil || o.store == nil || o.log == nil || tenantID == "" || cut.IdentityID == "" || cut.JobID == "" {
 		return store.ErrCertificateReprotectionConflict
 	}
-	if err := store.ValidateCertificateReprotectionCutover(tenantID, cut); err != nil {
+	// The receipt ID's shape decides the event's schema version (C0543): a new
+	// cutover names its job by the tenant's reference and is written at
+	// CertificateReprotectionCutoverRefSchemaVersion. A cutover whose ID is
+	// the legacy shape (work that began before the change) keeps schema 1.
+	version := certificateReprotectionCutoverVersion(cut)
+	if err := store.ValidateCertificateReprotectionCutoverAt(tenantID, version, cut); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(cut)
@@ -34,27 +39,50 @@ func (o *Orchestrator) RecordCertificateReprotectionCutover(ctx context.Context,
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("ca-reprotection-cutover\x00"+tenantID+"\x00"+cut.JobID)).String()
 	return o.store.WithIdentityIssuanceFence(ctx, tenantID, cut.IdentityID, func(fenced context.Context) error {
 		ev, err := o.emitPrepared(fenced, events.Event{ID: id, TenantID: tenantID,
-			Type: projections.EventCertificateReprotectionCutover, SchemaVersion: 1, Data: raw})
+			Type: projections.EventCertificateReprotectionCutover, SchemaVersion: version, Data: raw})
 		if err != nil {
 			return err
 		}
 		if ev.ID != id || ev.TenantID != tenantID || ev.Type != projections.EventCertificateReprotectionCutover ||
-			ev.SchemaVersion != 1 || !sameCertificateReprotectionObservation(tenantID, ev.Data, cut) {
+			(ev.SchemaVersion != version && ev.SchemaVersion != 1) ||
+			!sameCertificateReprotectionObservation(tenantID, ev.SchemaVersion, ev.Data, cut, version) {
 			return fmt.Errorf("%w: retained CA re-protection cutover differs from signed receipt", store.ErrCertificateReprotectionConflict)
 		}
 		return nil
 	})
 }
 
+// certificateReprotectionCutoverVersion is the event schema version a cutover
+// is written at, decided by the shape of its receipt ID.
+func certificateReprotectionCutoverVersion(cut store.CertificateReprotectionCutover) int {
+	if _, ref := store.AgentJobReceiptShape(cut.ReceiptID); ref {
+		return store.CertificateReprotectionCutoverRefSchemaVersion
+	}
+	return 1
+}
+
 // A retry can carry a fresh agent signature and timestamp after a lost
 // response. The signed observation, job attempt and every cutover binding must
 // still be identical; the source event keeps its first verified signature.
-func sameCertificateReprotectionObservation(tenantID string, priorRaw []byte, next store.CertificateReprotectionCutover) bool {
+//
+// A retained event of the legacy shape (schema 1) is the first writer for work
+// that began before the upgrade; a retry of it in the new shape is the same
+// cutover, not a second one. The two receipt IDs are compared by the job and
+// attempt they resolve to, and both are bound to the signed statement.
+func sameCertificateReprotectionObservation(tenantID string, priorVersion int, priorRaw []byte, next store.CertificateReprotectionCutover, nextVersion int) bool {
 	var prior store.CertificateReprotectionCutover
-	if json.Unmarshal(priorRaw, &prior) != nil || store.ValidateCertificateReprotectionCutover(tenantID, prior) != nil ||
+	if json.Unmarshal(priorRaw, &prior) != nil ||
+		store.ValidateCertificateReprotectionCutoverAt(tenantID, priorVersion, prior) != nil ||
+		store.ValidateCertificateReprotectionCutoverAt(tenantID, nextVersion, next) != nil ||
 		!store.SameAgentJobReceiptObservation(prior.ReceiptStatement, next.ReceiptStatement) {
 		return false
 	}
+	priorJob, priorAttempt, priorOK := store.AgentJobReceiptSignedJob(tenantID, prior.ReceiptID)
+	nextJob, nextAttempt, nextOK := store.AgentJobReceiptSignedJob(tenantID, next.ReceiptID)
+	if !priorOK || !nextOK || priorJob != nextJob || priorAttempt != nextAttempt {
+		return false
+	}
+	prior.ReceiptID, next.ReceiptID = "", ""
 	prior.ReceiptStatement, next.ReceiptStatement = "", ""
 	prior.ReceiptSignature, next.ReceiptSignature = "", ""
 	prior.ReceiptSignerFingerprint, next.ReceiptSignerFingerprint = "", ""

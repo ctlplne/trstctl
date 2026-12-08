@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	agentorch "trstctl.com/trstctl/internal/agentid/orchestrator"
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/cli/doctor"
@@ -36,6 +37,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/journalkey"
+	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
@@ -83,6 +85,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	if len(args) > 0 && args[0] == "license" {
 		return runLicense(ctx, args[1:], getenv, stdout)
+	}
+	if len(args) > 0 && args[0] == "setup-link" {
+		return runSetupLink(ctx, args[1:], getenv, stdout)
 	}
 	if len(args) > 0 && args[0] == "journal-key" {
 		return runJournalKey(args[1:], getenv, stderr)
@@ -181,6 +186,7 @@ type rootFlags struct {
 	showVersion          bool
 	checkConfig          bool
 	healthCheck          bool
+	exportAGIDVerdictKey bool
 	readyCheck           bool
 	backupPath           string
 	restorePath          string
@@ -229,6 +235,7 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.BoolVar(&flags.migrateStatus, "migrate-status", false, "list pending database migrations (the dry-run plan), then exit")
 	fs.BoolVar(&flags.upgradePreflight, "upgrade-preflight", false, "check an upgrade of the database to this binary without changing anything: what it applies, what blocks it, how to roll it back; exit 1 when not ready")
 	fs.StringVar(&flags.upgradePreflightFmt, "upgrade-preflight-format", "text", "text, or json: the verdict for a pipeline (format "+server.UpgradePreflightFormat+"), with the same exit code")
+	fs.BoolVar(&flags.exportAGIDVerdictKey, "export-agid-verdict-key", false, "create the control plane's sealed AGID verdict key if absent and publish only its public half under the signer key store directory, then exit (deployments that install signer trust before the first start, such as the Compose evaluation stack)")
 	fs.BoolVar(&flags.migrate, "migrate", false, "apply pending database migrations under an advisory lock, then exit")
 	// --fips asserts the FIPS 140-3 cryptographic module must be active for this
 	// process (PKIGOV-007 / EXC-CRYPTO-01). When set (or TRSTCTL_FIPS=1), the
@@ -365,6 +372,26 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		for _, p := range pending {
 			_, _ = fmt.Fprintf(stdout, "  %s\n", p)
 		}
+		return true, nil
+	}
+	if flags.exportAGIDVerdictKey {
+		// The signer creates the deployment KEK on its first start; a one-shot
+		// that runs beside it waits (bounded) for the file rather than creating
+		// a second one.
+		if err := waitForFile(ctx, cfg.Secrets.KEKFile, 2*time.Minute); err != nil {
+			return true, fmt.Errorf("export-agid-verdict-key: wait for the deployment KEK: %w", err)
+		}
+		wrapper, err := kek.LoadOrCreate(cfg.Secrets.KEKFile)
+		if err != nil {
+			return true, fmt.Errorf("export-agid-verdict-key: load KEK: %w", err)
+		}
+		defer wrapper.Destroy()
+		key, public, err := agentorch.PrepareReachabilityVerdictKey(cfg.Signer.KeyStoreDir, wrapper)
+		if err != nil {
+			return true, fmt.Errorf("export-agid-verdict-key: %w", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "AGID verdict key %s public key exported to %s (SHA-256 %s)\n",
+			key.ID, agentorch.ReachabilityPublicKeyPath(cfg.Signer.KeyStoreDir), crypto.SHA256Hex(public.DER))
 		return true, nil
 	}
 	if flags.migrate {
@@ -943,5 +970,27 @@ func redactKeywordValueDSN(conn string) (string, bool) {
 func tightenBackupMode(path string, mode os.FileMode) {
 	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&^mode != 0 {
 		_ = os.Chmod(path, info.Mode().Perm()&mode)
+	}
+}
+
+// waitForFile returns once path exists, or fails when the wait runs out or ctx ends.
+func waitForFile(ctx context.Context, path string, wait time.Duration) error {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("%s did not appear within %s", path, wait)
+		case <-tick.C:
+		}
 	}
 }

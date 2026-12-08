@@ -6262,6 +6262,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSSHTrustFleetStarted:                     {1: true},
 	EventSSHTrustFleetObserved:                    {1: true},
 	EventSSHKRLAdoptionAuthorized:                 {1: true},
+	EventOutboxUncertainDeliveryReleased:          {1: true},
 	"cmdb.certificate_export.requested":           {1: true},
 	"cmdb.certificate_export.verified":            {1: true},
 	audit.EventTypeArchived:                       {audit.ArchivedEventSchemaVersion: true, audit.ArchivedEventRefSchemaVersion: true},
@@ -6312,7 +6313,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventTenantRegistered:                         {1: true},
 	EventTenantOffboarded:                         {1: true},
 	EventTenantEventProtectionRequested:           {1: true},
-	EventTenantEventProtectionActivated:           {1: true},
+	EventTenantEventProtectionActivated:           {eventprivacy.ActivatedSchemaV1: true, eventprivacy.ActivatedSchemaV2: true},
 	EventTenantEventProtectionDestroyed:           {1: true},
 	EventTenantEventProtectionHoldsCleared:        {1: true},
 	EventRestoreDrillRecorded:                     {1: true},
@@ -6360,6 +6361,9 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventControlPlaneKeygenSet:                    {1: true},
 	EventACMECAAPolicySet:                         {1: true},
 	EventSingleOperatorSet:                        {1: true},
+	EventSetupSecretIssued:                        {1: true},
+	EventSetupSecretRevoked:                       {1: true},
+	EventInstallClaimed:                           {1: true},
 	EventProviderPermissionsSet:                   {1: true},
 	EventAgentUpgradeCampaignOpened:               {1: true},
 	EventAgentUpgradeCampaignAdvanced:             {1: true},
@@ -6802,6 +6806,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := applyTokenExchangedTx(e); handled {
 		return err
 	}
+	if handled, err := p.applyLocalSignInTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyDiscoverySecretMoveTx(ctx, tx, e); handled {
 		return err
 	}
@@ -6917,6 +6924,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return err
 	}
 	if handled, err := p.applySSHKRLAdoptionTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyUncertainDeliveryReleasedTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyEndpointRecoveryCheckTx(ctx, tx, e); handled {
@@ -7150,6 +7160,26 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplySingleOperatorSetTx(ctx, tx, store.SingleOperatorPolicy{
 			TenantID: e.TenantID, Enabled: pl.Enabled, SetBy: pl.SetBy, SetAt: pl.SetAt,
 		})
+	case EventSetupSecretIssued:
+		var pl SetupSecretIssued
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplySetupSecretIssuedTx(ctx, tx, e.TenantID, store.SetupSecret{
+			SecretID: pl.SecretID, Hash: pl.Hash, IssuedAt: pl.IssuedAt, ExpiresAt: pl.ExpiresAt, Delivery: pl.Delivery,
+		})
+	case EventSetupSecretRevoked:
+		var pl SetupSecretRevoked
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplySetupSecretRevokedTx(ctx, tx, e.TenantID, pl.SecretID, pl.RevokedAt)
+	case EventInstallClaimed:
+		var pl InstallClaimed
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyInstallClaimedTx(ctx, tx, e.TenantID, pl.SecretID, pl.ClaimedBy, pl.ClaimDigest, pl.ClaimedAt)
 	case EventProviderPermissionsSet:
 		var pl ProviderPermissionsSet
 		if err := decode(e, &pl); err != nil {
@@ -7732,6 +7762,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	case EventCertificateReprotectionCutover:
 		var pl CertificateReprotectionCutover
 		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if err := validateCertificateReprotectionCutoverEvent(e, pl); err != nil {
 			return err
 		}
 		return p.store.ApplyCertificateReprotectionCutoverTx(ctx, tx, e.TenantID, pl, e.Time)

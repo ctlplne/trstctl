@@ -158,3 +158,7 @@ type apiError struct {
 func (e *apiError) Error() string {
 	return fmt.Sprintf("sms: status %d (response body redacted)", e.status)
 }
+
+// DeliverySettled reports that the receiver answered with an error status, so
+// nothing is still running on its side (notification outcome rule).
+func (e *apiError) DeliverySettled() bool { return true }

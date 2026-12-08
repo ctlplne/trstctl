@@ -2164,6 +2164,7 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 	}
 	for _, want := range []string{
 		"EventAuditFeedScheduleChecked: {1: true, AuditFeedScheduleCheckedRefSchemaVersion: true}",
+		"EventTenantEventProtectionActivated: {eventprivacy.ActivatedSchemaV1: true, eventprivacy.ActivatedSchemaV2: true}",
 		"ConfigRef uint64 `json:\"config_event_sequence\"`",
 		"SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), pl.ConfigRef)",
 		"EventCBOMImportReconciled: {1: true, CBOMImportReconciledRefSchemaVersion: true}",
@@ -2239,6 +2240,37 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		},
 		"../internal/projections/tenant_poison_quarantine.go": {
 			"errors.Is(applyErr, eventspec.ErrUnknownSchemaVersion)",
+		},
+		// The event-protection activation (the root of source authority) names
+		// its request by event ID only from version 2: no stream position.
+		"../internal/eventprivacy/control.go": {
+			"ActivatedSchemaV2 = 2",
+			"ActivatedSchemaVersion = ActivatedSchemaV2",
+			"type ActivatedV2 struct {",
+			"func (activation Activated) NamesRequest(request events.EnvelopeMetadata) bool {",
+			"Known: ActivatedSchemaV2})",
+			"(activation.SchemaVersion == ActivatedSchemaV1 && activation.RequestedSequence == 0)",
+		},
+		"../internal/eventprivacy/source.go": {
+			"!ControlSchemaVersionKnown(meta.Type, meta.SchemaVersion)",
+			"!activation.NamesRequest(current.Request.Meta) || current.Request.Meta.Sequence >= meta.Sequence || activation.SchemaVersion != meta.SchemaVersion",
+		},
+		"../internal/eventprivacy/source_keys.go": {
+			"!ControlSchemaVersionKnown(EventActivated, meta.SchemaVersion)",
+		},
+		"../internal/eventprivacy/preparation.go": {
+			"SchemaVersion: ActivatedSchemaVersion}",
+			"SchemaVersion: activation.SchemaVersion,",
+		},
+		"../internal/eventprivacy/activation_verifier.go": {
+			"life.Activation.Body.Wire()",
+		},
+		"../internal/orchestrator/event_protection_control.go": {
+			"!eventprivacy.ControlSchemaVersionKnown(next.Type, next.SchemaVersion)",
+		},
+		"../internal/projections/zz_privacy_event_protection.go": {
+			"privacyPayloadShape[eventprivacy.ActivatedV2]()",
+			"rule.Path != \"/requested_sequence\"",
 		},
 		"../internal/events/privacy_event_catalog.go": {
 			"EventType: \"nhi.kem.rewrap.requested\", SchemaVersion: 2",
@@ -2389,6 +2421,7 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 			"knownSchemaVersions[EventCertificateCustodyAttested][CertificateCustodyAttestedRefSchemaVersion] = true",
 			"JobRef int64 `json:\"job_id\"`",
 			"pl.Job(e.TenantID, schemaVersionOf(e))",
+			"EventOutboxUncertainDeliveryReleased: {1: true}",
 		},
 		"../internal/orchestrator/commands.go": {
 			"projections.CertificateRecordingSchema(base, in.IssuanceIdempotencyKey)",
@@ -2439,6 +2472,8 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		"../internal/projections/zz_privacy_event_policies.go": {
 			"copyCertificateAgentCSRPolicies(policies)",
 			"copyCertificateAgentCSRPolicies(shapes)",
+			"copyCertificateReprotectionCutoverPolicies(policies)",
+			"copyCertificateReprotectionCutoverPolicies(shapes)",
 		},
 		"../internal/ca/issuance.go": {
 			"projections.CertificateRecordingSchema(events.DefaultSchemaVersion, key)",
@@ -2455,6 +2490,77 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		},
 		"../internal/decommission/reprotect/host_result.go": {
 			"corestore.AgentCSRKeyMatches(tenantID, cert.IssuanceIdempotencyKey, jobID, 0)",
+			"corestore.AgentJobVerifiedReceiptID(tenantID, jobID, attempt)",
+		},
+		// The receipt ID of a verified host job names the job by the tenant's
+		// reference (agent-job:v2:<ref>:<attempt>:verified) at its own schema
+		// version; the legacy shape is honored for work begun before the change.
+		"../internal/store/agent_job_receipt_id.go": {
+			"func AgentJobVerifiedReceiptID(tenantID string, jobRow int64, attempt int) (string, bool)",
+			"func AgentJobReceiptSignedJob(tenantID, id string) (signedJob int64, attempt int, ok bool)",
+			"CertificateReprotectionCutoverRefSchemaVersion = 2",
+		},
+		"../internal/store/certificate_reprotection.go": {
+			"func ValidateCertificateReprotectionCutoverAt(tenantID string, schemaVersion int, cut CertificateReprotectionCutover) error",
+			"ref != (schemaVersion >= CertificateReprotectionCutoverRefSchemaVersion)",
+		},
+		"../internal/orchestrator/ca_reprotection_cutover.go": {
+			"version := certificateReprotectionCutoverVersion(cut)",
+			"(ev.SchemaVersion != version && ev.SchemaVersion != 1)",
+			"priorJob != nextJob || priorAttempt != nextAttempt",
+		},
+		"../internal/projections/certificate_reprotection_ref.go": {
+			"knownSchemaVersions[EventCertificateReprotectionCutover][CertificateReprotectionCutoverRefSchemaVersion] = true",
+			"validateCertificateReprotectionCutoverEvent(e events.Event, pl CertificateReprotectionCutover)",
+			"copyCertificateReprotectionCutoverPolicies[V any]",
+		},
+		// A managed-CA leaf release names its mint and revocation by event ID in
+		// purpose version 4 and dependency.released version 4; the server finds the
+		// raw positions from the retained events. A ceremony keeps the purpose it
+		// opened with, so an in-flight version 2 or 3 ceremony completes as before.
+		"../internal/decommission/depstate/events.go": {
+			"SchemaV4 = 4",
+			"func ReleasePurposeV4(v DependencyReleasedV4) string",
+			"dec.DisallowUnknownFields()",
+			"Known: SchemaV4",
+		},
+		"../internal/decommission/depstate/release_v4.go": {
+			"func (b *keyBuilder) validateReferenceRelease(e eventspec.Event, release DependencyReleasedV4) error",
+			"revocation.sequence <= source.sequence",
+			"ceremony.purpose != ReleasePurposeV4(release)",
+		},
+		"../internal/decommission/release/review.go": {
+			"func (r Review) PurposeAt(version int) string",
+			"func PurposeVersionOf(purpose string) int",
+			"var ReferenceReleaseEnabled = true",
+		},
+		"../internal/decommission/release/coordinator.go": {
+			"purpose := review.PurposeAt(version)",
+			"version := PurposeVersionOf(opened.Purpose)",
+		},
+		"../internal/decommission/store/projection.go": {
+			"func (p *DependencyProjection) applyReferenceRelease(",
+			"registered != sourcePosition",
+		},
+		"../internal/server/ca_hierarchy_release.go": {
+			"func (h *caHierarchyService) enrichReferenceReleaseCeremony(",
+		},
+		"../internal/events/privacy_event_catalog.go": {
+			`EventType: "dependency.released", SchemaVersion: 4}`,
+		},
+		// An operator release of an uncertain delivery names its row by the
+		// tenant's reference and clears exactly the markers it lists.
+		"../internal/orchestrator/uncertain_delivery_release.go": {
+			"OutboxRef: projections.EventOutboxRef(tenantID, row.RowID)",
+			"projections.UncertainDeliverySetState(row.SetDigest(tenantID)) != request.FromState",
+		},
+		"../internal/projections/uncertain_delivery_release.go": {
+			"OutboxRowAt(e.TenantID, e.Type, e.SchemaVersion, released.OutboxRef)",
+			"EventOutboxUncertainDeliveryReleased, 1}",
+		},
+		"../internal/store/uncertain_deliveries.go": {
+			"func AgentAttemptsResolvedSQL(alias string) string",
+			"agent_job_operator_releases",
 		},
 	}
 	for file, wants := range jobRefGuards {
@@ -2689,7 +2795,7 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		{"../internal/backup/backup.go", []string{"trstctl-event-log-backup", "version    = 1", "unsupported backup version"}},
 		{"../internal/backup/full_manifest.go", []string{"trstctl-full-backup", "fullVersion      = 1", "unsupported full backup manifest version"}},
 		{"../internal/backup/postgres_state.go", []string{"trstctl-postgres-state-backup", "postgresStateVersion    = 1", "unsupported postgres-state backup version"}},
-		{"../internal/store/snapshot.go", []string{"SnapshotFormatVersion = 149", "WHERE format_version = $1", "SELECT tenant_id, payload FROM read_model_snapshots"}},
+		{"../internal/store/snapshot.go", []string{"SnapshotFormatVersion = 150", "WHERE format_version = $1", "SELECT tenant_id, payload FROM read_model_snapshots"}},
 		{"../internal/projections/broker_issuance_recovery_test.go", []string{"TestBrokerFactsSurviveRediscoverySnapshotAndEventOnlyRebuild", "TestBrokerV35SnapshotCannotSkipIssuanceFacts"}},
 	} {
 		body := read(t, file.path)
@@ -3506,7 +3612,7 @@ func TestSpineStrengthGuardsStayRequired(t *testing.T) {
 
 	snapshotGo := read(t, "../internal/store/snapshot.go")
 	for _, want := range []string{
-		"const SnapshotFormatVersion = 149",
+		"const SnapshotFormatVersion = 150",
 		"func (s *Store) WriteTenantSnapshot(",
 		"func (s *Store) LatestSnapshotOffset(",
 		"func (s *Store) RestoreSnapshotsTx(",

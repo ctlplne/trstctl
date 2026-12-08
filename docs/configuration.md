@@ -2462,9 +2462,7 @@ wildcard caller. An empty role set can restore sign-in roles, so clearing roles
 requires a wildcard caller. A member with no recorded roles, or offboarding a
 subject with no member record, also requires a wildcard caller because sign-in
 authority is not known to the member API. A new member may receive explicit,
-nonempty roles from a caller who holds every proposed permission. The configured
-emergency administrator is managed
-outside tenant member administration. The last active member with wildcard
+nonempty roles from a caller who holds every proposed permission. The last active member with wildcard
 authority cannot be offboarded or changed to a lesser role.
 Role changes commit a subject-bound admission fence before their event is appended.
 While that exact event is pending projection, existing browser sessions keep their
@@ -5067,6 +5065,12 @@ two ways:
 | `TRSTCTL_SIGNER_TENANT_APPROVAL_COMMAND` | — | Absolute path of the messenger command that carries a signing request to the tenant's approver. It receives the request JSON on stdin and returns the approval as base64 on stdout; a non-zero exit is the tenant's refusal. Required when `TRSTCTL_SIGNER_TENANT_APPROVERS_DIR` is set. |
 | `TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER` | `true` in single-node eval defaults | Evaluation-only escape hatch that lets the control plane mint signer tokens from `TRSTCTL_SIGNER_AUTH_SECRET_FILE`. Production-like external NATS deployments reject it; use `TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND` instead. |
 | `TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX` | `false` | Local-development-only escape hatch for running child signer mode on non-Linux hosts. Without it, `trstctl-signer` refuses startup when process hardening, UDS peer UID checks, and locked memory are unavailable. Do not set it in production. |
+| `TRSTCTL_SIGNER_AUTO_TRUST` | `auto` | Child mode only. `auto`: on first boot, when the signer holds no trust for the control plane's AGID verdict key, the control plane runs the signer's own one-shot command (`trstctl-signer --agid-provision-trust`) against the same key store, then keeps starting. It never re-provisions: a key that differs from trust the signer already holds stops startup with the manual command. `off`: keep the manual signer-operator step. External signers are never provisioned this way. |
+| `TRSTCTL_SETUP_FIRST_RUN` | `auto` | `auto`: on an install with no tenant, no identity provider (OIDC, SAML, LDAP, Kerberos or NTLM) and no `TRSTCTL_MANAGED_OFFERING_PROVIDER_TENANT_ID`, the leader registers one default organization named "My organization" and issues a one-time setup secret for its first administrator. `off`: do nothing (provider and multi-organization deployments). |
+| `TRSTCTL_SETUP_SECRET_TTL` | `60m` | How long a setup secret works. Between `1m` and `24h`. A restart while the install is unclaimed issues a new secret and ends the old one. |
+| `TRSTCTL_SETUP_PRINT_LINK` | `auto` | `auto`: print the link to stderr when it is a terminal, otherwise write the link file. `always`: print even without a terminal, and also write the file (for a disposable evaluation stack). `never`: only the file. |
+| `TRSTCTL_SETUP_SECRET_FILE` | — | Optional file holding a pre-seeded setup secret (26 Crockford base32 characters, hyphens allowed) for automation. It is read and never printed, and works for 24 hours from the first boot; a restart does not extend it. |
+| `TRSTCTL_SETUP_LINK_FILE` | `data/setup/first-admin-link.txt` | Where a start without a terminal writes the link (directory `0700`, file `0600`). `trstctl setup-link` reads this file. |
 | `TRSTCTL_SIGNER_MTLS_ADDRESS` | — | `host:port` of a separately-hosted signer's **mTLS** listener. When set (in `external` mode), the control plane reaches the signer over TLS 1.3 mutual auth with **both-ways certificate pinning** instead of a UDS. Mutually exclusive with `TRSTCTL_SIGNER_SOCKET`. |
 | `TRSTCTL_SIGNER_MTLS_SERVER_NAME` | — | The signer certificate's expected SAN, verified by the control plane. **Required** when `TRSTCTL_SIGNER_MTLS_ADDRESS` is set. |
 | `TRSTCTL_SIGNER_MTLS_CERT_FILE` / `TRSTCTL_SIGNER_MTLS_KEY_FILE` | — | The control plane's own **client** certificate and key (PEM) presented on the mTLS channel. Required with `…_MTLS_ADDRESS`. |

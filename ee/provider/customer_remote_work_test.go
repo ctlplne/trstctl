@@ -159,7 +159,11 @@ func TestProviderStatusRefusesUncertainControlPlaneDelivery(t *testing.T) {
 			r.Header.Set("Idempotency-Key", "native-transition")
 			w := httptest.NewRecorder()
 			provider.ServeHTTP(w, r)
-			if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "1" || !strings.Contains(w.Body.String(), destination) {
+			// An uncertain delivery is not busy work: 409, no Retry-After (it never
+			// clears by waiting), and the row and destination are named.
+			if w.Code != http.StatusConflict || w.Header().Get("Retry-After") != "" ||
+				!strings.Contains(w.Body.String(), "customer_outcome_uncertain") ||
+				!strings.Contains(w.Body.String(), `"retry_after_seconds":-1`) || !strings.Contains(w.Body.String(), destination) {
 				t.Fatalf("%s failed to explain unresolved receiver: status=%d body=%s", action, w.Code, w.Body.String())
 			}
 			if current, err := NewPGStore(st).Tenant(ctx, id); err != nil || current.Status != TenantActive {

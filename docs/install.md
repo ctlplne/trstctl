@@ -23,28 +23,42 @@ separate signer, PostgreSQL, NATS, local login, persistent named volumes, and
 the browser trust-publication path together:
 
 ```bash
-docker compose -f deploy/docker/docker-compose.yml up -d --build trstctl
-bash scripts/ci/provision-compose-agid-verdict.sh deploy/docker/docker-compose.yml
 docker compose -f deploy/docker/docker-compose.yml up --build --detach --wait --wait-timeout 180
 ```
 
-The middle command is the disposable evaluation stack's signer-local AGID
-public-key trust ceremony. The signer cannot accept that trust through the
-control-plane RPC; production deployment requires operator review and local
-provisioning of the exported binding.
+The stack provisions the signer's AGID public-key trust by itself, before the
+control plane starts: a one-shot `verdict-key-init` publishes the control plane's
+public verdict key, then a one-shot `signer-init` runs the signer's own command
+inside the signer's custody, reading that public export read-only. The signer still cannot
+accept that trust through the control-plane RPC, and the step is for this
+disposable evaluation stack only; production deployment requires operator review
+and local provisioning of the exported binding (the Helm chart prints the exact
+command).
 
 ### Single binary (evaluation)
 
 The bare `trstctl` binary runs single-node with bundled PostgreSQL and embedded
-NATS, supervising `trstctl-signer` beside it. Its first start stops by design
-with `AGID verdict key must be provisioned locally by the signer operator`: run
-`trstctl-signer --keystore data/signer/keys --agid-provision-trust=<binding.json>`
-once on the exported public key, then start again. On a non-Linux host the signer
+NATS, supervising `trstctl-signer` beside it. On its first start the
+control plane installs its AGID verdict public key as the signer's trust by
+running the signer's own one-shot command (`trstctl-signer --agid-provision-trust`)
+against the same key store, then keeps serving; set
+`TRSTCTL_SIGNER_AUTO_TRUST=off` to keep that a manual operator step. A changed key
+is never re-provisioned: startup stops and names the manual command. On a non-Linux host the signer
 also needs `TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true` (and
 `--allow-insecure-dev-nonlinux` for the one-shot), a development-only override
 for evaluation. The exact commands, the first token (`--scopes '*'` for a lone
 operator) and the first certificate are in
 [Getting started](getting-started.md#bare-binary-first-boot).
+
+On a fresh install with no identity provider, the first start also registers a
+default organization and issues a one-time setup link for the first administrator.
+The service prints the link when it runs in a terminal, and otherwise writes it
+to `data/setup/first-admin-link.txt`; run `trstctl setup-link` (or
+`docker compose exec trstctl trstctl setup-link` for a container) to print it. The
+link works for 60 minutes and a restart issues a new one. The page that claims it
+arrives with the next release, so for now sign in with the first token. The details
+are in [Getting started](getting-started.md#the-one-time-setup-link). The Docker Compose
+evaluation stack bundles an identity provider and does not issue a setup link.
 
 For a pre-populated click-through environment, use
 `deploy/demo/docker-compose.yml`. Both Compose files are intentionally local
@@ -151,6 +165,30 @@ head -c 32 /dev/urandom > kek.bin && kubectl -n trstctl create secret generic tr
 Back both up, separately from each other. An install made before the signer
 had its own KEK adds `--set signer.kek.migrateFromDeploymentKek=true` for one
 rollout; see [the signer's own KEK](configuration.md#the-signers-own-kek).
+
+**Signer trust is an explicit operator step on Helm.** The control plane's first
+start exports only the public half of its AGID verdict key and stops with
+`AGID verdict key must be provisioned locally by the signer operator`; the log
+prints that public key as PEM. Review it, then have the signer install it
+through its own one-shot command. The signer container has no shell and a
+read-only filesystem, so pass the reviewed PEM on standard input (the chart's
+`NOTES.txt` prints this command with your release name; with
+`signer.mode=isolated`, target `deploy/<release>-signer` instead):
+
+```bash
+kubectl -n trstctl logs deploy/trstctl -c trstctl --previous
+kubectl -n trstctl exec -i deploy/trstctl -c signer -- \
+  /usr/local/bin/trstctl-signer --keystore=/data/signer/keys \
+  --agid-provision-verdict-pem=- --agid-verdict-key-id=agentid-reach-verdict <<'EOF'
+-----BEGIN PUBLIC KEY-----
+<the reviewed key from the log>
+-----END PUBLIC KEY-----
+EOF
+```
+
+The control plane restarts and serves. The signer refuses a different key later
+instead of replacing the trust. Only the Compose evaluation stack and the single
+binary do this step for you.
 
 For a single-replica evaluation only, the co-resident authorizer is an explicit
 weaker topology. It is accepted only together with single-replica NATS:
@@ -396,7 +434,74 @@ token, private key, or CA trust bundle is in the archive. The macOS archive is
 currently not Apple notarized; this download path does not claim Gatekeeper or
 enterprise MDM approval.
 
-## Linux (control plane or agent)
+## Linux packages (control plane and agent)
+
+Each tagged release publishes `.deb` and `.rpm` packages for `amd64` and
+`arm64`: `trstctl-agent` for a host agent, and `trstctl` for the control plane
+(it includes `trstctl-signer` and `trstctl-cli`). Install is one command and so
+is upgrade. The packages carry the same checksum manifest
+(`trstctl-packages_<version>_SHA256SUMS`) and SLSA provenance
+(`trstctl-os-packages.intoto.jsonl`) as the archives. They are not
+package-signed, so verify the download against the checksums first.
+
+```bash
+# Debian, Ubuntu: install and upgrade
+sudo apt install ./trstctl-agent_<version>_amd64.deb     # or ./trstctl_<version>_amd64.deb
+# RHEL, Rocky, AlmaLinux, Fedora: install and upgrade
+sudo dnf install ./trstctl-agent-<version>-1.x86_64.rpm  # or ./trstctl-<version>-1.x86_64.rpm
+```
+
+Use `arm64` and `aarch64` on Arm hosts. What the package sets up:
+
+- Programs in `/usr/bin`, and a hardened systemd unit (`trstctl-agent.service`
+  or `trstctl.service`) that runs as its own system account (`trstctl-agent` or
+  `trstctl`) with no login shell.
+- Settings in `/etc/trstctl-agent/agent.env` or `/etc/trstctl/trstctl.env`
+  (mode 0640, group-readable by the service account). Upgrades never overwrite
+  these files. If you edited one and a new release changes its default,
+  `apt` asks which to keep (keep yours) and `dnf` leaves the new default beside
+  yours as `.rpmnew`.
+- State in `/var/lib/trstctl-agent` or `/var/lib/trstctl` (mode 0700): the
+  agent's identity key, or the control plane's database, event log and sealed
+  signing keys. Upgrade, removal and purge never delete it or the service
+  account. Delete them yourself only when you mean to.
+- The service is enabled, and started only when it can run. The agent starts if
+  its settings already name a control plane (`--server=`). The control plane is
+  never started by the package on a fresh install, because its first start
+  needs the one-time signer trust step in
+  [Bare-binary first boot](getting-started.md#bare-binary-first-boot). Run
+  those commands as the `trstctl` account from `/var/lib/trstctl`, with
+  `/etc/trstctl/trstctl.env` loaded, then `sudo systemctl start trstctl`.
+- An upgrade restarts a running service once. A stopped or disabled service
+  stays that way.
+
+The control plane runs as one service: it starts `trstctl-signer`, which sits
+beside it in `/usr/bin`, as its own separate process, and keeps the CA private
+keys there. A signer on its own host (external signer mode) is not packaged yet.
+The service limits locked memory to 256 MiB so the signer can lock key pages.
+
+Configure the agent, then start it:
+
+```bash
+sudoedit /etc/trstctl-agent/agent.env     # set --enroll-url, --server, --name, ...
+sudo systemctl enable --now trstctl-agent
+```
+
+The agent unit makes the operating system read-only to the agent except its own
+state directory. To let it deploy certificates into other directories, add
+them with `sudo systemctl edit trstctl-agent` and
+`[Service]` / `ReadWritePaths=/etc/nginx/tls`. To run it as root, add
+`User=root` and `Group=root` in the same drop-in.
+
+Remove with `sudo apt remove trstctl-agent` or `sudo dnf remove trstctl-agent`
+(`apt purge` also deletes the settings file). Neither touches state.
+
+Not covered by these packages or their tests: repository metadata (there is no
+apt or dnf repository yet; install from the downloaded file), package signing,
+and starting the service under a real systemd, which the container lifecycle
+test cannot do and which needs a virtual machine.
+
+## Linux (archives and source)
 
 Install the host agent from the verified release above, or build from source.
 
@@ -416,7 +521,8 @@ sudo install -m 0755 bin/trstctl-agent /usr/local/bin/trstctl-agent
 `trstctl-spire-upstream-authority`. Install only the roles this host needs; do
 not place the vendor-side license signer on a control-plane host.
 
-Run the agent under systemd so it restarts on failure and on boot. A minimal
+If you installed from an archive or built from source instead of a package, run
+the agent under systemd so it restarts on failure and on boot. A minimal
 unit:
 
 ```ini
@@ -441,20 +547,45 @@ sudo systemctl enable --now trstctl-agent
 
 ## macOS (agent)
 
-Download and verify the macOS host-agent archive above, or build it from source,
-then run it as a `launchd` agent. For a source build:
+Each tagged release publishes `trstctl-agent_<version>_darwin_universal.pkg`
+(Intel and Apple silicon) with a `trstctl-agent-macos_<version>_SHA256SUMS` file
+and SLSA provenance (`trstctl-agent-macos.intoto.jsonl`). Install and upgrade
+are the same command:
+
+```text
+sudo installer -package trstctl-agent_<version>_darwin_universal.pkg -target /
+```
+
+The package installs `/usr/local/bin/trstctl-agent`, a LaunchDaemon
+(`io.trstctl.agent`) that runs as root and restarts on failure, and creates
+`/etc/trstctl-agent/agent.env` once (mode 0640) for the agent's arguments. The
+agent identity key and certificate live in `/var/db/trstctl-agent`. Upgrades
+never overwrite the settings file or touch state. The daemon is loaded
+automatically only when `agent.env` already names a control plane (`--server=`);
+an upgrade reloads a running daemon once. Otherwise fill in the file, then:
+
+```bash
+sudo launchctl bootstrap system /Library/LaunchDaemons/io.trstctl.agent.plist
+```
+
+**The package is not signed or notarized yet.** Signing needs an Apple
+Developer ID, which the project does not hold, so Gatekeeper warns about a
+downloaded package. Verify the checksum, then install from a terminal as above. The build script signs when
+it is given identities, as a separate later step: set `PKG_SIGN_IDENTITY`
+(Developer ID Installer) and `PKG_BINARY_SIGN_IDENTITY` (Developer ID
+Application) when running `scripts/release/macos-pkg.sh`, then submit the result
+with `xcrun notarytool submit --wait` and run `xcrun stapler staple`.
+
+The control plane is not packaged for macOS: its signer refuses to start there
+without a development-only override, because macOS lacks the process
+hardening and locked memory the signer relies on. Run the control plane on Linux
+or in a container.
+
+To build the agent from source instead:
 
 ```bash
 make build
 sudo install -m 0755 bin/trstctl-agent /usr/local/bin/trstctl-agent
-```
-
-Create a `launchd` job at
-`/Library/LaunchDaemons/io.trstctl.agent.plist` with a `ProgramArguments` entry
-of `/usr/local/bin/trstctl-agent` and `KeepAlive` set, then load it:
-
-```bash
-sudo launchctl load /Library/LaunchDaemons/io.trstctl.agent.plist
 ```
 
 The agent installs certificates into the login/keychain destinations you

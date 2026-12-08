@@ -295,8 +295,8 @@ func TestProductionImageEntrypointsSelectCleanReleaseTarget(t *testing.T) {
 	}
 
 	compose := readArtifact(t, "docker-compose.yml")
-	if got := strings.Count(compose, "target: release"); got != 3 {
-		t.Fatalf("evaluation Compose production target selections = %d, want 3 (NATS key provisioner, signer, and trstctl)", got)
+	if got := strings.Count(compose, "target: release"); got != 5 {
+		t.Fatalf("evaluation Compose production target selections = %d, want 5 (NATS key provisioner, signer, verdict-key-init, signer-init, and trstctl)", got)
 	}
 
 	makefile := repoFile(t, "Makefile")

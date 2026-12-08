@@ -4,10 +4,54 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/tenantview"
 )
+
+// ErrTenantOutcomeUncertain is the refusal for a delivery whose outcome is
+// unknown. It is not busy work: nothing is running that will finish, and the
+// refusal never clears by retrying. The receiver may still be acting on an
+// attempt whose result was lost, and neither lease expiry nor a later attempt's
+// success proves otherwise. The error value also matches ErrTenantServiceBusy
+// for the existing lifecycle gates, so a caller that retries busy work must
+// check this sentinel first.
+var ErrTenantOutcomeUncertain = errors.New("a delivery outcome is uncertain")
+
+// UncertainOutcomeError names the outbox row that keeps a tenant lifecycle
+// change refused.
+type UncertainOutcomeError struct {
+	OutboxID int64
+	// Ref is the tenant's masked reference for the row, the one the listing
+	// route and the release action take.
+	Ref         int64
+	Destination string
+	Status      string
+	Attempts    int
+	Pending     int
+	Age         time.Duration
+}
+
+func (e *UncertainOutcomeError) Error() string {
+	return fmt.Sprintf("%s: delivery %d (%s, %s) was queued %s ago and has %d delivery attempt(s) whose outcome is unknown; "+
+		"the receiver may still be acting on them. This is not running work: it will not clear by itself, "+
+		"and retrying the request will not help. A tenant administrator must review it with GET /api/v1/uncertain-deliveries "+
+		"and release it with POST /api/v1/uncertain-deliveries/%d/release (trstctl-cli uncertain-deliveries release %d); "+
+		"the release follows the tenant's approval rule, and a provider may request it only if the customer allows the release class. "+
+		"Until then the customer cannot be suspended, erased or restored in place",
+		ErrTenantOutcomeUncertain.Error(), e.Ref, e.Destination, e.Status, e.Age.Round(time.Second), e.Pending, e.Ref, e.Ref)
+}
+
+// Is keeps the refusal matching ErrTenantServiceBusy, which every lifecycle
+// gate and its pinned tests already use; callers that must tell the two apart
+// check ErrTenantOutcomeUncertain first.
+func (e *UncertainOutcomeError) Is(target error) bool {
+	return target == ErrTenantOutcomeUncertain || target == ErrTenantServiceBusy
+}
 
 // RequireTenantAgentWorkQuiescent checks durable agent claims and control-plane
 // receiver attempts after the caller excludes new work with the service barrier.
@@ -26,32 +70,27 @@ func (s *Store) RequireTenantAgentWorkQuiescentTx(ctx context.Context, tx pgx.Tx
 	var id int64
 	var destination string
 	var pending int
-	err := tx.QueryRow(ctx, `SELECT id, destination, cardinality(receiver_pending_ids) FROM outbox
-		WHERE tenant_id=$1 AND cardinality(receiver_pending_ids)>0 ORDER BY id LIMIT 1`, tenantID).Scan(&id, &destination, &pending)
+	var status string
+	var attempts int
+	var age time.Duration
+	err := tx.QueryRow(ctx, `SELECT id, destination, status, attempts, cardinality(receiver_pending_ids), now()-created_at FROM outbox
+		WHERE tenant_id=$1 AND cardinality(receiver_pending_ids)>0 ORDER BY id LIMIT 1`, tenantID).Scan(&id, &destination, &status, &attempts, &pending, &age)
 	if err != nil && err != pgx.ErrNoRows {
 		return fmt.Errorf("store: inspect unresolved control-plane deliveries: %w", err)
 	}
 	if err == nil {
-		return fmt.Errorf("%w: outbox %d (%s) has %d control-plane delivery attempts without terminal receiver evidence", ErrTenantServiceBusy, id, destination, pending)
+		return &UncertainOutcomeError{OutboxID: id, Ref: tenantview.MaskID(tenantID, tenantview.OutboxID, id), Destination: destination, Status: status, Attempts: attempts, Pending: pending, Age: age}
 	}
 	var unresolved bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM outbox AS queued WHERE queued.tenant_id=$1
-		AND (queued.claim_attempts < 0
-		 OR (queued.claim_attempts=0 AND queued.claimed_by_agent_id IS NOT NULL)
-		 OR queued.claim_attempts <> (
-			SELECT count(*) FROM agent_job_receipts AS receipt
-			WHERE receipt.tenant_id=queued.tenant_id AND receipt.job_id=queued.id
-			 AND receipt.attempt BETWEEN 1 AND queued.claim_attempts
-			 AND receipt.state='verified'
-			 AND receipt.outcome IN ('executed','verified','verify_failed','failed')
-			 AND receipt.statement<>'' AND receipt.signature<>''
-			 AND receipt.signer_fingerprint<>''
-		 )))`, tenantID).Scan(&unresolved); err != nil {
+		AND NOT `+AgentAttemptsResolvedSQL("queued")+`)`, tenantID).Scan(&unresolved); err != nil {
 		return fmt.Errorf("store: inspect unresolved remote agent work: %w", err)
 	}
 	if unresolved {
-		return fmt.Errorf("%w: remote agent attempts still lack verified terminal receipts", ErrTenantServiceBusy)
+		return fmt.Errorf("%w: remote agent attempts still lack verified terminal receipts or an operator release. "+
+			"If the agent will report, retry once it has; if it is gone, an administrator can list them with GET /api/v1/uncertain-deliveries "+
+			"and abandon each attempt with POST /api/v1/uncertain-deliveries/{ref}/release (trstctl-cli uncertain-deliveries release)", ErrTenantServiceBusy)
 	}
 	return nil
 }
