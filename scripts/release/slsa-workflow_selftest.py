@@ -22,5 +22,5 @@ for name, body in jobs.items():
     assert re.search(r"(?m)^      base64-subjects:", body), name
     assert re.search(r"(?m)^      upload-assets: true$", body), name
 
-assert found == 10, found
+assert found == 12, found
 print("SLSA workflow selftest: ok")

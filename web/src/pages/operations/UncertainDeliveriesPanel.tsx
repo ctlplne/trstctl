@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, ApiError, type UncertainDelivery } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
@@ -92,10 +94,10 @@ export function UncertainDeliveriesPanel() {
         {items.map((row) => (
           <li key={row.ref} className="grid gap-2 rounded-md border border-border p-3 text-sm">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="font-mono text-xs">{row.ref} {row.destination}</span>
-              <span className="text-caption text-muted-foreground">
-                {t("operations.uncertain.unresolved", { count: row.unresolved })}
+              <span className="font-mono text-xs">
+                {row.ref} {row.destination}
               </span>
+              <span className="text-caption text-muted-foreground">{t("operations.uncertain.unresolved", { count: row.unresolved })}</span>
             </div>
             <p>{row.purpose}</p>
             <p className="text-caption text-muted-foreground">
@@ -107,10 +109,10 @@ export function UncertainDeliveriesPanel() {
               <div className="grid gap-2">
                 <label className="grid gap-1">
                   <span>{t("operations.uncertain.reason")}</span>
-                  <input className="rounded-md border border-border px-2 py-1" value={reason} onChange={(event) => setReason(event.target.value)} />
+                  <Input value={reason} onChange={(event) => setReason(event.target.value)} />
                 </label>
                 <label className="flex items-start gap-2">
-                  <input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} />
+                  <Checkbox checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} />
                   <span>{t("operations.uncertain.acknowledge")}</span>
                 </label>
                 <div className="flex flex-wrap justify-end gap-2">

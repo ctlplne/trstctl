@@ -466,6 +466,10 @@ func readPreseededSecret(path string) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("first run: setup.secret_file: %w", firstrun.ErrNotASecret)
 	}
+	if err := firstrun.CheckEntropy(canonical); err != nil {
+		secret.Wipe(canonical)
+		return nil, fmt.Errorf("first run: setup.secret_file: %w", err)
+	}
 	return canonical, nil
 }
 

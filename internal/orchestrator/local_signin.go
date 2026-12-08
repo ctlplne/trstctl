@@ -223,11 +223,13 @@ func (o *Orchestrator) ConsumeLocalReset(ctx context.Context, in ConsumeLocalRes
 			version   int
 			payload   any
 		}{
+			// The link is consumed first: the credential change that follows supersedes
+			// every live reset link of the account, and this one must end as consumed.
+			{projections.EventLocalResetConsumed, 1, projections.LocalResetConsumed{
+				SecretID: matched.SecretID, Subject: in.Username, ConsumedAt: in.Now.UTC()}},
 			{projections.EventLocalCredentialSet, projections.LocalCredentialSetSealedSchemaVersion, projections.LocalCredentialSet{
 				Subject: in.Username, SealedHash: in.SealedHash, SetAt: in.Now.UTC(),
 				Reason: projections.LocalCredentialReasonReset, ChangeDigest: in.ChangeDigest}},
-			{projections.EventLocalResetConsumed, 1, projections.LocalResetConsumed{
-				SecretID: matched.SecretID, Subject: in.Username, ConsumedAt: in.Now.UTC()}},
 		}
 		for _, step := range steps {
 			raw, err := json.Marshal(step.payload)

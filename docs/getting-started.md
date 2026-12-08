@@ -233,8 +233,10 @@ multi-organization deployment: nothing is registered and no link is issued.
 On the host, run `trstctl admin local-signin reset <username>`. It prints a
 single-use link (valid 60 minutes) that sets a new passphrase and ends the account's
 sessions; with the bundled PostgreSQL or the embedded event store, stop the service
-first, as for `trstctl token create`. The
-[configuration reference](configuration.md#local-sign-in-the-first-administrator)
+first, as for `trstctl token create`. This is also the way back in when an
+attacker has used up the sign-in budget for browsers that have never signed in
+(a browser that signed in before is not affected); waiting out the hour works too.
+The [configuration reference](configuration.md#local-sign-in-the-first-administrator)
 has the details.
 
 #### Claim the install

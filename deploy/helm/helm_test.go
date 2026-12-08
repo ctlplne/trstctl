@@ -1299,6 +1299,33 @@ func TestTemplatesParse(t *testing.T) {
 	}
 }
 
+// The browser-session secret is one Secret shared by every replica and mounted
+// read-only, because the container's root filesystem is read-only: the config must
+// point at the mount, never at a per-pod path.
+func TestSharedSessionSecretIsMountedReadOnlyForEveryReplica(t *testing.T) {
+	cmData := renderConfigMapData(t)
+	requireLoaderKey(t, cmData, "TRSTCTL_AUTH_SESSION_SECRET_FILE", "/etc/trstctl/session/session.secret")
+	v := defaultishValues()
+	v["session"] = map[string]any{"existingSecret": "my-session", "existingSecretKey": "key"} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+	requireLoaderKey(t, renderConfigMapDataWithValues(t, v), "TRSTCTL_AUTH_SESSION_SECRET_FILE", "/etc/trstctl/session/key")
+	var pod map[string]any
+	for _, o := range decodeAllYAML(t, renderControlPlaneDeployment(t, defaultishValues())) {
+		if o["kind"] == "Deployment" {
+			spec, _ := o["spec"].(map[string]any)
+			tmpl, _ := spec["template"].(map[string]any)
+			pod, _ = tmpl["spec"].(map[string]any)
+		}
+	}
+	if pod == nil {
+		t.Fatal("rendered chart has no control-plane Deployment pod spec")
+	}
+	requireSecretDefaultMode(t, pod, "session-secret", 0o440)
+	cp := containerNamed(asMaps(pod["containers"]), "trstctl")
+	if cp == nil || !hasMountPath(cp, "/etc/trstctl/session") {
+		t.Error("the control plane does not mount the shared session Secret at /etc/trstctl/session")
+	}
+}
+
 func TestSecretTemplateRendersEvalSecretsAsSeparateDocuments(t *testing.T) {
 	v := defaultishValues()
 	v["postgres"] = map[string]any{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
@@ -1308,6 +1335,9 @@ func TestSecretTemplateRendersEvalSecretsAsSeparateDocuments(t *testing.T) {
 	v["kek"] = map[string]any{
 		"existingSecret": "", "existingSecretKey": "kek.bin", "generate": true,
 	}
+	v["session"] = map[string]any{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		"existingSecret": "", "existingSecretKey": "session.secret", "generate": true,
+	}
 	signer := v["signer"].(map[string]any)
 	signer["auth"] = map[string]any{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		"existingSecret": "", "existingSecretKey": "sign-auth.bin", "generate": true,
@@ -1315,11 +1345,11 @@ func TestSecretTemplateRendersEvalSecretsAsSeparateDocuments(t *testing.T) {
 
 	rendered := renderChartFile(t, "secret.yaml", v)
 	docs := decodeAllYAML(t, rendered)
-	if len(docs) != 4 {
-		t.Fatalf("secret.yaml rendered %d objects, want KEK, signer KEK (C0032), signer auth, and Postgres Secret:\n%s", len(docs), rendered)
+	if len(docs) != 5 {
+		t.Fatalf("secret.yaml rendered %d objects, want KEK, shared session secret, signer KEK (C0032), signer auth, and Postgres Secret:\n%s", len(docs), rendered)
 	}
 
-	wantNames := []string{"trstctl-kek", "trstctl-signer-kek", "trstctl-signer-auth", "trstctl-db"}
+	wantNames := []string{"trstctl-kek", "trstctl-session", "trstctl-signer-kek", "trstctl-signer-auth", "trstctl-db"}
 	for i, want := range wantNames {
 		if got := docs[i]["kind"]; got != "Secret" {
 			t.Fatalf("rendered object %d kind = %v, want Secret:\n%s", i+1, got, rendered)
@@ -1350,6 +1380,8 @@ func helmRenderFuncs() template.FuncMap {
 				return "trstctl-kek"
 			case "trstctl.signerAuthSecretName":
 				return "trstctl-signer-auth"
+			case "trstctl.sessionSecretName":
+				return "trstctl-session"
 			case "trstctl.dbSecretName":
 				return "trstctl-db"
 			case "trstctl.labels", "trstctl.selectorLabels":

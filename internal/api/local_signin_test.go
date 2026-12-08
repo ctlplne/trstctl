@@ -133,6 +133,36 @@ func TestPreSessionCSRFCases(t *testing.T) {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}
+	// Without server.public_origin the default check applies: the Origin must be
+	// the scheme this deployment serves and the request's own Host.
+	d := &API{localSignIn: &localSignIn{}}
+	defReq := func(origin, host string, secure bool) bool {
+		d.auth = &AuthConfig{Secure: secure}
+		r := httptest.NewRequest(http.MethodPost, "http://"+host+"/auth/local/login", nil)
+		r.Host = host
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		return d.sameOrigin(r)
+	}
+	for name, tc := range map[string]struct {
+		origin, host string
+		secure, want bool
+	}{
+		"default same origin":          {"http://127.0.0.1:8443", "127.0.0.1:8443", false, true},
+		"default host differs":         {"http://evil.test", "127.0.0.1:8443", false, false},
+		"default port differs":         {"http://127.0.0.1:9", "127.0.0.1:8443", false, false},
+		"default scheme differs":       {"https://127.0.0.1:8443", "127.0.0.1:8443", false, false},
+		"default no origin":            {"", "127.0.0.1:8443", false, false},
+		"default null origin":          {"null", "127.0.0.1:8443", false, false},
+		"default tls needs https":      {"http://trstctl.test", "trstctl.test", true, false},
+		"default tls same origin":      {"https://trstctl.test", "trstctl.test", true, true},
+		"default origin with userinfo": {"http://u@127.0.0.1:8443", "127.0.0.1:8443", false, false},
+	} {
+		if got := defReq(tc.origin, tc.host, tc.secure); got != tc.want {
+			t.Errorf("%s: sameOrigin = %v, want %v", name, got, tc.want)
+		}
+	}
 	// Under TLS the origin must be https.
 	s := &API{auth: &AuthConfig{Secure: true}}
 	r := httptest.NewRequest(http.MethodPost, "https://trstctl.test/x", nil)

@@ -125,5 +125,44 @@ func Matches(storedHash string, presented []byte) bool {
 	return crypto.ConstantTimeEqual(got, want) && ok
 }
 
+// ErrLowEntropy is returned for a pre-seeded secret of the right length that is
+// plainly not random.
+var ErrLowEntropy = errors.New("firstrun: the setup secret looks structured, not random; use 26 randomly generated Crockford base32 characters (130 bits)")
+
+// CheckEntropy refuses a canonical secret that cannot have 128 bits of entropy
+// although it has the right length: fewer than 12 distinct symbols (a repeated
+// symbol or a short repeating pattern) or a run of 8 or more consecutive symbols
+// in alphabet order. A random 26-symbol secret fails neither check except with
+// probability under one in ten thousand. It does not make a weak secret strong;
+// it catches the placeholders people paste.
+func CheckEntropy(canonical []byte) error {
+	seen := map[byte]bool{}
+	run := 1
+	for i, c := range canonical {
+		seen[c] = true
+		if i > 0 && indexOfSymbol(c) == indexOfSymbol(canonical[i-1])+1 {
+			run++
+			if run >= 8 {
+				return ErrLowEntropy
+			}
+		} else {
+			run = 1
+		}
+	}
+	if len(canonical) < SecretSymbols || len(seen) < 12 {
+		return ErrLowEntropy
+	}
+	return nil
+}
+
+func indexOfSymbol(c byte) int {
+	for i := 0; i < len(crockford); i++ {
+		if crockford[i] == c {
+			return i
+		}
+	}
+	return -1
+}
+
 // ErrNotASecret is returned for a pre-seeded secret that is not well formed.
 var ErrNotASecret = errors.New("firstrun: the setup secret must be 26 Crockford base32 characters (hyphens allowed)")

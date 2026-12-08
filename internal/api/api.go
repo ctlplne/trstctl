@@ -1034,6 +1034,10 @@ type Route struct {
 	Mutation          bool
 	SensitiveResponse bool
 	MCPExclusion      string // why the route is never an MCP tool, or ""
+	// ConsoleOnly says why the route is for the browser console alone and has no
+	// CLI command: it needs the signed-in browser session cookie, which a bearer
+	// token never carries. Empty means the route is an ordinary API operation.
+	ConsoleOnly string
 }
 
 // Routes returns the served routes. Paths are reported in their OpenAPI-template
@@ -1055,6 +1059,7 @@ func (a *API) Routes() []Route {
 			Mutation:          r.mutation,
 			SensitiveResponse: r.sensitiveResponse,
 			MCPExclusion:      mcpExclusion(r),
+			ConsoleOnly:       r.consoleOnly,
 		})
 	}
 	return out
@@ -1122,6 +1127,7 @@ type route struct {
 	successCode        string
 	responseOverrides  map[string]Response
 	unavailableReason  string
+	consoleOnly        string // why the route needs the browser session cookie and so has no CLI command or MCP tool
 	mutation           bool
 	readOnly           bool // explicit contract for a reviewed read using a write-shaped HTTP method
 	sensitiveResponse  bool

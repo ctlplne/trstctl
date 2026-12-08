@@ -14,8 +14,18 @@ const LDAPLoginForm = lazy(() => import("./login/LDAPLoginForm"));
 const LocalLoginForm = lazy(() => import("./login/LocalLoginForm"));
 
 export function Login() {
-  const { oidcAvailable, samlAvailable, ldapAvailable, kerberosAvailable, ntlmAvailable, ldapPasswordChangeAvailable, localAvailable, localSetupAvailable, previewAvailable, startPreview } =
-    useAuth();
+  const {
+    oidcAvailable,
+    samlAvailable,
+    ldapAvailable,
+    kerberosAvailable,
+    ntlmAvailable,
+    ldapPasswordChangeAvailable,
+    localAvailable,
+    localSetupAvailable,
+    previewAvailable,
+    startPreview,
+  } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // MSP-1: a white-labeled tenant's sign-in carries its brand, with

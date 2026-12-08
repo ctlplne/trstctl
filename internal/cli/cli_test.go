@@ -35,6 +35,9 @@ func TestEveryAPIOperationHasACLICommand(t *testing.T) {
 		if r.UnavailableReason != "" {
 			continue // explicitly unavailable compatibility routes must not look callable in the CLI
 		}
+		if r.ConsoleOnly != "" {
+			continue // needs the browser session cookie; a CLI bearer token cannot satisfy it (the route states why)
+		}
 		if !have[r.Method+" "+r.Path] {
 			t.Errorf("no CLI command for API operation %s %s", r.Method, r.Path)
 		}

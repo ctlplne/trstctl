@@ -246,6 +246,13 @@ mis-render.
 {{- end -}}
 {{- end -}}
 
+{{/* Name of the Secret holding the shared browser-session secret. */}}
+{{- define "trstctl.sessionSecretName" -}}
+{{- $name := printf "%s-session" (include "trstctl.fullname" .) -}}
+{{- with .Values.session }}{{- with .existingSecret }}{{- $name = . }}{{- end }}{{- end -}}
+{{- $name -}}
+{{- end -}}
+
 {{/* Name of the Secret holding the deployment KEK. */}}
 {{- define "trstctl.kekSecretName" -}}
 {{- if .Values.kek.existingSecret -}}
@@ -382,3 +389,4 @@ to a local KEK.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+

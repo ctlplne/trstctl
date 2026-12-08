@@ -255,6 +255,17 @@ kek:
   existingSecretKey: kek.bin
   generate: false
 
+# Browser-session secret: the HMAC key that signs the signed-in console session
+# cookie. Every replica must hold the SAME key, so it is a Kubernetes Secret
+# mounted read-only (the root filesystem is read-only and a per-pod volume would
+# give each replica a different key). By default the chart creates a random one
+# and keeps it across upgrades (helm lookup); supply your own Secret in
+# production. Rotating it signs every browser user out.
+session:
+  existingSecret: ""
+  existingSecretKey: session.secret
+  generate: true
+
 # The control plane persists the issuing CA cert + legacy migration path under /data;
 # the signer persists its sealed CA + audit-evidence key store. Both need stable
 # storage so a restart preserves the issuing CA (R3.2) and audit identity (R2.1).

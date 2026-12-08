@@ -185,7 +185,14 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 		}
 		options = append(options, api.WithAuth(*base))
 		if localEnabled {
+			// The device cookie's MAC key is derived from the session secret, so it
+			// lives where that secret lives and rotates with it.
+			deviceSecret, err := loadOrCreateNamedSessionSecret("auth.session_secret_file", d.AuthSessionSecretFile)
+			if err != nil {
+				return nil, nil, nil, err
+			}
 			local := api.LocalSignInConfig{
+				DeviceKey:           api.DeriveLocalDeviceKey(deviceSecret),
 				MaxConcurrentHashes: d.AuthLocal.MaxConcurrentHashes,
 				PublicOrigin:        d.PublicOrigin,
 				// The administrator's hash is sealed under the tenant's key (the

@@ -189,11 +189,13 @@ func TestServedRebuildRecreatesASealedWorkingCredential(t *testing.T) {
 	}
 }
 
-// One network's failures delay only that network. The administrator, from a
-// clean network, signs in every round while an attacker keeps failing.
+// One network's failures delay only that network. The administrator's browser
+// (which signed in before and so holds a device cookie) signs in every round
+// from a clean network while an attacker keeps failing.
 func TestServedAnAttackerCannotLockTheAdministratorOut(t *testing.T) {
-	c, _ := claimedLab(t)
+	c, _, jar := claimedLabWithDevice(t, claimLabOptions{})
 	const attacker, admin = "203.0.113.7", "198.51.100.9"
+	adminOpts := postOpts{jar: jar, headers: from(admin).headers}
 	for round := 0; round < 8; round++ {
 		for i := 0; i < 5; i++ {
 			if st, _, _ := c.login(t, claimUser, otherPass, from(attacker)); st != http.StatusUnauthorized {
@@ -204,34 +206,16 @@ func TestServedAnAttackerCannotLockTheAdministratorOut(t *testing.T) {
 		if st, _, _ := c.login(t, claimUser, claimPass, from(attacker)); st != http.StatusUnauthorized {
 			t.Fatalf("round %d: the right passphrase from the failing network = %d, want 401 during its backoff", round, st)
 		}
-		if st, body, _ := c.login(t, claimUser, claimPass, from(admin)); st != http.StatusOK {
-			t.Fatalf("round %d: the administrator from a clean network = %d %s", round, st, body)
+		if st, body, _ := c.login(t, claimUser, claimPass, adminOpts); st != http.StatusOK {
+			t.Fatalf("round %d: the administrator's browser = %d %s", round, st, body)
 		}
 		c.advance(16 * time.Minute)
 	}
-	// No hard lock: after its backoff the attacker's own network can sign in.
+	// No hard lock: once its backoff and the cookieless window have ended the
+	// attacker's own network can sign in.
+	c.advance(api.LocalCookielessWindow)
 	if st, body, _ := c.login(t, claimUser, claimPass, from(attacker)); st != http.StatusOK {
 		t.Fatalf("after the backoff ended = %d %s", st, body)
-	}
-}
-
-// Failures across many networks slow the networks that have already failed but
-// never refuse a network with no failures of its own.
-func TestServedAccountBudgetNeverRefusesACleanNetwork(t *testing.T) {
-	c, _ := claimedLab(t)
-	for i := 0; i < 25; i++ {
-		if st, _, _ := c.login(t, claimUser, otherPass, from(fmt.Sprintf("203.0.113.%d", 10+i))); st != http.StatusUnauthorized {
-			t.Fatalf("wrong passphrase from network %d = %d", i, st)
-		}
-	}
-	// A network that failed once is held back by the shared window.
-	pre := c.dummies.Load()
-	if st, _, _ := c.login(t, claimUser, claimPass, from("203.0.113.10")); st != http.StatusUnauthorized || c.dummies.Load() != pre+1 {
-		t.Fatalf("a failed network over the shared budget verified for real (status %d)", st)
-	}
-	// A clean network signs in.
-	if st, body, _ := c.login(t, claimUser, claimPass, from("198.51.100.77")); st != http.StatusOK {
-		t.Fatalf("a clean network = %d %s", st, body)
 	}
 }
 
@@ -249,15 +233,20 @@ func TestServedLoginDoesTheSameWorkForEveryName(t *testing.T) {
 	rows := func(name string) int {
 		var n int
 		err := c.h.store.WithTenant(t.Context(), tenant, func(tx pgx.Tx) error {
-			return tx.QueryRow(t.Context(), `SELECT count(*) FROM local_signin_attempts WHERE scope = 'account_pair'`).Scan(&n)
+			return tx.QueryRow(t.Context(), `SELECT count(*) FROM local_signin_attempts WHERE scope = 'account_pair' AND starts_with(key, $1)`,
+				privacy.SubjectRef(tenant, name)+"|").Scan(&n)
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
-	if rows("") == 0 {
+	if rows("nobody.here") == 0 {
 		t.Fatal("an unknown name left no per-network counter, so it costs different database work than a known one")
+	}
+	c.login(t, claimUser, otherPass, postOpts{})
+	if rows(claimUser) == 0 || rows("someone.else") != 0 {
+		t.Fatalf("per-name counters are not keyed by the name: known=%d other=%d", rows(claimUser), rows("someone.else"))
 	}
 	// A malformed name takes the same path and answers the same body.
 	_, b1, _ := c.login(t, "x", claimPass, postOpts{})
@@ -578,7 +567,8 @@ func TestServedLocalResetLinkSingleUseExpiryAndSessionRevocation(t *testing.T) {
 	if st, _ := reset(expired, claimPass); st != http.StatusUnauthorized {
 		t.Fatalf("an expired reset link worked: %d", st)
 	}
-	// A link issued for one account does not reset another's passphrase.
+	// A link issued for one account does not reset another's passphrase (see
+	// TestServedResetLinkIsForOneAccountAndWorksOnceUnderConcurrency for the assertion).
 	c.advance(time.Second)
 	// Evidence: the issue event names the local-recovery actor, holds a hash only,
 	// and the code appears nowhere in the log.
@@ -642,7 +632,11 @@ func TestServedClaimLoopbackOnly(t *testing.T) {
 	if st, _, _ := c.claim(t, code, claimUser, claimPass, from("203.0.113.9")); st != http.StatusForbidden {
 		t.Fatalf("a remote claim with claim_loopback_only = %d, want 403", st)
 	}
-	if st, body, _ := c.claim(t, code, claimUser, claimPass, from("127.0.0.1")); st != http.StatusOK {
+	// A forwarded header is never believed, even one that names loopback.
+	if st, _, _ := c.claim(t, code, claimUser, claimPass, from("127.0.0.1")); st != http.StatusForbidden {
+		t.Fatalf("a claim whose X-Forwarded-For names loopback = %d, want 403", st)
+	}
+	if st, body, _ := c.claim(t, code, claimUser, claimPass, postOpts{}); st != http.StatusOK {
 		t.Fatalf("a loopback claim = %d %s", st, body)
 	}
 }

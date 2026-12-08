@@ -753,6 +753,8 @@ func mcpApprovalProposal(status int, body []byte) (string, bool) {
 // outside it.
 func mcpExclusion(rt route) string {
 	switch {
+	case rt.consoleOnly != "":
+		return rt.consoleOnly
 	case rt.approval:
 		return "approval decision: an agent never approves or denies a dual-control request"
 	case rt.mutation && rt.perm == authz.CertsIssue:

@@ -11,8 +11,13 @@ import (
 )
 
 const (
-	defaultSpecialRouteAbuseWindow         = time.Minute
-	defaultSpecialRouteAbuseGlobal         = 1200
+	defaultSpecialRouteAbuseWindow = time.Minute
+	defaultSpecialRouteAbuseGlobal = 1200
+	// defaultSpecialRouteAbuseAuthGlobal is the per-replica ceiling of the sign-in
+	// and setup families. It exists only to protect the process from a flood; every
+	// real bound on guessing is per source or per account, and a correct setup or
+	// reset code, and a device-cookie sign-in, never wait on it.
+	defaultSpecialRouteAbuseAuthGlobal     = 60000
 	defaultSpecialRouteAbusePerSource      = 120
 	defaultSpecialRouteAbusePerToken       = 60
 	defaultSpecialRouteAbusePerTenant      = 300
@@ -27,6 +32,7 @@ const (
 type SpecialRouteAbuseLimits struct {
 	Window            time.Duration
 	Global            int
+	AuthGlobal        int // ceiling of the sign-in and setup families (see defaultSpecialRouteAbuseAuthGlobal)
 	PerSource         int
 	PerToken          int
 	PerTenant         int
@@ -47,6 +53,9 @@ func (l SpecialRouteAbuseLimits) withDefaults() SpecialRouteAbuseLimits {
 	}
 	if l.Global <= 0 {
 		l.Global = defaultSpecialRouteAbuseGlobal
+	}
+	if l.AuthGlobal <= 0 {
+		l.AuthGlobal = defaultSpecialRouteAbuseAuthGlobal
 	}
 	if l.PerSource <= 0 {
 		l.PerSource = defaultSpecialRouteAbusePerSource
@@ -76,6 +85,21 @@ type specialRouteAbuseRequest struct {
 	TokenKey string
 	TenantID string
 	Family   string
+	// SourceOnly judges the per-source budgets and leaves the global ceiling
+	// alone (neither checked nor counted); GlobalOnly is the reverse. A handler
+	// that must recognize a correct code before the global ceiling can refuse it
+	// asks for SourceOnly first and GlobalOnly only for a wrong code.
+	SourceOnly bool
+	GlobalOnly bool
+}
+
+// globalLimit is the family's ceiling per window.
+func (l *specialRouteAbuseLimiter) globalLimit(family string) int {
+	switch family {
+	case "signin", "signin_device", "setup":
+		return l.limits.AuthGlobal
+	}
+	return l.limits.Global
 }
 
 type specialRouteAbuseLimiter struct {
@@ -122,8 +146,14 @@ func (l *specialRouteAbuseLimiter) allow(req specialRouteAbuseRequest) (bool, ti
 	l.pruneLocked(now)
 
 	global := l.activeMapCounter(l.globals, req.Family, now)
-	if retryAfter, denied := denyRetryAfter(global, l.limits.Global, now); denied {
-		return false, retryAfter
+	if !req.SourceOnly {
+		if retryAfter, denied := denyRetryAfter(global, l.globalLimit(req.Family), now); denied {
+			return false, retryAfter
+		}
+	}
+	if req.GlobalOnly {
+		l.globals[req.Family] = incrementCounter(global)
+		return true, 0
 	}
 	source := l.activeMapCounter(l.sources, sourceKey, now)
 	if retryAfter, denied := denyRetryAfter(source, l.limits.PerSource, now); denied {
@@ -138,7 +168,9 @@ func (l *specialRouteAbuseLimiter) allow(req specialRouteAbuseRequest) (bool, ti
 		return false, retryAfter
 	}
 
-	l.globals[req.Family] = incrementCounter(global)
+	if !req.SourceOnly {
+		l.globals[req.Family] = incrementCounter(global)
+	}
 	if req.Source != "" {
 		l.sources[sourceKey] = incrementCounter(source)
 	}

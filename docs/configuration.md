@@ -2418,7 +2418,7 @@ keeps using it for everyone else.
 | --- | --- | --- |
 | `TRSTCTL_AUTH_LOCAL_ENABLED` | `true` | Serves `POST /setup/claim` and `POST /auth/local/login`. Off removes both routes. |
 | `TRSTCTL_AUTH_LOCAL_MAX_CONCURRENT_HASHES` | `4` | At most this many Argon2id hashes run at once (0 to 64). A request over the bound answers `429` with `Retry-After` at once instead of queueing, so a flood of sign-ins cannot exhaust memory. |
-| `TRSTCTL_AUTH_SESSION_SECRET_FILE` | `data/auth/session.secret` | HMAC secret that signs browser sessions when no identity provider is configured. It is created with 32 random bytes and mode `0600` on first use. With an identity provider, that provider's own session secret signs local sessions too, so one cookie format serves every method. |
+| `TRSTCTL_AUTH_SESSION_SECRET_FILE` | `data/auth/session.secret` | HMAC secret that signs browser sessions when no identity provider is configured. It is created with 32 random bytes and mode `0600` on first use. While left at its default and the issuing CA certificate file (`ca.cert_file`) has been moved, it is created beside that file as `session.secret` instead, so a deployment that moves its state paths never needs the working directory to be writable. The Helm chart mounts one shared Kubernetes Secret (`session.existingSecret`, or a generated one kept across upgrades) so every replica signs and verifies with the same key; the Compose file sets `/data/auth/session.secret` in the control plane's volume. With an identity provider, that provider's own session secret signs local sessions too, so one cookie format serves every method. |
 
 The routes and what they answer:
 
@@ -2434,18 +2434,31 @@ The routes and what they answer:
   the same `401`, whether the user exists or not, and an unknown user costs the
   same Argon2id and database work as a real one. The first two wrong passphrases
   cost no wait; after that the wait is 1, 2, 4, 8 and then 15 minutes between
-  attempts. The wait is kept per account and per source network, so someone who
-  keeps failing from one network delays only that network: the administrator on
-  another network signs in. A per-account budget across all networks slows a
-  distributed attempt (a network that has already failed waits for the shared
-  window) but never refuses a network that has not failed. The wait is a delay,
+  attempts. A successful sign-in also sets a long-lived **device cookie**
+  (`trstctl_device`, `__Host-trstctl_device` under TLS; `HttpOnly`, `SameSite=Strict`).
+  It holds a random device id, the account, the credential's set-time, an expiry
+  and a keyed MAC (derived from the session secret), and no secret that signs
+  anyone in. A browser that presents it is judged by that device's own wait and is
+  never refused because of other clients' failures, so an attacker cannot lock out
+  a browser that has signed in before. Every sign-in without a valid device cookie
+  shares one budget per account across all networks: 10 real passphrase checks per
+  hour, at most 240 real guesses a day however many networks the attacker holds;
+  beyond it the answer is the same `401`, a correct passphrase included, until the
+  window ends. The consequence: an administrator signing in from a browser that has
+  never signed in can be delayed by an attacker who spends that budget; the escape
+  is `trstctl admin local-signin reset <username>` on the host (or waiting out the
+  hour). A passphrase change, a reset and rotating the session secret retire every
+  device cookie. The wait is a delay,
   never a lock, and a correct passphrase after it signs in. On an install with no
   local credential the route answers `401` at once and does no hashing.
 - `POST /auth/local/reset` takes `{"code","username","passphrase"}` and an
   `Idempotency-Key` header: the one-time reset link that `trstctl admin local-signin reset
   <username>` printed on the host (see below). It sets the new passphrase, clears the
   account's counters and ends every session of the account; it does not sign anyone
-  in. A wrong, expired, used or replaced link answers the same `401`.
+  in. A wrong, expired, used or replaced link answers the same `401`, and the code
+  is checked first on every request, so a wrong code has no effect whatever
+  `Idempotency-Key` it carries. A reset's own retry (same key, same code) is
+  answered again; a passphrase change ends an outstanding link.
 - `POST /api/v1/auth/local/passphrase` (a signed-in local administrator) changes the
   passphrase. It needs the current passphrase, a sign-in no older than 15
   minutes, and an `Idempotency-Key`; it ends the account's other sessions.
@@ -2453,19 +2466,23 @@ The routes and what they answer:
   JSON, `Origin` must equal the server's own origin, and `Sec-Fetch-Site`, when
   sent, must be `same-origin`; the `Host` must also be one the server answers to
   (see `TRSTCTL_SERVER_PUBLIC_ORIGIN`). The code is checked first, so a correct code
-  is never refused by a throttle; failed claims are counted per source network (an
+  is never refused by a throttle or by other sources' traffic (only the same source's
+  own request rate can refuse it); failed claims are counted per source network (an
   IPv4 address or an IPv6 /64), and a network over its budget gets `429` with
-  `Retry-After` for a wrong code. There is no install-wide budget. Failures are never
+  `Retry-After` for a wrong code. There is no install-wide budget; a large
+  per-replica ceiling on these routes protects the process and is applied only to
+  wrong codes and to sign-ins without a device cookie. Failures are never
   logged one by one into the event log: an hourly `auth.local.signin_failures_summary`
   event carries the count.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY` | `false` | `true`: `POST /setup/claim` accepts only a client whose address is loopback (the machine itself, or a client a trusted proxy reports as loopback), and refuses others with `403`. Open the setup link on the host. |
+| `TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY` | `false` | `true`: `POST /setup/claim` accepts only a request whose TCP peer is a loopback address and that carries no `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header, and refuses others with `403`. A forwarded header is never believed, and a request through any reverse proxy, trusted or not, is refused, because behind a proxy on the same host every remote client has a loopback peer. Open the setup link on the host itself. |
 | `TRSTCTL_SERVER_PUBLIC_ORIGIN` | empty | `server.public_origin`: the one origin browsers use, `scheme://host[:port]` with no path. When set, the claim, the sign-in and the reset accept only requests whose `Origin` and `Host` are exactly it, and the setup link names it. When empty over plain HTTP, those routes accept only a loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`), which defeats DNS rebinding. Plain HTTP is itself a loopback-only development mode (`TRSTCTL_DEV_ALLOW_PLAINTEXT`). |
 
 **Recovering a locked-out administrator.** Run `trstctl admin local-signin reset
-<username>` on the host. It clears the account's failure counters, records an audit
+<username>` on the host. It clears that account's failure counters and cookieless
+budget (never another account's, and never a network's sign-in throttle), records an audit
 event whose actor is `trstctl:local-recovery`, and prints one single-use reset link
 (`/setup#reset=<code>&user=<name>`), valid for `TRSTCTL_SETUP_SECRET_TTL` (60 minutes
 by default). Only a hash of the code is stored; the link is printed once to stdout and

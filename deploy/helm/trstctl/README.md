@@ -110,6 +110,7 @@ turn off certificate verification to force a localhost port-forward to work.
 | `nats.replicas` | `3` | Required JetStream replicas for the source-of-truth event stream. Startup/readiness fail if NATS cannot honor it. |
 | `nats.allowSingleReplica` | `false` | Eval-only opt-in for `nats.replicas=1`; leave false for production. |
 | `kek.existingSecret` / `kek.generate` | `""` / `false` | Deployment KEK (R3.1/R3.2). **Stable & required.** |
+| `session.existingSecret` / `session.generate` | `""` / `true` | Shared browser-session signing secret, mounted read-only at `/etc/trstctl/session` so every replica uses the same key. Generated and kept across upgrades unless you supply your own. |
 | `tls.mode` | `internal` | `internal` (self-signed), `file` (`tls.existingSecret`), or `disabled`. `disabled` also requires `tls.allowPlaintextDev=true` and a loopback `server.addr`; never use it in production. |
 | `tls.allowPlaintextDev` | `false` | Explicit local-dev override required when `tls.mode=disabled`. |
 | `persistence.enabled` | `true` | PVCs for the CA cert/control data and the sealed signer key store (CA + audit evidence). |

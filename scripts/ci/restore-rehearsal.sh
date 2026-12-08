@@ -150,16 +150,21 @@ stop_server() {
 	SERVER_PID=""
 }
 
-provision_rehearsal_verdict_trust() { # $1 = instance dir, $2 = config, $3 = log
+# check_verdict_trust_flow covers both ways the signer comes to trust the control
+# plane's AGID verdict key, on the instance's own first boot:
+#   1. signer.auto_trust=off keeps the original refusal: the control plane
+#      exports only the public half and fails closed, because its signer holds no
+#      locally installed verdict trust. The signer RPC never installs trust.
+#   2. The default (auto, child topology): the next start has the control plane
+#      run the signer's own one-shot command, log that it did, and come up.
+# The caller then boots the instance normally; wait_ready proves the automatic path.
+check_verdict_trust_flow() { # $1 = instance dir, $2 = config, $3 = log
 	local dir="$1" cfg="$2" log="$3"
 	local public="$dir/signer-keys/agid-control-plane/reachability-verdict-v1.pub"
-	local binding="$dir/agentid-verdict-trust.json"
 	local floor="$dir/signer-keys/agid-reach-verdict-keys/agentid-reach-verdict.der"
-	# The first control-plane start exports only the public half, then fails
-	# closed because its signer has no locally installed verdict trust. Keep
-	# that refusal in the rehearsal; do not teach the RPC to install trust.
 	if [ ! -s "$public" ] || [ ! -s "$floor" ]; then
-		start_server "$cfg" "$log"
+		env TRSTCTL_SIGNER_AUTO_TRUST=off TRSTCTL_CONFIG_FILE="$cfg" "$BIN" >"$log" 2>&1 &
+		SERVER_PID=$!
 		for _ in $(seq 1 120); do
 			if [ -s "$public" ] && ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
 			if ! kill -0 "$SERVER_PID" 2>/dev/null; then
@@ -170,28 +175,25 @@ provision_rehearsal_verdict_trust() { # $1 = instance dir, $2 = config, $3 = log
 		done
 		if ! grep -q 'AGID verdict key must be provisioned locally' "$log"; then
 			tail -40 "$log" >&2 || true
-			fail "first boot did not fail closed on missing signer-local verdict trust"
+			fail "first boot with signer.auto_trust=off did not fail closed on missing signer-local verdict trust"
 		fi
 		stop_server
+		[ -s "$public" ] || fail "control plane did not export the AGID verdict public key"
+		[ ! -s "$floor" ] || fail "signer.auto_trust=off still installed verdict trust"
 	fi
-	[ -s "$public" ] || fail "control plane did not export the AGID verdict public key"
-	python3 - "$public" "$binding" <<'PY'
-import json, pathlib, sys
-public = pathlib.Path(sys.argv[1]).read_text()
-path = pathlib.Path(sys.argv[2])
-path.write_text(json.dumps({"kind": "reachability_key", "key_id": "agentid-reach-verdict", "public_key_pem": public}) + "\n")
-path.chmod(0o600)
-PY
-	local signer_dev_args=()
-	if [ "$(uname -s)" != Linux ]; then
-		# Use the rehearsal's local-development signer mode for this one-shot step.
-		signer_dev_args=(--allow-insecure-dev-nonlinux)
+}
+
+# assert_verdict_trust_auto checks, after a normal (auto) boot became ready, that
+# the signer holds trust for the exported verdict key and that the control plane
+# said it provisioned it itself.
+assert_verdict_trust_auto() { # $1 = instance dir, $2 = log, $3 = whether the log must show the provisioning
+	local dir="$1" log="$2" must_log="$3"
+	[ -s "$dir/signer-keys/agid-reach-verdict-keys/agentid-reach-verdict.der" ] \
+		|| fail "automatic first-boot signer trust did not install the verdict key floor"
+	if [ "$must_log" = yes ] && ! grep -q 'signer trust provisioned automatically' "$log"; then
+		tail -40 "$log" >&2 || true
+		fail "control plane did not report provisioning signer trust automatically"
 	fi
-	"$BIN_DIR/trstctl-signer" "${signer_dev_args[@]}" --keystore "$dir/signer-keys" --agid-provision-trust "$binding" \
-		|| fail "signer-local AGID verdict trust ceremony failed"
-	# The binding contains only reviewed public material, but it is no longer
-	# needed after the signer has read it into its local first-writer floor.
-	rm -f "$binding"
 }
 
 post() { # $1 = base, $2 = token, $3 = idem key, $4 = path, $5 = body
@@ -243,9 +245,10 @@ TOKEN="$(run_bin "$A_CFG" token create --tenant "$TENANT" --tenant-name "DR rehe
 [ -n "$TOKEN" ] || fail "token create produced nothing"
 
 say "instance A: boot + seed (owner -> issuer -> identity -> issued cert)"
-provision_rehearsal_verdict_trust "$ROOT/a" "$A_CFG" "$ROOT/a-first-boot.log"
+check_verdict_trust_flow "$ROOT/a" "$A_CFG" "$ROOT/a-first-boot.log"
 start_server "$A_CFG" "$ROOT/a.log"
 wait_ready "$A_URL" "$ROOT/a.log"
+assert_verdict_trust_auto "$ROOT/a" "$ROOT/a.log" yes
 
 OWNER="$(post "$A_URL" "$TOKEN" rehearsal-owner /api/v1/owners '{"kind":"workload","name":"dr-rehearsal"}' | jq -r .id)"
 [ -n "$OWNER" ] && [ "$OWNER" != "null" ] || fail "owner create failed"
@@ -304,9 +307,12 @@ run_bin "$B_CFG" --full-restore-dir "$BACKUP" --backup-encryption-key-file "$KEY
 	|| fail "--full-restore-dir failed on a GOOD backup"
 
 say "instance B: boot + verify restored data + NEW issuance"
-provision_rehearsal_verdict_trust "$ROOT/b" "$B_CFG" "$ROOT/b-first-boot.log"
+# B has no hand-provisioned trust either: the restored key store and the default
+# auto trust must bring it up. (Whether the restore already carried the trust
+# decides if the log line is present, so only the installed floor is asserted.)
 start_server "$B_CFG" "$ROOT/b.log"
 wait_ready "$B_URL" "$ROOT/b.log"
+assert_verdict_trust_auto "$ROOT/b" "$ROOT/b.log" no
 curl -fsS -H "Authorization: Bearer $TOKEN" "$B_URL/api/v1/owners/$OWNER" >/dev/null \
 	|| fail "restored instance cannot read back owner $OWNER"
 RESTORED_CERTS="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$B_URL/api/v1/certificates" | jq '[.items[]? | select((.subject // "") | contains("dr-rehearsal.example"))] | length')"

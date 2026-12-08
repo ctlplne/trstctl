@@ -64,7 +64,7 @@ const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
 
 /** Setup is the "Claim this install" screen: the first administrator proves
  * control of the server with the setup link and chooses a passphrase. Nothing
- * secret is kept in localStorage, sessionStorage, the URL or the query string. */
+ * secret is kept in browser storage, the URL or the query string. */
 export function Setup() {
   const [resetLink] = useState(() => resetFromFragment(window.location.hash));
   const isReset = resetLink.code !== "";
@@ -85,10 +85,7 @@ export function Setup() {
   const schema = z
     .object({
       code: z.string().trim().min(1, translateNow("auth.setup.codeRequired")),
-      username: z
-        .string()
-        .trim()
-        .regex(USERNAME, translateNow("auth.setup.usernameInvalid")),
+      username: z.string().trim().regex(USERNAME, translateNow("auth.setup.usernameInvalid")),
       // Passphrase whitespace belongs to the credential; never trim it.
       passphrase: z.string().refine((value) => Array.from(value).length >= 12, translateNow("auth.setup.passphraseShort")),
       confirm: z.string(),

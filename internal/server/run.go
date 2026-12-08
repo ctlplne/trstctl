@@ -1018,7 +1018,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		SignerKeyStoreDir:     cfg.Signer.KeyStoreDir,
 		AutoSignerTrust:       autoTrust,
 		FirstRun:              firstRunSettingsForRun(cfg),
-		AuthSessionSecretFile: cfg.Auth.SessionSecretFile, AuthLocal: cfg.Auth.Local, PublicOrigin: strings.TrimSpace(cfg.Server.PublicOrigin),
+		AuthSessionSecretFile: cfg.EffectiveAuthSessionSecretFile(), AuthLocal: cfg.Auth.Local, PublicOrigin: strings.TrimSpace(cfg.Server.PublicOrigin),
 		ManagedKeyCustody:      managedKeyCustodyFromConfig(cfg.ManagedKeys),
 		EgressGuard:            egressGuard,
 		ServiceNowBindings:     serviceNowBindingsFromConfig(cfg.ITSM.ServiceNow),

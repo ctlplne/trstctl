@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Fixed
+
+- The shared browser-session secret no longer needs a writable working directory. While
+  `auth.session_secret_file` is at its default and `ca.cert_file` has been moved, the
+  secret is created beside the CA certificate file; the Helm chart now mounts one shared
+  Kubernetes Secret (`session.existingSecret`, or a generated one kept across upgrades)
+  for every replica, and the Compose file sets a path in the control plane's volume.
+- `POST /api/v1/auth/local/passphrase` is marked console-only: it needs the browser
+  session that began with the local sign-in, so it has no CLI command or MCP tool.
+
 ### Added
 
 - The first administrator claims a new install and signs in. `POST /setup/claim` takes
@@ -3954,6 +3964,26 @@
   loses access when its member record names no role, local sign-in never crosses tenants,
   a restart after a claim leaves the claimed marker, and `server.public_origin` (with a
   loopback-only `Host` check over plain HTTP) stops DNS rebinding on the two public routes.
+
+- A second review of the built-in administrator sign-in closed these. Guessing from many
+  networks is now bounded: a successful sign-in sets a signed `HttpOnly`, `SameSite=Strict`
+  device cookie, a browser that presents it is judged by its own backoff and is never refused
+  because of other clients' failures, and every sign-in without one shares a single per-account
+  budget of 10 real passphrase checks an hour across all networks (at most 240 a day). An
+  administrator on a browser that has never signed in can therefore be delayed by an attacker;
+  `trstctl admin local-signin reset <username>` or the end of the hour is the way in. A
+  passphrase change, a reset or a new session secret retires the device cookies. The in-memory
+  limiter no longer lets other sources deny a correct setup code, a correct reset code or a
+  device-cookie sign-in: the claim and reset check the code before any process-wide ceiling, which
+  now applies only to wrong codes and cookieless sign-ins. A wrong reset code with a known
+  `Idempotency-Key` no longer revokes sessions or clears throttles: the reset has its own digest
+  domain, the code is verified first on every request, and only the target account's counters are
+  cleared. A client that hangs up during the hash check is still counted; a key-custody failure
+  answers `503` and counts as nothing; every sign-in opens one sealed value so a known name costs
+  the same custody work as an unknown one; the sign-in tenant is the one that owns the install claim
+  (not the earliest event); `setup.claim_loopback_only` judges the TCP peer and refuses any request
+  that carries a forwarding header; a pre-seeded setup secret that is not random is refused at
+  startup; and a passphrase change ends an outstanding reset link.
 
 - Deployment-wide counters are no longer shown to a tenant in new records (C0543, M0067).
   New events carry a tenant-scoped reference in place of the outbox row ID, under a new

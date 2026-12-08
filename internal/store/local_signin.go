@@ -30,11 +30,14 @@ const (
 	LocalScopeClaimGlobal = "claim_global"
 	LocalScopeLoginSource = "login_source"
 	LocalScopeAccount     = "account"
-	// LocalScopeAccountPair is the sign-in backoff of one account from one source
-	// network (key: account reference, "|", source). LocalScopeAccountGlobal is
-	// the account's failures across every network in one minute.
-	LocalScopeAccountPair   = "account_pair"
-	LocalScopeAccountGlobal = "account_global"
+	// LocalScopeAccountPair is the sign-in backoff of one account from one device
+	// or one source network (key: account reference, "|", "d" or "n", "|", id).
+	LocalScopeAccountPair = "account_pair"
+	// LocalScopeAccountBudget is the account's cookieless budget: the real
+	// verifications that sign-ins without a device cookie have spent across all
+	// networks in the current window. (The stored scope keeps its original name so
+	// no migration is needed.)
+	LocalScopeAccountBudget = "account_global"
 	LocalScopeSummaryClaim  = "summary_claim"
 	LocalScopeSummaryLogin  = "summary_login"
 
@@ -77,11 +80,23 @@ func (s *Store) ApplyLocalCredentialSetTx(ctx context.Context, tx pgx.Tx, tenant
 	if sealedHash == nil {
 		sealedHash = []byte{}
 	}
+	ref := privacy.SubjectRef(tenantID, subject)
+	// A new credential supersedes the account's outstanding reset link: a link
+	// issued for the old passphrase must not outlive its change. The lock is the
+	// one the reset's own consumption takes, so the two take turns.
+	if err := s.LockInstallClaimTx(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE setup_secrets SET status = $3, ended_at = $4
+		WHERE tenant_id = $1 AND purpose = 'reset' AND status = 'active' AND subject_ref = $2`,
+		tenantID, ref, setupSecretSuperseded, setAt.UTC()); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO local_credentials (tenant_id, subject_ref, hash, sealed_hash, set_at, change_digest)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (tenant_id, subject_ref) DO UPDATE SET hash = EXCLUDED.hash, sealed_hash = EXCLUDED.sealed_hash,
 		  set_at = EXCLUDED.set_at, change_digest = EXCLUDED.change_digest`,
-		tenantID, privacy.SubjectRef(tenantID, subject), hash, sealedHash, setAt.UTC(), changeDigest)
+		tenantID, ref, hash, sealedHash, setAt.UTC(), changeDigest)
 	return err
 }
 
@@ -113,31 +128,54 @@ func (s *Store) LocalCredentialFor(ctx context.Context, tenantID, subject string
 	return out, found, err
 }
 
+// localSignInTenantCandidates bounds how many registered tenants are asked
+// whether they own the install claim. First run needs exactly one tenant, so the
+// claimed one is found at the first or second look; the bound only protects a
+// provider install with a very large registry.
+const localSignInTenantCandidates = 256
+
 // LocalSignInTenant returns the tenant that owns the install's local sign-in:
-// the install's first-registered tenant, when it holds at least one local
-// credential. First run creates that tenant and the claim requires it to be the
-// only one, so it is where the administrator's credential lives. A tenant
-// registered later (for example when adopting a provider plane) never changes
-// the answer and is never consulted: local sign-in never crosses tenants.
-// ok=false means no tenant, or no local credential in the first tenant.
+// the tenant whose first-run install claim is recorded (install_state claimed),
+// when it holds at least one local credential. The claim requires that tenant to
+// be the install's only one, and it is where the administrator's credential
+// lives. The choice does not depend on event times: a tenant registered later
+// (an import, another replica's clock, adopting a provider plane) never changes
+// the answer, and local sign-in never crosses tenants. ok=false means no claimed
+// tenant, or no local credential in it.
 func (s *Store) LocalSignInTenant(ctx context.Context) (string, bool, error) {
-	var id string
-	err := s.pool.QueryRow(ctx,
-		//trstctl:system-query — cross-tenant by design: local sign-in names the install's first-registered tenant; it reads one tenant_id (AN-1 exemption).
-		`SELECT tenant_id::text FROM tenants ORDER BY created_at, tenant_id LIMIT 1`).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
-	}
+	rows, err := s.pool.Query(ctx,
+		//trstctl:system-query — cross-tenant by design: local sign-in looks for the tenant that owns the install claim; it reads tenant_id only and stops at a bounded count (AN-1 exemption).
+		`SELECT tenant_id::text FROM tenants ORDER BY created_at, tenant_id LIMIT $1`, localSignInTenantCandidates)
 	if err != nil {
 		return "", false, err
 	}
-	var present bool
-	err = s.tenantQueryRow(ctx, id, `SELECT EXISTS (SELECT 1 FROM local_credentials WHERE tenant_id = $1)`,
-		[]any{id}, func(row pgx.Row) error { return row.Scan(&present) })
-	if err != nil {
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return "", false, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return "", false, err
 	}
-	return id, present, nil
+	for _, id := range ids {
+		var claimed, present bool
+		err := s.tenantQueryRow(ctx, id, `SELECT
+			EXISTS (SELECT 1 FROM install_state WHERE tenant_id = $1 AND state = 'claimed'),
+			EXISTS (SELECT 1 FROM local_credentials WHERE tenant_id = $1)`,
+			[]any{id}, func(row pgx.Row) error { return row.Scan(&claimed, &present) })
+		if err != nil {
+			return "", false, err
+		}
+		if claimed {
+			return id, present, nil
+		}
+	}
+	return "", false, nil
 }
 
 // LockInstallClaimTx takes the transaction-scoped advisory lock that every
@@ -309,16 +347,38 @@ func sweepLocalAttempts(ctx context.Context, tx pgx.Tx, tenantID string, now tim
 	return err
 }
 
+// LocalVerifyOutcome is how a verification that BeginLocalVerification reserved
+// ended.
+type LocalVerifyOutcome int
+
+const (
+	// LocalVerifyFailed: the passphrase was wrong (or the member may not sign in).
+	LocalVerifyFailed LocalVerifyOutcome = iota
+	// LocalVerifySucceeded: the right passphrase.
+	LocalVerifySucceeded
+	// LocalVerifyAbandoned: the check could not be made (key custody was
+	// unavailable). It counts as nothing: the reservation is released and a
+	// cookieless attempt's budget unit is given back.
+	LocalVerifyAbandoned
+)
+
 // BeginLocalVerification atomically decides whether one sign-in attempt may
-// verify the real credential, and reserves the verification. The counter is the
-// account from one source network (pairKey). The attempt may not verify the real
-// hash while that pair is in backoff or another request of the pair is already
-// verifying (the reservation lasts hold). A pair that has itself failed before is
-// also held back while the account has seen globalLimit failures across all
-// networks in globalWindow; a network with no failures of its own is never held
-// back by that, so another network's guessing cannot lock the administrator out.
-// It does the same database work for every account name, known or not.
-func (s *Store) BeginLocalVerification(ctx context.Context, tenantID, accountKey, pairKey string, now time.Time, hold, globalWindow time.Duration, globalLimit int) (bool, error) {
+// verify the real credential, and reserves the verification.
+//
+// pairKey names the counter being judged. For a device holder it is the account
+// from one device; for everyone else (cookieless true) it is the account from one
+// source network. The attempt may not verify the real hash while that pair is in
+// backoff or another request of the pair is already verifying (the reservation
+// lasts hold).
+//
+// Every cookieless attempt of one account, from any network, also spends one unit
+// of the account's single cookieless budget: budgetLimit real verifications in
+// budgetWindow (a fixed window that starts at its first use). When the budget is
+// spent, cookieless attempts get the stand-in, a correct passphrase included,
+// until the window ends. A device holder never spends or consults that budget,
+// so no other client's failures can refuse it. It does the same database work for
+// every account name, known or not.
+func (s *Store) BeginLocalVerification(ctx context.Context, tenantID, accountKey, pairKey string, cookieless bool, now time.Time, hold, budgetWindow time.Duration, budgetLimit int) (bool, error) {
 	real := false
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := sweepLocalAttempts(ctx, tx, tenantID, now); err != nil {
@@ -336,23 +396,44 @@ func (s *Store) BeginLocalVerification(ctx context.Context, tenantID, accountKey
 			tenantID, LocalScopeAccountPair, pairKey).Scan(&failures, &blocked); err != nil {
 			return err
 		}
-		var globalFailures int
-		var globalStarted time.Time
-		if err := tx.QueryRow(ctx, `SELECT failures, window_started_at FROM local_signin_attempts
-			WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
-			tenantID, LocalScopeAccountGlobal, accountKey).Scan(&globalFailures, &globalStarted); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		// The budget row exists for every account name, and is locked only by the
+		// attempts that spend it, so cookieless attempts count one at a time.
+		if _, err := tx.Exec(ctx, `INSERT INTO local_signin_attempts (tenant_id, scope, key, failures, window_started_at, updated_at)
+			VALUES ($1, $2, $3, 0, $4, $4) ON CONFLICT (tenant_id, scope, key) DO NOTHING`,
+			tenantID, LocalScopeAccountBudget, accountKey, now.UTC()); err != nil {
 			return err
+		}
+		lock := ""
+		if cookieless {
+			lock = " FOR UPDATE"
+		}
+		var spent int
+		var started time.Time
+		if err := tx.QueryRow(ctx, `SELECT failures, window_started_at FROM local_signin_attempts
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3`+lock,
+			tenantID, LocalScopeAccountBudget, accountKey).Scan(&spent, &started); err != nil {
+			return err
+		}
+		if !started.Add(budgetWindow).After(now) {
+			spent, started = 0, now
 		}
 		switch {
 		case blocked != nil && blocked.After(now):
 			return nil
-		case failures > 0 && globalFailures >= globalLimit && globalStarted.Add(globalWindow).After(now):
+		case cookieless && spent >= budgetLimit:
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `UPDATE local_signin_attempts SET blocked_until = $4, updated_at = $5
 			WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
 			tenantID, LocalScopeAccountPair, pairKey, now.Add(hold).UTC(), now.UTC()); err != nil {
 			return err
+		}
+		if cookieless {
+			if _, err := tx.Exec(ctx, `UPDATE local_signin_attempts SET failures = $4, window_started_at = $5, updated_at = $6
+				WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
+				tenantID, LocalScopeAccountBudget, accountKey, spent+1, started.UTC(), now.UTC()); err != nil {
+				return err
+			}
 		}
 		real = true
 		return nil
@@ -362,14 +443,27 @@ func (s *Store) BeginLocalVerification(ctx context.Context, tenantID, accountKey
 
 // FinishLocalVerification records the outcome of a verification that
 // BeginLocalVerification reserved. A success forgets the pair's failures. A
-// failure counts toward the pair's backoff (LocalAccountBackoff) and toward the
-// account's shared failure window. It does the same work for every account name.
-func (s *Store) FinishLocalVerification(ctx context.Context, tenantID, accountKey, pairKey string, ok bool, now time.Time, globalWindow time.Duration) error {
+// failure counts toward the pair's backoff (LocalAccountBackoff). An abandoned
+// verification (the check could not be made) releases the reservation and gives
+// a cookieless attempt's budget unit back, and counts as nothing.
+func (s *Store) FinishLocalVerification(ctx context.Context, tenantID, accountKey, pairKey string, cookieless bool, outcome LocalVerifyOutcome, now time.Time) error {
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if ok {
+		switch outcome {
+		case LocalVerifySucceeded:
 			_, err := tx.Exec(ctx, `DELETE FROM local_signin_attempts WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
 				tenantID, LocalScopeAccountPair, pairKey)
 			return err
+		case LocalVerifyAbandoned:
+			if _, err := tx.Exec(ctx, `UPDATE local_signin_attempts SET blocked_until = NULL
+				WHERE tenant_id = $1 AND scope = $2 AND key = $3`, tenantID, LocalScopeAccountPair, pairKey); err != nil {
+				return err
+			}
+			if cookieless {
+				_, err := tx.Exec(ctx, `UPDATE local_signin_attempts SET failures = GREATEST(failures - 1, 0)
+					WHERE tenant_id = $1 AND scope = $2 AND key = $3`, tenantID, LocalScopeAccountBudget, accountKey)
+				return err
+			}
+			return nil
 		}
 		var failures int
 		if err := tx.QueryRow(ctx, `INSERT INTO local_signin_attempts (tenant_id, scope, key, failures, window_started_at, updated_at)
@@ -378,32 +472,23 @@ func (s *Store) FinishLocalVerification(ctx context.Context, tenantID, accountKe
 			RETURNING failures`, tenantID, LocalScopeAccountPair, pairKey, now.UTC()).Scan(&failures); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE local_signin_attempts SET blocked_until = $4
+		_, err := tx.Exec(ctx, `UPDATE local_signin_attempts SET blocked_until = $4
 			WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
-			tenantID, LocalScopeAccountPair, pairKey, now.Add(LocalAccountBackoff(failures)).UTC()); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO local_signin_attempts (tenant_id, scope, key, failures, window_started_at, updated_at)
-			VALUES ($1, $2, $3, 1, $4, $4)
-			ON CONFLICT (tenant_id, scope, key) DO UPDATE SET
-			  failures = CASE WHEN local_signin_attempts.window_started_at + make_interval(secs => $5) <= $4
-			                  THEN 1 ELSE local_signin_attempts.failures + 1 END,
-			  window_started_at = CASE WHEN local_signin_attempts.window_started_at + make_interval(secs => $5) <= $4
-			                  THEN $4 ELSE local_signin_attempts.window_started_at END,
-			  updated_at = $4`, tenantID, LocalScopeAccountGlobal, accountKey, now.UTC(), globalWindow.Seconds())
+			tenantID, LocalScopeAccountPair, pairKey, now.Add(LocalAccountBackoff(failures)).UTC())
 		return err
 	})
 }
 
-// ClearLocalAccountState forgets every sign-in counter of one account (all
-// source networks and the shared window) and every per-network sign-in
-// throttle of the tenant: the host-side recovery's reset.
+// ClearLocalAccountState forgets every sign-in counter of one account: its
+// per-device and per-network backoffs and its cookieless budget. It never touches
+// another account's counters or the per-network sign-in throttle, which is not
+// the account's to clear. It is the host-side recovery's reset and the reset
+// link's clean-up.
 func (s *Store) ClearLocalAccountState(ctx context.Context, tenantID, accountKey string) error {
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM local_signin_attempts WHERE tenant_id = $1 AND (
 			(scope IN ('account', 'account_global') AND key = $2)
-			OR (scope = 'account_pair' AND starts_with(key, $2 || '|'))
-			OR scope = 'login_source')`, tenantID, accountKey)
+			OR (scope = 'account_pair' AND starts_with(key, $2 || '|')))`, tenantID, accountKey)
 		return err
 	})
 }
@@ -459,6 +544,25 @@ func (s *Store) ActiveLocalResetSecret(ctx context.Context, tenantID string) (ou
 	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var e error
 		out, found, e = s.ActiveLocalResetSecretTx(ctx, tx, tenantID)
+		return e
+	})
+	return out, found, err
+}
+
+// LastConsumedLocalResetSecret reads the reset secret most recently consumed for
+// one account: the record a reset's own retry is recognized by (the presented
+// code must hash to it). It holds the hash, never the secret.
+func (s *Store) LastConsumedLocalResetSecret(ctx context.Context, tenantID, subject string) (out SetupSecret, found bool, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		e := tx.QueryRow(ctx, `SELECT secret_id::text, secret_hash, issued_at, expires_at, delivery, status
+			FROM setup_secrets WHERE tenant_id = $1 AND purpose = 'reset' AND status = $2 AND subject_ref = $3
+			ORDER BY ended_at DESC NULLS LAST LIMIT 1`,
+			tenantID, setupSecretConsumed, privacy.SubjectRef(tenantID, subject)).
+			Scan(&out.SecretID, &out.Hash, &out.IssuedAt, &out.ExpiresAt, &out.Delivery, &out.Status)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return nil
+		}
+		found = e == nil
 		return e
 	})
 	return out, found, err

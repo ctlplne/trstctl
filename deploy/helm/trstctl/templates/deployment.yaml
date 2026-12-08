@@ -246,6 +246,9 @@ spec:
             - name: kek
               mountPath: /etc/trstctl/kek
               readOnly: true
+            - name: session-secret
+              mountPath: /etc/trstctl/session
+              readOnly: true
             {{- if and .Values.nats .Values.nats.existingSecret }}
             - name: nats-auth
               mountPath: /etc/trstctl/nats
@@ -307,6 +310,10 @@ spec:
         - name: kek
           secret:
             secretName: {{ include "trstctl.kekSecretName" . }}
+            defaultMode: 0440
+        - name: session-secret
+          secret:
+            secretName: {{ include "trstctl.sessionSecretName" . }}
             defaultMode: 0440
         {{- if or (eq (include "trstctl.signerKekMode" .) "own") (eq (include "trstctl.signerKekMode" .) "generated") }}
         - name: signer-kek

@@ -47,3 +47,18 @@ func TestSetupConfigDefaultsEnvAndValidation(t *testing.T) {
 		t.Fatalf("24h refused: %v", errs)
 	}
 }
+
+func TestEffectiveAuthSessionSecretFileFollowsMovedState(t *testing.T) {
+	c := Default()
+	if got := c.EffectiveAuthSessionSecretFile(); got != DefaultAuthSessionSecretFile {
+		t.Fatalf("untouched default = %q, want %q", got, DefaultAuthSessionSecretFile)
+	}
+	c.CA.CertFile = "/var/lib/trstctl/ca/issuing-ca.crt"
+	if got, want := c.EffectiveAuthSessionSecretFile(), "/var/lib/trstctl/ca/session.secret"; got != want {
+		t.Fatalf("with the CA certificate moved = %q, want %q", got, want)
+	}
+	c.Auth.SessionSecretFile = "/run/secrets/session.secret"
+	if got := c.EffectiveAuthSessionSecretFile(); got != "/run/secrets/session.secret" {
+		t.Fatalf("an explicit path must win, got %q", got)
+	}
+}

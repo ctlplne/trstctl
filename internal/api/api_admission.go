@@ -40,7 +40,9 @@ func (a *API) allowSpecialRouteRequest(w http.ResponseWriter, r *http.Request, r
 	if req.Source == "" {
 		req.Source = specialRouteSource(requestClientIP(r))
 	}
-	req.Family = specialRouteFamily(r.URL.Path)
+	if req.Family == "" {
+		req.Family = specialRouteFamily(r.URL.Path)
+	}
 	if a.specialAbuse != nil {
 		allowed, retryAfter := a.specialAbuse.allow(req)
 		if !allowed {

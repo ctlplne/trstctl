@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -118,6 +119,35 @@ func validateSetupConfig(c *Config) []error {
 // DefaultAuthSessionSecretFile is where the shared browser-session secret lives
 // when auth.session_secret_file is not set.
 const DefaultAuthSessionSecretFile = "data/auth/session.secret" // #nosec G101 -- a file path, not a credential (CWE-798)
+
+// SessionSecretBesideCAName is the file name the shared browser-session secret
+// takes when it is placed beside the issuing CA certificate file.
+const SessionSecretBesideCAName = "session.secret" // #nosec G101 -- a file name, not a credential (CWE-798)
+
+// EffectiveAuthSessionSecretFile returns the file the shared browser-session
+// secret is read from or created in. An explicitly configured
+// auth.session_secret_file always wins. While it is left at its built-in default
+// (a path relative to the working directory) and the deployment has moved its
+// issuing CA certificate file elsewhere, the secret goes beside that file
+// instead: the control plane already owns that directory and writes state there,
+// so a process whose working directory is read-only (a container root
+// filesystem, a service account's home) does not need a second state location
+// just for sessions. A deployment that moves no state path keeps the built-in
+// default.
+func (c Config) EffectiveAuthSessionSecretFile() string {
+	configured := strings.TrimSpace(c.Auth.SessionSecretFile)
+	if configured != "" && configured != DefaultAuthSessionSecretFile {
+		return configured
+	}
+	ca := strings.TrimSpace(c.CA.CertFile)
+	if ca != "" && ca != Default().CA.CertFile {
+		return filepath.Join(filepath.Dir(ca), SessionSecretBesideCAName)
+	}
+	if configured == "" {
+		return DefaultAuthSessionSecretFile
+	}
+	return configured
+}
 
 // DefaultLocalMaxConcurrentHashes bounds concurrent Argon2id hashing for local
 // sign-in: each hash holds 64 MiB, so the default is a 256 MiB ceiling.

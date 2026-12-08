@@ -106,3 +106,29 @@ func TestLinkFileModesRoundTripAndClaimedMarker(t *testing.T) {
 		t.Fatalf("marker survives a new link: %v", err)
 	}
 }
+
+func TestCheckEntropyRefusesStructuredSecretsAndKeepsGeneratedOnes(t *testing.T) {
+	for name, in := range map[string]string{
+		"all zeros":     "00000-00000-00000-00000-000000",
+		"one symbol":    "AAAAA-AAAAA-AAAAA-AAAAA-AAAAAA",
+		"two symbols":   "ABABA-BABAB-ABABA-BABAB-ABABAB",
+		"alphabet runs": "01234-56789-ABCDE-FGHJK-MNPQRS",
+	} {
+		canonical, ok := Normalize([]byte(in))
+		if !ok {
+			t.Fatalf("%s: premise: not a well-formed secret", name)
+		}
+		if err := CheckEntropy(canonical); err == nil {
+			t.Errorf("%s: a structured secret was accepted", name)
+		}
+	}
+	for i := 0; i < 2000; i++ {
+		c, err := GenerateSecret()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckEntropy(c); err != nil {
+			t.Fatalf("a generated secret was refused: %s", c)
+		}
+	}
+}

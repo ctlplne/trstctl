@@ -27,7 +27,8 @@ func (a *API) localPassphraseRoutes() []route {
 			summary:   "Change the signed-in local administrator's passphrase (needs the current passphrase and a fresh sign-in)",
 			handler:   a.changeLocalPassphrase,
 			reqSchema: "LocalPassphraseChange", resSchema: "LocalPassphraseChanged", successCode: "200",
-			mutation: true, sensitiveResponse: true, perm: authz.CapabilitiesRead},
+			consoleOnly: "needs the browser session that began with the local sign-in, a fresh sign-in and the current passphrase; a bearer token has none of these, and a passphrase is never a command-line argument",
+			mutation:    true, sensitiveResponse: true, perm: authz.CapabilitiesRead},
 	}
 }
 
@@ -167,6 +168,9 @@ func (a *API) finishLocalPassphraseChange(ctx context.Context, w http.ResponseWr
 	if err := a.issueLocalSession(w, r, tenantID, subject, roles, now); err != nil {
 		return 0, nil, err
 	}
+	// The change retired every device cookie of the account; this browser gets one
+	// for the new credential.
+	a.setDeviceCookie(ctx, w, r, tenantID, subject, now)
 	return http.StatusOK, localPassphraseChangedResponse{Changed: true}, nil
 }
 

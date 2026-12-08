@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -173,13 +174,25 @@ func TestLocalCredentialsAreTenantIsolated(t *testing.T) {
 	}); err == nil {
 		t.Error("B wrote a credential row for A")
 	}
-	// Local sign-in belongs to the first-registered tenant, whichever tenants
-	// exist: it is tenantA only if tenantA holds the credential and is first.
-	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || !ok || id != tenantA {
-		t.Fatalf("LocalSignInTenant with two tenants = %q %v %v, want the first tenant (A)", id, ok, err)
+	claim := func(tenant string) {
+		t.Helper()
+		if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+			return s.ApplyInstallClaimedTx(ctx, tx, tenant, "00000000-0000-0000-0000-000000000001", "alice", "digest", now)
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// A credential in a later tenant never makes it the sign-in tenant: local
-	// sign-in does not cross tenants.
+	// Local sign-in belongs to the tenant that owns the install claim, not to the
+	// one registered first or last: with no claim there is none, even with a credential.
+	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || ok {
+		t.Fatalf("LocalSignInTenant before any claim = %q %v %v, want not ok", id, ok, err)
+	}
+	claim(tenantA)
+	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || !ok || id != tenantA {
+		t.Fatalf("LocalSignInTenant with two tenants = %q %v %v, want the claimed tenant (A)", id, ok, err)
+	}
+	// A credential in a later, unclaimed tenant never makes it the sign-in tenant:
+	// local sign-in does not cross tenants.
 	if err := s.WithTenant(ctx, tenantB, func(tx pgx.Tx) error {
 		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantB, "bob", "$argon2id$stub-b", nil, "digest", now)
 	}); err != nil {
@@ -189,7 +202,7 @@ func TestLocalCredentialsAreTenantIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || ok {
-		t.Fatalf("LocalSignInTenant with a credential only in the second tenant = %q %v %v, want not ok", id, ok, err)
+		t.Fatalf("LocalSignInTenant with a credential only in the unclaimed second tenant = %q %v %v, want not ok", id, ok, err)
 	}
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", "$argon2id$stub", nil, "digest", now)
@@ -213,7 +226,7 @@ func TestLocalVerificationBackoffIsPerAccountAndNetwork(t *testing.T) {
 	attacker, admin := account+"|203.0.113.7", account+"|198.51.100.9"
 	begin := func(pair string, at time.Time) bool {
 		t.Helper()
-		real, err := s.BeginLocalVerification(ctx, tenantA, account, pair, at, 10*time.Second, time.Minute, 20)
+		real, err := s.BeginLocalVerification(ctx, tenantA, account, pair, false, at, 10*time.Second, time.Hour, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +237,7 @@ func TestLocalVerificationBackoffIsPerAccountAndNetwork(t *testing.T) {
 		if !begin(attacker, now) {
 			t.Fatalf("attempt %d of the attacker's network was held back too early", i+1)
 		}
-		if err := s.FinishLocalVerification(ctx, tenantA, account, attacker, false, now, time.Minute); err != nil {
+		if err := s.FinishLocalVerification(ctx, tenantA, account, attacker, false, store.LocalVerifyFailed, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -235,7 +248,7 @@ func TestLocalVerificationBackoffIsPerAccountAndNetwork(t *testing.T) {
 	if !begin(admin, now) {
 		t.Fatal("a clean network was refused because another network failed")
 	}
-	if err := s.FinishLocalVerification(ctx, tenantA, account, admin, true, now, time.Minute); err != nil {
+	if err := s.FinishLocalVerification(ctx, tenantA, account, admin, false, store.LocalVerifySucceeded, now); err != nil {
 		t.Fatal(err)
 	}
 	// The first LocalFreeFailures of a network cost no wait.
@@ -244,7 +257,7 @@ func TestLocalVerificationBackoffIsPerAccountAndNetwork(t *testing.T) {
 		if !begin(other, now) {
 			t.Fatalf("free failure %d was held back", i+1)
 		}
-		if err := s.FinishLocalVerification(ctx, tenantA, account, other, false, now, time.Minute); err != nil {
+		if err := s.FinishLocalVerification(ctx, tenantA, account, other, false, store.LocalVerifyFailed, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -276,7 +289,7 @@ func TestLocalVerificationReservationIsAtomic(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ok, err := s.BeginLocalVerification(ctx, tenantA, "acct-atomic", "acct-atomic|203.0.113.7", now, 10*time.Second, time.Minute, 20)
+			ok, err := s.BeginLocalVerification(ctx, tenantA, "acct-atomic", "acct-atomic|203.0.113.7", true, now, 10*time.Second, time.Hour, 10)
 			if err != nil {
 				t.Error(err)
 				return
@@ -294,28 +307,116 @@ func TestLocalVerificationReservationIsAtomic(t *testing.T) {
 	}
 }
 
-func TestLocalVerificationAccountBudgetOnlySlowsNetworksThatAlreadyFailed(t *testing.T) {
+// Every cookieless attempt of one account, from any network, spends one unit of
+// one shared budget; a device holder neither spends nor consults it.
+func TestLocalVerificationCookielessBudgetIsSharedAcrossNetworksAndSparesDevices(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
 	seedTwoTenants(t, s)
 	now := time.Now().UTC().Truncate(time.Second)
-	// 25 networks fail once each: the account's shared window is over its budget.
-	for i := 0; i < 25; i++ {
-		pair := "acct-budget|net" + string(rune('a'+i))
-		if _, err := s.BeginLocalVerification(ctx, tenantA, "acct-budget", pair, now, time.Second, time.Minute, 20); err != nil {
+	const acct = "acct-budget"
+	begin := func(pair string, cookieless bool, at time.Time) bool {
+		t.Helper()
+		ok, err := s.BeginLocalVerification(ctx, tenantA, acct, pair, cookieless, at, time.Second, time.Hour, 10)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.FinishLocalVerification(ctx, tenantA, "acct-budget", pair, false, now, time.Minute); err != nil {
+		return ok
+	}
+	// 300 fresh networks: only the budget's 10 verify for real.
+	real := 0
+	for i := 0; i < 300; i++ {
+		if begin(fmt.Sprintf("%s|n|net-%d", acct, i), true, now) {
+			real++
+			if err := s.FinishLocalVerification(ctx, tenantA, acct, fmt.Sprintf("%s|n|net-%d", acct, i), true, store.LocalVerifyFailed, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if real != 10 {
+		t.Fatalf("%d of 300 fresh networks verified the real credential, want exactly the budget of 10", real)
+	}
+	// A device holder is not refused, however many cookieless attempts failed.
+	if !begin(acct+"|d|device-1", false, now) {
+		t.Fatal("a device holder was refused because of the cookieless budget")
+	}
+	// A device holder's own backoff still applies.
+	for i := 0; i < store.LocalFreeFailures+1; i++ {
+		if err := s.FinishLocalVerification(ctx, tenantA, acct, acct+"|d|device-1", false, store.LocalVerifyFailed, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if ok, _ := s.BeginLocalVerification(ctx, tenantA, "acct-budget", "acct-budget|neta", now, time.Second, time.Minute, 20); ok {
-		t.Fatal("a network that already failed verified the real credential over the account budget")
+	if begin(acct+"|d|device-1", false, now.Add(2*time.Second)) {
+		t.Fatal("a device in backoff verified the real credential")
 	}
-	if ok, _ := s.BeginLocalVerification(ctx, tenantA, "acct-budget", "acct-budget|brand-new", now, time.Second, time.Minute, 20); !ok {
-		t.Fatal("a network with no failures was refused by the account budget")
+	// An abandoned cookieless attempt gives its unit back.
+	if begin(acct+"|n|late", true, now) {
+		t.Fatal("the budget is spent yet a new network verified")
 	}
-	if ok, _ := s.BeginLocalVerification(ctx, tenantA, "acct-budget", "acct-budget|neta", now.Add(2*time.Minute), time.Second, time.Minute, 20); !ok {
-		t.Fatal("the account budget never reopened")
+	// The window ends by itself: a delay, never a lock.
+	later := now.Add(time.Hour + time.Second)
+	if !begin(acct+"|n|late", true, later) {
+		t.Fatal("the cookieless budget never reopened")
+	}
+	if err := s.FinishLocalVerification(ctx, tenantA, acct, acct+"|n|late", true, store.LocalVerifyAbandoned, later); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 9; i++ {
+		if !begin(fmt.Sprintf("%s|n|again-%d", acct, i), true, later) {
+			t.Fatalf("attempt %d of the new window was refused though an abandoned unit was refunded", i)
+		}
+	}
+	if !begin(acct+"|n|last", true, later) {
+		t.Fatal("the refunded unit was not given back")
+	}
+	if begin(acct+"|n|over", true, later) {
+		t.Fatal("more than the budget verified in one window")
+	}
+	// Reset clears the account's budget and every pair, and only this account's.
+	if err := s.ClearLocalAccountState(ctx, tenantA, acct); err != nil {
+		t.Fatal(err)
+	}
+	if !begin(acct+"|n|after-reset", true, later) {
+		t.Fatal("reset left the cookieless budget spent")
+	}
+}
+
+func TestLocalClearAccountStateLeavesOtherThrottlesAlone(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	seedTwoTenants(t, s)
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := s.NoteLocalSigninFailure(ctx, tenantA, store.LocalScopeLoginSource, "203.0.113.9", now, time.Minute, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearLocalAccountState(ctx, tenantA, "acct-other"); err != nil {
+		t.Fatal(err)
+	}
+	if until, err := s.LocalSigninBlockedUntil(ctx, tenantA, store.LocalScopeLoginSource, "203.0.113.9", now); err != nil || !until.After(now) {
+		t.Fatalf("clearing an account cleared a per-network sign-in throttle (%v, %v)", until, err)
+	}
+}
+
+// The sign-in tenant is the one that owns the install claim, whatever the order
+// the tenants were registered or their events were written in.
+func TestLocalSignInTenantIsTheClaimedTenantNotTheEarliestRegistered(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	seedTwoTenants(t, s) // A registers first, B second
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, tenant := range []string{tenantA, tenantB} {
+		if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+			return s.ApplyLocalCredentialSetTx(ctx, tx, tenant, "admin", "$argon2id$stub", nil, "digest", now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.WithTenant(ctx, tenantB, func(tx pgx.Tx) error {
+		return s.ApplyInstallClaimedTx(ctx, tx, tenantB, "00000000-0000-0000-0000-000000000002", "admin", "digest", now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || !ok || id != tenantB {
+		t.Fatalf("LocalSignInTenant = %q %v %v, want the tenant that owns the claim (B), though A registered first", id, ok, err)
 	}
 }

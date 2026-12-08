@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -47,13 +48,6 @@ const (
 	// source network, so parallel requests of one network verify once. The outcome
 	// replaces it at once; this only bounds a crash.
 	localVerifyHold = 10 * time.Second
-	// localAccountWindow and localAccountGlobalLimit bound the real verifications
-	// that networks which have already failed get across all networks: after
-	// localAccountGlobalLimit failures of one account in localAccountWindow, a
-	// network with failures of its own waits for the window to end. A network with
-	// none is never held back.
-	localAccountWindow      = time.Minute
-	localAccountGlobalLimit = 20
 	// localSummaryEvery is how often failures are summarized into one event.
 	localSummaryEvery = time.Hour
 	// localStepUpWindow is how recent a sign-in must be to change the passphrase.
@@ -98,8 +92,13 @@ type LocalSignInConfig struct {
 	// two public POSTs accept only that Origin and that Host.
 	PublicOrigin string
 	// ClaimLoopbackOnly is setup.claim_loopback_only: the claim is accepted only
-	// from a loopback client address.
+	// when the TCP peer is a loopback address and the request carries no
+	// forwarding header (a request through a reverse proxy is refused).
 	ClaimLoopbackOnly bool
+	// DeviceKey is the MAC key of the device cookie (DeriveLocalDeviceKey of the
+	// session secret). Empty turns device cookies off: every sign-in then shares
+	// the cookieless budget.
+	DeviceKey []byte
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	// OnDummyVerify, when set, is called each time a sign-in does the stand-in
@@ -124,6 +123,13 @@ type localSignIn struct {
 	// fails closed, because answering unknown users without hashing would make the
 	// user name an oracle.
 	failed bool
+
+	// standIn is the stand-in hash sealed under the sign-in tenant's key, so a
+	// sign-in for an unknown name opens a sealed value (the same key-custody work)
+	// before it hashes, exactly as a known name does.
+	standInMu     sync.Mutex
+	standInTenant string
+	standInSealed []byte
 }
 
 func newLocalSignIn(cfg *LocalSignInConfig) *localSignIn {
@@ -429,17 +435,46 @@ func (a *API) localBlockedUntil(ctx context.Context, tenantID string, now time.T
 }
 
 // noteFailureSummary counts a failure toward the hourly summary and appends the
-// summary event when it is due. A failure is never an event on its own.
-func (a *API) noteFailureSummary(ctx context.Context, tenantID, kind string, now time.Time) {
+// summary event when it is due. A failure is never an event on its own. It runs
+// on the accounting context, and its error is the caller's to answer.
+func (a *API) noteFailureSummary(ctx context.Context, tenantID, kind string, now time.Time) error {
 	scope := store.LocalScopeSummaryLogin
 	if kind == "claim" {
 		scope = store.LocalScopeSummaryClaim
 	}
 	count, since, due, err := a.store.TakeLocalSigninFailureSummary(ctx, tenantID, scope, now, localSummaryEvery)
-	if err != nil || !due {
-		return
+	if err != nil {
+		return err
 	}
-	_ = a.orch.RecordLocalSignInFailuresSummary(ctx, tenantID, kind, count, since, now)
+	if !due {
+		return nil
+	}
+	return a.orch.RecordLocalSignInFailuresSummary(ctx, tenantID, kind, count, since, now)
+}
+
+// accountingContext detaches bookkeeping from the request: a client that
+// disconnects while a hash is being checked still has its attempt recorded.
+func accountingContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), localAccountingTimeout)
+}
+
+// claimPeerIsLoopback is the judge of setup.claim_loopback_only: the TCP peer
+// is a loopback address and the request carries no forwarding header. A header
+// is never believed, and a request that came through any proxy (one that is
+// trusted or not) is refused, because behind a same-host reverse proxy every
+// remote client has a loopback peer.
+func claimPeerIsLoopback(r *http.Request) bool {
+	for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		if len(r.Header.Values(h)) > 0 {
+			return false
+		}
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	return err == nil && addr.Unmap().IsLoopback()
 }
 
 // setupClaim serves POST /setup/claim: the one-time setup code, a user name and
@@ -451,14 +486,23 @@ func (a *API) noteFailureSummary(ctx context.Context, tenantID, kind string, now
 // code. There is no install-wide budget: it could only deny the real claim.
 func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
 	if !a.requireSameOriginJSON(w, r) {
 		return
 	}
 	ctx, l := r.Context(), a.localSignIn
 	now := l.now()
+	// setup.claim_loopback_only is judged first and costs no one a budget: a
+	// refused remote request never counts against the real claim.
+	if l.cfg.ClaimLoopbackOnly && !claimPeerIsLoopback(r) {
+		a.writeProblem(w, problem.New(http.StatusForbidden, "setup is accepted only from this machine (setup.claim_loopback_only); open the setup link on the host itself, not through a proxy"))
+		return
+	}
+	// Only the per-source budgets can refuse a request here. The global ceiling is
+	// applied after a code is found wrong, so a correct code is never refused by
+	// other sources' traffic.
+	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{SourceOnly: true}) {
+		return
+	}
 	if l.failed {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
 		return
@@ -473,10 +517,6 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source := specialRouteSource(requestClientIP(r))
-	if l.cfg.ClaimLoopbackOnly && !clientIsLoopback(requestClientIP(r)) {
-		a.writeProblem(w, problem.New(http.StatusForbidden, "setup is accepted only from this machine (setup.claim_loopback_only); open the setup link on the host itself"))
-		return
-	}
 	tenantID, count, err := a.store.SoleTenantID(ctx)
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
@@ -511,7 +551,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	digest := claimDigest(idemKey, username, req.Code)
-	failed := func() { a.refuseClaimCode(ctx, w, tenantID, store.LocalScopeClaimSource, source, now) }
+	failed := func() { a.refuseClaimCode(ctx, w, r, tenantID, store.LocalScopeClaimSource, source, now) }
 	if state == "claimed" {
 		a.claimOnClaimedInstall(ctx, w, tenantID, digest, failed)
 		return
@@ -558,23 +598,23 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	a.setDeviceCookie(ctx, w, r, tenantID, username, now)
 	a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "claimed"})
-}
-
-// clientIsLoopback reports whether a client address is a loopback address.
-func clientIsLoopback(ip string) bool {
-	addr, err := netip.ParseAddr(ip)
-	return err == nil && addr.Unmap().IsLoopback()
 }
 
 // refuseClaimCode answers a code that was not accepted: 429 while the source
 // network is over its failure budget, otherwise the one generic 401 and the
 // failure counted. The two never reveal why the code failed.
-func (a *API) refuseClaimCode(ctx context.Context, w http.ResponseWriter, tenantID, scope, source string, now time.Time) {
-	a.refuseClaimCodeWith(ctx, w, tenantID, scope, source, now, localClaimFailureDetail)
+func (a *API) refuseClaimCode(ctx context.Context, w http.ResponseWriter, r *http.Request, tenantID, scope, source string, now time.Time) {
+	a.refuseClaimCodeWith(ctx, w, r, tenantID, scope, source, now, localClaimFailureDetail)
 }
 
-func (a *API) refuseClaimCodeWith(ctx context.Context, w http.ResponseWriter, tenantID, scope, source string, now time.Time, detail string) {
+func (a *API) refuseClaimCodeWith(ctx context.Context, w http.ResponseWriter, r *http.Request, tenantID, scope, source string, now time.Time, detail string) {
+	// A wrong code is the only request the process-protecting global ceiling may
+	// refuse; it is checked before any database write.
+	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{GlobalOnly: true}) {
+		return
+	}
 	until, err := a.store.LocalSigninBlockedUntil(ctx, tenantID, scope, source, now)
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
@@ -584,8 +624,16 @@ func (a *API) refuseClaimCodeWith(ctx context.Context, w http.ResponseWriter, te
 		a.writeThrottled(w, until, now)
 		return
 	}
-	_, _ = a.store.NoteLocalSigninFailure(ctx, tenantID, scope, source, now, localThrottleWindow, localClaimSourceLimit)
-	a.noteFailureSummary(ctx, tenantID, "claim", now)
+	acct, cancel := accountingContext(ctx)
+	defer cancel()
+	if _, err := a.store.NoteLocalSigninFailure(acct, tenantID, scope, source, now, localThrottleWindow, localClaimSourceLimit); err != nil {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
+		return
+	}
+	if err := a.noteFailureSummary(acct, tenantID, "claim", now); err != nil {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
+		return
+	}
 	a.writeProblem(w, problem.New(http.StatusUnauthorized, detail))
 }
 
@@ -630,30 +678,72 @@ func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID
 // malformed name costs the same database work as a well-formed one.
 const invalidAccountSubject = "\x00invalid"
 
+// standInOpen opens the stand-in hash from its sealed form under the tenant's
+// key, sealing it first when the tenant has none yet (or when the kept blob no
+// longer opens, after a key change). Every sign-in calls it before it branches on
+// the name, so a known and an unknown name cost the same key-custody work. The
+// caller wipes the result.
+func (a *API) standInOpen(ctx context.Context, tenantID string) ([]byte, error) {
+	l := a.localSignIn
+	if l.cfg.Seal == nil || l.cfg.Open == nil {
+		return nil, errors.New("api: local sign-in has no key custody")
+	}
+	aad := projections.LocalCredentialAAD(tenantID, invalidAccountSubject)
+	l.standInMu.Lock()
+	defer l.standInMu.Unlock()
+	if l.standInTenant == tenantID && len(l.standInSealed) > 0 {
+		if opened, err := l.cfg.Open(ctx, tenantID, l.standInSealed, aad); err == nil {
+			return opened, nil
+		}
+	}
+	sealed, err := l.cfg.Seal(ctx, tenantID, l.dummy, aad)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := l.cfg.Open(ctx, tenantID, sealed, aad)
+	if err != nil {
+		return nil, err
+	}
+	l.standInTenant, l.standInSealed = tenantID, sealed
+	return opened, nil
+}
+
 // authLocalLogin serves POST /auth/local/login. Every failure of the
 // credential, whatever its cause, answers the same generic 401 and costs the
-// same hashing and database work, for a known name or not.
+// same hashing, key-custody and database work, for a known name or not.
 //
-// The backoff is kept per account and source network, so one network's failures
-// delay only that network; a per-account budget across networks slows
-// distributed guessing but never refuses a network that has not itself failed.
-// An install with no local credential answers 401 at once: nothing there can be
-// signed in, and /auth/methods already says so.
+// A browser that has signed in before presents a device cookie; its attempts are
+// judged by that device's own backoff (two free failures, then 1, 2, 4 ... up to
+// 15 minutes) and are never refused because of anyone else's failures. Every
+// attempt without a valid device cookie for the account shares one budget of real
+// verifications across all networks (LocalCookielessLimit per
+// LocalCookielessWindow); beyond it they get the generic 401 through the
+// stand-in, a correct passphrase included. An install with no local credential
+// answers 401 at once: nothing there can be signed in, and /auth/methods already
+// says so.
 func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
-		return
-	}
 	if !a.requireSameOriginJSON(w, r) {
 		return
 	}
 	ctx, l := r.Context(), a.localSignIn
+	now := l.now()
+	// A device cookie with a valid MAC is judged by its own limiter key, so the
+	// in-memory per-source and global budgets other clients spend never refuse it.
+	// Whether it fits the account is checked once the user name is known.
+	dev := a.presentedDeviceCookie(r, now)
+	abuse := specialRouteAbuseRequest{}
+	if dev != nil {
+		abuse = specialRouteAbuseRequest{Family: "signin_device", Source: dev.ID}
+	}
+	if !a.allowSpecialRouteRequest(w, r, abuse) {
+		return
+	}
 	if l.failed {
 		// No stand-in hash: answering unknown users fast would reveal which exist.
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
 		return
 	}
-	now := l.now()
 	var req localLoginRequest
 	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
 		req.Passphrase.wipe()
@@ -672,86 +762,130 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source := specialRouteSource(requestClientIP(r))
-	until, err := a.localBlockedUntil(ctx, tenantID, now, [2]string{store.LocalScopeLoginSource, source})
-	if err != nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
-		return
-	}
-	if until.After(now) {
-		a.writeThrottled(w, until, now)
-		return
-	}
-
 	lookupName := invalidAccountSubject
 	if nameOK {
 		lookupName = username
 	}
 	accountKey := privacy.SubjectRef(tenantID, lookupName)
-	pairKey := accountKey + "|" + source
 	cred, haveCred, err := a.store.LocalCredentialFor(ctx, tenantID, lookupName)
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
 		return
 	}
+	device := nameOK && haveCred && dev.fits(accountKey, cred.SetAt)
+	pairKey := networkPairKey(accountKey, source)
+	if device {
+		pairKey = devicePairKey(accountKey, dev.ID)
+	} else {
+		until, err := a.localBlockedUntil(ctx, tenantID, now, [2]string{store.LocalScopeLoginSource, source})
+		if err != nil {
+			a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+			return
+		}
+		if until.After(now) {
+			a.writeThrottled(w, until, now)
+			return
+		}
+	}
+	cookieless := !device
 
 	// One hashing slot covers the reservation and the verification. Whether this
 	// request verifies the real credential or the stand-in (an unknown name, a
-	// malformed name, a network in backoff and a parallel request of the same
-	// network all verify the stand-in) is decided atomically in the database, so
-	// no two requests of one network verify the real hash at once.
+	// malformed name, a pair in backoff, a spent cookieless budget and a parallel
+	// request of the same pair all verify the stand-in) is decided atomically in
+	// the database, so no two requests of one pair verify the real hash at once.
+	// Either way the request opens one sealed value under the tenant's key first.
 	var real, verified bool
-	var beginErr error
+	var beginErr, custodyErr error
 	if !l.withSlot(func() {
-		real, beginErr = a.store.BeginLocalVerification(ctx, tenantID, accountKey, pairKey, now,
-			localVerifyHold, localAccountWindow, localAccountGlobalLimit)
+		real, beginErr = a.store.BeginLocalVerification(ctx, tenantID, accountKey, pairKey, cookieless, now,
+			localVerifyHold, LocalCookielessWindow, LocalCookielessLimit)
 		if beginErr != nil {
 			return
 		}
 		if real && haveCred && nameOK {
 			stored, err := a.credentialHash(ctx, tenantID, username, cred)
-			if err == nil {
-				verified, _ = crypto.VerifyArgon2id(stored, req.Passphrase)
+			if err != nil {
+				custodyErr = err
+				return
 			}
+			verified, _ = crypto.VerifyArgon2id(stored, req.Passphrase)
 			secret.Wipe(stored)
+			return
+		}
+		stored, err := a.standInOpen(ctx, tenantID)
+		if err != nil {
+			custodyErr = err
 			return
 		}
 		if l.cfg.OnDummyVerify != nil {
 			l.cfg.OnDummyVerify()
 		}
-		_, _ = crypto.VerifyArgon2id(l.dummy, req.Passphrase)
+		_, _ = crypto.VerifyArgon2id(stored, req.Passphrase)
+		secret.Wipe(stored)
 	}) {
 		a.writeHashBusy(w)
 		return
 	}
+	// Accounting runs on a context detached from the request, so a client that
+	// hangs up while the hash is being checked is still counted.
+	acct, cancel := accountingContext(ctx)
+	defer cancel()
+	unavailable := func() { a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable")) }
 	if beginErr != nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+		unavailable()
+		return
+	}
+	if custodyErr != nil {
+		// The check could not be made: nothing is counted, and the person is not
+		// told their passphrase was wrong.
+		if real {
+			_ = a.store.FinishLocalVerification(acct, tenantID, accountKey, pairKey, cookieless, store.LocalVerifyAbandoned, now)
+		}
+		unavailable()
 		return
 	}
 
 	var roles []string
 	if verified {
 		var ok bool
-		if roles, ok = a.localMemberRoles(ctx, tenantID, username); !ok {
+		if roles, ok = a.localMemberRoles(acct, tenantID, username); !ok {
 			verified = false
 		}
 	}
 	if real {
-		_ = a.store.FinishLocalVerification(ctx, tenantID, accountKey, pairKey, verified, now, localAccountWindow)
+		outcome := store.LocalVerifyFailed
+		if verified {
+			outcome = store.LocalVerifySucceeded
+		}
+		if err := a.store.FinishLocalVerification(acct, tenantID, accountKey, pairKey, cookieless, outcome, now); err != nil {
+			unavailable()
+			return
+		}
 	}
 	if !verified {
-		_, _ = a.store.NoteLocalSigninFailure(ctx, tenantID, store.LocalScopeLoginSource, source, now, localThrottleWindow, localLoginSourceLimit)
-		a.noteFailureSummary(ctx, tenantID, "login", now)
+		if !device {
+			if _, err := a.store.NoteLocalSigninFailure(acct, tenantID, store.LocalScopeLoginSource, source, now, localThrottleWindow, localLoginSourceLimit); err != nil {
+				unavailable()
+				return
+			}
+		}
+		if err := a.noteFailureSummary(acct, tenantID, "login", now); err != nil {
+			unavailable()
+			return
+		}
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}
 	if err := a.orch.RecordLocalSignIn(ctx, tenantID, username, now); err != nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+		unavailable()
 		return
 	}
 	if err := a.issueLocalSession(w, r, tenantID, username, roles, now); err != nil {
 		a.writeError(w, err)
 		return
 	}
+	a.setDeviceCookie(ctx, w, r, tenantID, username, now)
 	a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "ok"})
 }
 

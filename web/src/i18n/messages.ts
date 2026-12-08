@@ -2936,7 +2936,8 @@ export const messages = {
   },
   "auth.setup.resetTitle": { defaultMessage: "Reset your passphrase", description: "Heading of the local administrator passphrase reset screen." },
   "auth.setup.resetBody": {
-    defaultMessage: "This link came from the host that runs trstctl. Enter your user name and choose a new passphrase. Resetting ends every session of the account.",
+    defaultMessage:
+      "This link came from the host that runs trstctl. Enter your user name and choose a new passphrase. Resetting ends every session of the account.",
     description: "Explains the passphrase reset screen.",
   },
   "auth.setup.resetAction": { defaultMessage: "Set new passphrase", description: "Submits the local administrator passphrase reset." },
@@ -10495,7 +10496,8 @@ export const messages = {
     description: "Heading of the Operations panel listing uncertain outbox deliveries.",
   },
   "operations.uncertain.description": {
-    defaultMessage: "An external call whose answer was lost may or may not have happened, so suspending, erasing or restoring this tenant is refused until an administrator releases it. Releasing needs the tenant's approval rule.",
+    defaultMessage:
+      "An external call whose answer was lost may or may not have happened, so suspending, erasing or restoring this tenant is refused until an administrator releases it. Releasing needs the tenant's approval rule.",
     description: "Operations panel explanation of uncertain deliveries.",
   },
   "operations.uncertain.unresolved": {
