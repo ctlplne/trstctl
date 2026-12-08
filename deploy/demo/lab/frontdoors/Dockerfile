@@ -1,12 +1,19 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
 ARG TRSTCTL_IMAGE=ctlplne-demo-control:local
-ARG APACHE_IMAGE=httpd:2.4-alpine@sha256:1b766f17b84026429b7cb243317b142921b24432336e798bc881c43f45ed9567
+ARG APACHE_IMAGE=httpd:2.4-alpine3.24@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c498565118b062a10d51e43a5c3a24
 
 FROM ${TRSTCTL_IMAGE} AS trstctl
 FROM ${APACHE_IMAGE}
 
+# Alpine 3.24 supplies PostgreSQL 16. The first five pins update libraries and
+# utilities already in the Apache image to the patched Alpine revisions.
 RUN apk add --no-cache \
+    busybox=1.37.0-r32 \
+    busybox-binsh=1.37.0-r32 \
+    ssl_client=1.37.0-r32 \
+    libexpat=2.11.0-r0 \
+    libxml2=2.13.9-r5 \
     nginx=1.30.8-r2 \
     haproxy=3.4.9-r0 \
     caddy=2.11.9-r0 \
