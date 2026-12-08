@@ -12,23 +12,31 @@ import (
 	"trstctl.com/trstctl/internal/privacy"
 )
 
-// LocalCredential is one local sign-in credential: the Argon2id hash exactly as
-// the auth.local.credential.set event carries it. It is keyed by the
+// LocalCredential is one local sign-in credential: the Argon2id hash as the
+// auth.local.credential.set event carries it (sealed since schema 2). It is keyed by the
 // tenant-bound pseudonymous subject reference, so the table holds no user name.
 type LocalCredential struct {
+	// Hash is the hash of a schema 1 event (clear). SealedHash is the schema 2
+	// hash sealed under the tenant's key; exactly one of them is set.
 	Hash         string
+	SealedHash   []byte
 	SetAt        time.Time
 	ChangeDigest string
 }
 
 // Failure scopes of the ephemeral local_signin_attempts table.
 const (
-	LocalScopeClaimSource  = "claim_source"
-	LocalScopeClaimGlobal  = "claim_global"
-	LocalScopeLoginSource  = "login_source"
-	LocalScopeAccount      = "account"
-	LocalScopeSummaryClaim = "summary_claim"
-	LocalScopeSummaryLogin = "summary_login"
+	LocalScopeClaimSource = "claim_source"
+	LocalScopeClaimGlobal = "claim_global"
+	LocalScopeLoginSource = "login_source"
+	LocalScopeAccount     = "account"
+	// LocalScopeAccountPair is the sign-in backoff of one account from one source
+	// network (key: account reference, "|", source). LocalScopeAccountGlobal is
+	// the account's failures across every network in one minute.
+	LocalScopeAccountPair   = "account_pair"
+	LocalScopeAccountGlobal = "account_global"
+	LocalScopeSummaryClaim  = "summary_claim"
+	LocalScopeSummaryLogin  = "summary_login"
 
 	// localAttemptRetention is how long an idle counter row is kept.
 	localAttemptRetention = 24 * time.Hour
@@ -62,15 +70,18 @@ func LocalAccountBackoff(failures int) time.Duration {
 
 // ApplyLocalCredentialSetTx projects auth.local.credential.set: the subject's
 // credential is this hash from now on.
-func (s *Store) ApplyLocalCredentialSetTx(ctx context.Context, tx pgx.Tx, tenantID, subject, hash, changeDigest string, setAt time.Time) error {
-	if tenantID == "" || subject == "" || hash == "" {
-		return errors.New("store: a local credential needs a tenant, a subject and a hash")
+func (s *Store) ApplyLocalCredentialSetTx(ctx context.Context, tx pgx.Tx, tenantID, subject, hash string, sealedHash []byte, changeDigest string, setAt time.Time) error {
+	if tenantID == "" || subject == "" || (hash == "") == (len(sealedHash) == 0) {
+		return errors.New("store: a local credential needs a tenant, a subject and exactly one of a hash or a sealed hash")
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO local_credentials (tenant_id, subject_ref, hash, set_at, change_digest)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (tenant_id, subject_ref) DO UPDATE SET hash = EXCLUDED.hash,
+	if sealedHash == nil {
+		sealedHash = []byte{}
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO local_credentials (tenant_id, subject_ref, hash, sealed_hash, set_at, change_digest)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (tenant_id, subject_ref) DO UPDATE SET hash = EXCLUDED.hash, sealed_hash = EXCLUDED.sealed_hash,
 		  set_at = EXCLUDED.set_at, change_digest = EXCLUDED.change_digest`,
-		tenantID, privacy.SubjectRef(tenantID, subject), hash, setAt.UTC(), changeDigest)
+		tenantID, privacy.SubjectRef(tenantID, subject), hash, sealedHash, setAt.UTC(), changeDigest)
 	return err
 }
 
@@ -87,10 +98,10 @@ func (s *Store) LocalCredentialFor(ctx context.Context, tenantID, subject string
 		out   LocalCredential
 		found bool
 	)
-	err := s.tenantQueryRow(ctx, tenantID, `SELECT hash, set_at, change_digest FROM local_credentials
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT hash, sealed_hash, set_at, change_digest FROM local_credentials
 		WHERE tenant_id = $1 AND subject_ref = $2`,
 		[]any{tenantID, privacy.SubjectRef(tenantID, subject)}, func(row pgx.Row) error {
-			if err := row.Scan(&out.Hash, &out.SetAt, &out.ChangeDigest); err != nil {
+			if err := row.Scan(&out.Hash, &out.SealedHash, &out.SetAt, &out.ChangeDigest); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return nil
 				}
@@ -102,12 +113,22 @@ func (s *Store) LocalCredentialFor(ctx context.Context, tenantID, subject string
 	return out, found, err
 }
 
-// LocalSignInTenant returns the install's only tenant when it holds at least
-// one local credential: the one place local sign-in can happen. Every other
-// shape (no tenant, several tenants, no credential) is ok=false.
+// LocalSignInTenant returns the tenant that owns the install's local sign-in:
+// the install's first-registered tenant, when it holds at least one local
+// credential. First run creates that tenant and the claim requires it to be the
+// only one, so it is where the administrator's credential lives. A tenant
+// registered later (for example when adopting a provider plane) never changes
+// the answer and is never consulted: local sign-in never crosses tenants.
+// ok=false means no tenant, or no local credential in the first tenant.
 func (s *Store) LocalSignInTenant(ctx context.Context) (string, bool, error) {
-	id, count, err := s.SoleTenantID(ctx)
-	if err != nil || count != 1 {
+	var id string
+	err := s.pool.QueryRow(ctx,
+		//trstctl:system-query — cross-tenant by design: local sign-in names the install's first-registered tenant; it reads one tenant_id (AN-1 exemption).
+		`SELECT tenant_id::text FROM tenants ORDER BY created_at, tenant_id LIMIT 1`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
 		return "", false, err
 	}
 	var present bool
@@ -155,7 +176,7 @@ func (s *Store) InstallClaimState(ctx context.Context, tenantID string) (state, 
 func (s *Store) ActiveSetupSecretTx(ctx context.Context, tx pgx.Tx, tenantID string) (SetupSecret, bool, error) {
 	var out SetupSecret
 	err := tx.QueryRow(ctx, `SELECT secret_id::text, secret_hash, issued_at, expires_at, delivery, status
-		FROM setup_secrets WHERE tenant_id = $1 AND status = 'active'`, tenantID).
+		FROM setup_secrets WHERE tenant_id = $1 AND purpose = 'setup' AND status = 'active'`, tenantID).
 		Scan(&out.SecretID, &out.Hash, &out.IssuedAt, &out.ExpiresAt, &out.Delivery, &out.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SetupSecret{}, false, nil
@@ -286,4 +307,159 @@ func sweepLocalAttempts(ctx context.Context, tx pgx.Tx, tenantID string, now tim
 	_, err := tx.Exec(ctx, `DELETE FROM local_signin_attempts WHERE tenant_id = $1 AND updated_at < $2 AND scope NOT IN ('summary_claim', 'summary_login')`,
 		tenantID, now.Add(-localAttemptRetention).UTC())
 	return err
+}
+
+// BeginLocalVerification atomically decides whether one sign-in attempt may
+// verify the real credential, and reserves the verification. The counter is the
+// account from one source network (pairKey). The attempt may not verify the real
+// hash while that pair is in backoff or another request of the pair is already
+// verifying (the reservation lasts hold). A pair that has itself failed before is
+// also held back while the account has seen globalLimit failures across all
+// networks in globalWindow; a network with no failures of its own is never held
+// back by that, so another network's guessing cannot lock the administrator out.
+// It does the same database work for every account name, known or not.
+func (s *Store) BeginLocalVerification(ctx context.Context, tenantID, accountKey, pairKey string, now time.Time, hold, globalWindow time.Duration, globalLimit int) (bool, error) {
+	real := false
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := sweepLocalAttempts(ctx, tx, tenantID, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO local_signin_attempts (tenant_id, scope, key, failures, window_started_at, updated_at)
+			VALUES ($1, $2, $3, 0, $4, $4) ON CONFLICT (tenant_id, scope, key) DO NOTHING`,
+			tenantID, LocalScopeAccountPair, pairKey, now.UTC()); err != nil {
+			return err
+		}
+		var failures int
+		var blocked *time.Time
+		if err := tx.QueryRow(ctx, `SELECT failures, blocked_until FROM local_signin_attempts
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3 FOR UPDATE`,
+			tenantID, LocalScopeAccountPair, pairKey).Scan(&failures, &blocked); err != nil {
+			return err
+		}
+		var globalFailures int
+		var globalStarted time.Time
+		if err := tx.QueryRow(ctx, `SELECT failures, window_started_at FROM local_signin_attempts
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
+			tenantID, LocalScopeAccountGlobal, accountKey).Scan(&globalFailures, &globalStarted); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		switch {
+		case blocked != nil && blocked.After(now):
+			return nil
+		case failures > 0 && globalFailures >= globalLimit && globalStarted.Add(globalWindow).After(now):
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE local_signin_attempts SET blocked_until = $4, updated_at = $5
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
+			tenantID, LocalScopeAccountPair, pairKey, now.Add(hold).UTC(), now.UTC()); err != nil {
+			return err
+		}
+		real = true
+		return nil
+	})
+	return real, err
+}
+
+// FinishLocalVerification records the outcome of a verification that
+// BeginLocalVerification reserved. A success forgets the pair's failures. A
+// failure counts toward the pair's backoff (LocalAccountBackoff) and toward the
+// account's shared failure window. It does the same work for every account name.
+func (s *Store) FinishLocalVerification(ctx context.Context, tenantID, accountKey, pairKey string, ok bool, now time.Time, globalWindow time.Duration) error {
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if ok {
+			_, err := tx.Exec(ctx, `DELETE FROM local_signin_attempts WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
+				tenantID, LocalScopeAccountPair, pairKey)
+			return err
+		}
+		var failures int
+		if err := tx.QueryRow(ctx, `INSERT INTO local_signin_attempts (tenant_id, scope, key, failures, window_started_at, updated_at)
+			VALUES ($1, $2, $3, 1, $4, $4)
+			ON CONFLICT (tenant_id, scope, key) DO UPDATE SET failures = local_signin_attempts.failures + 1, updated_at = $4
+			RETURNING failures`, tenantID, LocalScopeAccountPair, pairKey, now.UTC()).Scan(&failures); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE local_signin_attempts SET blocked_until = $4
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3`,
+			tenantID, LocalScopeAccountPair, pairKey, now.Add(LocalAccountBackoff(failures)).UTC()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO local_signin_attempts (tenant_id, scope, key, failures, window_started_at, updated_at)
+			VALUES ($1, $2, $3, 1, $4, $4)
+			ON CONFLICT (tenant_id, scope, key) DO UPDATE SET
+			  failures = CASE WHEN local_signin_attempts.window_started_at + make_interval(secs => $5) <= $4
+			                  THEN 1 ELSE local_signin_attempts.failures + 1 END,
+			  window_started_at = CASE WHEN local_signin_attempts.window_started_at + make_interval(secs => $5) <= $4
+			                  THEN $4 ELSE local_signin_attempts.window_started_at END,
+			  updated_at = $4`, tenantID, LocalScopeAccountGlobal, accountKey, now.UTC(), globalWindow.Seconds())
+		return err
+	})
+}
+
+// ClearLocalAccountState forgets every sign-in counter of one account (all
+// source networks and the shared window) and every per-network sign-in
+// throttle of the tenant: the host-side recovery's reset.
+func (s *Store) ClearLocalAccountState(ctx context.Context, tenantID, accountKey string) error {
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM local_signin_attempts WHERE tenant_id = $1 AND (
+			(scope IN ('account', 'account_global') AND key = $2)
+			OR (scope = 'account_pair' AND starts_with(key, $2 || '|'))
+			OR scope = 'login_source')`, tenantID, accountKey)
+		return err
+	})
+}
+
+// ApplyLocalResetIssuedTx projects auth.local.reset_link.issued: a one-time
+// reset secret (its hash) for one account, superseding any live reset secret.
+func (s *Store) ApplyLocalResetIssuedTx(ctx context.Context, tx pgx.Tx, tenantID, secretID, subject, hash string, issuedAt, expiresAt time.Time) error {
+	if tenantID == "" || secretID == "" || subject == "" || hash == "" {
+		return errors.New("store: a reset secret needs a tenant, an id, a subject and a hash")
+	}
+	if err := s.LockInstallClaimTx(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE setup_secrets SET status = $2, ended_at = $3
+		WHERE tenant_id = $1 AND purpose = 'reset' AND status = 'active' AND secret_id <> $4`,
+		tenantID, setupSecretSuperseded, issuedAt.UTC(), secretID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO setup_secrets (tenant_id, secret_id, secret_hash, issued_at, expires_at, delivery, status, purpose, subject_ref)
+		VALUES ($1, $2, $3, $4, $5, 'host', 'active', 'reset', $6) ON CONFLICT (tenant_id, secret_id) DO NOTHING`,
+		tenantID, secretID, hash, issuedAt.UTC(), expiresAt.UTC(), privacy.SubjectRef(tenantID, subject))
+	return err
+}
+
+// ApplyLocalResetConsumedTx projects auth.local.reset_link.consumed.
+func (s *Store) ApplyLocalResetConsumedTx(ctx context.Context, tx pgx.Tx, tenantID, secretID string, at time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE setup_secrets SET status = $3, ended_at = $4
+		WHERE tenant_id = $1 AND secret_id = $2 AND purpose = 'reset' AND status = 'active'`,
+		tenantID, secretID, setupSecretConsumed, at.UTC())
+	return err
+}
+
+// LocalResetSecret is the live reset secret's record: the hash, never the secret.
+type LocalResetSecret struct {
+	SetupSecret
+	SubjectRef string
+}
+
+// ActiveLocalResetSecretTx reads the tenant's live reset secret inside the caller's transaction.
+func (s *Store) ActiveLocalResetSecretTx(ctx context.Context, tx pgx.Tx, tenantID string) (LocalResetSecret, bool, error) {
+	var out LocalResetSecret
+	err := tx.QueryRow(ctx, `SELECT secret_id::text, secret_hash, issued_at, expires_at, delivery, status, subject_ref
+		FROM setup_secrets WHERE tenant_id = $1 AND purpose = 'reset' AND status = 'active'`, tenantID).
+		Scan(&out.SecretID, &out.Hash, &out.IssuedAt, &out.ExpiresAt, &out.Delivery, &out.Status, &out.SubjectRef)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LocalResetSecret{}, false, nil
+	}
+	return out, err == nil, err
+}
+
+// ActiveLocalResetSecret reads the tenant's live reset secret record.
+func (s *Store) ActiveLocalResetSecret(ctx context.Context, tenantID string) (out LocalResetSecret, found bool, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var e error
+		out, found, e = s.ActiveLocalResetSecretTx(ctx, tx, tenantID)
+		return e
+	})
+	return out, found, err
 }

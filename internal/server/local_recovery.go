@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/app"
+	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/firstrun"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/secrets"
+	"trstctl.com/trstctl/internal/store"
+
+	"github.com/google/uuid"
+)
+
+// LocalResetOptions names the account whose local sign-in is recovered.
+type LocalResetOptions struct {
+	Username string
+}
+
+// LocalResetResult is what the host command shows. Link holds the one-time
+// secret in its fragment; the caller wipes it.
+type LocalResetResult struct {
+	Link        []byte
+	ExpiresAt   time.Time
+	Fingerprint string
+}
+
+// RunLocalSigninReset is the host-side recovery for a locked-out or forgotten
+// local administrator passphrase (`trstctl admin local-signin reset <username>`).
+// It reaches the datastore exactly as `trstctl token create` does: it opens the
+// configured datastore and event store itself, so with external PostgreSQL it
+// can run beside the service, and with the bundled PostgreSQL or embedded event
+// store the service must be stopped first. It needs no HTTP credential: custody
+// of the host is the authority, and the audit event names the actor
+// trstctl:local-recovery.
+//
+// It clears the account's failure counters and issues a single-use reset
+// secret the same way the setup secret is issued: the same 26-symbol format,
+// only its hash stored (in an event and the read model), valid for
+// setup.secret_ttl (60 minutes by default). The link is returned to the caller
+// to print once; it is never logged. Using the link sets a new passphrase and
+// ends every session of the account.
+func RunLocalSigninReset(ctx context.Context, cfg *config.Config, opts LocalResetOptions) (*LocalResetResult, error) {
+	username, ok := api.NormalizeLocalUsername(opts.Username)
+	if !ok {
+		return nil, errors.New("local-signin reset: the user name must be 3 to 64 letters, digits or . _ @ -")
+	}
+	ttl, err := cfg.Setup.SecretTTLDuration()
+	if err != nil {
+		return nil, err
+	}
+	logger := slog.New(slog.NewTextHandler(discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
+	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if stopPG != nil {
+			_ = stopPG()
+		}
+	}()
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: open store: %w", err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		return nil, fmt.Errorf("local-signin reset: migrate: %w", err)
+	}
+	tenantID, found, err := st.LocalSignInTenant(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: %w", err)
+	}
+	if !found {
+		return nil, errors.New("local-signin reset: this install has no local administrator (no passphrase credential exists)")
+	}
+	if _, have, err := st.LocalCredentialFor(ctx, tenantID, username); err != nil {
+		return nil, fmt.Errorf("local-signin reset: %w", err)
+	} else if !have {
+		return nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
+	}
+
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: audit signing key: %w", err)
+	}
+	defer signerRuntime.Close()
+	kek, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: load credential KEK: %w", err)
+	}
+	defer kek.Destroy()
+	core, err := newRunTenantCustodyCore(cfg, st, kek, signerRuntime.signer)
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: tenant result protection: %w", err)
+	}
+	log, protection, err := openConfiguredEventSourceWithCustody(ctx, cfg, st, auditKey, true, nil, core)
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: open event log: %w", err)
+	}
+	defer func() { _ = protection.Close() }()
+	defer func() { _ = log.Close() }()
+	svc := app.New(log, st, core.protector)
+	defer svc.Close()
+	projector, err := catchUpReadModel(ctx, Deps{
+		Store: st, Log: log, TenantCrypto: core.access,
+		AuditSigningKey: auditKey, eventProtection: protection,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: catch up read model: %w", err)
+	}
+	protection.attachAdmissionProjector(projector)
+
+	canonical, err := firstrun.GenerateSecret()
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: generate the reset secret: %w", err)
+	}
+	defer secret.Wipe(canonical)
+	now := time.Now().UTC()
+	expires := now.Add(ttl)
+	orch := orchestrator.NewOrchestrator(log, st, nil)
+
+	// As in token create: wait for a live projector's event-protection lock, and
+	// retry only while the callback has not run, so one secret is issued once.
+	window := time.NewTimer(30 * time.Second)
+	defer window.Stop()
+	for {
+		entered := false
+		err := st.WithTenantEventProtection(ctx, tenantID, func(protected context.Context) error {
+			entered = true
+			if err := st.ClearLocalAccountState(protected, tenantID, privacy.SubjectRef(tenantID, username)); err != nil {
+				return err
+			}
+			return orch.IssueLocalReset(protected, tenantID, username, uuid.NewString(), firstrun.Hash(canonical), now, expires)
+		})
+		if err == nil {
+			break
+		}
+		if entered || !errors.Is(err, store.ErrDatastoreBusy) {
+			return nil, fmt.Errorf("local-signin reset: record the reset link: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("local-signin reset: wait for tenant event protection: %w", ctx.Err())
+		case <-window.C:
+			return nil, fmt.Errorf("local-signin reset: tenant event protection stayed busy for 30s: %w", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+
+	settings := FirstRunSettingsFromConfig(cfg)
+	runner := &firstRunner{settings: settings}
+	grouped := firstrun.Group(canonical)
+	defer secret.Wipe(grouped)
+	base := runner.linkBase()
+	link := make([]byte, 0, len(base)+len("/setup#reset=&user=")+len(grouped)+len(username))
+	link = append(link, base...)
+	link = append(link, "/setup#reset="...)
+	link = append(link, grouped...)
+	link = append(link, "&user="...)
+	link = append(link, username...)
+	out := &LocalResetResult{Link: link, ExpiresAt: expires}
+	if settings.TLSEnabled {
+		if fp, err := ServerCertFingerprint(cfg.Server.TLS); err == nil {
+			out.Fingerprint = fp
+		}
+	}
+	return out, nil
+}

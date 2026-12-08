@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -28,6 +29,7 @@ func TestTenantKeyDomainCiphertextMigrationStagesAreFixed(t *testing.T) {
 		"secret_shares.sealed",
 		"vault_cubbyhole.sealed",
 		"slack_installs.sealed_bot_token",
+		"local_credentials.sealed_hash",
 		"pam_recording_uploads.sealed",
 		"dynamic_secret_leases.sealed_preparation",
 		"dynamic_secret_leases.sealed_credential",
@@ -179,6 +181,51 @@ func TestCR030SlackBotTokenRewrapsBeforeOldKEKRetires(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLocalCredentialSealedHashRewrapsBeforeOldKEKRetires(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "local-credential"}); err != nil {
+		t.Fatal(err)
+	}
+	// The database is shared with other rewrap tests: leave no sealed row behind.
+	t.Cleanup(func() {
+		_ = st.WithTenant(context.Background(), tenantA, func(tx pgx.Tx) error {
+			return st.ApplyLocalCredentialRemovedTx(context.Background(), tx, tenantA, "alice")
+		})
+	})
+	deployment := migrationTestKEK(t, 0x73)
+	next := migrationTestKEK(t, 0x74)
+	domain := []byte("tenant-key-domain:local-credential")
+	aad := []byte("trstctl/local-credential/v1\x00" + tenantA + "\x00alice")
+	sealed, err := seal.Seal(deployment, []byte("$argon2id$stub"), aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return st.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", "", sealed, "digest", time.Now().UTC())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rewriter, err := tenantseal.NewHistoryRewrapper(deployment, next, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stage = "local_credentials.sealed_hash"
+	changed, err := st.RewriteTenantKeyDomainCiphertextStage(ctx, tenantA, stage,
+		func(before []byte) ([]byte, bool, error) { return rewriter.Transform("postgres."+stage, 1, before) })
+	if err != nil || changed != 1 {
+		t.Fatalf("local credential rewrap changed=%d err=%v, want 1/nil", changed, err)
+	}
+	cred, ok, err := st.LocalCredentialFor(ctx, tenantA, "alice")
+	if err != nil || !ok {
+		t.Fatalf("credential: %v %v", ok, err)
+	}
+	opened, err := seal.OpenDomain(next, cred.SealedHash, aad, domain)
+	if err != nil || !bytes.Equal(opened, []byte("$argon2id$stub")) {
+		t.Fatalf("sealed hash did not open under the new key after the old KEK retired: %v", err)
 	}
 }
 

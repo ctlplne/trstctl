@@ -142,7 +142,7 @@ func TestLocalCredentialsAreTenantIsolated(t *testing.T) {
 	seedTwoTenants(t, s)
 	now := time.Now().UTC().Truncate(time.Second)
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", "$argon2id$stub", "digest", now)
+		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", "$argon2id$stub", nil, "digest", now)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -173,15 +173,149 @@ func TestLocalCredentialsAreTenantIsolated(t *testing.T) {
 	}); err == nil {
 		t.Error("B wrote a credential row for A")
 	}
-	// Local sign-in belongs to a single-organization install only: with two
-	// tenants there is no sole tenant to sign in to.
+	// Local sign-in belongs to the first-registered tenant, whichever tenants
+	// exist: it is tenantA only if tenantA holds the credential and is first.
+	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || !ok || id != tenantA {
+		t.Fatalf("LocalSignInTenant with two tenants = %q %v %v, want the first tenant (A)", id, ok, err)
+	}
+	// A credential in a later tenant never makes it the sign-in tenant: local
+	// sign-in does not cross tenants.
+	if err := s.WithTenant(ctx, tenantB, func(tx pgx.Tx) error {
+		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantB, "bob", "$argon2id$stub-b", nil, "digest", now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error { return s.ApplyLocalCredentialRemovedTx(ctx, tx, tenantA, "alice") }); err != nil {
+		t.Fatal(err)
+	}
 	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || ok {
-		t.Fatalf("LocalSignInTenant with two tenants = %q %v %v, want not ok", id, ok, err)
+		t.Fatalf("LocalSignInTenant with a credential only in the second tenant = %q %v %v, want not ok", id, ok, err)
+	}
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", "$argon2id$stub", nil, "digest", now)
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error { return s.ApplyLocalCredentialRemovedTx(ctx, tx, tenantA, "alice") }); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := s.LocalCredentialFor(ctx, tenantA, "alice"); ok {
 		t.Fatal("a removed credential is still readable")
+	}
+}
+
+func TestLocalVerificationBackoffIsPerAccountAndNetwork(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	seedTwoTenants(t, s)
+	now := time.Now().UTC().Truncate(time.Second)
+	const account = "acct-pair"
+	attacker, admin := account+"|203.0.113.7", account+"|198.51.100.9"
+	begin := func(pair string, at time.Time) bool {
+		t.Helper()
+		real, err := s.BeginLocalVerification(ctx, tenantA, account, pair, at, 10*time.Second, time.Minute, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return real
+	}
+	// The attacker's network fails until it is in backoff.
+	for i := 0; i < store.LocalFreeFailures+1; i++ {
+		if !begin(attacker, now) {
+			t.Fatalf("attempt %d of the attacker's network was held back too early", i+1)
+		}
+		if err := s.FinishLocalVerification(ctx, tenantA, account, attacker, false, now, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if begin(attacker, now) {
+		t.Fatal("the attacker's network is in backoff yet may verify the real credential")
+	}
+	// A network with no failures of its own is never held back, and success forgets its pair.
+	if !begin(admin, now) {
+		t.Fatal("a clean network was refused because another network failed")
+	}
+	if err := s.FinishLocalVerification(ctx, tenantA, account, admin, true, now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	// The first LocalFreeFailures of a network cost no wait.
+	other := account + "|192.0.2.1"
+	for i := 0; i < store.LocalFreeFailures; i++ {
+		if !begin(other, now) {
+			t.Fatalf("free failure %d was held back", i+1)
+		}
+		if err := s.FinishLocalVerification(ctx, tenantA, account, other, false, now, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !begin(other, now) {
+		t.Fatal("the failure after the free ones was held back before it was made")
+	}
+	// The attacker's backoff ends by itself (a delay, never a lock).
+	if !begin(attacker, now.Add(store.LocalBackoffCap+time.Second)) {
+		t.Fatal("backoff did not end")
+	}
+	// Reset clears every counter of the account, networks included.
+	if err := s.ClearLocalAccountState(ctx, tenantA, account); err != nil {
+		t.Fatal(err)
+	}
+	if !begin(attacker, now) {
+		t.Fatal("reset left the attacker's backoff in place")
+	}
+}
+
+func TestLocalVerificationReservationIsAtomic(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	seedTwoTenants(t, s)
+	now := time.Now().UTC().Truncate(time.Second)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	real := 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := s.BeginLocalVerification(ctx, tenantA, "acct-atomic", "acct-atomic|203.0.113.7", now, 10*time.Second, time.Minute, 20)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if ok {
+				mu.Lock()
+				real++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if real != 1 {
+		t.Fatalf("%d parallel requests of one network verified the real credential, want exactly 1", real)
+	}
+}
+
+func TestLocalVerificationAccountBudgetOnlySlowsNetworksThatAlreadyFailed(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	seedTwoTenants(t, s)
+	now := time.Now().UTC().Truncate(time.Second)
+	// 25 networks fail once each: the account's shared window is over its budget.
+	for i := 0; i < 25; i++ {
+		pair := "acct-budget|net" + string(rune('a'+i))
+		if _, err := s.BeginLocalVerification(ctx, tenantA, "acct-budget", pair, now, time.Second, time.Minute, 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishLocalVerification(ctx, tenantA, "acct-budget", pair, false, now, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, _ := s.BeginLocalVerification(ctx, tenantA, "acct-budget", "acct-budget|neta", now, time.Second, time.Minute, 20); ok {
+		t.Fatal("a network that already failed verified the real credential over the account budget")
+	}
+	if ok, _ := s.BeginLocalVerification(ctx, tenantA, "acct-budget", "acct-budget|brand-new", now, time.Second, time.Minute, 20); !ok {
+		t.Fatal("a network with no failures was refused by the account budget")
+	}
+	if ok, _ := s.BeginLocalVerification(ctx, tenantA, "acct-budget", "acct-budget|neta", now.Add(2*time.Minute), time.Second, time.Minute, 20); !ok {
+		t.Fatal("the account budget never reopened")
 	}
 }

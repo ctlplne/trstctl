@@ -240,6 +240,9 @@ type Deps struct {
 	// AuthLocal switches on the local passphrase sign-in and the first-administrator
 	// claim (auth.local). The zero value leaves them off.
 	AuthLocal config.AuthLocal
+	// PublicOrigin is server.public_origin: the one origin browsers use. The
+	// first-administrator claim and local sign-in accept only it.
+	PublicOrigin string
 	// ManagedKeyFactory is supplied only by the tagged EE attach seam when the
 	// Enterprise BYOK feature is licensed and configured. Nil leaves the
 	// /api/v1/managed-keys/* surface unmounted, so Community receives 404.

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { Setup, codeFromFragment } from "@/pages/Setup";
+import { Setup, codeFromFragment, resetFromFragment } from "@/pages/Setup";
 
 const { meMock } = vi.hoisted(() => ({ meMock: vi.fn() }));
 vi.mock("@/lib/bootstrapApi", async (orig) => ({
@@ -146,6 +146,60 @@ describe("claim this install", () => {
     await fill(user);
     await user.click(screen.getByRole("button", { name: "Create administrator" }));
     expect(await screen.findByText(/already set up/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to sign-in" })).toHaveAttribute("href", "/login");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("shows the code field after a failed claim so the person can retry", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ detail: "x" }), { status: 401 }));
+    mount();
+    const user = userEvent.setup();
+    expect(screen.queryByLabelText(/Setup code/)).toBeNull();
+    await fill(user);
+    await user.click(screen.getByRole("button", { name: "Create administrator" }));
+    expect(await screen.findByText(/setup code was not accepted/)).toBeInTheDocument();
+    const field = await screen.findByLabelText(/Setup code/);
+    expect((field as HTMLInputElement).value).toBe("");
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: "claimed" }), { status: 200 }));
+    await user.type(field, CODE);
+    await fill(user);
+    await user.click(screen.getByRole("button", { name: "Create administrator" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/wizard"));
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).code).toBe(CODE);
+  });
+
+  it("keeps the code after a throttle or a server error", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ detail: "x" }), { status: 429 }));
+    mount();
+    const user = userEvent.setup();
+    await fill(user);
+    await user.click(screen.getByRole("button", { name: "Create administrator" }));
+    expect(await screen.findByText(/Too many attempts/)).toBeInTheDocument();
+    expect(((await screen.findByLabelText(/Setup code/)) as HTMLInputElement).value).toBe(CODE);
+  });
+});
+
+describe("reset a passphrase", () => {
+  const RESET = "#reset=ABCDE-FGHJK-MNPQR-STVWX-YZ0123&user=first.admin";
+
+  it("reads the reset code and user name from the fragment only", () => {
+    expect(resetFromFragment(RESET)).toEqual({ code: CODE, user: "first.admin" });
+    expect(resetFromFragment("#code=" + CODE)).toEqual({ code: "", user: "" });
+    expect(resetFromFragment("#reset=%E0%A4%A")).toEqual({ code: "", user: "" });
+  });
+
+  it("posts to the reset route and sends the person to sign in", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: "reset" }), { status: 200 }));
+    mount(RESET);
+    const user = userEvent.setup();
+    expect((await screen.findByLabelText(/Administrator user name/)) as HTMLInputElement).toHaveValue("first.admin");
+    await user.type(screen.getByLabelText(/^Passphrase/), "a brand new passphrase");
+    await user.type(screen.getByLabelText(/Confirm passphrase/), "a brand new passphrase");
+    await user.click(screen.getByRole("button", { name: "Set new passphrase" }));
+    expect(await screen.findByText(/was reset/)).toBeInTheDocument();
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe("/auth/local/reset");
+    expect(JSON.parse(String(options?.body))).toEqual({ code: CODE, username: "first.admin", passphrase: "a brand new passphrase" });
     expect(screen.getByRole("link", { name: "Go to sign-in" })).toHaveAttribute("href", "/login");
     expect(assign).not.toHaveBeenCalled();
   });

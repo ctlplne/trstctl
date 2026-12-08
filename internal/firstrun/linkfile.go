@@ -3,7 +3,6 @@
 package firstrun
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -48,7 +47,9 @@ func WriteLinkFile(path string, l Link) error {
 	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory needs the owner execute bit; 0700 is owner-only (CWE-732)
 		return err
 	}
-	var body bytes.Buffer
+	// Preallocated so writing never grows (and so never leaves a copy of) the
+	// buffer; it is wiped once written.
+	body := bytes.NewBuffer(make([]byte, 0, len(l.URL)+len(l.Fingerprint)+256))
 	body.WriteString("trstctl first administrator setup link. It works once and expires at the time below.\n")
 	body.WriteString(linkPrefix)
 	body.Write(l.URL)
@@ -88,36 +89,42 @@ var ErrNoLink = errors.New("firstrun: no setup link file")
 
 // ReadLinkFile reads the link file. The caller wipes the returned URL.
 func ReadLinkFile(path string) (Link, error) {
-	f, err := os.Open(path) // #nosec G304 -- operator-configured setup link path (CWE-22)
+	raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured setup link path (CWE-22)
 	if errors.Is(err, os.ErrNotExist) {
 		return Link{}, ErrNoLink
 	}
 	if err != nil {
 		return Link{}, err
 	}
-	defer func() { _ = f.Close() }()
+	// The file holds the link: it is parsed as bytes and wiped, never held as a string.
+	defer secret.Wipe(raw)
+	if len(raw) > 16<<10 {
+		return Link{}, errors.New("firstrun: setup link file is too large")
+	}
 	var l Link
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 4096), 16<<10)
-	for sc.Scan() {
-		line := sc.Text()
+	for rest := raw; len(rest) > 0; {
+		line := rest
+		if i := bytes.IndexByte(rest, '\n'); i >= 0 {
+			line, rest = rest[:i], rest[i+1:]
+		} else {
+			rest = nil
+		}
 		switch {
-		case strings.HasPrefix(line, linkPrefix):
-			l.URL = []byte(strings.TrimPrefix(line, linkPrefix))
-		case strings.HasPrefix(line, expiresPrefix):
-			t, err := time.Parse(time.RFC3339, strings.TrimPrefix(line, expiresPrefix))
+		case bytes.HasPrefix(line, []byte(linkPrefix)):
+			l.URL = append([]byte(nil), bytes.TrimSuffix(line[len(linkPrefix):], []byte("\r"))...)
+		case bytes.HasPrefix(line, []byte(expiresPrefix)):
+			t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(line[len(expiresPrefix):])))
 			if err != nil {
+				l.Wipe()
 				return Link{}, fmt.Errorf("firstrun: setup link file has an unreadable expiry: %w", err)
 			}
 			l.ExpiresAt = t
-		case strings.HasPrefix(line, fingerprintPrefix):
-			l.Fingerprint = strings.TrimPrefix(line, fingerprintPrefix)
+		case bytes.HasPrefix(line, []byte(fingerprintPrefix)):
+			l.Fingerprint = strings.TrimSpace(string(line[len(fingerprintPrefix):]))
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return Link{}, err
-	}
 	if len(l.URL) == 0 || l.ExpiresAt.IsZero() {
+		l.Wipe()
 		return Link{}, errors.New("firstrun: setup link file is incomplete")
 	}
 	return l, nil

@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -30,6 +31,10 @@ type Setup struct {
 	// LinkFile is where a start without a terminal writes the link. The
 	// `trstctl setup-link` command reads this same file.
 	LinkFile string `json:"link_file,omitempty"`
+	// ClaimLoopbackOnly, when true, accepts the first-administrator claim only
+	// from a client whose address is loopback (the machine itself, or through a
+	// trusted proxy that reports one). It is off by default.
+	ClaimLoopbackOnly bool `json:"claim_loopback_only,omitempty"`
 }
 
 const (
@@ -142,4 +147,28 @@ func validateAuthLocalConfig(c *Config) []error {
 		errs = append(errs, errors.New("auth.session_secret_file must not be empty while auth.local.enabled is true"))
 	}
 	return errs
+}
+
+// PublicOrigin is a parsed server.public_origin.
+type PublicOrigin struct {
+	Scheme string // "http" or "https"
+	Host   string // host or host:port exactly as configured, lower case
+}
+
+// String renders scheme://host[:port].
+func (o PublicOrigin) String() string { return o.Scheme + "://" + o.Host }
+
+// ParsePublicOrigin validates server.public_origin. The empty string is valid
+// and yields the zero value.
+func ParsePublicOrigin(raw string) (PublicOrigin, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return PublicOrigin{}, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Hostname() == "" {
+		return PublicOrigin{}, fmt.Errorf("server.public_origin %q must be scheme://host[:port] with http or https and no path", raw)
+	}
+	return PublicOrigin{Scheme: u.Scheme, Host: strings.ToLower(u.Host)}, nil
 }

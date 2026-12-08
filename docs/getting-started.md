@@ -207,7 +207,9 @@ setup secret for the first administrator. Only a hash of the secret is stored: t
 secret is never written to the log, an event or a support bundle. How you get it
 depends on where the service runs:
 
-- **A terminal.** The service prints `https://<host>:<port>/setup#code=<secret>`
+- **A terminal.** (Not a container's pseudo-terminal: a log driver captures that, so a
+  container writes the link file below unless `TRSTCTL_SETUP_PRINT_LINK=always`.)
+  The service prints `https://<host>:<port>/setup#code=<secret>`
   to the terminal, the server certificate's SHA-256 fingerprint, and a note that
   the browser warning is expected for the built-in certificate. The secret sits in
   the URL fragment, so a browser never sends it to the server.
@@ -226,6 +228,15 @@ the old one. `GET /setup/status` answers `{"state":"unclaimed"}`, `claimed` or
 `disabled` and nothing else. Set `TRSTCTL_SETUP_FIRST_RUN=off` for a provider or
 multi-organization deployment: nothing is registered and no link is issued.
 
+#### If the administrator is locked out or forgets the passphrase
+
+On the host, run `trstctl admin local-signin reset <username>`. It prints a
+single-use link (valid 60 minutes) that sets a new passphrase and ends the account's
+sessions; with the bundled PostgreSQL or the embedded event store, stop the service
+first, as for `trstctl token create`. The
+[configuration reference](configuration.md#local-sign-in-the-first-administrator)
+has the details.
+
 #### Claim the install
 
 Open the link. The page, **Claim this install**, takes the setup code from the
@@ -243,7 +254,11 @@ From then on the sign-in page offers **Sign in with passphrase**; the link is
 spent, `GET /setup/status` answers `claimed`, and `trstctl setup-link` says so.
 A wrong, expired or already used code is refused with one message that does not
 say which, and does not use the code up, so a typo costs nothing; after ten
-failed attempts from one network the page waits a few minutes. The
+failed attempts from one network the page waits a few minutes for that network (a
+correct code is never refused, and the code field stays on the page after a
+failure so you can retry). To accept the claim only from the machine itself, set
+`TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY=true`. Behind a name or proxy, set
+`TRSTCTL_SERVER_PUBLIC_ORIGIN` to the address people open. The
 [configuration reference](configuration.md#local-sign-in-the-first-administrator)
 has the routes, the waits after wrong passphrases, and how an install with an
 identity provider differs.

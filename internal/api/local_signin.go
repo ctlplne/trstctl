@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -33,13 +36,24 @@ import (
 // is bounded.
 
 const (
-	// localClaimSourceLimit and localClaimGlobalLimit are the failed-claim
-	// budgets per source network and per install in one localThrottleWindow.
+	// localClaimSourceLimit is the failed-claim budget per source network in one
+	// localThrottleWindow. There is no install-wide budget: it could only ever
+	// deny the real claim, and a 130-bit code needs no help against guessing.
 	localClaimSourceLimit = 10
-	localClaimGlobalLimit = 100
 	// localLoginSourceLimit is the failed-sign-in budget per source network.
 	localLoginSourceLimit = 30
 	localThrottleWindow   = 10 * time.Minute
+	// localVerifyHold is how long a started verification reserves its account and
+	// source network, so parallel requests of one network verify once. The outcome
+	// replaces it at once; this only bounds a crash.
+	localVerifyHold = 10 * time.Second
+	// localAccountWindow and localAccountGlobalLimit bound the real verifications
+	// that networks which have already failed get across all networks: after
+	// localAccountGlobalLimit failures of one account in localAccountWindow, a
+	// network with failures of its own waits for the window to end. A network with
+	// none is never held back.
+	localAccountWindow      = time.Minute
+	localAccountGlobalLimit = 20
 	// localSummaryEvery is how often failures are summarized into one event.
 	localSummaryEvery = time.Hour
 	// localStepUpWindow is how recent a sign-in must be to change the passphrase.
@@ -75,6 +89,17 @@ type LocalSignInConfig struct {
 	// LinkFile is the setup link file the claim removes once the install is
 	// claimed (setup.link_file). Empty skips it.
 	LinkFile string
+	// Seal and Open protect the stored Argon2id hash under the tenant's key
+	// (the deployment's key custody, through internal/crypto); the event and the
+	// read model hold only the sealed bytes. Both are required.
+	Seal func(ctx context.Context, tenantID string, plaintext, aad []byte) ([]byte, error)
+	Open func(ctx context.Context, tenantID string, sealed, aad []byte) ([]byte, error)
+	// PublicOrigin is server.public_origin (scheme://host[:port]). When set, the
+	// two public POSTs accept only that Origin and that Host.
+	PublicOrigin string
+	// ClaimLoopbackOnly is setup.claim_loopback_only: the claim is accepted only
+	// from a loopback client address.
+	ClaimLoopbackOnly bool
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	// OnDummyVerify, when set, is called each time a sign-in does the stand-in
@@ -95,6 +120,10 @@ type localSignIn struct {
 	cfg   LocalSignInConfig
 	sem   chan struct{}
 	dummy []byte
+	// failed is set when the stand-in hash could not be made: every sign-in then
+	// fails closed, because answering unknown users without hashing would make the
+	// user name an oracle.
+	failed bool
 }
 
 func newLocalSignIn(cfg *LocalSignInConfig) *localSignIn {
@@ -109,9 +138,15 @@ func newLocalSignIn(cfg *LocalSignInConfig) *localSignIn {
 	l.sem = make(chan struct{}, n)
 	// The stand-in is hashed with the same parameters as a real credential, so
 	// verifying against it costs what verifying a real one costs.
-	if seed, err := crypto.RandomBytes(24); err == nil {
-		l.dummy, _ = crypto.HashArgon2id(seed, l.cfg.HashParams)
-		secret.Wipe(seed)
+	seed, err := crypto.RandomBytes(24)
+	if err != nil {
+		l.failed = true
+		return l
+	}
+	l.dummy, err = crypto.HashArgon2id(seed, l.cfg.HashParams)
+	secret.Wipe(seed)
+	if err != nil || len(l.dummy) == 0 {
+		l.failed = true
 	}
 	return l
 }
@@ -135,6 +170,18 @@ func (l *localSignIn) acquire() bool {
 
 func (l *localSignIn) release() { <-l.sem }
 
+// withSlot runs fn holding one hashing slot and reports false, without running
+// it, when none is free. The slot is released by defer, so it is returned on
+// every path, a panic included.
+func (l *localSignIn) withSlot(fn func()) bool {
+	if !l.acquire() {
+		return false
+	}
+	defer l.release()
+	fn()
+	return true
+}
+
 // localSecret carries a passphrase or setup code as wiped bytes, decoded
 // without a Go string (see ldapPassword).
 type localSecret = ldapPassword
@@ -154,14 +201,21 @@ type localSignInResponse struct {
 	Status string `json:"status"`
 }
 
-// requireSameOriginJSON is the pre-session CSRF defense for the two public
-// POSTs, which have no session cookie to double-submit against. A cross-site
-// form or script cannot make a request that is JSON, carries this server's own
-// Origin, and (when the browser says) is Sec-Fetch-Site same-origin.
+// requireSameOriginJSON is the pre-session CSRF defense for the public POSTs,
+// which have no session cookie to double-submit against. A cross-site form or
+// script cannot make a request that is JSON, carries this server's own Origin,
+// and (when the browser says) is Sec-Fetch-Site same-origin. The Host must also
+// be one this server answers to: server.public_origin when set, otherwise (over
+// plain HTTP) only a loopback name, so a DNS-rebinding page cannot pass by
+// pointing its own name at this server.
 func (a *API) requireSameOriginJSON(w http.ResponseWriter, r *http.Request) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		a.writeProblem(w, problem.New(http.StatusUnsupportedMediaType, "content type must be application/json"))
+		return false
+	}
+	if detail := a.preSessionHostRefusal(r); detail != "" {
+		a.writeProblem(w, problem.New(http.StatusForbidden, detail))
 		return false
 	}
 	if !a.sameOrigin(r) {
@@ -175,9 +229,55 @@ func (a *API) requireSameOriginJSON(w http.ResponseWriter, r *http.Request) bool
 	return true
 }
 
-// sameOrigin reports whether the Origin header names exactly this request's
-// own origin: the scheme the deployment serves (https under TLS) and the
-// request's Host. A missing, "null" or different Origin is not the same origin.
+// publicOrigin is the parsed server.public_origin; ok is false when none is set.
+func (a *API) publicOrigin() (scheme, host string, ok bool) {
+	if a.localSignIn == nil || strings.TrimSpace(a.localSignIn.cfg.PublicOrigin) == "" {
+		return "", "", false
+	}
+	u, err := url.Parse(strings.TrimSpace(a.localSignIn.cfg.PublicOrigin))
+	if err != nil || u.Host == "" {
+		return "", "", false
+	}
+	return strings.ToLower(u.Scheme), strings.ToLower(u.Host), true
+}
+
+// canonicalHostPort lowercases host and drops the scheme's default port.
+func canonicalHostPort(host, scheme string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	def := ":80"
+	if scheme == "https" {
+		def = ":443"
+	}
+	return strings.TrimSuffix(host, def)
+}
+
+// preSessionHostRefusal explains why the request's Host is not one the public
+// POSTs answer to, or returns "" when it is.
+func (a *API) preSessionHostRefusal(r *http.Request) string {
+	if scheme, host, ok := a.publicOrigin(); ok {
+		if canonicalHostPort(r.Host, scheme) != canonicalHostPort(host, scheme) {
+			return "this server is reached at its public origin (server.public_origin); use that address"
+		}
+		return ""
+	}
+	if a.auth != nil && a.auth.Secure {
+		return ""
+	}
+	hostname := r.Host
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		hostname = h
+	}
+	hostname = strings.Trim(strings.ToLower(hostname), "[]")
+	if ip := net.ParseIP(hostname); hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") || (ip != nil && ip.IsLoopback()) {
+		return ""
+	}
+	return "sign-in over plain HTTP is accepted only at a loopback address unless server.public_origin names this server's address"
+}
+
+// sameOrigin reports whether the Origin header names exactly this server's own
+// origin: server.public_origin when set, otherwise the scheme the deployment
+// serves (https under TLS) and the request's Host. A missing, "null" or
+// different Origin is not the same origin.
 func (a *API) sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" || origin == "null" {
@@ -186,6 +286,10 @@ func (a *API) sameOrigin(r *http.Request) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
 		return false
+	}
+	if scheme, host, ok := a.publicOrigin(); ok {
+		return strings.EqualFold(u.Scheme, scheme) &&
+			canonicalHostPort(u.Host, scheme) == canonicalHostPort(host, scheme)
 	}
 	scheme := "http"
 	if a.auth != nil && a.auth.Secure {
@@ -262,18 +366,37 @@ func changeDigest(key, subject string) string {
 	return crypto.SHA256Hex([]byte(changeDigestDomain + subject + "\x00" + key))
 }
 
-// hashPassphrase hashes within a hashing slot, or reports that none is free.
-func (a *API) hashPassphrase(pass []byte) (hash string, busy bool, err error) {
-	if !a.localSignIn.acquire() {
-		return "", true, nil
+// hashAndSealPassphrase hashes the passphrase within a hashing slot (busy when
+// none is free) and seals the encoded hash under the tenant's key, bound to the
+// tenant and subject. Only the sealed bytes leave this function.
+func (a *API) hashAndSealPassphrase(ctx context.Context, tenantID, subject string, pass []byte) (sealed []byte, busy bool, err error) {
+	l := a.localSignIn
+	if l.cfg.Seal == nil {
+		return nil, false, errors.New("api: local sign-in has no key custody to seal the credential")
 	}
-	defer a.localSignIn.release()
-	encoded, err := crypto.HashArgon2id(pass, a.localSignIn.cfg.HashParams)
-	if err != nil {
-		return "", false, err
+	var encoded []byte
+	var hashErr error
+	if !l.withSlot(func() { encoded, hashErr = crypto.HashArgon2id(pass, l.cfg.HashParams) }) {
+		return nil, true, nil
 	}
 	defer secret.Wipe(encoded)
-	return string(encoded), false, nil
+	if hashErr != nil {
+		return nil, false, hashErr
+	}
+	sealed, err = l.cfg.Seal(ctx, tenantID, encoded, projections.LocalCredentialAAD(tenantID, subject))
+	return sealed, false, err
+}
+
+// credentialHash returns the Argon2id hash of a stored credential, opened from
+// its sealed form (or read directly from a schema 1 record). The caller wipes it.
+func (a *API) credentialHash(ctx context.Context, tenantID, subject string, cred store.LocalCredential) ([]byte, error) {
+	if len(cred.SealedHash) == 0 {
+		return []byte(cred.Hash), nil
+	}
+	if a.localSignIn.cfg.Open == nil {
+		return nil, errors.New("api: local sign-in has no key custody to open the credential")
+	}
+	return a.localSignIn.cfg.Open(ctx, tenantID, cred.SealedHash, projections.LocalCredentialAAD(tenantID, subject))
 }
 
 func (a *API) writeHashBusy(w http.ResponseWriter) {
@@ -321,6 +444,11 @@ func (a *API) noteFailureSummary(ctx context.Context, tenantID, kind string, now
 
 // setupClaim serves POST /setup/claim: the one-time setup code, a user name and
 // a passphrase make the first administrator and sign them in.
+//
+// The code is verified first (one SHA-256 and a constant-time compare), so a
+// correct code always proceeds whatever the throttles say. Only failures are
+// counted, per source network, and a source over its budget gets 429 for a wrong
+// code. There is no install-wide budget: it could only deny the real claim.
 func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
@@ -331,6 +459,10 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, l := r.Context(), a.localSignIn
 	now := l.now()
+	if l.failed {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
+		return
+	}
 	state, err := a.setupStatus(ctx)
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
@@ -340,23 +472,15 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusNotFound, "no such resource"))
 		return
 	}
+	source := specialRouteSource(requestClientIP(r))
+	if l.cfg.ClaimLoopbackOnly && !clientIsLoopback(requestClientIP(r)) {
+		a.writeProblem(w, problem.New(http.StatusForbidden, "setup is accepted only from this machine (setup.claim_loopback_only); open the setup link on the host itself"))
+		return
+	}
 	tenantID, count, err := a.store.SoleTenantID(ctx)
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
 		return
-	}
-	source := specialRouteSource(requestClientIP(r))
-	if count == 1 {
-		until, err := a.localBlockedUntil(ctx, tenantID, now,
-			[2]string{store.LocalScopeClaimSource, source}, [2]string{store.LocalScopeClaimGlobal, ""})
-		if err != nil {
-			a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
-			return
-		}
-		if until.After(now) {
-			a.writeThrottled(w, until, now)
-			return
-		}
 	}
 	var req setupClaimRequest
 	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
@@ -387,10 +511,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	digest := claimDigest(idemKey, username, req.Code)
-	failed := func() {
-		a.noteClaimFailure(ctx, tenantID, source, now)
-		a.writeProblem(w, problem.New(http.StatusUnauthorized, localClaimFailureDetail))
-	}
+	failed := func() { a.refuseClaimCode(ctx, w, tenantID, store.LocalScopeClaimSource, source, now) }
 	if state == "claimed" {
 		a.claimOnClaimedInstall(ctx, w, tenantID, digest, failed)
 		return
@@ -402,7 +523,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		failed()
 		return
 	}
-	hash, busy, err := a.hashPassphrase(req.Passphrase)
+	sealed, busy, err := a.hashAndSealPassphrase(ctx, tenantID, username, req.Passphrase)
 	switch {
 	case busy:
 		a.writeHashBusy(w)
@@ -411,9 +532,10 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	defer secret.Wipe(sealed)
 	err = a.orch.ClaimInstall(ctx, orchestrator.ClaimInstallInput{
 		TenantID: tenantID, Username: username, Presented: req.Code,
-		PassphraseHash: hash, ClaimDigest: digest, Now: now,
+		SealedHash: sealed, ClaimDigest: digest, Now: now,
 	})
 	switch {
 	case errors.Is(err, orchestrator.ErrClaimRefused):
@@ -439,6 +561,34 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "claimed"})
 }
 
+// clientIsLoopback reports whether a client address is a loopback address.
+func clientIsLoopback(ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	return err == nil && addr.Unmap().IsLoopback()
+}
+
+// refuseClaimCode answers a code that was not accepted: 429 while the source
+// network is over its failure budget, otherwise the one generic 401 and the
+// failure counted. The two never reveal why the code failed.
+func (a *API) refuseClaimCode(ctx context.Context, w http.ResponseWriter, tenantID, scope, source string, now time.Time) {
+	a.refuseClaimCodeWith(ctx, w, tenantID, scope, source, now, localClaimFailureDetail)
+}
+
+func (a *API) refuseClaimCodeWith(ctx context.Context, w http.ResponseWriter, tenantID, scope, source string, now time.Time, detail string) {
+	until, err := a.store.LocalSigninBlockedUntil(ctx, tenantID, scope, source, now)
+	if err != nil {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "setup is unavailable"))
+		return
+	}
+	if until.After(now) {
+		a.writeThrottled(w, until, now)
+		return
+	}
+	_, _ = a.store.NoteLocalSigninFailure(ctx, tenantID, scope, source, now, localThrottleWindow, localClaimSourceLimit)
+	a.noteFailureSummary(ctx, tenantID, "claim", now)
+	a.writeProblem(w, problem.New(http.StatusUnauthorized, detail))
+}
+
 // claimOnClaimedInstall answers a claim that arrives after the install is
 // claimed. The claim's own retry (same Idempotency-Key, user name and code) is
 // told so and has no second effect; anything else gets the generic 401. Neither mints a session.
@@ -455,14 +605,6 @@ func (a *API) claimOnClaimedInstall(ctx context.Context, w http.ResponseWriter, 
 	// Not the claim's own retry: the same body as a wrong, expired or consumed
 	// code, so a caller learns nothing about which it was.
 	failed()
-}
-
-// noteClaimFailure counts one failed claim per source network and per install
-// and toward the hourly summary. It never changes the setup secret.
-func (a *API) noteClaimFailure(ctx context.Context, tenantID, source string, now time.Time) {
-	_, _ = a.store.NoteLocalSigninFailure(ctx, tenantID, store.LocalScopeClaimSource, source, now, localThrottleWindow, localClaimSourceLimit)
-	_, _ = a.store.NoteLocalSigninFailure(ctx, tenantID, store.LocalScopeClaimGlobal, "", now, localThrottleWindow, localClaimGlobalLimit)
-	a.noteFailureSummary(ctx, tenantID, "claim", now)
 }
 
 // issueLocalSession mints the browser session of a verified local sign-in
@@ -484,9 +626,19 @@ func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID
 	return nil
 }
 
+// invalidAccountSubject stands in for a user name that is not a valid name, so a
+// malformed name costs the same database work as a well-formed one.
+const invalidAccountSubject = "\x00invalid"
+
 // authLocalLogin serves POST /auth/local/login. Every failure of the
 // credential, whatever its cause, answers the same generic 401 and costs the
-// same hashing work.
+// same hashing and database work, for a known name or not.
+//
+// The backoff is kept per account and source network, so one network's failures
+// delay only that network; a per-account budget across networks slows
+// distributed guessing but never refuses a network that has not itself failed.
+// An install with no local credential answers 401 at once: nothing there can be
+// signed in, and /auth/methods already says so.
 func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
@@ -496,6 +648,11 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, l := r.Context(), a.localSignIn
+	if l.failed {
+		// No stand-in hash: answering unknown users fast would reveal which exist.
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+		return
+	}
 	now := l.now()
 	var req localLoginRequest
 	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
@@ -510,56 +667,66 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
 		return
 	}
-	source := specialRouteSource(requestClientIP(r))
-	accountKey := ""
-	if tenantOK && nameOK {
-		accountKey = privacy.SubjectRef(tenantID, username)
-	}
-	if tenantOK {
-		until, err := a.localBlockedUntil(ctx, tenantID, now, [2]string{store.LocalScopeLoginSource, source})
-		if err != nil {
-			a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
-			return
-		}
-		if until.After(now) {
-			a.writeThrottled(w, until, now)
-			return
-		}
-	}
-
-	// Look the account up, and decide whether this request verifies a real
-	// credential or the stand-in. An unknown account, a malformed user name and
-	// an account in backoff all verify the stand-in, so they cost the same.
-	var cred store.LocalCredential
-	haveCred, inBackoff := false, false
-	if tenantOK && nameOK {
-		if cred, haveCred, err = a.store.LocalCredentialFor(ctx, tenantID, username); err != nil {
-			a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
-			return
-		}
-		if haveCred {
-			until, err := a.localBlockedUntil(ctx, tenantID, now, [2]string{store.LocalScopeAccount, accountKey})
-			if err != nil {
-				a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
-				return
-			}
-			inBackoff = until.After(now)
-		}
-	}
-	if !l.acquire() {
-		a.writeHashBusy(w)
+	if !tenantOK {
+		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}
-	verified := false
-	if haveCred && !inBackoff {
-		verified, _ = crypto.VerifyArgon2id([]byte(cred.Hash), req.Passphrase)
-	} else {
+	source := specialRouteSource(requestClientIP(r))
+	until, err := a.localBlockedUntil(ctx, tenantID, now, [2]string{store.LocalScopeLoginSource, source})
+	if err != nil {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+		return
+	}
+	if until.After(now) {
+		a.writeThrottled(w, until, now)
+		return
+	}
+
+	lookupName := invalidAccountSubject
+	if nameOK {
+		lookupName = username
+	}
+	accountKey := privacy.SubjectRef(tenantID, lookupName)
+	pairKey := accountKey + "|" + source
+	cred, haveCred, err := a.store.LocalCredentialFor(ctx, tenantID, lookupName)
+	if err != nil {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+		return
+	}
+
+	// One hashing slot covers the reservation and the verification. Whether this
+	// request verifies the real credential or the stand-in (an unknown name, a
+	// malformed name, a network in backoff and a parallel request of the same
+	// network all verify the stand-in) is decided atomically in the database, so
+	// no two requests of one network verify the real hash at once.
+	var real, verified bool
+	var beginErr error
+	if !l.withSlot(func() {
+		real, beginErr = a.store.BeginLocalVerification(ctx, tenantID, accountKey, pairKey, now,
+			localVerifyHold, localAccountWindow, localAccountGlobalLimit)
+		if beginErr != nil {
+			return
+		}
+		if real && haveCred && nameOK {
+			stored, err := a.credentialHash(ctx, tenantID, username, cred)
+			if err == nil {
+				verified, _ = crypto.VerifyArgon2id(stored, req.Passphrase)
+			}
+			secret.Wipe(stored)
+			return
+		}
 		if l.cfg.OnDummyVerify != nil {
 			l.cfg.OnDummyVerify()
 		}
 		_, _ = crypto.VerifyArgon2id(l.dummy, req.Passphrase)
+	}) {
+		a.writeHashBusy(w)
+		return
 	}
-	l.release()
+	if beginErr != nil {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+		return
+	}
 
 	var roles []string
 	if verified {
@@ -568,14 +735,12 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 			verified = false
 		}
 	}
+	if real {
+		_ = a.store.FinishLocalVerification(ctx, tenantID, accountKey, pairKey, verified, now, localAccountWindow)
+	}
 	if !verified {
-		if tenantOK {
-			_, _ = a.store.NoteLocalSigninFailure(ctx, tenantID, store.LocalScopeLoginSource, source, now, localThrottleWindow, localLoginSourceLimit)
-			if haveCred && !inBackoff {
-				_, _ = a.store.NoteLocalAccountFailure(ctx, tenantID, accountKey, now)
-			}
-			a.noteFailureSummary(ctx, tenantID, "login", now)
-		}
+		_, _ = a.store.NoteLocalSigninFailure(ctx, tenantID, store.LocalScopeLoginSource, source, now, localThrottleWindow, localLoginSourceLimit)
+		a.noteFailureSummary(ctx, tenantID, "login", now)
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}
@@ -583,7 +748,6 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
 		return
 	}
-	_ = a.store.ClearLocalSigninFailures(ctx, tenantID, store.LocalScopeAccount, accountKey)
 	if err := a.issueLocalSession(w, r, tenantID, username, roles, now); err != nil {
 		a.writeError(w, err)
 		return
@@ -604,3 +768,13 @@ func (a *API) localMemberRoles(ctx context.Context, tenantID, username string) (
 	}
 	return roles, true
 }
+
+// NormalizeLocalUsername is the user-name rule of the local sign-in (lower
+// case, 3 to 64 letters, digits and . _ @ -), for host-side commands that name
+// an account.
+func NormalizeLocalUsername(raw string) (string, bool) { return localUsername(raw) }
+
+// LocalChangeDigest is the digest a passphrase change with this Idempotency-Key
+// records on the credential. Tests use it to stage a change that committed but
+// did not finish; nothing else needs it.
+func LocalChangeDigest(key, subject string) string { return changeDigest(key, subject) }

@@ -12,8 +12,8 @@ import (
 )
 
 // Local sign-in events: the administrator's passphrase kept in this control
-// plane. The credential event carries the Argon2id hash exactly as
-// api_token.created carries a token hash; it never carries the passphrase.
+// plane. The credential event carries the Argon2id hash sealed under the tenant's
+// key (schema 2); it never carries the passphrase and never the hash in clear.
 const (
 	// EventLocalCredentialSet records that a subject's local credential is this
 	// hash from now on: at the first-administrator claim, or at a passphrase change.
@@ -27,24 +27,51 @@ const (
 	// sign-ins and claims. A failure is never an event of its own. Audit
 	// evidence only; no read model.
 	EventLocalSignInFailuresSummary = "auth.local.signin_failures_summary"
+	// EventLocalResetIssued records a host-issued passphrase reset link for one
+	// account: its hash and expiry, never the secret. EventLocalResetConsumed
+	// records that the link was used.
+	EventLocalResetIssued   = "auth.local.reset_link.issued"
+	EventLocalResetConsumed = "auth.local.reset_link.consumed"
 )
 
 // Why a local credential was set.
 const (
 	LocalCredentialReasonClaim  = "claim"
 	LocalCredentialReasonChange = "change"
+	LocalCredentialReasonReset  = "reset"
 )
 
-// LocalCredentialSet is the payload of auth.local.credential.set.
+// LocalCredentialSetSealedSchemaVersion is the schema of auth.local.credential.set
+// that carries the Argon2id hash sealed under the tenant's key. Schema 1 carried
+// the hash in clear, which any audit reader could crack offline; writers emit
+// schema 2 and readers still accept schema 1 from an earlier data directory.
+const LocalCredentialSetSealedSchemaVersion = 2
+
+// LocalCredentialSet is the payload of auth.local.credential.set (schema 2).
 type LocalCredentialSet struct {
 	Subject string `json:"subject"`
-	// Hash is the encoded Argon2id hash ($argon2id$...), never the passphrase.
-	Hash   string    `json:"hash"`
-	SetAt  time.Time `json:"set_at"`
-	Reason string    `json:"reason"`
+	// SealedHash is the encoded Argon2id hash ($argon2id$...) sealed under the
+	// tenant's key with LocalCredentialAAD; never the passphrase, never in clear.
+	SealedHash []byte    `json:"sealed_hash"`
+	SetAt      time.Time `json:"set_at"`
+	Reason     string    `json:"reason"`
 	// ChangeDigest recognizes a retry of the same change: a domain-separated
 	// SHA-256 over the Idempotency-Key and the subject. Empty for a claim.
 	ChangeDigest string `json:"change_digest"`
+}
+
+// localCredentialSetV1 is schema 1 of auth.local.credential.set: the hash in clear.
+type localCredentialSetV1 struct {
+	Subject      string    `json:"subject"`
+	Hash         string    `json:"hash"`
+	SetAt        time.Time `json:"set_at"`
+	Reason       string    `json:"reason"`
+	ChangeDigest string    `json:"change_digest"`
+}
+
+// LocalCredentialAAD binds a sealed local credential to its tenant and subject.
+func LocalCredentialAAD(tenantID, subject string) []byte {
+	return []byte("trstctl/local-credential/v1\x00" + tenantID + "\x00" + subject)
 }
 
 // LocalCredentialRemoved is the payload of auth.local.credential.removed.
@@ -69,27 +96,63 @@ type LocalSignInFailuresSummary struct {
 	To       time.Time `json:"to"`
 }
 
+// LocalResetIssued is the payload of auth.local.reset_link.issued.
+type LocalResetIssued struct {
+	SecretID  string    `json:"secret_id"`
+	Subject   string    `json:"subject"`
+	Hash      string    `json:"hash"`
+	IssuedAt  time.Time `json:"issued_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// LocalResetConsumed is the payload of auth.local.reset_link.consumed.
+type LocalResetConsumed struct {
+	SecretID   string    `json:"secret_id"`
+	Subject    string    `json:"subject"`
+	ConsumedAt time.Time `json:"consumed_at"`
+}
+
 func init() {
-	for _, t := range []string{EventLocalCredentialSet, EventLocalCredentialRemoved, EventLocalSignInSucceeded, EventLocalSignInFailuresSummary} {
+	for _, t := range []string{EventLocalResetIssued, EventLocalResetConsumed, EventLocalCredentialSet, EventLocalCredentialRemoved, EventLocalSignInSucceeded, EventLocalSignInFailuresSummary} {
 		knownSchemaVersions[t] = map[int]bool{1: true}
 	}
+	knownSchemaVersions[EventLocalCredentialSet][LocalCredentialSetSealedSchemaVersion] = true
 }
 
 // applyLocalSignInTx projects the credential events and accepts the audit-only ones.
 func (p *Projector) applyLocalSignInTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
 	switch e.Type {
 	case EventLocalCredentialSet:
+		if e.SchemaVersion < LocalCredentialSetSealedSchemaVersion {
+			var pl localCredentialSetV1
+			if err := decode(e, &pl); err != nil {
+				return true, err
+			}
+			return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, pl.Hash, nil, pl.ChangeDigest, pl.SetAt)
+		}
 		var pl LocalCredentialSet
 		if err := decode(e, &pl); err != nil {
 			return true, err
 		}
-		return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, pl.Hash, pl.ChangeDigest, pl.SetAt)
+		return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, "", pl.SealedHash, pl.ChangeDigest, pl.SetAt)
 	case EventLocalCredentialRemoved:
 		var pl LocalCredentialRemoved
 		if err := decode(e, &pl); err != nil {
 			return true, err
 		}
 		return true, p.store.ApplyLocalCredentialRemovedTx(ctx, tx, e.TenantID, pl.Subject)
+	case EventLocalResetIssued:
+		var pl LocalResetIssued
+		if err := decode(e, &pl); err != nil {
+			return true, err
+		}
+		return true, p.store.ApplyLocalResetIssuedTx(ctx, tx, e.TenantID, pl.SecretID, pl.Subject, pl.Hash, pl.IssuedAt, pl.ExpiresAt)
+	case EventLocalResetConsumed:
+		var pl LocalResetConsumed
+		if err := decode(e, &pl); err != nil {
+			return true, err
+		}
+		return true, p.store.ApplyLocalResetConsumedTx(ctx, tx, e.TenantID, pl.SecretID, pl.ConsumedAt)
 	case EventLocalSignInSucceeded:
 		var pl LocalSignInSucceeded
 		return true, decode(e, &pl)
@@ -104,14 +167,27 @@ func (p *Projector) applyLocalSignInTx(ctx context.Context, tx pgx.Tx, e events.
 // which is personal data (exact, like a member's subject); the hash is opaque,
 // like a token hash.
 func localSignInPrivacyPolicies() map[string]events.PrivacyEventPolicy {
+	return localSignInPrivacyPoliciesFor(1)
+}
+
+func localSignInPrivacyPoliciesFor(version int) map[string]events.PrivacyEventPolicy {
 	const (
 		exact  = events.PrivacyFieldIdentityExact
 		opaque = events.PrivacyFieldOpaqueExact
 	)
+	credField := "/hash"
+	if version >= LocalCredentialSetSealedSchemaVersion {
+		credField = "/sealed_hash"
+	}
 	return map[string]events.PrivacyEventPolicy{
 		EventLocalCredentialSet: privacyRules(
-			privacyRule("/subject", exact), privacyRule("/hash", opaque), privacyRule("/set_at", opaque),
+			privacyRule("/subject", exact), privacyRule(credField, opaque), privacyRule("/set_at", opaque),
 			privacyRule("/reason", opaque), privacyRule("/change_digest", opaque)),
+		EventLocalResetIssued: privacyRules(
+			privacyRule("/secret_id", opaque), privacyRule("/subject", exact), privacyRule("/hash", opaque),
+			privacyRule("/issued_at", opaque), privacyRule("/expires_at", opaque)),
+		EventLocalResetConsumed: privacyRules(
+			privacyRule("/secret_id", opaque), privacyRule("/subject", exact), privacyRule("/consumed_at", opaque)),
 		EventLocalCredentialRemoved: privacyRules(
 			privacyRule("/subject", exact), privacyRule("/removed_at", opaque), privacyRule("/reason", opaque)),
 		EventLocalSignInSucceeded: privacyRules(
@@ -126,10 +202,15 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 	for t, p := range localSignInPrivacyPolicies() {
 		policies[privacyEventPolicyKey{t, 1}] = p
 	}
+	policies[privacyEventPolicyKey{EventLocalCredentialSet, LocalCredentialSetSealedSchemaVersion}] =
+		localSignInPrivacyPoliciesFor(LocalCredentialSetSealedSchemaVersion)[EventLocalCredentialSet]
 }
 
 func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
-	shapes[privacyEventPolicyKey{EventLocalCredentialSet, 1}] = privacyPayloadShape[LocalCredentialSet]()
+	shapes[privacyEventPolicyKey{EventLocalCredentialSet, 1}] = privacyPayloadShape[localCredentialSetV1]()
+	shapes[privacyEventPolicyKey{EventLocalCredentialSet, LocalCredentialSetSealedSchemaVersion}] = privacyPayloadShape[LocalCredentialSet]()
+	shapes[privacyEventPolicyKey{EventLocalResetIssued, 1}] = privacyPayloadShape[LocalResetIssued]()
+	shapes[privacyEventPolicyKey{EventLocalResetConsumed, 1}] = privacyPayloadShape[LocalResetConsumed]()
 	shapes[privacyEventPolicyKey{EventLocalCredentialRemoved, 1}] = privacyPayloadShape[LocalCredentialRemoved]()
 	shapes[privacyEventPolicyKey{EventLocalSignInSucceeded, 1}] = privacyPayloadShape[LocalSignInSucceeded]()
 	shapes[privacyEventPolicyKey{EventLocalSignInFailuresSummary, 1}] = privacyPayloadShape[LocalSignInFailuresSummary]()

@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +15,10 @@ import (
 var fastHash = crypto.Argon2idParams{MemoryKiB: 64, Iterations: 1, Parallelism: 1}
 
 func TestLocalHashPoolIsBoundedAndAnswersBusyWithoutWaiting(t *testing.T) {
-	a := &API{localSignIn: newLocalSignIn(&LocalSignInConfig{MaxConcurrentHashes: 2, HashParams: fastHash})}
+	a := &API{localSignIn: newLocalSignIn(&LocalSignInConfig{MaxConcurrentHashes: 2, HashParams: fastHash,
+		Seal: func(_ context.Context, _ string, plaintext, _ []byte) ([]byte, error) {
+			return append([]byte("sealed:"), plaintext...), nil
+		}})}
 	first := a.localSignIn.acquire()
 	second := a.localSignIn.acquire()
 	if !first || !second {
@@ -24,7 +28,7 @@ func TestLocalHashPoolIsBoundedAndAnswersBusyWithoutWaiting(t *testing.T) {
 		t.Fatal("a third slot was granted over the bound")
 	}
 	// With the pool full, hashing reports busy at once; it does not queue.
-	if _, busy, err := a.hashPassphrase([]byte("a long enough passphrase")); !busy || err != nil {
+	if _, busy, err := a.hashAndSealPassphrase(context.Background(), "tenant", "alice", []byte("a long enough passphrase")); !busy || err != nil {
 		t.Fatalf("busy=%v err=%v, want busy", busy, err)
 	}
 	rec := httptest.NewRecorder()
@@ -33,7 +37,7 @@ func TestLocalHashPoolIsBoundedAndAnswersBusyWithoutWaiting(t *testing.T) {
 		t.Fatalf("busy answer = %d %v", rec.Code, rec.Header())
 	}
 	a.localSignIn.release()
-	if hash, busy, err := a.hashPassphrase([]byte("a long enough passphrase")); busy || err != nil || !strings.HasPrefix(hash, "$argon2id$") {
+	if hash, busy, err := a.hashAndSealPassphrase(context.Background(), "tenant", "alice", []byte("a long enough passphrase")); busy || err != nil || !strings.HasPrefix(string(hash), "sealed:$argon2id$") {
 		t.Fatalf("after a release: %q busy=%v err=%v", hash, busy, err)
 	}
 	a.localSignIn.release()
@@ -91,7 +95,8 @@ func TestLocalUsernameNormalizes(t *testing.T) {
 }
 
 func TestPreSessionCSRFCases(t *testing.T) {
-	a := &API{}
+	// The Host check is its own test; here the server's public origin is the test host.
+	a := &API{localSignIn: &localSignIn{cfg: LocalSignInConfig{PublicOrigin: "http://trstctl.test"}}}
 	req := func(mut func(*http.Request)) int {
 		r := httptest.NewRequest(http.MethodPost, "http://trstctl.test/auth/local/login", strings.NewReader("{}"))
 		r.Header.Set("Content-Type", "application/json")

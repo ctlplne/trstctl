@@ -1179,6 +1179,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	590: true, // TestMigrationDataContentBackfills/0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup
 	548: true, // TestMigrationDataContentBackfills/0548_discovery_sources_start_without_a_configurer
 	547: true, // TestMigrationDataContentBackfills/0547_mdm_poll_schedules_start_without_a_configurer
 	546: true, // TestMigrationDataContentBackfills/0546_adcs_posture_rows_start_without_a_source
@@ -2641,6 +2642,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup", testMigration0590LocalCredentialsKeepTheirHash)
 	t.Run("0548_discovery_sources_start_without_a_configurer", testMigration0548DiscoverySourcesStartWithoutAConfigurer)
 	t.Run("0547_mdm_poll_schedules_start_without_a_configurer", testMigration0547MDMPollSchedulesStartWithoutAConfigurer)
 	t.Run("0546_adcs_posture_rows_start_without_a_source", testMigration0546ADCSPostureRowsStartWithoutASource)
@@ -7366,4 +7368,49 @@ func testMigration0565NotificationChannelEndpointStartsClear(t *testing.T) {
 				t.Fatalf("0565 sealed or rewrote a historical endpoint: rows=%d want=%d clear=%t", rows, want, clear)
 			}
 		})
+}
+
+// 0590 adds the sealed hash column and the secret purpose: an existing credential
+// keeps its (schema 1) hash with no sealed hash, and an existing setup secret
+// becomes the setup purpose with no subject.
+func testMigration0590LocalCredentialsKeepTheirHash(t *testing.T) {
+	ctx := context.Background()
+	prefix, target := splitMigrationsAtVersion(t, 590)
+	dsn := createFreshMigrationDatabase(t)
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect pre-0590 database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	for i, tenant := range []string{tenantA, tenantB} {
+		if _, err := pool.Exec(ctx, `INSERT INTO local_credentials (tenant_id, subject_ref, hash, set_at, change_digest)
+			VALUES ($1, $2, $3, now(), '')`, tenant, strings.Repeat("a", 64), "$argon2id$v=19$m=64,t=1,p=1$c2FsdA$aGFzaA"); err != nil {
+			t.Fatalf("seed pre-0590 credential: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO setup_secrets (tenant_id, secret_id, secret_hash, issued_at, expires_at, delivery, status)
+			VALUES ($1, $2, $3, now(), now() + interval '1 hour', 'file', 'active')`,
+			tenant, "59000000-0000-4000-8000-00000000000"+string(rune('1'+i)), strings.Repeat("c", 64)); err != nil {
+			t.Fatalf("seed pre-0590 setup secret: %v", err)
+		}
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	var kept, empty int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE hash LIKE '$argon2id$%'), count(*) FILTER (WHERE sealed_hash = ''::bytea)
+		FROM local_credentials`).Scan(&kept, &empty); err != nil || kept != 2 || empty != 2 {
+		t.Fatalf("0590 credentials kept=%d unsealed=%d, want 2 and 2 (err=%v)", kept, empty, err)
+	}
+	var setup int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM setup_secrets WHERE purpose = 'setup' AND subject_ref = '' AND status = 'active'`).Scan(&setup); err != nil || setup != 2 {
+		t.Fatalf("0590 setup secrets purpose=setup rows=%d, want 2 (err=%v)", setup, err)
+	}
+	// A reset secret may now live beside the setup secret; a second active reset may not.
+	insert := `INSERT INTO setup_secrets (tenant_id, secret_id, secret_hash, issued_at, expires_at, delivery, status, purpose, subject_ref)
+		VALUES ($1, $2, $3, now(), now() + interval '1 hour', 'host', 'active', 'reset', $4)`
+	if _, err := pool.Exec(ctx, insert, tenantA, "59000000-0000-4000-8000-000000000011", strings.Repeat("d", 64), strings.Repeat("a", 64)); err != nil {
+		t.Fatalf("a reset secret beside the setup secret: %v", err)
+	}
+	if _, err := pool.Exec(ctx, insert, tenantA, "59000000-0000-4000-8000-000000000012", strings.Repeat("e", 64), strings.Repeat("a", 64)); err == nil {
+		t.Fatal("two active reset secrets were allowed for one tenant")
+	}
 }

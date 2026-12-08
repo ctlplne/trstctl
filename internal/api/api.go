@@ -912,6 +912,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	// issuer, so they exist only when the composition attached sessions.
 	if a.localSignIn != nil && a.auth != nil && a.auth.Sessions != nil && a.store != nil && a.orch != nil {
 		mux.HandleFunc("POST /auth/local/login", a.authLocalLogin)
+		mux.HandleFunc("POST /auth/local/reset", a.authLocalReset)
 		if a.setupStatus != nil {
 			mux.HandleFunc("POST /setup/claim", a.setupClaim)
 		}
@@ -2168,7 +2169,9 @@ func (a *API) sessionRoleNames(ctx context.Context, sess auth.Session) ([]string
 			// People and roles, the access API and SCIM can narrow access as well
 			// as widen it. Sign-in roles (a tenant mapping or default_roles) apply
 			// only while the member record names none.
-			if namesRole(roles) {
+			if namesRole(roles) || sess.Source == "local" {
+				// A local session's roles are only ever the member record's, so
+				// emptying the record takes the access away at once.
 				roleNames = nil
 			}
 			roleNames = mergeRoleNames(roleNames, roles)

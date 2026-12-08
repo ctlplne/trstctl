@@ -185,9 +185,21 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 		}
 		options = append(options, api.WithAuth(*base))
 		if localEnabled {
-			local := api.LocalSignInConfig{MaxConcurrentHashes: d.AuthLocal.MaxConcurrentHashes}
+			local := api.LocalSignInConfig{
+				MaxConcurrentHashes: d.AuthLocal.MaxConcurrentHashes,
+				PublicOrigin:        d.PublicOrigin,
+				// The administrator's hash is sealed under the tenant's key (the
+				// deployment key custody) before it reaches an event.
+				Seal: func(ctx context.Context, tenantID string, plaintext, aad []byte) ([]byte, error) {
+					return sealTenantValue(ctx, d.TenantCrypto, d.KEK, tenantID, plaintext, aad)
+				},
+				Open: func(ctx context.Context, tenantID string, sealed, aad []byte) ([]byte, error) {
+					return openTenantValue(ctx, d.TenantCrypto, d.KEK, tenantID, sealed, aad)
+				},
+			}
 			if d.FirstRun != nil {
 				local.LinkFile = d.FirstRun.Setup.LinkFile
+				local.ClaimLoopbackOnly = d.FirstRun.Setup.ClaimLoopbackOnly
 			}
 			options = append(options, api.WithLocalSignIn(local))
 		}

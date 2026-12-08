@@ -31,6 +31,27 @@ export function codeFromFragment(hash: string): string {
   return "";
 }
 
+/** resetFromFragment reads a passphrase-reset link's fragment
+ * (#reset=CODE&user=NAME), issued on the host by
+ * `trstctl admin local-signin reset`. Like the setup code it stays in the
+ * fragment, so it never reaches a server log or a Referer header. */
+export function resetFromFragment(hash: string): { code: string; user: string } {
+  const fragment = hash.startsWith("#") ? hash.slice(1) : hash;
+  const out = { code: "", user: "" };
+  for (const part of fragment.split("&")) {
+    const [key, ...rest] = part.split("=");
+    if (key !== "reset" && key !== "user") continue;
+    try {
+      const value = decodeURIComponent(rest.join("="));
+      if (key === "reset") out.code = value;
+      else out.user = value;
+    } catch {
+      /* an unreadable value is treated as absent */
+    }
+  }
+  return out;
+}
+
 /** newIdempotencyKey is random and works on a plain-HTTP origin, where
  * crypto.randomUUID is unavailable (it needs a secure context). */
 function newIdempotencyKey(): string {
@@ -45,7 +66,12 @@ const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
  * control of the server with the setup link and chooses a passphrase. Nothing
  * secret is kept in localStorage, sessionStorage, the URL or the query string. */
 export function Setup() {
-  const [initialCode] = useState(() => codeFromFragment(window.location.hash));
+  const [resetLink] = useState(() => resetFromFragment(window.location.hash));
+  const isReset = resetLink.code !== "";
+  const [initialCode] = useState(() => (isReset ? resetLink.code : codeFromFragment(window.location.hash)));
+  // After a failed submit the code field is shown, so the person can retype or
+  // correct it: the fragment is already gone from the address bar.
+  const [codeFailed, setCodeFailed] = useState(false);
   // One Idempotency-Key per opened form, so a retry after a lost response is
   // recognized by the server instead of repeating the claim.
   const [idempotencyKey] = useState(newIdempotencyKey);
@@ -79,16 +105,19 @@ export function Setup() {
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { code: initialCode, username: "", passphrase: "", confirm: "" },
+    defaultValues: { code: initialCode, username: resetLink.user, passphrase: "", confirm: "" },
   });
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [alreadyDone, setAlreadyDone] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
 
   const submit = handleSubmit(async (values) => {
     setSubmitError(null);
     let claimed = false;
+    let lastStatus = 0;
+    let finished = false;
     try {
-      const response = await fetch("/setup/claim", {
+      const response = await fetch(isReset ? "/auth/local/reset" : "/setup/claim", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
@@ -96,10 +125,17 @@ export function Setup() {
         headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({ code: values.code, username: values.username, passphrase: values.passphrase }),
       });
+      lastStatus = response.status;
+      if (response.ok && isReset) {
+        setResetDone(true);
+        finished = true;
+        return;
+      }
       if (response.ok) {
         const body = (await response.json().catch(() => null)) as { status?: string } | null;
         if (body?.status === "already_set_up") {
           setAlreadyDone(true);
+          finished = true;
           return;
         }
         await bootstrapApi.me();
@@ -123,8 +159,12 @@ export function Setup() {
     } catch {
       setSubmitError(translateNow("auth.setup.unavailable"));
     } finally {
-      // Drop the secrets from the form state whatever happened.
-      reset({ code: "", username: values.username, passphrase: "", confirm: "" });
+      // Drop the secrets from the form state whatever happened. The code field is
+      // shown again after a failure; a code the server did not accept is cleared,
+      // one that failed for another reason is kept so a retry needs no retyping.
+      const keepCode = !claimed && !finished && lastStatus !== 401 && lastStatus !== 0 ? values.code : "";
+      if (!claimed && !finished) setCodeFailed(true);
+      reset({ code: keepCode, username: values.username, passphrase: "", confirm: "" });
       values.code = "";
       values.passphrase = "";
       values.confirm = "";
@@ -141,15 +181,22 @@ export function Setup() {
           <BrandMark size="md" />
           <div>
             <Eyebrow as="p">{translateNow("auth.login.eyebrow")}</Eyebrow>
-            <h1 className="text-heading font-semibold tracking-tight">{translateNow("auth.setup.title")}</h1>
+            <h1 className="text-heading font-semibold tracking-tight">{translateNow(isReset ? "auth.setup.resetTitle" : "auth.setup.title")}</h1>
           </div>
         </div>
         <Card className="border-border/90 shadow-elevation1">
           <CardHeader>
-            <CardTitle>{translateNow("auth.setup.title")}</CardTitle>
+            <CardTitle>{translateNow(isReset ? "auth.setup.resetTitle" : "auth.setup.title")}</CardTitle>
           </CardHeader>
           <CardContent>
-            {alreadyDone ? (
+            {resetDone ? (
+              <div className="space-y-4" role="status">
+                <p className="text-body">{translateNow("auth.setup.resetDone")}</p>
+                <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
+                  {translateNow("auth.setup.toSignIn")}
+                </Link>
+              </div>
+            ) : alreadyDone ? (
               <div className="space-y-4" role="status">
                 <p className="text-body">{translateNow("auth.setup.alreadyDone")}</p>
                 <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
@@ -158,9 +205,9 @@ export function Setup() {
               </div>
             ) : (
               <form className="space-y-4" onSubmit={submit} noValidate>
-                <p className="text-body text-muted-foreground">{translateNow("auth.setup.body")}</p>
+                <p className="text-body text-muted-foreground">{translateNow(isReset ? "auth.setup.resetBody" : "auth.setup.body")}</p>
                 <fieldset disabled={isSubmitting} className="space-y-4">
-                  {!initialCode && (
+                  {(!initialCode || codeFailed) && (
                     <Field label={translateNow("auth.setup.code")} description={translateNow("auth.setup.codeHelp")} error={errors.code?.message} required>
                       {(control) => <Input {...control} {...register("code")} autoComplete="off" autoCapitalize="characters" spellCheck={false} />}
                     </Field>
@@ -186,7 +233,7 @@ export function Setup() {
                   </Field>
                   {submitError && <ErrorState title={translateNow("auth.setup.failed")}>{submitError}</ErrorState>}
                   <Button type="submit" className="min-h-11 w-full" loading={isSubmitting}>
-                    {translateNow("auth.setup.action")}
+                    {translateNow(isReset ? "auth.setup.resetAction" : "auth.setup.action")}
                   </Button>
                 </fieldset>
               </form>

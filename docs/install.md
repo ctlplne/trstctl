@@ -61,6 +61,8 @@ the setup wizard ([Claim the install](getting-started.md#claim-the-install)). Th
 details are in [Getting started](getting-started.md#the-one-time-setup-link). The
 Docker Compose evaluation stack bundles an identity provider and does not issue a
 setup link unless you start it without that provider (also in Getting started).
+A forgotten or locked-out administrator passphrase is recovered on the host with
+`trstctl admin local-signin reset <username>`.
 
 For a pre-populated click-through environment, use
 `deploy/demo/docker-compose.yml`. Both Compose files are intentionally local

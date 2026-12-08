@@ -837,6 +837,21 @@ docker compose -f deploy/docker/docker-compose.yml exec -T trstctl \
 Running an unconfigured host binary can bootstrap a different local datastore;
 it does not recover the Compose deployment.
 
+### Recover the built-in administrator sign-in
+
+If the first administrator is locked out or forgot the passphrase, run this on
+the host, inside the same custody boundary as `trstctl token create`:
+
+```bash
+trstctl admin local-signin reset <username>
+```
+
+It clears the sign-in counters, records an audit event with actor
+`trstctl:local-recovery`, and prints a single-use reset link once (60 minutes,
+stored as a hash only). Opening the link sets a new passphrase and revokes every
+session. With external PostgreSQL the service can keep running; with bundled
+PostgreSQL or the embedded event store, stop the service first.
+
 - `--expires-in` is the token's lifetime, such as `24h`. Without it the token
   takes the deployment's API token lifetime limit (`auth.api_tokens.max_lifetime`,
   90 days unless set); a longer lifetime is refused. Only a deployment that sets

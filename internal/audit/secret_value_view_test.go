@@ -32,3 +32,20 @@ func TestSecretAuditRecordUsesSanitizedView(t *testing.T) {
 		t.Fatalf("audit record = %s, view = %s, err = %v", record.Data, view.Data, err)
 	}
 }
+
+func TestLocalCredentialAuditViewOmitsCredentialMaterial(t *testing.T) {
+	for _, data := range []string{
+		`{"subject":"admin","hash":"$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA","reason":"claim"}`,
+		`{"subject":"admin","sealed_hash":"c2VhbGVkLWJsb2I=","reason":"claim"}`,
+	} {
+		record, view, err := redactedRecord(events.Event{Type: "auth.local.credential.set", Data: []byte(data)}, privacy.Redactor{}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, got := range [][]byte{record.Data, view.Data} {
+			if bytes.Contains(got, []byte("argon2id")) || bytes.Contains(got, []byte("sealed_hash")) || bytes.Contains(got, []byte("c2VhbGVk")) || !bytes.Contains(got, []byte(`"reason":"claim"`)) {
+				t.Fatalf("audit view = %s", got)
+			}
+		}
+	}
+}

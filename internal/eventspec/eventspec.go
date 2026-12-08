@@ -85,6 +85,11 @@ type Event struct {
 // #nosec G101 -- an actor name, not a credential (CWE-798)
 const LocalTokenCreateActor = "trstctl:local-token-create"
 
+// LocalRecoveryActor is the system actor of the host-side local sign-in
+// recovery (`trstctl admin local-signin reset`): the audit evidence that a
+// person with custody of the host issued a passphrase reset link.
+const LocalRecoveryActor = "trstctl:local-recovery"
+
 // LocalQuarantineResolveActor is the one actor that may resolve a projection
 // quarantine: the host command `trstctl --resolve-projection-quarantine`. Like
 // LocalTokenCreateActor it is a fixed name, never a prefix (C0117).

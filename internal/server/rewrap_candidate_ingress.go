@@ -268,6 +268,18 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 			}
 		}
 		return nil
+	case projections.EventLocalCredentialSet:
+		if event.SchemaVersion != projections.LocalCredentialSetSealedSchemaVersion {
+			return fmt.Errorf("server: local credential ingress schema is unsupported")
+		}
+		var credential projections.LocalCredentialSet
+		if err := decodeSealedIngressPayload(event.Data, &credential); err != nil {
+			return err
+		}
+		if credential.Subject == "" {
+			return fmt.Errorf("server: sealed local credential subject is missing")
+		}
+		return check(credential.SealedHash, projections.LocalCredentialAAD(event.TenantID, credential.Subject))
 	case projections.EventSlackInstalled:
 		if event.SchemaVersion != events.DefaultSchemaVersion {
 			return fmt.Errorf("server: Slack install ingress schema is unsupported")

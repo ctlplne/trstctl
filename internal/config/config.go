@@ -1666,6 +1666,12 @@ type Server struct {
 	// request's client is its connection's peer. A prefix matching every
 	// address is refused.
 	TrustedProxies []string `json:"trusted_proxies,omitempty"`
+	// PublicOrigin is the one origin (scheme://host[:port], no path) browsers use
+	// to reach the control plane. When set, the first-administrator claim and the
+	// local sign-in accept only requests whose Origin and Host are exactly it, and
+	// the setup link names it. With plain HTTP and none set, those two routes
+	// accept only a loopback Host, which defeats DNS rebinding.
+	PublicOrigin string `json:"public_origin,omitempty"`
 }
 
 // TLS configures the control plane's transport encryption (B4). Mode is one of
@@ -4405,6 +4411,7 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_SETUP_PRINT_LINK", &c.Setup.PrintLink)
 	setString(getenv, "TRSTCTL_SETUP_SECRET_FILE", &c.Setup.SecretFile) // #nosec G101 -- names a file path, not a credential value (CWE-798)
 	setString(getenv, "TRSTCTL_SETUP_LINK_FILE", &c.Setup.LinkFile)
+	setBool(getenv, "TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY", &c.Setup.ClaimLoopbackOnly)
 	setString(getenv, "TRSTCTL_SIGNER_MTLS_ADDRESS", &c.Signer.MTLSAddress)
 	setString(getenv, "TRSTCTL_SIGNER_MTLS_SERVER_NAME", &c.Signer.MTLSServerName)
 	setString(getenv, "TRSTCTL_SIGNER_MTLS_CERT_FILE", &c.Signer.MTLSCertFile)
@@ -4586,6 +4593,7 @@ func applyServerAndSpineEnv(getenv func(string) string, c *Config) {
 	setString(getenv, "TRSTCTL_SERVER_TLS_MIN_VERSION", &c.Server.TLS.MinVersion)
 	setCSV(getenv, "TRSTCTL_CORS_ALLOWED_ORIGINS", &c.Server.CORSAllowedOrigins)
 	setCSV(getenv, "TRSTCTL_SERVER_TRUSTED_PROXIES", &c.Server.TrustedProxies)
+	setString(getenv, "TRSTCTL_SERVER_PUBLIC_ORIGIN", &c.Server.PublicOrigin)
 	setCSV(getenv, "TRSTCTL_SERVER_TENANT_PRIVATE_EGRESS_CIDRS", &c.Server.TenantPrivateEgressCIDRs)
 	setString(getenv, "TRSTCTL_MANAGED_OFFERING_PROVIDER_TENANT_ID", &c.Server.ManagedOfferingProviderTenantID)
 	setString(getenv, "TRSTCTL_POSTGRES_MODE", &c.Postgres.Mode)
@@ -5418,6 +5426,9 @@ func validateServerConfig(c *Config) []error {
 		if err != nil || parsed.String() != tenantID {
 			errs = append(errs, errors.New("server.managed_offering_provider_tenant_id must be a canonical UUID"))
 		}
+	}
+	if _, err := ParsePublicOrigin(c.Server.PublicOrigin); err != nil {
+		errs = append(errs, err)
 	}
 	if _, err := netsec.ParseTrustedProxies(c.Server.TrustedProxies); err != nil {
 		errs = append(errs, fmt.Errorf("server.trusted_proxies: %w", err))

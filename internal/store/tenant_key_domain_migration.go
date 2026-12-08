@@ -26,6 +26,7 @@ var tenantKeyDomainCiphertextStages = []string{
 	"secret_shares.sealed",
 	"vault_cubbyhole.sealed",
 	"slack_installs.sealed_bot_token",
+	"local_credentials.sealed_hash",
 	"pam_recording_uploads.sealed",
 	"dynamic_secret_leases.sealed_preparation",
 	"dynamic_secret_leases.sealed_credential",
@@ -180,6 +181,9 @@ func tenantKeyDomainCiphertextStageSQL(stage string) (selectSQL, updateSQL strin
 	case "slack_installs.sealed_bot_token":
 		return `SELECT ctid::text, sealed_bot_token FROM slack_installs WHERE tenant_id = $1 AND octet_length(sealed_bot_token) > 0 FOR UPDATE`,
 			`UPDATE slack_installs SET sealed_bot_token = $1 WHERE tenant_id = $2 AND ctid = $3::tid AND sealed_bot_token = $4`, true
+	case "local_credentials.sealed_hash":
+		return `SELECT ctid::text, sealed_hash FROM local_credentials WHERE tenant_id = $1 AND octet_length(sealed_hash) > 0 FOR UPDATE`,
+			`UPDATE local_credentials SET sealed_hash = $1 WHERE tenant_id = $2 AND ctid = $3::tid AND sealed_hash = $4`, true
 	case "pam_recording_uploads.sealed":
 		return `SELECT ctid::text, sealed FROM pam_recording_uploads WHERE tenant_id = $1 AND octet_length(sealed) > 0 FOR UPDATE`,
 			`UPDATE pam_recording_uploads SET sealed = $1, sealed_sha256 = $5 WHERE tenant_id = $2 AND ctid = $3::tid AND sealed = $4`, true

@@ -2934,6 +2934,16 @@ export const messages = {
     defaultMessage: "This install is already set up. Sign in with the administrator you created.",
     description: "Shown when a claim is replayed after it already succeeded.",
   },
+  "auth.setup.resetTitle": { defaultMessage: "Reset your passphrase", description: "Heading of the local administrator passphrase reset screen." },
+  "auth.setup.resetBody": {
+    defaultMessage: "This link came from the host that runs trstctl. Enter your user name and choose a new passphrase. Resetting ends every session of the account.",
+    description: "Explains the passphrase reset screen.",
+  },
+  "auth.setup.resetAction": { defaultMessage: "Set new passphrase", description: "Submits the local administrator passphrase reset." },
+  "auth.setup.resetDone": {
+    defaultMessage: "Your passphrase was reset and every session of the account ended. Sign in with the new passphrase.",
+    description: "Shown after a successful passphrase reset.",
+  },
   "auth.setup.toSignIn": { defaultMessage: "Go to sign-in", description: "Link from the claim screen to the sign-in page." },
   "auth.login.eyebrow": {
     defaultMessage: "Credentials for machines and apps",

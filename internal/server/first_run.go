@@ -56,8 +56,14 @@ type FirstRunSettings struct {
 	// Fingerprint is the server certificate's SHA-256 (hex, colon free); empty
 	// when the server does not use one.
 	Fingerprint string
+	// PublicOrigin is server.public_origin: when set, the setup link names it.
+	PublicOrigin string
 	// IsTerminal reports whether stderr is a terminal. Nil means the real check.
 	IsTerminal func() bool
+	// InContainer reports whether the process runs in a container or under an
+	// orchestrator, where stderr is captured by a log driver even when it is a
+	// terminal. Nil means the real check.
+	InContainer func() bool
 	// Stderr receives the printed link. Nil means os.Stderr.
 	Stderr io.Writer
 	// Now is the clock. Nil means time.Now.
@@ -70,6 +76,7 @@ func FirstRunSettingsFromConfig(cfg *config.Config) FirstRunSettings {
 		Setup:    cfg.Setup,
 		Eligible: cfg.Setup.FirstRunEnabled() && !cfg.Auth.IdentityProviderConfigured() && strings.TrimSpace(cfg.Server.ManagedOfferingProviderTenantID) == "",
 		BindAddr: cfg.Server.Addr, TLSEnabled: cfg.Server.TLS.Mode != config.TLSDisabled,
+		PublicOrigin: strings.TrimSpace(cfg.Server.PublicOrigin),
 	}
 }
 
@@ -96,6 +103,9 @@ func newFirstRunner(d Deps) *firstRunner {
 	if s.IsTerminal == nil {
 		s.IsTerminal = stderrIsTerminal
 	}
+	if s.InContainer == nil {
+		s.InContainer = runningInContainer
+	}
 	return &firstRunner{st: d.Store, log: d.Log, protect: d.IdempotencyResultProtector, logger: logger, settings: s}
 }
 
@@ -108,6 +118,23 @@ func stderrIsTerminal() bool {
 	}
 	null, err := os.Stat(os.DevNull)
 	return err != nil || !os.SameFile(info, null)
+}
+
+// runningInContainer reports, conservatively, whether the process runs in a
+// container or under an orchestrator: Docker's or Podman's marker file, or a
+// Kubernetes service host. A container's pseudo-terminal (docker run -t,
+// tty: true) is captured by the log driver, so it must not count as a person at
+// a terminal.
+func runningInContainer() bool {
+	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		return true
+	}
+	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(marker); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // RunFirstRun is the leader-only first-run worker. It makes a bounded number
@@ -315,7 +342,9 @@ func (f *firstRunner) issueAndDeliver(ctx context.Context, tenantID string) erro
 		}
 	}
 
-	terminal := !preseeded && set.PrintLink != config.SetupPrintLinkNever && f.settings.IsTerminal()
+	// A terminal inside a container is a log sink, not a person: print there only
+	// when setup.print_link=always asks for it; otherwise the link file is used.
+	terminal := !preseeded && set.PrintLink != config.SetupPrintLinkNever && f.settings.IsTerminal() && !f.settings.InContainer()
 	always := !preseeded && set.PrintLink == config.SetupPrintLinkAlways
 	writeFile := !preseeded && !terminal
 	if always {
@@ -341,6 +370,12 @@ func (f *firstRunner) issueAndDeliver(ctx context.Context, tenantID string) erro
 		if err := firstrun.WriteLinkFile(set.LinkFile, link); err != nil {
 			return fmt.Errorf("first run: write the setup link file: %w", err)
 		}
+		// A claim may have committed while this pass ran: after a claim the file
+		// must end as the claimed marker, never as a dead link.
+		if state, found, err := f.st.InstallStateFor(ctx, tenantID); err == nil && found && state.State == store.InstallClaimed {
+			_ = firstrun.MarkClaimed(set.LinkFile)
+			return nil
+		}
 		f.logger.Info("first run: one-time setup link written; run `trstctl setup-link` to show it",
 			slog.String("path", set.LinkFile), slog.Time("expires_at", expires))
 	} else {
@@ -355,20 +390,33 @@ func (f *firstRunner) issueAndDeliver(ctx context.Context, tenantID string) erro
 }
 
 // buildLink assembles the one-time URL. The secret is in the fragment, so a
-// browser never sends it to the server or in a Referer header.
+// browser never sends it to the server or in a Referer header. The URL is built
+// once in a preallocated buffer, so no earlier copy of the secret is left behind.
 func (f *firstRunner) buildLink(canonical []byte, expires time.Time) firstrun.Link {
-	host, port, wildcard := linkHostPort(f.settings.BindAddr)
-	_ = wildcard
+	base := f.linkBase()
+	grouped := firstrun.Group(canonical)
+	defer secret.Wipe(grouped)
+	url := make([]byte, 0, len(base)+len("/setup#code=")+len(grouped))
+	url = append(url, base...)
+	url = append(url, "/setup#code="...)
+	url = append(url, grouped...)
+	return firstrun.Link{URL: url, ExpiresAt: expires, Fingerprint: f.settings.Fingerprint}
+}
+
+// linkBase is the origin the links name: server.public_origin when set, else the
+// listen address.
+func (f *firstRunner) linkBase() string {
+	if f.settings.PublicOrigin != "" {
+		if o, err := config.ParsePublicOrigin(f.settings.PublicOrigin); err == nil && o.Host != "" {
+			return o.String()
+		}
+	}
+	host, port, _ := linkHostPort(f.settings.BindAddr)
 	scheme := "https"
 	if !f.settings.TLSEnabled {
 		scheme = "http"
 	}
-	grouped := firstrun.Group(canonical)
-	defer secret.Wipe(grouped)
-	var url bytes.Buffer
-	url.WriteString(scheme + "://" + net.JoinHostPort(host, port) + "/setup#code=")
-	url.Write(grouped)
-	return firstrun.Link{URL: append([]byte(nil), url.Bytes()...), ExpiresAt: expires, Fingerprint: f.settings.Fingerprint}
+	return scheme + "://" + net.JoinHostPort(host, port)
 }
 
 // linkHostPort turns the listen address into the host and port of the link. A
@@ -387,8 +435,10 @@ func linkHostPort(addr string) (host, port string, wildcard bool) {
 
 func (f *firstRunner) printLink(l firstrun.Link) {
 	_, _, wildcard := linkHostPort(f.settings.BindAddr)
-	var b bytes.Buffer
-	defer secret.Wipe(b.Bytes())
+	// Preallocated and wiped through a closure: the buffer never grows, so the
+	// printed link lives in one array that is zeroed when the write is done.
+	b := bytes.NewBuffer(make([]byte, 0, len(l.URL)+2048))
+	defer func() { secret.Wipe(b.Bytes()) }()
 	b.WriteString("\nOpen this one-time link in a browser to set up the first administrator (it works once and expires at " +
 		l.ExpiresAt.UTC().Format(time.RFC3339) + "):\n\n  ")
 	b.Write(l.URL)

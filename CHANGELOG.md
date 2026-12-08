@@ -3936,6 +3936,25 @@
 
 ### Security
 
+- A review of the built-in first-administrator sign-in closed these. The administrator's
+  Argon2id hash is now sealed under the tenant's key in the event (`auth.local.credential.set`
+  schema 2; schema 1 still reads), so no audit view, export, feed, archive or backup holds a
+  crackable hash, a key rotation rewraps it, and the audit view also strips credential fields.
+  The sign-in backoff is kept per account and source network, with a per-account budget across
+  networks that never refuses a network that has not failed, so an attacker who knows the user
+  name can no longer keep the administrator out. `trstctl admin local-signin reset <username>`
+  clears the counters on the host and prints a single-use, hash-only reset link
+  (`POST /auth/local/reset`, audit actor `trstctl:local-recovery`). The claim verifies the code
+  first, so a flood of failed claims can no longer block the real one, and
+  `setup.claim_loopback_only` (off by default) limits it to the machine itself. An install
+  with no local credential answers `/auth/local/login` with `401` and no hashing. Also: the
+  same database work for every user name, one real verification per account and network at a
+  time, a retried passphrase change still ends the other sessions, a container terminal no
+  longer prints the setup link into logs, setup secrets are wiped from memory, a local session
+  loses access when its member record names no role, local sign-in never crosses tenants,
+  a restart after a claim leaves the claimed marker, and `server.public_origin` (with a
+  loopback-only `Host` check over plain HTTP) stops DNS rebinding on the two public routes.
+
 - Deployment-wide counters are no longer shown to a tenant in new records (C0543, M0067).
   New events carry a tenant-scoped reference in place of the outbox row ID, under a new
   schema version per event type; an older replica that meets one quarantines that tenant

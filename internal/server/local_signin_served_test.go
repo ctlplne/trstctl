@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5"
@@ -27,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/firstrun"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -50,9 +52,25 @@ type claimLab struct {
 	idemNext atomic.Int32
 }
 
-func newClaimLab(t *testing.T) *claimLab {
+// claimLabOptions varies the lab for one test. The zero value is the default lab:
+// four hashing slots and the test client's loopback address trusted as a proxy,
+// so a test chooses its source network with X-Forwarded-For.
+type claimLabOptions struct {
+	maxHashes      int
+	untrustedProxy bool
+	limits         *api.SpecialRouteAbuseLimits
+	local          func(*api.LocalSignInConfig)
+	settings       func(*FirstRunSettings)
+}
+
+func newClaimLab(t *testing.T) *claimLab { return newClaimLabWith(t, claimLabOptions{}) }
+
+func newClaimLabWith(t *testing.T, o claimLabOptions) *claimLab {
 	t.Helper()
 	cl := &claimLab{}
+	if o.maxHashes == 0 {
+		o.maxHashes = 4
+	}
 	var lab *firstRunLab
 	now := func() time.Time {
 		if lab == nil {
@@ -61,16 +79,41 @@ func newClaimLab(t *testing.T) *claimLab {
 		return lab.clock()
 	}
 	cl.secrets = filepath.Join(t.TempDir(), "session.secret")
-	lab = newFirstRunLab(t, func(s *FirstRunSettings) { s.Now = now }, func(d *Deps) {
-		d.AuthLocal = config.AuthLocal{Enabled: true, MaxConcurrentHashes: 4}
+	lab = newFirstRunLab(t, func(s *FirstRunSettings) {
+		s.Now = now
+		if o.settings != nil {
+			o.settings(s)
+		}
+	}, func(d *Deps) {
+		d.AuthLocal = config.AuthLocal{Enabled: true, MaxConcurrentHashes: o.maxHashes}
 		d.AuthSessionSecretFile = cl.secrets
-		d.APIOptions = append(d.APIOptions, api.WithLocalSignIn(api.LocalSignInConfig{
-			MaxConcurrentHashes: 4,
+		if !o.untrustedProxy {
+			proxies, err := netsec.ParseTrustedProxies([]string{"127.0.0.1/32"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.TrustedProxies = proxies
+		}
+		if o.limits != nil {
+			d.APIOptions = append(d.APIOptions, api.WithSpecialRouteAbuseLimits(*o.limits))
+		}
+		local := api.LocalSignInConfig{
+			MaxConcurrentHashes: o.maxHashes,
 			HashParams:          crypto.Argon2idParams{MemoryKiB: 64, Iterations: 1, Parallelism: 1},
 			LinkFile:            d.FirstRun.Setup.LinkFile,
 			Now:                 now,
 			OnDummyVerify:       func() { cl.dummies.Add(1) },
-		}))
+			Seal: func(ctx context.Context, tenantID string, plaintext, aad []byte) ([]byte, error) {
+				return sealTenantValue(ctx, lab.h.srv.tenantCrypto, lab.h.srv.kek, tenantID, plaintext, aad)
+			},
+			Open: func(ctx context.Context, tenantID string, sealed, aad []byte) ([]byte, error) {
+				return openTenantValue(ctx, lab.h.srv.tenantCrypto, lab.h.srv.kek, tenantID, sealed, aad)
+			},
+		}
+		if o.local != nil {
+			o.local(&local)
+		}
+		d.APIOptions = append(d.APIOptions, api.WithLocalSignIn(local))
 	})
 	cl.firstRunLab = lab
 	if err := lab.runner().Run(t.Context()); err != nil {
@@ -109,7 +152,9 @@ func (c *claimLab) post(t *testing.T, path string, body any, o postOpts) (int, [
 	req.Header.Set("Origin", c.h.ts.URL)
 	req.Header.Set("Idempotency-Key", fmt.Sprintf("idem-%s-%d", t.Name(), c.idemNext.Add(1)))
 	for k, v := range o.headers {
-		if v == "" {
+		if k == "Host" {
+			req.Host = v // net/http sends req.Host, never a Host header value
+		} else if v == "" {
 			req.Header.Del(k)
 		} else {
 			req.Header.Set(k, v)
@@ -427,14 +472,13 @@ func TestServedClaimThrottlesPerSourceAndAnswersRetryAfter(t *testing.T) {
 	if last != http.StatusTooManyRequests || hdr.Get("Retry-After") == "" {
 		t.Fatalf("no 429 with Retry-After after repeated failures: %d %v", last, hdr)
 	}
-	// Even the right code is refused while throttled, and nothing is burned.
-	if st, _, _ := c.claim(t, c.readLinkSecret(t), claimUser, claimPass, postOpts{}); st != http.StatusTooManyRequests {
-		t.Fatalf("throttled right code = %d, want 429", st)
+	// A wrong code from the throttled network keeps getting 429, and nothing is burned.
+	if st, _, _ := c.claim(t, bad, claimUser, claimPass, postOpts{}); st != http.StatusTooManyRequests {
+		t.Fatalf("throttled wrong code = %d, want 429", st)
 	}
-	// The window passes and the right code works.
-	c.advance(11 * time.Minute)
+	// The right code is never refused by a throttle: failures are what is counted.
 	if st, body, _ := c.claim(t, c.readLinkSecret(t), claimUser, claimPass, postOpts{}); st != http.StatusOK {
-		t.Fatalf("claim after the window = %d %s", st, body)
+		t.Fatalf("throttled right code = %d %s, want the claim to succeed", st, body)
 	}
 	// Failures are counted, not logged one by one into the event log.
 	for k, n := range c.eventTypes(t) {
@@ -679,7 +723,7 @@ func TestServedLoginSourceBindingHoldsBothWays(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := c.h.srv.orch.SetLocalCredential(events.ContextWithActor(ctx, events.Actor{Subject: claimUser}), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: "idp-user", Hash: mustHash(t), ChangeDigest: strings.Repeat("a", 64), Now: c.clock()}); err != nil {
+		TenantID: tenant, Subject: "idp-user", SealedHash: c.sealedHash(t, tenant, "idp-user", claimPass), ChangeDigest: strings.Repeat("a", 64), Now: c.clock()}); err != nil {
 		t.Fatalf("plant credential: %v", err)
 	}
 	if st, body, _ := c.login(t, "idp-user", claimPass, postOpts{}); st != http.StatusUnauthorized {
@@ -687,13 +731,19 @@ func TestServedLoginSourceBindingHoldsBothWays(t *testing.T) {
 	}
 }
 
-func mustHash(t *testing.T) string {
+// sealedHash hashes pass with the lab's fast parameters and seals it for
+// (tenant, subject) exactly as the API does.
+func (c *claimLab) sealedHash(t *testing.T, tenant, subject, pass string) []byte {
 	t.Helper()
-	h, err := crypto.HashArgon2id([]byte(claimPass), crypto.Argon2idParams{MemoryKiB: 64, Iterations: 1, Parallelism: 1})
+	h, err := crypto.HashArgon2id([]byte(pass), crypto.Argon2idParams{MemoryKiB: 64, Iterations: 1, Parallelism: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(h)
+	sealed, err := sealTenantValue(t.Context(), c.h.srv.tenantCrypto, c.h.srv.kek, tenant, h, projections.LocalCredentialAAD(tenant, subject))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
 }
 
 func TestServedRebuildFromEventsRecreatesCredentialAndClaimedState(t *testing.T) {
@@ -707,7 +757,7 @@ func TestServedRebuildFromEventsRecreatesCredentialAndClaimedState(t *testing.T)
 		t.Fatal(err)
 	}
 	after, ok, err := c.h.store.LocalCredentialFor(t.Context(), tenant, ref)
-	if err != nil || !ok || after.Hash != before.Hash {
+	if err != nil || !ok || !bytes.Equal(after.SealedHash, before.SealedHash) {
 		t.Fatalf("credential after rebuild: %+v %v %v", after, ok, err)
 	}
 	if !c.claimed(t, tenant) {

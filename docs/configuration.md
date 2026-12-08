@@ -2432,21 +2432,53 @@ The routes and what they answer:
   passphrases yet.
 - `POST /auth/local/login` takes `{"username","passphrase"}`. Every failure answers
   the same `401`, whether the user exists or not, and an unknown user costs the
-  same Argon2id work as a real one. After a wrong passphrase the account waits 1, 2,
-  4, 8 and then 15 minutes between attempts; the wait is a delay, never a lock, and a
-  correct passphrase after it signs in.
+  same Argon2id and database work as a real one. The first two wrong passphrases
+  cost no wait; after that the wait is 1, 2, 4, 8 and then 15 minutes between
+  attempts. The wait is kept per account and per source network, so someone who
+  keeps failing from one network delays only that network: the administrator on
+  another network signs in. A per-account budget across all networks slows a
+  distributed attempt (a network that has already failed waits for the shared
+  window) but never refuses a network that has not failed. The wait is a delay,
+  never a lock, and a correct passphrase after it signs in. On an install with no
+  local credential the route answers `401` at once and does no hashing.
+- `POST /auth/local/reset` takes `{"code","username","passphrase"}` and an
+  `Idempotency-Key` header: the one-time reset link that `trstctl admin local-signin reset
+  <username>` printed on the host (see below). It sets the new passphrase, clears the
+  account's counters and ends every session of the account; it does not sign anyone
+  in. A wrong, expired, used or replaced link answers the same `401`.
 - `POST /api/v1/auth/local/passphrase` (a signed-in local administrator) changes the
   passphrase. It needs the current passphrase, a sign-in no older than 15
   minutes, and an `Idempotency-Key`; it ends the account's other sessions.
 - The two public POSTs are protected without a session cookie: the body must be
   JSON, `Origin` must equal the server's own origin, and `Sec-Fetch-Site`, when
-  sent, must be `same-origin`. Failed claims are counted per source network (an IPv4
-  address or an IPv6 /64) and for the whole install, and answer `429` with
-  `Retry-After` when a counter fills. Failures are never logged one by one into
-  the event log: an hourly `auth.local.signin_failures_summary` event carries the count.
+  sent, must be `same-origin`; the `Host` must also be one the server answers to
+  (see `TRSTCTL_SERVER_PUBLIC_ORIGIN`). The code is checked first, so a correct code
+  is never refused by a throttle; failed claims are counted per source network (an
+  IPv4 address or an IPv6 /64), and a network over its budget gets `429` with
+  `Retry-After` for a wrong code. There is no install-wide budget. Failures are never
+  logged one by one into the event log: an hourly `auth.local.signin_failures_summary`
+  event carries the count.
 
-The hash is Argon2id (64 MiB, three passes, four lanes) and lives in an
-`auth.local.credential.set` event and the `local_credentials` table; the
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY` | `false` | `true`: `POST /setup/claim` accepts only a client whose address is loopback (the machine itself, or a client a trusted proxy reports as loopback), and refuses others with `403`. Open the setup link on the host. |
+| `TRSTCTL_SERVER_PUBLIC_ORIGIN` | empty | `server.public_origin`: the one origin browsers use, `scheme://host[:port]` with no path. When set, the claim, the sign-in and the reset accept only requests whose `Origin` and `Host` are exactly it, and the setup link names it. When empty over plain HTTP, those routes accept only a loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`), which defeats DNS rebinding. Plain HTTP is itself a loopback-only development mode (`TRSTCTL_DEV_ALLOW_PLAINTEXT`). |
+
+**Recovering a locked-out administrator.** Run `trstctl admin local-signin reset
+<username>` on the host. It clears the account's failure counters, records an audit
+event whose actor is `trstctl:local-recovery`, and prints one single-use reset link
+(`/setup#reset=<code>&user=<name>`), valid for `TRSTCTL_SETUP_SECRET_TTL` (60 minutes
+by default). Only a hash of the code is stored; the link is printed once to stdout and
+never logged. It reaches the datastore the way `trstctl token create` does, so no
+HTTP credential is needed: with an external PostgreSQL and an external event store it
+can run beside the service; with the bundled PostgreSQL or the embedded event store,
+stop the service first. Open the link, choose a new passphrase, and sign in.
+
+The hash is Argon2id (64 MiB, three passes, four lanes). It is sealed under the
+tenant's key (the deployment key custody) before it is written, so the
+`auth.local.credential.set` event (schema 2) and the `local_credentials` table hold
+only ciphertext, a key rotation rewraps it, and no audit view, export, feed or
+archive shows it; an event of schema 1 from an earlier data directory still reads; the
 passphrase and the setup code never appear in a log, an event, an error or a support
 bundle. The attempt counters live in `local_signin_attempts`, an ephemeral
 table like the browser-session table: it is not in snapshots, it is not rebuilt
@@ -5124,7 +5156,7 @@ two ways:
 | `TRSTCTL_SIGNER_AUTO_TRUST` | `auto` | Child mode only. `auto`: on first boot, when the signer holds no trust for the control plane's AGID verdict key, the control plane runs the signer's own one-shot command (`trstctl-signer --agid-provision-trust`) against the same key store, then keeps starting. It never re-provisions: a key that differs from trust the signer already holds stops startup with the manual command. `off`: keep the manual signer-operator step. External signers are never provisioned this way. |
 | `TRSTCTL_SETUP_FIRST_RUN` | `auto` | `auto`: on an install with no tenant, no identity provider (OIDC, SAML, LDAP, Kerberos or NTLM) and no `TRSTCTL_MANAGED_OFFERING_PROVIDER_TENANT_ID`, the leader registers one default organization named "My organization" and issues a one-time setup secret for its first administrator. `off`: do nothing (provider and multi-organization deployments). |
 | `TRSTCTL_SETUP_SECRET_TTL` | `60m` | How long a setup secret works. Between `1m` and `24h`. A restart while the install is unclaimed issues a new secret and ends the old one. |
-| `TRSTCTL_SETUP_PRINT_LINK` | `auto` | `auto`: print the link to stderr when it is a terminal, otherwise write the link file. `always`: print even without a terminal, and also write the file (for a disposable evaluation stack). `never`: only the file. |
+| `TRSTCTL_SETUP_PRINT_LINK` | `auto` | `auto`: print the link to stderr when it is a terminal, otherwise write the link file. A terminal inside a container (a pseudo-terminal that a log driver captures, detected by `/.dockerenv`, `/run/.containerenv` or `KUBERNETES_SERVICE_HOST`) counts as a log sink, so `auto` writes the file there; use `always` to print. `always`: print even without a terminal, and also write the file (for a disposable evaluation stack). `never`: only the file. |
 | `TRSTCTL_SETUP_SECRET_FILE` | — | Optional file holding a pre-seeded setup secret (26 Crockford base32 characters, hyphens allowed) for automation. It is read and never printed, and works for 24 hours from the first boot; a restart does not extend it. |
 | `TRSTCTL_SETUP_LINK_FILE` | `data/setup/first-admin-link.txt` | Where a start without a terminal writes the link (directory `0700`, file `0600`). `trstctl setup-link` reads this file. |
 | `TRSTCTL_SIGNER_MTLS_ADDRESS` | — | `host:port` of a separately-hosted signer's **mTLS** listener. When set (in `external` mode), the control plane reaches the signer over TLS 1.3 mutual auth with **both-ways certificate pinning** instead of a UDS. Mutually exclusive with `TRSTCTL_SIGNER_SOCKET`. |

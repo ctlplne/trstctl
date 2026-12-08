@@ -51,7 +51,9 @@ func runSetupLinkAt(args []string, getenv func(string) string, stdout io.Writer,
 		return fmt.Errorf("the setup link expired at %s. Restart the service to issue a new one",
 			link.ExpiresAt.UTC().Format(time.RFC3339))
 	}
-	_, _ = fmt.Fprintf(stdout, "%s\n", link.URL)
+	// Written as bytes so no string copy of the link is made.
+	_, _ = stdout.Write(link.URL)
+	_, _ = stdout.Write([]byte("\n"))
 	_, _ = fmt.Fprintf(stdout, "Expires: %s\n", link.ExpiresAt.UTC().Format(time.RFC3339))
 	if link.Fingerprint != "" {
 		_, _ = fmt.Fprintf(stdout, "Server certificate SHA-256: %s\n", link.Fingerprint)

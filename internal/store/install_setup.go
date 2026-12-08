@@ -65,7 +65,7 @@ func (s *Store) ApplySetupSecretIssuedTx(ctx context.Context, tx pgx.Tx, tenantI
 		return nil
 	}
 	if _, err := tx.Exec(ctx, `UPDATE setup_secrets SET status = $2, ended_at = $3
-		WHERE tenant_id = $1 AND status = 'active' AND secret_id <> $4`,
+		WHERE tenant_id = $1 AND purpose = 'setup' AND status = 'active' AND secret_id <> $4`,
 		tenantID, setupSecretSuperseded, sec.IssuedAt.UTC(), sec.SecretID); err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func (s *Store) ApplySetupSecretRevokedTx(ctx context.Context, tx pgx.Tx, tenant
 // claimed secret is consumed and no other secret stays live.
 func (s *Store) ApplyInstallClaimedTx(ctx context.Context, tx pgx.Tx, tenantID, secretID, by, claimDigest string, at time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE setup_secrets SET status = CASE WHEN secret_id = $2 THEN $3 ELSE $4 END, ended_at = $5
-		WHERE tenant_id = $1 AND status = 'active'`,
+		WHERE tenant_id = $1 AND purpose = 'setup' AND status = 'active'`,
 		tenantID, secretID, setupSecretConsumed, setupSecretSuperseded, at.UTC()); err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (s *Store) ActiveSetupSecret(ctx context.Context, tenantID string) (SetupSe
 		found bool
 	)
 	err := s.tenantQueryRow(ctx, tenantID, `SELECT secret_id::text, secret_hash, issued_at, expires_at, delivery, status
-		FROM setup_secrets WHERE tenant_id = $1 AND status = 'active'`, []any{tenantID}, func(row pgx.Row) error {
+		FROM setup_secrets WHERE tenant_id = $1 AND purpose = 'setup' AND status = 'active'`, []any{tenantID}, func(row pgx.Row) error {
 		if err := row.Scan(&out.SecretID, &out.Hash, &out.IssuedAt, &out.ExpiresAt, &out.Delivery, &out.Status); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
