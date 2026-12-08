@@ -2471,7 +2471,7 @@ The routes and what they answer:
   IPv4 address or an IPv6 /64), and a network over its budget gets `429` with
   `Retry-After` for a wrong code. There is no install-wide budget; a large
   per-replica ceiling on these routes protects the process and is applied only to
-  wrong codes and to sign-ins without a device cookie. Failures are never
+  wrong codes and to sign-ins without a device cookie. Behind a reverse proxy, set `server.trusted_proxies`; without it every client has the proxy's address and the per-network throttles apply to all of them at once. Failures are never
   logged one by one into the event log: an hourly `auth.local.signin_failures_summary`
   event carries the count.
 

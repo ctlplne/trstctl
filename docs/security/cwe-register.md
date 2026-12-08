@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4002 annotated sites across 35 rules. Each row is
+4003 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1992,7 +1992,7 @@ not this file.
 | `internal/store/store_isolation_test.go:448` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/store/store_isolation_test.go:496` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 
-### G124 — CWE-1004 Sensitive cookie without protective attributes (57 sites)
+### G124 — CWE-1004 Sensitive cookie without protective attributes (58 sites)
 
 | Location | Reason |
 |---|---|
@@ -2044,15 +2044,16 @@ not this file.
 | `internal/api/csrf_test.go:70` | test cookie against the test's own local server (CWE-1004) |
 | `internal/api/csrf_test.go:71` | test cookie against the test's own local server (CWE-1004) |
 | `internal/api/local_device.go:154` | HttpOnly, SameSite=Strict and (under TLS) Secure with the __Host- prefix are set; the cookie only selects which counter judges a passphrase (CWE-1004) |
+| `internal/api/local_device_test.go:24` | a request cookie built by a test; attributes apply only to Set-Cookie responses (CWE-1004) |
 | `internal/api/rate_limit_guard_test.go:50` | test cookie against the test's own local server (CWE-1004) |
 | `internal/connector/netscaler/netscaler.go:354` | cookie on an outbound API request; response-cookie attributes do not apply (CWE-1004) |
 | `internal/crypto/infratest/webconsole.go:284` | a double-submit CSRF token the page's scripts must read (CWE-1004) |
 | `internal/projections/auth_resolver_test.go:170` | test cookie against the test's own local server (CWE-1004) |
 | `internal/projections/auth_resolver_test.go:179` | test cookie against the test's own local server (CWE-1004) |
 | `internal/server/c0065_login_source_served_test.go:125` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
-| `internal/server/local_signin_served_test.go:644` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
-| `internal/server/local_signin_served_test.go:645` | test client cookie, same server (CWE-614) |
-| `internal/server/local_signin_served_test.go:707` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
+| `internal/server/local_signin_served_test.go:650` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
+| `internal/server/local_signin_served_test.go:651` | test client cookie, same server (CWE-614) |
+| `internal/server/local_signin_served_test.go:713` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
 
 ### G201 — CWE-? (unmapped rule) (1 sites)
 
@@ -2366,7 +2367,7 @@ not this file.
 | `internal/server/est_mtls_reenroll_served_test.go:169` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/esxi_vcsim_served_test.go:70` | the stock simulator on PATH with fixed arguments (CWE-78) |
 | `internal/server/first_run_binaries_test.go:66` | fixed curl arguments against the lab's own loopback server (CWE-78) |
-| `internal/server/first_run_binaries_test.go:222` | fixed curl arguments against the lab's own loopback server (CWE-78) |
+| `internal/server/first_run_binaries_test.go:233` | fixed curl arguments against the lab's own loopback server (CWE-78) |
 | `internal/server/github_action_served_test.go:281` | the test deliberately executes a generated copy of the fixed shipped action script (CWE-78). |
 | `internal/server/java_sdk_served_test.go:56` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/java_sdk_served_test.go:60` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -4010,7 +4011,7 @@ not this file.
 | `internal/crypto/quicinitial/quicinitial.go:156` | i < pnLen <= 4, and the mask is one 16-byte AES block (CWE-129) |
 | `internal/projections/graph_api_test.go:268` | fixed-shape test data; the index is in range by construction (CWE-118) |
 | `internal/server/issuance_dispatcher_test.go:1482` | fixed-shape test data; the index is in range by construction (CWE-118) |
-| `internal/server/local_signin_served_test.go:529` | i-1 is in range inside the i > 0 guard |
+| `internal/server/local_signin_served_test.go:535` | i-1 is in range inside the i > 0 guard |
 | `tools/dodcensus/managed_key_closure.go:741` | fixed-shape data inside a developer tool (CWE-118) |
 
 ### G702 — CWE-78 OS command injection (taint) (63 sites)

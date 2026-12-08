@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -259,7 +260,16 @@ func TestServedLoginDoesTheSameWorkForEveryName(t *testing.T) {
 // Parallel requests of one network at one moment verify the real credential
 // once; the others take the stand-in.
 func TestServedParallelRequestsVerifyTheRealCredentialOnce(t *testing.T) {
-	c := newClaimLabWith(t, claimLabOptions{maxHashes: 16})
+	// The lab hashes in microseconds; the delay stands in for production Argon2id
+	// time, so the first request still holds its reservation while the others arrive.
+	c := newClaimLabWith(t, claimLabOptions{maxHashes: 16, local: func(l *api.LocalSignInConfig) {
+		orig := l.Open
+		l.Open = func(ctx context.Context, tenantID string, sealed, aad []byte) ([]byte, error) {
+			b, err := orig(ctx, tenantID, sealed, aad)
+			time.Sleep(150 * time.Millisecond)
+			return b, err
+		}
+	}})
 	if st, body, _ := c.claim(t, c.readLinkSecret(t), claimUser, claimPass, postOpts{}); st != http.StatusOK {
 		t.Fatalf("claim = %d %s", st, body)
 	}

@@ -101,6 +101,7 @@ func newClaimLabWith(t *testing.T, o claimLabOptions) *claimLab {
 			MaxConcurrentHashes: o.maxHashes,
 			HashParams:          crypto.Argon2idParams{MemoryKiB: 64, Iterations: 1, Parallelism: 1},
 			LinkFile:            d.FirstRun.Setup.LinkFile,
+			DeviceKey:           api.DeriveLocalDeviceKey([]byte("claim lab session secret: 32 bytes!!")),
 			Now:                 now,
 			OnDummyVerify:       func() { cl.dummies.Add(1) },
 			Seal: func(ctx context.Context, tenantID string, plaintext, aad []byte) ([]byte, error) {
@@ -489,7 +490,12 @@ func TestServedClaimThrottlesPerSourceAndAnswersRetryAfter(t *testing.T) {
 }
 
 func TestServedLoginIsGenericDummyVerifiesAndBacksOffWithoutLock(t *testing.T) {
-	c, _ := claimedLab(t)
+	// The known user's attempts come from the administrator's own browser, which
+	// holds a device cookie: its wait is its own and the cookieless budget (10 an
+	// hour across all networks, tested separately) does not apply to it. The
+	// schedule below is the same function either way.
+	c, _, jar := claimedLabWithDevice(t, claimLabOptions{})
+	dev := postOpts{jar: jar}
 	generic := func(st int, body []byte) string {
 		t.Helper()
 		if st != http.StatusUnauthorized {
@@ -504,7 +510,7 @@ func TestServedLoginIsGenericDummyVerifiesAndBacksOffWithoutLock(t *testing.T) {
 		t.Fatalf("an unknown user did not take the stand-in verification (%d -> %d)", before, c.dummies.Load())
 	}
 	before = c.dummies.Load()
-	st, b, _ = c.login(t, claimUser, otherPass, postOpts{})
+	st, b, _ = c.login(t, claimUser, otherPass, dev)
 	wrong := generic(st, b)
 	if c.dummies.Load() != before {
 		t.Fatal("a known user's wrong passphrase took the stand-in instead of the real verify")
@@ -518,20 +524,20 @@ func TestServedLoginIsGenericDummyVerifiesAndBacksOffWithoutLock(t *testing.T) {
 	// cost no wait (a typo must not make the owner wait), so count up to the
 	// last free one; the next failure starts the first backoff.
 	for k := 1; k < store.LocalFreeFailures; k++ {
-		st, b, _ = c.login(t, claimUser, otherPass, postOpts{})
+		st, b, _ = c.login(t, claimUser, otherPass, dev)
 		generic(st, b)
 	}
-	st, b, _ = c.login(t, claimUser, otherPass, postOpts{})
+	st, b, _ = c.login(t, claimUser, otherPass, dev)
 	generic(st, b)
 	wantBackoff := []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute}
 	for i, d := range wantBackoff {
 		if i > 0 {
 			c.advance(wantBackoff[i-1] + time.Second) // #nosec G602 -- i-1 is in range inside the i > 0 guard
-			st, b, _ = c.login(t, claimUser, otherPass, postOpts{})
+			st, b, _ = c.login(t, claimUser, otherPass, dev)
 			generic(st, b)
 		}
 		pre := c.dummies.Load()
-		st, b, _ := c.login(t, claimUser, claimPass, postOpts{})
+		st, b, _ := c.login(t, claimUser, claimPass, dev)
 		if got := generic(st, b); got != wrong {
 			t.Fatalf("backoff response differs: %s", got)
 		}
@@ -540,21 +546,21 @@ func TestServedLoginIsGenericDummyVerifiesAndBacksOffWithoutLock(t *testing.T) {
 		}
 		// Just before the end of the window it is still refused.
 		c.advance(d - time.Second)
-		if st, _, _ := c.login(t, claimUser, claimPass, postOpts{}); st != http.StatusUnauthorized {
+		if st, _, _ := c.login(t, claimUser, claimPass, dev); st != http.StatusUnauthorized {
 			t.Fatalf("round %d: right passphrase accepted before backoff %s ended", i, d)
 		}
 		c.advance(-(d - time.Second))
 	}
 	// No hard lock: once the window ends the right passphrase signs in.
 	c.advance(15*time.Minute + time.Second)
-	if st, body, _ := c.login(t, claimUser, claimPass, postOpts{}); st != http.StatusOK {
+	if st, body, _ := c.login(t, claimUser, claimPass, dev); st != http.StatusOK {
 		t.Fatalf("sign-in after backoff = %d %s", st, body)
 	}
 	// And the counter resets: a wrong passphrase now backs off for one minute only.
-	st, b, _ = c.login(t, claimUser, otherPass, postOpts{})
+	st, b, _ = c.login(t, claimUser, otherPass, dev)
 	generic(st, b)
 	c.advance(61 * time.Second)
-	if st, body, _ := c.login(t, claimUser, claimPass, postOpts{}); st != http.StatusOK {
+	if st, body, _ := c.login(t, claimUser, claimPass, dev); st != http.StatusOK {
 		t.Fatalf("counter did not reset after a success: %d %s", st, body)
 	}
 }

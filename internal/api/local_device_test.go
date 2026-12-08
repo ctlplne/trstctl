@@ -21,7 +21,7 @@ func mintDeviceCookie(a *API, id, accountKey string, epoch, exp int64) string {
 
 func deviceRequest(a *API, value string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, "http://trstctl.test/auth/local/login", nil)
-	r.AddCookie(&http.Cookie{Name: a.deviceCookieName(), Value: value})
+	r.AddCookie(&http.Cookie{Name: a.deviceCookieName(), Value: value}) // #nosec G124 -- a request cookie built by a test; attributes apply only to Set-Cookie responses (CWE-1004)
 	return r
 }
 

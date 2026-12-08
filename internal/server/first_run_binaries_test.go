@@ -197,6 +197,17 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 	if csrf == "" {
 		t.Fatal("no CSRF cookie after the claim")
 	}
+	// The claim also set the device cookie (under TLS with the __Host- prefix),
+	// keyed from the session secret the real binary loaded.
+	var device *http.Cookie
+	for _, c := range jar.Cookies(&url.URL{Scheme: "https", Host: lab.addr}) {
+		if c.Name == "__Host-trstctl_device" {
+			device = c
+		}
+	}
+	if device == nil || strings.Contains(device.Value, pass) {
+		t.Fatalf("no usable __Host-trstctl_device cookie after the claim: %+v", device)
+	}
 	if st, body := post("/auth/logout", map[string]string{}, map[string]string{"X-CSRF-Token": csrf}); st >= 300 {
 		t.Fatalf("logout = %d %s", st, body)
 	}
