@@ -3,7 +3,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +18,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 // TestServedStaleCloudKeyIsReplacedByADynamicRoleM3L4 is M3-L4 on an IAM
@@ -130,8 +130,7 @@ func TestServedStaleCloudKeyIsReplacedByADynamicRoleM3L4(t *testing.T) {
 		t.Fatalf("refused requests reached IAM %d times", n)
 	}
 
-	// IAM answers 503 until it recovers: the request stays queued and is
-	// retried (however often a slow drain retries it before then).
+	// Keep IAM unavailable until the production circuit opens.
 	iam.failNext(1000)
 	status, body = replace(stale.ID, operator, "m3l4-replace-stale", map[string]any{"provider": "m3l4-aws", "role": "build", "reason": "stale since spring"})
 	var queued struct {
@@ -148,8 +147,14 @@ func TestServedStaleCloudKeyIsReplacedByADynamicRoleM3L4(t *testing.T) {
 	if status, again := replace(stale.ID, operator, "m3l4-replace-stale", map[string]any{"provider": "m3l4-aws", "role": "build", "reason": "stale since spring"}); status != http.StatusAccepted || string(again) != string(body) {
 		t.Fatalf("the retried request = %d %s; want the same answer %s", status, again, body)
 	}
-	if err := h.srv.Drain(ctx); err != nil {
-		t.Fatalf("drain the first attempt: %v", err)
+	scope := orchestrator.DestinationScope{IncludeDestinations: []string{orchestrator.DestinationCloudKeyAction}}
+	for attempt := 1; attempt <= 3; attempt++ {
+		if attempt > 1 {
+			forceCloudKeyActionDue(t, h, queued.RequestID)
+		}
+		if claimed, err := h.srv.outbox.DispatchOneScoped(ctx, h.srv.obHandler, scope); err != nil || !claimed {
+			t.Fatalf("dispatch IAM attempt %d: claimed %v, err %v", attempt, claimed, err)
+		}
 	}
 	action := func(f findingRow) map[string]any {
 		actions, _ := f.Metadata["provider_actions"].(map[string]any)
@@ -160,7 +165,23 @@ func TestServedStaleCloudKeyIsReplacedByADynamicRoleM3L4(t *testing.T) {
 		t.Fatalf("after IAM's 503 = %+v, IAM status %s; want still queued and the key Active", got, iam.statusOf("m3l4-key-stale"))
 	}
 	iam.failNext(0)
-	forceCloudKeyActionDue(t, h, queued.RequestID)
+	lane := forceCloudKeyActionDue(t, h, queued.RequestID)
+	var openUntil time.Time
+	for _, state := range h.srv.outbox.CircuitStates() {
+		if state.TenantID == h.tenant && state.Destination == lane && state.State == orchestrator.CircuitOpen && state.Failures == 3 {
+			openUntil = state.OpenUntil
+		}
+	}
+	if openUntil.IsZero() {
+		t.Fatal("three failed IAM calls did not open the stale key's retry circuit")
+	}
+	// The row is due and IAM is healthy, but the worker may send its recovery
+	// probe only after the circuit's own cooldown. Use its actual deadline.
+	select {
+	case <-time.After(time.Until(openUntil)):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	if err := h.srv.Drain(ctx); err != nil {
 		t.Fatalf("drain the retry: %v", err)
 	}
@@ -193,27 +214,23 @@ func TestServedStaleCloudKeyIsReplacedByADynamicRoleM3L4(t *testing.T) {
 }
 
 // forceCloudKeyActionDue makes a retried cloud key action row due now.
-func forceCloudKeyActionDue(t *testing.T, h *servedHarness, requestID string) {
+func forceCloudKeyActionDue(t *testing.T, h *servedHarness, requestID string) string {
 	t.Helper()
-	err := h.store.WithTenant(context.Background(), h.tenant, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(context.Background(), `
+	var lane string
+	err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `
 			UPDATE outbox
-			SET status = 'pending', next_attempt_at = now(), worker_id = NULL, lease_until = NULL
-			WHERE tenant_id = $1
+			SET next_attempt_at = now()
+			WHERE tenant_id = $1 AND status = 'pending'
 			  AND destination = 'cloud_key.action'
 			  AND idempotency_key = $2
-		`, h.tenant, "cloud-key-action:"+requestID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return fmt.Errorf("updated %d cloud_key.action rows for %q, want 1", tag.RowsAffected(), requestID)
-		}
-		return nil
+			RETURNING effect_lane
+		`, h.tenant, "cloud-key-action:"+requestID).Scan(&lane)
 	})
 	if err != nil {
 		t.Fatalf("force the cloud key action due: %v", err)
 	}
+	return lane
 }
 
 // m3l4IAMStandIn is AWS IAM's Query API as discovery reads it and a key
