@@ -365,7 +365,7 @@ func validateSecretRotationScheduleTickProgress(
 			evidence.ScheduleID != retained.CurrentSchedule.ID ||
 			!evidence.DueAt.Equal(retained.CurrentSchedule.NextRunAt) ||
 			!secretRotationScheduleTerminalStatus(evidence.Status) ||
-			evidence.RunID != rotationcommand.RunID(
+			!rotationcommand.RunIDMatchesAny(evidence.RunID,
 				retained.TenantID, retained.TenantRegistrationEventSequence,
 				retained.CurrentSchedule.ID, retained.CurrentSchedule.NextRunAt) {
 			return fmt.Errorf("%w: appended run is not the exact lifecycle-bound terminal due edge",
@@ -449,7 +449,7 @@ func validateSecretRotationScheduleTickRowOutcome(
 			evidence.ScheduleID != retained.CurrentSchedule.ID ||
 			!evidence.DueAt.Equal(retained.CurrentSchedule.NextRunAt) ||
 			!secretRotationScheduleTerminalStatus(evidence.Status) ||
-			evidence.RunID != rotationcommand.RunID(
+			!rotationcommand.RunIDMatchesAny(evidence.RunID,
 				retained.TenantID, retained.TenantRegistrationEventSequence,
 				retained.CurrentSchedule.ID, retained.CurrentSchedule.NextRunAt) {
 			return fmt.Errorf("%w: incremental run is not the exact lifecycle-bound terminal due edge",

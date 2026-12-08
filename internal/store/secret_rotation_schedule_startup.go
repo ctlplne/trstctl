@@ -752,7 +752,7 @@ func validateSecretRotationScheduleStartupCommand(command SecretRotationSchedule
 		command.IntervalSeconds <= 0 || command.ConfigEventSequence == 0 ||
 		command.TickIdempotencyKey == "" || command.TickOrdinal <= 0 ||
 		command.TickOrdinal > 500 || command.RequestBinding == "" ||
-		!rotationcommand.Matches(command.TenantID, command.TenantRegistrationEventSequence,
+		!rotationcommandMatchesAny(command.TenantID, command.TenantRegistrationEventSequence,
 			command.ScheduleID, command.RunID, command.DueAt,
 			command.CommandKey, command.TerminalEventID) {
 		return fmt.Errorf("%w: retained scheduler command lacks its deterministic due-edge authority",
@@ -822,12 +822,14 @@ func validateSecretRotationScheduleStartupCommand(command SecretRotationSchedule
 			return fmt.Errorf("%w: terminal scheduler command has malformed event authority",
 				ErrSecretRotationScheduleCommandConflict)
 		}
+		eventVersion, _ := rotationcommand.VersionOf(command.TenantID, command.TenantRegistrationEventSequence,
+			command.ScheduleID, command.RunID, command.DueAt, command.CommandKey, command.TerminalEventID)
 		run := SecretRotationScheduleRun{
 			TenantID: command.TenantID, IdentityVersion: command.IdentityVersion,
 			TenantRegistrationEventID:       command.TenantRegistrationEventID,
 			TenantRegistrationEventSequence: command.TenantRegistrationEventSequence,
 			ScheduleID:                      command.ScheduleID, RunID: command.RunID,
-			SchemaVersion: rotationcommand.EventSchemaVersion, DueAt: command.DueAt,
+			SchemaVersion: eventVersion, DueAt: command.DueAt,
 			Provider: command.Provider, Key: command.Key, OldRef: command.OldRef,
 			IntervalSeconds: command.IntervalSeconds, ConfigEventSequence: command.ConfigEventSequence,
 			CommandKey: command.CommandKey, RequestBinding: command.RequestBinding,

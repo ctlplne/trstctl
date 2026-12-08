@@ -3773,25 +3773,59 @@ type SecretRotationScheduleControlResult struct {
 // only for pre-command-table history.
 const SecretRotationScheduleRanEventSchemaVersion = rotationcommand.EventSchemaVersion
 
+// SecretRotationScheduleRanRefSchemaVersion names the tenant registration event
+// and the schedule's configuration event by the tenant's keyed reference (C0543,
+// M0067), and derives the run identity from the reference. Version 3 stays
+// readable for retained history and for a due edge an older replica claimed.
+const SecretRotationScheduleRanRefSchemaVersion = rotationcommand.RefEventSchemaVersion
+
 // SecretRotationScheduleRan is the payload of secret.rotation_schedule.ran.
 // Version 2 records the exact due edge. Version 3 also names the canonical
 // tenant.registered event so a reused tenant UUID has a disjoint command history.
+// Version 4 names both stream positions by reference.
 type SecretRotationScheduleRan struct {
-	ScheduleID                      string    `json:"schedule_id"`
-	RunID                           string    `json:"run_id"`
-	TenantRegistrationEventID       string    `json:"tenant_registration_event_id,omitempty"`
-	TenantRegistrationEventSequence uint64    `json:"tenant_registration_event_sequence,omitempty"`
-	DueAt                           time.Time `json:"due_at,omitempty"`
-	Provider                        string    `json:"provider,omitempty"`
-	Key                             string    `json:"key,omitempty"`
-	OldRef                          string    `json:"old_ref,omitempty"`
-	IntervalSeconds                 int       `json:"interval_seconds,omitempty"`
-	ConfigEventSequence             uint64    `json:"config_event_sequence,omitempty"`
-	CommandKey                      string    `json:"command_key,omitempty"`
-	RequestBinding                  string    `json:"request_binding,omitempty"`
-	Status                          string    `json:"status"`
-	NewRef                          string    `json:"new_ref,omitempty"`
-	Error                           string    `json:"error,omitempty"`
+	ScheduleID                string `json:"schedule_id"`
+	RunID                     string `json:"run_id"`
+	TenantRegistrationEventID string `json:"tenant_registration_event_id,omitempty"`
+	// TenantRegistrationRef is the tenant's keyed reference for the stream
+	// sequence of the registration event (version 4), or that raw sequence
+	// (version 3). Resolve both fields with Resolve.
+	TenantRegistrationRef uint64    `json:"tenant_registration_event_sequence,omitempty"`
+	DueAt                 time.Time `json:"due_at,omitempty"`
+	Provider              string    `json:"provider,omitempty"`
+	Key                   string    `json:"key,omitempty"`
+	OldRef                string    `json:"old_ref,omitempty"`
+	IntervalSeconds       int       `json:"interval_seconds,omitempty"`
+	// ConfigRef is the reference (version 4) or raw stream sequence (versions 2
+	// and 3) of the schedule configuration event.
+	ConfigRef      uint64 `json:"config_event_sequence,omitempty"`
+	CommandKey     string `json:"command_key,omitempty"`
+	RequestBinding string `json:"request_binding,omitempty"`
+	Status         string `json:"status"`
+	NewRef         string `json:"new_ref,omitempty"`
+	Error          string `json:"error,omitempty"`
+}
+
+// Resolve returns the raw registration and configuration stream sequences the
+// payload names, under the strict shape rule of its schema version. A field that
+// is absent resolves to zero; ok is false for a value of the wrong shape or one
+// this deployment did not make for the tenant.
+func (pl SecretRotationScheduleRan) Resolve(tenantID string, schemaVersion int) (registration, config uint64, ok bool) {
+	resolve := func(value uint64) (uint64, bool) {
+		if value == 0 {
+			return 0, true
+		}
+		return SequenceAt(tenantID, EventSecretRotationScheduleRan, schemaVersion, value)
+	}
+	registration, ok = resolve(pl.TenantRegistrationRef)
+	if !ok {
+		return 0, 0, false
+	}
+	config, ok = resolve(pl.ConfigRef)
+	if !ok {
+		return 0, 0, false
+	}
+	return registration, config, true
 }
 
 // NotificationThresholdDelivered is the payload of
@@ -6402,7 +6436,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSecretRotationSchedulePaused:             {1: true, 2: true, SecretRotationScheduleControlViewSchemaVersion: true},
 	EventSecretRotationScheduleResumed:            {1: true, 2: true, SecretRotationScheduleControlViewSchemaVersion: true},
 	EventSecretRotationScheduleRetired:            {1: true, 2: true, SecretRotationScheduleControlViewSchemaVersion: true},
-	EventSecretRotationScheduleRan:                {1: true, rotationcommand.LegacyBoundEventSchemaVersion: true, SecretRotationScheduleRanEventSchemaVersion: true},
+	EventSecretRotationScheduleRan:                {1: true, rotationcommand.LegacyBoundEventSchemaVersion: true, SecretRotationScheduleRanEventSchemaVersion: true, SecretRotationScheduleRanRefSchemaVersion: true},
 	EventSecretStaticRotationQueued:               {1: true, SecretStaticRotationReferenceQueueSchemaVersion: true, SecretStaticRotationBoundQueueSchemaVersion: true},
 	EventSecretStaticRotationAdvanced:             {1: true, 2: true, SecretStaticRotationHostedStageSchemaVersion: true},
 	EventNotificationRead:                         {1: true, NotificationReadRefSchemaVersion: true},
@@ -9334,33 +9368,39 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ScheduleID == "" || pl.RunID == "" || pl.Status == "" {
 			return fmt.Errorf("projections: %s requires schedule_id, run_id, and status", e.Type)
 		}
+		// The payload names stream positions by reference from version 4 on; the
+		// store keeps and compares the raw positions (C0543).
+		registrationSequence, configSequence, resolved := pl.Resolve(e.TenantID, schemaVersionOf(e))
+		if !resolved {
+			return fmt.Errorf("projections: %s names a stream position this deployment did not reference for the tenant", e.Type)
+		}
 		switch schemaVersionOf(e) {
 		case rotationcommand.LegacyBoundEventSchemaVersion:
 			if pl.Provider == "" || pl.Key == "" || pl.OldRef == "" || pl.IntervalSeconds <= 0 ||
-				pl.ConfigEventSequence == 0 || pl.RequestBinding == "" ||
+				configSequence == 0 || pl.RequestBinding == "" ||
 				e.Actor == nil || e.Actor.Subject != "secret-rotation-schedule:"+pl.ScheduleID ||
 				!rotationcommand.LegacyMatches(e.TenantID, pl.ScheduleID, pl.RunID,
 					pl.DueAt, pl.CommandKey, e.ID) {
 				return fmt.Errorf("projections: %s v%d requires one exact deterministic due-edge tuple", e.Type, schemaVersionOf(e))
 			}
-		case SecretRotationScheduleRanEventSchemaVersion:
+		case SecretRotationScheduleRanEventSchemaVersion, SecretRotationScheduleRanRefSchemaVersion:
 			if pl.Provider == "" || pl.Key == "" || pl.OldRef == "" || pl.IntervalSeconds <= 0 ||
-				pl.ConfigEventSequence == 0 || pl.RequestBinding == "" ||
-				pl.TenantRegistrationEventID == "" || pl.TenantRegistrationEventSequence == 0 ||
+				configSequence == 0 || pl.RequestBinding == "" ||
+				pl.TenantRegistrationEventID == "" || registrationSequence == 0 ||
 				e.Actor == nil || e.Actor.Subject != "secret-rotation-schedule:"+pl.ScheduleID ||
-				!rotationcommand.Matches(e.TenantID, pl.TenantRegistrationEventSequence,
+				!rotationcommand.MatchesVersion(schemaVersionOf(e), e.TenantID, registrationSequence,
 					pl.ScheduleID, pl.RunID, pl.DueAt, pl.CommandKey, e.ID) {
 				return fmt.Errorf("projections: %s v%d requires one exact deterministic due-edge tuple", e.Type, schemaVersionOf(e))
 			}
 		}
 		return p.store.ApplySecretRotationScheduleRunTx(ctx, tx, store.SecretRotationScheduleRun{
-			TenantID: e.TenantID, IdentityVersion: schemaVersionOf(e),
+			TenantID: e.TenantID, IdentityVersion: rotationcommand.IdentityVersionOfEventSchema(schemaVersionOf(e)),
 			TenantRegistrationEventID:       pl.TenantRegistrationEventID,
-			TenantRegistrationEventSequence: pl.TenantRegistrationEventSequence,
+			TenantRegistrationEventSequence: registrationSequence,
 			ScheduleID:                      pl.ScheduleID, RunID: pl.RunID,
 			SchemaVersion: schemaVersionOf(e), DueAt: pl.DueAt, Provider: pl.Provider,
 			Key: pl.Key, OldRef: pl.OldRef, IntervalSeconds: pl.IntervalSeconds,
-			ConfigEventSequence: pl.ConfigEventSequence, CommandKey: pl.CommandKey,
+			ConfigEventSequence: configSequence, CommandKey: pl.CommandKey,
 			RequestBinding: pl.RequestBinding, Status: pl.Status,
 			NewRef: pl.NewRef, Error: pl.Error, RanAt: e.Time,
 			EventID: e.ID, EventType: e.Type, EventSequence: e.Sequence,

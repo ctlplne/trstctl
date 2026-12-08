@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3963 annotated sites across 35 rules. Each row is
+3966 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1203,7 +1203,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (649 sites)
+### G115 — CWE-190 Integer overflow or wraparound (652 sites)
 
 | Location | Reason |
 |---|---|
@@ -1520,7 +1520,8 @@ not this file.
 | `internal/orchestrator/operation_approvals.go:480` | a negative stored version is classified as drift before conversion (CWE-190). |
 | `internal/orchestrator/outbox_handle.go:19` | the top bit is cleared first, so the value fits int64 (CWE-190) |
 | `internal/orchestrator/rewrap_tenant_command_owner_test.go:45` | net.TCPAddr.Port is bounded to the 16-bit TCP port range |
-| `internal/orchestrator/secret_rotation.go:637` | the positive int64 value always fits exactly in uint64 (CWE-190). |
+| `internal/orchestrator/secret_rotation.go:697` | the positive int64 value always fits exactly in uint64 (CWE-190). |
+| `internal/orchestrator/secret_rotation_schedule_ref_identity_test.go:239` | test values below 2^53 (CWE-190) |
 | `internal/orchestrator/tenant_registration_test.go:243` | bounded test sequence. |
 | `internal/orchestrator/tenant_registration_test.go:324` | test event sequence is PostgreSQL bigint-bounded. |
 | `internal/outboxgc/outboxgc_test.go:37` | bounded fixture/corpus value packing inside a test (CWE-190) |
@@ -1534,14 +1535,14 @@ not this file.
 | `internal/projections/certificate_sct.go:82` | latest is positive above (CWE-190) |
 | `internal/projections/certificate_sct.go:105` | a log timestamp in milliseconds fits int64 (CWE-190) |
 | `internal/projections/discovery_declaration_convergence_test.go:432` | migration 0199 constrains the sequence to non-negative bigint values |
-| `internal/projections/event_seq_refs.go:129` | seq is at most MaxInt64 (CWE-190) |
-| `internal/projections/event_seq_refs.go:152` | value is at most MaxInt64 (CWE-190) |
-| `internal/projections/event_seq_refs.go:160` | DecodeRef returns a positive value (CWE-190) |
+| `internal/projections/event_seq_refs.go:130` | seq is at most MaxInt64 (CWE-190) |
+| `internal/projections/event_seq_refs.go:153` | value is at most MaxInt64 (CWE-190) |
+| `internal/projections/event_seq_refs.go:161` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8502` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8519` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8532` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8567` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8536` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8553` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8566` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8601` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1563,6 +1564,8 @@ not this file.
 | `internal/query/adversarial_test.go:52` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/reconcile/api/c0543_watermark_test.go:59` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/reconcile/stepcasource_test.go:50` | a TCP port from the kernel (CWE-190) |
+| `internal/rotationcommand/identity.go:67` | bounded by MaxInt64 above (CWE-190) |
+| `internal/rotationcommand/identity_test.go:100` | small positive test values (CWE-190) |
 | `internal/scancollect/cilogs.go:245` | bounded by maxLogArchiveExpanded above |
 | `internal/secretmigrate/assess.go:361` | bounded by MaxValueBytes (CWE-190) |
 | `internal/server/agentchannel_served_test.go:917` | fixture sequences are single-digit seconds (CWE-190). |
@@ -1959,7 +1962,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:292` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:4890` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:4894` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `internal/agent/discovery/mcpconfig.go:136` | the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367) |
 | `internal/auditsink/discard_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
@@ -2891,7 +2894,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:292` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:4890` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:4894` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:38` | fixed sibling path inside the package's own directory (CWE-22) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `docs/sdk_registry_claims_test.go:44` | a page in this checkout (CWE-22) |

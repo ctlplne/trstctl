@@ -1270,9 +1270,9 @@ func TestServedSchedulerChecksLegacySuccessorEvenWithNoPredecessor(t *testing.T)
 				ranAt := time.Now().UTC()
 				data, err := json.Marshal(projections.SecretRotationScheduleRan{
 					ScheduleID: row.ID, RunID: runID, DueAt: row.NextRunAt,
-					TenantRegistrationEventID: reg.EventID, TenantRegistrationEventSequence: reg.EventSequence,
+					TenantRegistrationEventID: reg.EventID, TenantRegistrationRef: reg.EventSequence,
 					Provider: row.Provider, Key: row.Key, OldRef: "none",
-					IntervalSeconds: row.IntervalSeconds, ConfigEventSequence: row.ConfigEventSequence,
+					IntervalSeconds: row.IntervalSeconds, ConfigRef: row.ConfigEventSequence,
 					CommandKey: commandKey, RequestBinding: commandBinding, Status: "queued", NewRef: marker,
 				})
 				if err != nil {

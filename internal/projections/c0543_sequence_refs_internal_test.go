@@ -16,8 +16,8 @@ import (
 // reference as a position. The raw version stays known to both.
 func TestC0543PreviousBinaryRejectsEveryStreamReferenceVersion(t *testing.T) {
 	old := previousKnownVersionsBeforeStreamRefs()
-	if len(streamRefVersions) != 5 {
-		t.Fatalf("stream-position versions = %d, want the 5 converted event types", len(streamRefVersions))
+	if len(streamRefVersions) != 6 {
+		t.Fatalf("stream-position versions = %d, want the 6 converted event types", len(streamRefVersions))
 	}
 	for _, f := range streamRefVersions {
 		e := events.Event{Type: f.EventType, SchemaVersion: f.Version, Sequence: 7}
@@ -143,5 +143,45 @@ func TestC0543QuarantineResolutionNamesTheFailedEventByReference(t *testing.T) {
 	e.TenantID = "22222222-2222-4222-8222-222222222222"
 	if got, err := DecodeProjectionTenantQuarantineResolved(e); err == nil && got.FailedSequence == failed {
 		t.Fatal("another tenant resolves the reference to the same failed event")
+	}
+}
+
+// C0543: secret.rotation_schedule.ran names the registration and configuration
+// events by reference from version 4; each shape is accepted only under its own
+// version, and another tenant cannot resolve the references.
+func TestC0543RotationScheduleRanShapeFollowsSchemaVersion(t *testing.T) {
+	const tenant, other = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	const registration, config = uint64(4242), uint64(98765)
+	raw := SecretRotationScheduleRan{TenantRegistrationRef: registration, ConfigRef: config}
+	ref := SecretRotationScheduleRan{
+		TenantRegistrationRef: EventSequenceRef(tenant, registration), ConfigRef: EventSequenceRef(tenant, config),
+	}
+	for _, c := range []struct {
+		name    string
+		version int
+		pl      SecretRotationScheduleRan
+		ok      bool
+	}{
+		{"raw under v3", SecretRotationScheduleRanEventSchemaVersion, raw, true},
+		{"raw under v2", 2, SecretRotationScheduleRan{ConfigRef: config}, true},
+		{"reference under v4", SecretRotationScheduleRanRefSchemaVersion, ref, true},
+		{"raw under v4", SecretRotationScheduleRanRefSchemaVersion, raw, false},
+		{"reference under v3", SecretRotationScheduleRanEventSchemaVersion, ref, false},
+		{"one raw field under v4", SecretRotationScheduleRanRefSchemaVersion,
+			SecretRotationScheduleRan{TenantRegistrationRef: ref.TenantRegistrationRef, ConfigRef: config}, false},
+	} {
+		gotRegistration, gotConfig, ok := c.pl.Resolve(tenant, c.version)
+		if ok != c.ok {
+			t.Errorf("%s: ok = %v, want %v", c.name, ok, c.ok)
+		}
+		if ok && c.pl.TenantRegistrationRef != 0 && (gotRegistration != registration || gotConfig != config) {
+			t.Errorf("%s: resolved (%d, %d), want (%d, %d)", c.name, gotRegistration, gotConfig, registration, config)
+		}
+	}
+	if gotRegistration, _, ok := ref.Resolve(other, SecretRotationScheduleRanRefSchemaVersion); ok && gotRegistration == registration {
+		t.Error("another tenant resolves the reference to the same registration")
+	}
+	if v, ok := StreamRefVersionOf(EventSecretRotationScheduleRan); !ok || v != SecretRotationScheduleRanRefSchemaVersion {
+		t.Errorf("stream reference version of the event = (%d, %v)", v, ok)
 	}
 }

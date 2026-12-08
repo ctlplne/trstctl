@@ -350,7 +350,7 @@ func (s *Store) ApplySecretRotationScheduleRunTx(ctx context.Context, tx pgx.Tx,
 		// is registered again.
 		return nil
 	}
-	if run.SchemaVersion == rotationcommand.EventSchemaVersion &&
+	if rotationcommand.IsRegistrationBound(run.SchemaVersion) &&
 		run.TenantRegistrationEventSequence != registration.EventSeq {
 		return nil
 	}
@@ -451,11 +451,13 @@ func validateBoundSecretRotationScheduleRun(run SecretRotationScheduleRun) error
 		validIdentity = run.IdentityVersion == 2 &&
 			rotationcommand.LegacyMatches(run.TenantID, run.ScheduleID, run.RunID,
 				run.DueAt, run.CommandKey, run.EventID)
-	case rotationcommand.EventSchemaVersion:
+	case rotationcommand.EventSchemaVersion, rotationcommand.RefEventSchemaVersion:
+		// The database identity version is 3 for both the raw and the
+		// reference event shape; the run ID decides which hash it matches.
 		validIdentity = run.IdentityVersion == SecretRotationScheduleIdentityVersion &&
 			validSecretRotationScheduleTenantRegistration(
 				run.TenantRegistrationEventID, run.TenantRegistrationEventSequence) &&
-			rotationcommand.Matches(run.TenantID, run.TenantRegistrationEventSequence,
+			rotationcommand.MatchesVersion(run.SchemaVersion, run.TenantID, run.TenantRegistrationEventSequence,
 				run.ScheduleID, run.RunID, run.DueAt, run.CommandKey, run.EventID)
 	}
 	if !validIdentity || !secretRotationScheduleTerminalStatus(run.Status) ||
@@ -546,18 +548,23 @@ func verifyBoundSecretRotationScheduleRunNoopTx(ctx context.Context, tx pgx.Tx, 
 		return nil
 	}
 	if lastDueAt.After(run.DueAt) &&
-		*lastRunID == secretRotationScheduleRunIDForSchema(run, lastDueAt) &&
+		secretRotationScheduleRunIDMatchesPrevious(run, *lastRunID, lastDueAt) &&
 		secretRotationScheduleTerminalStatus(lastStatus) {
 		return nil
 	}
 	return fmt.Errorf("%w: terminal event missed its exact due-edge CAS", ErrSecretRotationScheduleCommandConflict)
 }
 
-func secretRotationScheduleRunIDForSchema(run SecretRotationScheduleRun, dueAt time.Time) string {
-	if run.SchemaVersion == rotationcommand.EventSchemaVersion {
-		return rotationcommand.RunID(run.TenantID, run.TenantRegistrationEventSequence, run.ScheduleID, dueAt)
+// secretRotationScheduleRunIDMatchesPrevious reports whether lastRunID is the
+// run of the due edge before run's. Across an upgrade the predecessor was
+// claimed under the raw identity while this run is under the reference
+// identity (or the reverse on replay), so either registration-bound identity
+// counts; a pre-registration run keeps the legacy identity.
+func secretRotationScheduleRunIDMatchesPrevious(run SecretRotationScheduleRun, lastRunID string, dueAt time.Time) bool {
+	if rotationcommand.IsRegistrationBound(run.SchemaVersion) {
+		return rotationcommand.RunIDMatchesAny(lastRunID, run.TenantID, run.TenantRegistrationEventSequence, run.ScheduleID, dueAt)
 	}
-	return rotationcommand.LegacyRunID(run.TenantID, run.ScheduleID, dueAt)
+	return lastRunID == rotationcommand.LegacyRunID(run.TenantID, run.ScheduleID, dueAt)
 }
 
 func secretRotationScheduleSuccessorRef(status, oldRef, newRef string) string {
@@ -644,7 +651,7 @@ func (s *Store) ClaimSecretRotationScheduleCommand(
 		command.IntervalSeconds <= 0 || command.ConfigEventSequence == 0 || command.TickIdempotencyKey == "" || command.TickOrdinal <= 0 || command.TickOrdinal > 500 ||
 		command.IdentityVersion != SecretRotationScheduleIdentityVersion ||
 		!validSecretRotationScheduleTenantRegistration(command.TenantRegistrationEventID, command.TenantRegistrationEventSequence) ||
-		!rotationcommand.Matches(command.TenantID, command.TenantRegistrationEventSequence, command.ScheduleID, command.RunID,
+		!rotationcommandMatchesAny(command.TenantID, command.TenantRegistrationEventSequence, command.ScheduleID, command.RunID,
 			command.DueAt, command.CommandKey, command.TerminalEventID) {
 		return out, false, fmt.Errorf("%w: command lacks one exact deterministic due-edge tuple", ErrSecretRotationScheduleCommandConflict)
 	}
@@ -916,7 +923,7 @@ func (s *Store) PrepareSecretRotationScheduleCommandTerminal(
 		!IsCanonicalSecretRotationScheduleError(run.Status, run.Error) ||
 		run.IdentityVersion != SecretRotationScheduleIdentityVersion ||
 		!validSecretRotationScheduleTenantRegistration(run.TenantRegistrationEventID, run.TenantRegistrationEventSequence) ||
-		!rotationcommand.Matches(run.TenantID, run.TenantRegistrationEventSequence, run.ScheduleID,
+		!rotationcommandMatchesAny(run.TenantID, run.TenantRegistrationEventSequence, run.ScheduleID,
 			run.RunID, run.DueAt, run.CommandKey, run.EventID) {
 		return out, fmt.Errorf("%w: terminal intent lacks exact aggregate and event authority", ErrSecretRotationScheduleCommandConflict)
 	}
@@ -1292,7 +1299,7 @@ func (command SecretRotationScheduleCommand) ValidateScheduleSnapshot(schedule S
 		command.ScheduleID != schedule.ID || !command.DueAt.Equal(schedule.NextRunAt) ||
 		command.Provider != schedule.Provider || command.Key != schedule.Key || command.OldRef != schedule.OldRef ||
 		command.IntervalSeconds != schedule.IntervalSeconds || command.ConfigEventSequence != schedule.ConfigEventSequence ||
-		command.RequestBinding == "" || !rotationcommand.Matches(command.TenantID, command.TenantRegistrationEventSequence,
+		command.RequestBinding == "" || !rotationcommandMatchesAny(command.TenantID, command.TenantRegistrationEventSequence,
 		command.ScheduleID, command.RunID, command.DueAt, command.CommandKey, command.TerminalEventID) {
 		return fmt.Errorf("%w: retained child differs from the frozen schedule revision", ErrSecretRotationScheduleCommandConflict)
 	}
@@ -1515,4 +1522,12 @@ func scanSecretRotationSchedule(row rowScanner, sched *SecretRotationSchedule) e
 	// even if a migration has not run yet or a restored snapshot predates it.
 	sched.LastError = CanonicalSecretRotationScheduleError(sched.LastRunStatus, sched.LastError)
 	return nil
+}
+
+// rotationcommandMatchesAny reports whether every derivable identity of a due
+// edge belongs to it under one registration-bound identity: the raw identity
+// (an older replica's command) or the reference identity (C0543).
+func rotationcommandMatchesAny(tenantID string, registrationSequence uint64, scheduleID, runID string, dueAt time.Time, commandKey, terminalEventID string) bool {
+	_, ok := rotationcommand.VersionOf(tenantID, registrationSequence, scheduleID, runID, dueAt, commandKey, terminalEventID)
+	return ok
 }

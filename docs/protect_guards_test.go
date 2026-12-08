@@ -2175,6 +2175,10 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		"payload.Boundary(event.TenantID, schemaVersionOf(event))",
 		"ObservedFromRef uint64 `json:\"observed_from_sequence\"`",
 		"SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), pl.ObservedFromRef)",
+		"EventSecretRotationScheduleRan: {1: true, rotationcommand.LegacyBoundEventSchemaVersion: true, SecretRotationScheduleRanEventSchemaVersion: true, SecretRotationScheduleRanRefSchemaVersion: true}",
+		"TenantRegistrationRef uint64 `json:\"tenant_registration_event_sequence,omitempty\"`",
+		"pl.Resolve(e.TenantID, schemaVersionOf(e))",
+		"rotationcommand.MatchesVersion(schemaVersionOf(e), e.TenantID, registrationSequence,",
 	} {
 		if !strings.Contains(compactProjectionsGo, want) {
 			t.Errorf("SCHEMA-101: projections.go no longer contains %q; the stream-position reference version may have drifted", want)

@@ -62,6 +62,7 @@ var streamRefVersions = []streamRefVersion{
 	{EventCBOMImportReconciled, CBOMImportReconciledRefSchemaVersion, 1},
 	{EventOutboxReconciliationConflictRecorded, OutboxReconciliationConflictStreamRefSchemaVersion, OutboxReconciliationConflictRefSchemaVersion},
 	{audit.EventTypeArchived, audit.ArchivedEventRefSchemaVersion, audit.ArchivedEventSchemaVersion},
+	{EventSecretRotationScheduleRan, SecretRotationScheduleRanRefSchemaVersion, SecretRotationScheduleRanEventSchemaVersion},
 }
 
 // familyStreamRefVersions lists the converted event types of attached families

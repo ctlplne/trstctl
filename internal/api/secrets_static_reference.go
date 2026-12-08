@@ -18,7 +18,6 @@ import (
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/hostedkey"
-	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -696,14 +695,18 @@ func (a *API) authorizeStaticRotationReference(
 func (a *API) recoverFencedRotationSchedule(
 	ctx context.Context, tenantID string, schedule store.SecretRotationSchedule, leaseToken string, unstarted bool,
 ) (secretRotationScheduleRunResponse, *store.SecretRotationScheduleCommandLeaseRelease, error) {
-	runID := orchestrator.SecretRotationScheduleRunID(tenantID, schedule.TenantRegistrationEventSequence, schedule.ID, schedule.NextRunAt)
+	identity, err := a.orch.ResolveSecretRotationScheduleIdentity(ctx, tenantID, schedule)
+	if err != nil {
+		return secretRotationScheduleRunResponse{}, nil, err
+	}
+	runID := identity.RunID
 	deferred := secretRotationScheduleDeferredError{
 		reason: store.SecretRotationScheduleReferenceReviewRequired,
 		cause:  errors.New(staticReferenceReviewDetail),
 	}
 	command, err := a.store.GetSecretRotationScheduleCommand(ctx, tenantID, schedule.ID, runID)
 	if store.IsNotFound(err) {
-		_, found, err := a.log.EventByID(ctx, orchestrator.SecretRotationScheduleRunEventID(runID))
+		_, found, err := a.log.EventByID(ctx, identity.TerminalEventID)
 		if err != nil {
 			return secretRotationScheduleRunResponse{}, nil, err
 		}

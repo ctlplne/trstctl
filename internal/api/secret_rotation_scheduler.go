@@ -503,10 +503,11 @@ func (a *API) runSecretRotationSchedule(
 		return a.recoverFencedRotationSchedule(ctx, tenantID, sched, leaseToken, false)
 	}
 	ctx = secretRotationScheduleContext(ctx, tenantID, sched)
-	runID := orchestrator.SecretRotationScheduleRunID(
-		tenantID, sched.TenantRegistrationEventSequence, sched.ID, sched.NextRunAt)
-	commandKey := orchestrator.SecretRotationScheduleCommandKey(runID)
-	terminalEventID := orchestrator.SecretRotationScheduleRunEventID(runID)
+	identity, err := a.orch.ResolveSecretRotationScheduleIdentity(ctx, tenantID, sched)
+	if err != nil {
+		return secretRotationScheduleRunResponse{}, nil, err
+	}
+	runID, commandKey, terminalEventID := identity.RunID, identity.CommandKey, identity.TerminalEventID
 	principal := "secret-rotation-schedule:" + sched.ID
 	gate, err := a.secretRotationScheduleGate(ctx, tenantID, sched)
 	if err != nil {
@@ -519,7 +520,7 @@ func (a *API) runSecretRotationSchedule(
 		request.TTLSeconds = &ttl
 	}
 	requestBinding, err := a.secretRotationScheduleRequestBinding(
-		tenantID, principal, sched, commandKey, request)
+		tenantID, principal, sched, identity.Version, commandKey, request)
 	if err != nil {
 		return secretRotationScheduleRunResponse{}, nil, err
 	}
@@ -780,9 +781,23 @@ func (a *API) runSecretRotationSchedule(
 func (a *API) secretRotationScheduleRequestBinding(
 	tenantID, principal string,
 	sched store.SecretRotationSchedule,
+	identityVersion int,
 	commandKey string,
 	request secretRotationRequest,
 ) (string, error) {
+	// The binding is stored in the terminal event, which the tenant reads. Under
+	// the reference identity it is hashed over the tenant's keyed reference of
+	// the registration, not the raw stream sequence (C0543); a due edge claimed
+	// under the raw identity keeps its raw binding.
+	registrationBound := sched.TenantRegistrationEventSequence
+	bindingDomain := "trstctl.secret-rotation-schedule.child-binding.v3"
+	if identityVersion == rotationcommand.RefEventSchemaVersion {
+		registrationBound = rotationcommand.RegistrationRef(tenantID, sched.TenantRegistrationEventSequence)
+		bindingDomain = "trstctl.secret-rotation-schedule.child-binding.v4"
+		if registrationBound == 0 {
+			return "", errors.New("api: scheduler registration cannot be referenced")
+		}
+	}
 	if isConnectorSecretRotation(sched.Provider) {
 		_, baseBinding, err := a.applicationSecretRequestBinding(
 			tenantID, commandKey, principal, "SCHEDULE",
@@ -796,8 +811,8 @@ func (a *API) secretRotationScheduleRequestBinding(
 			RegistrationSeq uint64 `json:"tenant_registration_event_sequence"`
 			BaseBinding     string `json:"base_binding"`
 		}{
-			Domain:          "trstctl.secret-rotation-schedule.child-binding.v3",
-			RegistrationSeq: sched.TenantRegistrationEventSequence,
+			Domain:          bindingDomain,
+			RegistrationSeq: registrationBound,
 			BaseBinding:     baseBinding,
 		})
 		if err != nil {
@@ -817,8 +832,8 @@ func (a *API) secretRotationScheduleRequestBinding(
 		OldRef          string    `json:"old_ref"`
 		CommandKey      string    `json:"command_key"`
 	}{
-		"trstctl.secret-rotation-schedule.child-binding.v3", tenantID,
-		sched.TenantRegistrationEventSequence, sched.ID, sched.NextRunAt.UTC(),
+		bindingDomain, tenantID,
+		registrationBound, sched.ID, sched.NextRunAt.UTC(),
 		sched.Provider, sched.Key, sched.OldRef, commandKey,
 	})
 	if err != nil {

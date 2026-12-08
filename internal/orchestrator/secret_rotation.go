@@ -24,9 +24,10 @@ import (
 
 var secretRotationScheduleControlNamespace = uuid.MustParse("c3b5e6cb-c391-58db-8223-02e7cd777661")
 
-// SecretRotationScheduleRunID is the stable UUID for one exact tenant schedule
-// due edge. It is independent of whichever authorized HTTP runner happens to
-// notice the row, so failover cannot mint another command identity.
+// SecretRotationScheduleRunID is the legacy (version 3) stable UUID for one
+// exact tenant schedule due edge, hashed over the raw registration stream
+// sequence. It is kept to recognize a due edge an older replica claimed; a new
+// due edge uses the reference identity (ResolveSecretRotationScheduleIdentity).
 func SecretRotationScheduleRunID(tenantID string, tenantRegistrationEventSequence uint64, scheduleID string, dueAt time.Time) string {
 	return rotationcommand.RunID(tenantID, tenantRegistrationEventSequence, scheduleID, dueAt)
 }
@@ -41,6 +42,51 @@ func SecretRotationScheduleCommandKey(runID string) string {
 // identity for a deterministic run.
 func SecretRotationScheduleRunEventID(runID string) string {
 	return rotationcommand.TerminalEventID(runID)
+}
+
+// SecretRotationScheduleIdentity is the run identity of one due edge: the
+// registration-bound identity version (3 raw, 4 reference) and every identity
+// derived from it.
+type SecretRotationScheduleIdentity struct {
+	Version         int
+	RunID           string
+	CommandKey      string
+	TerminalEventID string
+}
+
+// ResolveSecretRotationScheduleIdentity picks the identity a due edge runs
+// under. A new due edge runs under the reference identity (version 4): its run
+// ID, command key and terminal event ID are hashed over the tenant's keyed
+// reference of the registration sequence, never the raw stream sequence, so a
+// tenant that reads them cannot recover a deployment-wide counter (C0543). A due
+// edge whose command an older replica already recorded under the raw identity
+// (version 3) keeps it: the same due edge never runs twice, and an in-flight
+// command finishes under the identity it was claimed with. The unique
+// (tenant, identity, registration, schedule, due) key of the command table is the
+// database backstop when two replicas of different versions race.
+func (o *Orchestrator) ResolveSecretRotationScheduleIdentity(
+	ctx context.Context, tenantID string, sched store.SecretRotationSchedule,
+) (SecretRotationScheduleIdentity, error) {
+	legacyRunID := rotationcommand.RunID(tenantID, sched.TenantRegistrationEventSequence, sched.ID, sched.NextRunAt)
+	_, err := o.store.GetSecretRotationScheduleCommand(ctx, tenantID, sched.ID, legacyRunID)
+	switch {
+	case err == nil:
+		return secretRotationScheduleIdentityFor(rotationcommand.EventSchemaVersion, legacyRunID), nil
+	case !store.IsNotFound(err):
+		return SecretRotationScheduleIdentity{}, err
+	}
+	runID := rotationcommand.RunIDRef(tenantID, sched.TenantRegistrationEventSequence, sched.ID, sched.NextRunAt)
+	if runID == "" {
+		return SecretRotationScheduleIdentity{}, fmt.Errorf("%w: tenant registration cannot be referenced", store.ErrSecretRotationScheduleCommandConflict)
+	}
+	return secretRotationScheduleIdentityFor(rotationcommand.RefEventSchemaVersion, runID), nil
+}
+
+func secretRotationScheduleIdentityFor(version int, runID string) SecretRotationScheduleIdentity {
+	return SecretRotationScheduleIdentity{
+		Version: version, RunID: runID,
+		CommandKey: rotationcommand.CommandKey(runID), TerminalEventID: rotationcommand.TerminalEventID(runID),
+	}
 }
 
 // UpsertSecretRotationSchedule records a tenant rotation cadence as an immutable
@@ -347,10 +393,10 @@ func (o *Orchestrator) RecordSecretRotationScheduleRun(ctx context.Context, tena
 		return store.SecretRotationScheduleRun{}, fmt.Errorf("orchestrator: load scheduled rotation command authority: %w", err)
 	}
 	wantEventID := SecretRotationScheduleRunEventID(in.RunID)
+	eventVersion, identityOK := rotationcommand.VersionOf(tenantID, command.TenantRegistrationEventSequence,
+		in.ScheduleID, in.RunID, command.DueAt, command.CommandKey, wantEventID)
 	if command.TerminalEventID != wantEventID ||
-		command.IdentityVersion != store.SecretRotationScheduleIdentityVersion ||
-		!rotationcommand.Matches(tenantID, command.TenantRegistrationEventSequence,
-			in.ScheduleID, in.RunID, command.DueAt, command.CommandKey, wantEventID) {
+		command.IdentityVersion != store.SecretRotationScheduleIdentityVersion || !identityOK {
 		return store.SecretRotationScheduleRun{}, fmt.Errorf("%w: scheduled rotation terminal event identity differs", store.ErrSecretRotationScheduleCommandConflict)
 	}
 	if !secretRotationScheduleTerminalStatus(in.Status) {
@@ -363,12 +409,26 @@ func (o *Orchestrator) RecordSecretRotationScheduleRun(ctx context.Context, tena
 		return store.SecretRotationScheduleRun{}, fmt.Errorf(
 			"%w: scheduled rotation terminal actor differs", store.ErrSecretRotationScheduleCommandConflict)
 	}
+	// A due edge claimed under the reference identity writes its terminal event
+	// at the reference version: both stream positions are the tenant's keyed
+	// references. A due edge an older replica claimed under the raw identity
+	// finishes at the raw version (its run ID already derives from the raw
+	// registration sequence, so the event cannot hide it).
+	registrationValue, configValue := command.TenantRegistrationEventSequence, command.ConfigEventSequence
+	if eventVersion == projections.SecretRotationScheduleRanRefSchemaVersion {
+		registrationValue = projections.EventSequenceRef(tenantID, command.TenantRegistrationEventSequence)
+		configValue = projections.EventSequenceRef(tenantID, command.ConfigEventSequence)
+		if registrationValue == 0 || configValue == 0 {
+			return store.SecretRotationScheduleRun{}, fmt.Errorf(
+				"%w: scheduled rotation stream positions cannot be referenced", store.ErrSecretRotationScheduleCommandConflict)
+		}
+	}
 	payload, err := json.Marshal(projections.SecretRotationScheduleRan{
 		ScheduleID: in.ScheduleID, RunID: in.RunID, DueAt: command.DueAt,
-		TenantRegistrationEventID:       command.TenantRegistrationEventID,
-		TenantRegistrationEventSequence: command.TenantRegistrationEventSequence,
-		Provider:                        command.Provider, Key: command.Key, OldRef: command.OldRef,
-		IntervalSeconds: command.IntervalSeconds, ConfigEventSequence: command.ConfigEventSequence,
+		TenantRegistrationEventID: command.TenantRegistrationEventID,
+		TenantRegistrationRef:     registrationValue,
+		Provider:                  command.Provider, Key: command.Key, OldRef: command.OldRef,
+		IntervalSeconds: command.IntervalSeconds, ConfigRef: configValue,
 		CommandKey: command.CommandKey, RequestBinding: command.RequestBinding,
 		Status: in.Status, NewRef: in.NewRef, Error: in.Error,
 	})
@@ -380,7 +440,7 @@ func (o *Orchestrator) RecordSecretRotationScheduleRun(ctx context.Context, tena
 		TenantRegistrationEventID:       command.TenantRegistrationEventID,
 		TenantRegistrationEventSequence: command.TenantRegistrationEventSequence,
 		ScheduleID:                      in.ScheduleID, RunID: in.RunID,
-		SchemaVersion: projections.SecretRotationScheduleRanEventSchemaVersion,
+		SchemaVersion: eventVersion,
 		DueAt:         command.DueAt, Provider: command.Provider, Key: command.Key, OldRef: command.OldRef,
 		IntervalSeconds: command.IntervalSeconds, ConfigEventSequence: command.ConfigEventSequence,
 		CommandKey: command.CommandKey, RequestBinding: command.RequestBinding,
@@ -413,7 +473,7 @@ func (o *Orchestrator) RecordSecretRotationScheduleRun(ctx context.Context, tena
 	ev, err := o.emitPreparedSecretRotationScheduleRun(ctx, events.Event{
 		ID: wantEventID, Type: projections.EventSecretRotationScheduleRan,
 		TenantID: tenantID, Time: *preparedCommand.PreparedAt,
-		SchemaVersion: projections.SecretRotationScheduleRanEventSchemaVersion,
+		SchemaVersion: eventVersion,
 		Data:          payload,
 	})
 	if err != nil {
@@ -593,7 +653,7 @@ func (o *Orchestrator) PurgeSecretRotationScheduleCommands(
 				if decodeErr != nil {
 					return decodeErr
 				}
-				if run.SchemaVersion != projections.SecretRotationScheduleRanEventSchemaVersion ||
+				if !rotationcommand.IsRegistrationBound(run.SchemaVersion) ||
 					command.TerminalEventType != run.EventType ||
 					terminalSequence != run.EventSequence ||
 					command.TerminalEventDigest != run.EventDigest || command.Status != run.Status ||
@@ -660,39 +720,44 @@ func decodeSecretRotationScheduleRunEvent(
 	if schemaVersion == 0 {
 		schemaVersion = events.DefaultSchemaVersion
 	}
+	registrationSequence, configSequence, resolved := payload.Resolve(tenantID, schemaVersion)
+	if !resolved {
+		return store.SecretRotationScheduleRun{}, fmt.Errorf(
+			"%w: retained scheduled rotation stream positions are not this tenant's references", store.ErrSecretRotationScheduleCommandConflict)
+	}
 	switch schemaVersion {
 	case events.DefaultSchemaVersion:
 		// Version 1 predates the durable due-edge command tuple. It remains
 		// readable only so genuinely old immutable histories can rebuild.
 	case rotationcommand.LegacyBoundEventSchemaVersion:
 		if payload.Provider == "" || payload.Key == "" || payload.OldRef == "" || payload.IntervalSeconds <= 0 ||
-			payload.ConfigEventSequence == 0 || payload.RequestBinding == "" ||
+			configSequence == 0 || payload.RequestBinding == "" ||
 			!rotationcommand.LegacyMatches(tenantID, scheduleID, runID,
 				payload.DueAt, payload.CommandKey, ev.ID) {
 			return store.SecretRotationScheduleRun{}, fmt.Errorf(
 				"%w: retained scheduled rotation v2 due-edge tuple differs", store.ErrSecretRotationScheduleCommandConflict)
 		}
-	case projections.SecretRotationScheduleRanEventSchemaVersion:
+	case projections.SecretRotationScheduleRanEventSchemaVersion, projections.SecretRotationScheduleRanRefSchemaVersion:
 		if payload.Provider == "" || payload.Key == "" || payload.OldRef == "" || payload.IntervalSeconds <= 0 ||
-			payload.ConfigEventSequence == 0 || payload.RequestBinding == "" ||
-			payload.TenantRegistrationEventID == "" || payload.TenantRegistrationEventSequence == 0 ||
-			!rotationcommand.Matches(tenantID, payload.TenantRegistrationEventSequence,
+			configSequence == 0 || payload.RequestBinding == "" ||
+			payload.TenantRegistrationEventID == "" || registrationSequence == 0 ||
+			!rotationcommand.MatchesVersion(schemaVersion, tenantID, registrationSequence,
 				scheduleID, runID, payload.DueAt, payload.CommandKey, ev.ID) {
 			return store.SecretRotationScheduleRun{}, fmt.Errorf(
-				"%w: retained scheduled rotation v2 due-edge tuple differs", store.ErrSecretRotationScheduleCommandConflict)
+				"%w: retained scheduled rotation v%d due-edge tuple differs", store.ErrSecretRotationScheduleCommandConflict, schemaVersion)
 		}
 	default:
 		return store.SecretRotationScheduleRun{}, fmt.Errorf(
 			"%w: retained scheduled rotation schema version %d is unsupported", store.ErrSecretRotationScheduleCommandConflict, schemaVersion)
 	}
 	return store.SecretRotationScheduleRun{
-		TenantID: tenantID, IdentityVersion: schemaVersion,
+		TenantID: tenantID, IdentityVersion: rotationcommand.IdentityVersionOfEventSchema(schemaVersion),
 		TenantRegistrationEventID:       payload.TenantRegistrationEventID,
-		TenantRegistrationEventSequence: payload.TenantRegistrationEventSequence,
+		TenantRegistrationEventSequence: registrationSequence,
 		ScheduleID:                      scheduleID, RunID: runID,
 		SchemaVersion: schemaVersion, DueAt: payload.DueAt, Provider: payload.Provider,
 		Key: payload.Key, OldRef: payload.OldRef, IntervalSeconds: payload.IntervalSeconds,
-		ConfigEventSequence: payload.ConfigEventSequence, CommandKey: payload.CommandKey,
+		ConfigEventSequence: configSequence, CommandKey: payload.CommandKey,
 		RequestBinding: payload.RequestBinding, Status: payload.Status,
 		NewRef: payload.NewRef, Error: payload.Error,
 		RanAt: ev.Time, EventID: ev.ID, EventType: ev.Type, EventSequence: ev.Sequence,
@@ -704,7 +769,9 @@ func validateSecretRotationScheduleRunCommand(
 	run store.SecretRotationScheduleRun,
 	command store.SecretRotationScheduleCommand,
 ) error {
-	if run.SchemaVersion != projections.SecretRotationScheduleRanEventSchemaVersion ||
+	commandVersion, identityOK := rotationcommand.VersionOf(command.TenantID, command.TenantRegistrationEventSequence,
+		command.ScheduleID, command.RunID, command.DueAt, command.CommandKey, command.TerminalEventID)
+	if !identityOK || run.SchemaVersion != commandVersion ||
 		run.IdentityVersion != command.IdentityVersion ||
 		run.TenantRegistrationEventID != command.TenantRegistrationEventID ||
 		run.TenantRegistrationEventSequence != command.TenantRegistrationEventSequence ||
