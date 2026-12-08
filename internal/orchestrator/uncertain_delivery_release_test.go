@@ -140,7 +140,7 @@ func TestUncertainDeliveryListShowsOnlyBlockingRowsWithMaskedReferences(t *testi
 		t.Fatalf("tenant B list = %+v, %v", page, err)
 	}
 	// A cursor minted for another tenant is refused.
-	if _, err := service.List(t.Context(), tenantA, tenantview.SealCursor(tenantB, "uncertain-deliveries", uint64(id)), 20); !errors.Is(err, uncertain.ErrBadCursor) {
+	if _, err := service.List(t.Context(), tenantA, tenantview.SealCursor(tenantB, "uncertain-deliveries", uint64(id)), 20); !errors.Is(err, uncertain.ErrBadCursor) { // #nosec G115 -- test values are small positive row numbers chosen by the test (CWE-190)
 		t.Fatalf("foreign cursor accepted: %v", err)
 	}
 }

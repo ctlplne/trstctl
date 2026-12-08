@@ -17,7 +17,7 @@ import (
 
 func read(t *testing.T, path string) string {
 	t.Helper()
-	body, err := os.ReadFile(path)
+	body, err := os.ReadFile(path) // #nosec G304 -- the test reads a packaging file by a path fixed in this repository (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
