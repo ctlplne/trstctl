@@ -89,21 +89,21 @@ func (a *agentService) ingestServiceDependentInventory(ctx context.Context, info
 		}
 		return nil
 	}
-	value := projections.ServiceDependentScanObserved{JobID: req.JobID, Attempt: req.Attempt, Report: report, EvidenceDigest: req.EvidenceDigest, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256, At: now}
-	return a.appendServiceDependentAgentEvent(ctx, info.TenantID, projections.EventServiceDependentScanObserved, value)
+	value := projections.ServiceDependentScanObserved{JobRef: projections.EventOutboxRef(info.TenantID, req.JobID), Attempt: req.Attempt, Report: report, EvidenceDigest: req.EvidenceDigest, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256, At: now}
+	return a.appendServiceDependentAgentEvent(ctx, info.TenantID, projections.EventServiceDependentScanObserved, projections.ServiceDependentScanObservedRefSchemaVersion, value)
 }
 func (a *agentService) recordServiceDependentFailure(ctx context.Context, info mtls.PeerCertInfo, claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest, reason string) error {
 	intent, err := servicedependents.DecodeInventoryIntent(claim.Payload)
 	if err != nil {
 		return err
 	}
-	value := projections.ServiceDependentScanFailed{RunID: intent.RunID, JobID: req.JobID, Attempt: req.Attempt, Reason: reason, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256, At: time.Now().UTC()}
-	return a.appendServiceDependentAgentEvent(ctx, info.TenantID, projections.EventServiceDependentScanFailed, value)
+	value := projections.ServiceDependentScanFailed{RunID: intent.RunID, JobRef: projections.EventOutboxRef(info.TenantID, req.JobID), Attempt: req.Attempt, Reason: reason, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256, At: time.Now().UTC()}
+	return a.appendServiceDependentAgentEvent(ctx, info.TenantID, projections.EventServiceDependentScanFailed, projections.ServiceDependentScanFailedRefSchemaVersion, value)
 }
-func (a *agentService) appendServiceDependentAgentEvent(ctx context.Context, tenantID, kind string, value any) error {
-	return a.appendServiceDependentAgentEventID(ctx, tenantID, "", kind, value)
+func (a *agentService) appendServiceDependentAgentEvent(ctx context.Context, tenantID, kind string, schemaVersion int, value any) error {
+	return a.appendServiceDependentAgentEventID(ctx, tenantID, "", kind, schemaVersion, value)
 }
-func (a *agentService) appendServiceDependentAgentEventID(ctx context.Context, tenantID, eventID, kind string, value any) error {
+func (a *agentService) appendServiceDependentAgentEventID(ctx context.Context, tenantID, eventID, kind string, schemaVersion int, value any) error {
 	if a.log == nil || a.store == nil {
 		return errors.New("native inventory event receiver is unavailable")
 	}
@@ -114,7 +114,7 @@ func (a *agentService) appendServiceDependentAgentEventID(ctx context.Context, t
 	if err := projections.ValidateNativeAgentReceipt(kind, raw); err != nil {
 		return err
 	}
-	event, err := a.log.Append(ctx, events.Event{ID: eventID, TenantID: tenantID, Type: kind, Data: raw, SchemaVersion: 1})
+	event, err := a.log.Append(ctx, events.Event{ID: eventID, TenantID: tenantID, Type: kind, Data: raw, SchemaVersion: schemaVersion})
 	if err != nil {
 		return err
 	}

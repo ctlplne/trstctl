@@ -39,9 +39,12 @@ type EndpointRecoveryCheckRequested struct {
 // EndpointRecoveryChecked is the host's signed answer: digests of the pinned
 // recovery action, never its path, and the listener's state.
 type EndpointRecoveryChecked struct {
-	CheckID            string `json:"check_id"`
-	TargetID           string `json:"target_id"`
-	JobID              int64  `json:"job_id"`
+	CheckID  string `json:"check_id"`
+	TargetID string `json:"target_id"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// host answered (version 2), or that raw row ID (version 1). Resolve it with
+	// Job (C0543).
+	JobRef             int64  `json:"job_id"`
 	Attempt            int    `json:"attempt"`
 	Recovery           string `json:"recovery"`
 	RecoveryAction     string `json:"recovery_action,omitempty"`
@@ -58,14 +61,32 @@ type EndpointRecoveryChecked struct {
 
 // EndpointRecoveryCheckFailed is a host's signed refusal, with a closed reason.
 type EndpointRecoveryCheckFailed struct {
-	CheckID           string `json:"check_id"`
-	TargetID          string `json:"target_id"`
-	JobID             int64  `json:"job_id"`
+	CheckID  string `json:"check_id"`
+	TargetID string `json:"target_id"`
+	// JobRef is the job's outbox row by reference (version 2) or raw ID
+	// (version 1). Resolve it with Job (C0543).
+	JobRef            int64  `json:"job_id"`
 	Attempt           int    `json:"attempt"`
 	Reason            string `json:"reason"`
 	ReceiptSignature  string `json:"receipt_signature_base64"`
 	SignerFingerprint string `json:"signer_fingerprint"`
 	Agent             string `json:"agent"`
+}
+
+func init() {
+	knownSchemaVersions[EventEndpointRecoveryChecked][EndpointRecoveryCheckedRefSchemaVersion] = true
+	knownSchemaVersions[EventEndpointRecoveryCheckFailed][EndpointRecoveryCheckFailedRefSchemaVersion] = true
+}
+
+// Job is the raw outbox row ID of the job the answer names, resolved under the
+// strict shape rule of the event's schema version.
+func (pl EndpointRecoveryChecked) Job(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventEndpointRecoveryChecked, schemaVersion, pl.JobRef)
+}
+
+// Job is the raw outbox row ID of the job the refusal names.
+func (pl EndpointRecoveryCheckFailed) Job(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventEndpointRecoveryCheckFailed, schemaVersion, pl.JobRef)
 }
 
 var (
@@ -105,7 +126,7 @@ func ValidateEndpointRecoveryCheckRequested(pl EndpointRecoveryCheckRequested) e
 
 // ValidateEndpointRecoveryChecked checks an answer's closed vocabulary.
 func ValidateEndpointRecoveryChecked(pl EndpointRecoveryChecked) error {
-	if !canonicalUUID(pl.CheckID) || !canonicalUUID(pl.TargetID) || pl.JobID <= 0 || pl.Attempt <= 0 {
+	if !canonicalUUID(pl.CheckID) || !canonicalUUID(pl.TargetID) || pl.JobRef <= 0 || pl.Attempt <= 0 {
 		return errors.New("a recovery check answer names its check, target, job and attempt")
 	}
 	if !recoveryCheckRecovery[pl.Recovery] || !recoveryCheckListener[pl.Listener] {
@@ -143,7 +164,11 @@ func (p *Projector) applyEndpointRecoveryCheckTx(ctx context.Context, tx pgx.Tx,
 		if err := ValidateEndpointRecoveryChecked(pl); err != nil {
 			return true, fmt.Errorf("projections: %s: %w", e.Type, err)
 		}
-		jobID, checkedAt := pl.JobID, e.Time
+		jobID, jobOK := pl.Job(e.TenantID, schemaVersionOf(e))
+		if !jobOK {
+			return true, fmt.Errorf("projections: %s names no outbox row for this tenant", e.Type)
+		}
+		checkedAt := e.Time
 		return true, p.store.ApplyEndpointRecoveryCheckAnsweredTx(ctx, tx, store.EndpointRecoveryCheck{
 			TenantID: e.TenantID, TargetID: pl.TargetID, CheckID: pl.CheckID, Status: store.EndpointRecoveryCheckChecked,
 			Recovery: pl.Recovery, RecoveryAction: pl.RecoveryAction, ExecutableSHA256: pl.ExecutableSHA256,
@@ -155,10 +180,13 @@ func (p *Projector) applyEndpointRecoveryCheckTx(ctx context.Context, tx pgx.Tx,
 		if err := decode(e, &pl); err != nil {
 			return true, err
 		}
-		if !canonicalUUID(pl.CheckID) || !canonicalUUID(pl.TargetID) || pl.JobID <= 0 || strings.TrimSpace(pl.Reason) == "" {
+		if !canonicalUUID(pl.CheckID) || !canonicalUUID(pl.TargetID) || pl.JobRef <= 0 || strings.TrimSpace(pl.Reason) == "" {
 			return true, fmt.Errorf("projections: %s: a failed recovery check names its check, target, job and reason", e.Type)
 		}
-		jobID := pl.JobID
+		jobID, jobOK := pl.Job(e.TenantID, schemaVersionOf(e))
+		if !jobOK {
+			return true, fmt.Errorf("projections: %s names no outbox row for this tenant", e.Type)
+		}
 		return true, p.store.ApplyEndpointRecoveryCheckAnsweredTx(ctx, tx, store.EndpointRecoveryCheck{
 			TenantID: e.TenantID, TargetID: pl.TargetID, CheckID: pl.CheckID, Status: store.EndpointRecoveryCheckFailed,
 			Failure: pl.Reason, JobID: &jobID, CheckedAt: timePointer(e.Time), EventSequence: e.Sequence,

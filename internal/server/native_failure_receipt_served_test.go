@@ -62,12 +62,12 @@ func TestSignedOversizedNativeFailureRefusedBeforeAppendN0010(t *testing.T) {
 	// this RPC: the event must be rejected before it gets a JetStream sequence.
 	eventID := uuid.NewString()
 	bad := projections.WindowsLocalAccountScanFailed{
-		RunID: uuid.NewString(), JobID: job.JobID, Attempt: job.Attempt,
+		RunID: uuid.NewString(), JobRef: projections.EventOutboxRef(h.tenant, job.JobID), Attempt: job.Attempt,
 		Reason: "agent_execution_failed", ReceiptStatement: strings.Repeat("x", 33<<10),
 		ReceiptSignature: "c2ln", SignerFingerprint: strings.Repeat("a", 64), At: time.Now().UTC(),
 	}
 	producer := &agentService{store: h.store, log: h.log}
-	if err := producer.appendServiceDependentAgentEventID(ctx, h.tenant, eventID, projections.EventWindowsLocalAccountScanFailed, bad); err == nil {
+	if err := producer.appendServiceDependentAgentEventID(ctx, h.tenant, eventID, projections.EventWindowsLocalAccountScanFailed, projections.WindowsLocalAccountScanFailedRefSchemaVersion, bad); err == nil {
 		t.Fatal("producer appended an unprojectable native failure")
 	}
 	if _, found, err := h.log.EventByID(ctx, eventID); err != nil || found {

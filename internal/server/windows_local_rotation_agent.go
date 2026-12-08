@@ -97,7 +97,7 @@ func (a *agentService) ingestWindowsLocalRotation(ctx context.Context, info mtls
 		return errors.New("native local report has another delivery or native observation time")
 	}
 	value := projections.WindowsLocalRotationObserved{JobID: req.JobID, Attempt: req.Attempt, Report: report, EvidenceDigest: req.EvidenceDigest, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256, At: now}
-	return a.appendServiceDependentAgentEventID(ctx, info.TenantID, id, projections.EventWindowsLocalRotationObserved, value)
+	return a.appendServiceDependentAgentEventID(ctx, info.TenantID, id, projections.EventWindowsLocalRotationObserved, 1, value)
 }
 func (r *relayCredentialResolver) resolveWindowsLocalRotation(ctx context.Context, tenantID string, job store.AgentJobForRedemption) (redeemedMaterial, error) {
 	if r.windowsLocalRotationCredentials == nil {

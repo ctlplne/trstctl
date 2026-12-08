@@ -71,7 +71,7 @@ func TestSSHTrustFleetFullDRAppendGapReceiptResignAndSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	observed := projections.SSHTrustFleetObserved{JobID: 42, Attempt: 1, Report: report, EvidenceDigest: evidence, ReceiptStatement: "first signed statement", ReceiptSignature: "c2lnbmF0dXJl", SignerFingerprint: strings.Repeat("e", 64)}
+	observed := projections.SSHTrustFleetObserved{JobRef: 42, Attempt: 1, Report: report, EvidenceDigest: evidence, ReceiptStatement: "first signed statement", ReceiptSignature: "c2lnbmF0dXJl", SignerFingerprint: strings.Repeat("e", 64)}
 	const receiptID = "a2260000-0000-4000-8000-000000000003"
 	raw, err = json.Marshal(observed)
 	if err != nil {
@@ -80,7 +80,11 @@ func TestSSHTrustFleetFullDRAppendGapReceiptResignAndSnapshot(t *testing.T) {
 	if _, err := log.Append(ctx, events.Event{ID: receiptID, TenantID: tenantA, Type: projections.EventSSHTrustFleetObserved, Data: raw}); err != nil {
 		t.Fatal(err)
 	}
+	// C0543: the event above is what an older release retained (version 1, the raw
+	// row ID). A current replica re-reports the same job under the reference; both
+	// shapes name one row, so the first proof stays canonical.
 	resigned := observed
+	resigned.JobRef = projections.EventOutboxRef(tenantA, 42)
 	resigned.ReceiptStatement = "re-signed later after response loss"
 	resigned.ReceiptSignature = "bmV3IHNpZ25hdHVyZQ=="
 	resigned.SignerFingerprint = strings.Repeat("f", 64)

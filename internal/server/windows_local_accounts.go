@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -171,7 +172,7 @@ func (s *pamService) canonicalWindowsLocalAccountScan(ctx context.Context, tenan
 	if err != nil {
 		return err
 	}
-	if !found || observed.TenantID != tenantID || observed.SchemaVersion != 1 || observed.Sequence <= source.Sequence {
+	if !found || observed.TenantID != tenantID || observed.Sequence <= source.Sequence || !windowsLocalObservationVersion(observed) {
 		return errors.New("local inventory observation source differs")
 	}
 	receiptMatches := func(jobID int64, attempt int, statement, signature, fingerprint string, at time.Time) bool {
@@ -180,7 +181,9 @@ func (s *pamService) canonicalWindowsLocalAccountScan(ctx context.Context, tenan
 	switch observed.Type {
 	case projections.EventWindowsLocalAccountScanObserved:
 		var value projections.WindowsLocalAccountScanObserved
-		if json.Unmarshal(observed.Data, &value) != nil || value.Report.Validate(v.Intent) != nil || !receiptMatches(value.JobID, value.Attempt, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At) {
+		decodeErr := json.Unmarshal(observed.Data, &value)
+		jobRow, jobOK := value.Job(tenantID, observed.SchemaVersion)
+		if decodeErr != nil || !jobOK || value.Report.Validate(v.Intent) != nil || !receiptMatches(jobRow, value.Attempt, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At) {
 			return errors.New("local inventory signed observation differs")
 		}
 		raw, err := json.Marshal(value.Report)
@@ -205,7 +208,9 @@ func (s *pamService) canonicalWindowsLocalAccountScan(ctx context.Context, tenan
 		}
 	case projections.EventWindowsLocalAccountScanFailed:
 		var value projections.WindowsLocalAccountScanFailed
-		if json.Unmarshal(observed.Data, &value) != nil || value.RunID != v.ID || !receiptMatches(value.JobID, value.Attempt, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At) || v.ReportDigest != "" || v.Report != nil || v.Failure != value.Reason {
+		decodeErr := json.Unmarshal(observed.Data, &value)
+		jobRow, jobOK := value.Job(tenantID, observed.SchemaVersion)
+		if decodeErr != nil || !jobOK || value.RunID != v.ID || !receiptMatches(jobRow, value.Attempt, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At) || v.ReportDigest != "" || v.Report != nil || v.Failure != value.Reason {
 			return errors.New("local inventory failure source differs")
 		}
 		state := "retrying"
@@ -249,4 +254,17 @@ func (s *Server) ListPAMWindowsLocalAccountHosts(ctx context.Context, t, c strin
 		return api.PAMWindowsLocalAccountHostList{}, api.ErrPAMUnavailable
 	}
 	return s.pam.ListPAMWindowsLocalAccountHosts(ctx, t, c, n)
+}
+
+// windowsLocalObservationVersion accepts the versions of a local account scan
+// result this binary writes: version 1 (raw job row ID) or the version that
+// names the job by the tenant's reference (C0543).
+func windowsLocalObservationVersion(e events.Event) bool {
+	switch e.Type {
+	case projections.EventWindowsLocalAccountScanObserved:
+		return windowsLocalReceiptVersion(e.SchemaVersion, projections.WindowsLocalAccountScanObservedRefSchemaVersion)
+	case projections.EventWindowsLocalAccountScanFailed:
+		return windowsLocalReceiptVersion(e.SchemaVersion, projections.WindowsLocalAccountScanFailedRefSchemaVersion)
+	}
+	return false
 }

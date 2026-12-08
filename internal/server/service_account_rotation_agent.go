@@ -178,7 +178,7 @@ func (a *agentService) ingestServiceDependentRotationUnderCatalog(ctx context.Co
 		return errServiceDependentRotationReportRefused
 	}
 	value := projections.ServiceDependentStepObserved{Report: report, JobID: req.JobID, Attempt: req.Attempt, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256, At: time.Now().UTC()}
-	return a.appendServiceDependentAgentEventID(ctx, info.TenantID, servicedependents.StepObservedSourceID(step.RotationID, step.ID), projections.EventServiceDependentStepObserved, value)
+	return a.appendServiceDependentAgentEventID(ctx, info.TenantID, servicedependents.StepObservedSourceID(step.RotationID, step.ID), projections.EventServiceDependentStepObserved, 1, value)
 }
 func (r *relayCredentialResolver) resolveServiceDependentRotation(ctx context.Context, tenantID string, job store.AgentJobForRedemption) (redeemedMaterial, error) {
 	if r.dependentRotationCredential == nil {

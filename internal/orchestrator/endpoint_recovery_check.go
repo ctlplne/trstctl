@@ -130,16 +130,16 @@ func (o *Orchestrator) RecordEndpointRecoveryCheck(ctx context.Context, tenantID
 	if err := projections.ValidateEndpointRecoveryChecked(answer); err != nil {
 		return fmt.Errorf("orchestrator: %w", err)
 	}
-	return o.recordEndpointRecoveryAnswer(ctx, tenantID, eventID, projections.EventEndpointRecoveryChecked, answer)
+	return o.recordEndpointRecoveryAnswer(ctx, tenantID, eventID, projections.EventEndpointRecoveryChecked, projections.EndpointRecoveryCheckedRefSchemaVersion, answer)
 }
 
 // RecordEndpointRecoveryCheckFailure projects a host's signed refusal.
 func (o *Orchestrator) RecordEndpointRecoveryCheckFailure(ctx context.Context, tenantID, eventID string,
 	failure projections.EndpointRecoveryCheckFailed) error {
-	return o.recordEndpointRecoveryAnswer(ctx, tenantID, eventID, projections.EventEndpointRecoveryCheckFailed, failure)
+	return o.recordEndpointRecoveryAnswer(ctx, tenantID, eventID, projections.EventEndpointRecoveryCheckFailed, projections.EndpointRecoveryCheckFailedRefSchemaVersion, failure)
 }
 
-func (o *Orchestrator) recordEndpointRecoveryAnswer(ctx context.Context, tenantID, eventID, eventType string, payload any) error {
+func (o *Orchestrator) recordEndpointRecoveryAnswer(ctx context.Context, tenantID, eventID, eventType string, schemaVersion int, payload any) error {
 	if o == nil || o.log == nil || strings.TrimSpace(eventID) == "" {
 		return errors.New("orchestrator: recovery check answers need an event id")
 	}
@@ -148,11 +148,15 @@ func (o *Orchestrator) recordEndpointRecoveryAnswer(ctx context.Context, tenantI
 		return err
 	}
 	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		event, err := o.log.Append(ctx, events.Event{ID: eventID, Type: eventType, TenantID: tenantID, Data: raw})
+		event, err := o.log.Append(ctx, events.Event{ID: eventID, Type: eventType, TenantID: tenantID, SchemaVersion: schemaVersion, Data: raw})
 		if err != nil {
 			return err
 		}
-		if event.ID != eventID || event.Type != eventType || event.TenantID != tenantID || !bytes.Equal(event.Data, raw) {
+		// An answer an older replica retained names the raw row ID (version 1);
+		// this replica names the reference (C0543). They are the same answer.
+		if event.ID != eventID || event.Type != eventType || event.TenantID != tenantID ||
+			(event.SchemaVersion != 1 && event.SchemaVersion != schemaVersion) ||
+			!projections.SameOutboxEventBytes(tenantID, event.Data, raw, "job_id") {
 			return fmt.Errorf("%w: recovery check answer differs from the retained one", store.ErrIdempotencyConflict)
 		}
 		return o.proj.ApplyTx(ctx, tx, event)

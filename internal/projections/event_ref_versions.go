@@ -48,7 +48,18 @@ const (
 	SecretSyncReceiverSettledRefSchemaVersion      = 2
 	FirstIssuanceRetryRefSchemaVersion             = 2
 	EndpointPurgeRequestedRefSchemaVersion         = 2
-	ConnectorTakedownRequestedRefSchemaVersion     = 2
+	// The host-agent receipts below name the job the agent reported on. The job
+	// is an outbox row; the receipt statement the agent signed already carries
+	// the tenant's own scrambled number, so the event names the row by the
+	// tenant's keyed reference instead of the raw row ID.
+	WindowsLocalAccountScanObservedRefSchemaVersion = 2
+	WindowsLocalAccountScanFailedRefSchemaVersion   = 2
+	SSHTrustFleetObservedRefSchemaVersion           = 2
+	EndpointRecoveryCheckedRefSchemaVersion         = 2
+	EndpointRecoveryCheckFailedRefSchemaVersion     = 2
+	ServiceDependentScanObservedRefSchemaVersion    = 2
+	ServiceDependentScanFailedRefSchemaVersion      = 2
+	ConnectorTakedownRequestedRefSchemaVersion      = 2
 	// EndpointContainmentRequestedRefSchemaVersion follows version 2.
 	EndpointContainmentRequestedRefSchemaVersion = 3
 	// LifecycleKeyCompromiseRefEventSchemaVersion is the key-compromise
@@ -86,6 +97,13 @@ var outboxRefVersions = []outboxRefVersion{
 	{"connector.takedown.requested", ConnectorTakedownRequestedRefSchemaVersion, 1},
 	{"endpoint.containment.requested", EndpointContainmentRequestedRefSchemaVersion, 2},
 	{EventIdentityRevoked, LifecycleKeyCompromiseRefEventSchemaVersion, LifecycleKeyCompromiseEventSchemaVersion},
+	{EventWindowsLocalAccountScanObserved, WindowsLocalAccountScanObservedRefSchemaVersion, 1},
+	{EventWindowsLocalAccountScanFailed, WindowsLocalAccountScanFailedRefSchemaVersion, 1},
+	{EventSSHTrustFleetObserved, SSHTrustFleetObservedRefSchemaVersion, 1},
+	{EventEndpointRecoveryChecked, EndpointRecoveryCheckedRefSchemaVersion, 1},
+	{EventEndpointRecoveryCheckFailed, EndpointRecoveryCheckFailedRefSchemaVersion, 1},
+	{EventServiceDependentScanObserved, ServiceDependentScanObservedRefSchemaVersion, 1},
+	{EventServiceDependentScanFailed, ServiceDependentScanFailedRefSchemaVersion, 1},
 }
 
 // OutboxRefVersionOf returns the first schema version at which eventType names

@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 func TestServedEnrolledWindowsLocalAdministratorInventoryA268(t *testing.T) {
@@ -213,6 +214,12 @@ func TestServedEnrolledWindowsLocalAdministratorInventoryA268(t *testing.T) {
 	retained, found, err := h.log.EventByID(ctx, sourceID)
 	if err != nil || !found || retained.Type != projections.EventWindowsLocalAccountScanObserved {
 		t.Fatal("native report was not retained before SQL interruption", err)
+	}
+	// C0543: the retained receipt names its job by the tenant's reference, never the raw row.
+	var retainedPayload projections.WindowsLocalAccountScanObserved
+	if retained.SchemaVersion != projections.WindowsLocalAccountScanObservedRefSchemaVersion || json.Unmarshal(retained.Data, &retainedPayload) != nil ||
+		!tenantview.IsRef(retainedPayload.JobRef) {
+		t.Fatalf("retained receipt is version %d with job %d, want the reference shape", retained.SchemaVersion, retainedPayload.JobRef)
 	}
 	if _, err := h.store.SystemPool().Exec(ctx, remove); err != nil {
 		t.Fatal(err)

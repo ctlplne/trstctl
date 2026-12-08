@@ -2252,6 +2252,81 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 			}
 		}
 	}
+	// C0543: a host agent's signed receipt names the job it answers by the tenant's
+	// keyed reference from the reference version on (the agent signs the tenant's own
+	// scrambled number; the raw outbox row ID counts every tenant's jobs). The raw
+	// version stays for replay; readers resolve under the strict shape rule.
+	jobRefGuards := map[string][]string{
+		"../internal/projections/event_ref_versions.go": {
+			"{EventWindowsLocalAccountScanObserved, WindowsLocalAccountScanObservedRefSchemaVersion, 1},",
+			"{EventWindowsLocalAccountScanFailed, WindowsLocalAccountScanFailedRefSchemaVersion, 1},",
+			"{EventSSHTrustFleetObserved, SSHTrustFleetObservedRefSchemaVersion, 1},",
+			"{EventEndpointRecoveryChecked, EndpointRecoveryCheckedRefSchemaVersion, 1},",
+			"{EventEndpointRecoveryCheckFailed, EndpointRecoveryCheckFailedRefSchemaVersion, 1},",
+			"{EventServiceDependentScanObserved, ServiceDependentScanObservedRefSchemaVersion, 1},",
+			"{EventServiceDependentScanFailed, ServiceDependentScanFailedRefSchemaVersion, 1},",
+		},
+		"../internal/projections/service_account_dependents.go": {
+			"knownSchemaVersions[EventServiceDependentScanObserved][ServiceDependentScanObservedRefSchemaVersion] = true",
+			"knownSchemaVersions[EventServiceDependentScanFailed][ServiceDependentScanFailedRefSchemaVersion] = true",
+			"JobRef int64 `json:\"job_id\"`",
+			"value.Job(e.TenantID, schemaVersionOf(e))",
+		},
+		"../internal/server/service_account_dependents_agent.go": {
+			"JobRef: projections.EventOutboxRef(info.TenantID, req.JobID)",
+			"projections.ServiceDependentScanObservedRefSchemaVersion, value)",
+		},
+		"../internal/api/service_account_rotation.go": {
+			"jobNamed(report.Job(tenantID, observed.SchemaVersion))",
+		},
+		"../internal/projections/endpoint_recovery_check.go": {
+			"knownSchemaVersions[EventEndpointRecoveryChecked][EndpointRecoveryCheckedRefSchemaVersion] = true",
+			"knownSchemaVersions[EventEndpointRecoveryCheckFailed][EndpointRecoveryCheckFailedRefSchemaVersion] = true",
+			"JobRef int64 `json:\"job_id\"`",
+			"pl.Job(e.TenantID, schemaVersionOf(e))",
+		},
+		"../internal/orchestrator/endpoint_recovery_check.go": {
+			"projections.EndpointRecoveryCheckedRefSchemaVersion, answer)",
+			"projections.SameOutboxEventBytes(tenantID, event.Data, raw, \"job_id\")",
+		},
+		"../internal/server/endpoint_recovery_check_result.go": {
+			"JobRef: projections.EventOutboxRef(info.TenantID, req.JobID)",
+		},
+		"../internal/projections/ssh_trust_fleet.go": {
+			"knownSchemaVersions[EventSSHTrustFleetObserved][SSHTrustFleetObservedRefSchemaVersion] = true",
+			"JobRef int64 `json:\"job_id\"`",
+			"observed.Job(e.TenantID, schemaVersionOf(e))",
+		},
+		"../internal/orchestrator/ssh_trust_fleet.go": {
+			"SchemaVersion: projections.SSHTrustFleetObservedRefSchemaVersion, Data: raw}",
+			"first.Job(tenantID, canonical.SchemaVersion)",
+		},
+		"../internal/server/ssh_trust_fleet_result.go": {
+			"JobRef: projections.EventOutboxRef(info.TenantID, req.JobID)",
+		},
+		"../internal/projections/windows_local_accounts.go": {
+			"knownSchemaVersions[EventWindowsLocalAccountScanObserved][WindowsLocalAccountScanObservedRefSchemaVersion] = true",
+			"knownSchemaVersions[EventWindowsLocalAccountScanFailed][WindowsLocalAccountScanFailedRefSchemaVersion] = true",
+			"JobRef int64 `json:\"job_id\"`",
+			"v.Job(e.TenantID, schemaVersionOf(e))",
+		},
+		"../internal/server/windows_local_accounts_agent.go": {
+			"JobRef: projections.EventOutboxRef(info.TenantID, req.JobID)",
+			"sameRetainedOutboxRow(info.TenantID, original.JobRef, req.JobID)",
+			"legacyWindowsLocalFailureEventID(info.TenantID, intent.RunID, req.JobID, req.Attempt)",
+		},
+		"../internal/projections/tenant_poison_quarantine.go": {
+			"if nativeFailureReceiptVersion(e) &&",
+		},
+	}
+	for file, wants := range jobRefGuards {
+		compact := strings.Join(strings.Fields(read(t, file)), " ")
+		for _, want := range wants {
+			if !strings.Contains(compact, strings.Join(strings.Fields(want), " ")) {
+				t.Errorf("SCHEMA-101: %s no longer contains %q; the agent receipt job reference may have drifted", file, want)
+			}
+		}
+	}
 	orchestratorGo := read(t, "../internal/orchestrator/orchestrator.go")
 	for _, want := range []string{"projections.ValidateSchemaVersion(ev)", "json.Unmarshal(ev.Data, &pl)"} {
 		if !strings.Contains(orchestratorGo, want) {

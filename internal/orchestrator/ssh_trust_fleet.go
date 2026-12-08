@@ -147,12 +147,12 @@ func (o *Orchestrator) RecordSSHTrustFleetObservation(ctx context.Context, tenan
 			return err
 		}
 		if !found {
-			canonical, err = o.log.Append(ctx, events.Event{ID: eventID, TenantID: tenantID, Type: projections.EventSSHTrustFleetObserved, Data: raw})
+			canonical, err = o.log.Append(ctx, events.Event{ID: eventID, TenantID: tenantID, Type: projections.EventSSHTrustFleetObserved, SchemaVersion: projections.SSHTrustFleetObservedRefSchemaVersion, Data: raw})
 			if err != nil {
 				return err
 			}
 		}
-		if canonical.ID != eventID || canonical.Type != projections.EventSSHTrustFleetObserved || canonical.TenantID != tenantID || canonical.SchemaVersion != 1 {
+		if canonical.ID != eventID || canonical.Type != projections.EventSSHTrustFleetObserved || canonical.TenantID != tenantID || (canonical.SchemaVersion != 1 && canonical.SchemaVersion != projections.SSHTrustFleetObservedRefSchemaVersion) {
 			return fmt.Errorf("%w: SSH trust receipt source envelope changed", store.ErrIdempotencyConflict)
 		}
 		var first projections.SSHTrustFleetObserved
@@ -170,7 +170,11 @@ func (o *Orchestrator) RecordSSHTrustFleetObservation(ctx context.Context, tenan
 		// Re-signing a retained report after reconnect may change the signature,
 		// signing timestamp or leaf fingerprint. The first valid proof remains
 		// canonical; none of its exact execution facts may change.
-		if first.JobID != observed.JobID || first.Attempt != observed.Attempt || first.EvidenceDigest != observed.EvidenceDigest || !bytes.Equal(firstFacts, newFacts) {
+		// An event an older replica retained names the raw row ID; the receipt
+		// being recorded names the reference (C0543). Compare the rows.
+		firstRow, firstOK := first.Job(tenantID, canonical.SchemaVersion)
+		newRow, newOK := observed.Job(tenantID, projections.SSHTrustFleetObservedRefSchemaVersion)
+		if !firstOK || !newOK || firstRow != newRow || first.Attempt != observed.Attempt || first.EvidenceDigest != observed.EvidenceDigest || !bytes.Equal(firstFacts, newFacts) {
 			return fmt.Errorf("%w: SSH trust receipt facts changed", store.ErrIdempotencyConflict)
 		}
 		return o.proj.ApplyTx(ctx, tx, canonical)

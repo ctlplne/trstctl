@@ -67,18 +67,20 @@ func (s *sshTrustFleetService) bindSSHTrustFleetView(ctx context.Context, tenant
 			return unavailable()
 		}
 		event, found, err := s.log.EventByID(ctx, host.ReceiptEventID)
-		if err != nil || !found || event.TenantID != tenantID || event.Type != projections.EventSSHTrustFleetObserved || event.SchemaVersion != 1 {
+		if err != nil || !found || event.TenantID != tenantID || event.Type != projections.EventSSHTrustFleetObserved || (event.SchemaVersion != 1 && event.SchemaVersion != projections.SSHTrustFleetObservedRefSchemaVersion) {
 			return unavailable()
 		}
 		var observed projections.SSHTrustFleetObserved
-		if json.Unmarshal(event.Data, &observed) != nil || projections.ValidateSSHTrustFleetObserved(observed) != nil || observed.JobID != *host.JobID || observed.Attempt != *host.Attempt || observed.Report.State != host.State || host.CheckedAt == nil || !host.CheckedAt.Equal(observed.Report.CheckedAt.Truncate(time.Microsecond)) {
+		decodeErr := json.Unmarshal(event.Data, &observed)
+		jobRow, jobOK := observed.Job(tenantID, event.SchemaVersion)
+		if decodeErr != nil || !jobOK || projections.ValidateSSHTrustFleetObserved(observed) != nil || jobRow != *host.JobID || observed.Attempt != *host.Attempt || observed.Report.State != host.State || host.CheckedAt == nil || !host.CheckedAt.Equal(observed.Report.CheckedAt.Truncate(time.Microsecond)) {
 			return unavailable()
 		}
 		resultKey := fmt.Sprintf("%s:attempt:%d", "ssh-trust-fleet:"+view.ID+":"+host.AgentID, observed.Attempt)
 		// An event an older release retained carries the ID derived from the raw
 		// outbox row ID (C0543); both name the same result.
-		if event.ID != evidenceID("ssh-trust-fleet-result", tenantID, resultKey, observed.JobID) &&
-			event.ID != legacyEvidenceID("ssh-trust-fleet-result", tenantID, resultKey, observed.JobID) {
+		if event.ID != evidenceID("ssh-trust-fleet-result", tenantID, resultKey, jobRow) &&
+			event.ID != legacyEvidenceID("ssh-trust-fleet-result", tenantID, resultKey, jobRow) {
 			return unavailable()
 		}
 		command := sshtrustrollout.Command{RolloutID: view.ID, AgentID: host.AgentID, PublicCAKey: started.Plan.PublicCAKey, CAFingerprint: started.Plan.CAFingerprint, PlanDigest: started.PlanDigest, ReadinessDigest: reviewed.ReadinessDigest, ExpiresAt: started.Plan.ExpiresAt}

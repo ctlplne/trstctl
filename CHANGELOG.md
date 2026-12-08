@@ -5170,6 +5170,7 @@
   them). Every CA creation and import now records how possession of the key
   was established (`self_signature`, `signer_challenge`, `offline_signature`
   or `not_proven`) in its response and its creation event.
+- The host-agent receipt events now name the job they answer by the tenant's keyed reference instead of the raw outbox row ID, which counts every tenant's jobs (C0543, M0067). New events carry the reference in the same `job_id` field at a new schema version: `pam.windows_local_accounts.scan_observed` and `.scan_failed` (schema 2), `ssh.trust_fleet.observed` (schema 2), `endpoint.recovery_check.checked` and `.failed` (schema 2), and `pam.service_dependents.scan_observed` and `.scan_failed` (schema 2). The signed receipt statement the agent returns already carried the tenant's own job number and is unchanged. Readers resolve both shapes under the strict shape rule, version 1 events still resolve, a retained version 1 receipt and the same receipt written by a current replica are treated as one, and the failure event ID of a Windows local account scan now hashes the reference (the raw-ID form is still honored when found). An older replica refuses a version 2 event, so upgrade every replica before any agent reports.
 
 ### Fixed
 

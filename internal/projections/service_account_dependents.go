@@ -31,8 +31,28 @@ type ServiceDependentScanQueued struct {
 	Actor  string                            `json:"actor"`
 	At     time.Time                         `json:"at"`
 }
+
+func init() {
+	knownSchemaVersions[EventServiceDependentScanObserved][ServiceDependentScanObservedRefSchemaVersion] = true
+	knownSchemaVersions[EventServiceDependentScanFailed][ServiceDependentScanFailedRefSchemaVersion] = true
+}
+
+// Job is the raw outbox row ID of the job the observation names, resolved under
+// the strict shape rule of the event's schema version (C0543).
+func (v ServiceDependentScanObserved) Job(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventServiceDependentScanObserved, schemaVersion, v.JobRef)
+}
+
+// Job is the raw outbox row ID of the job the failure names.
+func (v ServiceDependentScanFailed) Job(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventServiceDependentScanFailed, schemaVersion, v.JobRef)
+}
+
 type ServiceDependentScanObserved struct {
-	JobID             int64                             `json:"job_id"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// agent reported on (version 2), or that raw row ID (version 1). Resolve it
+	// with Job (C0543).
+	JobRef            int64                             `json:"job_id"`
 	Attempt           int                               `json:"attempt"`
 	Report            servicedependents.InventoryReport `json:"report"`
 	EvidenceDigest    string                            `json:"evidence_digest"`
@@ -42,8 +62,10 @@ type ServiceDependentScanObserved struct {
 	At                time.Time                         `json:"at"`
 }
 type ServiceDependentScanFailed struct {
-	RunID             string    `json:"run_id"`
-	JobID             int64     `json:"job_id"`
+	RunID string `json:"run_id"`
+	// JobRef is the job's outbox row by reference (version 2) or raw ID
+	// (version 1). Resolve it with Job (C0543).
+	JobRef            int64     `json:"job_id"`
 	Attempt           int       `json:"attempt"`
 	Reason            string    `json:"reason"`
 	ReceiptStatement  string    `json:"receipt_statement"`
@@ -110,7 +132,11 @@ func (p *Projector) applyServiceDependentsTx(ctx context.Context, tx pgx.Tx, e e
 		if err := decode(e, &value); err != nil {
 			return true, err
 		}
-		if err := validateServiceDependentReceipt(value.JobID, value.Attempt, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At); err != nil {
+		jobRow, jobOK := value.Job(e.TenantID, schemaVersionOf(e))
+		if !jobOK {
+			return true, errors.New("service dependent scan job is not an outbox row of this tenant")
+		}
+		if err := validateServiceDependentReceipt(jobRow, value.Attempt, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At); err != nil {
 			return true, err
 		}
 		raw, err := json.Marshal(value.Report)
@@ -120,13 +146,17 @@ func (p *Projector) applyServiceDependentsTx(ctx context.Context, tx pgx.Tx, e e
 		if value.EvidenceDigest != crypto.SHA256Hex(raw) {
 			return true, errors.New("service dependent native metadata digest differs")
 		}
-		return true, p.store.ApplyServiceDependentScanObservedTx(ctx, tx, e.TenantID, value.JobID, value.Attempt, value.Report, value.EvidenceDigest, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At, e.ID)
+		return true, p.store.ApplyServiceDependentScanObservedTx(ctx, tx, e.TenantID, jobRow, value.Attempt, value.Report, value.EvidenceDigest, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At, e.ID)
 	case EventServiceDependentScanFailed:
 		var value ServiceDependentScanFailed
 		if err := decode(e, &value); err != nil {
 			return true, err
 		}
-		if err := validateServiceDependentReceipt(value.JobID, value.Attempt, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At); err != nil {
+		jobRow, jobOK := value.Job(e.TenantID, schemaVersionOf(e))
+		if !jobOK {
+			return true, errors.New("service dependent scan job is not an outbox row of this tenant")
+		}
+		if err := validateServiceDependentReceipt(jobRow, value.Attempt, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At); err != nil {
 			return true, err
 		}
 		if !canonicalUUID(value.RunID) {
@@ -137,7 +167,7 @@ func (p *Projector) applyServiceDependentsTx(ctx context.Context, tx pgx.Tx, e e
 		default:
 			return true, errors.New("service dependent failure reason is invalid")
 		}
-		return true, p.store.ApplyServiceDependentScanFailedTx(ctx, tx, e.TenantID, value.RunID, value.JobID, value.Attempt, value.Reason, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At)
+		return true, p.store.ApplyServiceDependentScanFailedTx(ctx, tx, e.TenantID, value.RunID, jobRow, value.Attempt, value.Reason, value.ReceiptStatement, value.ReceiptSignature, value.SignerFingerprint, value.At)
 	default:
 		return false, nil
 	}

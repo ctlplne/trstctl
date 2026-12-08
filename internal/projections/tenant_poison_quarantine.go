@@ -115,7 +115,7 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 			q.known[e.TenantID] = true
 			return true, nil
 		}
-		if e.SchemaVersion == 1 && (e.Type == EventWindowsLocalAccountScanFailed ||
+		if nativeFailureReceiptVersion(e) && (e.Type == EventWindowsLocalAccountScanFailed ||
 			e.Type == EventServiceDependentScanFailed) &&
 			ValidateNativeAgentReceipt(e.Type, e.Data) != nil {
 			if err := q.record(ctx, tx, e.TenantID, e.Sequence, "native_failure_receipt_invalid"); err != nil {
@@ -325,4 +325,17 @@ func (q *tenantPoisonQuarantine) finishApply(ctx context.Context, e events.Event
 		return nil
 	}
 	return applyErr
+}
+
+// nativeFailureReceiptVersion reports whether e carries a version of a native
+// failure receipt this binary writes: version 1, or the version that names the
+// job by reference (C0543).
+func nativeFailureReceiptVersion(e events.Event) bool {
+	if e.SchemaVersion == 1 {
+		return true
+	}
+	if refVersion, ok := OutboxRefVersionOf(e.Type); ok && e.SchemaVersion == refVersion {
+		return e.Type == EventWindowsLocalAccountScanFailed || e.Type == EventServiceDependentScanFailed
+	}
+	return false
 }

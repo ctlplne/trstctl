@@ -475,7 +475,7 @@ func (a *API) validateDependentScanSource(ctx context.Context, tenantID string, 
 		return e
 	}
 	var report projections.ServiceDependentScanObserved
-	if !found || observed.Type != projections.EventServiceDependentScanObserved || observed.TenantID != tenantID || json.Unmarshal(observed.Data, &report) != nil || report.Report.Validate(source.Intent) != nil || report.EvidenceDigest != scan.ReportDigest || report.JobID <= 0 || report.Attempt <= 0 || report.ReceiptSignature == "" {
+	if !found || observed.Type != projections.EventServiceDependentScanObserved || observed.TenantID != tenantID || json.Unmarshal(observed.Data, &report) != nil || report.Report.Validate(source.Intent) != nil || report.EvidenceDigest != scan.ReportDigest || !jobNamed(report.Job(tenantID, observed.SchemaVersion)) || report.Attempt <= 0 || report.ReceiptSignature == "" {
 		return errStatus(http.StatusConflict, "native inventory has no exact retained signed observation; rescan this host before rotation")
 	}
 	raw, e := json.Marshal(report.Report)
@@ -551,3 +551,7 @@ func (a *API) listPAMServiceDependentRotationSteps(w http.ResponseWriter, r *htt
 	}
 	a.writeJSON(w, http.StatusOK, result)
 }
+
+// jobNamed reports whether a retained receipt's job resolved to an outbox row of
+// the tenant, in the shape its schema version requires (C0543).
+func jobNamed(row int64, ok bool) bool { return ok && row > 0 }

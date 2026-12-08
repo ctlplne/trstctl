@@ -51,7 +51,7 @@ func (a *agentService) recordEndpointRecoveryCheckResult(ctx context.Context, in
 	return a.orch.RecordEndpointRecoveryCheck(ctx, info.TenantID,
 		eventID,
 		projections.EndpointRecoveryChecked{
-			CheckID: intent.CheckID, TargetID: intent.TargetID, JobID: req.JobID, Attempt: req.Attempt,
+			CheckID: intent.CheckID, TargetID: intent.TargetID, JobRef: projections.EventOutboxRef(info.TenantID, req.JobID), Attempt: req.Attempt,
 			Recovery: result.Recovery, RecoveryAction: result.RecoveryAction,
 			ExecutableSHA256: result.ExecutableSHA256, ArgvSHA256: result.ArgvSHA256,
 			Listener: result.Listener, ServingFingerprint: serving, EvidenceDigest: req.EvidenceDigest,
@@ -91,7 +91,7 @@ func (a *agentService) recordEndpointRecoveryCheckFailure(ctx context.Context, i
 	return a.orch.RecordEndpointRecoveryCheckFailure(ctx, info.TenantID,
 		eventID,
 		projections.EndpointRecoveryCheckFailed{
-			CheckID: intent.CheckID, TargetID: intent.TargetID, JobID: req.JobID, Attempt: req.Attempt,
+			CheckID: intent.CheckID, TargetID: intent.TargetID, JobRef: projections.EventOutboxRef(info.TenantID, req.JobID), Attempt: req.Attempt,
 			Reason: reason, ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature),
 			SignerFingerprint: info.FingerprintSHA256, Agent: info.CommonName,
 		})

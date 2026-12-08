@@ -23,14 +23,27 @@ type SSHTrustFleetStarted struct {
 	Approval   store.OperationApprovalUse `json:"approval"`
 }
 
+func init() {
+	knownSchemaVersions[EventSSHTrustFleetObserved][SSHTrustFleetObservedRefSchemaVersion] = true
+}
+
 type SSHTrustFleetObserved struct {
-	JobID             int64                  `json:"job_id"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// agent reported on (version 2), or that raw row ID (version 1). Resolve it
+	// with Job (C0543).
+	JobRef            int64                  `json:"job_id"`
 	Attempt           int                    `json:"attempt"`
 	Report            sshtrustrollout.Report `json:"report"`
 	EvidenceDigest    string                 `json:"evidence_digest"`
 	ReceiptStatement  string                 `json:"receipt_statement"`
 	ReceiptSignature  string                 `json:"receipt_signature_base64"`
 	SignerFingerprint string                 `json:"signer_fingerprint"`
+}
+
+// Job is the raw outbox row ID of the job the receipt names, resolved under the
+// strict shape rule of the event's schema version.
+func (p SSHTrustFleetObserved) Job(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventSSHTrustFleetObserved, schemaVersion, p.JobRef)
 }
 
 func ValidateSSHTrustFleetStarted(p SSHTrustFleetStarted) error {
@@ -67,7 +80,7 @@ func ValidateSSHTrustFleetStarted(p SSHTrustFleetStarted) error {
 }
 
 func ValidateSSHTrustFleetObserved(p SSHTrustFleetObserved) error {
-	if p.JobID <= 0 || p.Attempt <= 0 || !canonicalUUID(p.Report.RolloutID) || !canonicalUUID(p.Report.AgentID) || p.ReceiptStatement == "" || len(p.ReceiptStatement) > 32<<10 || !optionalSHA256Hex(p.SignerFingerprint) || p.SignerFingerprint == "" {
+	if p.JobRef <= 0 || p.Attempt <= 0 || !canonicalUUID(p.Report.RolloutID) || !canonicalUUID(p.Report.AgentID) || p.ReceiptStatement == "" || len(p.ReceiptStatement) > 32<<10 || !optionalSHA256Hex(p.SignerFingerprint) || p.SignerFingerprint == "" {
 		return errors.New("SSH trust observation needs its signed job and peer evidence")
 	}
 	signature, err := base64.StdEncoding.DecodeString(p.ReceiptSignature)
@@ -107,7 +120,11 @@ func (p *Projector) applySSHTrustFleetTx(ctx context.Context, tx pgx.Tx, e event
 		}
 		// The receiver verified this signature against the exact mTLS peer before
 		// append. Retain the canonical statement and fingerprint for audit/rebuild.
-		return true, p.store.ApplySSHTrustFleetObservedTx(ctx, tx, e.TenantID, e.ID, observed.JobID, observed.Attempt, observed.Report, observed.EvidenceDigest, e.Time, e.Sequence)
+		jobRow, jobOK := observed.Job(e.TenantID, schemaVersionOf(e))
+		if !jobOK {
+			return true, errors.New("SSH trust receipt job is not an outbox row of this tenant")
+		}
+		return true, p.store.ApplySSHTrustFleetObservedTx(ctx, tx, e.TenantID, e.ID, jobRow, observed.Attempt, observed.Report, observed.EvidenceDigest, e.Time, e.Sequence)
 	default:
 		return false, nil
 	}

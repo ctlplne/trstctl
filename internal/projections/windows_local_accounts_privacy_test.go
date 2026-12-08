@@ -33,7 +33,20 @@ func TestWindowsLocalAccountSourcesHaveClosedActorPrivacyA268(t *testing.T) {
 		if _, _, err := events.PseudonymizeEventDataForSubject([]byte(`{"unregistered_subject_path":"local-account-operator@example.test"}`), intent.TenantID, subject, kind, 1); err == nil {
 			t.Fatal("source accepted undeclared actor data", kind)
 		}
-		if events.HasPrivacyEventPolicy(kind, 2) {
+		// The receipt events gained a reference version (C0543); a version no
+		// binary writes must still have no policy, and every registered
+		// version must refuse undeclared actor data.
+		newest := 1
+		if version, ok := projections.OutboxRefVersionOf(kind); ok {
+			newest = version
+			if !events.HasPrivacyEventPolicy(kind, version) {
+				t.Fatal("reference version has no privacy policy", kind)
+			}
+			if _, _, err := events.PseudonymizeEventDataForSubject([]byte(`{"unregistered_subject_path":"local-account-operator@example.test"}`), intent.TenantID, subject, kind, version); err == nil {
+				t.Fatal("reference version accepted undeclared actor data", kind)
+			}
+		}
+		if events.HasPrivacyEventPolicy(kind, newest+1) {
 			t.Fatal("unknown source version was registered without a concrete shape", kind)
 		}
 	}

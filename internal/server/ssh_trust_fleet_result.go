@@ -44,7 +44,7 @@ func (a *agentService) recordSSHTrustFleetResult(ctx context.Context, info mtls.
 	if report.State != "verified" && req.Outcome != transport.JobOutcomeVerifyFailed && req.Outcome != transport.JobOutcomeFailed {
 		return errors.New("SSH trust failure cannot claim a verified effect")
 	}
-	observed := projections.SSHTrustFleetObserved{JobID: req.JobID, Attempt: req.Attempt, Report: report, EvidenceDigest: req.EvidenceDigest, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256}
+	observed := projections.SSHTrustFleetObserved{JobRef: projections.EventOutboxRef(info.TenantID, req.JobID), Attempt: req.Attempt, Report: report, EvidenceDigest: req.EvidenceDigest, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256}
 	eventID, err := a.retainedEvidenceID(ctx, "ssh-trust-fleet-result", info.TenantID, fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
 	if err != nil {
 		return err
