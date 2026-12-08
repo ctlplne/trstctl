@@ -131,9 +131,9 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, status chan<- 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- h.loop(ctx) }()
 
 	status <- svc.Status{State: svc.Running, Accepts: accepted}
+	go func() { done <- h.loop(ctx) }()
 	for {
 		select {
 		case c := <-r:
@@ -174,11 +174,14 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, status chan<- 
 }
 
 // Run runs the agent loop under the Windows SCM as service name, returning when
-// the service is stopped. It first sets the service's recovery policy, before
-// the SCM sees it running, so a failure of this first run is covered. That is
-// best effort: a service account an administrator has denied the right to
-// change its own configuration keeps the policy it was given, and still runs.
+// the service is stopped. Connect the dispatcher first: Windows holds the
+// service startup lock until it processes SERVICE_RUNNING. The worker applies
+// the recovery policy before enrollment, while the dispatcher can still report
+// status and accept a stop. A restricted service account keeps its existing
+// policy if changing it is denied.
 func Run(name string, loop func(ctx context.Context) error) error {
-	_ = setRecovery(name)
-	return svc.Run(name, &handler{loop: loop})
+	return svc.Run(name, &handler{loop: func(ctx context.Context) error {
+		_ = setRecovery(name)
+		return loop(ctx)
+	}})
 }

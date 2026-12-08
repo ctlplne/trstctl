@@ -10,12 +10,48 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
+
+// An unbuffered status channel matches x/sys/windows/svc. Holding its second
+// receive simulates a dispatcher which has yet to accept SERVICE_RUNNING.
+func TestHandlerHandsOffRunningBeforeStartingWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		statuses := make(chan svc.Status)
+		started := make(chan struct{})
+		finished := make(chan struct{})
+		h := &handler{loop: func(context.Context) error {
+			close(started)
+			return nil
+		}}
+		go func() {
+			h.Execute(nil, nil, statuses)
+			close(finished)
+		}()
+		if got := <-statuses; got.State != svc.StartPending {
+			t.Fatalf("first status = %v, want StartPending", got.State)
+		}
+		synctest.Wait()
+		select {
+		case <-started:
+			t.Error("service work began before the dispatcher accepted Running")
+		default:
+		}
+		if got := <-statuses; got.State != svc.Running {
+			t.Fatalf("second status = %v, want Running", got.State)
+		}
+		<-started
+		if got := <-statuses; got.State != svc.StopPending {
+			t.Fatalf("last status = %v, want StopPending", got.State)
+		}
+		<-finished
+	})
+}
 
 func TestHandlerReportsLoopErrorAsServiceFailure(t *testing.T) {
 	statuses := make(chan svc.Status, 4)
