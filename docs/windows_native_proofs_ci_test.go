@@ -80,6 +80,7 @@ var windowsNativeProofMarkers = []string{
 var windowsNativeLabScripts = []string{
 	"a240-windows-accounts-lab.ps1",
 	"windows-msi-lifecycle.ps1",
+	"windows-msi-watchdog-test.ps1",
 }
 
 // windowsNativeDedicatedJobs hold nothing but native proofs after runner setup.

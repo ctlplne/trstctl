@@ -12,11 +12,22 @@ param(
     [string]$CurrentExe,
 
     [Parameter(Mandatory = $true)]
-    [string]$EvidenceDirectory
+    [string]$EvidenceDirectory,
+
+    [switch]$LifecycleChild
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+if (-not $LifecycleChild) {
+    New-Item -ItemType Directory -Force -Path $EvidenceDirectory | Out-Null
+    Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value 'launch installer lifecycle'
+    $arguments = @('-LifecycleChild', '-PriorMsi', $PriorMsi, '-CurrentMsi', $CurrentMsi,
+        '-CurrentExe', $CurrentExe, '-EvidenceDirectory', $EvidenceDirectory)
+    & (Join-Path $PSScriptRoot 'windows-msi-watchdog.ps1') -ScriptPath $PSCommandPath -ScriptArguments $arguments -EvidenceDirectory $EvidenceDirectory
+    return
+}
 
 $serviceName = 'trstctl-agent'
 $stateDirectory = Join-Path $env:ProgramData 'trstctl'
@@ -25,16 +36,6 @@ $caPath = Join-Path $stateDirectory 'ca-bundle.pem'
 $installedExe = Join-Path $env:ProgramFiles 'trstctl\trstctl-agent.exe'
 $sinkJob = $null
 $testCertificate = $null
-
-New-Item -ItemType Directory -Force -Path $EvidenceDirectory | Out-Null
-New-Item -ItemType Directory -Force -Path $stateDirectory | Out-Null
-# The state directory belongs to Administrators and is closed to everyone but
-# Local System and Administrators before any secret is written into it.
-icacls $stateDirectory /setowner '*S-1-5-32-544' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed for $stateDirectory" }
-icacls $stateDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "icacls /grant failed for $stateDirectory" }
-Set-Content -LiteralPath $tokenPath -Value 'qa-bootstrap-token-file-only' -NoNewline
 
 $MsiTimeoutSeconds = 300
 
@@ -47,27 +48,15 @@ function Write-Stage {
     Add-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value $line
 }
 
-# A watchdog in its own process. The steps below each have a deadline, yet the
-# lifecycle has still stopped with no output until the job's own limit, which
-# also discards the log and the evidence upload. If this script is still alive
-# after the limit, the watchdog records what is running and ends it, so the step
-# fails with its log and evidence instead.
-$WatchdogSeconds = 900
-$watchdogScript = @"
-Start-Sleep -Seconds $WatchdogSeconds
-`$out = Join-Path '$EvidenceDirectory' 'watchdog.txt'
-'watchdog fired after $WatchdogSeconds seconds' | Set-Content -LiteralPath `$out
-(sc.exe queryex $serviceName 2>&1 | Out-String) | Add-Content -LiteralPath `$out
-(Get-CimInstance -ClassName Win32_Process -Filter "Name='msiexec.exe' OR Name='trstctl-agent.exe' OR Name='pwsh.exe' OR Name='sc.exe' OR Name='icacls.exe'" |
-    Select-Object ProcessId, ParentProcessId, Name, CreationDate, CommandLine | Format-List | Out-String) | Add-Content -LiteralPath `$out
-Get-Content -LiteralPath `$out | Write-Host
-Stop-Process -Id $PID -Force
-"@
-# Run from a file: a multi-line -Command argument does not survive Start-Process quoting.
-$watchdogPath = Join-Path $EvidenceDirectory 'watchdog.ps1'
-Set-Content -LiteralPath $watchdogPath -Value $watchdogScript
-$watchdog = Start-Process -FilePath 'pwsh' -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$watchdogPath`"" -PassThru -WindowStyle Hidden
-Write-Stage 'start'
+Write-Stage 'prepare-state'
+New-Item -ItemType Directory -Force -Path $stateDirectory | Out-Null
+# The state directory belongs to Administrators and is closed to everyone but
+# Local System and Administrators before any secret is written into it.
+icacls $stateDirectory /setowner '*S-1-5-32-544' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed for $stateDirectory" }
+icacls $stateDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls /grant failed for $stateDirectory" }
+Set-Content -LiteralPath $tokenPath -Value 'qa-bootstrap-token-file-only' -NoNewline
 
 # What was running when a step stopped making progress.
 function Write-StuckEvidence {
@@ -300,7 +289,7 @@ try {
         sc.exe delete $serviceName | Out-Null
     }
     if ($null -ne $sinkJob) {
-        # Bounded: never wait on the sink for longer than this.
+        Write-Stage 'cleanup-sink'
         $stopping = Stop-Job -Job $sinkJob -PassThru -ErrorAction SilentlyContinue
         if ($null -ne $stopping) { $null = Wait-Job -Job $sinkJob -Timeout 20 }
         Remove-Job -Job $sinkJob -Force -ErrorAction SilentlyContinue
@@ -311,7 +300,4 @@ try {
     Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $caPath -Force -ErrorAction SilentlyContinue
     Write-Stage 'done'
-    if ($null -ne $watchdog -and -not $watchdog.HasExited) {
-        Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue
-    }
 }

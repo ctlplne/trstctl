@@ -3574,6 +3574,11 @@ jobs:
             -CurrentExe (Resolve-Path dist\trstctl-agent.exe) `
             -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'windows-msi-lifecycle')
 
+      - name: Verify installer timeout evidence and process cleanup
+        if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-watchdog-test.ps1
+
       # CI builds the Windows package but does not Authenticode-sign it. Release
       # signing happens only in the protected `agent-windows` release job through
       # a remote OIDC-authenticated signer, so CI never materializes code-signing
