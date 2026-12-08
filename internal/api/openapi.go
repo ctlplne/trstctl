@@ -6991,8 +6991,8 @@ func componentSchemas() map[string]*Schema {
 		"new_passphrase":     {Type: "string", Format: "password", MinLength: 12, MaxLength: 512, Description: "The new passphrase: at least 12 characters, and not the user name."},
 	}, "current_passphrase", "new_passphrase")
 	localPassphraseChanged := object(map[string]*Schema{
-		"status": {Type: "string", Enum: []string{"changed"}, Description: "Always \"changed\". Every session of the account was ended and this browser was given a new one."},
-	}, "status")
+		"changed": {Type: "boolean", Description: "Always true. Every other session of the account was ended and this browser was given a new one."},
+	}, "changed")
 	providerPermissions := object(map[string]*Schema{
 		"configured": {Type: "boolean", Description: "True once an administrator of this tenant has set a class; false means every class is at its default."},
 		"claimed":    {Type: "boolean", Description: "True once this tenant has at least one active member. Until then every class is allow so the provider can set the tenant up."},

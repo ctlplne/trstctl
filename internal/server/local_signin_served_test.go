@@ -12,6 +12,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/supportbundle"
 )
 
 // The passphrases and names these tests use are test values for a throwaway
@@ -472,7 +474,7 @@ func TestServedLoginIsGenericDummyVerifiesAndBacksOffWithoutLock(t *testing.T) {
 	wantBackoff := []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute}
 	for i, d := range wantBackoff {
 		if i > 0 {
-			c.advance(wantBackoff[i-1] + time.Second)
+			c.advance(wantBackoff[i-1] + time.Second) // #nosec G602 -- i-1 is in range inside the i > 0 guard
 			st, b, _ = c.login(t, claimUser, otherPass, postOpts{})
 			generic(st, b)
 		}
@@ -758,7 +760,19 @@ func TestServedPassphraseAndCodeNeverReachLogsEventsErrorsOrBundle(t *testing.T)
 			t.Fatalf("a log line carries %q", n[:4])
 		}
 	}
-	err := c.h.log.Replay(t.Context(), 0, func(e events.Event) error {
+	// A support bundle made beside the service, with its log, carries none of them.
+	logFile := filepath.Join(t.TempDir(), "service.log")
+	if err := os.WriteFile(logFile, []byte(logs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := supportbundle.Create(t.Context(), supportbundle.Options{
+		Getenv: func(string) string { return "" }, Output: filepath.Join(t.TempDir(), "bundle.tar.gz"), LogFile: logFile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertArchiveLacks(t, bundle, needles...)
+	err = c.h.log.Replay(t.Context(), 0, func(e events.Event) error {
 		raw, _ := json.Marshal(e)
 		for _, n := range needles {
 			if bytes.Contains(raw, []byte(n)) {

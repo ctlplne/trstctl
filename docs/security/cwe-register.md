@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3990 annotated sites across 35 rules. Each row is
+3995 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (981 sites)
+### G101 — CWE-798 Use of hardcoded credentials (985 sites)
 
 | Location | Reason |
 |---|---|
@@ -375,6 +375,7 @@ not this file.
 | `internal/config/servicenow_cmdb_binding_test.go:40` | variable name only; no credential value (CWE-798) |
 | `internal/config/servicenow_cmdb_binding_test.go:41` | reference name only; no credential value (CWE-798) |
 | `internal/config/servicenow_cmdb_binding_test.go:58` | a reference to an environment variable name, not a credential value (CWE-798) |
+| `internal/config/setup.go:115` | a file path, not a credential (CWE-798) |
 | `internal/config/signer_config_test.go:51` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/signer_config_test.go:65` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/signer_config_test.go:127` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -501,6 +502,8 @@ not this file.
 | `internal/projections/discovery_secret_move.go:20` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/projections/discovery_secret_move.go:23` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/projections/discovery_secret_move.go:26` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/projections/local_signin.go:20` | an event type name, not a credential (CWE-798) |
+| `internal/projections/local_signin.go:22` | an event type name, not a credential (CWE-798) |
 | `internal/projections/projections.go:362` | an event type name, not a credential (CWE-798) |
 | `internal/projections/secret_deliveries.go:16` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/projections/secret_integrations.go:244` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
@@ -753,6 +756,7 @@ not this file.
 | `internal/server/esxi_vcsim_served_test.go:268` | fabricated test-only password for the simulator (CWE-798) |
 | `internal/server/esxi_vcsim_served_test.go:356` | fabricated test-only password for the simulator (CWE-798) |
 | `internal/server/external_observer_served_test.go:62` | fabricated fixture credential (CWE-798) |
+| `internal/server/first_run_binaries_test.go:175` | a throwaway test passphrase for a lab install (CWE-798) |
 | `internal/server/gcp_workload_identity_served_test.go:27` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/itsm_served_test.go:27` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/itsm_served_test.go:36` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -2040,15 +2044,15 @@ not this file.
 | `internal/projections/auth_resolver_test.go:170` | test cookie against the test's own local server (CWE-1004) |
 | `internal/projections/auth_resolver_test.go:179` | test cookie against the test's own local server (CWE-1004) |
 | `internal/server/c0065_login_source_served_test.go:125` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
-| `internal/server/local_signin_served_test.go:590` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
-| `internal/server/local_signin_served_test.go:591` | test client cookie, same server (CWE-614) |
-| `internal/server/local_signin_served_test.go:653` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
+| `internal/server/local_signin_served_test.go:592` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
+| `internal/server/local_signin_served_test.go:593` | test client cookie, same server (CWE-614) |
+| `internal/server/local_signin_served_test.go:655` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
 
 ### G201 — CWE-? (unmapped rule) (1 sites)
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:5242` | closed test table list above |
+| `internal/store/migration_content_test.go:5271` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
@@ -2356,7 +2360,7 @@ not this file.
 | `internal/server/est_mtls_reenroll_served_test.go:169` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/esxi_vcsim_served_test.go:70` | the stock simulator on PATH with fixed arguments (CWE-78) |
 | `internal/server/first_run_binaries_test.go:66` | fixed curl arguments against the lab's own loopback server (CWE-78) |
-| `internal/server/first_run_binaries_test.go:217` | fixed curl arguments against the lab's own loopback server (CWE-78) |
+| `internal/server/first_run_binaries_test.go:222` | fixed curl arguments against the lab's own loopback server (CWE-78) |
 | `internal/server/github_action_served_test.go:281` | the test deliberately executes a generated copy of the fixed shipped action script (CWE-78). |
 | `internal/server/java_sdk_served_test.go:56` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/java_sdk_served_test.go:60` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -3990,7 +3994,7 @@ not this file.
 | `internal/crypto/weakkey/weakkeytest/rsa.go:8` | Debian's blocklist format is defined over SHA-1; not a security use (CWE-328) |
 | `internal/crypto/websocket_accept.go:6` | RFC 6455 4.2.2 fixes SHA-1 for the WebSocket handshake's accept value: an identifier, not integrity (CWE-328) |
 
-### G602 — CWE-118 Incorrect access of indexable resource (6 sites)
+### G602 — CWE-118 Incorrect access of indexable resource (7 sites)
 
 | Location | Reason |
 |---|---|
@@ -3999,6 +4003,7 @@ not this file.
 | `internal/crypto/quicinitial/quicinitial.go:156` | i < pnLen <= 4, and the mask is one 16-byte AES block (CWE-129) |
 | `internal/projections/graph_api_test.go:268` | fixed-shape test data; the index is in range by construction (CWE-118) |
 | `internal/server/issuance_dispatcher_test.go:1482` | fixed-shape test data; the index is in range by construction (CWE-118) |
+| `internal/server/local_signin_served_test.go:477` | i-1 is in range inside the i > 0 guard |
 | `tools/dodcensus/managed_key_closure.go:741` | fixed-shape data inside a developer tool (CWE-118) |
 
 ### G702 — CWE-78 OS command injection (taint) (63 sites)

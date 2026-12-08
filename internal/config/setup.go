@@ -112,7 +112,7 @@ func validateSetupConfig(c *Config) []error {
 
 // DefaultAuthSessionSecretFile is where the shared browser-session secret lives
 // when auth.session_secret_file is not set.
-const DefaultAuthSessionSecretFile = "data/auth/session.secret"
+const DefaultAuthSessionSecretFile = "data/auth/session.secret" // #nosec G101 -- a file path, not a credential (CWE-798)
 
 // DefaultLocalMaxConcurrentHashes bounds concurrent Argon2id hashing for local
 // sign-in: each hash holds 64 MiB, so the default is a 256 MiB ceiling.

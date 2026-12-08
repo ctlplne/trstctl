@@ -33854,16 +33854,13 @@
       },
       "LocalPassphraseChanged": {
         "properties": {
-          "status": {
-            "description": "Always \"changed\". Every session of the account was ended and this browser was given a new one.",
-            "enum": [
-              "changed"
-            ],
-            "type": "string"
+          "changed": {
+            "description": "Always true. Every other session of the account was ended and this browser was given a new one.",
+            "type": "boolean"
           }
         },
         "required": [
-          "status"
+          "changed"
         ],
         "type": "object"
       },

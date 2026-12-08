@@ -1209,6 +1209,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	562: true, // TestMigrationDataContentBackfills/0562_provider_breakglass_grants_start_without_recorded_policy
 	569: true, // TestMigrationDataContentBackfills/0569_existing_tenants_keep_unkeyed_privacy_references
 	571: true, // TestMigrationDataContentBackfills/0571_usage_windows_start_without_replica
+	589: true, // TestMigrationDataContentBackfills/0589_install_claims_start_without_a_claim_digest
 	574: true, // TestMigrationDataContentBackfills/0574_federation_peers_start_without_tenant_holds
 	577: true, // TestMigration0577KeepsDecisionsAndMarksNoneSoleOperator
 	578: true, // TestMigration0578KeepsCeremonyApprovalsAndMarksNoneSoleOperator
@@ -2669,6 +2670,7 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0562_provider_breakglass_grants_start_without_recorded_policy", testMigration0562ProviderBreakglassGrantsStartWithoutRecordedPolicy)
 	t.Run("0569_existing_tenants_keep_unkeyed_privacy_references", testMigration0569ExistingTenantsKeepUnkeyedPrivacyReferences)
 	t.Run("0571_usage_windows_start_without_replica", testMigration0571UsageWindowsStartWithoutReplica)
+	t.Run("0589_install_claims_start_without_a_claim_digest", testMigration0589InstallClaimsStartWithoutAClaimDigest)
 	t.Run("0574_federation_peers_start_without_tenant_holds", testMigration0574FederationPeersStartWithoutTenantHolds)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
 	t.Run("0286_ca_release_schema_preserves_v2", testMigration0286RetainsCACeremonyEffectSchema)
@@ -4279,6 +4281,33 @@ func testMigration0560BrowserSessionSAMLSessionIndexStartsEmpty(t *testing.T) {
 			}
 			if rows != want || !empty {
 				t.Fatalf("0560 invented SAML session indexes: rows=%d want=%d empty=%t", rows, want, empty)
+			}
+		})
+}
+
+func testMigration0589InstallClaimsStartWithoutAClaimDigest(t *testing.T) {
+	const stable = `SELECT tenant_id::text, state, claimed_at::text, claimed_by, updated_at::text FROM install_state ORDER BY 1`
+	runPopulatedDefaultMigrationHarness(t, 589, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO install_state (tenant_id, state, claimed_at, claimed_by, updated_at)
+					VALUES ($1, 'claimed', '2026-12-01T00:00:00Z'::timestamptz, $2, '2026-12-01T00:00:00Z'::timestamptz)`,
+					tenantID, fmt.Sprintf("pre-0589-admin-%d", i)); err != nil {
+					t.Fatalf("seed pre-0589 install state for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var empty bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(claim_digest = '')
+				FROM install_state WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &empty); err != nil {
+				t.Fatal(err)
+			}
+			// A claim made before the digest existed has none, so no retry can
+			// ever be taken for that claim's own.
+			if rows != want || !empty {
+				t.Fatalf("0589 invented claim digests: rows=%d want=%d empty=%t", rows, want, empty)
 			}
 		})
 }

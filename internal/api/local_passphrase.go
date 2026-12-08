@@ -36,7 +36,7 @@ type localPassphraseChangeBody struct {
 }
 
 type localPassphraseChangedResponse struct {
-	Status string `json:"status"`
+	Changed bool `json:"changed"`
 }
 
 // changeLocalPassphrase changes the passphrase of the local session's own
@@ -93,7 +93,7 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 		}
 		subject := sess.Subject
 		if err := checkPassphrase(body.NewPassphrase, subject); err != nil {
-			return 0, nil, errStatus(http.StatusUnprocessableEntity, err.Error())
+			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
 		}
 		cred, found, err := a.store.LocalCredentialFor(ctx, tenantID, subject)
 		if err != nil {
@@ -105,7 +105,7 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 		digest := changeDigest(idempotencyKey, subject)
 		if cred.ChangeDigest == digest {
 			// This very change is already in place: a retry has no second effect.
-			return http.StatusOK, localPassphraseChangedResponse{Status: "changed"}, nil
+			return http.StatusOK, localPassphraseChangedResponse{Changed: true}, nil
 		}
 		accountKey := privacy.SubjectRef(tenantID, subject)
 		if until, err := a.localBlockedUntil(ctx, tenantID, now, [2]string{store.LocalScopeAccount, accountKey}); err != nil {
@@ -152,7 +152,7 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 		if err := a.issueLocalSession(w, r, tenantID, subject, roles, now); err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, localPassphraseChangedResponse{Status: "changed"}, nil
+		return http.StatusOK, localPassphraseChangedResponse{Changed: true}, nil
 	})
 }
 

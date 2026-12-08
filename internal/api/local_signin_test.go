@@ -15,7 +15,9 @@ var fastHash = crypto.Argon2idParams{MemoryKiB: 64, Iterations: 1, Parallelism: 
 
 func TestLocalHashPoolIsBoundedAndAnswersBusyWithoutWaiting(t *testing.T) {
 	a := &API{localSignIn: newLocalSignIn(&LocalSignInConfig{MaxConcurrentHashes: 2, HashParams: fastHash})}
-	if !a.localSignIn.acquire() || !a.localSignIn.acquire() {
+	first := a.localSignIn.acquire()
+	second := a.localSignIn.acquire()
+	if !first || !second {
 		t.Fatal("the two configured slots were not free")
 	}
 	if a.localSignIn.acquire() {

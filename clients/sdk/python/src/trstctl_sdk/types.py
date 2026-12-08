@@ -9534,7 +9534,7 @@ LocalPassphraseChange = TypedDict(
 LocalPassphraseChanged = TypedDict(
     'LocalPassphraseChanged',
     {
-        'status': str,
+        'changed': bool,
     },
     total=False,
 )

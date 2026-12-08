@@ -21891,11 +21891,8 @@ export interface components {
             new_passphrase: string;
         };
         LocalPassphraseChanged: {
-            /**
-             * @description Always "changed". Every session of the account was ended and this browser was given a new one.
-             * @enum {string}
-             */
-            status: "changed";
+            /** @description Always true. Every other session of the account was ended and this browser was given a new one. */
+            changed: boolean;
         };
         MCPFinding: {
             attributes?: {

@@ -6874,7 +6874,7 @@ export interface LocalPassphraseChange {
 }
 
 export interface LocalPassphraseChanged {
-  status: "changed";
+  changed: boolean;
 }
 
 export interface MCPFinding {

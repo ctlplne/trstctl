@@ -5,10 +5,9 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -19,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/supportbundle"
 )
 
@@ -128,13 +128,15 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(caPEM) {
-		t.Fatal("the lab's certificate did not parse")
+	host, _, _ := net.SplitHostPort(lab.addr)
+	transport, err := mtls.AgentHTTPTransport(nil, caPEM, host, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(transport.CloseIdleConnections)
 	base := "https://" + lab.addr
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar, Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}}
+	client := &http.Client{Jar: jar, Timeout: 30 * time.Second, Transport: transport}
 	post := func(path string, body map[string]string, extra map[string]string) (int, string) {
 		t.Helper()
 		raw, _ := json.Marshal(body)
@@ -170,7 +172,7 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 	} else {
 		_ = resp.Body.Close()
 	}
-	const user, pass = "first.admin", "a first boot passphrase"
+	const user, pass = "first.admin", "a first boot passphrase" // #nosec G101 -- a throwaway test passphrase for a lab install (CWE-798)
 	if st, _ := me(); st != http.StatusUnauthorized {
 		t.Fatalf("/auth/me before the claim = %d", st)
 	}
@@ -201,14 +203,17 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 	if st, _ := me(); st != http.StatusUnauthorized {
 		t.Fatalf("/auth/me after logout = %d", st)
 	}
-	if st, body := post("/auth/local/login", map[string]string{"username": user, "passphrase": "not the passphrase"}, nil); st != http.StatusUnauthorized {
-		t.Fatalf("wrong passphrase = %d %s", st, body)
-	}
 	if st, body := post("/auth/local/login", map[string]string{"username": user, "passphrase": pass}, nil); st != http.StatusOK {
 		t.Fatalf("login = %d %s", st, body)
 	}
 	if st, m := me(); st != http.StatusOK || m["subject"] != user {
 		t.Fatalf("/auth/me after sign-in = %d %v", st, m)
+	}
+	// A wrong passphrase is the same generic 401 as an unknown user, and starts
+	// the account's one-minute backoff (the right passphrase waits it out).
+	_, unknownBody := post("/auth/local/login", map[string]string{"username": "nobody.here", "passphrase": pass}, nil)
+	if st, body := post("/auth/local/login", map[string]string{"username": user, "passphrase": "not the passphrase"}, nil); st != http.StatusUnauthorized || body != unknownBody {
+		t.Fatalf("wrong passphrase = %d %s, want the unknown-user response %s", st, body, unknownBody)
 	}
 	// The link is spent and the service never printed the code or passphrase.
 	if out := svc.out.String(); strings.Contains(out, code) || strings.Contains(out, pass) {

@@ -17,9 +17,9 @@ import (
 const (
 	// EventLocalCredentialSet records that a subject's local credential is this
 	// hash from now on: at the first-administrator claim, or at a passphrase change.
-	EventLocalCredentialSet = "auth.local.credential.set"
+	EventLocalCredentialSet = "auth.local.credential.set" // #nosec G101 -- an event type name, not a credential (CWE-798)
 	// EventLocalCredentialRemoved records that a subject has no local credential.
-	EventLocalCredentialRemoved = "auth.local.credential.removed"
+	EventLocalCredentialRemoved = "auth.local.credential.removed" // #nosec G101 -- an event type name, not a credential (CWE-798)
 	// EventLocalSignInSucceeded records one successful local sign-in. Audit
 	// evidence only; no read model.
 	EventLocalSignInSucceeded = "auth.local.signin_succeeded"

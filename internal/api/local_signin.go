@@ -378,7 +378,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkPassphrase(req.Passphrase, username); err != nil {
-		a.writeError(w, errStatus(http.StatusUnprocessableEntity, err.Error()))
+		a.writeError(w, errStatusFrom(http.StatusUnprocessableEntity, err))
 		return
 	}
 	if count != 1 {

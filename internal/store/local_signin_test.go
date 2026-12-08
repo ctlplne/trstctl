@@ -159,17 +159,22 @@ func TestLocalCredentialsAreTenantIsolated(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM local_signin_attempts`).Scan(&n); err != nil || n != 0 {
 			t.Errorf("B sees %d attempt rows (%v)", n, err)
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO local_credentials (tenant_id, subject_ref, hash, set_at) VALUES ($1, 'x', 'h', now())`, tenantA)
-		if err == nil {
-			t.Error("B wrote a credential row for A")
-		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || !ok || id != tenantA {
-		t.Fatalf("LocalSignInTenant = %q %v %v", id, ok, err)
+	// B's context cannot write a row that names A (the policy's WITH CHECK).
+	if err := s.WithTenant(ctx, tenantB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO local_credentials (tenant_id, subject_ref, hash, set_at) VALUES ($1, 'x', 'h', now())`, tenantA)
+		return err
+	}); err == nil {
+		t.Error("B wrote a credential row for A")
+	}
+	// Local sign-in belongs to a single-organization install only: with two
+	// tenants there is no sole tenant to sign in to.
+	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || ok {
+		t.Fatalf("LocalSignInTenant with two tenants = %q %v %v, want not ok", id, ok, err)
 	}
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error { return s.ApplyLocalCredentialRemovedTx(ctx, tx, tenantA, "alice") }); err != nil {
 		t.Fatal(err)
