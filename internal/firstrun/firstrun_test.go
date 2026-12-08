@@ -128,7 +128,54 @@ func TestCheckEntropyRefusesStructuredSecretsAndKeepsGeneratedOnes(t *testing.T)
 			t.Fatal(err)
 		}
 		if err := CheckEntropy(c); err != nil {
-			t.Fatalf("a generated secret was refused: %s", c)
+			t.Fatalf("generated secret %d failed the structure check: %v", i, err)
 		}
+	}
+}
+
+func TestGenerateSecretRetriesAndWipesARefusedDraw(t *testing.T) {
+	weak := bytes.Repeat([]byte{'A'}, SecretSymbols)
+	accepted := make([]byte, SecretSymbols)
+	for i := range accepted {
+		accepted[i] = crockford[(i*7)%len(crockford)]
+	}
+	draws := [][]byte{weak, accepted}
+	calls := 0
+	got, err := generateSecretFrom(func() ([]byte, error) {
+		if calls >= len(draws) {
+			t.Fatal("generator requested another draw after an acceptable candidate")
+		}
+		draw := draws[calls]
+		calls++
+		return draw, nil
+	})
+	if err != nil || calls != 2 || !bytes.Equal(got, accepted) || CheckEntropy(got) != nil {
+		t.Fatalf("generator should return the second draw: calls=%d err=%v", calls, err)
+	}
+	if !bytes.Equal(weak, make([]byte, SecretSymbols)) {
+		t.Fatal("generator retained the rejected candidate")
+	}
+}
+
+func TestGenerateSecretRefusesAStuckOrFailedRandomSource(t *testing.T) {
+	calls := 0
+	got, err := generateSecretFrom(func() ([]byte, error) {
+		calls++
+		if calls > 8 {
+			t.Fatal("a stuck random source was retried past the draw limit")
+		}
+		return bytes.Repeat([]byte{'0'}, SecretSymbols), nil
+	})
+	if got != nil || err == nil || calls != 8 {
+		t.Fatalf("repeated refusals should fail closed: calls=%d err=%v", calls, err)
+	}
+	readErr := errors.New("random read failed")
+	calls = 0
+	got, err = generateSecretFrom(func() ([]byte, error) {
+		calls++
+		return nil, readErr
+	})
+	if got != nil || !errors.Is(err, readErr) || calls != 1 {
+		t.Fatalf("random read error should reach caller immediately: calls=%d err=%v", calls, err)
 	}
 }

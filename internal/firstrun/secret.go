@@ -16,18 +16,39 @@ import (
 
 const (
 	// SecretSymbols is the length of a canonical setup secret: 26 Crockford
-	// base32 symbols of 5 bits each, 130 random bits.
+	// base32 symbols of 5 bits each.
 	SecretSymbols = 26
 	// randomBytes is the entropy drawn: 17 bytes, of which the first 130 bits are used.
 	randomBytes = 17
 	crockford   = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	// Bound the work even if the random source keeps returning structured draws.
+	maxSecretDraws = 8
 	// hashDomain separates the setup secret hash from every other SHA-256 use.
 	hashDomain = "trstctl/install/setup-secret/v1\x00"
 )
 
-// GenerateSecret returns a fresh canonical setup secret: 26 Crockford base32
-// symbols (130 random bits) in a []byte the caller wipes.
+// GenerateSecret draws 130 random bits per candidate and returns a canonical
+// setup secret that passes the same structure check as a pre-seeded secret.
+// The caller wipes the returned bytes.
 func GenerateSecret() ([]byte, error) {
+	return generateSecretFrom(drawSecret)
+}
+
+func generateSecretFrom(draw func() ([]byte, error)) ([]byte, error) {
+	for range maxSecretDraws {
+		candidate, err := draw()
+		if err != nil {
+			return nil, err
+		}
+		if CheckEntropy(candidate) == nil {
+			return candidate, nil
+		}
+		secret.Wipe(candidate)
+	}
+	return nil, errors.New("firstrun: random source repeatedly produced a structured setup secret")
+}
+
+func drawSecret() ([]byte, error) {
 	raw, err := crypto.RandomBytes(randomBytes)
 	if err != nil {
 		return nil, err
@@ -129,12 +150,9 @@ func Matches(storedHash string, presented []byte) bool {
 // plainly not random.
 var ErrLowEntropy = errors.New("firstrun: the setup secret looks structured, not random; use 26 randomly generated Crockford base32 characters (130 bits)")
 
-// CheckEntropy refuses a canonical secret that cannot have 128 bits of entropy
-// although it has the right length: fewer than 12 distinct symbols (a repeated
-// symbol or a short repeating pattern) or a run of 8 or more consecutive symbols
-// in alphabet order. A random 26-symbol secret fails neither check except with
-// probability under one in ten thousand. It does not make a weak secret strong;
-// it catches the placeholders people paste.
+// CheckEntropy checks a canonical secret for two common placeholder patterns:
+// fewer than 12 distinct symbols, or a run of at least eight in alphabet order.
+// Genuine random draws occasionally have these patterns too.
 func CheckEntropy(canonical []byte) error {
 	seen := map[byte]bool{}
 	run := 1
