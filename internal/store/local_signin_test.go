@@ -404,6 +404,21 @@ func TestLocalSignInTenantIsTheClaimedTenantNotTheEarliestRegistered(t *testing.
 	ctx := context.Background()
 	seedTwoTenants(t, s) // A registers first, B second
 	now := time.Now().UTC().Truncate(time.Second)
+	reset := func() {
+		for _, tenant := range []string{tenantA, tenantB} { // the store is shared with other tests
+			if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `DELETE FROM install_state WHERE tenant_id = $1`, tenant); err != nil {
+					return err
+				}
+				_, err := tx.Exec(ctx, `DELETE FROM local_credentials WHERE tenant_id = $1`, tenant)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	reset()
+	t.Cleanup(reset)
 	for _, tenant := range []string{tenantA, tenantB} {
 		if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
 			return s.ApplyLocalCredentialSetTx(ctx, tx, tenant, "admin", "$argon2id$stub", nil, "digest", now)
