@@ -1622,7 +1622,7 @@ not this file.
 | `internal/server/secret_sync_source_sequence_test.go:80` | this fixture appends exactly two events. |
 | `internal/server/secret_sync_source_sequence_test.go:85` | this fixture appends exactly two events. |
 | `internal/server/secrets_rotation_served_test.go:2591` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/server/test_postgres_test.go:110` | test port is bounded by TCP listener |
+| `internal/server/test_postgres_test.go:111` | test port is bounded by TCP listener |
 | `internal/server/totp_seed_replace_served_test.go:76` | a positive clock step in a test (CWE-190) |
 | `internal/server/tpm_challenge.go:115` | a current Unix time is positive (CWE-190) |
 | `internal/server/tpm_challenge.go:147` | the value was written by issueTPMChallenge and is authenticated above (CWE-190) |

@@ -40,11 +40,8 @@ func TestServedDeploymentKEKUnderACloudKMSKeyOD10(t *testing.T) {
 	}
 	token := seedScopedToken(t, st, deploymentKEKOperatorTenant, "keys:read", "keys:write", "secrets:read", "secrets:write")
 
-	cfg := config.Default()
-	cfg.RateLimit.Enabled = false
+	cfg := keyDomainTestConfig(root)
 	cfg.Secrets.EnableAPI = true
-	cfg.Audit.SigningKeyFile = filepath.Join(root, "audit-signing-key.pem")
-	cfg.Secrets.KEKFile = filepath.Join(root, "deployment-kek")
 	cfg.Secrets.KEKOperatorTenantID = deploymentKEKOperatorTenant
 	cfg.Secrets.KEKRotationSettle = "0s"
 	cfg.Signer.AuthSecretFile = filepath.Join(root, "sign-auth.bin")

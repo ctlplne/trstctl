@@ -46,10 +46,7 @@ func TestServedTenantKeyDomainSealWaitsForCachedResultAndReplaysAfterSeal(t *tes
 	}
 	token := seedScopedToken(t, st, servedTestTenant, "keys:read", "keys:write")
 
-	cfg := config.Default()
-	cfg.RateLimit.Enabled = false
-	cfg.Audit.SigningKeyFile = filepath.Join(t.TempDir(), "audit-signing-key.pem")
-	cfg.Secrets.KEKFile = filepath.Join(t.TempDir(), "deployment-kek")
+	cfg := keyDomainTestConfig(t.TempDir())
 	wrapperPath := filepath.Join(t.TempDir(), "tenant-wrapper.key")
 	if err := os.WriteFile(wrapperPath, bytes.Repeat([]byte{0x7a}, 32), 0o600); err != nil {
 		t.Fatal(err)
@@ -340,14 +337,11 @@ func TestServedTenantKeyDomainSealFailsSecretReadsClosedAndKeepsNeighborAvailabl
 		"owners:read", "owners:write", "secrets:read", "secrets:write",
 	)
 
-	cfg := config.Default()
-	cfg.RateLimit.Enabled = false
+	cfg := keyDomainTestConfig(t.TempDir())
 	cfg.Secrets.EnableAPI = true
 	cfg.Secrets.AuthSecretFile = filepath.Join(t.TempDir(), "machine-auth-secret")
 	cfg.Secrets.AuthTokenTenantID = sealedTenant
 	cfg.Secrets.AuthTokenScopes = []string{"secrets:read"}
-	cfg.Audit.SigningKeyFile = filepath.Join(t.TempDir(), "audit-signing-key.pem")
-	cfg.Secrets.KEKFile = filepath.Join(t.TempDir(), "deployment-kek")
 	wrapperPath := filepath.Join(t.TempDir(), "tenant-wrapper.key")
 	if err := os.WriteFile(wrapperPath, bytes.Repeat([]byte{0x6c}, 32), 0o600); err != nil {
 		t.Fatal(err)

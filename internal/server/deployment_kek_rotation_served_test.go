@@ -62,11 +62,8 @@ func TestServedDeploymentKEKRotationRewrapsEveryDataKeyWhileServing(t *testing.T
 	operator := seedScopedToken(t, st, deploymentKEKOperatorTenant, "keys:read", "keys:write", "secrets:read", "secrets:write")
 	legacy := seedScopedToken(t, st, deploymentKEKLegacyTenant, "keys:read", "keys:write", "secrets:read", "secrets:write")
 
-	cfg := config.Default()
-	cfg.RateLimit.Enabled = false
+	cfg := keyDomainTestConfig(root)
 	cfg.Secrets.EnableAPI = true
-	cfg.Audit.SigningKeyFile = filepath.Join(root, "audit-signing-key.pem")
-	cfg.Secrets.KEKFile = filepath.Join(root, "deployment-kek")
 	cfg.Secrets.KEKOperatorTenantID = deploymentKEKOperatorTenant
 	cfg.Secrets.KEKRotationSettle = "0s"
 	cfg.Protocols.RAKeyFile = filepath.Join(root, "protocol-ra.sealed")

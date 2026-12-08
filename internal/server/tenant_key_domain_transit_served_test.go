@@ -38,10 +38,7 @@ func TestServedTenantKeyDomainMigrationAndRotationRewrapTransitKeyrings(t *testi
 	}
 	token := seedScopedToken(t, st, tenantID, "keys:read", "keys:write")
 
-	cfg := config.Default()
-	cfg.RateLimit.Enabled = false
-	cfg.Audit.SigningKeyFile = filepath.Join(t.TempDir(), "audit-signing-key.pem")
-	cfg.Secrets.KEKFile = filepath.Join(t.TempDir(), "deployment-kek")
+	cfg := keyDomainTestConfig(t.TempDir())
 	wrapperPath := filepath.Join(t.TempDir(), "transit-domain-wrapper.key")
 	if err := os.WriteFile(wrapperPath, bytes.Repeat([]byte{0x6c}, 32), 0o600); err != nil {
 		t.Fatal(err)

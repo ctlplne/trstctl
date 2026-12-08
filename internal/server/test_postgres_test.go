@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -347,6 +348,19 @@ func newServerRewrapStore(t *testing.T) *store.Store {
 	return storetest.OpenRewrapCutoverStore(t, newServerTestStore(t), serverTestPostgresDSN(t))
 }
 
+// The key-domain tests assemble the production server. Its HTTPS identity and
+// browser session signing key must belong to the same disposable installation.
+func keyDomainTestConfig(root string) *config.Config {
+	cfg := config.Default()
+	cfg.RateLimit.Enabled = false
+	cfg.Audit.SigningKeyFile = filepath.Join(root, "audit-signing-key.pem")
+	cfg.Secrets.KEKFile = filepath.Join(root, "deployment-kek")
+	cfg.Auth.SessionSecretFile = filepath.Join(root, "session.secret")
+	cfg.Server.TLS.InternalStateFile = filepath.Join(root, "internal-server.pem")
+	cfg.Server.TLS.InternalTrustFile = filepath.Join(root, "internal-server.crt")
+	return cfg
+}
+
 func resetServerTestStore(t *testing.T, st *store.Store) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -356,6 +370,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers,
 		          tenants, projection_tenant_quarantines, projection_applied_event_receipts, browser_sessions, idempotency_keys, outbox, external_observers, external_observations, rate_limits, deployment_kek_domain,
 		          windows_local_account_scans, windows_local_account_rotations,
+		          slack_installs, slack_user_links, slack_approval_messages, slack_one_time_codes,
 		          owners, issuers, identities, identity_transitions, deployment_target_revisions, deployment_targets,
 		          agents, agent_certificate_bindings, agent_cert_revocations, agent_role_grants, kmip_clients, agent_removal_commands, agent_bootstrap_tokens, kubernetes_controller_posture, kubernetes_cluster_controllers, ssh_trust_fleet_hosts, ssh_trust_fleet_rollouts, kubernetes_trust_rollout_clusters, kubernetes_trust_rollouts, audit_anchors, tsa_certificates, policy_bindings, tenant_members, attestations, api_tokens, api_token_revocation_commands, oidc_session_locators, oidc_logout_receipts, certificates, acme_upstream_ari, certificate_metadata_watermarks, certificate_metadata_receipts,
 		          identity_terminal_commands, identity_terminal_receipts,
@@ -459,5 +474,24 @@ func TestServerFixtureResetsEventIngressJournalCR045(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("shared server fixture retained %d ingress journal rows", count)
+	}
+}
+
+// The next served test creates its own KEK. A workspace install left over
+// from this store would make that test attempt to rewrap a foreign ciphertext.
+func TestServerFixtureResetsSlackInstall(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	if err := st.WithTenant(ctx, servedTestTenant, func(tx pgx.Tx) error {
+		return st.ApplySlackInstalledTx(ctx, tx, store.SlackInstall{
+			TenantID: servedTestTenant, TeamID: "T0FIXTURE", BotUserID: "U-FIXTURE",
+			SealedBotToken: []byte{1}, InstalledBy: "fixture",
+		}, time.Now(), 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resetServerTestStore(t, st)
+	if _, err := st.GetSlackInstall(ctx, servedTestTenant); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("read Slack install after fixture reset: got %v, want no rows", err)
 	}
 }

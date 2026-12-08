@@ -136,10 +136,7 @@ func TestServedTenantKeyDomainLivesInTheSignerUnderAnHSMKey(t *testing.T) {
 	}
 	token := seedScopedToken(t, st, hsmTenant, "keys:read", "keys:write", "owners:read", "owners:write")
 
-	cfg := config.Default()
-	cfg.RateLimit.Enabled = false
-	cfg.Audit.SigningKeyFile = filepath.Join(root, "audit-signing-key.pem")
-	cfg.Secrets.KEKFile = filepath.Join(root, "deployment-kek")
+	cfg := keyDomainTestConfig(root)
 	cfg.Signer.AuthSecretFile = filepath.Join(root, "sign-auth.bin")
 	cfg.Signer.KeyStoreDir = filepath.Join(root, "signer-keys")
 	cfg.CA.CertFile = filepath.Join(root, "issuing-ca.crt")

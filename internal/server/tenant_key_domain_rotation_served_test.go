@@ -50,11 +50,8 @@ func TestServedTenantKeyDomainRotationRewrapsTenantDataAndMovesWrappers(t *testi
 	tokenA := seedScopedToken(t, st, rotatingTenant, "keys:read", "keys:write", "secrets:read", "secrets:write")
 	tokenB := seedScopedToken(t, st, neighborTenant, "keys:read", "keys:write", "secrets:read", "secrets:write")
 
-	cfg := config.Default()
-	cfg.RateLimit.Enabled = false
+	cfg := keyDomainTestConfig(t.TempDir())
 	cfg.Secrets.EnableAPI = true
-	cfg.Audit.SigningKeyFile = filepath.Join(t.TempDir(), "audit-signing-key.pem")
-	cfg.Secrets.KEKFile = filepath.Join(t.TempDir(), "deployment-kek")
 	for id, fill := range map[string]byte{"tenant-rotate-wrapper": 0x5a, "tenant-rotate-wrapper-next": 0x5b} {
 		path := filepath.Join(t.TempDir(), id+".key")
 		if err := os.WriteFile(path, bytes.Repeat([]byte{fill}, 32), 0o600); err != nil {
