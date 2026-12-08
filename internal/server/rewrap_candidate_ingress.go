@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/pqcmigration"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
@@ -89,7 +90,10 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 		}
 		return nil
 	case "licensed_crypto.migration.tls_finding_completed":
-		if event.SchemaVersion != events.DefaultSchemaVersion {
+		// Version 2 carries the tenant's job reference in job_id (C0543); the
+		// sealed intent this check authenticates is the same in both.
+		if event.SchemaVersion != events.DefaultSchemaVersion &&
+			event.SchemaVersion != pqcmigration.ReceiptJobRefSchemaVersion {
 			return fmt.Errorf("server: sealed TLS completion ingress schema is unsupported")
 		}
 		var completed struct {
