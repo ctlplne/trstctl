@@ -224,5 +224,36 @@ bad_status=$?
 set -e
 check "rejects duplicate blocks with inconsistent statement counts" "1" "$bad_status"
 
+# Only an identical zero row can leave a previously validated maximum alone.
+# Even a late zero must fail if the statement count differs.
+cat >"$duplicate_profile" <<EOF
+mode: atomic
+${covered_block} 2 12
+${covered_block} 2 0
+${covered_block} 2 21
+${covered_block} 2 0
+${uncovered_block} 3 0
+${uncovered_block} 3 0
+EOF
+cat >"$expected" <<EOF
+mode: atomic
+${covered_block} 2 21
+${uncovered_block} 3 0
+EOF
+"$normalizer" "$duplicate_profile" "$normalized_profile"
+if ! cmp "$expected" "$normalized_profile"; then
+	echo "FAIL: repeated zero rows changed coverage totals or block order"
+	fails=1
+fi
+echo "${covered_block} 3 0" >>"$duplicate_profile"
+if "$normalizer" "$duplicate_profile" "$normalized_profile" >/dev/null 2>&1; then
+	echo "FAIL: accepted a repeated zero row with a different statement count"
+	fails=1
+fi
+if ! cmp "$expected" "$normalized_profile"; then
+	echo "FAIL: invalid input replaced the last complete profile"
+	fails=1
+fi
+
 if [[ "$fails" -ne 0 ]]; then echo "SELF-TEST FAILED"; exit 1; fi
 echo "ALL SELF-TESTS PASSED"

@@ -88,11 +88,15 @@ awk -v module="$MODULE" -v local_modules="$local_modules" '
 			block = substr(tail, nested)
 			malformed_fragments++
 		}
-		if (!(block in seen)) {
-			seen[block] = 1
+		if (!(block in block_stmts)) {
 			order[++norder] = block
 			block_stmts[block] = stmts
 			block_count[block] = count
+			# Each broad test binary emits an exact zero row for blocks it
+			# did not execute. Once the block and statement count have been
+			# validated, that row cannot increase the maximum. Remember one
+			# literal line per block so it need not be parsed again.
+			zero_rows[block " " stmts " 0"] = 1
 			return
 		}
 		if (block_stmts[block] != stmts) {
@@ -118,6 +122,7 @@ awk -v module="$MODULE" -v local_modules="$local_modules" '
 		next
 	}
 	{
+		if ($0 in zero_rows) next
 		line = $0
 		matched = 0
 		residue = 0
