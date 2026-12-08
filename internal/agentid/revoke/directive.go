@@ -37,6 +37,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 // ReasonClass is the directive reason class recorded in the ledger (AGID-claim-17): why
@@ -117,17 +118,36 @@ func (d Directive) validate() error {
 }
 
 // directiveEvent builds the AN-2 RevocationDirective event that records this
-// directive and the determining watermark (§7.1, AGID-claim-16). It reuses the AGID-01
-// RevocationDirectiveV1 payload + Encode so the event is the exact shape the AGID-02
-// projection folds. eventID is stamped by the caller before append (durable-first),
-// so the reconcile pass can key the per-descendant outbox jobs on it (G3).
+// directive and the determining watermark (§7.1, AGID-claim-16). eventID is
+// stamped by the caller before append (durable-first), so the reconcile pass can
+// key the per-descendant outbox jobs on it (G3).
+//
+// C0543: the watermark is a position in the event stream every tenant shares,
+// and the tenant reads this event, so the event (schema version 2) carries the
+// tenant's keyed stream reference, never the raw position. The raw watermark
+// stays in the directive row and in the signed aggregate evidence; the reader
+// of this event (Reconcile) resolves the reference to the raw value before it
+// folds. A watermark that cannot be referenced is refused: the raw counter must
+// not reach the event. The one exception is a watermark of zero (the ledger was
+// empty): it names no position and reveals no count, so it stays a version 1
+// directive, which Reconcile reads as the empty prefix.
 func (d Directive) directiveEvent(eventID string, watermark uint64) (eventspec.Event, error) {
-	ev, err := delegation.Encode(delegation.RevocationDirectiveV1{
-		TenantID:  d.TenantID,
-		SubjectID: d.Subject,
-		Reason:    string(d.Reason),
-		Watermark: watermark,
-	})
+	var payload delegation.Payload = delegation.RevocationDirectiveV1{
+		TenantID: d.TenantID, SubjectID: d.Subject, Reason: string(d.Reason), Watermark: 0,
+	}
+	if watermark != 0 {
+		ref := projections.EventSequenceRef(d.TenantID, watermark)
+		if ref == 0 {
+			return eventspec.Event{}, fmt.Errorf("revoke: directive watermark cannot be referenced")
+		}
+		payload = delegation.RevocationDirectiveV2{
+			TenantID:     d.TenantID,
+			SubjectID:    d.Subject,
+			Reason:       string(d.Reason),
+			WatermarkRef: ref,
+		}
+	}
+	ev, err := delegation.Encode(payload)
 	if err != nil {
 		return eventspec.Event{}, fmt.Errorf("revoke: encode directive event: %w", err)
 	}

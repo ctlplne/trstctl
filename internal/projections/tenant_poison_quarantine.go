@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/risk"
 	"trstctl.com/trstctl/internal/store"
@@ -263,7 +264,14 @@ func (q *tenantPoisonQuarantine) confineApplyFailure(ctx context.Context, tx pgx
 	if !tenantConfinedApplyFailure(e, applyErr) {
 		return false, nil
 	}
-	if err := q.record(ctx, tx, e.TenantID, e.Sequence, "projection_rejected"); err != nil {
+	reason := "projection_rejected"
+	if errors.Is(applyErr, eventspec.ErrUnknownSchemaVersion) {
+		// An attached family (agent delegation, succession) decoded a known type
+		// at a schema version this build does not know. Same cause and same
+		// confinement as an unknown core schema.
+		reason = "unknown_core_schema"
+	}
+	if err := q.record(ctx, tx, e.TenantID, e.Sequence, reason); err != nil {
 		return false, err
 	}
 	q.known[e.TenantID] = true
@@ -290,7 +298,8 @@ func tenantConfinedApplyFailure(e events.Event, applyErr error) bool {
 	var syntaxErr *json.SyntaxError
 	projectableDataError := errors.As(applyErr, &typeErr) || errors.As(applyErr, &syntaxErr) ||
 		errors.Is(applyErr, store.ErrNotificationRoutingIdentityConflict) ||
-		errors.Is(applyErr, ErrTenantProjectionData)
+		errors.Is(applyErr, ErrTenantProjectionData) ||
+		errors.Is(applyErr, eventspec.ErrUnknownSchemaVersion)
 	if errors.As(applyErr, &pgErr) {
 		// Data exceptions and integrity constraints are stable for the same
 		// event and read-model state. Connection, resource, and transaction

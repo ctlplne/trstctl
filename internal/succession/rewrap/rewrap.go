@@ -208,6 +208,8 @@ func (l *Ledger) Append(_ context.Context, e events.Event) (events.Event, error)
 	e.Sequence = uint64(len(l.evs) + 1)
 	l.evs = append(l.evs, e)
 	if e.Type == succession.TypeRewrapCompleted {
+		// A completion this build cannot decode (a newer schema included) is not
+		// recorded as done, so the predecessor stays incomplete: fail closed.
 		if p, err := succession.Decode(e); err == nil {
 			if c, ok := p.(succession.RewrapCompletedV1); ok {
 				l.done[completionKey(c.IdentityID, c.PredecessorEpoch)] = true

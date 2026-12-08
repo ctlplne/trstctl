@@ -95,7 +95,7 @@ func (p *AttestorProjection) ApplyTx(ctx context.Context, tx pgx.Tx, ev eventspe
 	}
 	payload, ok := decoded.(delegation.AttestorRegisteredV1)
 	if !ok {
-		return nil // a newer schema cannot project current trust history
+		return nil // Decode already refused a newer schema; this is a type mismatch
 	}
 	if payload.TenantID != ev.TenantID || !delegation.ValidRootAnchorID(payload.KeyID) ||
 		ev.ID != delegation.AttestorEventID(ev.TenantID, payload.KeyID) ||

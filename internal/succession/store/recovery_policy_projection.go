@@ -102,7 +102,7 @@ func ApplyRecoveryPolicyEventTx(ctx context.Context, tx pgx.Tx, ev eventspec.Eve
 	}
 	payload, ok := decoded.(succession.RecoveryPolicyConfiguredV1)
 	if !ok {
-		return nil // future schema is never interpreted as current authority
+		return nil // Decode already refused a newer schema; this is a type mismatch
 	}
 	if payload.TenantID != ev.TenantID || strings.TrimSpace(payload.IdentityID) == "" || strings.TrimSpace(payload.IdentityID) != payload.IdentityID {
 		return errors.New("pcas recovery policy: event tenant or identity mismatch")

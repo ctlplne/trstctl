@@ -57,8 +57,8 @@ func stateForClass(class string) State {
 //     replaying the whole sequence, yields the same posture, because posture
 //     advances only on a strictly greater algorithm-epoch and every state write
 //     is idempotent;
-//   - forward-compatible: unknown event types and newer-than-known schema
-//     versions are skipped (see Decode).
+//   - forward-compatible: unknown event types are skipped; a known type at a
+//     newer-than-known schema version is an error, not a skip (see Decode).
 //
 // A malformed payload of a known type+version is a corruption error and fails
 // the fold closed rather than being silently dropped.

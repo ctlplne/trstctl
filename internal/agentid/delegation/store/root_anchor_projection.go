@@ -98,7 +98,7 @@ func (p *RootAnchorProjection) ApplyTx(ctx context.Context, tx pgx.Tx, ev events
 		tenantID, keyID, authRef, publicDER = payload.TenantID, payload.KeyID, payload.AuthRef, payload.PublicDER
 		eventID = delegation.RootAnchorUnprovisionedEventID(ev.TenantID, keyID)
 	default:
-		return nil // a newer schema cannot project current trust history
+		return nil // Decode already refused a newer schema; this is a type mismatch
 	}
 	if tenantID != ev.TenantID || !delegation.ValidRootAnchorID(keyID) ||
 		ev.ID != eventID ||

@@ -5,8 +5,10 @@ package projections
 import (
 	"math"
 
+	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/tenantview"
 )
 
@@ -62,12 +64,53 @@ var streamRefVersions = []streamRefVersion{
 	{audit.EventTypeArchived, audit.ArchivedEventRefSchemaVersion, audit.ArchivedEventSchemaVersion},
 }
 
+// familyStreamRefVersions lists the converted event types of attached families
+// (agent delegation, succession). They are not in knownSchemaVersions: the
+// family decoder is what refuses a version it does not know, with
+// eventspec.ErrUnknownSchemaVersion, and the projection layer confines the
+// tenant (confineApplyFailure). Their privacy policies and shapes register with
+// the family (the eventpolicy subpackages), not in this package's tables, so
+// the signer never links them (AN-4).
+//
+// A reader may rely on that refusal only because the decoders of both families
+// reject a newer version of a known type from the release that introduced these
+// versions: a replica older than that release skips the event instead.
+var familyStreamRefVersions = []streamRefVersion{
+	{delegation.TypeRevocationDirective, delegation.RevocationDirectiveSchemaV2, delegation.RevocationDirectiveSchemaV1},
+	{succession.TypeKEMRewrapRequested, succession.KEMRewrapRequestedSchemaV2, succession.KEMRewrapRequestedSchemaV1},
+}
+
+// FamilyStreamRefEventTypes returns the family event types converted for stream
+// positions, with the version each names its position by reference at and the
+// version it repeats.
+func FamilyStreamRefEventTypes() []struct {
+	EventType string
+	Version   int
+	Base      int
+} {
+	out := make([]struct {
+		EventType string
+		Version   int
+		Base      int
+	}, len(familyStreamRefVersions))
+	for i, v := range familyStreamRefVersions {
+		out[i] = struct {
+			EventType string
+			Version   int
+			Base      int
+		}(v)
+	}
+	return out
+}
+
 // StreamRefVersionOf returns the first schema version at which eventType names
 // its stream positions by reference.
 func StreamRefVersionOf(eventType string) (int, bool) {
-	for _, v := range streamRefVersions {
-		if v.EventType == eventType {
-			return v.Version, true
+	for _, list := range [][]streamRefVersion{streamRefVersions, familyStreamRefVersions} {
+		for _, v := range list {
+			if v.EventType == eventType {
+				return v.Version, true
+			}
 		}
 	}
 	return 0, false

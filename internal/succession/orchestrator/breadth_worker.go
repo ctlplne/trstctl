@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	coreorch "trstctl.com/trstctl/internal/orchestrator"
 	eepqc "trstctl.com/trstctl/internal/pqc"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/signing"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
@@ -27,6 +28,7 @@ import (
 	pcaskem "trstctl.com/trstctl/internal/succession/kem"
 	"trstctl.com/trstctl/internal/succession/recovery"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
+	"trstctl.com/trstctl/internal/tenantview"
 	"trstctl.com/trstctl/internal/translog"
 )
 
@@ -275,13 +277,13 @@ func (w *BreadthWorker) handleKEMRewrap(ctx context.Context, tenantID string, pa
 	if env.RequestID == "" || w.log == nil || w.repo == nil {
 		return errors.New("pcas KEM rewrap: request ID, event log and projection store are required")
 	}
-	requestBytes, err := json.Marshal(p)
+	bound, err := w.bindKEMRewrapRequest(ctx, tenantID, env.RequestID, p)
 	if err != nil {
 		return err
 	}
-	requestDigest := crypto.SHA256Sum(requestBytes)
+	requestDigest := bound.digest
 	if err := w.recordKEMRewrapRequest(ctx, tenantID, p.IdentityID, p.PredecessorEpoch,
-		env.RequestID, requestDigest, p.Stages, p.InventorySequence, p.EmptyInventoryAttested); err != nil {
+		env.RequestID, bound, p.Stages, p.EmptyInventoryAttested); err != nil {
 		return err
 	}
 	recordEventID := succession.KEMRewrapRecordEventID(tenantID, p.IdentityID, p.PredecessorEpoch+1)
@@ -292,7 +294,7 @@ func (w *BreadthWorker) handleKEMRewrap(ctx context.Context, tenantID string, pa
 			p.PredecessorEpoch+1, env.RequestID, requestDigest, p.Stages); err != nil {
 			return err
 		}
-		return w.rewrapDataKeys(ctx, tenantID, p, env.RequestID, requestDigest)
+		return w.rewrapDataKeys(ctx, tenantID, p, bound.inventory, env.RequestID, requestDigest)
 	}
 	// The signer derives the commitment and performs all three private-key
 	// signatures behind its typed ceremony. No caller-chosen digest crosses the
@@ -319,7 +321,68 @@ func (w *BreadthWorker) handleKEMRewrap(ctx context.Context, tenantID string, pa
 	if err := w.recordKEMRewrap(ctx, tenantID, rec.Base.Fields, encoded, env.RequestID, requestDigest, p.Stages); err != nil {
 		return err
 	}
-	return w.rewrapDataKeys(ctx, tenantID, p, env.RequestID, requestDigest)
+	return w.rewrapDataKeys(ctx, tenantID, p, bound.inventory, env.RequestID, requestDigest)
+}
+
+// kemRequestBinding is how one queued KEM re-wrap request is bound into its
+// events: the schema version of the request event, the digest every later event
+// of the request carries, the raw inventory position that bounds the re-wrap
+// (used only here, never written to an event), and the value the request event
+// carries for it.
+type kemRequestBinding struct {
+	version   int
+	digest    []byte
+	inventory uint64
+	wire      uint64
+}
+
+// bindKEMRewrapRequest resolves the inventory snapshot of a queued request and
+// picks the event form (C0543, M0067). The API queues the request with the
+// tenant's keyed reference in inventory_sequence (schema version 2) or, for an
+// empty inventory, without the field (version 1, unchanged). A request an older
+// replica queued carries the raw position; for it the worker keeps a request
+// event that older replica already recorded in its version 1 form and digest,
+// and otherwise records the version 2 form, so a raw position is not written to
+// a new event. Either way the raw position is used only to bound the re-wrap.
+func (w *BreadthWorker) bindKEMRewrapRequest(ctx context.Context, tenantID, requestID string, p kemRewrapPayload) (kemRequestBinding, error) {
+	requestJSON, err := json.Marshal(p)
+	if err != nil {
+		return kemRequestBinding{}, err
+	}
+	value := p.InventorySequence
+	switch {
+	case value == 0:
+		return kemRequestBinding{version: succession.KEMRewrapRequestedSchemaV1,
+			digest: succession.KEMRewrapRequestDigest(succession.KEMRewrapRequestedSchemaV1, requestJSON)}, nil
+	case value >= uint64(tenantview.RefBase):
+		raw, ok := projections.SequenceAt(tenantID, succession.TypeKEMRewrapRequested, succession.KEMRewrapRequestedSchemaV2, value)
+		if !ok {
+			return kemRequestBinding{}, errors.New("pcas KEM rewrap: inventory snapshot is not a stream reference of this tenant")
+		}
+		return kemRequestBinding{version: succession.KEMRewrapRequestedSchemaV2, inventory: raw, wire: value,
+			digest: succession.KEMRewrapRequestDigest(succession.KEMRewrapRequestedSchemaV2, requestJSON)}, nil
+	}
+	raw, ok := projections.SequenceAt(tenantID, succession.TypeKEMRewrapRequested, succession.KEMRewrapRequestedSchemaV1, value)
+	if !ok {
+		return kemRequestBinding{}, errors.New("pcas KEM rewrap: inventory snapshot is not a valid stream position")
+	}
+	if prior, found, err := w.log.EventByID(ctx, succession.KEMRewrapRequestEventID(tenantID, requestID)); err != nil {
+		return kemRequestBinding{}, err
+	} else if found && prior.SchemaVersion <= succession.KEMRewrapRequestedSchemaV1 {
+		return kemRequestBinding{version: succession.KEMRewrapRequestedSchemaV1, inventory: raw, wire: raw,
+			digest: succession.KEMRewrapRequestDigest(succession.KEMRewrapRequestedSchemaV1, requestJSON)}, nil
+	}
+	ref := projections.EventSequenceRef(tenantID, raw)
+	if ref == 0 {
+		return kemRequestBinding{}, errors.New("pcas KEM rewrap: inventory snapshot cannot be referenced")
+	}
+	p.InventorySequence = ref
+	canonical, err := json.Marshal(p)
+	if err != nil {
+		return kemRequestBinding{}, err
+	}
+	return kemRequestBinding{version: succession.KEMRewrapRequestedSchemaV2, inventory: raw, wire: ref,
+		digest: succession.KEMRewrapRequestDigest(succession.KEMRewrapRequestedSchemaV2, canonical)}, nil
 }
 
 // kemRewrapPageSize is how many envelopes a re-wrap stage loads at once. A
@@ -334,7 +397,10 @@ var kemRewrapPageSize = 256
 // completion event over the fenced inventory; the retirement gate reads that
 // receipt. Every step is first-writer fenced, so an outbox retry after a crash
 // resumes where the previous attempt stopped.
-func (w *BreadthWorker) rewrapDataKeys(ctx context.Context, tenantID string, p kemRewrapPayload, requestID string, requestDigest []byte) error {
+//
+// inventory is the raw inventory position that bounds the stage. The payload's
+// own inventory_sequence is a reference and is never compared or used in SQL.
+func (w *BreadthWorker) rewrapDataKeys(ctx context.Context, tenantID string, p kemRewrapPayload, inventory uint64, requestID string, requestDigest []byte) error {
 	successorEpoch := p.PredecessorEpoch + 1
 	predecessorKEM := succession.TenantKEMKeyHandle(tenantID, p.IdentityID, p.PredecessorEpoch)
 	for _, stage := range p.Stages {
@@ -349,7 +415,7 @@ func (w *BreadthWorker) rewrapDataKeys(ctx context.Context, tenantID string, p k
 		var receipts []byte
 		targetCount, after := 0, ""
 		for {
-			targets, err := w.repo.ListKEMDataKeysUpToPage(ctx, tenantID, p.IdentityID, p.PredecessorEpoch, stage, p.InventorySequence, after, kemRewrapPageSize)
+			targets, err := w.repo.ListKEMDataKeysUpToPage(ctx, tenantID, p.IdentityID, p.PredecessorEpoch, stage, inventory, after, kemRewrapPageSize)
 			if err != nil {
 				return err
 			}
@@ -866,17 +932,25 @@ func (w *BreadthWorker) handleFederationImport(ctx context.Context, tenantID str
 }
 
 func (w *BreadthWorker) recordKEMRewrapRequest(ctx context.Context, tenantID, identityID string,
-	predecessorEpoch uint64, requestID string, requestDigest []byte, stages []string,
-	inventorySequence uint64, emptyInventoryAttested bool) error {
+	predecessorEpoch uint64, requestID string, bound kemRequestBinding, stages []string,
+	emptyInventoryAttested bool) error {
 	// The API records this same event when it accepts the request, including
 	// the inventory snapshot and the empty-stage attestation; the worker's
 	// replay check must encode the identical payload or every attested or
 	// populated request is refused as "another immutable request".
-	source, err := succession.Encode(succession.KEMRewrapRequestedV1{
+	var requested succession.Payload = succession.KEMRewrapRequestedV1{
 		TenantID: tenantID, IdentityID: identityID, PredecessorEpoch: predecessorEpoch,
-		RequestID: requestID, RequestDigest: requestDigest, Stages: stages,
-		InventorySequence: inventorySequence, EmptyInventoryAttested: emptyInventoryAttested,
-	})
+		RequestID: requestID, RequestDigest: bound.digest, Stages: stages,
+		InventorySequence: bound.wire, EmptyInventoryAttested: emptyInventoryAttested,
+	}
+	if bound.version == succession.KEMRewrapRequestedSchemaV2 {
+		requested = succession.KEMRewrapRequestedV2{
+			TenantID: tenantID, IdentityID: identityID, PredecessorEpoch: predecessorEpoch,
+			RequestID: requestID, RequestDigest: bound.digest, Stages: stages,
+			InventoryRef: bound.wire, EmptyInventoryAttested: emptyInventoryAttested,
+		}
+	}
+	source, err := succession.Encode(requested)
 	if err != nil {
 		return err
 	}

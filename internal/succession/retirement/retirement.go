@@ -173,9 +173,10 @@ func AckSetDigest(acks []SignedAck) []byte {
 }
 
 // AcksFromEvents extracts signed acknowledgments from AN-2 ledger events, using
-// each event's recorded time as the ack's RecordedAt. Non-ack events and events
-// whose schema version is newer than this build understands are skipped, so the
-// evaluation is forward-compatible (quorum is evaluated from ledger events).
+// each event's recorded time as the ack's RecordedAt. Non-ack events are skipped.
+// An ack whose schema version is newer than this build understands is an error
+// (eventspec.ErrUnknownSchemaVersion), not a missing ack: quorum must never be
+// judged from a stream this build cannot fully read.
 func AcksFromEvents(evs []events.Event) ([]SignedAck, error) {
 	var out []SignedAck
 	for _, e := range evs {
@@ -188,7 +189,7 @@ func AcksFromEvents(evs []events.Event) ([]SignedAck, error) {
 		}
 		ack, ok := p.(succession.RPAckV1)
 		if !ok {
-			continue // Unknown (newer schema) — skip
+			continue
 		}
 		out = append(out, SignedAck{
 			TenantID:     ack.TenantID,

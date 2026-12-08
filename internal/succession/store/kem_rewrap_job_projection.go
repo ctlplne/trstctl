@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/succession"
 )
 
@@ -36,9 +37,9 @@ func ApplyKEMRewrapRequestedEventTx(ctx context.Context, tx pgx.Tx, ev eventspec
 	if err != nil {
 		return err
 	}
-	p, ok := decoded.(succession.KEMRewrapRequestedV1)
-	if !ok {
-		return nil
+	p, err := kemRewrapRequestFacts(ev, decoded)
+	if err != nil {
+		return err
 	}
 	if p.TenantID != ev.TenantID || p.IdentityID == "" || strings.TrimSpace(p.IdentityID) != p.IdentityID ||
 		p.RequestID == "" || p.PredecessorEpoch > math.MaxInt64 || len(p.RequestDigest) != 32 ||
@@ -162,4 +163,48 @@ func EqualKEMRewrapRequest(p succession.KEMRewrapRequestedV1, tenantID, identity
 		}
 	}
 	return true
+}
+
+// kemRewrapRequest is a KEM re-wrap request event of either schema version with
+// its inventory snapshot resolved to the raw stream position the job row keeps
+// (the row is RLS-protected and never shown raw).
+type kemRewrapRequest struct {
+	TenantID               string
+	IdentityID             string
+	PredecessorEpoch       uint64
+	RequestID              string
+	RequestDigest          []byte
+	Stages                 []string
+	InventorySequence      uint64
+	EmptyInventoryAttested bool
+}
+
+// kemRewrapRequestFacts reads version 1 (raw position, or none) and version 2
+// (the tenant's keyed reference, always present) under the strict shape rule:
+// the field must be in the shape its version names, and a reference must be one
+// this deployment made for the event's own tenant. A value that is not is a
+// deterministic rejection of this event, never a position.
+func kemRewrapRequestFacts(ev eventspec.Event, decoded succession.Payload) (kemRewrapRequest, error) {
+	var out kemRewrapRequest
+	var value uint64
+	switch p := decoded.(type) {
+	case succession.KEMRewrapRequestedV1:
+		out = kemRewrapRequest{p.TenantID, p.IdentityID, p.PredecessorEpoch, p.RequestID, p.RequestDigest, p.Stages, 0, p.EmptyInventoryAttested}
+		value = p.InventorySequence
+		if value == 0 {
+			return out, nil
+		}
+	case succession.KEMRewrapRequestedV2:
+		out = kemRewrapRequest{p.TenantID, p.IdentityID, p.PredecessorEpoch, p.RequestID, p.RequestDigest, p.Stages, 0, p.EmptyInventoryAttested}
+		value = p.InventoryRef
+	default:
+		return kemRewrapRequest{}, fmt.Errorf("pcas KEM job: unexpected request payload %T", decoded)
+	}
+	raw, ok := projections.SequenceAt(ev.TenantID, ev.Type, ev.SchemaVersion, value)
+	if !ok {
+		return kemRewrapRequest{}, fmt.Errorf("%w: pcas KEM job: inventory snapshot is not a valid stream position for schema version %d",
+			projections.ErrTenantProjectionData, ev.SchemaVersion)
+	}
+	out.InventorySequence = raw
+	return out, nil
 }

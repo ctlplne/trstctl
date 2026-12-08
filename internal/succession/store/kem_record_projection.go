@@ -40,7 +40,7 @@ func ApplyKEMRewrapRecordEventTx(ctx context.Context, tx pgx.Tx, ev eventspec.Ev
 	}
 	p, ok := decoded.(succession.KEMRewrapRecordedV1)
 	if !ok {
-		return nil // an unknown future schema never authorizes a current row
+		return nil // Decode already refused a newer schema; this is a type mismatch
 	}
 	if p.TenantID != ev.TenantID || p.IdentityID == "" || strings.TrimSpace(p.IdentityID) != p.IdentityID ||
 		p.Epoch == 0 || p.Epoch > math.MaxInt64 || p.RequestID == "" || len(p.RequestDigest) != 32 ||

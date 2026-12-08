@@ -12,6 +12,7 @@ import (
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 // Reconcile heals the narrow crash window between the durable-first directive append
@@ -57,10 +58,9 @@ func (c *Cascade) Reconcile(ctx context.Context, from uint64) (int, error) {
 				if err != nil {
 					return fmt.Errorf("revoke: reconcile decode directive (seq %d): %w", ev.Sequence, err)
 				}
-				dirPL, ok := pl.(delegation.RevocationDirectiveV1)
-				if !ok {
-					// A newer directive schema this build does not understand: skip (carry).
-					return nil
+				dirPL, err := resolveDirectiveWatermark(ev, pl)
+				if err != nil {
+					return fmt.Errorf("revoke: reconcile directive (seq %d): %w", ev.Sequence, err)
 				}
 				reason := ReasonClass(dirPL.Reason)
 				if !reason.Valid() {
@@ -154,4 +154,45 @@ func (c *Cascade) Reconcile(ctx context.Context, from uint64) (int, error) {
 		return healed, fmt.Errorf("revoke: reconcile: %w", err)
 	}
 	return healed, nil
+}
+
+// directiveFacts is a directive event's payload with the watermark resolved to
+// the raw stream position every comparison and fold uses.
+type directiveFacts struct {
+	SubjectID string
+	Reason    string
+	Watermark uint64
+}
+
+// resolveDirectiveWatermark reads a directive of either schema version. Version
+// 1 carries the raw position and version 2 the tenant's keyed reference
+// (C0543); the shape must match the version in both directions, and the
+// reference must be one this deployment made for the event's own tenant. Only
+// the raw value is compared or folded: a reference carries no order. A newer
+// version never reaches here: Decode refuses it with
+// eventspec.ErrUnknownSchemaVersion, so an unreadable directive stops the pass
+// instead of being skipped (a skipped revocation fails open).
+func resolveDirectiveWatermark(ev eventspec.Event, pl delegation.Payload) (directiveFacts, error) {
+	var tenant, subject, reason string
+	var value uint64
+	switch v := pl.(type) {
+	case delegation.RevocationDirectiveV1:
+		tenant, subject, reason, value = v.TenantID, v.SubjectID, v.Reason, v.Watermark
+	case delegation.RevocationDirectiveV2:
+		tenant, subject, reason, value = v.TenantID, v.SubjectID, v.Reason, v.WatermarkRef
+	default:
+		return directiveFacts{}, fmt.Errorf("unexpected payload %T", pl)
+	}
+	if ev.SchemaVersion >= delegation.RevocationDirectiveSchemaV2 && tenant != ev.TenantID {
+		return directiveFacts{}, fmt.Errorf("directive names another tenant")
+	}
+	if ev.SchemaVersion < delegation.RevocationDirectiveSchemaV2 && value == 0 {
+		// A version 1 directive recorded against an empty ledger: nothing to resolve.
+		return directiveFacts{SubjectID: subject, Reason: reason}, nil
+	}
+	raw, ok := projections.SequenceAt(ev.TenantID, ev.Type, ev.SchemaVersion, value)
+	if !ok {
+		return directiveFacts{}, fmt.Errorf("watermark is not a valid stream position for schema version %d", ev.SchemaVersion)
+	}
+	return directiveFacts{SubjectID: subject, Reason: reason, Watermark: raw}, nil
 }

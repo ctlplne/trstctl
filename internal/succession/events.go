@@ -77,8 +77,10 @@ const (
 
 // Baseline (v1) payload-shape versions for each type (SCHEMA-001). Bump the
 // producer's version when a type's payload shape changes; Decode dispatches on
-// (Type, SchemaVersion) and treats an unknown or newer-than-known version as a
-// skip (Unknown), so replay is forward-compatible and never mis-projects.
+// (Type, SchemaVersion). An unknown event TYPE decodes to Unknown (a forward-
+// compatible skip). A known type at a newer-than-known version is REJECTED with
+// eventspec.ErrUnknownSchemaVersion, never skipped: a re-wrap, succession or
+// retirement that an older replica read past would change what it decides.
 const (
 	GenesisSchemaV1                   = 1
 	FindingSchemaV1                   = 1
@@ -102,6 +104,11 @@ const (
 	IssuerAuthorityRegisteredSchemaV1 = 1
 	FederationBridgeImportedSchemaV1  = 1
 )
+
+// KEMRewrapRequestedSchemaV2 names the inventory snapshot by the tenant's keyed
+// stream reference instead of the raw event sequence (C0543, M0067), and binds
+// the request digest under its own domain (KEMRewrapRequestDigest).
+const KEMRewrapRequestedSchemaV2 = 2
 
 // Coarse algorithm-class hints carried on a succession event for posture only.
 // The enforceable partial order over classes (strength-ordered succession) is
@@ -206,6 +213,28 @@ type KEMRewrapRequestedV1 struct {
 }
 
 func (KEMRewrapRequestedV1) isSuccessionPayload() {}
+
+// KEMRewrapRequestedV2 is KEMRewrapRequestedV1 with the inventory snapshot
+// carried as the tenant's keyed stream reference. The JSON field keeps its
+// name; its meaning changed with the version, because the raw value is a
+// position in the event stream every tenant shares and the tenant reads this
+// event. It is always non-zero: a request with an empty inventory has no
+// position to name and stays a version 1 event with the field omitted. The
+// reader resolves the reference with projections.SequenceAt (the key lives with
+// the control plane, which this signer-linked package must not import) and uses
+// only the raw value to bound a re-wrap.
+type KEMRewrapRequestedV2 struct {
+	TenantID               string   `json:"tenant_id"`
+	IdentityID             string   `json:"identity_id"`
+	PredecessorEpoch       uint64   `json:"predecessor_epoch"`
+	RequestID              string   `json:"request_id"`
+	RequestDigest          []byte   `json:"request_digest"`
+	Stages                 []string `json:"stages"`
+	InventoryRef           uint64   `json:"inventory_sequence"`
+	EmptyInventoryAttested bool     `json:"empty_inventory_attested,omitempty"`
+}
+
+func (KEMRewrapRequestedV2) isSuccessionPayload() {}
 
 // KEMDataKeyRegisteredV1 is one data-key envelope registered for an identity
 // epoch. It carries ciphertext only: the KEM ciphertext for the epoch's public
@@ -437,10 +466,10 @@ type MisissuanceV1 struct {
 
 func (MisissuanceV1) isSuccessionPayload() {}
 
-// Unknown is returned for an event whose type is not a succession type, or whose
-// (known-type) schema version is newer than this build understands. It carries
-// no posture effect; the fold skips it. This is the forward-compatible "skip"
-// arm of the skip-or-carry rule: a newer producer cannot break replay.
+// Unknown is returned for an event whose type is not a succession type. It
+// carries no posture effect; the fold skips it, so a newer producer's new event
+// type cannot break replay. A known type at a newer schema version is not
+// Unknown: Decode returns an error for it.
 type Unknown struct {
 	Type    string
 	Version int
@@ -470,6 +499,8 @@ func Encode(p Payload) (eventspec.Event, error) {
 		return marshalEvent(TypeKEMRewrapRecorded, KEMRewrapRecordedSchemaV1, v.TenantID, v)
 	case KEMRewrapRequestedV1:
 		return marshalEvent(TypeKEMRewrapRequested, KEMRewrapRequestedSchemaV1, v.TenantID, v)
+	case KEMRewrapRequestedV2:
+		return marshalEvent(TypeKEMRewrapRequested, KEMRewrapRequestedSchemaV2, v.TenantID, v)
 	case KEMDataKeyRegisteredV1:
 		return marshalEvent(TypeKEMDataKeyRegistered, KEMDataKeyRegisteredSchemaV1, v.TenantID, v)
 	case KEMDataKeyRewrappedV1:
@@ -509,82 +540,101 @@ func marshalEvent(typ string, ver int, tenant string, v any) (eventspec.Event, e
 	return eventspec.Event{Type: typ, TenantID: tenant, SchemaVersion: ver, Data: data}, nil
 }
 
-// Decode returns the typed payload for an AN-2 event. Unknown event types and
-// newer-than-known schema versions of known types decode to Unknown (skip) —
-// never an error and never a panic — so replay is forward-compatible and safe on
-// untrusted input. A malformed payload of a known type+version is an error.
-func Decode(e eventspec.Event) (Payload, error) {
+// newestVersion is the newest payload-shape version this build decodes for each
+// known event type. Decode refuses anything newer (eventspec.ErrUnknownSchemaVersion).
+// A type absent from it is unknown to this build and decodes to Unknown.
+var newestVersion = map[string]int{
+	TypeGenesis:                   GenesisSchemaV1,
+	TypeDelegationApplied:         DelegationAppliedSchemaV1,
+	TypeRecoveryPolicyConfigured:  RecoveryPolicyConfiguredSchemaV1,
+	TypeRecoverySuccessorPrepared: RecoverySuccessorPreparedSchemaV1,
+	TypeRecoveryRecorded:          RecoveryRecordedSchemaV1,
+	TypeRecoveryProofIssued:       RecoveryProofIssuedSchemaV1,
+	TypeKEMRewrapRecorded:         KEMRewrapRecordedSchemaV1,
+	TypeKEMRewrapRequested:        KEMRewrapRequestedSchemaV2,
+	TypeKEMDataKeyRegistered:      KEMDataKeyRegisteredSchemaV1,
+	TypeKEMDataKeyRewrapped:       KEMDataKeyRewrappedSchemaV1,
+	TypeKEMRewrapStageCompleted:   KEMRewrapStageCompletedSchemaV1,
+	TypeIssuerAuthorityRegistered: IssuerAuthorityRegisteredSchemaV1,
+	TypeFederationBridgeImported:  FederationBridgeImportedSchemaV1,
+	TypeFinding:                   FindingSchemaV1,
+	TypeSuccession:                SuccessionSchemaV1,
+	TypeRetirement:                RetirementSchemaV1,
+	TypeRPAck:                     RPAckSchemaV1,
+	TypeRefusal:                   RefusalSchemaV1,
+	TypeRewrapStage:               RewrapStageSchemaV1,
+	TypeRewrapCompleted:           RewrapCompletedSchemaV1,
+	TypeMisissuance:               MisissuanceSchemaV1,
+}
+
+// Decode returns the typed payload for an AN-2 event. Unknown event types decode
+// to Unknown (skip), never an error and never a panic. A known type at a schema
+// version newer than this build knows is an error that satisfies
+// errors.Is(err, eventspec.ErrUnknownSchemaVersion): the caller must stop or
+// confine the tenant, never read past it. A malformed payload of a known
+// type+version is an error.
+func Decode(e eventspec.Event) (Payload, error) { return decode(e, newestVersion) }
+
+// decode is Decode against a table of newest known versions, so a test can state
+// what an earlier release's table refuses.
+func decode(e eventspec.Event, newest map[string]int) (Payload, error) {
 	ver := e.SchemaVersion
 	if ver == 0 {
 		ver = eventspec.DefaultSchemaVersion
 	}
+	if known, ok := newest[e.Type]; ok && ver > known {
+		return nil, unknownSchemaVersion(e.Type, ver, known)
+	}
 	switch e.Type {
 	case TypeGenesis:
-		if ver > GenesisSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p GenesisV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeDelegationApplied:
-		if ver > DelegationAppliedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p DelegationAppliedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRecoveryPolicyConfigured:
-		if ver > RecoveryPolicyConfiguredSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RecoveryPolicyConfiguredV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRecoverySuccessorPrepared:
-		if ver > RecoverySuccessorPreparedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RecoverySuccessorPreparedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRecoveryRecorded:
-		if ver > RecoveryRecordedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RecoveryRecordedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRecoveryProofIssued:
-		if ver > RecoveryProofIssuedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RecoveryProofIssuedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeKEMRewrapRecorded:
-		if ver > KEMRewrapRecordedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p KEMRewrapRecordedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeKEMRewrapRequested:
-		if ver > KEMRewrapRequestedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
+		if ver == KEMRewrapRequestedSchemaV2 {
+			var p KEMRewrapRequestedV2
+			if err := json.Unmarshal(e.Data, &p); err != nil {
+				return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
+			}
+			return p, nil
 		}
 		var p KEMRewrapRequestedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -592,117 +642,78 @@ func Decode(e eventspec.Event) (Payload, error) {
 		}
 		return p, nil
 	case TypeKEMDataKeyRegistered:
-		if ver > KEMDataKeyRegisteredSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p KEMDataKeyRegisteredV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeKEMDataKeyRewrapped:
-		if ver > KEMDataKeyRewrappedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p KEMDataKeyRewrappedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeKEMRewrapStageCompleted:
-		if ver > KEMRewrapStageCompletedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p KEMRewrapStageCompletedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeIssuerAuthorityRegistered:
-		if ver > IssuerAuthorityRegisteredSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p IssuerAuthorityRegisteredV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeFederationBridgeImported:
-		if ver > FederationBridgeImportedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p FederationBridgeImportedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeFinding:
-		if ver > FindingSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p FindingV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeSuccession:
-		if ver > SuccessionSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p SuccessionV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRetirement:
-		if ver > RetirementSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RetirementV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRPAck:
-		if ver > RPAckSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RPAckV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRefusal:
-		if ver > RefusalSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RefusalV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRewrapStage:
-		if ver > RewrapStageSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RewrapStageV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRewrapCompleted:
-		if ver > RewrapCompletedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RewrapCompletedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeMisissuance:
-		if ver > MisissuanceSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p MisissuanceV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("succession: decode %s v%d: %w", e.Type, ver, err)
@@ -711,4 +722,9 @@ func Decode(e eventspec.Event) (Payload, error) {
 	default:
 		return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
 	}
+}
+
+// unknownSchemaVersion is the refusal for a known type at a newer version.
+func unknownSchemaVersion(typ string, ver, known int) error {
+	return &eventspec.UnknownSchemaVersionError{Family: "succession", Type: typ, Version: ver, Known: known}
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"trstctl.com/trstctl/internal/eventstest"
@@ -18,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pqc"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/succession"
 	succapi "trstctl.com/trstctl/internal/succession/api"
 	pcaskem "trstctl.com/trstctl/internal/succession/kem"
@@ -161,11 +163,63 @@ func TestKEMDataKeyRegistrationFenceAndReadback(t *testing.T) {
 		t.Fatal(err)
 	} else if position, shown := tenantview.Unmask(tenantA, tenantview.StreamPosition, saved.SourceSequence); !shown {
 		// The readback shows the tenant's masked form of the shared stream
-		// position (C0543); the event keeps the position itself.
+		// position (C0543).
 		t.Fatalf("source_sequence %d is not this tenant's masked position", saved.SourceSequence)
-	} else if p, ok := decoded.(succession.KEMRewrapRequestedV1); !ok || p.InventorySequence != position || position == saved.SourceSequence {
-		t.Fatalf("request must snapshot the inventory at acceptance: %+v (want %d, shown as %d)", decoded, position, saved.SourceSequence)
+	} else if p, ok := decoded.(succession.KEMRewrapRequestedV2); !ok || requestSource.SchemaVersion != succession.KEMRewrapRequestedSchemaV2 ||
+		p.InventoryRef == position || !tenantview.IsRef(int64(p.InventoryRef)) { // #nosec G115 -- a test value far below MaxInt64 (CWE-190)
+		// C0543: the event the tenant reads names the snapshot by its keyed
+		// reference, never by the raw stream position.
+		t.Fatalf("request must snapshot the inventory at acceptance by reference: %+v (position %d, shown as %d)", decoded, position, saved.SourceSequence)
+	} else if back, ok := projections.SequenceAt(tenantA, requestSource.Type, requestSource.SchemaVersion, p.InventoryRef); !ok || back != position {
+		t.Fatalf("the snapshot reference resolves to (%d, %v), want the position %d", back, ok, position)
+	} else if !bytes.Equal(p.RequestDigest, succession.KEMRewrapRequestDigest(succession.KEMRewrapRequestedSchemaV2, requestJSONOf(t, p))) {
+		t.Fatalf("the request digest is not the version 2 digest of the request the worker re-marshals")
 	}
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal(requestSource.Data, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(requestSource.Data, []byte(`"inventory_sequence":`+strconv.FormatUint(position0(t, tenantA, saved.SourceSequence), 10)+`,`)) ||
+		bytes.Contains(requestSource.Data, []byte(`"inventory_sequence":`+strconv.FormatUint(position0(t, tenantA, saved.SourceSequence), 10)+`}`)) {
+		t.Fatalf("the raw inventory position is in the event bytes: %s", requestSource.Data)
+	}
+	// The job row keeps the raw position: it bounds the re-wrap in SQL and is RLS-protected.
+	var rowInventory int64
+	if err := cs.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT inventory_sequence FROM pcas_rewrap_job
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND job_id = $1`, status.Jobs[0].JobID).Scan(&rowInventory)
+	}); err != nil || uint64(rowInventory) != position0(t, tenantA, saved.SourceSequence) { // #nosec G115 -- a non-negative stream position (CWE-190)
+		t.Fatalf("job row inventory_sequence = %d (%v), want the raw position %d", rowInventory, err, position0(t, tenantA, saved.SourceSequence))
+	}
+}
+
+// position0 is the raw stream position the tenant's masked view of a row names.
+func position0(t *testing.T, tenant string, masked uint64) uint64 {
+	t.Helper()
+	position, ok := tenantview.Unmask(tenant, tenantview.StreamPosition, masked)
+	if !ok {
+		t.Fatalf("%d is not this tenant's masked position", masked)
+	}
+	return position
+}
+
+// requestJSONOf rebuilds the request JSON the API digested for the recorded
+// event: the request as the worker's payload struct marshals it, with the
+// inventory field exactly as the event carries it.
+func requestJSONOf(t *testing.T, p succession.KEMRewrapRequestedV2) []byte {
+	t.Helper()
+	b, err := json.Marshal(succapi.KEMRewrapRequest{
+		IdentityID: p.IdentityID, PredecessorHandle: succession.TenantKeyHandle(p.TenantID, p.IdentityID, p.PredecessorEpoch),
+		PredecessorEpoch:    p.PredecessorEpoch,
+		SuccessorSignHandle: succession.TenantKeyHandle(p.TenantID, p.IdentityID, p.PredecessorEpoch+1),
+		SuccessorKEMHandle:  succession.TenantKEMKeyHandle(p.TenantID, p.IdentityID, p.PredecessorEpoch+1),
+		SigningAlgorithm:    string(crypto.ECDSAP384), KEMAlgorithm: "ML-KEM-768", Stages: p.Stages,
+		EmptyInventoryAttested: p.EmptyInventoryAttested, InventorySequence: p.InventoryRef,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // fixedKEMCustody mints a paired record around a KEM key the test holds.

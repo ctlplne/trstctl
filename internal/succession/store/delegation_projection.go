@@ -80,7 +80,7 @@ func (p *DelegationProjection) ApplyTx(ctx context.Context, tx pgx.Tx, ev events
 	}
 	payload, ok := decoded.(succession.DelegationAppliedV1)
 	if !ok {
-		return nil // future version is deliberately skipped
+		return nil // Decode already refused a newer schema; this is a type mismatch
 	}
 	if payload.TenantID != ev.TenantID {
 		return errors.New("pcas delegation: event payload tenant mismatch")

@@ -673,6 +673,17 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 			catalogPrivacyRule("/risk_accepted", opaque), catalogPrivacyRule("/revocation_event_id", opaque),
 			catalogPrivacyRule("/revocation_sequence", opaque)),
 	})
+	// C0543: the KEM re-wrap request names its inventory snapshot by the
+	// tenant's keyed stream reference from version 2 on. The field set is
+	// version 1's; only the meaning of inventory_sequence changed.
+	if shape, ok := coreProductionPrivacyPayloadShape("nhi.kem.rewrap.requested"); ok {
+		catalog = append(catalog, productionPrivacyEventPolicy{
+			ProductionPrivacyEventSchema: ProductionPrivacyEventSchema{EventType: "nhi.kem.rewrap.requested", SchemaVersion: 2},
+			Policy:                       PrivacyEventPolicy{PayloadShape: shape, RejectSubjectData: true},
+		})
+	} else {
+		panic("events: core privacy catalog has no payload shape for nhi.kem.rewrap.requested")
+	}
 	// A126: transit lifecycle facts. The key name may carry a subject, as in
 	// schema 1; the kind and version are opaque metadata.
 	for _, eventType := range []string{"transit.key.created", "transit.key.rotated", "transit.key.trimmed", "transit.key.deleted"} {

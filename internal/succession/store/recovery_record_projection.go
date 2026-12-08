@@ -228,7 +228,7 @@ func ApplyRecoveryRecordEventTx(ctx context.Context, tx pgx.Tx, ev eventspec.Eve
 	}
 	p, ok := decoded.(succession.RecoveryRecordedV1)
 	if !ok {
-		return nil // a newer schema is never interpreted as current authority
+		return nil // Decode already refused a newer schema; this is a type mismatch
 	}
 	if p.TenantID != ev.TenantID || p.IdentityID == "" || strings.TrimSpace(p.IdentityID) != p.IdentityID ||
 		p.Epoch == 0 || p.Epoch > math.MaxInt64 || p.RequestID == "" || len(p.RequestDigest) != 32 ||

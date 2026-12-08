@@ -25,6 +25,7 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/signing"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
@@ -915,7 +916,22 @@ func (s *service) RequestKEMRewrap(ctx context.Context, tenantID string, req KEM
 	if err != nil {
 		return AsyncRequestResponse{}, err
 	}
-	req.InventorySequence = inventory
+	// C0543: the snapshot is a position in the event stream every tenant shares,
+	// and the tenant reads the request event and its digest. From schema version
+	// 2 the request names the position by the tenant's keyed reference (in the
+	// outbox payload, the digest input and the event alike); the worker resolves
+	// it before it bounds a re-wrap. An empty inventory has no position to name:
+	// the field is omitted and the request stays a version 1 event, identical to
+	// what every earlier release wrote.
+	requestVersion := succession.KEMRewrapRequestedSchemaV1
+	req.InventorySequence = 0
+	if inventory != 0 {
+		ref := projections.EventSequenceRef(tenantID, inventory)
+		if ref == 0 {
+			return AsyncRequestResponse{}, fmt.Errorf("pcas api: KEM inventory snapshot cannot be referenced")
+		}
+		req.InventorySequence, requestVersion = ref, succession.KEMRewrapRequestedSchemaV2
+	}
 	requestID := ""
 	if req.OperationID != "" {
 		requestID = succession.KEMRewrapOperationRequestID(tenantID, req.OperationID)
@@ -928,11 +944,19 @@ func (s *service) RequestKEMRewrap(ctx context.Context, tenantID string, req KEM
 	if err != nil {
 		return AsyncRequestResponse{}, err
 	}
-	encoded, err := succession.Encode(succession.KEMRewrapRequestedV1{
+	var requested succession.Payload = succession.KEMRewrapRequestedV1{
 		TenantID: tenantID, IdentityID: req.IdentityID, PredecessorEpoch: req.PredecessorEpoch,
-		RequestID: resp.RequestID, RequestDigest: crypto.SHA256Sum(requestJSON), Stages: req.Stages,
-		InventorySequence: req.InventorySequence, EmptyInventoryAttested: req.EmptyInventoryAttested,
-	})
+		RequestID: resp.RequestID, RequestDigest: succession.KEMRewrapRequestDigest(requestVersion, requestJSON), Stages: req.Stages,
+		EmptyInventoryAttested: req.EmptyInventoryAttested,
+	}
+	if requestVersion == succession.KEMRewrapRequestedSchemaV2 {
+		requested = succession.KEMRewrapRequestedV2{
+			TenantID: tenantID, IdentityID: req.IdentityID, PredecessorEpoch: req.PredecessorEpoch,
+			RequestID: resp.RequestID, RequestDigest: succession.KEMRewrapRequestDigest(requestVersion, requestJSON), Stages: req.Stages,
+			InventoryRef: req.InventorySequence, EmptyInventoryAttested: req.EmptyInventoryAttested,
+		}
+	}
+	encoded, err := succession.Encode(requested)
 	if err != nil {
 		return AsyncRequestResponse{}, err
 	}

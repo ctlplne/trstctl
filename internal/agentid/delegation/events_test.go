@@ -3,11 +3,13 @@
 package delegation_test
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventspec"
 )
 
 func TestRootAnchorEventIDsRemainStableAcrossSignerDependencyRepair(t *testing.T) {
@@ -105,28 +107,71 @@ func TestEvents_UnknownTypeSkipped(t *testing.T) {
 	}
 }
 
-// TestEvents_NewerVersionCarried asserts a known type at a newer-than-known schema
-// version decodes to Unknown (carry the raw bytes forward, no panic) — the
-// forward-compatible arm of the skip-or-carry rule (criterion 1).
-func TestEvents_NewerVersionCarried(t *testing.T) {
+// TestEvents_NewerVersionRejected asserts a known type at a newer-than-known
+// schema version is refused with a typed error rather than skipped: an older
+// replica that skipped a revocation directive, or a delegation edge, would fail
+// open (C0543 decoder safety).
+func TestEvents_NewerVersionRejected(t *testing.T) {
 	e := events.Event{
 		Type:          delegation.TypeDelegationRecorded,
 		SchemaVersion: delegation.DelegationRecordedSchemaV1 + 9,
 		Data:          []byte(`{"tenant_id":"t1","depth_remaining":3}`),
 	}
 	p, err := delegation.Decode(e)
-	if err != nil {
-		t.Fatalf("Decode(newer version) error: %v", err)
+	if !errors.Is(err, eventspec.ErrUnknownSchemaVersion) {
+		t.Fatalf("Decode(newer version) error = %v, want eventspec.ErrUnknownSchemaVersion", err)
 	}
-	u, ok := p.(delegation.Unknown)
-	if !ok {
-		t.Fatalf("Decode(newer version) = %T, want Unknown", p)
+	if p != nil {
+		t.Fatalf("Decode(newer version) = %T, want nothing", p)
 	}
-	if u.Version != delegation.DelegationRecordedSchemaV1+9 {
-		t.Fatalf("Unknown.Version = %d", u.Version)
+	var typed *eventspec.UnknownSchemaVersionError
+	if !errors.As(err, &typed) || typed.Version != delegation.DelegationRecordedSchemaV1+9 || typed.Type != delegation.TypeDelegationRecorded {
+		t.Fatalf("typed error = %+v", typed)
 	}
-	if !reflect.DeepEqual(u.Raw, e.Data) {
-		t.Fatalf("Unknown did not carry the raw payload forward")
+}
+
+// TestEvents_EveryKnownTypeRejectsAFutureVersion walks every delegation event
+// type: the version after the newest known one is refused for each, the known
+// one decodes, and an event type this build has never heard of is still skipped.
+func TestEvents_EveryKnownTypeRejectsAFutureVersion(t *testing.T) {
+	known := map[string]int{
+		delegation.TypeRootAnchorRegistered:    delegation.RootAnchorRegisteredSchemaV1,
+		delegation.TypeRootAnchorUnprovisioned: delegation.RootAnchorUnprovisionedSchemaV1,
+		delegation.TypeAttestorRegistered:      delegation.AttestorRegisteredSchemaV1,
+		delegation.TypeDelegationRecorded:      delegation.DelegationRecordedSchemaV1,
+		delegation.TypeIssuanceRecorded:        delegation.IssuanceRecordedSchemaV1,
+		delegation.TypeIssuanceReserved:        delegation.IssuanceReservedSchemaV1,
+		delegation.TypeRefusalRecorded:         delegation.RefusalRecordedSchemaV1,
+		delegation.TypeRevocationDirective:     delegation.RevocationDirectiveSchemaV2,
+	}
+	if len(known) != 8 {
+		t.Fatalf("table covers %d types, want every delegation type", len(known))
+	}
+	for typ, ver := range known {
+		if p, err := delegation.Decode(events.Event{Type: typ, SchemaVersion: ver + 1, Data: []byte(`{}`)}); !errors.Is(err, eventspec.ErrUnknownSchemaVersion) || p != nil {
+			t.Errorf("%s v%d: Decode = (%v, %v), want ErrUnknownSchemaVersion", typ, ver+1, p, err)
+		}
+		if _, err := delegation.Decode(events.Event{Type: typ, SchemaVersion: ver, Data: []byte(`{}`)}); err != nil {
+			t.Errorf("%s v%d: the known version no longer decodes: %v", typ, ver, err)
+		}
+	}
+}
+
+// TestFoldEdgesRefusesAFutureVersionEdge shows the descendant fold, the read
+// that decides which credentials a revocation reaches, stops at a delegation
+// record it cannot read instead of computing a smaller set.
+func TestFoldEdgesRefusesAFutureVersionEdge(t *testing.T) {
+	future := events.Event{
+		Type: delegation.TypeDelegationRecorded, SchemaVersion: delegation.DelegationRecordedSchemaV1 + 1,
+		Sequence: 1, Data: []byte(`{}`),
+	}
+	if _, err := delegation.FoldEdges([]events.Event{future}, delegation.UnboundedWatermark); !errors.Is(err, eventspec.ErrUnknownSchemaVersion) {
+		t.Fatalf("FoldEdges error = %v, want ErrUnknownSchemaVersion", err)
+	}
+	// A directive past the watermark is not folded at all, so it cannot stop an
+	// earlier-prefix fold: the bound is the caller's, the refusal is per event read.
+	if _, err := delegation.FoldEdges([]events.Event{future}, 0); err != nil {
+		t.Fatalf("FoldEdges(bound below the event) error = %v", err)
 	}
 }
 

@@ -10,7 +10,11 @@
 // github.com/nats-io. See internal/events for the JetStream-backed Log.
 package eventspec
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"time"
+)
 
 // DefaultSchemaVersion is the schema version stamped on every appended event whose
 // producer does not set one explicitly, and the version assumed for a legacy stored
@@ -19,6 +23,33 @@ import "time"
 // payload shape changes so a version-aware projector can tell old events from new
 // ones on replay rather than silently mis-projecting them.
 const DefaultSchemaVersion = 1
+
+// ErrUnknownSchemaVersion marks an event of a type this binary decodes, stored
+// at a schema version it does not know (SCHEMA-001). A decoder of a family
+// whose events change authority or evidence state returns it instead of
+// skipping the event: a newer replica may have written a shape that changes
+// what an older one would decide (a revocation, a re-wrap), and an older
+// replica that read past it would fail open. Match it with errors.Is.
+var ErrUnknownSchemaVersion = errors.New("eventspec: unknown event schema version")
+
+// UnknownSchemaVersionError names the family, event type and version a
+// decoder refused, and the newest version it knows. It satisfies
+// errors.Is(err, ErrUnknownSchemaVersion).
+type UnknownSchemaVersionError struct {
+	Family  string
+	Type    string
+	Version int
+	Known   int
+}
+
+// Error implements error.
+func (e *UnknownSchemaVersionError) Error() string {
+	return fmt.Sprintf("%s: event type %q schema version %d is newer than the newest this build decodes (%d)",
+		e.Family, e.Type, e.Version, e.Known)
+}
+
+// Unwrap lets errors.Is match ErrUnknownSchemaVersion.
+func (e *UnknownSchemaVersionError) Unwrap() error { return ErrUnknownSchemaVersion }
 
 // Event is the immutable envelope appended to the AN-2 event log. The event log is
 // the source of truth; both the relational read state and the audit trail are

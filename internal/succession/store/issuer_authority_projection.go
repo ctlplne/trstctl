@@ -100,7 +100,7 @@ func ApplyIssuerAuthorityEventTx(ctx context.Context, tx pgx.Tx, ev eventspec.Ev
 	}
 	payload, ok := decoded.(succession.IssuerAuthorityRegisteredV1)
 	if !ok {
-		return nil // never interpret a future schema as current authority
+		return nil // Decode already refused a newer schema; this is a type mismatch
 	}
 	if payload.TenantID != ev.TenantID || payload.CurrentEpoch > math.MaxInt64 ||
 		strings.TrimSpace(payload.IssuerID) == "" || strings.TrimSpace(payload.IssuerID) != payload.IssuerID ||

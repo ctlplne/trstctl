@@ -37,6 +37,15 @@ func init() {
 			},
 			PayloadShape: events.PrivacyPayloadShapeOf[delegation.RevocationDirectiveV1](),
 		}},
+		// C0543: version 2 repeats version 1's field set with the watermark
+		// carried as the tenant's keyed stream reference.
+		{delegation.TypeRevocationDirective, delegation.RevocationDirectiveSchemaV2, events.PrivacyEventPolicy{
+			Rules: []events.PrivacyFieldRule{
+				{Path: "/subject_id", Mode: events.PrivacyFieldIdentityExact},
+				{Path: "/reason", Mode: events.PrivacyFieldFreeTextClear},
+			},
+			PayloadShape: events.PrivacyPayloadShapeOf[delegation.RevocationDirectiveV2](),
+		}},
 	}
 	for _, p := range policies {
 		if err := events.RegisterPrivacyEventPolicy(p.eventType, p.version, p.policy); err != nil {

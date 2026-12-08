@@ -2180,6 +2180,74 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 			t.Errorf("SCHEMA-101: projections.go no longer contains %q; the stream-position reference version may have drifted", want)
 		}
 	}
+	// C0543: the agent delegation and succession decoders refuse a known type at
+	// a schema version they do not know, and the two families that name a stream
+	// position (the revocation directive watermark, the KEM inventory snapshot)
+	// carry the tenant's keyed reference from their reference version on. An
+	// older replica that skipped such an event would fail open.
+	familyGuards := map[string][]string{
+		"../internal/eventspec/eventspec.go": {
+			"var ErrUnknownSchemaVersion = errors.New(",
+			"func (e *UnknownSchemaVersionError) Unwrap() error { return ErrUnknownSchemaVersion }",
+		},
+		"../internal/agentid/delegation/events.go": {
+			"if known, ok := newest[e.Type]; ok && ver > known { return nil, unknownSchemaVersion(e.Type, ver, known) }",
+			"TypeRevocationDirective: RevocationDirectiveSchemaV2,",
+			"RevocationDirectiveSchemaV2 = 2",
+			"WatermarkRef uint64 `json:\"watermark\"`",
+		},
+		"../internal/agentid/delegation/eventpolicy/eventpolicy.go": {
+			"delegation.TypeRevocationDirective, delegation.RevocationDirectiveSchemaV2,",
+			"events.PrivacyPayloadShapeOf[delegation.RevocationDirectiveV2]()",
+		},
+		"../internal/agentid/revoke/directive.go": {
+			"projections.EventSequenceRef(d.TenantID, watermark)",
+			"delegation.RevocationDirectiveV2{",
+		},
+		"../internal/agentid/revoke/reconcile.go": {
+			"projections.SequenceAt(ev.TenantID, ev.Type, ev.SchemaVersion, value)",
+			"resolveDirectiveWatermark(ev, pl)",
+		},
+		"../internal/succession/events.go": {
+			"if known, ok := newest[e.Type]; ok && ver > known { return nil, unknownSchemaVersion(e.Type, ver, known) }",
+			"TypeKEMRewrapRequested: KEMRewrapRequestedSchemaV2,",
+			"InventoryRef uint64 `json:\"inventory_sequence\"`",
+		},
+		"../internal/succession/kem_request_digest.go": {
+			"kemRewrapRequestDigestDomainV2 = \"trstctl.pcas.kem-rewrap.request-digest/v2\\x00\"",
+			"func KEMRewrapRequestDigest(schemaVersion int, requestJSON []byte) []byte",
+		},
+		"../internal/succession/api/service.go": {
+			"projections.EventSequenceRef(tenantID, inventory)",
+			"succession.KEMRewrapRequestDigest(requestVersion, requestJSON)",
+		},
+		"../internal/succession/orchestrator/breadth_worker.go": {
+			"w.bindKEMRewrapRequest(ctx, tenantID, env.RequestID, p)",
+			"projections.SequenceAt(tenantID, succession.TypeKEMRewrapRequested, succession.KEMRewrapRequestedSchemaV2, value)",
+			"ListKEMDataKeysUpToPage(ctx, tenantID, p.IdentityID, p.PredecessorEpoch, stage, inventory, after",
+		},
+		"../internal/succession/store/kem_rewrap_job_projection.go": {
+			"projections.SequenceAt(ev.TenantID, ev.Type, ev.SchemaVersion, value)",
+		},
+		"../internal/projections/event_seq_refs.go": {
+			"{delegation.TypeRevocationDirective, delegation.RevocationDirectiveSchemaV2, delegation.RevocationDirectiveSchemaV1},",
+			"{succession.TypeKEMRewrapRequested, succession.KEMRewrapRequestedSchemaV2, succession.KEMRewrapRequestedSchemaV1},",
+		},
+		"../internal/projections/tenant_poison_quarantine.go": {
+			"errors.Is(applyErr, eventspec.ErrUnknownSchemaVersion)",
+		},
+		"../internal/events/privacy_event_catalog.go": {
+			"EventType: \"nhi.kem.rewrap.requested\", SchemaVersion: 2",
+		},
+	}
+	for file, wants := range familyGuards {
+		compact := strings.Join(strings.Fields(read(t, file)), " ")
+		for _, want := range wants {
+			if !strings.Contains(compact, strings.Join(strings.Fields(want), " ")) {
+				t.Errorf("SCHEMA-101: %s no longer contains %q; the decoder refusal or the stream-position reference for an attached family may have drifted", file, want)
+			}
+		}
+	}
 	orchestratorGo := read(t, "../internal/orchestrator/orchestrator.go")
 	for _, want := range []string{"projections.ValidateSchemaVersion(ev)", "json.Unmarshal(ev.Data, &pl)"} {
 		if !strings.Contains(orchestratorGo, want) {

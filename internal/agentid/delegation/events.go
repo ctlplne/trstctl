@@ -50,9 +50,10 @@ const (
 
 // Baseline (v1) payload-shape versions for each type (SCHEMA-001). Bump the
 // producer's version when a type's payload shape changes; Decode dispatches on
-// (Type, SchemaVersion) and treats an unknown or newer-than-known version as a skip
-// (Unknown, carrying the raw bytes forward), so replay is forward-compatible and
-// never mis-projects on untrusted or newer input.
+// (Type, SchemaVersion). An unknown event TYPE decodes to Unknown (a forward-
+// compatible skip). A known type at a newer-than-known version is REJECTED with
+// eventspec.ErrUnknownSchemaVersion: a revocation directive or a delegation edge
+// that an older replica skipped would fail open, so it must stop instead.
 const (
 	RootAnchorRegisteredSchemaV1    = 1
 	RootAnchorUnprovisionedSchemaV1 = 1
@@ -62,6 +63,9 @@ const (
 	IssuanceReservedSchemaV1        = 1
 	RefusalRecordedSchemaV1         = 1
 	RevocationDirectiveSchemaV1     = 1
+	// RevocationDirectiveSchemaV2 names the determining watermark by the
+	// tenant's keyed stream reference instead of the raw event sequence (C0543).
+	RevocationDirectiveSchemaV2 = 2
 )
 
 // Payload is a decoded, typed delegation-lifecycle event payload.
@@ -195,11 +199,28 @@ type RevocationDirectiveV1 struct {
 
 func (RevocationDirectiveV1) isDelegationPayload() {}
 
-// Unknown is returned for an event whose type is not a delegation type, or whose
-// (known-type) schema version is newer than this build understands. It carries no
-// projection effect; a projector skips it. This is the forward-compatible "carry"
-// arm of the skip-or-carry rule — the raw payload is preserved (Raw) so a newer
-// producer cannot break replay and no information is lost on an older reader.
+// RevocationDirectiveV2 is RevocationDirectiveV1 with the watermark carried as
+// the tenant's keyed stream reference (C0543, M0067). The JSON field keeps its
+// name; its meaning changed with the version: the raw watermark is a position
+// in the event stream every tenant shares, so it counts everyone's activity and
+// the tenant reads this event. This package cannot resolve the reference (the
+// key lives with the control plane, which the signer must not link); the
+// reader resolves it with projections.SequenceAt before it compares anything
+// and passes the raw value to the fold. The revocation job rows and the signed
+// aggregate evidence keep the raw watermark: they are not this event.
+type RevocationDirectiveV2 struct {
+	TenantID     string `json:"tenant_id"`
+	SubjectID    string `json:"subject_id"`
+	Reason       string `json:"reason,omitempty"`
+	WatermarkRef uint64 `json:"watermark"`
+}
+
+func (RevocationDirectiveV2) isDelegationPayload() {}
+
+// Unknown is returned for an event whose type is not a delegation type. It carries
+// no projection effect; a projector skips it. The raw payload is preserved (Raw)
+// so a newer producer's new event type cannot break replay. A known type at a
+// newer schema version is not Unknown: Decode returns an error for it.
 type Unknown struct {
 	Type    string
 	Version int
@@ -229,6 +250,8 @@ func Encode(p Payload) (eventspec.Event, error) {
 		return marshalEvent(TypeRefusalRecorded, RefusalRecordedSchemaV1, v.TenantID, v)
 	case RevocationDirectiveV1:
 		return marshalEvent(TypeRevocationDirective, RevocationDirectiveSchemaV1, v.TenantID, v)
+	case RevocationDirectiveV2:
+		return marshalEvent(TypeRevocationDirective, RevocationDirectiveSchemaV2, v.TenantID, v)
 	default:
 		return eventspec.Event{}, fmt.Errorf("delegation: cannot encode payload of type %T", p)
 	}
@@ -242,82 +265,88 @@ func marshalEvent(typ string, ver int, tenant string, v any) (eventspec.Event, e
 	return eventspec.Event{Type: typ, TenantID: tenant, SchemaVersion: ver, Data: data}, nil
 }
 
-// Decode returns the typed payload for an AN-2 event. Unknown event types and
-// newer-than-known schema versions of known types decode to Unknown (skip/carry) —
-// never an error and never a panic — so replay is forward-compatible and safe on
-// untrusted input. A malformed payload of a known type+version is an error.
-func Decode(e eventspec.Event) (Payload, error) {
+// newestVersion is the newest payload-shape version this build decodes for each
+// known event type. Decode refuses anything newer (eventspec.ErrUnknownSchemaVersion).
+// A type absent from it is unknown to this build and decodes to Unknown.
+var newestVersion = map[string]int{
+	TypeRootAnchorRegistered:    RootAnchorRegisteredSchemaV1,
+	TypeRootAnchorUnprovisioned: RootAnchorUnprovisionedSchemaV1,
+	TypeAttestorRegistered:      AttestorRegisteredSchemaV1,
+	TypeDelegationRecorded:      DelegationRecordedSchemaV1,
+	TypeIssuanceRecorded:        IssuanceRecordedSchemaV1,
+	TypeIssuanceReserved:        IssuanceReservedSchemaV1,
+	TypeRefusalRecorded:         RefusalRecordedSchemaV1,
+	TypeRevocationDirective:     RevocationDirectiveSchemaV2,
+}
+
+// Decode returns the typed payload for an AN-2 event. Unknown event types decode
+// to Unknown (skip/carry), never an error and never a panic. A known type at a
+// schema version newer than this build knows is an error that satisfies
+// errors.Is(err, eventspec.ErrUnknownSchemaVersion): the caller must stop or
+// confine the tenant, never read past it. A malformed payload of a known
+// type+version is an error.
+func Decode(e eventspec.Event) (Payload, error) { return decode(e, newestVersion) }
+
+// decode is Decode against a table of newest known versions, so a test can state
+// what an earlier release's table refuses.
+func decode(e eventspec.Event, newest map[string]int) (Payload, error) {
 	ver := e.SchemaVersion
 	if ver == 0 {
 		ver = eventspec.DefaultSchemaVersion
 	}
+	if known, ok := newest[e.Type]; ok && ver > known {
+		return nil, unknownSchemaVersion(e.Type, ver, known)
+	}
 	switch e.Type {
 	case TypeRootAnchorRegistered:
-		if ver > RootAnchorRegisteredSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RootAnchorRegisteredV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRootAnchorUnprovisioned:
-		if ver > RootAnchorUnprovisionedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RootAnchorUnprovisionedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeAttestorRegistered:
-		if ver > AttestorRegisteredSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p AttestorRegisteredV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeDelegationRecorded:
-		if ver > DelegationRecordedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p DelegationRecordedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeIssuanceRecorded:
-		if ver > IssuanceRecordedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p IssuanceRecordedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeIssuanceReserved:
-		if ver > IssuanceReservedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p IssuanceReservedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRefusalRecorded:
-		if ver > RefusalRecordedSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
-		}
 		var p RefusalRecordedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
 		}
 		return p, nil
 	case TypeRevocationDirective:
-		if ver > RevocationDirectiveSchemaV1 {
-			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
+		if ver == RevocationDirectiveSchemaV2 {
+			var p RevocationDirectiveV2
+			if err := json.Unmarshal(e.Data, &p); err != nil {
+				return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
+			}
+			return p, nil
 		}
 		var p RevocationDirectiveV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
@@ -343,4 +372,9 @@ func (m *MemSink) Events() []eventspec.Event {
 	out := make([]eventspec.Event, len(m.evs))
 	copy(out, m.evs)
 	return out
+}
+
+// unknownSchemaVersion is the refusal for a known type at a newer version.
+func unknownSchemaVersion(typ string, ver, known int) error {
+	return &eventspec.UnknownSchemaVersionError{Family: "delegation", Type: typ, Version: ver, Known: known}
 }

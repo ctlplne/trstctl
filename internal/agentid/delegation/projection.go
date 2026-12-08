@@ -57,8 +57,10 @@ const UnboundedWatermark = ^uint64(0)
 
 // FoldEdges folds the event prefix with sequence <= watermark into an EdgeSet. Only
 // DelegationRecorded and IssuanceRecorded events contribute; every other type
-// (RevocationDirective, Refusal, and any Unknown/forward event) is skipped with no
-// effect, so replay is forward-compatible. FoldEdges is a pure function of (seq,
+// (RevocationDirective, Refusal, and an unknown event type) is skipped with no
+// effect, so replay is forward-compatible to new event types. A known type at a
+// schema version this build does not know is an error, never a skip: a delegation
+// edge read past would shrink the descendant set a revocation reaches. FoldEdges is a pure function of (seq,
 // watermark): the same prefix yields an identical EdgeSet, and re-delivering any
 // event does not change the result (map upserts are idempotent on identical
 // content). A malformed payload of a known type is a corruption error and fails the
@@ -103,7 +105,7 @@ func FoldEdges(seq []eventspec.Event, watermark uint64) (EdgeSet, error) {
 			es.chainHead[cred] = hexKey(v.ChainDigest)
 			es.credSubject[cred] = v.SubjectID
 		default:
-			// RevocationDirectiveV1, RefusalRecordedV1, an issuance/record event
+			// RevocationDirectiveV1/V2, RefusalRecordedV1, an issuance/record event
 			// missing its digest, and Unknown carry no edge/issuance effect.
 		}
 	}

@@ -42,8 +42,11 @@ SELECT tenant_id, first_failed_seq, reason_code, recorded_at
 `reason_code` identifies the validation family. `projection_rejected` means a
 decoded event failed a PostgreSQL data or integrity constraint, a JSON decoder,
 or a tenant-scoped idempotency identity check.
-`unknown_core_schema` means an ordinary or protected core event has a schema
-version this binary cannot project. Tenant lifecycle and key-custody schema
+`unknown_core_schema` means an ordinary or protected core event, or an agent
+delegation or succession event, has a schema version this binary cannot project.
+The agent delegation and succession decoders refuse such an event with a typed
+error instead of skipping it, because an older replica that read past a
+revocation directive or a re-wrap would fail open. Tenant lifecycle and key-custody schema
 errors still stop replay so those controls cannot be silently skipped.
 Transport, datastore availability, restore admission, and key custody failures are not
 classified as tenant data errors and stop the worker. The sequence is an event-log
