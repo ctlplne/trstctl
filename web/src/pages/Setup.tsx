@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -31,6 +31,14 @@ export function codeFromFragment(hash: string): string {
   return "";
 }
 
+/** newIdempotencyKey is random and works on a plain-HTTP origin, where
+ * crypto.randomUUID is unavailable (it needs a secure context). */
+function newIdempotencyKey(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return "claim-" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
 
 /** Setup is the "Claim this install" screen: the first administrator proves
@@ -40,8 +48,7 @@ export function Setup() {
   const [initialCode] = useState(() => codeFromFragment(window.location.hash));
   // One Idempotency-Key per opened form, so a retry after a lost response is
   // recognized by the server instead of repeating the claim.
-  const idempotencyKey = useRef<string>("");
-  if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
+  const [idempotencyKey] = useState(newIdempotencyKey);
 
   useEffect(() => {
     // Take the code out of the address bar and the history entry as soon as it
@@ -86,7 +93,7 @@ export function Setup() {
         credentials: "same-origin",
         cache: "no-store",
         referrerPolicy: "no-referrer",
-        headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": idempotencyKey.current },
+        headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({ code: values.code, username: values.username, passphrase: values.passphrase }),
       });
       if (response.ok) {

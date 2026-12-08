@@ -676,6 +676,8 @@ public final class OpenApiSchemas {
       "LifecycleAutomationPlan",
       "LifecycleAutomationScheduler",
       "LifecycleAutomationSummary",
+      "LocalPassphraseChange",
+      "LocalPassphraseChanged",
       "MCPFinding",
       "MCPToolCall",
       "MCPToolList",

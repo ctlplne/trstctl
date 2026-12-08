@@ -33830,6 +33830,43 @@
         ],
         "type": "object"
       },
+      "LocalPassphraseChange": {
+        "properties": {
+          "current_passphrase": {
+            "description": "The passphrase being replaced.",
+            "format": "password",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "new_passphrase": {
+            "description": "The new passphrase: at least 12 characters, and not the user name.",
+            "format": "password",
+            "maxLength": 512,
+            "minLength": 12,
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_passphrase",
+          "new_passphrase"
+        ],
+        "type": "object"
+      },
+      "LocalPassphraseChanged": {
+        "properties": {
+          "status": {
+            "description": "Always \"changed\". Every session of the account was ended and this browser was given a new one.",
+            "enum": [
+              "changed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "MCPFinding": {
         "properties": {
           "attributes": {
@@ -79040,6 +79077,75 @@
         ],
         "summary": "Download public keys for offline audit evidence verification",
         "x-trstctl-permission": "audit:read"
+      }
+    },
+    "/api/v1/auth/local/passphrase": {
+      "post": {
+        "operationId": "changeLocalPassphrase",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalPassphraseChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalPassphraseChanged"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Change the signed-in local administrator's passphrase (needs the current passphrase and a fresh sign-in)",
+        "x-trstctl-permission": "capabilities:read",
+        "x-trstctl-sensitive-response": true
       }
     },
     "/api/v1/brand": {

@@ -5,11 +5,19 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/supportbundle"
 )
@@ -92,4 +100,123 @@ func TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt(t *testing.T) 
 		t.Fatalf("restart link = %q (%v), want a new one", link2, err)
 	}
 	second.stop(t)
+}
+
+// TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase is the
+// whole first boot an operator goes through on the single binary: an empty data
+// directory, `trstctl setup-link`, the claim over HTTPS, sign out, sign in again
+// with the passphrase, and /auth/me names the administrator.
+func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *testing.T) {
+	bin := buildBareBinaries(t)
+	lab := newBareBinaryLab(t, bin)
+	svc := lab.start()
+	svc.waitServing(t)
+	linkPath := filepath.Join(lab.workdir, "data", "setup", "first-admin-link.txt")
+	waitForPath(t, linkPath)
+
+	link, err := lab.setupLinkOf(t)
+	if err != nil {
+		t.Fatalf("setup-link: %v", err)
+	}
+	prefix := "https://" + lab.addr + "/setup#code="
+	if !strings.HasPrefix(link, prefix) {
+		t.Fatalf("setup-link output = %q", link)
+	}
+	code, _, _ := strings.Cut(strings.TrimPrefix(link, prefix), "\n")
+
+	caPEM, err := os.ReadFile(filepath.Join(lab.workdir, "data", "tls", "internal-server.crt")) // #nosec G304 -- the lab's own certificate file (CWE-22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		t.Fatal("the lab's certificate did not parse")
+	}
+	base := "https://" + lab.addr
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}}
+	post := func(path string, body map[string]string, extra map[string]string) (int, string) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", base)
+		for k, v := range extra {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	me := func() (int, map[string]any) {
+		t.Helper()
+		resp, err := client.Get(base + "/auth/me")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var m map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&m)
+		return resp.StatusCode, m
+	}
+
+	// The setup page is the console, served at /setup without a session.
+	if resp, err := client.Get(base + "/setup"); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /setup = %v %v", resp, err)
+	} else {
+		_ = resp.Body.Close()
+	}
+	const user, pass = "first.admin", "a first boot passphrase"
+	if st, _ := me(); st != http.StatusUnauthorized {
+		t.Fatalf("/auth/me before the claim = %d", st)
+	}
+	// A wrong code is refused and burns nothing.
+	if st, body := post("/setup/claim", map[string]string{"code": "0123456789ABCDEFGHJKMNPQRS", "username": user, "passphrase": pass},
+		map[string]string{"Idempotency-Key": "binary-claim-wrong"}); st != http.StatusUnauthorized {
+		t.Fatalf("wrong code = %d %s", st, body)
+	}
+	if st, body := post("/setup/claim", map[string]string{"code": code, "username": user, "passphrase": pass},
+		map[string]string{"Idempotency-Key": "binary-claim-1"}); st != http.StatusOK {
+		t.Fatalf("claim = %d %s", st, body)
+	}
+	if st, m := me(); st != http.StatusOK || m["subject"] != user {
+		t.Fatalf("/auth/me after the claim = %d %v", st, m)
+	}
+	var csrf string
+	for _, c := range jar.Cookies(&url.URL{Scheme: "https", Host: lab.addr}) {
+		if strings.HasSuffix(c.Name, "csrf") {
+			csrf = c.Value
+		}
+	}
+	if csrf == "" {
+		t.Fatal("no CSRF cookie after the claim")
+	}
+	if st, body := post("/auth/logout", map[string]string{}, map[string]string{"X-CSRF-Token": csrf}); st >= 300 {
+		t.Fatalf("logout = %d %s", st, body)
+	}
+	if st, _ := me(); st != http.StatusUnauthorized {
+		t.Fatalf("/auth/me after logout = %d", st)
+	}
+	if st, body := post("/auth/local/login", map[string]string{"username": user, "passphrase": "not the passphrase"}, nil); st != http.StatusUnauthorized {
+		t.Fatalf("wrong passphrase = %d %s", st, body)
+	}
+	if st, body := post("/auth/local/login", map[string]string{"username": user, "passphrase": pass}, nil); st != http.StatusOK {
+		t.Fatalf("login = %d %s", st, body)
+	}
+	if st, m := me(); st != http.StatusOK || m["subject"] != user {
+		t.Fatalf("/auth/me after sign-in = %d %v", st, m)
+	}
+	// The link is spent and the service never printed the code or passphrase.
+	if out := svc.out.String(); strings.Contains(out, code) || strings.Contains(out, pass) {
+		t.Fatalf("the service output carries a secret:\n%s", out)
+	}
+	if status, err := exec.Command("curl", "-fsS", "--cacert", filepath.Join(lab.workdir, "data", "tls", "internal-server.crt"), // #nosec G204 -- fixed curl arguments against the lab's own loopback server (CWE-78)
+		base+"/setup/status").Output(); err != nil || strings.TrimSpace(string(status)) != `{"state":"claimed"}` {
+		t.Fatalf("status after the claim = %q %v", status, err)
+	}
+	svc.stop(t)
 }

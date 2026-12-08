@@ -6868,6 +6868,15 @@ export interface LifecycleAutomationSummary {
   renewal_failed: number;
 }
 
+export interface LocalPassphraseChange {
+  current_passphrase: string;
+  new_passphrase: string;
+}
+
+export interface LocalPassphraseChanged {
+  status: "changed";
+}
+
 export interface MCPFinding {
   attributes?: Record<string, unknown>;
   confidence: "verified" | "observed" | "recorded" | "inferred";

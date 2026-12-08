@@ -22,7 +22,7 @@ import (
 // with the local sign-in, a fresh sign-in, and the current passphrase.
 func (a *API) localPassphraseRoutes() []route {
 	return []route{
-		{method: "POST", path: "/auth/local/passphrase", opID: "changeLocalPassphrase",
+		{method: "POST", path: "/api/v1/auth/local/passphrase", opID: "changeLocalPassphrase",
 			summary:   "Change the signed-in local administrator's passphrase (needs the current passphrase and a fresh sign-in)",
 			handler:   a.changeLocalPassphrase,
 			reqSchema: "LocalPassphraseChange", resSchema: "LocalPassphraseChanged", successCode: "200",

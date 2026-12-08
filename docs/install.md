@@ -55,10 +55,12 @@ default organization and issues a one-time setup link for the first administrato
 The service prints the link when it runs in a terminal, and otherwise writes it
 to `data/setup/first-admin-link.txt`; run `trstctl setup-link` (or
 `docker compose exec trstctl trstctl setup-link` for a container) to print it. The
-link works for 60 minutes and a restart issues a new one. The page that claims it
-arrives with the next release, so for now sign in with the first token. The details
-are in [Getting started](getting-started.md#the-one-time-setup-link). The Docker Compose
-evaluation stack bundles an identity provider and does not issue a setup link.
+link works for 60 minutes and a restart issues a new one. Open it, choose a user
+name and passphrase, and you are signed in as the first administrator and land in
+the setup wizard ([Claim the install](getting-started.md#claim-the-install)). The
+details are in [Getting started](getting-started.md#the-one-time-setup-link). The
+Docker Compose evaluation stack bundles an identity provider and does not issue a
+setup link unless you start it without that provider (also in Getting started).
 
 For a pre-populated click-through environment, use
 `deploy/demo/docker-compose.yml`. Both Compose files are intentionally local

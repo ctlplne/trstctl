@@ -226,10 +226,52 @@ the old one. `GET /setup/status` answers `{"state":"unclaimed"}`, `claimed` or
 `disabled` and nothing else. Set `TRSTCTL_SETUP_FIRST_RUN=off` for a provider or
 multi-organization deployment: nothing is registered and no link is issued.
 
-**Claiming the link is not available yet.** The page that takes the link, lets the
-first administrator choose a passphrase and signs them in arrives with the next
-release. Until then, sign in to the API with the first token below. The Compose
-evaluation stack bundles an identity provider, so it does not issue a setup link.
+#### Claim the install
+
+Open the link. The page, **Claim this install**, takes the setup code from the
+part of the address after `#code=`, removes it from the address bar and the browser
+history, and asks for an administrator **user name** (3 to 64 letters, digits, dots,
+dashes, underscores or `@`) and a **passphrase** of at least 12 characters. Submit,
+and you are signed in as that administrator and taken to the setup wizard.
+
+```text
+start the service  ->  link printed or `trstctl setup-link`  ->  open it  ->
+choose user name + passphrase  ->  signed in, in the setup wizard
+```
+
+From then on the sign-in page offers **Sign in with passphrase**; the link is
+spent, `GET /setup/status` answers `claimed`, and `trstctl setup-link` says so.
+A wrong, expired or already used code is refused with one message that does not
+say which, and does not use the code up, so a typo costs nothing; after ten
+failed attempts from one network the page waits a few minutes. The
+[configuration reference](configuration.md#local-sign-in-the-first-administrator)
+has the routes, the waits after wrong passphrases, and how an install with an
+identity provider differs.
+
+**Docker Compose without the bundled identity provider.** The evaluation Compose
+file turns on a loopback identity provider so the first operator can sign in, and
+first run stays idle while any identity provider is configured. To use the setup
+link instead, start the stack with the provider off:
+
+```yaml
+# deploy/docker/docker-compose.no-idp.yml
+services:
+  trstctl:
+    environment:
+      TRSTCTL_AUTH_OIDC_ENABLED: "false"
+```
+
+```bash
+docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.no-idp.yml \
+  up --build --detach --wait --wait-timeout 180
+docker compose -f deploy/docker/docker-compose.yml exec trstctl trstctl setup-link
+```
+
+The Compose file sets `TRSTCTL_SETUP_PRINT_LINK=always`, so the link is also in
+`docker compose logs trstctl`. Open it in a browser that trusts the control
+plane's certificate (the link shows its fingerprint), claim the install, and
+sign in. This override was written from the shipped configuration and has not been
+run through Compose in this release's QA; the single binary path above has.
 
 With the built-in event store the first token must be created while the service
 is stopped. A lone evaluator needs `--scopes '*'`: the default scopes exclude

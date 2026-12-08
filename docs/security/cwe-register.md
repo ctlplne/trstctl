@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3988 annotated sites across 35 rules. Each row is
+3990 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2065,7 +2065,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (494 sites)
+### G204 — CWE-78 OS command injection (495 sites)
 
 | Location | Reason |
 |---|---|
@@ -2355,7 +2355,8 @@ not this file.
 | `internal/server/est_libest_served_tls_policy_test.go:71` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/est_mtls_reenroll_served_test.go:169` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/esxi_vcsim_served_test.go:70` | the stock simulator on PATH with fixed arguments (CWE-78) |
-| `internal/server/first_run_binaries_test.go:58` | fixed curl arguments against the lab's own loopback server (CWE-78) |
+| `internal/server/first_run_binaries_test.go:66` | fixed curl arguments against the lab's own loopback server (CWE-78) |
+| `internal/server/first_run_binaries_test.go:217` | fixed curl arguments against the lab's own loopback server (CWE-78) |
 | `internal/server/github_action_served_test.go:281` | the test deliberately executes a generated copy of the fixed shipped action script (CWE-78). |
 | `internal/server/java_sdk_served_test.go:56` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/java_sdk_served_test.go:60` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2725,7 +2726,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (939 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (940 sites)
 
 | Location | Reason |
 |---|---|
@@ -3403,6 +3404,7 @@ not this file.
 | `internal/server/event_protection_postgres_backup_served_test.go:35` | exact artifact in this test's owned backup directory (CWE-22) |
 | `internal/server/external_poller_boundary_test.go:16` | name comes only from the closed literal source-file list above (CWE-22) |
 | `internal/server/first_run.go:410` | operator-configured setup.secret_file path (CWE-22) |
+| `internal/server/first_run_binaries_test.go:127` | the lab's own certificate file (CWE-22) |
 | `internal/server/first_run_served_test.go:549` | the test opens the archive it just created (CWE-22) |
 | `internal/server/host_agent_remote_served_test.go:168` | parent-created test fixture path (CWE-22) |
 | `internal/server/host_agent_remote_served_test.go:225` | parent-created public fixture (CWE-22) |

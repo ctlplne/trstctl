@@ -559,12 +559,12 @@ func TestServedPassphraseChangeNeedsStepUpRevokesOtherSessionsAndBindsSource(t *
 		return ""
 	}
 	change := func(j http.CookieJar, cur, next, key string) (int, []byte) {
-		st, body, _ := c.post(t, "/auth/local/passphrase", map[string]string{"current_passphrase": cur, "new_passphrase": next},
+		st, body, _ := c.post(t, "/api/v1/auth/local/passphrase", map[string]string{"current_passphrase": cur, "new_passphrase": next},
 			postOpts{jar: j, headers: map[string]string{"X-CSRF-Token": csrf(j), "Idempotency-Key": key}})
 		return st, body
 	}
 	// Unauthenticated: refused.
-	if st, _, _ := c.post(t, "/auth/local/passphrase", map[string]string{"current_passphrase": claimPass, "new_passphrase": otherPass}, postOpts{}); st != http.StatusUnauthorized {
+	if st, _, _ := c.post(t, "/api/v1/auth/local/passphrase", map[string]string{"current_passphrase": claimPass, "new_passphrase": otherPass}, postOpts{}); st != http.StatusUnauthorized {
 		t.Fatalf("anonymous change = %d, want 401", st)
 	}
 	// A wrong current passphrase is refused and counts as a failure.

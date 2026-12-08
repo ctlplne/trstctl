@@ -2404,6 +2404,62 @@ returns HTTP 400; restart sign-in. Successful login clears both context cookies.
 This destination binding supplements the existing SAML assertion verification;
 it is not an assertion-replay cache or an authenticated session.
 
+### Local sign-in (the first administrator)
+
+A passphrase kept in this control plane is the way into a new install that has no
+identity provider. The first administrator claims the install with the
+[one-time setup link](getting-started.md#the-one-time-setup-link) and chooses a
+user name and passphrase; after that, the console's sign-in page offers
+**Sign in with passphrase**. It is on by default and meant for the first
+administrator and for break-glass; an install that runs an identity provider
+keeps using it for everyone else.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TRSTCTL_AUTH_LOCAL_ENABLED` | `true` | Serves `POST /setup/claim` and `POST /auth/local/login`. Off removes both routes. |
+| `TRSTCTL_AUTH_LOCAL_MAX_CONCURRENT_HASHES` | `4` | At most this many Argon2id hashes run at once (0 to 64). A request over the bound answers `429` with `Retry-After` at once instead of queueing, so a flood of sign-ins cannot exhaust memory. |
+| `TRSTCTL_AUTH_SESSION_SECRET_FILE` | `data/auth/session.secret` | HMAC secret that signs browser sessions when no identity provider is configured. It is created with 32 random bytes and mode `0600` on first use. With an identity provider, that provider's own session secret signs local sessions too, so one cookie format serves every method. |
+
+The routes and what they answer:
+
+- `POST /setup/claim` takes JSON `{"code","username","passphrase"}` and an
+  `Idempotency-Key` header, and works once, on an unclaimed install. `200`
+  `{"status":"claimed"}` sets the session cookies. A wrong, expired, already used
+  or replaced code all answer the same `401`; a failure never uses the code up.
+  A retry with the same key, user name and code answers `200
+  {"status":"already_set_up"}` and changes nothing. The passphrase needs at least 12
+  characters and may not be the user name (`422`); there is no list of known-bad
+  passphrases yet.
+- `POST /auth/local/login` takes `{"username","passphrase"}`. Every failure answers
+  the same `401`, whether the user exists or not, and an unknown user costs the
+  same Argon2id work as a real one. After a wrong passphrase the account waits 1, 2,
+  4, 8 and then 15 minutes between attempts; the wait is a delay, never a lock, and a
+  correct passphrase after it signs in.
+- `POST /api/v1/auth/local/passphrase` (a signed-in local administrator) changes the
+  passphrase. It needs the current passphrase, a sign-in no older than 15
+  minutes, and an `Idempotency-Key`; it ends the account's other sessions.
+- The two public POSTs are protected without a session cookie: the body must be
+  JSON, `Origin` must equal the server's own origin, and `Sec-Fetch-Site`, when
+  sent, must be `same-origin`. Failed claims are counted per source network (an IPv4
+  address or an IPv6 /64) and for the whole install, and answer `429` with
+  `Retry-After` when a counter fills. Failures are never logged one by one into
+  the event log: an hourly `auth.local.signin_failures_summary` event carries the count.
+
+The hash is Argon2id (64 MiB, three passes, four lanes) and lives in an
+`auth.local.credential.set` event and the `local_credentials` table; the
+passphrase and the setup code never appear in a log, an event, an error or a support
+bundle. The attempt counters live in `local_signin_attempts`, an ephemeral
+table like the browser-session table: it is not in snapshots, it is not rebuilt
+from events, and rows idle for a day are removed.
+
+**Upgrading an install that has an identity provider.** Existing sessions stay valid:
+local sign-in reuses that provider's session issuer and secret, and
+`auth.session_secret_file` is not read. An install with no identity provider
+created no sessions before, so there is nothing to invalidate. The old
+`/auth/breakglass/login` emergency-administrator route was never mounted by the
+control plane and is removed; the CA emergency issuance ceremony is a different
+feature and is unchanged.
+
 ### API tokens
 
 | Variable | Default | Meaning |

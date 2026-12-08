@@ -1,6 +1,35 @@
 ## [Unreleased]
 
 ### Added
+
+- The first administrator claims a new install and signs in. `POST /setup/claim` takes
+  the one-time setup code (from the link's `#code=` fragment, never a query string), a
+  user name and a passphrase of at least 12 characters, and in one transaction under the
+  install's advisory lock records `install.claimed`, an admin `tenant.member.upserted`,
+  the member's `local` login source and an Argon2id `auth.local.credential.set`, then
+  signs the person in. Wrong, expired, used and replaced codes answer one identical `401`
+  and a failure never uses the code up; failures are counted per source network and for
+  the whole install in the new ephemeral `local_signin_attempts` table and answered `429`
+  with `Retry-After`, with at most an hourly `auth.local.signin_failures_summary` event.
+  A retry with the same `Idempotency-Key` answers "already set up" and changes nothing.
+  `POST /auth/local/login` signs in with the passphrase: every failure is the same `401`,
+  an unknown user costs the same Argon2id work as a real one, an account backs off 1, 2,
+  4, 8, then 15 minutes after wrong passphrases (a delay, never a lock), and a bounded
+  hash pool (`auth.local.max_concurrent_hashes`, default 4) answers `429` at once when
+  full. `POST /api/v1/auth/local/passphrase` changes the passphrase after a fresh sign-in
+  and the current passphrase, and ends the account's other sessions. Both public POSTs
+  require a JSON body and a same-origin `Origin`. Sessions are signed with
+  `auth.session_secret_file` (default `data/auth/session.secret`, `0600`) when no identity
+  provider is configured, and with the provider's own secret otherwise, so existing
+  sessions stay valid. New events `auth.local.credential.set`,
+  `auth.local.credential.removed`, `auth.local.signin_succeeded` and
+  `auth.local.signin_failures_summary`; new tables `local_credentials` (a projection) and
+  `local_signin_attempts` (ephemeral); migration 0589; snapshot format 151;
+  `GET /auth/methods` gains `local`. The console has a **Claim this install** screen at
+  `/setup` and a passphrase form on the sign-in page; the claim lands in the setup wizard.
+  `deploy/docker/docker-compose.no-idp.yml` starts the evaluation stack without its
+  bundled provider so Compose issues the setup link. Not yet: passkeys, and a list of
+  known-breached passphrases.
 - An operator can now release a delivery whose outcome stayed unknown, so a tenant that could never
   be suspended, erased or restored in place after a timeout or dropped connection to an external CA,
   secret store, cloud API or ticketing system can be. `GET /api/v1/uncertain-deliveries` lists each
@@ -32,7 +61,7 @@
   terminal, and otherwise writes a `0600` link file that `trstctl setup-link` prints; the
   secret never goes through the log. A restart while unclaimed issues a new secret and
   ends the old one. `GET /setup/status` returns only the install state, and
-  `GET /auth/methods` gains `local_setup`. Claiming the link arrives in the next release.
+  `GET /auth/methods` gains `local_setup`.
 - First boot no longer needs a manual signer trust step on the single binary or on
   Docker Compose. The control plane exports only the public half of its AGID verdict
   key. The single binary then runs the signer's own one-shot command
@@ -5542,6 +5571,13 @@
   `pricing_posture` is now `commercial_posture`, stating that Enterprise and
   Provider terms are agreed per customer and not yet published. The console's
   editions panel no longer renders a price table.
+
+### Removed
+
+- The unwired `AdminService` local login (`POST /auth/breakglass/login`, the
+  `WithBreakglassAdmin` option and the configured emergency administrator exemption in
+  member administration) is gone. The control plane never mounted it. The CA emergency
+  issuance ceremony is a different feature and is unchanged.
 
 ## [0.7.1] - 2026-12-01
 

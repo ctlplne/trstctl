@@ -9522,6 +9522,23 @@ LifecycleAutomationSummary = TypedDict(
     total=False,
 )
 
+LocalPassphraseChange = TypedDict(
+    'LocalPassphraseChange',
+    {
+        'current_passphrase': str,
+        'new_passphrase': str,
+    },
+    total=False,
+)
+
+LocalPassphraseChanged = TypedDict(
+    'LocalPassphraseChanged',
+    {
+        'status': str,
+    },
+    total=False,
+)
+
 MCPFinding = TypedDict(
     'MCPFinding',
     {

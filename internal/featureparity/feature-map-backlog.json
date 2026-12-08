@@ -20250,6 +20250,7 @@
                 "putProviderPermissions",
                 "listUncertainDeliveries",
                 "releaseUncertainDelivery",
+                "changeLocalPassphrase",
                 "offboardMember",
                 "listCapabilities",
                 "createAccessBundle",

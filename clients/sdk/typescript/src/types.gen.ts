@@ -2721,6 +2721,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/local/passphrase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the signed-in local administrator's passphrase (needs the current passphrase and a fresh sign-in) */
+        post: operations["changeLocalPassphrase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/brand": {
         parameters: {
             query?: never;
@@ -21861,6 +21878,25 @@ export interface components {
             outbox_processing: number;
             renewal_failed: number;
         };
+        LocalPassphraseChange: {
+            /**
+             * Format: password
+             * @description The passphrase being replaced.
+             */
+            current_passphrase: string;
+            /**
+             * Format: password
+             * @description The new passphrase: at least 12 characters, and not the user name.
+             */
+            new_passphrase: string;
+        };
+        LocalPassphraseChanged: {
+            /**
+             * @description Always "changed". Every session of the account was ended and this browser was given a new one.
+             * @enum {string}
+             */
+            status: "changed";
+        };
         MCPFinding: {
             attributes?: {
                 [key: string]: string;
@@ -39102,6 +39138,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditVerificationKeySet"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeLocalPassphrase: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalPassphraseChange"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalPassphraseChanged"];
                 };
             };
             /** @description client error */

@@ -84,8 +84,8 @@ func TestAuthMethodsReportsOnlyMountedBrowserLoginRoutes(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("decode auth methods: %v", err)
 		}
-		if len(body) != 8 {
-			t.Fatalf("auth methods fields = %v, want only oidc/saml/ldap/kerberos/ntlm/ldap_password_change/provider_plane/local_setup", body)
+		if len(body) != 9 {
+			t.Fatalf("auth methods fields = %v, want only oidc/saml/ldap/kerberos/ntlm/ldap_password_change/provider_plane/local_setup/local", body)
 		}
 		if _, ok := body["oidc"]; !ok {
 			t.Fatalf("auth methods fields = %v, missing oidc", body)
@@ -122,7 +122,7 @@ func TestAuthMethodsReportsOnlyMountedBrowserLoginRoutes(t *testing.T) {
 		if !body["provider_plane"] {
 			t.Fatalf("provider_plane = false, want true: %v", body)
 		}
-		if len(body) != 8 {
+		if len(body) != 9 {
 			t.Fatalf("auth methods leaked extra Provider metadata: %v", body)
 		}
 	})
