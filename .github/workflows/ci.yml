@@ -3603,6 +3603,46 @@ jobs:
       # not an XML assertion: install N-1, start, stop/start, repair, major
       # upgrade, reject downgrade, simulate resume, and uninstall. A local TCP
       # sink keeps first-boot enrollment pending without external credentials.
+      - name: Prepare private Windows installer fixture
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('prepare-state')
+
+      - name: Install the prior MSI and verify its service
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('01-install-prior')
+
+      - name: Stop and restart the installed Windows service
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('02-scm-stop-start')
+
+      - name: Repair the installed MSI and verify its service
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior')
+
+      - name: Upgrade the MSI and verify the installed executable
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('04-upgrade-current')
+
+      - name: Refuse the MSI downgrade and verify the retained executable
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('05-downgrade-refused')
+
+      - name: Restart the upgraded Windows service
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('06-resume-simulation')
+
+      - name: Uninstall the current MSI and check cleanup
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('07-uninstall-current')
+
       - name: Exercise MSI and Windows service lifecycle
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh
@@ -3611,7 +3651,8 @@ jobs:
             -PriorMsi (Resolve-Path dist\prior\trstctl-agent-prior.msi) `
             -CurrentMsi (Resolve-Path dist\trstctl-agent.msi) `
             -CurrentExe (Resolve-Path dist\trstctl-agent.exe) `
-            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'windows-msi-lifecycle')
+            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'windows-msi-lifecycle') `
+            -Mode ('verify')
 
       - name: Upload Windows lifecycle evidence
         if: always()

@@ -46,6 +46,17 @@ GitHub-hosted jobs cannot reboot and resume the same ephemeral runner. The `agen
 release job (`release.yml`) is the protected gate that signs and verifies the
 Windows artifacts before publication.
 
+If the installer job stalls, open its step list. Each named step grants the
+worker permission to start one operation and waits for its receipt. The step
+name survives loss of the runner. While the runner is online, its latest
+`Installer checkpoint` notice can also show the last Windows Installer action
+visible in the verbose log. The `windows-msi-lifecycle`
+artifact, when uploaded, holds the stage log, the verbose Windows Installer logs
+and the service checks that finished. A 15-minute watchdog records the last
+stage before terminating a stalled test.
+The job uploads both installer inputs and their SHA-256 manifest in
+`trstctl-agent-windows` before starting the lifecycle.
+
 ## Install / uninstall
 
 The MSI registers the service automatically (its `ServiceInstall` /

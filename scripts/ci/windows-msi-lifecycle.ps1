@@ -14,18 +14,53 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$EvidenceDirectory,
 
+    [ValidateSet('foreground', 'worker', 'verify')]
+    [string]$Mode = 'foreground',
     [switch]$LifecycleChild
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+if ($Mode -eq 'verify') {
+    $outcome = Get-Content -LiteralPath (Join-Path $EvidenceDirectory 'worker-result.txt') -Raw
+    $summary = Get-Content -LiteralPath (Join-Path $EvidenceDirectory 'windows-msi-lifecycle-summary.json') -Raw | ConvertFrom-Json
+    if ($outcome.Trim() -ne 'passed' -or $summary.result -ne 'passed') {
+        throw 'The supervised installer did not finish all seven stages and cleanup'
+    }
+    $expectedHash = (Get-FileHash -LiteralPath $CurrentExe -Algorithm SHA256).Hash
+    foreach ($stage in @('04-upgraded-current', '05-current-preserved-after-downgrade', '06-resume-simulation')) {
+        $receipt = Get-Content -LiteralPath (Join-Path $EvidenceDirectory "$stage.json") -Raw | ConvertFrom-Json
+        if ($receipt.binarySha256 -ne $expectedHash) {
+            throw "The $stage receipt does not identify the current executable"
+        }
+    }
+    Write-Host 'Windows installer lifecycle and cleanup passed'
+    return
+}
+
 if (-not $LifecycleChild) {
     New-Item -ItemType Directory -Force -Path $EvidenceDirectory | Out-Null
     Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value 'launch installer lifecycle'
     $arguments = @('-LifecycleChild', '-PriorMsi', $PriorMsi, '-CurrentMsi', $CurrentMsi,
         '-CurrentExe', $CurrentExe, '-EvidenceDirectory', $EvidenceDirectory)
-    & (Join-Path $PSScriptRoot 'windows-msi-watchdog.ps1') -ScriptPath $PSCommandPath -ScriptArguments $arguments -EvidenceDirectory $EvidenceDirectory
+    $watchdog = Join-Path $PSScriptRoot 'windows-msi-watchdog.ps1'
+    if ($Mode -eq 'worker') {
+        $outcome = 'failed'
+        try {
+            & $watchdog -ScriptPath $PSCommandPath -ScriptArguments ($arguments + @('-Mode', 'worker')) -EvidenceDirectory $EvidenceDirectory *> (Join-Path $EvidenceDirectory 'worker.log')
+            $outcome = 'passed'
+        } catch {
+            Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'worker-error.txt') -Value $_.Exception.Message
+            throw
+        } finally {
+            $temp = Join-Path $EvidenceDirectory 'worker-result.tmp'
+            [IO.File]::WriteAllText($temp, $outcome)
+            [IO.File]::Move($temp, (Join-Path $EvidenceDirectory 'worker-result.txt'))
+        }
+    } else {
+        & $watchdog -ScriptPath $PSCommandPath -ScriptArguments $arguments -EvidenceDirectory $EvidenceDirectory
+    }
     return
 }
 
@@ -48,7 +83,19 @@ function Write-Stage {
     Add-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value $line
 }
 
-Write-Stage 'prepare-state'
+function Start-LifecyclePhase {
+    param([string]$Name)
+    if ($Mode -eq 'worker') {
+        # GitHub publishes the foreground step name before granting this phase.
+        # If the machine is lost mid-call, its job timeline still names the call.
+        [IO.File]::WriteAllText((Join-Path $EvidenceDirectory "ready-$Name"), '')
+        $grant = Join-Path $EvidenceDirectory "allow-$Name"
+        while (-not [IO.File]::Exists($grant)) { Start-Sleep -Milliseconds 100 }
+    }
+    Write-Stage $Name
+}
+
+Start-LifecyclePhase 'prepare-state'
 New-Item -ItemType Directory -Force -Path $stateDirectory | Out-Null
 # The state directory belongs to Administrators and is closed to everyone but
 # Local System and Administrators before any secret is written into it.
@@ -62,6 +109,7 @@ Set-Content -LiteralPath $tokenPath -Value 'qa-bootstrap-token-file-only' -NoNew
 function Write-StuckEvidence {
     param([Parameter(Mandatory = $true)][string]$ReceiptName)
 
+    Write-Stage "$ReceiptName-deadline-collecting-diagnostics"
     $lines = @(
         (sc.exe queryex $serviceName 2>&1 | Out-String),
         (Get-CimInstance -ClassName Win32_Process -Filter "Name='msiexec.exe' OR Name='trstctl-agent.exe'" |
@@ -102,7 +150,7 @@ function Invoke-Msi {
     $logPath = Join-Path $EvidenceDirectory "$ReceiptName.log"
     # Bounded: an installer that waits on a service, a lock or a prompt fails
     # this step with its evidence instead of running out the job's clock.
-    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "$Arguments /l*v `"$logPath`"" -PassThru
+    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "$Arguments /l*v! `"$logPath`"" -PassThru
     $null = $process.Handle
     if (-not $process.WaitForExit($MsiTimeoutSeconds * 1000)) {
         Write-StuckEvidence -ReceiptName $ReceiptName
@@ -146,6 +194,7 @@ function Wait-AgentRunning {
 function Assert-ServiceContract {
     param([string]$Stage)
 
+    Write-Stage "$Stage-read-service-registration"
     $service = Get-AgentService
     if ($service.StartMode -ne 'Auto') {
         throw "${Stage}: service StartMode is $($service.StartMode), want Auto"
@@ -164,6 +213,7 @@ function Assert-ServiceContract {
     }
     Wait-AgentRunning
 
+    Write-Stage "$Stage-read-recovery-policy"
     $failureActions = (sc.exe qfailure $serviceName 2>&1 | Out-String)
     $failureFlag = (sc.exe qfailureflag $serviceName 2>&1 | Out-String)
     if (($failureActions | Select-String -Pattern 'RESTART' -AllMatches).Matches.Count -lt 3) {
@@ -192,25 +242,26 @@ try {
     $sink = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 18443)
     $sink.Start(32)
 
+    Write-Stage 'create-fixture-certificate'
     $testCertificate = New-SelfSignedCertificate -DnsName 'localhost' -CertStoreLocation 'Cert:\CurrentUser\My'
     $base64 = [Convert]::ToBase64String($testCertificate.RawData, [System.Base64FormattingOptions]::InsertLineBreaks)
     Set-Content -LiteralPath $caPath -Value "-----BEGIN CERTIFICATE-----`r`n$base64`r`n-----END CERTIFICATE-----`r`n" -NoNewline
 
     $properties = "ENROLLURL=https://127.0.0.1:18443 SERVER=127.0.0.1:19443 SERVERNAME=localhost CABUNDLE=`"$caPath`" BOOTSTRAPTOKENFILE=`"$tokenPath`""
-    Write-Stage '01-install-prior'
+    Start-LifecyclePhase '01-install-prior'
     Invoke-Msi -Arguments "/i `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '01-install-prior' | Out-Null
     Assert-ServiceContract -Stage '01-installed-prior'
 
-    Write-Stage '02-scm-stop-start'
+    Start-LifecyclePhase '02-scm-stop-start'
     Restart-AgentService -ReceiptName '02-scm-stop-start'
     Assert-ServiceContract -Stage '02-scm-stop-start'
 
-    Write-Stage '03-repair-prior'
+    Start-LifecyclePhase '03-repair-prior'
     Invoke-Msi -Arguments "/fa `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '03-repair-prior' | Out-Null
     Assert-ServiceContract -Stage '03-repaired-prior'
 
     $priorHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
-    Write-Stage '04-upgrade-current'
+    Start-LifecyclePhase '04-upgrade-current'
     Invoke-Msi -Arguments "/i `"$CurrentMsi`" /qn /norestart $properties" -ReceiptName '04-upgrade-current' | Out-Null
     Assert-ServiceContract -Stage '04-upgraded-current'
     $installedHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
@@ -222,15 +273,15 @@ try {
         throw "upgrade binary is indistinguishable from the prior fixture"
     }
 
-    Write-Stage '05-downgrade-refused'
+    Start-LifecyclePhase '05-downgrade-refused'
     $downgradeExit = Invoke-Msi -Arguments "/i `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '05-downgrade-refused' -ExpectFailure
     Assert-ServiceContract -Stage '05-current-preserved-after-downgrade'
 
-    Write-Stage '06-resume-simulation'
+    Start-LifecyclePhase '06-resume-simulation'
     Restart-AgentService -ReceiptName '06-resume-simulation'
     Assert-ServiceContract -Stage '06-resume-simulation'
 
-    Write-Stage '07-uninstall-current'
+    Start-LifecyclePhase '07-uninstall-current'
     Invoke-Msi -Arguments "/x `"$CurrentMsi`" /qn /norestart" -ReceiptName '07-uninstall-current' | Out-Null
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
         throw "uninstall left Windows service $serviceName registered"

@@ -14,6 +14,20 @@ Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value $M
 switch ($Mode) {
     'complete' { Write-Output 'installer completed' }
     'failed' { exit 23 }
+    'live-stage' {
+        Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value '2026-01-01T00:00:00Z 04-upgrade-current'
+        @('Action start 0:00:00: INSTALL.', 'Action start 0:00:01: StartServices.',
+          'Property(S): PrivateFixtureProperty = private-fixture-value') |
+            Set-Content -LiteralPath (Join-Path $EvidenceDirectory '04-upgrade-current.log') -Encoding Unicode
+        # An observer must see the installer's current stage before it exits.
+        # Output flushed only after a stalled child is killed cannot satisfy this.
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        while ($deadline.Elapsed.TotalSeconds -lt 10) {
+            if (Test-Path -LiteralPath (Join-Path $EvidenceDirectory 'stage-observed')) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw 'installer progress never reached the observer'
+    }
     'pending' {
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = (Get-Process -Id $PID).Path
@@ -27,10 +41,16 @@ switch ($Mode) {
 }
 '@ | Set-Content -LiteralPath $fixture
 
-    foreach ($mode in @('complete', 'failed', 'pending')) {
+    foreach ($mode in @('complete', 'failed', 'live-stage', 'pending')) {
         $observed = ''
         try {
-            & $watchdog -ScriptPath $fixture -ScriptArguments @('-EvidenceDirectory', $directory, '-Mode', $mode) -EvidenceDirectory $directory -TimeoutSeconds 15
+            & $watchdog -ScriptPath $fixture -ScriptArguments @('-EvidenceDirectory', $directory, '-Mode', $mode) -EvidenceDirectory $directory -TimeoutSeconds 15 6>&1 | ForEach-Object {
+                if ("$_" -match '04-upgrade-current \(last MSI action: StartServices\)$') {
+                    Set-Content -LiteralPath (Join-Path $directory 'stage-observed') -Value 'received'
+                }
+                if ("$_" -match 'private-fixture-value') { throw 'installer property logged with the stage' }
+                Write-Host $_
+            }
         } catch {
             $observed = $_.Exception.Message
         }
@@ -40,6 +60,9 @@ switch ($Mode) {
             }
             'failed' {
                 if ($observed -notmatch 'exit code 23') { throw "installer failure was lost: $observed" }
+            }
+            'live-stage' {
+                if ($observed) { throw "installer stage was unavailable while it was running: $observed" }
             }
             'pending' {
                 if ($observed -notmatch 'deadline') { throw "installer timeout was lost: $observed" }
@@ -55,3 +78,5 @@ switch ($Mode) {
 } finally {
     Remove-Item -LiteralPath $directory -Recurse -Force
 }
+
+& (Join-Path $PSScriptRoot 'windows-msi-phase-test.ps1')

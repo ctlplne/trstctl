@@ -326,6 +326,43 @@ func windowsProofDeadlineMinutes(text string) int {
 	return total
 }
 
+// GitHub sometimes retains only the job timeline when a Windows runner stops
+// responding. Each operation must have its own step before the terminal proof.
+func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T) {
+	var wf struct {
+		Jobs map[string]windowsProofJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, windowsNativeProofWorkflow)), &wf); err != nil {
+		t.Fatal(err)
+	}
+	job := wf.Jobs["windows"]
+	phases := []string{"prepare-state", "01-install-prior", "02-scm-stop-start", "03-repair-prior",
+		"04-upgrade-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current"}
+	var seen []string
+	verified := false
+	for i, step := range job.Steps {
+		run := strings.TrimSpace(step.Run)
+		if strings.Contains(run, "windows-msi-phase.ps1") {
+			const prefix = `.\scripts\ci\windows-msi-phase.ps1 -Phase ('`
+			phase, ok := strings.CutPrefix(run, prefix)
+			if !ok || !strings.HasSuffix(phase, "')") || verified {
+				t.Fatalf("unexpected installer phase step %q", run)
+			}
+			seen = append(seen, strings.TrimSuffix(phase, "')"))
+			checkWindowsProofStep(t, "windows", job, i, "MSI phase")
+		}
+		if strings.Contains(run, "windows-msi-lifecycle.ps1") {
+			verified = slices.Equal(seen, phases) && strings.Contains(run, "-Mode ('verify')")
+			if !verified {
+				t.Fatalf("terminal installer proof lacks its ordered phases or its receipt check: %v", seen)
+			}
+		}
+	}
+	if !verified {
+		t.Fatal("missing terminal installer proof")
+	}
+}
+
 func TestWindowsNativeLabProofsRunEvenAfterAnEarlierRedStep(t *testing.T) {
 	var wf struct {
 		Jobs map[string]windowsProofJob `yaml:"jobs"`

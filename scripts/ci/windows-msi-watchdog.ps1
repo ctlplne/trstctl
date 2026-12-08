@@ -9,6 +9,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Get-InstallerCheckpoint {
+    $stage = Get-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Tail 1 -ErrorAction SilentlyContinue
+    if ($stage -match ' (\d{2}-[a-z-]+)$') {
+        $logPath = Join-Path $EvidenceDirectory ($Matches[1] + '.log')
+        # Publish only an action identifier. MSI log lines can also hold paths
+        # and property values that have no place in a public workflow notice.
+        $actions = @(Get-Content -LiteralPath $logPath -Tail 256 -ErrorAction SilentlyContinue |
+            Select-String -CaseSensitive -Pattern '^Action start \d{1,2}:\d{2}:\d{2}: ([A-Za-z_][A-Za-z0-9_.]*)\.$')
+        if ($actions.Count) { return "$stage (last MSI action: $($actions[-1].Matches[0].Groups[1].Value))" }
+    }
+    return $stage
+}
+
 $start = [Diagnostics.ProcessStartInfo]::new()
 $start.FileName = (Get-Process -Id $PID).Path
 $start.UseShellExecute = $false
@@ -24,8 +38,21 @@ $process = [Diagnostics.Process]::Start($start)
 try {
     $stdout = $process.StandardOutput.ReadToEndAsync()
     $stderr = $process.StandardError.ReadToEndAsync()
-    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-        $lastStage = Get-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Tail 1 -ErrorAction SilentlyContinue
+    $lastStage = ''
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $budgetMs = $TimeoutSeconds * 1000
+    while ($true) {
+        $remaining = $budgetMs - [int]$clock.ElapsedMilliseconds
+        if ($process.WaitForExit([Math]::Clamp($remaining, 0, 500))) { break }
+        # ReadToEndAsync delivers its result at EOF. Forward the current stage
+        # now so the runner can publish it while the installer is still working.
+        $stage = Get-InstallerCheckpoint
+        if ($stage -and $stage -ne $lastStage) {
+            $lastStage = $stage
+            Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'checkpoint.txt') -Value $lastStage
+            Write-Host "::notice::Installer checkpoint: $lastStage"
+        }
+        if ($clock.ElapsedMilliseconds -lt $budgetMs) { continue }
         $receipt = "Installer deadline exceeded after $TimeoutSeconds seconds. PID $($process.Id). Last stage: $lastStage"
         Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'watchdog.txt') -Value $receipt
         # Terminate only this invocation and its descendants. Never ask the SCM
