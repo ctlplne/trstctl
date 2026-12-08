@@ -67,11 +67,12 @@ func assertNoSourceTreeSignerAuthSecret(t *testing.T, phase string) {
 }
 
 var serverTestPG struct {
-	once sync.Once
-	dsn  string
-	stop func() error
-	dir  string
-	err  error
+	once     sync.Once
+	dsn      string
+	binaries string
+	stop     func() error
+	dir      string
+	err      error
 }
 
 var serverTestProviderPG struct {
@@ -189,6 +190,26 @@ func serverTestPostgresDSN(t *testing.T) string {
 	if testing.Short() {
 		t.Skip("starts an embedded PostgreSQL; skipped in -short")
 	}
+	dsn, _ := serverTestPostgres(t)
+	return dsn
+}
+
+func serverTestTargetPostgresBinaries(t *testing.T, targetDir string) string {
+	t.Helper()
+	// Independent TCP target tests can also run on platforms without a bundled
+	// control plane. On those systems the target owns its original installation.
+	if !bundledPGSupportedPlatform() {
+		return filepath.Join(targetDir, "bin")
+	}
+	_, binaries := serverTestPostgres(t)
+	return binaries
+}
+
+// Each test process owns one verified PostgreSQL installation. Target fixtures
+// can use its executables while creating separate clusters, credentials and
+// listeners. The bundled server owns the executables until TestMain stops it.
+func serverTestPostgres(t *testing.T) (dsn, binaries string) {
+	t.Helper()
 	serverTestPG.once.Do(func() {
 		dir, err := os.MkdirTemp(serverTestPostgresTempRoot(), "trstctl-server-pg")
 		if err != nil {
@@ -197,11 +218,11 @@ func serverTestPostgresDSN(t *testing.T) string {
 		}
 		serverTestPG.dir = dir
 		started := time.Now()
-		dsn, stop, err := startBundledPostgres(config.Postgres{
+		dsn, binaries, stop, err := startBundledPostgresWith(config.Postgres{
 			Mode:    config.PostgresBundled,
 			DataDir: dir,
 			Port:    freeTCPPort(t),
-		})
+		}, nil)
 		if err != nil {
 			_ = os.RemoveAll(dir)
 			serverTestPG.dir = ""
@@ -209,12 +230,13 @@ func serverTestPostgresDSN(t *testing.T) string {
 			return
 		}
 		serverTestPG.dsn = dsn
+		serverTestPG.binaries = binaries
 		serverTestPG.stop = stop
 	})
 	if serverTestPG.err != nil {
 		t.Fatalf("server test postgres: %v", serverTestPG.err)
 	}
-	return serverTestPG.dsn
+	return serverTestPG.dsn, serverTestPG.binaries
 }
 
 // serverTestPostgresTempRoot separates database state from the host-visible DoD

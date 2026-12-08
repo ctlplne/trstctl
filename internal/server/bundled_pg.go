@@ -276,12 +276,15 @@ func bundledPGArchiveDir(cacheRoot string) string {
 	return filepath.Join(cacheRoot, "trstctl-pg-bin")
 }
 
+func bundledPGSupportedPlatform() bool {
+	return runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") ||
+		runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
+}
+
 // bundledPGArchiveIdentity is the served trust authority. Empty or unsupported
 // pins are errors, never a request to fall back to the legacy fixture loader.
 func bundledPGArchiveIdentity() (embeddedpostgres.ArchiveIdentity, error) {
-	supported := runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
-	supported = supported || runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
-	if !supported {
+	if !bundledPGSupportedPlatform() {
 		return embeddedpostgres.ArchiveIdentity{}, fmt.Errorf("bundled postgres: unsupported pinned runtime %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	arch := archiveArch()

@@ -719,15 +719,14 @@ func servedPAMApproveOpen(t *testing.T, h *servedHarness, requester, reviewerOne
 
 func startPAMPostgres(t *testing.T) (string, func()) {
 	t.Helper()
-	port := freePAMPort(t)
 	dir, err := os.MkdirTemp("", "trstctl-pam-pg-*")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(dir, "bin")
+	binaries := serverTestTargetPostgresBinaries(t, dir)
 	runtime := filepath.Join(dir, "runtime")
 	data := filepath.Join(dir, "data")
-	for _, path := range []string{bin, runtime, data} {
+	for _, path := range []string{runtime, data} {
 		if err := os.MkdirAll(path, 0o755); err != nil { // #nosec G301 -- fixture tree in a test tempdir; the mode is part of the fixture (CWE-276)
 			t.Fatal(err)
 		}
@@ -743,19 +742,63 @@ func startPAMPostgres(t *testing.T) (string, func()) {
 			t.Fatal(err)
 		}
 	}
+	port := freePAMPort(t)
 	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
 		Version(embeddedpostgres.V16).
 		Username("postgres").Password("postgres").Database("postgres").
-		Port(uint32(port)).RuntimePath(runtime).DataPath(data).BinariesPath(bin). // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)
+		Port(uint32(port)).RuntimePath(runtime).DataPath(data).BinariesPath(binaries). // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)
 		StartParameters(map[string]string{"ssl": "on", "ssl_cert_file": certFile, "ssl_key_file": keyFile}))
 	if err := db.Start(); err != nil {
 		_ = os.RemoveAll(dir)
-		fmt.Fprintln(os.Stderr, "embedded postgres start:", err)
-		t.Skip("embedded postgres unavailable")
+		t.Fatalf("start target PostgreSQL with TLS: %v", err)
 	}
 	return fmt.Sprintf("postgres://postgres:postgres@localhost:%d/postgres?sslmode=verify-full&sslrootcert=%s", port, url.QueryEscape(caFile)), func() {
 		_ = db.Stop()
 		_ = os.RemoveAll(dir)
+	}
+}
+
+func TestPAMPostgresTargetsHaveIndependentDataAndTrust(t *testing.T) {
+	ctx := t.Context()
+	first, stopFirst := startPAMPostgres(t)
+	defer stopFirst()
+	second, stopSecond := startPAMPostgres(t)
+	defer stopSecond()
+
+	clusterID := func(dsn string) string {
+		t.Helper()
+		conn, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close(ctx) }()
+		var id string
+		if err := conn.QueryRow(ctx, "SELECT system_identifier::text FROM pg_control_system()").Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if clusterID(first) == clusterID(second) {
+		t.Fatal("two targets returned the same initdb cluster identifier")
+	}
+	firstConfig, err := pgx.ParseConfig(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondConfig, err := pgx.ParseConfig(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstConfig.TLSConfig == nil || secondConfig.TLSConfig == nil ||
+		firstConfig.TLSConfig.RootCAs == nil || secondConfig.TLSConfig.RootCAs == nil {
+		t.Fatal("each target must supply a TLS configuration and its own root CA")
+	}
+	secondConfig.TLSConfig.RootCAs = firstConfig.TLSConfig.RootCAs
+	if conn, err := pgx.ConnectConfig(ctx, secondConfig); err == nil {
+		_ = conn.Close(ctx)
+		t.Fatal("the client trusted the second target with only the first target's CA")
+	} else if !strings.Contains(err.Error(), "unknown authority") {
+		t.Fatalf("expected rejection of the other target's CA, got %v", err)
 	}
 }
 
