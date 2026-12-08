@@ -3560,25 +3560,8 @@ jobs:
           & "$bin\light.exe" -b dist\prior -out dist\prior\trstctl-agent-prior.msi dist\prior\trstctl-agent.wixobj
           Get-ChildItem dist
 
-      # This is a real Windows Installer + Service Control Manager lifecycle,
-      # not an XML assertion: install N-1, start, stop/start, repair, major
-      # upgrade, reject downgrade, simulate resume, and uninstall. A local TCP
-      # sink keeps first-boot enrollment pending without external credentials.
-      - name: Exercise MSI and Windows service lifecycle
-        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          .\scripts\ci\windows-msi-lifecycle.ps1 `
-            -PriorMsi (Resolve-Path dist\prior\trstctl-agent-prior.msi) `
-            -CurrentMsi (Resolve-Path dist\trstctl-agent.msi) `
-            -CurrentExe (Resolve-Path dist\trstctl-agent.exe) `
-            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'windows-msi-lifecycle')
-
-      - name: Verify installer timeout evidence and process cleanup
-        if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
-        shell: pwsh
-        run: .\scripts\ci\windows-msi-watchdog-test.ps1
-
+      # Preserve the exact packages before invoking the installer. A runner lost
+      # in the lifecycle step otherwise loses the inputs needed to reproduce it.
       # CI builds the Windows package but does not Authenticode-sign it. Release
       # signing happens only in the protected `agent-windows` release job through
       # a remote OIDC-authenticated signer, so CI never materializes code-signing
@@ -3596,6 +3579,8 @@ jobs:
           Get-FileHash dist\trstctl-agent.exe, dist\trstctl-agent.msi -Algorithm SHA256 |
             ForEach-Object { '{0}  {1}' -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
             Tee-Object -FilePath dist\SHA256SUMS
+          $priorHash = (Get-FileHash dist\prior\trstctl-agent-prior.msi -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$priorHash  prior/trstctl-agent-prior.msi" | Add-Content -LiteralPath dist\SHA256SUMS
 
       - name: Upload Windows artifacts
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
@@ -3605,8 +3590,28 @@ jobs:
           path: |
             dist/trstctl-agent.exe
             dist/trstctl-agent.msi
+            dist/prior/trstctl-agent-prior.msi
             dist/SHA256SUMS
           retention-days: 7  # per-run artifact (CI-L32: keeps the repository artifact list short)
+
+      - name: Verify installer timeout evidence and process cleanup
+        if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-watchdog-test.ps1
+
+      # This is a real Windows Installer + Service Control Manager lifecycle,
+      # not an XML assertion: install N-1, start, stop/start, repair, major
+      # upgrade, reject downgrade, simulate resume, and uninstall. A local TCP
+      # sink keeps first-boot enrollment pending without external credentials.
+      - name: Exercise MSI and Windows service lifecycle
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          .\scripts\ci\windows-msi-lifecycle.ps1 `
+            -PriorMsi (Resolve-Path dist\prior\trstctl-agent-prior.msi) `
+            -CurrentMsi (Resolve-Path dist\trstctl-agent.msi) `
+            -CurrentExe (Resolve-Path dist\trstctl-agent.exe) `
+            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'windows-msi-lifecycle')
 
       - name: Upload Windows lifecycle evidence
         if: always()

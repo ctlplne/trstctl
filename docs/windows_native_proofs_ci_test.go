@@ -93,13 +93,17 @@ var windowsNativeDedicatedJobs = []string{"a267-windows-dependents", "a268-windo
 var windowsNativePrerequisites = []string{"msi"}
 
 type windowsProofStep struct {
-	ID              string `yaml:"id"`
-	Name            string `yaml:"name"`
-	If              string `yaml:"if"`
-	Uses            string `yaml:"uses"`
-	Run             string `yaml:"run"`
-	ContinueOnError any    `yaml:"continue-on-error"`
-	TimeoutMinutes  any    `yaml:"timeout-minutes"`
+	ID   string `yaml:"id"`
+	Name string `yaml:"name"`
+	If   string `yaml:"if"`
+	Uses string `yaml:"uses"`
+	Run  string `yaml:"run"`
+	With struct {
+		Name string `yaml:"name"`
+		Path string `yaml:"path"`
+	} `yaml:"with"`
+	ContinueOnError any `yaml:"continue-on-error"`
+	TimeoutMinutes  any `yaml:"timeout-minutes"`
 }
 
 type windowsProofJob struct {
@@ -367,6 +371,24 @@ func TestWindowsNativeLabProofsRunEvenAfterAnEarlierRedStep(t *testing.T) {
 		step := wf.Jobs[jobID].Steps[i]
 		checkWindowsProofStep(t, jobID, wf.Jobs[jobID], i, script)
 		mark(jobID, i)
+		if script == "windows-msi-lifecycle.ps1" {
+			// A runner lost during the lifecycle cannot upload evidence afterward.
+			// Keep both exact installers and their checksums available for replay.
+			earlier := wf.Jobs[jobID].Steps[:i]
+			at := slices.IndexFunc(earlier, func(s windowsProofStep) bool {
+				return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With.Name == "trstctl-agent-windows"
+			})
+			if at < 0 {
+				t.Error("no Windows input artifact uploaded before the MSI lifecycle")
+			} else {
+				paths := strings.Fields(earlier[at].With.Path)
+				for _, required := range []string{"dist/trstctl-agent.exe", "dist/trstctl-agent.msi", "dist/prior/trstctl-agent-prior.msi", "dist/SHA256SUMS"} {
+					if !slices.Contains(paths, required) {
+						t.Errorf("Windows input artifact lacks %s", required)
+					}
+				}
+			}
+		}
 		// The step runs the lab and nothing after it, so the lab's exit code is
 		// the step's: a trailing statement could replace a red result.
 		if run := strings.TrimSpace(step.Run); strings.ContainsAny(run, ";|&") || windowsProofRunEnder.MatchString(run) || !windowsProofLabInvocation.MatchString(run) {

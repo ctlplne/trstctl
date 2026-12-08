@@ -34,7 +34,7 @@ $stateDirectory = Join-Path $env:ProgramData 'trstctl'
 $tokenPath = Join-Path $stateDirectory 'bootstrap-token.txt'
 $caPath = Join-Path $stateDirectory 'ca-bundle.pem'
 $installedExe = Join-Path $env:ProgramFiles 'trstctl\trstctl-agent.exe'
-$sinkJob = $null
+$sink = $null
 $testCertificate = $null
 
 $MsiTimeoutSeconds = 300
@@ -185,31 +185,12 @@ function Assert-ServiceContract {
 }
 
 try {
-    # The service needs to remain alive long enough for the installer and SCM
-    # lifecycle assertions. This loopback TCP sink accepts the enrollment TLS
-    # connection but deliberately never completes the handshake. No external
-    # service, credential, or network access is involved.
+    # A listening socket completes TCP connections in the kernel. Leave them
+    # queued so enrollment waits for TLS across the install, repair and restart
+    # checks. Stopping this listener releases the pending connections directly.
     Write-Stage 'sink'
-    $sinkJob = Start-Job -ScriptBlock {
-        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 18443)
-        $listener.Start()
-        # Poll instead of blocking in AcceptTcpClient: Stop-Job cannot interrupt
-        # a blocking .NET call, so a sink that happened to be waiting for a
-        # connection at cleanup time hung this step until the job timed out.
-        # Start-Sleep is interruptible. Accepted connections are held open (the
-        # handshake never completes) and several can be held at once.
-        $clients = [System.Collections.Generic.List[System.Net.Sockets.TcpClient]]::new()
-        try {
-            while ($true) {
-                while ($listener.Pending()) { $clients.Add($listener.AcceptTcpClient()) }
-                Start-Sleep -Milliseconds 100
-            }
-        } finally {
-            foreach ($client in $clients) { $client.Dispose() }
-            $listener.Stop()
-        }
-    }
-    Start-Sleep -Seconds 1
+    $sink = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 18443)
+    $sink.Start(32)
 
     $testCertificate = New-SelfSignedCertificate -DnsName 'localhost' -CertStoreLocation 'Cert:\CurrentUser\My'
     $base64 = [Convert]::ToBase64String($testCertificate.RawData, [System.Base64FormattingOptions]::InsertLineBreaks)
@@ -288,11 +269,9 @@ try {
         }
         sc.exe delete $serviceName | Out-Null
     }
-    if ($null -ne $sinkJob) {
+    if ($null -ne $sink) {
         Write-Stage 'cleanup-sink'
-        $stopping = Stop-Job -Job $sinkJob -PassThru -ErrorAction SilentlyContinue
-        if ($null -ne $stopping) { $null = Wait-Job -Job $sinkJob -Timeout 20 }
-        Remove-Job -Job $sinkJob -Force -ErrorAction SilentlyContinue
+        $sink.Stop()
     }
     if ($null -ne $testCertificate) {
         Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($testCertificate.Thumbprint)" -Force -ErrorAction SilentlyContinue
