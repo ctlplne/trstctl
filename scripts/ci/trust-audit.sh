@@ -48,7 +48,12 @@ for spec in "${images[@]}"; do
   image="${spec%%|*}"; rest="${spec#*|}"; dockerfile="${rest%%|*}"; args="${rest#*|}"; name="${image%%:*}"
   if [ "$build" = 1 ]; then
     # shellcheck disable=SC2086
-    docker build -f "$dockerfile" $args -t "$image" . >"$out/build-$name.log" 2>&1 || { echo "trust-audit: build failed for $image (see $out/build-$name.log)" >&2; failed=1; continue; }
+    if ! docker build -f "$dockerfile" $args -t "$image" . >"$out/build-$name.log" 2>&1; then
+      echo "trust-audit: build failed for $image (see $out/build-$name.log)" >&2
+      tail -n 40 "$out/build-$name.log" >&2
+      failed=1
+      continue
+    fi
   fi
   fsdir="$out/fs/$name"; rm -rf "$fsdir"; mkdir -p "$fsdir"
   # The whole image filesystem, so a symlink in the trust store resolves to whatever it names inside the image.

@@ -7,7 +7,7 @@ FROM ${TRSTCTL_IMAGE} AS trstctl
 FROM ${APACHE_IMAGE}
 
 RUN apk add --no-cache \
-    nginx=1.30.8-r1 \
+    nginx=1.30.8-r2 \
     haproxy=3.4.9-r0 \
     caddy=2.11.9-r0 \
     traefik=3.7.1-r2 \
