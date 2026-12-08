@@ -1996,6 +1996,9 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 			return nil, nil, fmt.Errorf("start enabled SPIFFE Workload API: %w", err)
 		}
 	}
+	if _, port, _ := net.SplitHostPort(cfg.Server.Addr); port == "0" && srv.firstRun != nil {
+		srv.firstRun.listenerReady = make(chan struct{})
+	}
 	leaderCtx, stopLeader := context.WithCancel(ctx)
 	leaderDone := make(chan struct{})
 	if cfg.HA.LeaderElectionEnabled() {
@@ -2078,6 +2081,13 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 		_ = srv.shutdownForRun(ctx)
 		return fmt.Errorf("listen %s: %w", cfg.Server.Addr, err)
 	}
+	if f := srv.firstRun; f != nil && f.listenerReady != nil {
+		host, _, _ := net.SplitHostPort(cfg.Server.Addr)
+		_, port, _ := net.SplitHostPort(ln.Addr().String())
+		f.settings.BindAddr = net.JoinHostPort(host, port)
+		close(f.listenerReady)
+	}
+	logger.Info("control plane listener bound", slog.String("addr", ln.Addr().String()))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- serveControlPlane(httpSrv, ln, cfg.Server.TLS, os.Stderr) }()
 	select {

@@ -4406,6 +4406,7 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER", &c.Signer.AllowCoResidentAuthorizer)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX", &c.Signer.AllowInsecureDevNonLinux)
 	setString(getenv, "TRSTCTL_SIGNER_AUTO_TRUST", &c.Signer.AutoTrust)
+	c.Setup.KubernetesPod = getenv("KUBERNETES_SERVICE_HOST") != ""
 	setString(getenv, "TRSTCTL_SETUP_FIRST_RUN", &c.Setup.FirstRun)
 	setString(getenv, "TRSTCTL_SETUP_SECRET_TTL", &c.Setup.SecretTTL)
 	setString(getenv, "TRSTCTL_SETUP_PRINT_LINK", &c.Setup.PrintLink)

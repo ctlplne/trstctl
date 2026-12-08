@@ -5,6 +5,8 @@
 - Subject exports and erasures now use the same Unicode word boundaries in
   PostgreSQL as in event history. For example, a request for `alice` leaves
   `éééalice` alone under both the database default and the `C` collation.
+- When `server.addr` requests port zero, the first-administrator setup link
+  uses the port the operating system assigned to the running listener.
 - The shared browser-session secret no longer needs a writable working directory. While
   `auth.session_secret_file` is at its default and `ca.cert_file` has been moved, the
   secret is created beside the CA certificate file; the Helm chart now mounts one shared

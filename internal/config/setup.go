@@ -14,6 +14,9 @@ import (
 // Setup is the first-run block: whether a fresh install creates its one default
 // organization and issues a one-time setup link for the first administrator.
 type Setup struct {
+	// KubernetesPod records the service-host marker at configuration load.
+	// A pod's terminal can be collected by its log driver.
+	KubernetesPod bool `json:"-"`
 	// FirstRun is "auto" (the default) or "off". Auto acts only on an empty
 	// install with no identity provider and no managed-offering provider tenant.
 	// Provider and multi-tenant deployments set "off".

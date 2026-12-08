@@ -37,7 +37,7 @@ func TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt(t *testing.T) 
 	lab := newBareBinaryLab(t, bin)
 
 	first := lab.start()
-	first.waitServing(t)
+	lab.addr = first.waitServing(t)
 	// The worker runs beside serving; wait for the link file the service wrote.
 	linkPath := filepath.Join(lab.workdir, "data", "setup", "first-admin-link.txt")
 	waitForPath(t, linkPath)
@@ -93,11 +93,13 @@ func TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt(t *testing.T) 
 
 	// A restart while unclaimed issues a new link; the old one is gone.
 	second := lab.start()
-	second.waitServing(t)
+	lab.addr = second.waitServing(t)
 	waitForPathChange(t, linkPath, link1)
 	link2, err := lab.setupLinkOf(t)
-	if err != nil || link2 == link1 || !strings.HasPrefix(link2, prefix) {
-		t.Fatalf("restart link = %q (%v), want a new one", link2, err)
+	prefix = "https://" + lab.addr + "/setup#code="
+	code2, _, _ := strings.Cut(strings.TrimPrefix(link2, prefix), "\n")
+	if err != nil || !strings.HasPrefix(link2, prefix) || code2 == "" || code2 == code1 {
+		t.Fatalf("restart must issue a fresh code for its bound address (%v)", err)
 	}
 	second.stop(t)
 }
@@ -110,7 +112,7 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 	bin := buildBareBinaries(t)
 	lab := newBareBinaryLab(t, bin)
 	svc := lab.start()
-	svc.waitServing(t)
+	lab.addr = svc.waitServing(t)
 	linkPath := filepath.Join(lab.workdir, "data", "setup", "first-admin-link.txt")
 	waitForPath(t, linkPath)
 

@@ -280,8 +280,8 @@ not this file.
 | `internal/config/aws_honey_trail_queue_test.go:14` | test-only file reference paths, no credential values (CWE-798) |
 | `internal/config/aws_honey_trail_queue_test.go:21` | test-only file reference path (CWE-798) |
 | `internal/config/config.go:4161` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/config/config.go:4412` | names a file path, not a credential value (CWE-798) |
-| `internal/config/config.go:5088` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/config/config.go:4413` | names a file path, not a credential value (CWE-798) |
+| `internal/config/config.go:5089` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/config/config_awskms_test.go:25` | credential file paths only, no credential value (CWE-798) |
 | `internal/config/config_gcpkms_azurekv_test.go:25` | credential file paths only, no credential value (CWE-798) |
 | `internal/config/config_gcpkms_azurekv_test.go:28` | credential file paths only, no credential value (CWE-798) |
@@ -378,8 +378,8 @@ not this file.
 | `internal/config/servicenow_cmdb_binding_test.go:40` | variable name only; no credential value (CWE-798) |
 | `internal/config/servicenow_cmdb_binding_test.go:41` | reference name only; no credential value (CWE-798) |
 | `internal/config/servicenow_cmdb_binding_test.go:58` | a reference to an environment variable name, not a credential value (CWE-798) |
-| `internal/config/setup.go:121` | a file path, not a credential (CWE-798) |
-| `internal/config/setup.go:125` | a file name, not a credential (CWE-798) |
+| `internal/config/setup.go:124` | a file path, not a credential (CWE-798) |
+| `internal/config/setup.go:128` | a file name, not a credential (CWE-798) |
 | `internal/config/signer_config_test.go:51` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/signer_config_test.go:65` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/signer_config_test.go:127` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -760,7 +760,7 @@ not this file.
 | `internal/server/esxi_vcsim_served_test.go:268` | fabricated test-only password for the simulator (CWE-798) |
 | `internal/server/esxi_vcsim_served_test.go:356` | fabricated test-only password for the simulator (CWE-798) |
 | `internal/server/external_observer_served_test.go:62` | fabricated fixture credential (CWE-798) |
-| `internal/server/first_run_binaries_test.go:175` | a throwaway test passphrase for a lab install (CWE-798) |
+| `internal/server/first_run_binaries_test.go:177` | a throwaway test passphrase for a lab install (CWE-798) |
 | `internal/server/gcp_workload_identity_served_test.go:27` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/itsm_served_test.go:27` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/itsm_served_test.go:36` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -2318,9 +2318,9 @@ not this file.
 | `internal/server/agent_workload_api_gospiffe_test.go:215` | test executes a fixed local fixture (CWE-78) |
 | `internal/server/agent_workload_api_stock_clients_test.go:133` | the stock helper on PATH with a config this test wrote (CWE-78) |
 | `internal/server/agid_auto_trust.go:115` | the sibling trstctl-signer binary with fixed flags and a control-plane-built public binding; no shell (CWE-78) |
-| `internal/server/agid_auto_trust_binaries_test.go:80` | test launches the binary it just built (CWE-78) |
-| `internal/server/agid_auto_trust_binaries_test.go:159` | fixed repository targets (CWE-78) |
-| `internal/server/agid_auto_trust_binaries_test.go:180` | fixed curl arguments against the lab's own loopback server (CWE-78) |
+| `internal/server/agid_auto_trust_binaries_test.go:71` | test launches the binary it just built (CWE-78) |
+| `internal/server/agid_auto_trust_binaries_test.go:157` | fixed repository targets (CWE-78) |
+| `internal/server/agid_auto_trust_binaries_test.go:178` | fixed curl arguments against the lab's own loopback server (CWE-78) |
 | `internal/server/archive_minio_served_test.go:45` | test runs a fixed local tool with the image the operator named (CWE-78) |
 | `internal/server/archive_minio_served_test.go:50` | test removes the container it started (CWE-78) |
 | `internal/server/archive_minio_served_test.go:51` | test inspects the container it started (CWE-78) |
@@ -2367,7 +2367,7 @@ not this file.
 | `internal/server/est_mtls_reenroll_served_test.go:169` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/esxi_vcsim_served_test.go:70` | the stock simulator on PATH with fixed arguments (CWE-78) |
 | `internal/server/first_run_binaries_test.go:66` | fixed curl arguments against the lab's own loopback server (CWE-78) |
-| `internal/server/first_run_binaries_test.go:233` | fixed curl arguments against the lab's own loopback server (CWE-78) |
+| `internal/server/first_run_binaries_test.go:235` | fixed curl arguments against the lab's own loopback server (CWE-78) |
 | `internal/server/github_action_served_test.go:281` | the test deliberately executes a generated copy of the fixed shipped action script (CWE-78). |
 | `internal/server/java_sdk_served_test.go:56` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/java_sdk_served_test.go:60` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -3188,8 +3188,8 @@ not this file.
 | `internal/cloudauth/gcp_token_source.go:115` | operator-configured projected token path (CWE-22) |
 | `internal/cloudhttp/adoption_guard_test.go:127` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/config/config.go:4265` | the config loader reading the operator's own config file (CWE-22) |
-| `internal/config/config.go:5801` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/config/config.go:5820` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5802` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5821` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/config/object_store.go:165` | the operator's own config file (CWE-22) |
 | `internal/connector/device_proof_census_test.go:47` | fixed in-tree path derived from the census (CWE-22) |
 | `internal/connector/localops_sync_other.go:10` | path is the parent of an operator-approved local connector target (CWE-22) |
@@ -3415,8 +3415,8 @@ not this file.
 | `internal/server/event_protection_done_when_test.go:117` | the test's own backup artifact (CWE-22) |
 | `internal/server/event_protection_postgres_backup_served_test.go:35` | exact artifact in this test's owned backup directory (CWE-22) |
 | `internal/server/external_poller_boundary_test.go:16` | name comes only from the closed literal source-file list above (CWE-22) |
-| `internal/server/first_run.go:460` | operator-configured setup.secret_file path (CWE-22) |
-| `internal/server/first_run_binaries_test.go:127` | the lab's own certificate file (CWE-22) |
+| `internal/server/first_run.go:467` | operator-configured setup.secret_file path (CWE-22) |
+| `internal/server/first_run_binaries_test.go:129` | the lab's own certificate file (CWE-22) |
 | `internal/server/first_run_served_test.go:549` | the test opens the archive it just created (CWE-22) |
 | `internal/server/host_agent_remote_served_test.go:168` | parent-created test fixture path (CWE-22) |
 | `internal/server/host_agent_remote_served_test.go:225` | parent-created public fixture (CWE-22) |
@@ -3480,7 +3480,7 @@ not this file.
 | `internal/server/run.go:793` | operator-configured public recovery kit (CWE-22) |
 | `internal/server/run.go:1491` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run.go:1684` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:2193` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:2203` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run_connectors_test.go:92` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |
@@ -4128,8 +4128,8 @@ not this file.
 | `internal/cli/certificate_key_attestation_test.go:90` | test writes under t.TempDir (CWE-22) |
 | `internal/cli/pcas_succession_approval_test.go:59` | test writes under t.TempDir |
 | `internal/cli/pcas_succession_approval_test.go:130` | test writes under t.TempDir |
-| `internal/config/config.go:5801` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/config/config.go:5820` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5802` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5821` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/connector/wasm/host/gen/main.go:36` | a developer tool reading the module the make target just built (CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:52` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:56` | a public digest at a fixed repository path (CWE-276, CWE-22). |

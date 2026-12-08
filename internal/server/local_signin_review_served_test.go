@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
@@ -686,14 +687,30 @@ func TestServedPreSessionHostChecks(t *testing.T) {
 
 // A container's pseudo-terminal is a log sink: the link goes to the file, not to stderr.
 func TestFirstRunInAContainerWithATerminalWritesTheFileUnlessAlways(t *testing.T) {
+	pod, err := config.Load(func(name string) string {
+		if name == "KUBERNETES_SERVICE_HOST" {
+			return "10.96.0.1"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, printLink string
+		kubernetes      bool
 		wantPrinted     bool
-	}{{"auto", "auto", false}, {"always", "always", true}} {
+	}{
+		{"auto", "auto", false, false},
+		{"always", "always", false, true},
+		{"pod auto", "auto", true, false},
+		{"pod always", "always", true, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lab := newFirstRunLab(t, func(s *FirstRunSettings) {
 				s.IsTerminal = func() bool { return true }
-				s.InContainer = func() bool { return true }
+				s.InContainer = func() bool { return !tc.kubernetes }
+				s.Setup.KubernetesPod = tc.kubernetes && pod.Setup.KubernetesPod
 				s.Setup.PrintLink = tc.printLink
 			})
 			if err := lab.runner().Run(t.Context()); err != nil {

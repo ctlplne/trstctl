@@ -86,6 +86,10 @@ type firstRunner struct {
 	protect  orchestrator.ResultProtector
 	logger   *slog.Logger
 	settings FirstRunSettings
+	// With a kernel-assigned port, the leader cannot issue a usable setup URL
+	// until the HTTP listener has published its address. Closing this channel
+	// also makes the address visible after a subsequent leader election.
+	listenerReady chan struct{}
 }
 
 func newFirstRunner(d Deps) *firstRunner {
@@ -120,15 +124,11 @@ func stderrIsTerminal() bool {
 	return err != nil || !os.SameFile(info, null)
 }
 
-// runningInContainer reports, conservatively, whether the process runs in a
-// container or under an orchestrator: Docker's or Podman's marker file, or a
-// Kubernetes service host. A container's pseudo-terminal (docker run -t,
+// runningInContainer checks Docker's and Podman's marker files.
+// A container's pseudo-terminal (docker run -t,
 // tty: true) is captured by the log driver, so it must not count as a person at
 // a terminal.
 func runningInContainer() bool {
-	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
-		return true
-	}
 	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
 		if _, err := os.Stat(marker); err == nil {
 			return true
@@ -142,6 +142,13 @@ func runningInContainer() bool {
 func (s *Server) RunFirstRun(ctx context.Context) {
 	if s.firstRun == nil {
 		return
+	}
+	if ready := s.firstRun.listenerReady; ready != nil {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return
+		}
 	}
 	delay := time.Second
 	for attempt := 1; attempt <= 5; attempt++ {
@@ -344,7 +351,7 @@ func (f *firstRunner) issueAndDeliver(ctx context.Context, tenantID string) erro
 
 	// A terminal inside a container is a log sink, not a person: print there only
 	// when setup.print_link=always asks for it; otherwise the link file is used.
-	terminal := !preseeded && set.PrintLink != config.SetupPrintLinkNever && f.settings.IsTerminal() && !f.settings.InContainer()
+	terminal := !preseeded && set.PrintLink != config.SetupPrintLinkNever && f.settings.IsTerminal() && !set.KubernetesPod && !f.settings.InContainer()
 	always := !preseeded && set.PrintLink == config.SetupPrintLinkAlways
 	writeFile := !preseeded && !terminal
 	if always {

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,18 +49,10 @@ type bareBinaryLab struct {
 
 func newBareBinaryLab(t *testing.T, bin string, extraEnv ...string) *bareBinaryLab {
 	t.Helper()
-	port := func() int {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = ln.Close() }()
-		return ln.Addr().(*net.TCPAddr).Port
-	}
-	lab := &bareBinaryLab{t: t, bin: bin, workdir: t.TempDir(), addr: fmt.Sprintf("127.0.0.1:%d", port())}
+	lab := &bareBinaryLab{t: t, bin: bin, workdir: t.TempDir()}
 	lab.env = []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir(), "LANG=en_US.UTF-8",
-		"TRSTCTL_SERVER_ADDR=" + lab.addr, fmt.Sprintf("TRSTCTL_POSTGRES_PORT=%d", port()),
+		"TRSTCTL_SERVER_ADDR=127.0.0.1:0",
 	}
 	if runtime.GOOS != "linux" {
 		lab.env = append(lab.env, "TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true")
@@ -98,7 +89,7 @@ func (l *bareBinaryLab) start() *labProcess {
 }
 
 // waitServing returns once the process prints that it serves, or fails if it exits first.
-func (p *labProcess) waitServing(t *testing.T) {
+func (p *labProcess) waitServing(t *testing.T) string {
 	t.Helper()
 	deadline := time.After(4 * time.Minute)
 	tick := time.NewTicker(250 * time.Millisecond)
@@ -111,8 +102,15 @@ func (p *labProcess) waitServing(t *testing.T) {
 			_ = p.cmd.Process.Kill()
 			t.Fatalf("control plane did not reach serving in time\n%s", p.out.String())
 		case <-tick.C:
-			if strings.Contains(p.out.String(), "serving the control plane") {
-				return
+			output := p.out.String()
+			if strings.Contains(output, "serving the control plane") {
+				for line := range strings.SplitSeq(output, "\n") {
+					var record struct{ Msg, Addr string }
+					if json.Unmarshal([]byte(line), &record) == nil && record.Msg == "control plane listener bound" {
+						return record.Addr
+					}
+				}
+				t.Fatal("serving process did not report its bound HTTP address")
 			}
 		}
 	}
@@ -235,7 +233,7 @@ func TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep(t *testing.T) {
 	// Second start: trust exists and matches, so nothing is provisioned again; the
 	// audit event for the now-existing tenant is recorded once.
 	second := lab.start()
-	second.waitServing(t)
+	lab.addr = second.waitServing(t)
 	if strings.Contains(second.out.String(), "signer trust provisioned automatically") {
 		t.Fatalf("second start provisioned trust again\n%s", second.out.String())
 	}
@@ -254,7 +252,7 @@ func TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep(t *testing.T) {
 
 	// Third start: a no-op, no second event.
 	third := lab.start()
-	third.waitServing(t)
+	lab.addr = third.waitServing(t)
 	if got := len(lab.autoProvisionedEvents(t, token)); got != 1 {
 		t.Fatalf("audit events after the third start = %d, want 1", got)
 	}
