@@ -22,8 +22,12 @@ if (( attempt <= FETCH_FAIL_UNTIL )); then
   printf 'incomplete' >"$output"
   exit 22
 fi
+if [[ "${FETCH_CENTRAL_UNAVAILABLE:-false}" == true && "$url" != https://maven-central.storage-download.googleapis.com/maven2/* ]]; then
+  printf 'rate limited' >"$output"
+  exit 22
+fi
 case "$url" in
-  https://repo1.maven.org/maven2/*|https://repo.maven.apache.org/maven2/*) printf 'fixture jar' >"$output" ;;
+  https://repo1.maven.org/maven2/*|https://repo.maven.apache.org/maven2/*|https://maven-central.storage-download.googleapis.com/maven2/*) printf 'fixture jar' >"$output" ;;
   *) exit 2 ;;
 esac
 SH
@@ -42,10 +46,18 @@ diff -u <(printf '%s\n' "$url" "https://repo.maven.apache.org/maven2/io/zonky/te
 [[ ! -e "$FETCH_SLEEPS" ]]
 
 rm -f "$FETCH_CALLS" "$scratch/fixture.jar"
-export FETCH_FAIL_UNTIL=2
+export FETCH_FAIL_UNTIL=0
+FETCH_CENTRAL_UNAVAILABLE=true PATH="$scratch:$PATH" "$here/fetch-maven-central-jar.sh" "$url" "$scratch/fixture.jar"
+[[ "$(cat "$scratch/fixture.jar")" == "fixture jar" ]]
+diff -u <(printf '%s\n' "$url" "https://repo.maven.apache.org/maven2/io/zonky/test/postgres/fixture.jar" "https://maven-central.storage-download.googleapis.com/maven2/io/zonky/test/postgres/fixture.jar") "$FETCH_CALLS"
+[[ ! -e "$FETCH_SLEEPS" ]]
+
+rm -f "$FETCH_CALLS" "$scratch/fixture.jar"
+export FETCH_FAIL_UNTIL=3
 PATH="$scratch:$PATH" "$here/fetch-maven-central-jar.sh" "$url" "$scratch/fixture.jar"
 [[ "$(cat "$scratch/fixture.jar")" == "fixture jar" ]]
-[[ "$(wc -l <"$FETCH_CALLS")" -eq 3 ]]
+[[ "$(wc -l <"$FETCH_CALLS")" -eq 4 ]]
+[[ "$(tail -1 "$FETCH_CALLS")" == "$url" ]]
 [[ "$(wc -l <"$FETCH_SLEEPS")" -eq 1 ]]
 
 rm -f "$FETCH_CALLS" "$FETCH_SLEEPS" "$scratch/fixture.jar"
@@ -54,7 +66,7 @@ if PATH="$scratch:$PATH" "$here/fetch-maven-central-jar.sh" "$url" "$scratch/fix
   echo "an incomplete download succeeded" >&2
   exit 1
 fi
-[[ "$(wc -l <"$FETCH_CALLS")" -eq 12 ]]
+[[ "$(wc -l <"$FETCH_CALLS")" -eq 18 ]]
 [[ "$(wc -l <"$FETCH_SLEEPS")" -eq 5 ]]
 [[ ! -e "$scratch/fixture.jar" ]]
 grep -q 'did not provide the committed coordinate' "$scratch/exhausted.out"

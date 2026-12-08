@@ -19,13 +19,14 @@ download() {
 }
 
 mirror="https://repo.maven.apache.org/maven2/${url#https://repo1.maven.org/maven2/}"
-# The two official hosts can both rate-limit a burst of CI workers. Retry the
-# same coordinate with bounded backoff; the caller still verifies its pin.
+google_mirror="https://maven-central.storage-download.googleapis.com/maven2/${url#https://repo1.maven.org/maven2/}"
+# Central's two endpoints can share a rate limit. Google's hosted Maven
+# Central mirror serves the same coordinate from independent infrastructure.
 for delay in 0 15 30 60 120 240; do
   if (( delay > 0 )); then
     sleep "$((delay + RANDOM % 10))"
   fi
-  for source in "$url" "$mirror"; do
+  for source in "$url" "$mirror" "$google_mirror"; do
     if download "$source"; then
       exit 0
     fi

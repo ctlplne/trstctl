@@ -53,8 +53,8 @@ mkdir -p "$archWorkdir"
 jar="$archWorkdir/embedded-postgres-${arch}-${ver}.jar"
 
 echo ">> downloading PostgreSQL ${ver} (${arch}) binary: ${url}"
-# Both Maven Central hosts serve the same coordinate. Keep the committed hash
-# check below as the authority whichever host responds.
+# Every mirror serves the same coordinate. Verify the committed JAR digest
+# before opening its contents, then verify the independent runtime archive pin.
 "$here/fetch-maven-central-jar.sh" "$url" "$jar"
 
 gotJar="$(sha256sum "$jar" | awk '{print $1}')"
