@@ -86,7 +86,14 @@ func (s *Store) LastSuccessfulHostDeployEvidence(ctx context.Context, tenantID, 
 	var deliveredAt time.Time
 	found := false
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx,
+		// The reference form of a key names its job by the tenant's keyed
+		// reference, which only the application can compute: hand the SQL the
+		// references of this target's host renewal jobs.
+		refIDs, refTexts, err := agentCSRTargetJobRefsTx(ctx, tx, tenantID, targetID)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx,
 			`WITH host_jobs AS (
 			     SELECT job.id, job.destination, job.payload, job.claim_attempts,
 			            job.claimed_by_agent_id, job.delivered_at
@@ -109,7 +116,12 @@ func (s *Store) LastSuccessfulHostDeployEvidence(ctx context.Context, tenantID, 
 			                  FROM certificates cert
 			                 WHERE cert.tenant_id = $1
 				   AND (cert.issuance_idempotency_key LIKE format('agentcsr:%s:0:%%', job.id)
-				     OR cert.issuance_idempotency_key LIKE format('agentcsr:%s:%s:%%', job.id, job.claim_attempts))
+				     OR cert.issuance_idempotency_key LIKE format('agentcsr:%s:%s:%%', job.id, job.claim_attempts)
+				     OR (split_part(cert.issuance_idempotency_key, ':', 1) = 'agentcsr'
+				         AND split_part(cert.issuance_idempotency_key, ':', 2) = 'v2'
+				         AND split_part(cert.issuance_idempotency_key, ':', 3) =
+				             (SELECT m.ref FROM unnest($3::bigint[], $4::text[]) AS m(id, ref) WHERE m.id = job.id)
+				         AND split_part(cert.issuance_idempotency_key, ':', 4) IN ('0', job.claim_attempts::text)))
 			                 ORDER BY cert.created_at DESC, cert.id DESC
 			                 LIMIT 1
 			              ), '')
@@ -120,7 +132,7 @@ func (s *Store) LastSuccessfulHostDeployEvidence(ctx context.Context, tenantID, 
 			 SELECT claimed_by_agent_id::text, identity_id, fingerprint, id, delivered_at
 			   FROM routed
 			  ORDER BY delivered_at DESC, id DESC
-			  LIMIT 1`, tenantID, targetID).Scan(&out.AgentID, &out.IdentityID, &out.Fingerprint, &currentJobID, &deliveredAt)
+			  LIMIT 1`, tenantID, targetID, refIDs, refTexts).Scan(&out.AgentID, &out.IdentityID, &out.Fingerprint, &currentJobID, &deliveredAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -888,14 +900,20 @@ func (s *Store) AgentJobSignedOtherCSR(ctx context.Context, tenantID string, job
 		allowedKeys = append(allowedKeys, idempotencyKey+":external-ca:"+externalCAID)
 	}
 	signed := false
+	// Whole job segments, both shapes. A nil reference (a job that cannot be
+	// referenced) matches no reference-shaped key.
+	legacySegment, refSegment := agentCSRJobKeyArgs(tenantID, jobID)
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT EXISTS (
 			    SELECT 1 FROM certificates
 			     WHERE tenant_id = $1
-			       AND issuance_idempotency_key LIKE $2
+			       AND split_part(issuance_idempotency_key, ':', 1) = 'agentcsr'
+			       AND (split_part(issuance_idempotency_key, ':', 2) = $2
+			         OR (split_part(issuance_idempotency_key, ':', 2) = 'v2'
+			             AND split_part(issuance_idempotency_key, ':', 3) = $4::text))
 			       AND NOT (issuance_idempotency_key = ANY($3::text[]))
-			 )`, tenantID, fmt.Sprintf("agentcsr:%d:%%", jobID), allowedKeys).Scan(&signed)
+			 )`, tenantID, legacySegment, allowedKeys, refSegment).Scan(&signed)
 	})
 	return signed, err
 }
@@ -908,12 +926,16 @@ func (s *Store) AgentJobSignedOtherCSR(ctx context.Context, tenantID string, job
 // for the job, and more than one request fails closed: a job signs one.
 func (s *Store) AgentJobSignedRequestKey(ctx context.Context, tenantID string, jobID int64) (string, bool, error) {
 	var keys []string
+	legacySegment, refSegment := agentCSRJobKeyArgs(tenantID, jobID)
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT DISTINCT split_part(issuance_idempotency_key, ':external-ca:', 1)
 			   FROM certificates
 			  WHERE tenant_id = $1
-			    AND issuance_idempotency_key LIKE $2`, tenantID, fmt.Sprintf("agentcsr:%d:%%", jobID))
+			    AND split_part(issuance_idempotency_key, ':', 1) = 'agentcsr'
+			    AND (split_part(issuance_idempotency_key, ':', 2) = $2
+			      OR (split_part(issuance_idempotency_key, ':', 2) = 'v2'
+			          AND split_part(issuance_idempotency_key, ':', 3) = $3::text))`, tenantID, legacySegment, refSegment)
 		if err != nil {
 			return err
 		}
@@ -1093,4 +1115,41 @@ func (s *Store) CountLiveAgentClaims(ctx context.Context, tenantID, agentID stri
 			    AND claim_expires_at > $3`, tenantID, agentID, now.UTC()).Scan(&held)
 	})
 	return held, err
+}
+
+// AgentCSRKeyRecorded reports whether a certificate was recorded under the
+// agent CSR key exactly, or under it with an external authority's namespace
+// (":external-ca:<authority>"). The match is exact text; no wildcard is read
+// from the key.
+func (s *Store) AgentCSRKeyRecorded(ctx context.Context, tenantID, key string) (bool, error) {
+	if strings.TrimSpace(key) == "" {
+		return false, nil
+	}
+	found := false
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT EXISTS (
+			    SELECT 1 FROM certificates
+			     WHERE tenant_id = $1
+			       AND (issuance_idempotency_key = $2
+			         OR starts_with(issuance_idempotency_key, $2 || ':external-ca:'))
+			 )`, tenantID, key).Scan(&found)
+	})
+	return found, err
+}
+
+// IdempotencyKeysExist reports whether a row exists, in any state (claimed,
+// completed or indeterminate), for any of the exact keys. It reads existence
+// only; no result is opened.
+func (s *Store) IdempotencyKeysExist(ctx context.Context, tenantID string, keys ...string) (bool, error) {
+	if len(keys) == 0 {
+		return false, nil
+	}
+	found := false
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM idempotency_keys WHERE tenant_id = $1 AND key = ANY($2::text[]))`,
+			tenantID, keys).Scan(&found)
+	})
+	return found, err
 }

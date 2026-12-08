@@ -912,6 +912,9 @@ func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBind
 		// strands this retained external leaf behind the shared watermark.
 		err = orchestrator.NewOrchestrator(s.log, s.store, s.outbox).RecordCertificateEvent(ctx, events.Event{
 			ID: eventID, Type: projections.EventCertificateRecorded, TenantID: tenantID, Data: payload,
+			// A host CSR key that names its job by the tenant's reference
+			// records at the reference version (C0543).
+			SchemaVersion: projections.CertificateRecordingSchema(events.DefaultSchemaVersion, key),
 		})
 		if err != nil {
 			return err

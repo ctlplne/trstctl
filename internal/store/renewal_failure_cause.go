@@ -54,8 +54,9 @@ func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 		`SELECT status, COALESCE(last_error, '') FROM outbox
 		  WHERE tenant_id = $1 AND destination = 'external-ca.issue'
 		    AND split_part(idempotency_key, ':', 1) = 'agentcsr'
-		    AND split_part(idempotency_key, ':', 2) = $2
-		  ORDER BY id DESC LIMIT 1`, tenantID, job).Scan(&status, &class)
+		    AND (split_part(idempotency_key, ':', 2) = $2
+		      OR (split_part(idempotency_key, ':', 2) = 'v2' AND split_part(idempotency_key, ':', 3) = $3::text))
+		  ORDER BY id DESC LIMIT 1`, tenantID, job, agentCSRRefArg(tenantID, jobID)).Scan(&status, &class)
 	switch {
 	case err == nil && status == "delivered":
 		return RenewalCauseIssuedNotServing, nil
@@ -68,7 +69,9 @@ func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM certificates
 		   WHERE tenant_id = $1 AND split_part(issuance_idempotency_key, ':', 1) = 'agentcsr'
-		     AND split_part(issuance_idempotency_key, ':', 2) = $2)`, tenantID, job).Scan(&signed); err != nil {
+		     AND (split_part(issuance_idempotency_key, ':', 2) = $2
+		       OR (split_part(issuance_idempotency_key, ':', 2) = 'v2'
+		           AND split_part(issuance_idempotency_key, ':', 3) = $3::text)))`, tenantID, job, agentCSRRefArg(tenantID, jobID)).Scan(&signed); err != nil {
 		return "", err
 	}
 	if signed {

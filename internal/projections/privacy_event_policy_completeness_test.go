@@ -249,7 +249,7 @@ func TestShortSubjectDoesNotCollideWithOpaqueKnownSchemaValues(t *testing.T) {
 					data = []byte(mustPrivacyFixtureJSON(t, privacyIdentityTransitionV1{IdentityID: "identity", From: "issued", To: "deployed"}))
 				case LifecycleEventSchemaVersion:
 					data = []byte(mustPrivacyFixtureJSON(t, privacyIdentityTransitionV2{privacyIdentityTransitionV1: privacyIdentityTransitionV1{IdentityID: "identity", From: "issued", To: "deployed"}, IdempotencyKey: "stable"}))
-				case LifecycleSideEffectEventSchemaVersion:
+				case LifecycleSideEffectEventSchemaVersion, LifecycleRenewalFailureRefEventSchemaVersion:
 					data = []byte(mustPrivacyFixtureJSON(t, privacyIdentityTransitionV3{privacyIdentityTransitionV2: privacyIdentityTransitionV2{privacyIdentityTransitionV1: privacyIdentityTransitionV1{IdentityID: "identity", From: "issued", To: "deployed"}}}))
 				case LifecycleApprovalEventSchemaVersion:
 					data = []byte(mustPrivacyFixtureJSON(t, privacyIdentityTransitionV4{privacyIdentityTransitionV3: privacyIdentityTransitionV3{privacyIdentityTransitionV2: privacyIdentityTransitionV2{privacyIdentityTransitionV1: privacyIdentityTransitionV1{IdentityID: "identity", From: "issued", To: "deployed"}}}, Approval: &store.OperationApprovalUse{}}))

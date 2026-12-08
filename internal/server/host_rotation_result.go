@@ -93,7 +93,7 @@ func (a *agentService) recordHostRotationResultLocked(ctx context.Context, tenan
 	}
 	cert, err := a.store.GetCertificateByFingerprint(ctx, tenantID, delivery.Fingerprint)
 	if err != nil || cert.ReplacesID == nil || *cert.ReplacesID != predecessor.ID ||
-		!hostCSRKeyMatchesClaim(cert.IssuanceIdempotencyKey, job.ID, job.Attempt) {
+		!hostCSRKeyMatchesClaim(tenantID, cert.IssuanceIdempotencyKey, job.ID, job.Attempt) {
 		return errors.New("host rotation successor was not issued for this job and predecessor")
 	}
 	// C0543: a receipt an older replica retained carries the raw-row ID form.

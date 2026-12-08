@@ -111,7 +111,7 @@ func (o *Orchestrator) applianceKeyObjectFor(ctx context.Context, tenantID, targ
 	if cert.KeyOrigin != string(custody.OriginAppliance) {
 		return "", nil
 	}
-	jobID, ok := store.AgentCSRJobID(cert.IssuanceIdempotencyKey)
+	jobID, ok := store.AgentCSRJobID(tenantID, cert.IssuanceIdempotencyKey)
 	// The relay named the object after the job ID it was given, which is the
 	// tenant's scrambling of the row (M0067).
 	object := connector.ApplianceKeyObjectName(targetID, tenantview.MaskID(tenantID, tenantview.OutboxID, jobID))

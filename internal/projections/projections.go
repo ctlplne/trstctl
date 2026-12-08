@@ -210,21 +210,29 @@ const (
 	CertificateValidityEventSchemaVersion = 4
 	// CertificateObservationEventSchemaVersion records imports without claiming a mint.
 	CertificateObservationEventSchemaVersion = 5
-	EventCertificateRevoked                  = "certificate.revoked"
-	EventKeyCompromiseCAEffectCompleted      = "identity.key_compromise_ca_effect_completed"
-	EventKeyCompromiseEffectRetried          = "identity.key_compromise_effect_retried"
-	EventCertificateSuperseded               = "certificate.superseded"
-	EventCertificateReprotectionCutover      = "certificate.reprotection_cutover"
-	EventCAIssuedCertificate                 = caevent.EventCAIssuedCertificate
-	EventCACertificateInventoryRecovered     = caevent.EventCACertificateInventoryRecovered
-	EventCACertificateRevoked                = "ca.certificate.revoked"
-	EventCACeremonyStarted                   = "ca.ceremony.started"
-	EventCACeremonyApproved                  = "ca.ceremony.approved"
-	EventCACeremonyCancelled                 = "ca.ceremony.cancelled"
-	EventCARootCreated                       = "ca.root.created"
-	EventCAAuthorityImported                 = caevent.EventCAAuthorityImported
-	EventCAAuthorityRotated                  = "ca.authority.rotated"
-	EventCAAuthorityRekeyed                  = caevent.EventCAAuthorityRekeyed
+	// CertificateAgentCSRRefSchemaVersion is the host agent's CSR certificate
+	// whose issuance_idempotency_key names its job by the tenant's keyed
+	// reference (agentcsr:v2:<ref>:<slot>:<digest>), never by the raw outbox
+	// row ID (C0543, M0067). Its field set is version 4's, with the validity
+	// anchor optional. The key is strict in both directions: version 6 carries
+	// the reference shape, and no earlier version may. Earlier versions keep
+	// their legacy key (agentcsr:<job>:...) for replay.
+	CertificateAgentCSRRefSchemaVersion  = 6
+	EventCertificateRevoked              = "certificate.revoked"
+	EventKeyCompromiseCAEffectCompleted  = "identity.key_compromise_ca_effect_completed"
+	EventKeyCompromiseEffectRetried      = "identity.key_compromise_effect_retried"
+	EventCertificateSuperseded           = "certificate.superseded"
+	EventCertificateReprotectionCutover  = "certificate.reprotection_cutover"
+	EventCAIssuedCertificate             = caevent.EventCAIssuedCertificate
+	EventCACertificateInventoryRecovered = caevent.EventCACertificateInventoryRecovered
+	EventCACertificateRevoked            = "ca.certificate.revoked"
+	EventCACeremonyStarted               = "ca.ceremony.started"
+	EventCACeremonyApproved              = "ca.ceremony.approved"
+	EventCACeremonyCancelled             = "ca.ceremony.cancelled"
+	EventCARootCreated                   = "ca.root.created"
+	EventCAAuthorityImported             = caevent.EventCAAuthorityImported
+	EventCAAuthorityRotated              = "ca.authority.rotated"
+	EventCAAuthorityRekeyed              = caevent.EventCAAuthorityRekeyed
 	// EventCAAuthorityRevoked records the administrative revocation of a
 	// signer-backed CA authority's key (A128).
 	EventCAAuthorityRevoked             = "ca.authority.revoked"
@@ -7572,8 +7580,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: %s observation marker/schema mismatch", e.Type)
 		}
 		anchoredSchema := schemaVersionOf(e) == CertificateValidityEventSchemaVersion
-		if (pl.ValidityAnchor != nil) != anchoredSchema {
+		if (pl.ValidityAnchor != nil) != anchoredSchema && schemaVersionOf(e) != CertificateAgentCSRRefSchemaVersion {
 			return fmt.Errorf("projections: %s validity anchor/schema mismatch", e.Type)
+		}
+		if err := validateCertificateAgentCSRKeySchema(e, pl); err != nil {
+			return err
 		}
 		approvedSchema := schemaVersionOf(e) == CertificateApprovalEventSchemaVersion
 		if (pl.Approval != nil) != approvedSchema || (pl.ApprovalBinding != nil) != approvedSchema {

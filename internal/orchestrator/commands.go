@@ -3345,8 +3345,11 @@ func certificateRecordingSchema(in store.Certificate) int {
 	if in.ObservationOnly {
 		return projections.CertificateObservationEventSchemaVersion
 	}
+	base := events.DefaultSchemaVersion
 	if in.ValidityAnchor != nil {
-		return projections.CertificateValidityEventSchemaVersion
+		base = projections.CertificateValidityEventSchemaVersion
 	}
-	return events.DefaultSchemaVersion
+	// A host CSR key that names its job by the tenant's reference records at
+	// the reference version (C0543).
+	return projections.CertificateRecordingSchema(base, in.IssuanceIdempotencyKey)
 }

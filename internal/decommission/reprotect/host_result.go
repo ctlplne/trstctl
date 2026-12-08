@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -62,7 +61,7 @@ func AuthorizeVerifiedHostResult(ctx context.Context, st *corestore.Store, log *
 	}
 	if cert.Status != "active" || cert.KeyOrigin != "host_agent" ||
 		cert.IssuanceIdempotencyKey == "" ||
-		!strings.HasPrefix(cert.IssuanceIdempotencyKey, fmt.Sprintf("agentcsr:%d:0:", jobID)) {
+		!corestore.AgentCSRKeyMatches(tenantID, cert.IssuanceIdempotencyKey, jobID, 0) {
 		return corestore.CertificateReprotectionCutover{}, ErrCredentialPlanTargetChanged
 	}
 	info, err := certinfo.Inspect(cert.CertificateDER)

@@ -1782,7 +1782,7 @@ func (a *agentService) validateCertificateCustodyReceipt(ctx context.Context, in
 	cert, err := a.store.GetCertificateByFingerprint(ctx, info.TenantID, req.CredentialFingerprint)
 	if err != nil || cert.KeyOrigin != string(origin) ||
 		cert.KeyGeneratedBy != info.CommonName ||
-		!hostCSRKeyMatchesClaim(cert.IssuanceIdempotencyKey, req.JobID, req.Attempt) {
+		!hostCSRKeyMatchesClaim(info.TenantID, cert.IssuanceIdempotencyKey, req.JobID, req.Attempt) {
 		return "certificate custody names no certificate issued for this renewal attempt"
 	}
 	return ""
@@ -1792,11 +1792,12 @@ func (a *agentService) validateCertificateCustodyReceipt(ctx context.Context, in
 // even when the lease is reclaimed. A certificate signed by an older binary
 // may use the exact current claim attempt instead. Both forms still bind the
 // signed report's fingerprint to this job; another job or old claim cannot pass.
-func hostCSRKeyMatchesClaim(key string, jobID int64, attempt int) bool {
-	if strings.HasPrefix(key, fmt.Sprintf("agentcsr:%d:0:", jobID)) {
+func hostCSRKeyMatchesClaim(tenantID, key string, jobID int64, attempt int) bool {
+	// Whole segments in both key shapes (legacy raw job, tenant reference).
+	if store.AgentCSRKeyMatches(tenantID, key, jobID, 0) {
 		return true
 	}
-	return attempt > 0 && strings.HasPrefix(key, fmt.Sprintf("agentcsr:%d:%d:", jobID, attempt))
+	return attempt > 0 && store.AgentCSRKeyMatches(tenantID, key, jobID, attempt)
 }
 
 // attachJobReceipt adds the verified receipt to an event payload.

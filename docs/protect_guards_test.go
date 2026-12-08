@@ -2384,15 +2384,19 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 			"hostaccounts.RotationObservationSourceID(tenantID, jobID, attempt)",
 		},
 		"../internal/projections/projections.go": {
+			"CertificateAgentCSRRefSchemaVersion = 6",
+			"validateCertificateAgentCSRKeySchema(e, pl)",
 			"knownSchemaVersions[EventCertificateCustodyAttested][CertificateCustodyAttestedRefSchemaVersion] = true",
 			"JobRef int64 `json:\"job_id\"`",
 			"pl.Job(e.TenantID, schemaVersionOf(e))",
 		},
 		"../internal/orchestrator/commands.go": {
+			"projections.CertificateRecordingSchema(base, in.IssuanceIdempotencyKey)",
 			"CertificateCustodyAttestationEventIDRef(tenantID, in.Fingerprint, jobRow, in.Attempt)",
 			"SchemaVersion: projections.CertificateCustodyAttestedRefSchemaVersion",
 		},
 		"../internal/server/agent_jobs.go": {
+			"store.AgentCSRKeyMatches(tenantID, key, jobID, 0)",
 			"JobRef: projections.EventOutboxRef(info.TenantID, req.JobID)",
 		},
 		"../internal/server/host_rotation_result.go": {
@@ -2423,6 +2427,34 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		},
 		"../internal/api/notifications.go": {
 			"shownRenewalAlertJobID(row.TenantID, alert)",
+		},
+		// A host CSR's issuance key names its job by the tenant's reference
+		// (agentcsr:v2:<ref>:...) and records at its own schema version; the
+		// legacy key is found first so a retry across the upgrade mints nothing.
+		"../internal/projections/certificate_agentcsr_ref.go": {
+			"knownSchemaVersions[EventCertificateRecorded][CertificateAgentCSRRefSchemaVersion] = true",
+			"validateCertificateAgentCSRKeySchema(e events.Event, pl CertificateRecorded)",
+			"copyCertificateAgentCSRPolicies[V any]",
+		},
+		"../internal/projections/zz_privacy_event_policies.go": {
+			"copyCertificateAgentCSRPolicies(policies)",
+			"copyCertificateAgentCSRPolicies(shapes)",
+		},
+		"../internal/ca/issuance.go": {
+			"projections.CertificateRecordingSchema(events.DefaultSchemaVersion, key)",
+		},
+		"../internal/server/issuance_agent_csr.go": {
+			"d.agentCSRIdempotencyKey(ctx, tenantID, jobID, issuanceSlot,",
+			"store.AgentCSRLegacyKey(jobID, slot, digest)",
+			"d.store.AgentCSRKeyRecorded(ctx, tenantID, legacyKey)",
+			"d.store.IdempotencyKeysExist(ctx, tenantID, legacyKey,",
+		},
+		"../internal/store/agent_csr_issuance_key.go": {
+			"func AgentCSRKey(tenantID string, jobID int64, slot int, digest string) (string, bool)",
+			"func AgentCSRKeyMatches(tenantID, key string, jobID int64, slot int) bool",
+		},
+		"../internal/decommission/reprotect/host_result.go": {
+			"corestore.AgentCSRKeyMatches(tenantID, cert.IssuanceIdempotencyKey, jobID, 0)",
 		},
 	}
 	for file, wants := range jobRefGuards {

@@ -22,6 +22,21 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 		return nil, fmt.Errorf("store: certificate binding page exceeds 1000 records")
 	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		// A reference-shaped key names its job by the tenant's keyed
+		// reference; the SQL below joins on the job's raw ID, so hand it the
+		// jobs these certificates' keys name.
+		keyRows, err := tx.Query(ctx, `SELECT COALESCE(issuance_idempotency_key, '') FROM certificates
+            WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND issuance_idempotency_key LIKE 'agentcsr:v2:%'`, tenantID, certificateIDs)
+		if err != nil {
+			return err
+		}
+		keys, err := pgx.CollectRows(keyRows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
             SELECT id, fingerprint, issuance_idempotency_key FROM certificates
             WHERE tenant_id=$1 AND id=ANY($2::uuid[])
@@ -44,8 +59,7 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
             SELECT c.id, j.payload FROM selected c
             JOIN retained_jobs j ON j.destination='endpoint.renew'
              AND j.required_agent_role='host'
-             AND split_part(c.issuance_idempotency_key,':',2)=j.job_id
-            WHERE c.issuance_idempotency_key LIKE 'agentcsr:%:%'
+             AND `+agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.job_id")+`
         ), bindings AS MATERIALIZED (
             SELECT c.id AS certificate_id, t.identity_id::text FROM selected c
             JOIN retained_transitions t ON c.issuance_idempotency_key=t.request_key

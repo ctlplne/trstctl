@@ -58,8 +58,10 @@ func (s *Store) RecallHeldHostJob(ctx context.Context, tenantID, idempotencyKey 
 			  WHERE tenant_id = $1 AND destination = 'external-ca.issue'
 			    AND status = 'pending' AND delivered_at IS NULL
 			    AND split_part(idempotency_key, ':', 1) = 'agentcsr'
-			    AND split_part(idempotency_key, ':', 2) = $2`,
-			tenantID, strconv.FormatInt(id, 10), OutboxStatusCancelled, OutboxLastErrorHeldForAcknowledgment)
+			    AND (split_part(idempotency_key, ':', 2) = $2
+			      OR (split_part(idempotency_key, ':', 2) = 'v2'
+			          AND split_part(idempotency_key, ':', 3) = $5::text))`,
+			tenantID, strconv.FormatInt(id, 10), OutboxStatusCancelled, OutboxLastErrorHeldForAcknowledgment, agentCSRRefArg(tenantID, id))
 		return err
 	})
 	return recalled, err

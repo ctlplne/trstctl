@@ -4,7 +4,6 @@ package store
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -66,18 +65,17 @@ func (s *Store) SupersedeFailedHostRenewalTx(ctx context.Context, tx pgx.Tx, ten
 	// The signing request of an agent CSR is keyed agentcsr:<job>:...; one
 	// still waiting for a worker is withdrawn. One a worker holds is left to
 	// finish: it may already be at the certificate authority.
-	jobs := make([]string, len(ended))
-	for i, id := range ended {
-		jobs[i] = strconv.FormatInt(id, 10)
-	}
+	jobs, jobRefs := agentCSRJobsKeyArgs(tenantID, ended)
 	if _, err := tx.Exec(ctx,
 		`UPDATE outbox
 		    SET status = $3, last_error = $4, worker_id = NULL, lease_until = NULL
 		  WHERE tenant_id = $1 AND destination = 'external-ca.issue'
 		    AND status = 'pending' AND delivered_at IS NULL
 		    AND split_part(idempotency_key, ':', 1) = 'agentcsr'
-		    AND split_part(idempotency_key, ':', 2) = ANY($2::text[])`,
-		tenantID, jobs, OutboxStatusCancelled, OutboxLastErrorSupersededByRetry); err != nil {
+		    AND (split_part(idempotency_key, ':', 2) = ANY($2::text[])
+		      OR (split_part(idempotency_key, ':', 2) = 'v2'
+		          AND split_part(idempotency_key, ':', 3) = ANY($5::text[])))`,
+		tenantID, jobs, OutboxStatusCancelled, OutboxLastErrorSupersededByRetry, jobRefs); err != nil {
 		return nil, err
 	}
 	return ended, nil

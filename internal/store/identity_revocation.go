@@ -9,7 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const identityRevocationBinding = `(
+// identityRevocationBinding joins a certificate to an identity by exact issuance
+// or delivery evidence. The agent CSR key matches by whole segment in both its
+// shapes; callers first hand the transaction the identity's job references
+// (agentCSRRefsForIdentityTx).
+var identityRevocationBinding = `(
     EXISTS (SELECT 1 FROM connector_delivery_receipts r
      WHERE r.tenant_id=$1 AND r.identity_id=$2 AND r.fingerprint=certificates.fingerprint
       AND COALESCE(certificates.issuance_idempotency_key,'') NOT LIKE 'host-adopted:%'
@@ -26,7 +30,7 @@ const identityRevocationBinding = `(
      WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
       AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'=$2::text
       AND ((j.destination='endpoint.renew' AND j.required_agent_role IN ('host','network')
-       AND certificates.issuance_idempotency_key LIKE 'agentcsr:' || j.id::text || ':%')
+       AND ` + agentCSRKeyJoinSQL("certificates.issuance_idempotency_key", "j.id::text") + `)
        OR (j.destination='ca.issue' AND certificates.issuance_idempotency_key='issue:' || j.idempotency_key)
        OR (j.destination='ca.renew' AND certificates.issuance_idempotency_key='renew:' || j.idempotency_key)))
    )`
@@ -36,6 +40,9 @@ const identityRevocationBinding = `(
 func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID, identityID, fingerprint string) (bool, error) {
 	var found bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := agentCSRRefsForFingerprintTx(ctx, tx, tenantID, fingerprint); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates c
    WHERE c.tenant_id=$1 AND c.fingerprint=$3 AND (
      EXISTS (SELECT 1 FROM connector_delivery_receipts r
@@ -53,7 +60,7 @@ func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID,
        WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
          AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'<>$2::text
          AND ((j.destination='endpoint.renew' AND j.required_agent_role IN ('host','network')
-           AND c.issuance_idempotency_key LIKE 'agentcsr:' || j.id::text || ':%')
+           AND `+agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.id::text")+`)
            OR (j.destination='ca.issue' AND c.issuance_idempotency_key='issue:' || j.idempotency_key)
            OR (j.destination='ca.renew' AND c.issuance_idempotency_key='renew:' || j.idempotency_key)))
    ))`, tenantID, identityID, fingerprint).Scan(&found)
@@ -71,6 +78,9 @@ func (s *Store) IdentityRevocationCertificates(ctx context.Context, tenantID, id
 	}
 	var out []Certificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
    WHERE tenant_id=$1 AND status <> 'revoked' AND `+identityRevocationBinding+`
    ORDER BY created_at,id LIMIT $3`, tenantID, identityID, limit)
@@ -108,6 +118,9 @@ func (s *Store) IdentityRevocationCertificatesPage(ctx context.Context, tenantID
 	}
 	var out []Certificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
    WHERE tenant_id=$1 AND status <> 'revoked' AND `+identityRevocationBinding+`
      AND ($3::timestamptz IS NULL OR (created_at,id) < ($3::timestamptz,$4::uuid))
@@ -133,6 +146,9 @@ func (s *Store) IdentityRevocationCertificatesPage(ctx context.Context, tenantID
 func (s *Store) IdentityHasRevocationEvidence(ctx context.Context, tenantID, identityID string) (bool, error) {
 	var found bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates
    WHERE tenant_id=$1 AND `+identityRevocationBinding+`)`, tenantID, identityID).Scan(&found)
 	})
@@ -146,6 +162,9 @@ func (s *Store) IdentityHasRevocationEvidence(ctx context.Context, tenantID, ide
 func (s *Store) IdentityOwnsCertificateFingerprintTx(ctx context.Context, tx pgx.Tx,
 	tenantID, identityID, fingerprint string) (bool, error) {
 	var found bool
+	if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
+		return false, err
+	}
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates
 	  WHERE tenant_id=$1 AND fingerprint=$3 AND `+identityRevocationBinding+`)`,
 		tenantID, identityID, fingerprint).Scan(&found)
@@ -163,6 +182,9 @@ func (s *Store) IdentityOwnsCertificateFingerprintTx(ctx context.Context, tx pgx
 func (s *Store) IdentityHostedCertificateFingerprintTx(ctx context.Context, tx pgx.Tx,
 	tenantID, identityID, fingerprint string) (bool, error) {
 	var found bool
+	if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
+		return false, err
+	}
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates
 	  WHERE tenant_id=$1 AND fingerprint=$3 AND (`+identityRevocationBinding+`
 	    OR EXISTS (SELECT 1 FROM connector_delivery_receipts r

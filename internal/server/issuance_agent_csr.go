@@ -264,7 +264,10 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 	// attempts too: a lost reply after the CA append cannot mint a second leaf
 	// when the same durable job is claimed again.
 	issuanceSlot := 0
-	idemKey := fmt.Sprintf("agentcsr:%d:%d:%s", jobID, issuanceSlot, crypto.SHA256Hex(csrDER)[:16])
+	idemKey, err := d.agentCSRIdempotencyKey(ctx, tenantID, jobID, issuanceSlot, crypto.SHA256Hex(csrDER)[:16])
+	if err != nil {
+		return nil, err
+	}
 
 	if err := d.checkAgentCSRRequestBinding(ctx, tenantID, jobID, idemKey, intent); err != nil {
 		return nil, err
@@ -745,4 +748,58 @@ func (s *Server) signAgentSubjectCSR(
 			"this control plane has no issuing CA, so it cannot sign a host-generated request")
 	}
 	return d.signAgentSubjectCSR(ctx, tenantID, agentName, job, jobID, csrDER, keyAttestation, permitted, attempt)
+}
+
+// agentCSRIdempotencyKey is the key one host CSR is signed, retried and
+// recorded under. A new signing names the job by the tenant's keyed reference
+// (agentcsr:v2:<ref>:<slot>:<digest>), so the certificate row and the
+// tenant-readable certificate.recorded event carry no raw outbox row (C0543,
+// M0067).
+//
+// The key an earlier release used (agentcsr:<job>:<slot>:<digest>, the raw row)
+// is looked up first. If a certificate was recorded under it, or its
+// idempotency record exists in any state (claimed, signing, indeterminate,
+// completed), the request is the same signing the earlier release began: the
+// retained leaf template, the signer's operation and the recorded result all
+// live under that key, so the legacy key is returned and the retry replays that
+// work. Only a request with no trace under the legacy key is a new signing and
+// takes the reference key. Both lookups are exact-key reads. Callers hold the
+// identity's issuance fence, so two replicas cannot choose different keys for
+// one job at the same time.
+func (d *issuanceDispatcher) agentCSRIdempotencyKey(ctx context.Context, tenantID string, jobID int64, slot int, digest string) (string, error) {
+	refKey, ok := store.AgentCSRKey(tenantID, jobID, slot, digest)
+	if !ok {
+		return "", status.Error(codes.FailedPrecondition, "this renewal job cannot be given a tenant reference; nothing was signed")
+	}
+	legacyKey := store.AgentCSRLegacyKey(jobID, slot, digest)
+	recorded, err := d.store.AgentCSRKeyRecorded(ctx, tenantID, legacyKey)
+	if err != nil {
+		return "", status.Errorf(codes.Internal, "look up a signing begun by an earlier release: %v", err)
+	}
+	if recorded {
+		return legacyKey, nil
+	}
+	// A signing that began without recording its certificate leaves the
+	// retained leaf template (the serial and times the leaf is signed with)
+	// under the legacy key: retrying under another key would sign a second,
+	// different certificate for the same CSR.
+	legacyLeaf := leafCommand{tenantID: tenantID, key: legacyKey}
+	traced, err := d.store.IdempotencyKeysExist(ctx, tenantID, legacyKey,
+		legacyLeaf.preparationKey("leaf-template:v1:"), legacyLeaf.preparationKey("leaf-subject:v1:"))
+	if err != nil {
+		return "", status.Errorf(codes.Internal, "look up a signing begun by an earlier release: %v", err)
+	}
+	if traced {
+		return legacyKey, nil
+	}
+	result, err := d.idem.Result(ctx, tenantID, legacyKey)
+	secret.Wipe(result)
+	switch {
+	case err == nil, errors.Is(err, orchestrator.ErrInProgress), errors.Is(err, orchestrator.ErrEffectIndeterminate),
+		errors.Is(err, orchestrator.ErrIdempotencyConflict):
+		return legacyKey, nil
+	case errors.Is(err, orchestrator.ErrIdempotencyNotFound):
+		return refKey, nil
+	}
+	return "", status.Errorf(codes.Internal, "look up a signing begun by an earlier release: %v", err)
 }

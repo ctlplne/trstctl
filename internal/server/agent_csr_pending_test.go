@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A queued issuance that has not reached its worker is pending, not a terminal
@@ -110,7 +111,12 @@ func TestServedAgentCSRPendingKeepsExactRequestRecoverable(t *testing.T) {
 	if response != nil || pendingErr == nil || upstream.calls.Load() != 0 {
 		t.Fatal("unstarted external worker produced a certificate or provider call")
 	}
-	issueKey := fmt.Sprintf("agentcsr:%d:0:%s:external-ca:%s", agentJobRow(h.tenant, job.JobID), crypto.SHA256Hex(key.CSRDER)[:16], authority)
+	// C0543: a new signing names the job by the tenant's keyed reference.
+	refKey, refOK := store.AgentCSRKey(h.tenant, agentJobRow(h.tenant, job.JobID), 0, crypto.SHA256Hex(key.CSRDER)[:16])
+	if !refOK {
+		t.Fatal("no reference key for the job")
+	}
+	issueKey := refKey + ":external-ca:" + authority
 	intentID := externalCAIntentOutboxID(t, h.servedHarness, issueKey)
 	queued, err := h.srv.outbox.Get(ctx, h.tenant, intentID)
 	if err != nil || queued.Status != "pending" || queued.Attempts != 0 {

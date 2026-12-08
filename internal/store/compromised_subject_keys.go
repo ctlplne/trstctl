@@ -77,6 +77,9 @@ const identityRevocationKeyPage = 101
 func (s *Store) IdentityRevocationSubjectKeysTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) ([]CertificateSubjectKey, error) {
 	var out []CertificateSubjectKey
 	after := ""
+	if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
+		return nil, err
+	}
 	for {
 		rows, err := tx.Query(ctx, `SELECT fingerprint, certificate_der FROM certificates
    WHERE tenant_id=$1 AND status <> 'revoked' AND fingerprint > $3 AND `+identityRevocationBinding+`
