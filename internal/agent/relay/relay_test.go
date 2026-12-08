@@ -182,6 +182,37 @@ func TestHostDeployMaintainsClaimThroughSlowReload(t *testing.T) {
 	}
 }
 
+// A first preview can spend its original lease compiling the shipped module.
+// Make the live TLS check span the lease so this test works with a warm module too.
+func TestHostPreviewMaintainsClaimUntilTheReceipt(t *testing.T) {
+	const name = "apache.example.test"
+	cert, key, _ := hostServerCredential(t, name)
+	listener, err := tlsprobe.NewSwitchingTestServer(func() ([]byte, []byte, bool) {
+		time.Sleep(400 * time.Millisecond)
+		return cert, key, true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(listener.Close)
+	root := t.TempDir()
+	job := intentJob(t, 91, relay.DeployIntent{
+		Connector: "apache", Target: "preview", VerifyAddress: listener.Addr, VerifyServerName: name,
+		TargetConfig: mustJSON(t, map[string]string{
+			"cert_path": filepath.Join(root, "site.crt"), "key_path": filepath.Join(root, "site.key"),
+			"verify_address": listener.Addr, "verify_server_name": name,
+		}),
+	})
+	job.Kind = relay.KindConnectorTest
+	ch := &shortHostLeaseChannel{fakeChannel: fakeChannel{jobs: []relay.Job{job}}}
+	profile := connector.LocalOpsConfig{AllowedRoots: []string{root}, Actions: []connector.LocalAction{trueAction("apachectl", true)}}
+	n, err := relay.RunOnceWithHost(t.Context(), ch, http.DefaultClient, profile, 1, 1)
+	if err != nil || n != 1 || !ch.accepted || ch.extensions < 2 || ch.redeemed != 0 || len(ch.reports) != 1 || ch.reports[0].outcome != relay.OutcomeExecuted {
+		t.Fatalf("preview: executed %d, accepted %v, extensions %d, redemptions %d, reports %d, err %v",
+			n, ch.accepted, ch.extensions, ch.redeemed, len(ch.reports), err)
+	}
+}
+
 func TestHostDeployRefusesLostClaimBeforeCredentialRedemption(t *testing.T) {
 	root := t.TempDir()
 	certPath, keyPath := filepath.Join(root, "site.crt"), filepath.Join(root, "site.key")

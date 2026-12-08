@@ -178,10 +178,10 @@ not this file.
 | `internal/agent/relay/relay_appliance_e2e_test.go:259` | a credential REFERENCE NAME, not a credential: the relay looks the value up in redeemed material by this key, and the indirection is the point (CWE-798) |
 | `internal/agent/relay/relay_appliance_e2e_test.go:332` | a credential REFERENCE NAME, not a credential: the relay looks the value up in redeemed material by this key, and the indirection is the point (CWE-798) |
 | `internal/agent/relay/relay_appliance_e2e_test.go:370` | credential REFERENCE NAMES, not credentials: the relay looks values up in redeemed material by these keys (CWE-798) |
-| `internal/agent/relay/relay_test.go:246` | "password_ref" is a reference NAME the test asserts on, not a credential (CWE-798) |
-| `internal/agent/relay/relay_test.go:288` | "password_ref" is a reference NAME the test asserts on, not a credential (CWE-798) |
-| `internal/agent/relay/relay_test.go:443` | reference NAME, not a credential (CWE-798) |
-| `internal/agent/relay/relay_test.go:501` | reference NAME (CWE-798) |
+| `internal/agent/relay/relay_test.go:277` | "password_ref" is a reference NAME the test asserts on, not a credential (CWE-798) |
+| `internal/agent/relay/relay_test.go:319` | "password_ref" is a reference NAME the test asserts on, not a credential (CWE-798) |
+| `internal/agent/relay/relay_test.go:474` | reference NAME, not a credential (CWE-798) |
+| `internal/agent/relay/relay_test.go:532` | reference NAME (CWE-798) |
 | `internal/agent/relay/revocation_ldap_failure_test.go:59` | a non-secret secret:// reference fixture, not secret material (CWE-798). |
 | `internal/agent/relay/revocation_ldap_test.go:77` | a non-secret secret:// reference fixture, not secret material (CWE-798). |
 | `internal/agent/relay/revocation_ldap_test.go:146` | a non-secret secret:// reference fixture, not secret material (CWE-798). |
@@ -3010,8 +3010,8 @@ not this file.
 | `internal/agent/relay/plugins.go:274` | sibling of an operator-configured module (CWE-22) |
 | `internal/agent/relay/postgresql_verification_test.go:158` | p is one of two fixed filenames under t.TempDir, with no external input (CWE-22). |
 | `internal/agent/relay/recovery_check.go:278` | the host operator's own pinned executable from the host profile (CWE-22) |
-| `internal/agent/relay/relay_test.go:774` | certPath is created beneath this test's private t.TempDir, |
-| `internal/agent/relay/relay_test.go:1211` | callers pass paths created inside this test package's t.TempDir fixtures (CWE-22). |
+| `internal/agent/relay/relay_test.go:805` | certPath is created beneath this test's private t.TempDir, |
+| `internal/agent/relay/relay_test.go:1242` | callers pass paths created inside this test package's t.TempDir fixtures (CWE-22). |
 | `internal/agent/relay/rollback_test.go:225` | test-owned temporary path (CWE-22) |
 | `internal/agent/relay/selfupgrade_test.go:83` | test reads its own temp fixture (CWE-22) |
 | `internal/agent/relay/selfupgrade_test.go:129` | test reads its own tempdir fixture path (CWE-22) |

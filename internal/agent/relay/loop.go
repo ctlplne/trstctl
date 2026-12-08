@@ -699,6 +699,17 @@ func runConnectorTest(
 	if pluginJob {
 		return runPluginTest(ctx, ch, client, plugins, job, intent)
 	}
+	// The first host preview compiles the shipped WASM module before probing
+	// the listener. Keep this attempt leased through its signed receipt.
+	if maintainer, ok := ch.(JobLeaseMaintainer); hostJob && ok {
+		claim, err := maintainHostRenewClaim(ctx, maintainer, job)
+		if err != nil {
+			report(ctx, ch, job, OutcomeFailed, "the host preview job claim could not be maintained")
+			return false
+		}
+		defer claim.stop()
+		ctx = claim.ctx
+	}
 	if !hostJob && !executesIntent(intent.Connector, intent.TargetConfig) {
 		return reportConnectorTestPlan(ctx, ch, job, Plan{
 			Connector: intent.Connector, Target: intent.Target,
