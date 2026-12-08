@@ -11,12 +11,43 @@ import (
 	"time"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/store"
 )
 
 const EventWindowsLocalRotationObserved = "pam.windows_local_accounts.rotation_observed"
 
-type WindowsLocalRotationObserved = store.WindowsLocalRotationObservation
+// WindowsLocalRotationObserved is the signed host receipt for a local account
+// rotation. It names the job by the tenant's keyed reference (version 2) or by
+// the raw outbox row ID (version 1); the read model keeps the resolved row in
+// store.WindowsLocalRotationObservation (C0543).
+type WindowsLocalRotationObserved struct {
+	JobRef            int64                       `json:"job_id"`
+	Attempt           int                         `json:"attempt"`
+	Report            hostaccounts.RotationReport `json:"report"`
+	EvidenceDigest    string                      `json:"evidence_digest"`
+	ReceiptStatement  string                      `json:"receipt_statement"`
+	ReceiptSignature  string                      `json:"receipt_signature_base64"`
+	SignerFingerprint string                      `json:"signer_fingerprint"`
+	At                time.Time                   `json:"at"`
+}
+
+func init() {
+	knownSchemaVersions[EventWindowsLocalRotationObserved][WindowsLocalRotationObservedRefSchemaVersion] = true
+}
+
+// Job is the raw outbox row ID of the job the receipt names, resolved under the
+// strict shape rule of the event's schema version.
+func (v WindowsLocalRotationObserved) Job(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventWindowsLocalRotationObserved, schemaVersion, v.JobRef)
+}
+
+// Observation is the read-model form of the receipt with its job resolved.
+func (v WindowsLocalRotationObserved) Observation(tenantID string, schemaVersion int) (store.WindowsLocalRotationObservation, bool) {
+	row, ok := v.Job(tenantID, schemaVersion)
+	return store.WindowsLocalRotationObservation{JobID: row, Attempt: v.Attempt, Report: v.Report, EvidenceDigest: v.EvidenceDigest,
+		ReceiptStatement: v.ReceiptStatement, ReceiptSignature: v.ReceiptSignature, SignerFingerprint: v.SignerFingerprint, At: v.At}, ok
+}
 
 func (p *Projector) applyWindowsLocalRotationTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
 	if e.Type != EventWindowsLocalRotationObserved {
@@ -26,14 +57,18 @@ func (p *Projector) applyWindowsLocalRotationTx(ctx context.Context, tx pgx.Tx, 
 	if err := decode(e, &v); err != nil {
 		return true, err
 	}
-	if err := validateServiceDependentReceipt(v.JobID, v.Attempt, v.ReceiptStatement, v.ReceiptSignature, v.SignerFingerprint, v.At); err != nil {
+	observation, jobOK := v.Observation(e.TenantID, schemaVersionOf(e))
+	if !jobOK {
+		return true, errors.New("native local rotation job is not an outbox row of this tenant")
+	}
+	if err := validateServiceDependentReceipt(observation.JobID, v.Attempt, v.ReceiptStatement, v.ReceiptSignature, v.SignerFingerprint, v.At); err != nil {
 		return true, err
 	}
 	raw, err := json.Marshal(v.Report)
 	if err != nil || crypto.SHA256Hex(raw) != v.EvidenceDigest {
 		return true, errors.New("native local rotation evidence digest differs")
 	}
-	return true, p.store.ApplyWindowsLocalRotationObservedTx(ctx, tx, e.TenantID, e.ID, v)
+	return true, p.store.ApplyWindowsLocalRotationObservedTx(ctx, tx, e.TenantID, e.ID, observation)
 }
 func addWindowsLocalRotationPrivacyPolicies(p map[privacyEventPolicyKey]events.PrivacyEventPolicy) {
 	exact := events.PrivacyFieldOpaqueExact
@@ -93,13 +128,17 @@ func CanonicalWindowsLocalRotation(ctx context.Context, s *store.Store, log *eve
 		return v, cmd, err
 	}
 	var o WindowsLocalRotationObserved
-	if !found || observed.TenantID != tenantID || observed.Type != EventWindowsLocalRotationObserved || observed.SchemaVersion != 1 || observed.Sequence <= prepared.Sequence || json.Unmarshal(observed.Data, &o) != nil || o.Report.Validate(v.Intent) != nil || v.Observation == nil {
+	if !found || observed.TenantID != tenantID || observed.Type != EventWindowsLocalRotationObserved || observed.Sequence <= prepared.Sequence || json.Unmarshal(observed.Data, &o) != nil || o.Report.Validate(v.Intent) != nil || v.Observation == nil {
 		return v, cmd, fail
 	}
-	a, _ := json.Marshal(o)
+	resolved, jobOK := o.Observation(tenantID, schemaVersionOf(observed))
+	if !jobOK || (observed.SchemaVersion != 1 && observed.SchemaVersion != WindowsLocalRotationObservedRefSchemaVersion) {
+		return v, cmd, fail
+	}
+	a, _ := json.Marshal(resolved)
 	b, _ := json.Marshal(v.Observation)
 	raw, _ := json.Marshal(o.Report)
-	if !bytes.Equal(a, b) || crypto.SHA256Hex(raw) != o.EvidenceDigest || validateServiceDependentReceipt(o.JobID, o.Attempt, o.ReceiptStatement, o.ReceiptSignature, o.SignerFingerprint, o.At) != nil {
+	if !bytes.Equal(a, b) || crypto.SHA256Hex(raw) != o.EvidenceDigest || validateServiceDependentReceipt(resolved.JobID, o.Attempt, o.ReceiptStatement, o.ReceiptSignature, o.SignerFingerprint, o.At) != nil {
 		return v, cmd, fail
 	}
 	return v, cmd, nil

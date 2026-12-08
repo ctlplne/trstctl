@@ -218,7 +218,7 @@ func (h HostAgentHooks) recordResult(ctx context.Context, tenantID, agentID stri
 				return errors.New("pqcmigration: host posture retry changed the durable predecessor")
 			}
 		} else if err := h.appendHostReceiptEvent(ctx, tenantID, forward.RunID, forward.AssetID,
-			EventTLSFindingPrepared, TLSFindingPrepared{
+			EventTLSFindingPrepared, 1, TLSFindingPrepared{
 				RunID: forward.RunID, AssetID: forward.AssetID, FindingKind: forward.FindingKind,
 				TargetID: forward.TargetID, TargetRevision: forward.TargetRevision,
 				Connector: forward.Connector, Previous: result.Receipt.Previous,
@@ -228,9 +228,9 @@ func (h HostAgentHooks) recordResult(ctx context.Context, tenantID, agentID stri
 		forward.TargetConfig = nil
 		forward.SealedOutboxPayload = append(json.RawMessage(nil), claim.Payload...)
 		return h.appendHostReceiptEvent(ctx, tenantID, forward.RunID, forward.AssetID,
-			EventTLSFindingCompleted, TLSFindingCompleted{
+			EventTLSFindingCompleted, ReceiptJobRefSchemaVersion, TLSFindingCompleted{
 				Intent: forward, Receipt: result.Receipt, Served: &result.Served,
-				AgentID: signed.AgentID, JobID: signed.JobID, Attempt: signed.Attempt,
+				AgentID: signed.AgentID, JobRef: receiptJobRef(tenantID, signed.JobID), Attempt: signed.Attempt,
 				EvidenceDigest: signed.EvidenceDigest, ReceiptStatement: signed.ReceiptStatement,
 				ReceiptSignature: signed.ReceiptSignature, ReceiptSignerFingerprint: signed.ReceiptSignerFingerprint,
 			})
@@ -252,9 +252,9 @@ func (h HostAgentHooks) recordResult(ctx context.Context, tenantID, agentID stri
 		return nil
 	}
 	return h.appendHostReceiptEvent(ctx, tenantID, rollback.RunID, intent.TargetID,
-		EventTLSFindingRollbackCompleted, TLSFindingRollbackCompleted{
+		EventTLSFindingRollbackCompleted, ReceiptJobRefSchemaVersion, TLSFindingRollbackCompleted{
 			RunID: rollback.RunID, Restores: rollback.Restores, Receipt: result.Receipt, Served: &result.Served,
-			AgentID: signed.AgentID, JobID: signed.JobID, Attempt: signed.Attempt,
+			AgentID: signed.AgentID, JobRef: receiptJobRef(tenantID, signed.JobID), Attempt: signed.Attempt,
 			EvidenceDigest: signed.EvidenceDigest, ReceiptStatement: signed.ReceiptStatement,
 			ReceiptSignature: signed.ReceiptSignature, ReceiptSignerFingerprint: signed.ReceiptSignerFingerprint,
 		})

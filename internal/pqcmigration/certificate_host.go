@@ -27,24 +27,27 @@ const EventCertificateFindingApplied = "licensed_crypto.migration.certificate_fi
 // listener. The after image is fixed in this event, so a cold projection never
 // has to infer the certificate result from a later inventory scan.
 type CertificateFindingApplied struct {
-	RunID                    string                        `json:"run_id"`
-	AssetID                  string                        `json:"asset_id"`
-	IdentityID               string                        `json:"identity_id"`
-	TargetID                 string                        `json:"target_id"`
-	TargetRevision           string                        `json:"target_revision"`
-	Connector                string                        `json:"connector"`
-	PredecessorFingerprint   string                        `json:"predecessor_fingerprint"`
-	CertificateFingerprint   string                        `json:"certificate_fingerprint"`
-	Before                   projections.CBOMAssetObserved `json:"before"`
-	After                    projections.CBOMAssetObserved `json:"after"`
-	Transcript               transport.ProbeTranscript     `json:"transcript"`
-	AgentID                  string                        `json:"agent_id"`
-	JobID                    int64                         `json:"job_id"`
-	Attempt                  int                           `json:"attempt"`
-	EvidenceDigest           string                        `json:"evidence_digest"`
-	ReceiptStatement         string                        `json:"receipt_statement"`
-	ReceiptSignature         string                        `json:"receipt_signature"`
-	ReceiptSignerFingerprint string                        `json:"receipt_signer_fingerprint"`
+	RunID                  string                        `json:"run_id"`
+	AssetID                string                        `json:"asset_id"`
+	IdentityID             string                        `json:"identity_id"`
+	TargetID               string                        `json:"target_id"`
+	TargetRevision         string                        `json:"target_revision"`
+	Connector              string                        `json:"connector"`
+	PredecessorFingerprint string                        `json:"predecessor_fingerprint"`
+	CertificateFingerprint string                        `json:"certificate_fingerprint"`
+	Before                 projections.CBOMAssetObserved `json:"before"`
+	After                  projections.CBOMAssetObserved `json:"after"`
+	Transcript             transport.ProbeTranscript     `json:"transcript"`
+	AgentID                string                        `json:"agent_id"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// agent reported on (version 2), or that raw row ID (version 1). Resolve it
+	// with Job (C0543).
+	JobRef                   int64  `json:"job_id"`
+	Attempt                  int    `json:"attempt"`
+	EvidenceDigest           string `json:"evidence_digest"`
+	ReceiptStatement         string `json:"receipt_statement"`
+	ReceiptSignature         string `json:"receipt_signature"`
+	ReceiptSignerFingerprint string `json:"receipt_signer_fingerprint"`
 }
 
 // RecordCertificateResult runs after mTLS, lease, detached signature, target
@@ -79,7 +82,7 @@ func (h HostAgentHooks) RecordCertificateResult(ctx context.Context, tenantID, a
 	}
 	if req.Outcome != transport.JobOutcomeVerified {
 		return h.appendHostReceiptEvent(ctx, tenantID, intent.PQCRunID, intent.PQCAssetID+":issue",
-			EventCertificateFindingFailed, CertificateFindingFailure{RunID: intent.PQCRunID, AssetID: intent.PQCAssetID, Operation: "issue",
+			EventCertificateFindingFailed, 1, CertificateFindingFailure{RunID: intent.PQCRunID, AssetID: intent.PQCAssetID, Operation: "issue",
 				Detail: closedHostRenewalRefusal(req.Detail)})
 	}
 	if req.CredentialFingerprint == "" || req.Custody == nil || statement == "" || len(req.Signature) == 0 || signerFingerprint == "" {
@@ -150,11 +153,11 @@ func (h HostAgentHooks) RecordCertificateResult(ctx context.Context, tenantID, a
 		QuantumVulnerable: priorAsset.QuantumVulnerable, OutOfPolicy: priorAsset.OutOfPolicy,
 		Reasons: append([]string(nil), priorAsset.Reasons...)}
 	return h.appendHostReceiptEvent(ctx, tenantID, intent.PQCRunID, intent.PQCAssetID,
-		EventCertificateFindingApplied, CertificateFindingApplied{
+		EventCertificateFindingApplied, ReceiptJobRefSchemaVersion, CertificateFindingApplied{
 			RunID: intent.PQCRunID, AssetID: intent.PQCAssetID, IdentityID: intent.IdentityID,
 			TargetID: intent.TargetID, TargetRevision: intent.Revision, Connector: intent.Connector,
 			PredecessorFingerprint: intent.PQCPredecessorFingerprint, CertificateFingerprint: req.CredentialFingerprint,
-			Before: before, After: after, Transcript: tr, AgentID: agentID, JobID: req.JobID, Attempt: req.Attempt,
+			Before: before, After: after, Transcript: tr, AgentID: agentID, JobRef: receiptJobRef(tenantID, req.JobID), Attempt: req.Attempt,
 			EvidenceDigest: req.EvidenceDigest, ReceiptStatement: statement,
 			ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), ReceiptSignerFingerprint: signerFingerprint,
 		})
@@ -168,7 +171,7 @@ func (p *ProgressProjection) certificateAppliedReceipt(tenantID, runID, assetID 
 		return CertificateFindingApplied{}, false, nil
 	}
 	var completed CertificateFindingApplied
-	if err := json.Unmarshal(ev.Data, &completed); err != nil {
+	if err := decodeReceipt(ev, &completed); err != nil {
 		return completed, false, err
 	}
 	return completed, true, nil
@@ -183,6 +186,10 @@ func (p *ProgressProjection) applyCertificateApplied(ctx context.Context, ev eve
 	}
 	if err := completed.Transcript.Validate(); err != nil {
 		return err
+	}
+	jobRow, jobOK := completed.Job(ev.TenantID, ev.SchemaVersion)
+	if !jobOK {
+		return errors.New("pqcmigration: certificate applied receipt names no outbox row of this tenant")
 	}
 	if completed.RunID == "" || completed.AssetID == "" || completed.TargetID == "" || completed.IdentityID == "" ||
 		completed.AgentID == "" || completed.ReceiptSignature == "" || completed.ReceiptStatement == "" ||
@@ -213,7 +220,7 @@ func (p *ProgressProjection) applyCertificateApplied(ctx context.Context, ev eve
 	item.TargetID, item.TargetRevision, item.Connector = completed.TargetID, completed.TargetRevision, completed.Connector
 	item.CertificateFingerprint, item.EffectiveAlgorithm = completed.CertificateFingerprint, completed.After.Algorithm
 	item.CertificateReadback = &CertificateReadback{Transcript: completed.Transcript, AgentID: completed.AgentID,
-		JobID: completed.JobID, Attempt: completed.Attempt, EvidenceDigest: completed.EvidenceDigest,
+		JobID: jobRow, Attempt: completed.Attempt, EvidenceDigest: completed.EvidenceDigest,
 		ReceiptStatement: completed.ReceiptStatement, ReceiptSignature: completed.ReceiptSignature,
 		ReceiptSignerFingerprint: completed.ReceiptSignerFingerprint}
 	item.Status, item.UpdatedAt = TLSFindingApplied, eventTime(ev)

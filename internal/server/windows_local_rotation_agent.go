@@ -54,12 +54,18 @@ func (a *agentService) projectWindowsLocalRotationClaim(ctx context.Context, job
 func (a *agentService) ingestWindowsLocalRotation(ctx context.Context, info mtls.PeerCertInfo, agentID string, claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest) error {
 	// Retained reports can replay their exact bytes after publication. Fresh
 	// reports must still hold the prepared command's exact native authority.
-	id := hostaccounts.RotationObservationSourceID(info.TenantID, req.JobID, req.Attempt)
-	if source, found, e := a.log.EventByID(ctx, id); e != nil {
+	// C0543: the ID is derived from the tenant's reference for the job. A result
+	// an older replica retained carries the raw-row ID, so look for it first.
+	id := hostaccounts.RotationObservationSourceIDRef(info.TenantID, projections.EventOutboxRef(info.TenantID, req.JobID), req.Attempt)
+	source, found, e := a.log.EventByID(ctx, hostaccounts.RotationObservationSourceID(info.TenantID, req.JobID, req.Attempt))
+	if e == nil && !found {
+		source, found, e = a.log.EventByID(ctx, id)
+	}
+	if e != nil {
 		return e
 	} else if found {
 		var saved projections.WindowsLocalRotationObserved
-		if source.TenantID != info.TenantID || source.Type != projections.EventWindowsLocalRotationObserved || json.Unmarshal(source.Data, &saved) != nil || saved.JobID != req.JobID || saved.Attempt != req.Attempt || saved.EvidenceDigest != req.EvidenceDigest || saved.SignerFingerprint != info.FingerprintSHA256 || saved.ReceiptStatement != string(jobReceiptStatement(info, req).Canonical()) {
+		if source.TenantID != info.TenantID || source.Type != projections.EventWindowsLocalRotationObserved || json.Unmarshal(source.Data, &saved) != nil || !windowsLocalReceiptVersion(source.SchemaVersion, projections.WindowsLocalRotationObservedRefSchemaVersion) || !sameRetainedOutboxRow(info.TenantID, saved.JobRef, req.JobID) || saved.Attempt != req.Attempt || saved.EvidenceDigest != req.EvidenceDigest || saved.SignerFingerprint != info.FingerprintSHA256 || saved.ReceiptStatement != string(jobReceiptStatement(info, req).Canonical()) {
 			return errors.New("native retained report differs")
 		}
 		return projections.New(a.store).Apply(ctx, source)
@@ -96,8 +102,8 @@ func (a *agentService) ingestWindowsLocalRotation(ctx context.Context, info mtls
 	if v.OutboxID == nil || *v.OutboxID != req.JobID || !projections.ValidWindowsLocalRotationObservationTime(report.ObservedAt, v.PreparedAt, now) {
 		return errors.New("native local report has another delivery or native observation time")
 	}
-	value := projections.WindowsLocalRotationObserved{JobID: req.JobID, Attempt: req.Attempt, Report: report, EvidenceDigest: req.EvidenceDigest, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256, At: now}
-	return a.appendServiceDependentAgentEventID(ctx, info.TenantID, id, projections.EventWindowsLocalRotationObserved, 1, value)
+	value := projections.WindowsLocalRotationObserved{JobRef: projections.EventOutboxRef(info.TenantID, req.JobID), Attempt: req.Attempt, Report: report, EvidenceDigest: req.EvidenceDigest, ReceiptStatement: string(jobReceiptStatement(info, req).Canonical()), ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), SignerFingerprint: info.FingerprintSHA256, At: now}
+	return a.appendServiceDependentAgentEventID(ctx, info.TenantID, id, projections.EventWindowsLocalRotationObserved, projections.WindowsLocalRotationObservedRefSchemaVersion, value)
 }
 func (r *relayCredentialResolver) resolveWindowsLocalRotation(ctx context.Context, tenantID string, job store.AgentJobForRedemption) (redeemedMaterial, error) {
 	if r.windowsLocalRotationCredentials == nil {

@@ -36,6 +36,18 @@ func init() {
 		{EventCertificateRollbackRequested, 1, rejecting(events.PrivacyPayloadShapeOf[HostCertificateRollbackRequested](),
 			opaque("/intents/*/payload"))},
 	}
+	// C0543: the receipts that name a job repeat their shape at the version that
+	// names it by the tenant's reference; the field set is the same. Only the
+	// types in newestReceiptVersion have such a version.
+	for _, p := range policies {
+		if newest, ok := newestReceiptVersion[p.eventType]; ok && p.version == 1 {
+			policies = append(policies, struct {
+				eventType string
+				version   int
+				policy    events.PrivacyEventPolicy
+			}{p.eventType, newest, p.policy})
+		}
+	}
 	for _, p := range policies {
 		if err := events.RegisterPrivacyEventPolicy(p.eventType, p.version, p.policy); err != nil {
 			panic(fmt.Sprintf("pqcmigration: register privacy policy for %s v%d: %v", p.eventType, p.version, err))

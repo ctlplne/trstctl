@@ -29,7 +29,7 @@ func TestPQCVerifiedHostCertificateAndExactRollbackSurviveColdReplay(t *testing.
 	applied := CertificateFindingApplied{RunID: run, AssetID: asset, IdentityID: "identity-a", TargetID: "target-a",
 		TargetRevision: "revision-a", Connector: "apache", PredecessorFingerprint: oldFP,
 		CertificateFingerprint: newFP, Before: before, After: after, Transcript: served,
-		AgentID: "agent-a", JobID: 7, Attempt: 2, EvidenceDigest: served.Digest(),
+		AgentID: "agent-a", JobRef: 7, Attempt: 2, EvidenceDigest: served.Digest(),
 		ReceiptStatement: "signed statement", ReceiptSignature: "signature", ReceiptSignerFingerprint: "agent-fingerprint"}
 	started := projections.LicensedCryptoMigrationStarted{RunID: run, AssetIDs: []string{asset}, Reissues: []projections.LicensedCryptoMigrationReissue{{
 		RunID: run, AssetID: asset, TargetAlgorithm: TargetMLDSA65, EffectiveAlgorithm: TargetMLDSA65}}}
@@ -58,7 +58,7 @@ func TestPQCVerifiedHostCertificateAndExactRollbackSurviveColdReplay(t *testing.
 	renewed := CertificateFindingRenewed{RunID: run, AssetID: asset, IdentityID: "identity-a",
 		TargetID: "target-a", TargetRevision: "revision-a", PredecessorFingerprint: newFP,
 		CertificateFingerprint: renewedFP, Before: after, After: renewedAfter, Transcript: renewedTranscript,
-		AgentID: "agent-a", JobID: 9, Attempt: 1, EvidenceDigest: renewedTranscript.Digest(),
+		AgentID: "agent-a", JobRef: 9, Attempt: 1, EvidenceDigest: renewedTranscript.Digest(),
 		ReceiptStatement: "renewal statement", ReceiptSignature: "renewal signature", ReceiptSignerFingerprint: "agent-fingerprint"}
 	log = append(log, events.Event{Type: EventCertificateFindingRenewed, TenantID: sealedTestTenant, Sequence: 300417,
 		Time: stamp.Add(2 * time.Second), Data: mustJSON(t, renewed)})
@@ -83,7 +83,7 @@ func TestPQCVerifiedHostCertificateAndExactRollbackSurviveColdReplay(t *testing.
 	served.ExpectedFingerprint, served.ObservedFingerprint = oldFP, oldFP
 	rolled := CertificateFindingRolledBack{RunID: run, AssetID: asset, TargetID: "target-a", TargetRevision: "revision-a",
 		PredecessorFingerprint: oldFP, SuccessorFingerprint: renewedFP, Restored: before, Transcript: served,
-		AgentID: "agent-a", JobID: 8, Attempt: 1, EvidenceDigest: served.Digest(),
+		AgentID: "agent-a", JobRef: 8, Attempt: 1, EvidenceDigest: served.Digest(),
 		ReceiptStatement: "rollback statement", ReceiptSignature: "rollback signature", ReceiptSignerFingerprint: "agent-fingerprint"}
 	log = append(log, events.Event{Type: EventCertificateFindingRolledBack, TenantID: sealedTestTenant, Sequence: 300419,
 		Time: stamp.Add(3 * time.Second), Data: mustJSON(t, rolled)})
@@ -208,7 +208,7 @@ func TestPQCHostSignedReadbackSurvivesProjectionRestart(t *testing.T) {
 		RunID: intent.RunID, FindingID: intent.AssetID, FindingKind: intent.FindingKind,
 		TargetID: intent.TargetID, TargetRevision: intent.TargetRevision, Connector: intent.Connector,
 		Observed: intent.Desired, Applied: true,
-	}, Served: &served, AgentID: "host-a", JobID: 42, Attempt: 1,
+	}, Served: &served, AgentID: "host-a", JobRef: 42, Attempt: 1,
 		EvidenceDigest: "signed-digest", ReceiptStatement: "statement", ReceiptSignature: "signature",
 		ReceiptSignerFingerprint: "agent-fingerprint"}
 	stamp := time.Date(2026, 10, 10, 1, 0, 0, 0, time.UTC)

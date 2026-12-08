@@ -28,23 +28,26 @@ const EventCertificateFindingRenewed = "licensed_crypto.migration.certificate_fi
 // replacement chain. The event advances CBOM and the rollback successor;
 // the original pre-migration pin stays unchanged on the host.
 type CertificateFindingRenewed struct {
-	RunID                    string                        `json:"run_id"`
-	AssetID                  string                        `json:"asset_id"`
-	IdentityID               string                        `json:"identity_id"`
-	TargetID                 string                        `json:"target_id"`
-	TargetRevision           string                        `json:"target_revision"`
-	PredecessorFingerprint   string                        `json:"predecessor_fingerprint"`
-	CertificateFingerprint   string                        `json:"certificate_fingerprint"`
-	Before                   projections.CBOMAssetObserved `json:"before"`
-	After                    projections.CBOMAssetObserved `json:"after"`
-	Transcript               transport.ProbeTranscript     `json:"transcript"`
-	AgentID                  string                        `json:"agent_id"`
-	JobID                    int64                         `json:"job_id"`
-	Attempt                  int                           `json:"attempt"`
-	EvidenceDigest           string                        `json:"evidence_digest"`
-	ReceiptStatement         string                        `json:"receipt_statement"`
-	ReceiptSignature         string                        `json:"receipt_signature"`
-	ReceiptSignerFingerprint string                        `json:"receipt_signer_fingerprint"`
+	RunID                  string                        `json:"run_id"`
+	AssetID                string                        `json:"asset_id"`
+	IdentityID             string                        `json:"identity_id"`
+	TargetID               string                        `json:"target_id"`
+	TargetRevision         string                        `json:"target_revision"`
+	PredecessorFingerprint string                        `json:"predecessor_fingerprint"`
+	CertificateFingerprint string                        `json:"certificate_fingerprint"`
+	Before                 projections.CBOMAssetObserved `json:"before"`
+	After                  projections.CBOMAssetObserved `json:"after"`
+	Transcript             transport.ProbeTranscript     `json:"transcript"`
+	AgentID                string                        `json:"agent_id"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// agent reported on (version 2), or that raw row ID (version 1). Resolve it
+	// with Job (C0543).
+	JobRef                   int64  `json:"job_id"`
+	Attempt                  int    `json:"attempt"`
+	EvidenceDigest           string `json:"evidence_digest"`
+	ReceiptStatement         string `json:"receipt_statement"`
+	ReceiptSignature         string `json:"receipt_signature"`
+	ReceiptSignerFingerprint string `json:"receipt_signer_fingerprint"`
 }
 
 func (p *ProgressProjection) activeCertificateBinding(tenantID, identityID, targetID string) (CertificateFindingApplied, string, bool, error) {
@@ -57,7 +60,7 @@ func (p *ProgressProjection) activeCertificateBinding(tenantID, identityID, targ
 			continue
 		}
 		var applied CertificateFindingApplied
-		if err := json.Unmarshal(ev.Data, &applied); err != nil {
+		if err := decodeReceipt(ev, &applied); err != nil {
 			return matched, "", false, err
 		}
 		if applied.IdentityID != identityID || applied.TargetID != targetID {
@@ -202,13 +205,14 @@ func (h HostAgentHooks) RecordCertificateRenewalResult(ctx context.Context, tena
 	after := before
 	after.CertificateFingerprint = req.CredentialFingerprint
 	after.Reasons = append(after.Reasons, "ML-DSA-65 renewal served and signed by host target "+intent.TargetID)
-	return h.appendHostReceiptEvent(ctx, tenantID, applied.RunID,
+	return h.appendHostReceiptEventAt(ctx, tenantID, applied.RunID,
+		fmt.Sprintf("%s:renew:%d:%d", applied.AssetID, receiptJobRef(tenantID, req.JobID), req.Attempt),
 		fmt.Sprintf("%s:renew:%d:%d", applied.AssetID, req.JobID, req.Attempt),
-		EventCertificateFindingRenewed, CertificateFindingRenewed{
+		EventCertificateFindingRenewed, ReceiptJobRefSchemaVersion, CertificateFindingRenewed{
 			RunID: applied.RunID, AssetID: applied.AssetID, IdentityID: intent.IdentityID,
 			TargetID: intent.TargetID, TargetRevision: intent.Revision,
 			PredecessorFingerprint: predecessor.Fingerprint, CertificateFingerprint: req.CredentialFingerprint,
-			Before: before, After: after, Transcript: tr, AgentID: agentID, JobID: req.JobID, Attempt: req.Attempt,
+			Before: before, After: after, Transcript: tr, AgentID: agentID, JobRef: receiptJobRef(tenantID, req.JobID), Attempt: req.Attempt,
 			EvidenceDigest: req.EvidenceDigest, ReceiptStatement: statement,
 			ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), ReceiptSignerFingerprint: signerFingerprint,
 		})
@@ -223,6 +227,10 @@ func (p *ProgressProjection) applyCertificateRenewed(ctx context.Context, ev eve
 	}
 	if err := renewed.Transcript.Validate(); err != nil {
 		return err
+	}
+	jobRow, jobOK := renewed.Job(ev.TenantID, ev.SchemaVersion)
+	if !jobOK {
+		return errors.New("pqcmigration: certificate renewal receipt names no outbox row of this tenant")
 	}
 	p.mu.RLock()
 	item, found := p.items[key]
@@ -252,7 +260,7 @@ func (p *ProgressProjection) applyCertificateRenewed(ctx context.Context, ev eve
 	item = p.items[key]
 	item.CertificateFingerprint = renewed.CertificateFingerprint
 	item.CertificateReadback = &CertificateReadback{Transcript: renewed.Transcript, AgentID: renewed.AgentID,
-		JobID: renewed.JobID, Attempt: renewed.Attempt, EvidenceDigest: renewed.EvidenceDigest,
+		JobID: jobRow, Attempt: renewed.Attempt, EvidenceDigest: renewed.EvidenceDigest,
 		ReceiptStatement: renewed.ReceiptStatement, ReceiptSignature: renewed.ReceiptSignature,
 		ReceiptSignerFingerprint: renewed.ReceiptSignerFingerprint}
 	item.UpdatedAt = eventTime(ev)
@@ -269,7 +277,11 @@ func (p *ProgressProjection) hasCertificateRenewalReceipt(tenantID, runID, asset
 		return false
 	}
 	var prior CertificateFindingRenewed
-	return json.Unmarshal(ev.Data, &prior) == nil && prior.JobID == jobID && prior.Attempt == attempt &&
+	priorRow, priorOK := int64(0), false
+	if decodeReceipt(ev, &prior) == nil {
+		priorRow, priorOK = prior.Job(tenantID, ev.SchemaVersion)
+	}
+	return priorOK && priorRow == jobID && prior.Attempt == attempt &&
 		sameCertificateFingerprint(prior.CertificateFingerprint, fingerprint)
 }
 

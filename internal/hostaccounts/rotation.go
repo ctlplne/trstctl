@@ -112,7 +112,17 @@ func (r RotationReport) Validate(i RotationIntent) error {
 	return nil
 }
 
-// RotationObservationSourceID preserves one signed result per real claim attempt.
+// RotationObservationSourceIDRef is the ID of a result whose job the tenant
+// knows by its keyed reference (C0543). The tenant reads event IDs and knows
+// every other input, so the ID is derived from the reference, never the raw
+// outbox row.
+func RotationObservationSourceIDRef(tenantID string, jobRef int64, attempt int) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(fmt.Sprintf("trstctl/windows-local-rotation/observed/v2/%s/%d/%d", tenantID, jobRef, attempt))).String()
+}
+
+// RotationObservationSourceID is the ID an earlier release derived from the raw
+// outbox row ID. Readers look it up first so one attempt keeps one result; nothing
+// new is written under it. It preserves one signed result per real claim attempt.
 func RotationObservationSourceID(tenantID string, jobID int64, attempt int) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(fmt.Sprintf("trstctl/windows-local-rotation/observed/%s/%d/%d", tenantID, jobID, attempt))).String()
 }

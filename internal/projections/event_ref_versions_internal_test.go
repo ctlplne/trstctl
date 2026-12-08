@@ -49,8 +49,8 @@ func previousKnownVersionsBeforeStreamRefs() map[string]map[int]bool {
 // row ID and write a receipt unlinked from its row.
 func TestC0543PreviousBinaryRejectsEveryReferenceVersion(t *testing.T) {
 	old := previousKnownVersions()
-	if len(outboxRefVersions) != 22 {
-		t.Fatalf("converted versions = %d, want the 11 families plus their split versions and the Windows local account SSH trust and endpoint recovery and service dependent scan receipts (22)", len(outboxRefVersions))
+	if len(outboxRefVersions) != 25 {
+		t.Fatalf("converted versions = %d, want the 11 families plus their split versions and the host-agent receipts: Windows local account SSH trust endpoint recovery service dependent scan and step Windows local rotation and certificate custody (25)", len(outboxRefVersions))
 	}
 	for _, f := range outboxRefVersions {
 		e := events.Event{Type: f.EventType, SchemaVersion: f.Version, Sequence: 7}

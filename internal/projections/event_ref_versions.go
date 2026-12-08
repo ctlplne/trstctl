@@ -59,6 +59,9 @@ const (
 	EndpointRecoveryCheckFailedRefSchemaVersion     = 2
 	ServiceDependentScanObservedRefSchemaVersion    = 2
 	ServiceDependentScanFailedRefSchemaVersion      = 2
+	ServiceDependentStepObservedRefSchemaVersion    = 2
+	WindowsLocalRotationObservedRefSchemaVersion    = 2
+	CertificateCustodyAttestedRefSchemaVersion      = 2
 	ConnectorTakedownRequestedRefSchemaVersion      = 2
 	// EndpointContainmentRequestedRefSchemaVersion follows version 2.
 	EndpointContainmentRequestedRefSchemaVersion = 3
@@ -104,6 +107,9 @@ var outboxRefVersions = []outboxRefVersion{
 	{EventEndpointRecoveryCheckFailed, EndpointRecoveryCheckFailedRefSchemaVersion, 1},
 	{EventServiceDependentScanObserved, ServiceDependentScanObservedRefSchemaVersion, 1},
 	{EventServiceDependentScanFailed, ServiceDependentScanFailedRefSchemaVersion, 1},
+	{EventServiceDependentStepObserved, ServiceDependentStepObservedRefSchemaVersion, 1},
+	{EventWindowsLocalRotationObserved, WindowsLocalRotationObservedRefSchemaVersion, 1},
+	{EventCertificateCustodyAttested, CertificateCustodyAttestedRefSchemaVersion, 1},
 }
 
 // OutboxRefVersionOf returns the first schema version at which eventType names

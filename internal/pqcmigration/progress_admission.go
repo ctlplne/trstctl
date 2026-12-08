@@ -4,7 +4,6 @@ package pqcmigration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -59,7 +58,7 @@ func (p *ProgressProjection) projectProgressSQLTx(ctx context.Context, tx pgx.Tx
 	switch ev.Type {
 	case EventTLSFindingCompleted:
 		var completed TLSFindingCompleted
-		if err := json.Unmarshal(ev.Data, &completed); err != nil {
+		if err := decodeReceipt(ev, &completed); err != nil {
 			return err
 		}
 		intent := completed.Intent
@@ -87,7 +86,7 @@ func (p *ProgressProjection) projectProgressSQLTx(ctx context.Context, tx pgx.Tx
 		}, ev.Sequence, eventTime(ev))
 	case EventTLSFindingRollbackCompleted:
 		var completed TLSFindingRollbackCompleted
-		if err := json.Unmarshal(ev.Data, &completed); err != nil {
+		if err := decodeReceipt(ev, &completed); err != nil {
 			return err
 		}
 		if p.store == nil || completed.RunID == "" || len(completed.Restores) == 0 {
@@ -106,7 +105,7 @@ func (p *ProgressProjection) projectProgressSQLTx(ctx context.Context, tx pgx.Tx
 		}
 	case EventCertificateFindingApplied:
 		var completed CertificateFindingApplied
-		if err := json.Unmarshal(ev.Data, &completed); err != nil {
+		if err := decodeReceipt(ev, &completed); err != nil {
 			return err
 		}
 		if p.store == nil {
@@ -122,7 +121,7 @@ func (p *ProgressProjection) projectProgressSQLTx(ctx context.Context, tx pgx.Tx
 		}, ev.Sequence, eventTime(ev))
 	case EventCertificateFindingRenewed:
 		var renewed CertificateFindingRenewed
-		if err := json.Unmarshal(ev.Data, &renewed); err != nil {
+		if err := decodeReceipt(ev, &renewed); err != nil {
 			return err
 		}
 		if p.store == nil {
@@ -138,7 +137,7 @@ func (p *ProgressProjection) projectProgressSQLTx(ctx context.Context, tx pgx.Tx
 		}, ev.Sequence, eventTime(ev))
 	case EventCertificateFindingRolledBack:
 		var restored CertificateFindingRolledBack
-		if err := json.Unmarshal(ev.Data, &restored); err != nil {
+		if err := decodeReceipt(ev, &restored); err != nil {
 			return err
 		}
 		if p.store == nil {

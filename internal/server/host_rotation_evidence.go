@@ -86,8 +86,9 @@ func (a *agentService) hostRotationEvidence(ctx context.Context, tenantID string
 				slot = &lookup.Result
 			case event.Type == projections.EventCertificateCustodyAttested:
 				var receipt projections.CertificateCustodyAttested
-				if json.Unmarshal(event.Data, &receipt) == nil && receipt.JobID == job.ID && receipt.Attempt == job.Attempt &&
-					event.ID == orchestrator.CertificateCustodyAttestationEventID(tenantID, receipt.Fingerprint, job.ID, job.Attempt) {
+				if json.Unmarshal(event.Data, &receipt) == nil && sameRetainedCustodyJob(tenantID, receipt, event.SchemaVersion, job.ID) && receipt.Attempt == job.Attempt &&
+					(event.ID == orchestrator.CertificateCustodyAttestationEventIDRef(tenantID, receipt.Fingerprint, job.ID, job.Attempt) ||
+						event.ID == orchestrator.CertificateCustodyAttestationEventID(tenantID, receipt.Fingerprint, job.ID, job.Attempt)) {
 					slot = &lookup.Custody
 				}
 			}
@@ -147,4 +148,11 @@ func (a *agentService) hostRotationEvidence(ctx context.Context, tenantID string
 		out.Terminal = &terminal
 	}
 	return out, nil
+}
+
+// sameRetainedCustodyJob reports whether a retained custody receipt, in the shape
+// its schema version requires, names the outbox row (C0543).
+func sameRetainedCustodyJob(tenantID string, receipt projections.CertificateCustodyAttested, schemaVersion int, row int64) bool {
+	got, ok := receipt.Job(tenantID, schemaVersion)
+	return ok && got == row
 }

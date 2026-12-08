@@ -21,21 +21,24 @@ import (
 const EventCertificateFindingRolledBack = "licensed_crypto.migration.certificate_finding_rolled_back"
 
 type CertificateFindingRolledBack struct {
-	RunID                    string                        `json:"run_id"`
-	AssetID                  string                        `json:"asset_id"`
-	TargetID                 string                        `json:"target_id"`
-	TargetRevision           string                        `json:"target_revision"`
-	PredecessorFingerprint   string                        `json:"predecessor_fingerprint"`
-	SuccessorFingerprint     string                        `json:"successor_fingerprint"`
-	Restored                 projections.CBOMAssetObserved `json:"restored"`
-	Transcript               transport.ProbeTranscript     `json:"transcript"`
-	AgentID                  string                        `json:"agent_id"`
-	JobID                    int64                         `json:"job_id"`
-	Attempt                  int                           `json:"attempt"`
-	EvidenceDigest           string                        `json:"evidence_digest"`
-	ReceiptStatement         string                        `json:"receipt_statement"`
-	ReceiptSignature         string                        `json:"receipt_signature"`
-	ReceiptSignerFingerprint string                        `json:"receipt_signer_fingerprint"`
+	RunID                  string                        `json:"run_id"`
+	AssetID                string                        `json:"asset_id"`
+	TargetID               string                        `json:"target_id"`
+	TargetRevision         string                        `json:"target_revision"`
+	PredecessorFingerprint string                        `json:"predecessor_fingerprint"`
+	SuccessorFingerprint   string                        `json:"successor_fingerprint"`
+	Restored               projections.CBOMAssetObserved `json:"restored"`
+	Transcript             transport.ProbeTranscript     `json:"transcript"`
+	AgentID                string                        `json:"agent_id"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// agent reported on (version 2), or that raw row ID (version 1). Resolve it
+	// with Job (C0543).
+	JobRef                   int64  `json:"job_id"`
+	Attempt                  int    `json:"attempt"`
+	EvidenceDigest           string `json:"evidence_digest"`
+	ReceiptStatement         string `json:"receipt_statement"`
+	ReceiptSignature         string `json:"receipt_signature"`
+	ReceiptSignerFingerprint string `json:"receipt_signer_fingerprint"`
 }
 
 // RollbackLifecycleCandidate is derived only from the immutable signed host
@@ -60,7 +63,7 @@ func (p *ProgressProjection) RollbackLifecycleCandidates() []RollbackLifecycleCa
 		}
 		var rolled CertificateFindingRolledBack
 		var applied CertificateFindingApplied
-		if json.Unmarshal(rolledEvent.Data, &rolled) != nil || json.Unmarshal(appliedEvent.Data, &applied) != nil ||
+		if decodeReceipt(rolledEvent, &rolled) != nil || decodeReceipt(appliedEvent, &applied) != nil ||
 			applied.IdentityID == "" || applied.RunID != rolled.RunID || applied.AssetID != rolled.AssetID ||
 			!sameCertificateFingerprint(applied.PredecessorFingerprint, rolled.PredecessorFingerprint) {
 			continue
@@ -100,7 +103,7 @@ func (h HostAgentHooks) RecordCertificateRollbackResult(ctx context.Context, ten
 	}
 	if req.Outcome != transport.JobOutcomeVerified {
 		return h.appendHostReceiptEvent(ctx, tenantID, intent.PQCRunID, intent.PQCAssetID+":rollback",
-			EventCertificateFindingFailed, CertificateFindingFailure{RunID: intent.PQCRunID, AssetID: intent.PQCAssetID, Operation: "rollback"})
+			EventCertificateFindingFailed, 1, CertificateFindingFailure{RunID: intent.PQCRunID, AssetID: intent.PQCAssetID, Operation: "rollback"})
 	}
 	completed, found, err := h.Progress.certificateAppliedReceipt(tenantID, intent.PQCRunID, intent.PQCAssetID)
 	if err != nil {
@@ -159,10 +162,10 @@ func (h HostAgentHooks) RecordCertificateRollbackResult(ctx context.Context, ten
 		return errors.New("pqcmigration: current CBOM asset no longer names the applied successor")
 	}
 	return h.appendHostReceiptEvent(ctx, tenantID, intent.PQCRunID, intent.PQCAssetID,
-		EventCertificateFindingRolledBack, CertificateFindingRolledBack{
+		EventCertificateFindingRolledBack, ReceiptJobRefSchemaVersion, CertificateFindingRolledBack{
 			RunID: intent.PQCRunID, AssetID: intent.PQCAssetID, TargetID: intent.TargetID, TargetRevision: intent.TargetRevision,
 			PredecessorFingerprint: intent.PredecessorFingerprint, SuccessorFingerprint: intent.SuccessorFingerprint,
-			Restored: completed.Before, Transcript: tr, AgentID: agentID, JobID: req.JobID, Attempt: req.Attempt,
+			Restored: completed.Before, Transcript: tr, AgentID: agentID, JobRef: receiptJobRef(tenantID, req.JobID), Attempt: req.Attempt,
 			EvidenceDigest: req.EvidenceDigest, ReceiptStatement: statement,
 			ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature), ReceiptSignerFingerprint: signerFingerprint,
 		})
@@ -176,7 +179,7 @@ func (p *ProgressProjection) certificateRollbackReceipt(tenantID, runID, assetID
 		return CertificateFindingRolledBack{}, false, nil
 	}
 	var completed CertificateFindingRolledBack
-	if err := json.Unmarshal(ev.Data, &completed); err != nil {
+	if err := decodeReceipt(ev, &completed); err != nil {
 		return completed, false, err
 	}
 	return completed, true, nil
@@ -191,6 +194,10 @@ func (p *ProgressProjection) applyCertificateRolledBack(ctx context.Context, ev 
 	}
 	if err := completed.Transcript.Validate(); err != nil {
 		return err
+	}
+	jobRow, jobOK := completed.Job(ev.TenantID, ev.SchemaVersion)
+	if !jobOK {
+		return errors.New("pqcmigration: certificate rollback receipt names no outbox row of this tenant")
 	}
 	if completed.RunID == "" || completed.AssetID == "" || completed.TargetID == "" || completed.AgentID == "" ||
 		completed.ReceiptStatement == "" || completed.ReceiptSignature == "" ||
@@ -221,7 +228,7 @@ func (p *ProgressProjection) applyCertificateRolledBack(ctx context.Context, ev 
 	item.CertificateFingerprint = completed.PredecessorFingerprint
 	item.EffectiveAlgorithm = completed.Restored.Algorithm
 	item.CertificateReadback = &CertificateReadback{Transcript: completed.Transcript, AgentID: completed.AgentID,
-		JobID: completed.JobID, Attempt: completed.Attempt, EvidenceDigest: completed.EvidenceDigest,
+		JobID: jobRow, Attempt: completed.Attempt, EvidenceDigest: completed.EvidenceDigest,
 		ReceiptStatement: completed.ReceiptStatement, ReceiptSignature: completed.ReceiptSignature,
 		ReceiptSignerFingerprint: completed.ReceiptSignerFingerprint}
 	item.Status, item.UpdatedAt = TLSFindingRolledBack, eventTime(ev)

@@ -3,7 +3,6 @@
 package pqcmigration
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,7 +52,7 @@ func (p *ProgressProjection) hostCompletedReceipt(tenantID, runID, assetID strin
 		return TLSFindingCompleted{}, false, nil
 	}
 	var completed TLSFindingCompleted
-	if err := json.Unmarshal(ev.Data, &completed); err != nil {
+	if err := decodeReceipt(ev, &completed); err != nil {
 		return TLSFindingCompleted{}, false, err
 	}
 	return completed, true, nil
@@ -70,7 +69,7 @@ func (p *ProgressProjection) hostRollbackReceipt(tenantID, runID, targetID strin
 		return TLSFindingRollbackCompleted{}, false, nil
 	}
 	var completed TLSFindingRollbackCompleted
-	if err := json.Unmarshal(ev.Data, &completed); err != nil {
+	if err := decodeReceipt(ev, &completed); err != nil {
 		return TLSFindingRollbackCompleted{}, false, err
 	}
 	return completed, true, nil
@@ -108,7 +107,18 @@ func hostReceiptEventID(tenantID, runID, findingOrTargetID, eventType string) st
 // memory for retry; a process restart reconstructs it from the immutable log.
 // A duplicate broker ACK is checked byte-for-byte before projecting.
 func (h HostAgentHooks) appendHostReceiptEvent(ctx context.Context, tenantID, runID, findingOrTargetID,
-	eventType string, payload any) error {
+	eventType string, schemaVersion int, payload any) error {
+	return h.appendHostReceiptEventAt(ctx, tenantID, runID, findingOrTargetID, "", eventType, schemaVersion, payload)
+}
+
+// appendHostReceiptEventAt appends one receipt at schemaVersion. A receipt that
+// names its job by the tenant's reference (C0543) is version ReceiptJobRefSchemaVersion;
+// a retained one an older replica wrote names the raw row ID (version 1) and is the
+// same receipt. legacyFindingOrTargetID, when set, is the identity an older release
+// derived from the raw row ID: the receipt it names is looked up first so one
+// signed report keeps one event.
+func (h HostAgentHooks) appendHostReceiptEventAt(ctx context.Context, tenantID, runID, findingOrTargetID,
+	legacyFindingOrTargetID, eventType string, schemaVersion int, payload any) error {
 	if h.Store == nil || h.Log == nil || h.Progress == nil {
 		return errors.New("pqcmigration: host receipt requires store, event log, and progress projection")
 	}
@@ -117,14 +127,32 @@ func (h HostAgentHooks) appendHostReceiptEvent(ctx context.Context, tenantID, ru
 		return err
 	}
 	id := hostReceiptEventID(tenantID, runID, findingOrTargetID, eventType)
+	if legacyFindingOrTargetID != "" {
+		legacy := hostReceiptEventID(tenantID, runID, legacyFindingOrTargetID, eventType)
+		if _, pending := h.Progress.pendingHostReceipt(legacy); pending {
+			id = legacy
+		} else if _, found, lookupErr := h.Log.EventByID(ctx, legacy); lookupErr != nil {
+			return lookupErr
+		} else if found {
+			id = legacy
+		}
+	}
 	ev, pending := h.Progress.pendingHostReceipt(id)
 	if !pending {
-		ev, err = h.Log.Append(ctx, events.Event{ID: id, Type: eventType, TenantID: tenantID, Data: data})
+		ev, err = h.Log.Append(ctx, events.Event{ID: id, Type: eventType, TenantID: tenantID, SchemaVersion: schemaVersion, Data: data})
 		if err != nil {
 			return err
 		}
 	}
-	if ev.ID != id || ev.Type != eventType || ev.TenantID != tenantID || !bytes.Equal(ev.Data, data) {
+	// An older replica retained the receipt at version 1 with the raw row ID; this
+	// one names the reference. They are the same receipt.
+	retainedVersion := ev.SchemaVersion
+	if retainedVersion == 0 {
+		retainedVersion = 1
+	}
+	sameVersion := retainedVersion == schemaVersion || (schemaVersion == ReceiptJobRefSchemaVersion && retainedVersion == 1)
+	if ev.ID != id || ev.Type != eventType || ev.TenantID != tenantID || !sameVersion ||
+		!projections.SameOutboxEventBytes(tenantID, ev.Data, data, "job_id") {
 		return fmt.Errorf("pqcmigration: host receipt event %s conflicts with its durable predecessor", id)
 	}
 	h.Progress.retainPendingHostReceipt(ev)

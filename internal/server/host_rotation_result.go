@@ -96,16 +96,18 @@ func (a *agentService) recordHostRotationResultLocked(ctx context.Context, tenan
 		!hostCSRKeyMatchesClaim(cert.IssuanceIdempotencyKey, job.ID, job.Attempt) {
 		return errors.New("host rotation successor was not issued for this job and predecessor")
 	}
-	custodyID := orchestrator.CertificateCustodyAttestationEventID(tenantID, delivery.Fingerprint, job.ID, job.Attempt)
+	// C0543: a receipt an older replica retained carries the raw-row ID form.
+	custodyID := orchestrator.CertificateCustodyAttestationEventIDRef(tenantID, delivery.Fingerprint, job.ID, job.Attempt)
+	legacyCustodyID := orchestrator.CertificateCustodyAttestationEventID(tenantID, delivery.Fingerprint, job.ID, job.Attempt)
 	signed := evidence.Custody
-	if signed.ID != custodyID || signed.Type != projections.EventCertificateCustodyAttested {
+	if (signed.ID != custodyID && signed.ID != legacyCustodyID) || signed.Type != projections.EventCertificateCustodyAttested {
 		return errors.New("retained custody event identity differs")
 	}
 	var custody projections.CertificateCustodyAttested
 	if err := json.Unmarshal(signed.Data, &custody); err != nil {
 		return err
 	}
-	if custody.JobID != job.ID || custody.Attempt != job.Attempt || custody.Fingerprint != delivery.Fingerprint ||
+	if !sameRetainedCustodyJob(tenantID, custody, signed.SchemaVersion, job.ID) || custody.Attempt != job.Attempt || custody.Fingerprint != delivery.Fingerprint ||
 		custody.ReceiptSignature == "" || custody.ReceiptSignerFingerprint == "" || custody.Agent == "" {
 		return errors.New("retained custody receipt differs from the retired host rotation")
 	}

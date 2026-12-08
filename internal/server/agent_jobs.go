@@ -1925,7 +1925,7 @@ func (a *agentService) recordCertificateCustodyFromJob(ctx context.Context, info
 		Fingerprint: req.CredentialFingerprint,
 		KeyOrigin:   string(req.Custody.Origin), KeyStorage: string(req.Custody.Storage),
 		KeyExportable: string(req.Custody.Exportable), KeyGeneratedBy: req.Custody.GeneratedBy,
-		Agent: info.CommonName, JobID: req.JobID, Attempt: req.Attempt,
+		Agent: info.CommonName, JobRef: projections.EventOutboxRef(info.TenantID, req.JobID), Attempt: req.Attempt,
 		ReceiptStatement:         string(statement.Canonical()),
 		ReceiptSignature:         base64.StdEncoding.EncodeToString(req.Signature),
 		ReceiptSignerFingerprint: info.FingerprintSHA256,

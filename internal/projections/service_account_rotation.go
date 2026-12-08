@@ -44,13 +44,26 @@ type ServiceDependentStepQueued struct {
 	At   time.Time                      `json:"at"`
 }
 type ServiceDependentStepObserved struct {
-	Report            servicedependents.StepReport `json:"report"`
-	JobID             int64                        `json:"job_id"`
-	Attempt           int                          `json:"attempt"`
-	ReceiptStatement  string                       `json:"receipt_statement"`
-	ReceiptSignature  string                       `json:"receipt_signature_base64"`
-	SignerFingerprint string                       `json:"signer_fingerprint"`
-	At                time.Time                    `json:"at"`
+	Report servicedependents.StepReport `json:"report"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// agent reported on (version 2), or that raw row ID (version 1). Resolve it
+	// with Job (C0543).
+	JobRef            int64     `json:"job_id"`
+	Attempt           int       `json:"attempt"`
+	ReceiptStatement  string    `json:"receipt_statement"`
+	ReceiptSignature  string    `json:"receipt_signature_base64"`
+	SignerFingerprint string    `json:"signer_fingerprint"`
+	At                time.Time `json:"at"`
+}
+
+func init() {
+	knownSchemaVersions[EventServiceDependentStepObserved][ServiceDependentStepObservedRefSchemaVersion] = true
+}
+
+// Job is the raw outbox row ID of the job the observation names, resolved under
+// the strict shape rule of the event's schema version (C0543).
+func (v ServiceDependentStepObserved) Job(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventServiceDependentStepObserved, schemaVersion, v.JobRef)
 }
 
 func (p *Projector) applyServiceDependentRotationTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
@@ -180,10 +193,14 @@ func (p *Projector) applyServiceDependentRotationTx(ctx context.Context, tx pgx.
 		if e.ID != servicedependents.StepObservedSourceID(v.Report.RotationID, v.Report.StepID) {
 			return true, errors.New("native step observation source identity differs")
 		}
-		if err := validateServiceDependentReceipt(v.JobID, v.Attempt, v.ReceiptStatement, v.ReceiptSignature, v.SignerFingerprint, v.At); err != nil {
+		jobRow, jobOK := v.Job(e.TenantID, schemaVersionOf(e))
+		if !jobOK {
+			return true, errors.New("native step observation job is not an outbox row of this tenant")
+		}
+		if err := validateServiceDependentReceipt(jobRow, v.Attempt, v.ReceiptStatement, v.ReceiptSignature, v.SignerFingerprint, v.At); err != nil {
 			return true, err
 		}
-		return true, p.store.ApplyServiceDependentStepObservedTx(ctx, tx, e.TenantID, v.JobID, v.Attempt, v.Report, v.ReceiptStatement, v.ReceiptSignature, v.SignerFingerprint, v.At)
+		return true, p.store.ApplyServiceDependentStepObservedTx(ctx, tx, e.TenantID, jobRow, v.Attempt, v.Report, v.ReceiptStatement, v.ReceiptSignature, v.SignerFingerprint, v.At)
 	}
 	return false, nil
 }

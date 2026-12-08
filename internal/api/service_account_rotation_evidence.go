@@ -55,10 +55,11 @@ func (a *API) canonicalDependentStep(ctx context.Context, tenantID, rotationID, 
 		return saved, nil
 	}
 	var proof projections.ServiceDependentStepObserved
-	if !found || observed.TenantID != tenantID || observed.Type != projections.EventServiceDependentStepObserved || json.Unmarshal(observed.Data, &proof) != nil || proof.Report.Validate(authority) != nil || proof.JobID <= 0 || proof.Attempt <= 0 || proof.At.IsZero() || proof.ReceiptStatement == "" || proof.ReceiptSignature == "" || proof.SignerFingerprint == "" {
+	if !found || observed.TenantID != tenantID || observed.Type != projections.EventServiceDependentStepObserved || json.Unmarshal(observed.Data, &proof) != nil || proof.Report.Validate(authority) != nil || !jobNamed(proof.Job(tenantID, observed.SchemaVersion)) || proof.Attempt <= 0 || proof.At.IsZero() || proof.ReceiptStatement == "" || proof.ReceiptSignature == "" || proof.SignerFingerprint == "" {
 		return saved, refused
 	}
-	if saved.Report == nil || !dependentCanonicalJSON(saved.Report, proof.Report) || saved.Status != proof.Report.Status || saved.ReceiptJobID == nil || *saved.ReceiptJobID != proof.JobID || saved.Attempt == nil || *saved.Attempt != proof.Attempt || saved.ReceiptStatement != proof.ReceiptStatement || saved.ReceiptSignature != proof.ReceiptSignature || saved.SignerFingerprint != proof.SignerFingerprint || saved.ReceivedAt == nil || saved.ReceivedAt.UnixMicro() != proof.At.UnixMicro() {
+	proofJobRow, _ := proof.Job(tenantID, observed.SchemaVersion)
+	if saved.Report == nil || !dependentCanonicalJSON(saved.Report, proof.Report) || saved.Status != proof.Report.Status || saved.ReceiptJobID == nil || *saved.ReceiptJobID != proofJobRow || saved.Attempt == nil || *saved.Attempt != proof.Attempt || saved.ReceiptStatement != proof.ReceiptStatement || saved.ReceiptSignature != proof.ReceiptSignature || saved.SignerFingerprint != proof.SignerFingerprint || saved.ReceivedAt == nil || saved.ReceivedAt.UnixMicro() != proof.At.UnixMicro() {
 		return saved, refused
 	}
 	return saved, nil

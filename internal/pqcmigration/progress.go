@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -47,16 +48,19 @@ const (
 )
 
 type TLSFindingCompleted struct {
-	Intent                   projections.LicensedCryptoMigrationTLSPosture `json:"intent"`
-	Receipt                  connector.TLSPostureReceipt                   `json:"receipt"`
-	Served                   *relay.PQCPostureServed                       `json:"served,omitempty"`
-	AgentID                  string                                        `json:"agent_id,omitempty"`
-	JobID                    int64                                         `json:"job_id,omitempty"`
-	Attempt                  int                                           `json:"attempt,omitempty"`
-	EvidenceDigest           string                                        `json:"evidence_digest,omitempty"`
-	ReceiptStatement         string                                        `json:"receipt_statement,omitempty"`
-	ReceiptSignature         string                                        `json:"receipt_signature,omitempty"`
-	ReceiptSignerFingerprint string                                        `json:"receipt_signer_fingerprint,omitempty"`
+	Intent  projections.LicensedCryptoMigrationTLSPosture `json:"intent"`
+	Receipt connector.TLSPostureReceipt                   `json:"receipt"`
+	Served  *relay.PQCPostureServed                       `json:"served,omitempty"`
+	AgentID string                                        `json:"agent_id,omitempty"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// agent reported on (version 2), or that raw row ID (version 1). Resolve it
+	// with Job (C0543).
+	JobRef                   int64  `json:"job_id,omitempty"`
+	Attempt                  int    `json:"attempt,omitempty"`
+	EvidenceDigest           string `json:"evidence_digest,omitempty"`
+	ReceiptStatement         string `json:"receipt_statement,omitempty"`
+	ReceiptSignature         string `json:"receipt_signature,omitempty"`
+	ReceiptSignerFingerprint string `json:"receipt_signer_fingerprint,omitempty"`
 }
 
 type TLSAssetRestore struct {
@@ -78,17 +82,20 @@ type TLSAssetRestore struct {
 }
 
 type TLSFindingRollbackCompleted struct {
-	RunID                    string                      `json:"run_id"`
-	Restores                 []TLSAssetRestore           `json:"restores"`
-	Receipt                  connector.TLSPostureReceipt `json:"receipt"`
-	Served                   *relay.PQCPostureServed     `json:"served,omitempty"`
-	AgentID                  string                      `json:"agent_id,omitempty"`
-	JobID                    int64                       `json:"job_id,omitempty"`
-	Attempt                  int                         `json:"attempt,omitempty"`
-	EvidenceDigest           string                      `json:"evidence_digest,omitempty"`
-	ReceiptStatement         string                      `json:"receipt_statement,omitempty"`
-	ReceiptSignature         string                      `json:"receipt_signature,omitempty"`
-	ReceiptSignerFingerprint string                      `json:"receipt_signer_fingerprint,omitempty"`
+	RunID    string                      `json:"run_id"`
+	Restores []TLSAssetRestore           `json:"restores"`
+	Receipt  connector.TLSPostureReceipt `json:"receipt"`
+	Served   *relay.PQCPostureServed     `json:"served,omitempty"`
+	AgentID  string                      `json:"agent_id,omitempty"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// agent reported on (version 2), or that raw row ID (version 1). Resolve it
+	// with Job (C0543).
+	JobRef                   int64  `json:"job_id,omitempty"`
+	Attempt                  int    `json:"attempt,omitempty"`
+	EvidenceDigest           string `json:"evidence_digest,omitempty"`
+	ReceiptStatement         string `json:"receipt_statement,omitempty"`
+	ReceiptSignature         string `json:"receipt_signature,omitempty"`
+	ReceiptSignerFingerprint string `json:"receipt_signer_fingerprint,omitempty"`
 }
 
 type TLSFindingFailure struct {
@@ -303,25 +310,25 @@ func (p *ProgressProjection) Apply(ctx context.Context, ev eventspec.Event) erro
 		return p.applyCertificateIssued(ev, issued)
 	case EventCertificateFindingApplied:
 		var applied CertificateFindingApplied
-		if err := json.Unmarshal(ev.Data, &applied); err != nil {
+		if err := decodeReceipt(ev, &applied); err != nil {
 			return err
 		}
 		return p.applyCertificateApplied(ctx, ev, applied)
 	case EventCertificateFindingRenewed:
 		var renewed CertificateFindingRenewed
-		if err := json.Unmarshal(ev.Data, &renewed); err != nil {
+		if err := decodeReceipt(ev, &renewed); err != nil {
 			return err
 		}
 		return p.applyCertificateRenewed(ctx, ev, renewed)
 	case EventCertificateFindingRolledBack:
 		var restored CertificateFindingRolledBack
-		if err := json.Unmarshal(ev.Data, &restored); err != nil {
+		if err := decodeReceipt(ev, &restored); err != nil {
 			return err
 		}
 		return p.applyCertificateRolledBack(ctx, ev, restored)
 	case projections.EventLicensedCryptoMigrationRollbackCompleted:
 		var restored projections.LicensedCryptoMigrationRollbackCompleted
-		if err := json.Unmarshal(ev.Data, &restored); err != nil {
+		if err := decodeReceipt(ev, &restored); err != nil {
 			return err
 		}
 		return p.applyCertificateRollback(ev, restored)
@@ -333,22 +340,26 @@ func (p *ProgressProjection) Apply(ctx context.Context, ev eventspec.Event) erro
 		p.applyPrepared(ev, prepared)
 	case EventTLSFindingCompleted:
 		var completed TLSFindingCompleted
-		if err := json.Unmarshal(ev.Data, &completed); err != nil {
+		if err := decodeReceipt(ev, &completed); err != nil {
 			return err
 		}
 		if err := p.projectCompleted(ctx, ev, completed); err != nil {
 			return err
 		}
-		p.applyCompleted(ev, completed)
+		if err := p.applyCompleted(ev, completed); err != nil {
+			return err
+		}
 	case EventTLSFindingRollbackCompleted:
 		var completed TLSFindingRollbackCompleted
-		if err := json.Unmarshal(ev.Data, &completed); err != nil {
+		if err := decodeReceipt(ev, &completed); err != nil {
 			return err
 		}
 		if err := p.projectRollback(ctx, ev, completed); err != nil {
 			return err
 		}
-		p.applyRollback(ev, completed)
+		if err := p.applyRollback(ev, completed); err != nil {
+			return err
+		}
 	case EventTLSFindingFailed:
 		var failed TLSFindingFailure
 		if err := json.Unmarshal(ev.Data, &failed); err != nil {
@@ -470,7 +481,11 @@ func (p *ProgressProjection) projectCompleted(ctx context.Context, ev eventspec.
 	})
 }
 
-func (p *ProgressProjection) applyCompleted(ev eventspec.Event, completed TLSFindingCompleted) {
+func (p *ProgressProjection) applyCompleted(ev eventspec.Event, completed TLSFindingCompleted) error {
+	jobRow, jobOK := completed.Job(ev.TenantID, ev.SchemaVersion)
+	if !jobOK && completed.Served != nil {
+		return errors.New("pqcmigration: TLS completion names no outbox row of this tenant")
+	}
 	intent := completed.Intent
 	previous := clonePosture(completed.Receipt.Previous)
 	observed := clonePosture(completed.Receipt.Observed)
@@ -484,7 +499,7 @@ func (p *ProgressProjection) applyCompleted(ev eventspec.Event, completed TLSFin
 	item := p.items[progressKey{tenantID: ev.TenantID, runID: intent.RunID, assetID: intent.AssetID}]
 	if completed.Served != nil {
 		item.HostReadback = &HostReadback{Served: *completed.Served, AgentID: completed.AgentID,
-			JobID: completed.JobID, Attempt: completed.Attempt, EvidenceDigest: completed.EvidenceDigest,
+			JobID: jobRow, Attempt: completed.Attempt, EvidenceDigest: completed.EvidenceDigest,
 			ReceiptStatement: completed.ReceiptStatement, ReceiptSignature: completed.ReceiptSignature,
 			ReceiptSignerFingerprint: completed.ReceiptSignerFingerprint}
 		p.items[progressKey{tenantID: ev.TenantID, runID: intent.RunID, assetID: intent.AssetID}] = item
@@ -494,6 +509,7 @@ func (p *ProgressProjection) applyCompleted(ev eventspec.Event, completed TLSFin
 	}
 	p.completedEvents[progressKey{tenantID: ev.TenantID, runID: intent.RunID, assetID: intent.AssetID}] = cloneReceiptEvent(ev)
 	p.mu.Unlock()
+	return nil
 }
 
 func (p *ProgressProjection) projectRollback(ctx context.Context, ev eventspec.Event, completed TLSFindingRollbackCompleted) error {
@@ -508,7 +524,11 @@ func (p *ProgressProjection) projectRollback(ctx context.Context, ev eventspec.E
 	})
 }
 
-func (p *ProgressProjection) applyRollback(ev eventspec.Event, completed TLSFindingRollbackCompleted) {
+func (p *ProgressProjection) applyRollback(ev eventspec.Event, completed TLSFindingRollbackCompleted) error {
+	jobRow, jobOK := completed.Job(ev.TenantID, ev.SchemaVersion)
+	if !jobOK && completed.Served != nil {
+		return errors.New("pqcmigration: TLS rollback completion names no outbox row of this tenant")
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.rollbackEvents == nil {
@@ -526,12 +546,13 @@ func (p *ProgressProjection) applyRollback(ev eventspec.Event, completed TLSFind
 		item.Status, item.Failure, item.UpdatedAt = TLSFindingRolledBack, "", eventTime(ev)
 		if completed.Served != nil {
 			item.HostReadback = &HostReadback{Served: *completed.Served, AgentID: completed.AgentID,
-				JobID: completed.JobID, Attempt: completed.Attempt, EvidenceDigest: completed.EvidenceDigest,
+				JobID: jobRow, Attempt: completed.Attempt, EvidenceDigest: completed.EvidenceDigest,
 				ReceiptStatement: completed.ReceiptStatement, ReceiptSignature: completed.ReceiptSignature,
 				ReceiptSignerFingerprint: completed.ReceiptSignerFingerprint}
 		}
 		p.items[key] = item
 	}
+	return nil
 }
 
 func (p *ProgressProjection) applyFailed(ev eventspec.Event, failed TLSFindingFailure) {

@@ -1537,7 +1537,7 @@ func (o *Orchestrator) emitPreparedExact(ctx context.Context, next events.Event)
 	if ev.ID != next.ID || ev.Type != next.Type || ev.TenantID != next.TenantID ||
 		// A retained event written by an older replica names its outbox row by the
 		// raw ID; this replica names it by the tenant's reference. Same event (C0543).
-		!projections.SameOutboxEventBytes(next.TenantID, ev.Data, next.Data, "outbox_id") {
+		!projections.SameOutboxEventBytes(next.TenantID, ev.Data, next.Data, "outbox_id", "job_id") {
 		return events.Event{}, fmt.Errorf("%w: canonical discovery receipt event differs", store.ErrIdempotencyConflict)
 	}
 	return ev, nil

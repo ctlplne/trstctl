@@ -922,7 +922,7 @@ func (s *pqcMigrationService) rollback(ctx context.Context, tenantID, runID stri
 			}
 		case EventCertificateFindingApplied:
 			var applied CertificateFindingApplied
-			if err := json.Unmarshal(e.Data, &applied); err != nil {
+			if err := decodeReceipt(e, &applied); err != nil {
 				return err
 			}
 			if applied.RunID == runID {
@@ -930,7 +930,7 @@ func (s *pqcMigrationService) rollback(ctx context.Context, tenantID, runID stri
 			}
 		case EventCertificateFindingRolledBack:
 			var restored CertificateFindingRolledBack
-			if err := json.Unmarshal(e.Data, &restored); err != nil {
+			if err := decodeReceipt(e, &restored); err != nil {
 				return err
 			}
 			if restored.RunID == runID {
@@ -946,7 +946,7 @@ func (s *pqcMigrationService) rollback(ctx context.Context, tenantID, runID stri
 			}
 		case EventTLSFindingCompleted:
 			var completed TLSFindingCompleted
-			if err := json.Unmarshal(e.Data, &completed); err != nil {
+			if err := decodeReceipt(e, &completed); err != nil {
 				return err
 			}
 			if completed.Intent.RunID == runID {
@@ -963,7 +963,7 @@ func (s *pqcMigrationService) rollback(ctx context.Context, tenantID, runID stri
 			}
 		case EventTLSFindingRollbackCompleted:
 			var completed TLSFindingRollbackCompleted
-			if err := json.Unmarshal(e.Data, &completed); err != nil {
+			if err := decodeReceipt(e, &completed); err != nil {
 				return err
 			}
 			if completed.RunID == runID {
@@ -1543,7 +1543,7 @@ func (h *outboxHandler) completedTLSFinding(ctx context.Context, tenantID string
 	found := false
 	err := h.replayTLSFindingReceipts(ctx, tenantID, intent.RunID, EventTLSFindingCompleted, func(ev events.Event) error {
 		var candidate TLSFindingCompleted
-		if err := json.Unmarshal(ev.Data, &candidate); err != nil {
+		if err := decodeReceipt(ev, &candidate); err != nil {
 			return err
 		}
 		if candidate.Intent.RunID != intent.RunID || candidate.Intent.AssetID != intent.AssetID {

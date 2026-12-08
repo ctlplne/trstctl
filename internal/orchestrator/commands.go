@@ -1817,8 +1817,20 @@ func (o *Orchestrator) recordCertificateCommand(ctx context.Context, tenantID st
 	return o.store.GetCertificateByFingerprint(ctx, tenantID, in.Fingerprint)
 }
 
-// CertificateCustodyAttestationEventID gives one installed certificate on one
-// claim attempt a retry-stable immutable receipt identity.
+// CertificateCustodyAttestationEventIDRef is the receipt identity derived from
+// the tenant's reference for the job (C0543): the tenant reads event IDs and
+// knows every other input, so the raw outbox row ID must not feed the hash.
+func CertificateCustodyAttestationEventIDRef(tenantID, fingerprint string, jobRow int64, attempt int) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf(
+		"certificate-custody-attestation/v2\x00%s\x00%s\x00%d\x00%d",
+		tenantID, fingerprint, projections.EventOutboxRef(tenantID, jobRow), attempt))).String()
+}
+
+// CertificateCustodyAttestationEventID is the identity an earlier release
+// derived from the raw outbox row ID. Readers and the writer look it up first so
+// one claim attempt keeps one receipt; nothing new is written under it. It gives
+// one installed certificate on one claim attempt a retry-stable immutable
+// receipt identity.
 func CertificateCustodyAttestationEventID(tenantID, fingerprint string, jobID int64, attempt int) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf(
 		"certificate-custody-attestation\x00%s\x00%s\x00%d\x00%d",
@@ -1834,7 +1846,18 @@ func (o *Orchestrator) AttestCertificateCustody(ctx context.Context, tenantID st
 	if err != nil {
 		return err
 	}
-	eventID := CertificateCustodyAttestationEventID(tenantID, in.Fingerprint, in.JobID, in.Attempt)
+	jobRow, jobOK := in.Job(tenantID, projections.CertificateCustodyAttestedRefSchemaVersion)
+	if !jobOK {
+		return errors.New("orchestrator: custody receipt names no outbox row of this tenant")
+	}
+	// C0543: the ID derives from the job reference. A receipt an older replica
+	// retained carries the raw-row ID, so look for it first.
+	eventID := CertificateCustodyAttestationEventIDRef(tenantID, in.Fingerprint, jobRow, in.Attempt)
+	if _, legacyFound, lerr := o.log.EventByID(ctx, CertificateCustodyAttestationEventID(tenantID, in.Fingerprint, jobRow, in.Attempt)); lerr != nil {
+		return lerr
+	} else if legacyFound {
+		eventID = CertificateCustodyAttestationEventID(tenantID, in.Fingerprint, jobRow, in.Attempt)
+	}
 	// An agent that recovers a retained terminal report re-signs the same
 	// facts at a new signing time. The attestation already recorded for this
 	// job attempt stands when every custody fact matches; only changed custody
@@ -1847,15 +1870,21 @@ func (o *Orchestrator) AttestCertificateCustody(ctx context.Context, tenantID st
 			json.Unmarshal(retained.Data, &prior) == nil &&
 			prior.Fingerprint == in.Fingerprint && prior.KeyOrigin == in.KeyOrigin && prior.KeyStorage == in.KeyStorage &&
 			prior.KeyExportable == in.KeyExportable && prior.KeyGeneratedBy == in.KeyGeneratedBy && prior.Agent == in.Agent &&
-			prior.JobID == in.JobID && prior.Attempt == in.Attempt && prior.ReceiptSignerFingerprint == in.ReceiptSignerFingerprint {
+			sameCustodyJob(tenantID, prior, retained.SchemaVersion, jobRow) && prior.Attempt == in.Attempt && prior.ReceiptSignerFingerprint == in.ReceiptSignerFingerprint {
 			return nil
 		}
 	}
 	_, err = o.emitPreparedExact(ctx, events.Event{
 		ID:   eventID,
-		Type: projections.EventCertificateCustodyAttested, TenantID: tenantID, Data: payload,
+		Type: projections.EventCertificateCustodyAttested, TenantID: tenantID, SchemaVersion: projections.CertificateCustodyAttestedRefSchemaVersion, Data: payload,
 	})
 	return err
+}
+
+// sameCustodyJob reports whether a retained receipt, in either shape, names row.
+func sameCustodyJob(tenantID string, prior projections.CertificateCustodyAttested, schemaVersion int, row int64) bool {
+	got, ok := prior.Job(tenantID, schemaVersion)
+	return ok && got == row
 }
 
 // CertificateDeviceCustodyEventID gives one certificate's device-bound custody

@@ -2265,6 +2265,9 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 			"{EventEndpointRecoveryCheckFailed, EndpointRecoveryCheckFailedRefSchemaVersion, 1},",
 			"{EventServiceDependentScanObserved, ServiceDependentScanObservedRefSchemaVersion, 1},",
 			"{EventServiceDependentScanFailed, ServiceDependentScanFailedRefSchemaVersion, 1},",
+			"{EventServiceDependentStepObserved, ServiceDependentStepObservedRefSchemaVersion, 1},",
+			"{EventWindowsLocalRotationObserved, WindowsLocalRotationObservedRefSchemaVersion, 1},",
+			"{EventCertificateCustodyAttested, CertificateCustodyAttestedRefSchemaVersion, 1},",
 		},
 		"../internal/projections/service_account_dependents.go": {
 			"knownSchemaVersions[EventServiceDependentScanObserved][ServiceDependentScanObservedRefSchemaVersion] = true",
@@ -2317,6 +2320,86 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		},
 		"../internal/projections/tenant_poison_quarantine.go": {
 			"if nativeFailureReceiptVersion(e) &&",
+		},
+		"../internal/pqcmigration/receipt_refs.go": {
+			"const ReceiptJobRefSchemaVersion = 2",
+			"EventTLSFindingCompleted:          ReceiptJobRefSchemaVersion,",
+			"EventTLSFindingRollbackCompleted:  ReceiptJobRefSchemaVersion,",
+			"EventCertificateFindingApplied:    ReceiptJobRefSchemaVersion,",
+			"EventCertificateFindingRenewed:    ReceiptJobRefSchemaVersion,",
+			"EventCertificateFindingRolledBack: ReceiptJobRefSchemaVersion,",
+			"&eventspec.UnknownSchemaVersionError{Family: \"pqcmigration\"",
+		},
+		"../internal/pqcmigration/privacy_event_policies.go": {
+			"newestReceiptVersion[p.eventType]",
+		},
+		"../internal/pqcmigration/host_receipt_index.go": {
+			"projections.SameOutboxEventBytes(tenantID, ev.Data, data, \"job_id\")",
+		},
+		"../internal/pqcmigration/host_agent.go": {
+			"JobRef: receiptJobRef(tenantID, signed.JobID)",
+			"EventTLSFindingCompleted, ReceiptJobRefSchemaVersion, TLSFindingCompleted{",
+			"EventTLSFindingRollbackCompleted, ReceiptJobRefSchemaVersion, TLSFindingRollbackCompleted{",
+		},
+		"../internal/pqcmigration/certificate_host.go": {
+			"JobRef: receiptJobRef(tenantID, req.JobID)",
+			"EventCertificateFindingApplied, ReceiptJobRefSchemaVersion, CertificateFindingApplied{",
+		},
+		"../internal/pqcmigration/certificate_renewal_host.go": {
+			"JobRef: receiptJobRef(tenantID, req.JobID)",
+			"appendHostReceiptEventAt(ctx, tenantID, applied.RunID,",
+			"EventCertificateFindingRenewed, ReceiptJobRefSchemaVersion, CertificateFindingRenewed{",
+		},
+		"../internal/pqcmigration/certificate_rollback_host.go": {
+			"JobRef: receiptJobRef(tenantID, req.JobID)",
+			"EventCertificateFindingRolledBack, ReceiptJobRefSchemaVersion, CertificateFindingRolledBack{",
+		},
+		"../internal/projections/service_account_rotation.go": {
+			"knownSchemaVersions[EventServiceDependentStepObserved][ServiceDependentStepObservedRefSchemaVersion] = true",
+			"JobRef int64 `json:\"job_id\"`",
+			"v.Job(e.TenantID, schemaVersionOf(e))",
+		},
+		"../internal/server/service_account_rotation_agent.go": {
+			"JobRef: projections.EventOutboxRef(info.TenantID, req.JobID)",
+			"projections.ServiceDependentStepObservedRefSchemaVersion, value)",
+		},
+		"../internal/api/service_account_rotation_evidence.go": {
+			"proof.Job(tenantID, observed.SchemaVersion)",
+		},
+		"../internal/projections/windows_local_rotation.go": {
+			"knownSchemaVersions[EventWindowsLocalRotationObserved][WindowsLocalRotationObservedRefSchemaVersion] = true",
+			"JobRef int64 `json:\"job_id\"`",
+			"v.Observation(e.TenantID, schemaVersionOf(e))",
+			"o.Observation(tenantID, schemaVersionOf(observed))",
+		},
+		"../internal/server/windows_local_rotation_agent.go": {
+			"JobRef: projections.EventOutboxRef(info.TenantID, req.JobID)",
+			"projections.WindowsLocalRotationObservedRefSchemaVersion, value)",
+			"sameRetainedOutboxRow(info.TenantID, saved.JobRef, req.JobID)",
+			"hostaccounts.RotationObservationSourceID(info.TenantID, req.JobID, req.Attempt)",
+		},
+		"../internal/api/windows_local_rotation_credentials.go": {
+			"hostaccounts.RotationObservationSourceIDRef(",
+			"hostaccounts.RotationObservationSourceID(tenantID, jobID, attempt)",
+		},
+		"../internal/projections/projections.go": {
+			"knownSchemaVersions[EventCertificateCustodyAttested][CertificateCustodyAttestedRefSchemaVersion] = true",
+			"JobRef int64 `json:\"job_id\"`",
+			"pl.Job(e.TenantID, schemaVersionOf(e))",
+		},
+		"../internal/orchestrator/commands.go": {
+			"CertificateCustodyAttestationEventIDRef(tenantID, in.Fingerprint, jobRow, in.Attempt)",
+			"SchemaVersion: projections.CertificateCustodyAttestedRefSchemaVersion",
+		},
+		"../internal/server/agent_jobs.go": {
+			"JobRef: projections.EventOutboxRef(info.TenantID, req.JobID)",
+		},
+		"../internal/server/host_rotation_result.go": {
+			"orchestrator.CertificateCustodyAttestationEventIDRef(",
+			"sameRetainedCustodyJob(tenantID, custody, signed.SchemaVersion, job.ID)",
+		},
+		"../internal/server/host_rotation_evidence.go": {
+			"sameRetainedCustodyJob(tenantID, receipt, event.SchemaVersion, job.ID)",
 		},
 	}
 	for file, wants := range jobRefGuards {

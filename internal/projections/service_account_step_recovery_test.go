@@ -32,7 +32,7 @@ func recoverySourceFixture(t *testing.T) (events.Event, ServiceDependentStepReco
 		t.Fatal(err)
 	}
 	source := events.Event{ID: servicedependents.RecoverySourceID(s.RotationID, s.ID), TenantID: "57800000-0000-4000-8000-000000000005", Type: EventServiceDependentStepRecoveryQueued, SchemaVersion: 1, Time: at, Sequence: 3}
-	observedRaw, err := json.Marshal(ServiceDependentStepObserved{Report: report, JobID: 1, Attempt: 1, ReceiptStatement: "owned-signed-statement", ReceiptSignature: "owned-signature", SignerFingerprint: "owned-signer", At: report.ObservedAt})
+	observedRaw, err := json.Marshal(ServiceDependentStepObserved{Report: report, JobRef: 1, Attempt: 1, ReceiptStatement: "owned-signed-statement", ReceiptSignature: "owned-signature", SignerFingerprint: "owned-signer", At: report.ObservedAt})
 	if err != nil {
 		t.Fatal(err)
 	}

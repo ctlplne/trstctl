@@ -213,8 +213,12 @@ func validateRecoveryPredecessorObservation(previousSource, recoverySource event
 		return nil
 	}
 	var value ServiceDependentStepObserved
-	if !before || observed.Sequence <= previousSource.Sequence || observed.TenantID != recoverySource.TenantID || observed.Type != EventServiceDependentStepObserved || schemaVersionOf(observed) != 1 || json.Unmarshal(observed.Data, &value) != nil || value.Report.Validate(recovery.Previous) != nil || value.Report.Status != recovery.PreviousStatus || ServiceDependentReportDigest(&value.Report) != recovery.PreviousReportDigest || value.JobID <= 0 || value.Attempt <= 0 || value.At.IsZero() || value.ReceiptStatement == "" || value.ReceiptSignature == "" || value.SignerFingerprint == "" {
+	if !before || observed.Sequence <= previousSource.Sequence || observed.TenantID != recoverySource.TenantID || observed.Type != EventServiceDependentStepObserved || json.Unmarshal(observed.Data, &value) != nil || !stepObservationJobNamed(value.Job(observed.TenantID, schemaVersionOf(observed))) || value.Report.Validate(recovery.Previous) != nil || value.Report.Status != recovery.PreviousStatus || ServiceDependentReportDigest(&value.Report) != recovery.PreviousReportDigest || value.Attempt <= 0 || value.At.IsZero() || value.ReceiptStatement == "" || value.ReceiptSignature == "" || value.SignerFingerprint == "" {
 		return refused
 	}
 	return nil
 }
+
+// stepObservationJobNamed reports whether a retained step observation's job
+// resolved to an outbox row of the tenant in the shape its version requires (C0543).
+func stepObservationJobNamed(row int64, ok bool) bool { return ok && row > 0 }

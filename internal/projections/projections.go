@@ -1429,17 +1429,30 @@ type CertificateRecorded struct {
 // upgrades an issued certificate from partial origin evidence to a complete
 // post-install custody record.
 type CertificateCustodyAttested struct {
-	Fingerprint              string `json:"fingerprint"`
-	KeyOrigin                string `json:"key_origin"`
-	KeyStorage               string `json:"key_storage"`
-	KeyExportable            string `json:"key_exportable"`
-	KeyGeneratedBy           string `json:"key_generated_by"`
-	Agent                    string `json:"agent"`
-	JobID                    int64  `json:"job_id"`
+	Fingerprint    string `json:"fingerprint"`
+	KeyOrigin      string `json:"key_origin"`
+	KeyStorage     string `json:"key_storage"`
+	KeyExportable  string `json:"key_exportable"`
+	KeyGeneratedBy string `json:"key_generated_by"`
+	Agent          string `json:"agent"`
+	// JobRef is the tenant's keyed reference for the outbox row of the job the
+	// host agent reported on (version 2), or that raw row ID (version 1).
+	// Resolve it with Job (C0543).
+	JobRef                   int64  `json:"job_id"`
 	Attempt                  int    `json:"attempt"`
 	ReceiptStatement         string `json:"receipt_statement"`
 	ReceiptSignature         string `json:"receipt_signature"`
 	ReceiptSignerFingerprint string `json:"receipt_signer_fingerprint"`
+}
+
+func init() {
+	knownSchemaVersions[EventCertificateCustodyAttested][CertificateCustodyAttestedRefSchemaVersion] = true
+}
+
+// Job is the raw outbox row ID of the job the receipt names, resolved under the
+// strict shape rule of the event's schema version (C0543).
+func (pl CertificateCustodyAttested) Job(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventCertificateCustodyAttested, schemaVersion, pl.JobRef)
 }
 
 // CertificateCustodyDeviceAttested is the payload of
@@ -7628,8 +7641,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Origin: custody.KeyOrigin(pl.KeyOrigin), Storage: custody.StorageClass(pl.KeyStorage),
 			Exportable: custody.Exportability(pl.KeyExportable), GeneratedBy: pl.KeyGeneratedBy,
 		}
+		if _, jobOK := pl.Job(e.TenantID, schemaVersionOf(e)); !jobOK {
+			return errors.New("projections: certificate custody job is not an outbox row of this tenant")
+		}
 		if strings.TrimSpace(pl.Fingerprint) == "" || strings.TrimSpace(pl.Agent) == "" ||
-			pl.JobID <= 0 || pl.Attempt <= 0 || !record.Complete() ||
+			pl.JobRef <= 0 || pl.Attempt <= 0 || !record.Complete() ||
 			(record.Origin != custody.OriginHostAgent && record.Origin != custody.OriginAppliance && !deviceHeldHostKeyReceipt(record)) ||
 			record.GeneratedBy != pl.Agent ||
 			!custody.ValidOrigin(record.Origin) || !custody.ValidStorage(record.Storage) ||

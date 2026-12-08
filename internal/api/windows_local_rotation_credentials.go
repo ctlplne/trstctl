@@ -28,7 +28,13 @@ func (a *API) OpenWindowsLocalRotationCredentials(ctx context.Context, tenantID 
 	if v.OutboxID == nil || *v.OutboxID != jobID || attempt <= 0 {
 		return nil, nil, errors.New("native credential delivery differs")
 	}
-	if _, found, err := a.log.EventByID(ctx, hostaccounts.RotationObservationSourceID(tenantID, jobID, attempt)); err != nil {
+	// C0543: a result is retained under the reference-derived ID, or under the
+	// raw-row ID an older release derived.
+	_, found, err := a.log.EventByID(ctx, hostaccounts.RotationObservationSourceIDRef(tenantID, projections.EventOutboxRef(tenantID, jobID), attempt))
+	if err == nil && !found {
+		_, found, err = a.log.EventByID(ctx, hostaccounts.RotationObservationSourceID(tenantID, jobID, attempt))
+	}
+	if err != nil {
 		return nil, nil, err
 	} else if found {
 		return nil, nil, errors.New("native attempt already has retained report evidence; project it before further work")

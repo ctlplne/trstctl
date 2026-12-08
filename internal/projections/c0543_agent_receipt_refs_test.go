@@ -138,6 +138,54 @@ func agentReceiptFamilies() []agentReceiptFamily {
 				return p.Job(tn, v)
 			},
 		},
+		{
+			eventType: projections.EventServiceDependentStepObserved, version: projections.ServiceDependentStepObservedRefSchemaVersion,
+			build: func(tn string, r int64, ref bool) any {
+				if ref {
+					r = projections.EventOutboxRef(tn, r)
+				}
+				return projections.ServiceDependentStepObserved{JobRef: r, Attempt: 1}
+			},
+			resolve: func(raw []byte, tn string, v int) (int64, bool) {
+				var p projections.ServiceDependentStepObserved
+				if json.Unmarshal(raw, &p) != nil {
+					return 0, false
+				}
+				return p.Job(tn, v)
+			},
+		},
+		{
+			eventType: projections.EventWindowsLocalRotationObserved, version: projections.WindowsLocalRotationObservedRefSchemaVersion,
+			build: func(tn string, r int64, ref bool) any {
+				if ref {
+					r = projections.EventOutboxRef(tn, r)
+				}
+				return projections.WindowsLocalRotationObserved{JobRef: r, Attempt: 1}
+			},
+			resolve: func(raw []byte, tn string, v int) (int64, bool) {
+				var p projections.WindowsLocalRotationObserved
+				if json.Unmarshal(raw, &p) != nil {
+					return 0, false
+				}
+				return p.Job(tn, v)
+			},
+		},
+		{
+			eventType: projections.EventCertificateCustodyAttested, version: projections.CertificateCustodyAttestedRefSchemaVersion,
+			build: func(tn string, r int64, ref bool) any {
+				if ref {
+					r = projections.EventOutboxRef(tn, r)
+				}
+				return projections.CertificateCustodyAttested{Fingerprint: "f", JobRef: r, Attempt: 1}
+			},
+			resolve: func(raw []byte, tn string, v int) (int64, bool) {
+				var p projections.CertificateCustodyAttested
+				if json.Unmarshal(raw, &p) != nil {
+					return 0, false
+				}
+				return p.Job(tn, v)
+			},
+		},
 	}
 }
 
