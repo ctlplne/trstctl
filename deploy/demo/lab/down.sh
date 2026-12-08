@@ -28,7 +28,7 @@ compose="docker compose -p $lab_project -f deploy/demo/docker-compose.yml -f dep
 $compose --profile partner-lab --profile partner-lab-customer down --volumes --remove-orphans || exit $?
 # Belt and braces: anything still labeled or named for this project is removed.
 leftover_containers=$(docker ps -aq --filter "label=com.docker.compose.project=$lab_project" --filter "name=^${lab_project}-" | sort -u)
-if [ -n "$leftover_containers" ]; then docker rm -f $leftover_containers >/dev/null || exit $?; fi
+if [ -n "$leftover_containers" ]; then docker rm -f -v $leftover_containers >/dev/null || exit $?; fi
 leftover_volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$lab_project")
 if [ -n "$leftover_volumes" ]; then docker volume rm $leftover_volumes >/dev/null || exit $?; fi
 docker network rm "${lab_project}_default" >/dev/null 2>&1 || true

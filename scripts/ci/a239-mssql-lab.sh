@@ -24,7 +24,7 @@ if [[ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]]; then
   exit 2
 fi
 lab="$(mktemp -d)"
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$lab"; }
+cleanup() { docker rm -f -v "$NAME" >/dev/null 2>&1 || true; rm -rf "$lab"; }
 trap cleanup EXIT
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 sa="Lab$(python3 -c 'import secrets; print(secrets.token_hex(16))')Aa1"

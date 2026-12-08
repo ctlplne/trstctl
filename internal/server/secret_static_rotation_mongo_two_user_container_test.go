@@ -57,7 +57,7 @@ func startLabMongo(t *testing.T) labMongo {
 		t.Fatalf("docker run: %v %s", err, created)
 	}
 	lab.id = strings.TrimSpace(string(created))
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", lab.id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", lab.id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	a201Await(t, "MongoDB with authorization", func() bool {
 		out, err := lab.eval("db.adminCommand({ping:1}).ok")
 		return err == nil && strings.TrimSpace(out) == "1"

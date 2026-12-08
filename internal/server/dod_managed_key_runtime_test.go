@@ -438,7 +438,7 @@ func dodManagedKeyPostgresDSN(t *testing.T) string {
 		dodManagedKeyPostgresImage,
 	)
 	dodRunCommand(t, "start isolated managed-key PostgreSQL", "docker", args...)
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", containerName).Run() })
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", containerName).Run() })
 	postgresContainer := dodInspectManagedKeyPostgres(t, containerName, imageID, postgresUser,
 		map[string]string{
 			"/run/secrets/postgres-password": passwordMountSource,
@@ -2360,7 +2360,7 @@ func (r *dodManagedKeyRuntime) close() {
 	if r.control != nil {
 		r.control.Stop()
 	}
-	_ = exec.Command("docker", "rm", "-f", r.containerName).Run()
+	_ = exec.Command("docker", "rm", "-f", "-v", r.containerName).Run()
 }
 
 func dodDecodeManagedKey(t *testing.T, body []byte) dodManagedKeyWire {

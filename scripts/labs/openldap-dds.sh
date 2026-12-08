@@ -16,7 +16,7 @@ chmod 700 "$proof"
 image=trstctl-lab-openldap-dds:local
 docker build --pull=false --build-arg "BASE=$TRSTCTL_LDAP_DDS_BASE" -t "$image" "$repo/scripts/labs/openldap-dds" > "$proof/build.log" 2>&1
 lab=''
-trap 'if [ -n "$lab" ]; then docker rm -f "$lab" > /dev/null 2>&1 || true; fi; rm -f "$proof/admin-password"; printf "Evidence: %s\n" "$proof"' EXIT
+trap 'if [ -n "$lab" ]; then docker rm -f -v "$lab" > /dev/null 2>&1 || true; fi; rm -f "$proof/admin-password"; printf "Evidence: %s\n" "$proof"' EXIT
 (umask 077; python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(16))' > "$proof/admin-password")
 lab=$(docker run -d --rm --label trstctl.lab=openldap-dds -p 127.0.0.1::389 "$image")
 docker cp "$proof/admin-password" "$lab:/run/admin-pw"

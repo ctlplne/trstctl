@@ -198,7 +198,7 @@ func startSPIREServer(t *testing.T, ctx context.Context, jwtKeys *fakeJWTKeys) *
 	t.Cleanup(func() {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer stopCancel()
-		_ = exec.CommandContext(stopCtx, "docker", "rm", "-f", name).Run()
+		_ = exec.CommandContext(stopCtx, "docker", "rm", "-f", "-v", name).Run()
 	})
 
 	waitForSPIREServer(t, ctx, name)

@@ -183,8 +183,8 @@ func startLocalStack(t *testing.T) string {
 		t.Fatalf("start LocalStack: %v\n%s", err, out)
 	}
 	id := strings.TrimSpace(string(out))
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	port, err := exec.Command("docker", "port", id, "4566/tcp").Output()   // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	port, err := exec.Command("docker", "port", id, "4566/tcp").Output()         // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	if err != nil {
 		t.Fatalf("LocalStack port: %v", err)
 	}

@@ -45,8 +45,8 @@ func a208MinIO(t *testing.T) (endpoint, user, password string) {
 	if err != nil {
 		t.Fatalf("docker run MinIO: %v\n%s", err, out)
 	}
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", container).Run() }) // #nosec G204 -- test removes the container it started (CWE-78)
-	port, err := exec.Command("docker", "port", container, "9000/tcp").Output()   // #nosec G204 -- test inspects the container it started (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", container).Run() }) // #nosec G204 -- test removes the container it started (CWE-78)
+	port, err := exec.Command("docker", "port", container, "9000/tcp").Output()         // #nosec G204 -- test inspects the container it started (CWE-78)
 	if err != nil {
 		t.Fatalf("docker port: %v", err)
 	}

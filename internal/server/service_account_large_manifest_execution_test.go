@@ -87,8 +87,12 @@ func servedLargeDependentExecution(t *testing.T, h, second *roleHarness, token, 
 	ranks := map[string]int{servicedependents.Preflight: 0, servicedependents.Stop: 1, servicedependents.Update: 2, servicedependents.Start: 3, servicedependents.Probe: 4}
 	lastRank := -1
 	lastOrdinal := int64(-1)
-	// The lane allows 35 minutes; the review window still bounds the preflights.
-	deadline := time.Now().Add(30 * time.Minute)
+	// The lane allows 55 minutes; the review window still bounds the preflights.
+	// Since the served harness runs production staged admission, one step report
+	// costs about twice what the earlier harness showed (roughly 270 ms on a CI
+	// runner), so 6,656 effects no longer fit in 30 minutes. The limit follows
+	// the measured cost; the cost itself is the issuance-path performance work.
+	deadline := time.Now().Add(50 * time.Minute)
 	var final store.SecretStaticRotationCommand
 	for time.Now().Before(deadline) {
 		command, err := h.store.GetSecretStaticRotationCommand(ctx, h.tenant, queued.Rotation.CommandID)

@@ -253,7 +253,7 @@ func startKeycloakLab(t *testing.T, dir string, realm []byte) string {
 		t.Fatal(err)
 	}
 	name := fmt.Sprintf("trstctl-a182-keycloak-%d", time.Now().UnixNano())
-	t.Cleanup(func() { dockerFixtureCleanup("rm", "-f", name) })
+	t.Cleanup(func() { dockerFixtureCleanup("rm", "-f", "-v", name) })
 	args := []string{"run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::8080",
 		"--add-host=host.docker.internal:host-gateway", "-v", importDir + ":/opt/keycloak/data/import:ro",
 		"-v", cacheFile + ":/opt/keycloak/conf/cache-lab.xml:ro",

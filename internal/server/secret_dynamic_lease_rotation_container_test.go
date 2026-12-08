@@ -45,8 +45,8 @@ func a201Container(t *testing.T, port string, args ...string) (string, string) {
 		t.Fatalf("docker run printed no container ID\n%s", stderr.Bytes())
 	}
 	id := lines[len(lines)-1]
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() })  // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	mapped, err := exec.Command("docker", "port", id, port+"/tcp").Output() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	mapped, err := exec.Command("docker", "port", id, port+"/tcp").Output()      // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	if err != nil {
 		state, _ := exec.Command("docker", "inspect", "--format", "{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}", id).CombinedOutput() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 		logs, _ := exec.Command("docker", "logs", "--tail", "60", id).CombinedOutput()                                                                                               // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)

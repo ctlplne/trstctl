@@ -94,7 +94,7 @@ func TestKMIPSourceObservesAPyKMIPServer(t *testing.T) {
 	name := fmt.Sprintf("trstctl-pykmip-a124-%d", time.Now().UnixNano())
 	docker("run", "-d", "--name", name, "-p", "127.0.0.1::5696", "-v", pki+":/pki:ro", pykmipImage,
 		"pykmip-server", "-f", "/pki/server.conf", "-l", "/tmp/pykmip-server.log")
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() }) // #nosec G204 -- removes the test's own container (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", name).Run() }) // #nosec G204 -- removes the test's own container (CWE-78)
 	port := strings.TrimSpace(docker("port", name, "5696/tcp"))
 	addr := port[strings.LastIndex(port, "\n")+1:]
 	deadline := time.Now().Add(60 * time.Second)

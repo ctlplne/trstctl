@@ -872,7 +872,7 @@ def container_main() -> int:
             break
         time.sleep(0.1)
     if not host_port:
-        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(["docker", "rm", "-f", "-v", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         raise SystemExit("inner managed-key emulator has no loopback port mapping")
     host_endpoint = os.environ.get(DOCKER_HOST_ENDPOINT_ENV, "127.0.0.1")
     if host_endpoint not in {"127.0.0.1", "host.docker.internal"}:

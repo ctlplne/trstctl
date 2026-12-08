@@ -124,7 +124,7 @@ func TestSecretIntegrationDatabaseTimeoutPreservesContainerDiagnostics(t *testin
 		`args = ["docker", "run", "-d", "--name", self.container`,
 		`["docker", "inspect", "--format"`,
 		`["docker", "logs", "--tail", "80", self.container]`,
-		`run(["docker", "rm", "-f", self.container], timeout=20, check=False)`,
+		`run(["docker", "rm", "-f", "-v", self.container], timeout=20, check=False)`,
 		"database did not become healthy",
 	} {
 		if !strings.Contains(source, required) {

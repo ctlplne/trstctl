@@ -331,7 +331,7 @@ func startSPIREServerContainer(t *testing.T, name, endpoint string, trustPEM []b
 	if err != nil {
 		t.Fatalf("docker run SPIRE server %s: %v\n%s", name, err, out)
 	}
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", container).Run() }) // #nosec G204 -- test removes the container it started (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", container).Run() }) // #nosec G204 -- test removes the container it started (CWE-78)
 	deadline := time.Now().Add(90 * time.Second)
 	for {
 		check := exec.Command("docker", "exec", container, "/opt/spire/bin/spire-server", "healthcheck", "-shallow", "-socketPath", a205SPIRESocket) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)

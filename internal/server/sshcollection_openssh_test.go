@@ -123,7 +123,7 @@ CMD ["/usr/sbin/sshd","-D","-e","-f","/etc/ssh/sshd_config"]
 	if out, err := pamDockerOutput(t, 30*time.Second, "run", "-d", "--pull=never", "--name", name, "-p", "127.0.0.1::22", image); err != nil {
 		t.Fatalf("owned sshd run: %v %s", err, out)
 	}
-	t.Cleanup(func() { pamDockerCleanup("rm", "-f", name) })
+	t.Cleanup(func() { pamDockerCleanup("rm", "-f", "-v", name) })
 	portOut, err := pamDockerOutput(t, 10*time.Second, "port", name, "22/tcp")
 	if err != nil {
 		t.Fatal(err)

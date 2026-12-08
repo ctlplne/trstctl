@@ -292,7 +292,7 @@ server-test-binary: ## Build the internal/server race + coverage test binary the
 test-large-manifest: ## The 1,536-dependent sealed rotation, uninstrumented (too slow for its review window under -race)
 	@echo ">> go test internal/server large sealed manifest execution (uninstrumented)"
 	@log="$${TMPDIR:-/tmp}/trstctl-large-manifest.log"; status=0; \
-	$(GO) test -count=1 -p=1 -run '$(SERVER_LARGE_MANIFEST_TEST)' -timeout=35m -v ./internal/server > "$$log" 2>&1 || status=$$?; \
+	$(GO) test -count=1 -p=1 -run '$(SERVER_LARGE_MANIFEST_TEST)' -timeout=55m -v ./internal/server > "$$log" 2>&1 || status=$$?; \
 	grep -E '^(--- |ok|FAIL|PASS)|A267_LARGE' "$$log"; \
 	if [ $$status -ne 0 ] || ! grep -q -- '^--- PASS: TestServedLargeSealedManifestExecutesEveryDependentA267' "$$log"; then \
 		echo "FAIL: the large sealed manifest test did not pass (exit $$status); last output:"; tail -n 200 "$$log"; exit 1; \

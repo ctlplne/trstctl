@@ -64,7 +64,7 @@ func startPAMMongoTLSContainer(t *testing.T) (string, string, string) {
 		t.Fatalf("create fixture MongoDB returned no container id: %s", stderr.Bytes())
 	}
 	id := fields[len(fields)-1]
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() }) // #nosec G204 -- exact fixture-owned container id (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", id).Run() }) // #nosec G204 -- exact fixture-owned container id (CWE-78)
 	for name, path := range map[string]string{"ca.pem": caFile, "server.pem": serverFile} {
 		out, err := exec.Command("docker", "cp", path, id+":/data/db/"+name).CombinedOutput() // #nosec G204 G702 -- fixed fixture-owned files and container (CWE-78)
 		if err != nil {

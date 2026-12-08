@@ -25,7 +25,7 @@ echo ">> runner: $(nproc) CPUs, $(free -g | awk '/^Mem:/ {print $2 " GiB memory,
 lab="$(mktemp -d)"
 cleanup() {
   docker logs --tail 40 "$NAME" > "$lab/hana-tail.log" 2>&1 || true
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker rm -f -v "$NAME" >/dev/null 2>&1 || true
   sudo rm -rf "$lab"
 }
 trap cleanup EXIT

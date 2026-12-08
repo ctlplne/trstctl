@@ -29,7 +29,7 @@ INFRA_IDS=""
 cleanup() {
 	[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
 	[ -n "$SERVER_PID" ] && wait "$SERVER_PID" 2>/dev/null || true
-	for id in $INFRA_IDS; do docker rm -f "$id" >/dev/null 2>&1 || true; done
+	for id in $INFRA_IDS; do docker rm -f -v "$id" >/dev/null 2>&1 || true; done
 	rm -rf "$ROOT"
 }
 trap cleanup EXIT

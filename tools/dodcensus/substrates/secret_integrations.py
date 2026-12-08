@@ -519,7 +519,7 @@ class State:
         if self.github_box_directory is not None:
             self.github_box_directory.cleanup()
         if self.kind in IMAGES:
-            run(["docker", "rm", "-f", self.container], timeout=20, check=False)
+            run(["docker", "rm", "-f", "-v", self.container], timeout=20, check=False)
         if self.redis_acl_directory is not None:
             self.redis_acl_directory.cleanup()
 

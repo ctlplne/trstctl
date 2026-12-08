@@ -21,7 +21,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 proof=$(mktemp -d "${TRSTCTL_LAB_EVIDENCE:-${TMPDIR:-/tmp}}/trstctl-keycloak-oauth.XXXXXX")
 chmod 700 "$proof"
 lab=''
-trap 'if [ -n "$lab" ]; then docker rm -f "$lab" > /dev/null 2>&1 || true; fi; rm -f "$proof"/client-key.pem "$proof"/client-secret "$proof"/*-password "$proof"/admin.env "$proof"/admin-auth-header; printf "Evidence: %s\n" "$proof"' EXIT
+trap 'if [ -n "$lab" ]; then docker rm -f -v "$lab" > /dev/null 2>&1 || true; fi; rm -f "$proof"/client-key.pem "$proof"/client-secret "$proof"/*-password "$proof"/admin.env "$proof"/admin-auth-header; printf "Evidence: %s\n" "$proof"' EXIT
 (
   umask 077
   python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_urlsafe(18))' > "$proof/admin-password"

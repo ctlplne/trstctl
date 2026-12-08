@@ -57,7 +57,7 @@ for spec in "${images[@]}"; do
   docker export "$cid" | tar -x -C "$fsdir" --exclude 'dev/*' 2>/dev/null || true
   envargs=()
   while IFS= read -r kv; do [ -n "$kv" ] && envargs+=(-env "$kv"); done < <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$cid" | grep -E '^SSL_CERT_(FILE|DIR)=' || true)
-  docker rm -f "$cid" >/dev/null
+  docker rm -f -v "$cid" >/dev/null
   if ! "$out/trustbundle" audit -root "$fsdir" -mozilla "$mozilla" -label "$image" -report "$out/$name.json" "${envargs[@]+"${envargs[@]}"}"; then failed=1; fi
   rm -rf "$fsdir"
 done

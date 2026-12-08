@@ -100,7 +100,7 @@ func startLabOpenLDAPWith(t *testing.T, opts labOpenLDAPOptions) labOpenLDAP {
 		t.Fatalf("docker create: %v %s", err, created)
 	}
 	lab.id = strings.TrimSpace(string(created))
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", lab.id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", lab.id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	for name, body := range files {
 		local := filepath.Join(tlsDir, name)
 		if err := os.WriteFile(local, body, 0o644); err != nil { // #nosec G306 -- the container's directory server reads it; the key is a throwaway lab key (CWE-276)

@@ -14,7 +14,7 @@ docker image inspect "$TRSTCTL_X2L7_BASE" > /dev/null
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 proof=$(mktemp -d "${TRSTCTL_LAB_EVIDENCE:-${TMPDIR:-/tmp}}/trstctl-product-defaults.XXXXXX")
 lab=''
-trap 'if [ -n "$lab" ]; then docker rm -f "$lab" > /dev/null 2>&1 || true; fi; printf "Evidence: %s\n" "$proof"' EXIT
+trap 'if [ -n "$lab" ]; then docker rm -f -v "$lab" > /dev/null 2>&1 || true; fi; printf "Evidence: %s\n" "$proof"' EXIT
 lab=$(docker run -d --rm --pull never --label trstctl.lab=product-defaults -p 127.0.0.1::8443 -p 127.0.0.1::9443 "$TRSTCTL_X2L7_BASE" sleep 900)
 docker exec "$lab" sh -c 'apk add --no-cache haproxy openssl > /dev/null && apk list --installed 2> /dev/null | grep -E "^(haproxy|libssl3|openssl)-"' | tee "$proof/packages.txt"
 docker exec "$lab" sh -c '

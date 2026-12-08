@@ -925,7 +925,7 @@ CMD ["/usr/sbin/sshd","-D","-e","-f","/etc/ssh/sshd_config"]
 		t.Fatalf("sshd image build did not load %s into the local daemon: %v\n%s", image, err, out)
 	}
 	name := "trstctl-pam-sshd-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	t.Cleanup(func() { pamDockerCleanup("rm", "-f", name) })
+	t.Cleanup(func() { pamDockerCleanup("rm", "-f", "-v", name) })
 	if out, err := pamDockerOutput(t, 30*time.Second, "run", "-d", "--pull=never", "--name", name, "-p", "127.0.0.1::22", image); err != nil {
 		t.Fatalf("run sshd container: %v\n%s", err, out)
 	}

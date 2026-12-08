@@ -58,7 +58,7 @@ func startLabSSHAccounts(t *testing.T, adminPublic []byte) labSSHAccounts {
 		t.Fatalf("docker run: %v %s", err, created)
 	}
 	lab := labSSHAccounts{id: strings.TrimSpace(string(created))}
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", lab.id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", lab.id).Run() }) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	if out, err := lab.shell("cat > /root/.ssh/authorized_keys && chmod 0600 /root/.ssh/authorized_keys", adminPublic); err != nil {
 		t.Fatalf("install the administrator key: %v %s", err, out)
 	}
