@@ -554,8 +554,8 @@ func assertArchivedEventCount(t *testing.T, log *events.Log, tenantID string, wa
 	if err := log.Replay(context.Background(), 0, func(event events.Event) error {
 		if event.TenantID == tenantID && event.Type == audit.EventTypeArchived {
 			got++
-			if event.SchemaVersion != audit.ArchivedEventSchemaVersion {
-				t.Errorf("audit.archived schema version = %d, want %d", event.SchemaVersion, audit.ArchivedEventSchemaVersion)
+			if event.SchemaVersion != audit.ArchivedEventRefSchemaVersion {
+				t.Errorf("audit.archived schema version = %d, want %d", event.SchemaVersion, audit.ArchivedEventRefSchemaVersion)
 			}
 		}
 		return nil

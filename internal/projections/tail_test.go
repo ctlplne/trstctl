@@ -226,7 +226,7 @@ func TestPendingLegacyProviderAuditProjectionRequiresCanonicalReplayCR045(t *tes
 	log := openLog(t)
 	const eventID = "plain-provider-audit-pending-replay"
 	data, err := json.Marshal(audit.ArchivedEvent{
-		Count: 1, BoundarySeq: 1, BoundaryHash: strings.Repeat("a", 64),
+		Count: 1, BoundaryRef: 1, BoundaryHash: strings.Repeat("a", 64),
 		ArchiveURI: "archive://plain/one", SourceHistoryRetained: true,
 	})
 	if err != nil {

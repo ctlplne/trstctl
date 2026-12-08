@@ -40,9 +40,10 @@ type fakeKMS struct {
 	// invert, so a test registers the message it is about to sign in pending;
 	// the double signs it only if the mu it received is that message's mu
 	// under this key. signs records the MessageType of each ML-DSA Sign call.
-	pq      map[string]*pqc.Signer
-	pending [][]byte
-	signs   []string
+	pq       map[string]*pqc.Signer
+	pending  [][]byte
+	signs    []string
+	lastSign string // the last sign request recorded (type and message)
 }
 
 func newFakeKMS(t *testing.T) *fakeKMS {
@@ -229,8 +230,15 @@ func (f *fakeKMS) signMLDSA(w http.ResponseWriter, key *pqc.Signer, in map[strin
 		http.Error(w, `{"__type":"KMSInternalException"}`, http.StatusInternalServerError)
 		return
 	}
+	// A client transport may resend a request whose connection closed before
+	// the response arrived, so the same request can reach the service twice in a
+	// row. Count it once: the record is of distinct sign requests.
+	request := in["MessageType"] + "\x00" + in["Message"]
 	f.mu.Lock()
-	f.signs = append(f.signs, in["MessageType"])
+	if request != f.lastSign {
+		f.signs = append(f.signs, in["MessageType"])
+		f.lastSign = request
+	}
 	f.mu.Unlock()
 	writeJSON(w, map[string]string{"Signature": base64.StdEncoding.EncodeToString(sig)})
 }

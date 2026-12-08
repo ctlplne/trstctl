@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3948 annotated sites across 35 rules. Each row is
+3957 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -610,10 +610,10 @@ not this file.
 | `internal/server/audit_feed_relp_served_test.go:49` | token_ref is a non-secret environment locator (CWE-798) |
 | `internal/server/audit_feed_restart_cr1015_test.go:40` | locator, not a secret |
 | `internal/server/audit_feed_rsyslog_content_lab_test.go:40` | token_ref is a non-secret environment locator (CWE-798) |
-| `internal/server/audit_feed_served_test.go:41` | token_ref is a non-secret environment locator (CWE-798). |
-| `internal/server/audit_feed_served_test.go:138` | the credential-bearing URL is a negative fixture that production must reject (CWE-798). |
-| `internal/server/audit_feed_served_test.go:156` | token_ref is a non-secret environment locator (CWE-798). |
-| `internal/server/audit_feed_served_test.go:163` | token_ref is a non-secret environment locator (CWE-798). |
+| `internal/server/audit_feed_served_test.go:43` | token_ref is a non-secret environment locator (CWE-798). |
+| `internal/server/audit_feed_served_test.go:140` | the credential-bearing URL is a negative fixture that production must reject (CWE-798). |
+| `internal/server/audit_feed_served_test.go:158` | token_ref is a non-secret environment locator (CWE-798). |
+| `internal/server/audit_feed_served_test.go:165` | token_ref is a non-secret environment locator (CWE-798). |
 | `internal/server/audit_feed_syslog_elastic_served_test.go:63` | token_ref is a non-secret environment locator (CWE-798) |
 | `internal/server/audit_feed_syslog_elastic_served_test.go:65` | token_ref is a non-secret environment locator (CWE-798) |
 | `internal/server/audit_feed_syslog_elastic_served_test.go:67` | token_ref is a non-secret environment locator (CWE-798) |
@@ -1203,7 +1203,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (634 sites)
+### G115 — CWE-190 Integer overflow or wraparound (643 sites)
 
 | Location | Reason |
 |---|---|
@@ -1342,7 +1342,12 @@ not this file.
 | `internal/api/secretjson.go:173` | rune already range-checked below 0x20 before hex packing (CWE-190) |
 | `internal/api/vault_compat_complete.go:897` | DER length of a public key, far under the uint32 bound (CWE-190) |
 | `internal/attest/tpmquote/tpmquote.go:70` | a challenge is at most a few hundred bytes (CWE-190) |
+| `internal/audit/archived_boundary_ref_test.go:19` | a reference is below 2^53 (CWE-190) |
+| `internal/audit/archived_boundary_ref_test.go:54` | references are below 2^53 (CWE-190) |
 | `internal/audit/audit.go:193` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
+| `internal/audit/retention_checkpoint.go:62` | seq is at most MaxInt64 (CWE-190) |
+| `internal/audit/retention_checkpoint.go:83` | BoundaryRef is at most MaxInt64 (CWE-190) |
+| `internal/audit/retention_checkpoint.go:91` | DecodeRef returns a positive value (CWE-190) |
 | `internal/auditarchive/reader.go:90` | verified bundle ends at the positive int count (CWE-190) |
 | `internal/auditarchive/reader.go:119` | bounded by the int count above (CWE-190) |
 | `internal/auditarchive/reader.go:153` | positive count checked first (CWE-190) |
@@ -1486,8 +1491,8 @@ not this file.
 | `internal/events/event_id_index_test.go:149` | the fixture index is bounded to one or two. |
 | `internal/historycontinuity/continuity_test.go:203` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/idemgc/idemgc_test.go:35` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/kms/awskms/awskms_test.go:92` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/kms/awskms/awskms_test.go:110` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `internal/kms/awskms/awskms_test.go:93` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `internal/kms/awskms/awskms_test.go:111` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/kms/pkcs11/pkcs11_test.go:44` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/kms/tpm/tpm_test.go:60` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/kms/tpm/tpm_test.go:94` | deliberate byte packing of a bounded TPM handle in a test helper (CWE-190) |
@@ -1522,14 +1527,18 @@ not this file.
 | `internal/projections/application_secret_rebuild_test.go:150` | the binding validator proved this fixture version is positive (CWE-190). |
 | `internal/projections/application_secret_rebuild_test.go:176` | the binding validator proved this fixture version is positive (CWE-190). |
 | `internal/projections/aud64_test.go:43` | every generated fixture sequence is a positive small integer (CWE-190). |
+| `internal/projections/c0543_sequence_refs_internal_test.go:78` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/projections/certificate_sct.go:82` | latest is positive above (CWE-190) |
 | `internal/projections/certificate_sct.go:105` | a log timestamp in milliseconds fits int64 (CWE-190) |
 | `internal/projections/discovery_declaration_convergence_test.go:432` | migration 0199 constrains the sequence to non-negative bigint values |
+| `internal/projections/event_seq_refs.go:86` | seq is at most MaxInt64 (CWE-190) |
+| `internal/projections/event_seq_refs.go:109` | value is at most MaxInt64 (CWE-190) |
+| `internal/projections/event_seq_refs.go:117` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8488` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8505` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8518` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8553` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8502` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8519` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8532` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8567` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1555,7 +1564,7 @@ not this file.
 | `internal/secretmigrate/assess.go:361` | bounded by MaxValueBytes (CWE-190) |
 | `internal/server/agentchannel_served_test.go:917` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/aud65_test.go:37` | fixture sequences are single-digit seconds (CWE-190). |
-| `internal/server/audit_archive_download_served_test.go:69` | a test fixture count (CWE-190) |
+| `internal/server/audit_archive_download_served_test.go:70` | a test fixture count (CWE-190) |
 | `internal/server/backup.go:308` | record counts bounded by the event log (CWE-190) |
 | `internal/server/backup.go:490` | record counts bounded by the event log (CWE-190) |
 | `internal/server/bundled_pg.go:135` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
@@ -1944,7 +1953,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:292` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:4793` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:4822` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `internal/agent/discovery/mcpconfig.go:136` | the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367) |
 | `internal/auditsink/discard_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
@@ -2876,7 +2885,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:292` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:4793` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:4822` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:38` | fixed sibling path inside the package's own directory (CWE-22) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `docs/sdk_registry_claims_test.go:44` | a page in this checkout (CWE-22) |
@@ -3049,7 +3058,7 @@ not this file.
 | `internal/api/rogue_certificates_weak_key_test.go:18` | a fixed test fixture directory, named by the test itself (CWE-22) |
 | `internal/api/sdk_spec_pinned_test.go:49` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/api/vault_compat_contract_test.go:255` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/auditarchive/reader.go:226` | rebuilt from the configured archive dir, tenant and boundary (CWE-22) |
+| `internal/auditarchive/reader.go:230` | rebuilt from the configured archive dir, tenant and boundary (CWE-22) |
 | `internal/auditsink/discard_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/backup/c0118_manifest_digest_test.go:22` | test reads its own tempdir path (CWE-22) |
 | `internal/backup/encrypted_artifact.go:63` | operator-invoked backup/restore over its own configured directory (CWE-22) |
@@ -3306,7 +3315,7 @@ not this file.
 | `internal/server/agent_roles_served_test.go:548` | path is a t.TempDir fixture (CWE-22). |
 | `internal/server/agent_workload_api_darwin_path_test.go:51` | test reads the binary it just built (CWE-22) |
 | `internal/server/agentchannel.go:162` | operator-configured agent CA certificate path from this server's own config (CWE-22) |
-| `internal/server/audit_archive_download_served_test.go:186` | the test's own archive (CWE-22) |
+| `internal/server/audit_archive_download_served_test.go:204` | the test's own archive (CWE-22) |
 | `internal/server/audit_feed_index_template_lab_test.go:50` | the repository's own shipped content (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:35` | the runner's lab CA (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:107` | the runner's mounted rsyslog output (CWE-22) |
@@ -4112,8 +4121,8 @@ not this file.
 | `internal/secretscan/thirdparty_signature_test.go:54` | test-owned temp path |
 | `internal/server/agent_workload_api_darwin_path_test.go:51` | test reads the binary it just built (CWE-22) |
 | `internal/server/agent_workload_api_darwin_path_test.go:56` | test copies its own executable fixture (CWE-22) |
-| `internal/server/audit_archive_download_served_test.go:192` | the test's own archive under its t.TempDir (CWE-22) |
-| `internal/server/audit_archive_download_served_test.go:198` | the test's own archive under its t.TempDir (CWE-22) |
+| `internal/server/audit_archive_download_served_test.go:210` | the test's own archive under its t.TempDir (CWE-22) |
+| `internal/server/audit_archive_download_served_test.go:216` | the test's own archive under its t.TempDir (CWE-22) |
 | `internal/server/audit_feed_index_template_lab_test.go:50` | the repository's own shipped content (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:35` | the runner's lab CA (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:107` | the runner's mounted rsyslog output (CWE-22) |

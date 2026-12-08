@@ -2151,6 +2151,35 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 			t.Errorf("SCHEMA-101: projections.go no longer contains %q; projector schema-version gate may have drifted", want)
 		}
 	}
+	// C0543: events that name a deployment-wide stream position carry the tenant's
+	// keyed reference from their reference version on; the raw version stays for replay.
+	streamRefGo := strings.Join(strings.Fields(read(t, "../internal/projections/tenant_quarantine_resolution.go")), " ")
+	for _, want := range []string{
+		"ProjectionTenantQuarantineResolvedSchemaVersion: true, ProjectionTenantQuarantineResolvedRefSchemaVersion: true,",
+		"FailedRef uint64 `json:\"failed_sequence\"`",
+	} {
+		if !strings.Contains(streamRefGo, want) {
+			t.Errorf("SCHEMA-101: tenant_quarantine_resolution.go no longer contains %q; the stream-position reference version may have drifted", want)
+		}
+	}
+	for _, want := range []string{
+		"EventAuditFeedScheduleChecked: {1: true, AuditFeedScheduleCheckedRefSchemaVersion: true}",
+		"ConfigRef uint64 `json:\"config_event_sequence\"`",
+		"SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), pl.ConfigRef)",
+		"EventCBOMImportReconciled: {1: true, CBOMImportReconciledRefSchemaVersion: true}",
+		"audit.EventTypeArchived: {audit.ArchivedEventSchemaVersion: true, audit.ArchivedEventRefSchemaVersion: true}",
+		"EventOutboxReconciliationConflictRecorded: {1: true, OutboxReconciliationConflictRefSchemaVersion: true, OutboxReconciliationConflictStreamRefSchemaVersion: true}",
+		"SourceEventRef uint64 `json:\"source_event_sequence\"`",
+		"SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), pl.SourceEventRef)",
+		"pl.Boundary(e.TenantID, schemaVersionOf(e))",
+		"payload.Boundary(event.TenantID, schemaVersionOf(event))",
+		"ObservedFromRef uint64 `json:\"observed_from_sequence\"`",
+		"SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), pl.ObservedFromRef)",
+	} {
+		if !strings.Contains(compactProjectionsGo, want) {
+			t.Errorf("SCHEMA-101: projections.go no longer contains %q; the stream-position reference version may have drifted", want)
+		}
+	}
 	orchestratorGo := read(t, "../internal/orchestrator/orchestrator.go")
 	for _, want := range []string{"projections.ValidateSchemaVersion(ev)", "json.Unmarshal(ev.Data, &pl)"} {
 		if !strings.Contains(orchestratorGo, want) {

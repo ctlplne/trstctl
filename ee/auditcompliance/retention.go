@@ -332,9 +332,16 @@ func (w *RetentionWorker) archiveTenantUnderOperation(
 // recovery). The key is evidence carried with the event, not its identity: a
 // retained event matches its checkpoint whatever key it names.
 func (w *RetentionWorker) ensureArchivedEvent(ctx context.Context, checkpoint audit.Checkpoint, signerJWKS string) error {
+	// C0543: the boundary is named by the tenant's keyed reference, in the
+	// payload and in the event ID. The raw stream sequence counts every tenant's
+	// events and the tenant reads this event.
+	boundaryRef := audit.ArchivedBoundaryRef(checkpoint.TenantID, checkpoint.BoundarySeq)
+	if boundaryRef == 0 {
+		return errors.New("audit retention: the checkpoint boundary cannot be referenced")
+	}
 	payload := audit.ArchivedEvent{
 		Count:                 checkpoint.RecordCount,
-		BoundarySeq:           checkpoint.BoundarySeq,
+		BoundaryRef:           boundaryRef,
 		BoundaryHash:          checkpoint.BoundaryHash,
 		ArchiveURI:            checkpoint.ArchiveURI,
 		SourceHistoryRetained: true,
@@ -344,30 +351,45 @@ func (w *RetentionWorker) ensureArchivedEvent(ctx context.Context, checkpoint au
 	if err != nil {
 		return err
 	}
-	idDigest := crypto.SHA256Hex([]byte(fmt.Sprintf(
+	// An event an older replica appended (raw sequence, version 2) is the same
+	// checkpoint under its own identity; look for it first so one checkpoint is
+	// never recorded twice across an upgrade.
+	legacyDigest := crypto.SHA256Hex([]byte(fmt.Sprintf(
 		"%s\x00%d\x00%s\x00%s",
 		checkpoint.TenantID,
 		checkpoint.BoundarySeq,
 		checkpoint.BoundaryHash,
 		checkpoint.ArchiveURI,
 	)))
-	id := "audit-archive-" + idDigest
-	retained, found, err := w.log.EventByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("audit retention: find exact archive event: %w", err)
-	}
-	if found {
+	refDigest := crypto.SHA256Hex([]byte(fmt.Sprintf(
+		"v3\x00%s\x00%d\x00%s\x00%s",
+		checkpoint.TenantID,
+		boundaryRef,
+		checkpoint.BoundaryHash,
+		checkpoint.ArchiveURI,
+	)))
+	id := "audit-archive-" + refDigest
+	for _, candidate := range []string{"audit-archive-" + legacyDigest, id} {
+		retained, found, err := w.log.EventByID(ctx, candidate)
+		if err != nil {
+			return fmt.Errorf("audit retention: find exact archive event: %w", err)
+		}
+		if !found {
+			continue
+		}
 		var prior audit.ArchivedEvent
 		// The identity is the checkpoint, not the key: an event written before
 		// archive events named their signing key, or one naming the key the
 		// audit key rotated from, still matches (A234-L1).
-		if retained.TenantID != checkpoint.TenantID || retained.Type != audit.EventTypeArchived ||
-			retained.SchemaVersion != audit.ArchivedEventSchemaVersion || json.Unmarshal(retained.Data, &prior) != nil {
-			return errors.New("audit retention: retained archive event conflicts with its checkpoint")
+		priorBoundary, resolved := uint64(0), false
+		if retained.TenantID == checkpoint.TenantID && retained.Type == audit.EventTypeArchived &&
+			json.Unmarshal(retained.Data, &prior) == nil &&
+			(retained.SchemaVersion == audit.ArchivedEventSchemaVersion || retained.SchemaVersion == audit.ArchivedEventRefSchemaVersion) {
+			priorBoundary, resolved = prior.Boundary(retained.TenantID, retained.SchemaVersion)
 		}
-		identity := payload
-		identity.SignerJWKS, prior.SignerJWKS = "", ""
-		if prior != identity {
+		if !resolved || priorBoundary != checkpoint.BoundarySeq || prior.Count != payload.Count ||
+			prior.BoundaryHash != payload.BoundaryHash || prior.ArchiveURI != payload.ArchiveURI ||
+			prior.SourceHistoryRetained != payload.SourceHistoryRetained {
 			return errors.New("audit retention: retained archive event conflicts with its checkpoint")
 		}
 		return nil
@@ -376,7 +398,7 @@ func (w *RetentionWorker) ensureArchivedEvent(ctx context.Context, checkpoint au
 		ID:            id,
 		Type:          audit.EventTypeArchived,
 		TenantID:      checkpoint.TenantID,
-		SchemaVersion: audit.ArchivedEventSchemaVersion,
+		SchemaVersion: audit.ArchivedEventRefSchemaVersion,
 		Data:          data,
 	}); err != nil {
 		return fmt.Errorf("append archive event: %w", err)

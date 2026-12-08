@@ -342,6 +342,22 @@ func TestReconcileOutboxQuarantinesHistoricalCommandConflictAndContinues(t *test
 	if err := log.Replay(ctx, 0, func(event events.Event) error {
 		if event.Type == projections.EventOutboxReconciliationConflictRecorded {
 			conflictEvents++
+			// C0543: the event names the source event and the outbox row by the
+			// tenant's keyed references, never by the counters every tenant shares.
+			var wire struct {
+				Source   uint64 `json:"source_event_sequence"`
+				Existing int64  `json:"existing_outbox_id"`
+			}
+			if err := json.Unmarshal(event.Data, &wire); err != nil {
+				return err
+			}
+			source, sourceOK := projections.SequenceAt(tenantA, event.Type, event.SchemaVersion, wire.Source)
+			_, rowOK := projections.OutboxRowAt(tenantA, event.Type, event.SchemaVersion, wire.Existing)
+			if event.SchemaVersion != projections.OutboxReconciliationConflictStreamRefSchemaVersion ||
+				!sourceOK || !rowOK || source != conflictingEvent.Sequence || wire.Source == conflictingEvent.Sequence {
+				t.Errorf("conflict event v%d carries source %d (resolves %d, %t) and row %d (%t); want references, source %d",
+					event.SchemaVersion, wire.Source, source, sourceOK, wire.Existing, rowOK, conflictingEvent.Sequence)
+			}
 		}
 		return nil
 	}); err != nil {

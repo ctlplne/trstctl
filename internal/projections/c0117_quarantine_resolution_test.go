@@ -55,7 +55,7 @@ func TestQuarantineResolutionRecoversTenantOnRebuildC0117(t *testing.T) {
 
 	resolution := func(failed uint64, reasonCode string) events.Event {
 		data, err := json.Marshal(projections.ProjectionTenantQuarantineResolved{
-			FailedSequence: failed, ReasonCode: reasonCode,
+			FailedRef: failed, ReasonCode: reasonCode,
 			Disposition: projections.QuarantineDispositionSkipEvent, Reference: "CASE-117",
 		})
 		if err != nil {

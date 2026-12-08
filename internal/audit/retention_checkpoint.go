@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // EventTypeArchived is the event appended after a retention run, recording that a
@@ -20,14 +23,24 @@ const (
 	// a tenant-local boundary and segment-local count. Those coordinates cannot
 	// reconstruct a global event-log checkpoint after PostgreSQL loss.
 	ArchivedEventSchemaVersion = 2
+
+	// ArchivedEventRefSchemaVersion names the boundary by the tenant's keyed
+	// reference instead of the deployment-wide stream sequence (C0543, M0067):
+	// the sequence counts every tenant's events, and a tenant reads this event.
+	// Version 2 stays readable for retained history.
+	ArchivedEventRefSchemaVersion = 3
 )
 
 // ArchivedEvent is the durable, replayable payload of EventTypeArchived. It uses
 // the global event-stream boundary and cumulative tenant record count so an
 // event-only restore can reconstruct the exact logical audit checkpoint.
 type ArchivedEvent struct {
-	Count                 int    `json:"count"`
-	BoundarySeq           uint64 `json:"boundary_sequence"`
+	Count int `json:"count"`
+	// BoundaryRef is the tenant's keyed reference for the boundary's stream
+	// sequence (version 3), or that raw sequence (version 2). Resolve it with
+	// Boundary: a reference carries no order, so a comparison is made on the
+	// resolved sequence only.
+	BoundaryRef           uint64 `json:"boundary_sequence"`
 	BoundaryHash          string `json:"boundary_hash"`
 	ArchiveURI            string `json:"archive_uri"`
 	SourceHistoryRetained bool   `json:"source_history_retained"`
@@ -37,6 +50,45 @@ type ArchivedEvent struct {
 	// this retained public key from the immutable event log; a segment
 	// archived before it was recorded verifies only with the current key.
 	SignerJWKS string `json:"signer_jwks,omitempty"`
+}
+
+// ArchivedBoundaryRef is the value a version 3 event carries for the stream
+// sequence seq of a tenant's boundary. A sequence that cannot be referenced
+// becomes zero, which every reader refuses.
+func ArchivedBoundaryRef(tenantID string, seq uint64) uint64 {
+	if seq == 0 || seq > math.MaxInt64 {
+		return 0
+	}
+	ref := tenantview.EncodeRef(tenantID, tenantview.StreamPosition, int64(seq)) // #nosec G115 -- seq is at most MaxInt64 (CWE-190)
+	if ref <= 0 {
+		return 0
+	}
+	return uint64(ref)
+}
+
+// Boundary resolves the event's boundary to the raw stream sequence under the
+// strict shape rule: version 3 must carry a reference, version 2 a raw
+// sequence. ok is false for the wrong shape, an unknown version, or a value
+// this deployment did not make for the tenant.
+func (e ArchivedEvent) Boundary(tenantID string, schemaVersion int) (uint64, bool) {
+	if e.BoundaryRef > math.MaxInt64 {
+		return 0, false
+	}
+	if schemaVersion == 0 {
+		schemaVersion = events.DefaultSchemaVersion
+	}
+	if schemaVersion != ArchivedEventSchemaVersion && schemaVersion != ArchivedEventRefSchemaVersion {
+		return 0, false
+	}
+	v := int64(e.BoundaryRef) // #nosec G115 -- BoundaryRef is at most MaxInt64 (CWE-190)
+	if (schemaVersion == ArchivedEventRefSchemaVersion) != tenantview.IsRef(v) {
+		return 0, false
+	}
+	raw, ok := tenantview.DecodeRef(tenantID, tenantview.StreamPosition, v)
+	if !ok {
+		return 0, false
+	}
+	return uint64(raw), true // #nosec G115 -- DecodeRef returns a positive value (CWE-190)
 }
 
 // Summary reports what a retention run did — surfaced as metrics by the server.

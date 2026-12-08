@@ -530,13 +530,20 @@ func (s *eventedCBOMSink) ReconcileImport(ctx context.Context, runID string) ([]
 	if from == 0 {
 		return nil, errors.New("server: CBOM import reconciliation before any observation")
 	}
-	data, err := json.Marshal(projections.CBOMImportReconciled{Source: s.importSource, RunID: runID, ObservedFromSequence: from})
+	// C0543: the event names the first observation by the tenant's keyed
+	// reference; the stream sequence counts every tenant's events.
+	observedFrom := projections.EventSequenceRef(s.tenantID, from)
+	if observedFrom == 0 {
+		return nil, errors.New("server: CBOM import reconciliation cannot reference its first observation")
+	}
+	data, err := json.Marshal(projections.CBOMImportReconciled{Source: s.importSource, RunID: runID, ObservedFromRef: observedFrom})
 	if err != nil {
 		return nil, fmt.Errorf("server: encode CBOM import reconciliation: %w", err)
 	}
 	stored, err := s.appendAndProjectStored(ctx, events.Event{
 		ID: events.NewID(), Type: projections.EventCBOMImportReconciled,
-		TenantID: s.tenantID, Data: data,
+		SchemaVersion: projections.CBOMImportReconciledRefSchemaVersion,
+		TenantID:      s.tenantID, Data: data,
 	})
 	if err != nil {
 		return nil, err

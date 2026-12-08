@@ -47,7 +47,7 @@ func seedSchedulerHistoryArchive(t *testing.T, log *events.Log, st *store.Store,
 		t.Fatal(err)
 	}
 	checkpoint := audit.Checkpoint{TenantID: tenantID, BoundarySeq: boundary.StreamSequence, BoundaryHash: boundary.Hash, RecordCount: len(records), ArchiveURI: uri}
-	archived, err := json.Marshal(audit.ArchivedEvent{Count: checkpoint.RecordCount, BoundarySeq: checkpoint.BoundarySeq, BoundaryHash: checkpoint.BoundaryHash, ArchiveURI: uri, SourceHistoryRetained: true})
+	archived, err := json.Marshal(audit.ArchivedEvent{Count: checkpoint.RecordCount, BoundaryRef: checkpoint.BoundarySeq, BoundaryHash: checkpoint.BoundaryHash, ArchiveURI: uri, SourceHistoryRetained: true})
 	if err != nil {
 		t.Fatal(err)
 	}

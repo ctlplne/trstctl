@@ -26,6 +26,24 @@ func previousKnownVersions() map[string]map[int]bool {
 	return old
 }
 
+// previousKnownVersionsBeforeStreamRefs is the SCHEMA-001 table of the binary
+// just before the stream-position references: the current table without the
+// versions that name a stream position by reference (outbox references stay).
+func previousKnownVersionsBeforeStreamRefs() map[string]map[int]bool {
+	old := make(map[string]map[int]bool, len(knownSchemaVersions))
+	for typ, versions := range knownSchemaVersions {
+		c := make(map[int]bool, len(versions))
+		for v := range versions {
+			c[v] = true
+		}
+		old[typ] = c
+	}
+	for _, f := range streamRefVersions {
+		delete(old[f.EventType], f.Version)
+	}
+	return old
+}
+
 // N-1: a binary that does not know a family's reference version must refuse
 // the event with the schema-version error, never read the reference as a raw
 // row ID and write a receipt unlinked from its row.

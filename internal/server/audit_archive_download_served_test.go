@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // seedTenantAuditSegment archives the tenant's current audit records exactly
@@ -67,12 +68,13 @@ func seedTenantAuditSegmentSignedBy(t *testing.T, log *events.Log, st *store.Sto
 		t.Fatal(err)
 	}
 	checkpoint := audit.Checkpoint{TenantID: tenantID, BoundarySeq: boundary.StreamSequence, BoundaryHash: boundary.Hash, RecordCount: int(boundary.Sequence), ArchiveURI: uri} // #nosec G115 -- a test fixture count (CWE-190)
-	archived, err := json.Marshal(audit.ArchivedEvent{Count: checkpoint.RecordCount, BoundarySeq: checkpoint.BoundarySeq, BoundaryHash: checkpoint.BoundaryHash, ArchiveURI: uri, SourceHistoryRetained: true, SignerJWKS: signerJWKS})
+	archived, err := json.Marshal(audit.ArchivedEvent{Count: checkpoint.RecordCount, BoundaryRef: audit.ArchivedBoundaryRef(tenantID, checkpoint.BoundarySeq), BoundaryHash: checkpoint.BoundaryHash, ArchiveURI: uri, SourceHistoryRetained: true, SignerJWKS: signerJWKS})
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := "audit-archive-" + crypto.SHA256Hex([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s", tenantID, checkpoint.BoundarySeq, checkpoint.BoundaryHash, uri)))
-	if _, err := log.Append(ctx, events.Event{ID: id, Type: audit.EventTypeArchived, TenantID: tenantID, SchemaVersion: audit.ArchivedEventSchemaVersion, Data: archived}); err != nil {
+	// C0543: the worker names the boundary, in the payload and the identity, by the tenant's keyed reference.
+	id := "audit-archive-" + crypto.SHA256Hex([]byte(fmt.Sprintf("v3\x00%s\x00%d\x00%s\x00%s", tenantID, audit.ArchivedBoundaryRef(tenantID, checkpoint.BoundarySeq), checkpoint.BoundaryHash, uri)))
+	if _, err := log.Append(ctx, events.Event{ID: id, Type: audit.EventTypeArchived, TenantID: tenantID, SchemaVersion: audit.ArchivedEventRefSchemaVersion, Data: archived}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveAuditCheckpoint(ctx, checkpoint); err != nil {
@@ -144,6 +146,22 @@ func TestServedTenantDownloadsItsOwnSignedAuditSegments(t *testing.T) {
 	code, body, _ := call("/api/v1/audit/archives", allowed)
 	if code != http.StatusOK || !strings.Contains(string(body), mine) || strings.Contains(string(body), theirs) || strings.Contains(string(body), dir) {
 		t.Fatalf("list = %d %s; want only this tenant's segment and no locator", code, body)
+	}
+	// C0543: the list shows the boundary as the tenant's masked stand-in of the
+	// sealed checkpoint's raw stream position, resolved from the version 3 event.
+	if cp, found, cpErr := st.LatestAuditCheckpoint(ctx, tenant); cpErr != nil || !found {
+		t.Fatalf("sealed checkpoint: %v %v", found, cpErr)
+	} else {
+		var listed struct {
+			Items []struct {
+				BoundarySequence uint64 `json:"boundary_sequence"`
+			} `json:"items"`
+		}
+		wantShown := tenantview.Mask(tenant, tenantview.StreamPosition, cp.BoundarySeq)
+		if err := json.Unmarshal(body, &listed); err != nil || len(listed.Items) != 1 ||
+			listed.Items[0].BoundarySequence != wantShown || wantShown == cp.BoundarySeq {
+			t.Fatalf("listed boundary = %+v (%v); want the masked stand-in %d of position %d", listed, err, wantShown, cp.BoundarySeq)
+		}
 	}
 	code, body, _ = call("/api/v1/audit/archives/"+mine, allowed)
 	var release struct {

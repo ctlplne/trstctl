@@ -3840,6 +3840,11 @@
   closed for new commands). API job IDs, cursors (now sealed per tenant and endpoint),
   alert text and the displayed ceremony purpose are masked. Records written before this
   change keep their bytes, because the audit chain verifies them.
+- A new `projection.tenant_quarantine.resolved` event (schema 2) names the failed event by the tenant's keyed reference instead of its deployment-wide stream sequence (C0543, M0067). Retained version 1 events still resolve; a replica from before this change quarantines on a version 2 event instead of misreading it.
+- A new `audit.feed.schedule.checked` event (schema 2) names the feed's configuration event, in its payload and in its event ID, by the tenant's keyed reference instead of the deployment-wide stream sequence (C0543, M0067). Version 1 events still resolve; an older replica refuses a version 2 event.
+- A new `cbom.import.reconciled` event (schema 2) names the import's first observation by the tenant's keyed reference instead of the deployment-wide stream sequence (C0543, M0067). The projection resolves the reference and compares raw positions; version 1 events still resolve, and an older replica refuses a version 2 event.
+- A new `audit.archived` event (schema 3) names the retention boundary, in its payload and in its event ID, by the tenant's keyed reference instead of the deployment-wide stream sequence (C0543, M0067). Readers resolve both shapes and compare raw positions only; version 2 events still resolve, and an older replica refuses a version 3 event, so stop old replicas before a new retention worker runs.
+- The `outbox.reconciliation_conflict.recorded` event (schema 3) now also names its source event by the tenant's keyed reference instead of the stream sequence (C0543, M0067); schema 2 already named the outbox row by reference. Versions 1 and 2 still resolve, a conflict an older replica recorded for the same source is kept, and an older replica refuses a version 3 event.
 - A request cut off by its deadline while appending an event no longer leaves the
   tenant stuck. The server now checks whether the event reached the log: if it did,
   the request's activity completes; if it provably did not, it settles as no effect;

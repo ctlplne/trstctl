@@ -66,7 +66,7 @@ func TestCBOMImportReconciliationRetiresOnlyItsSourceX6L3(t *testing.T) {
 	// The source's new import observes TLS 1.3 again, then reconciles.
 	kept := observe(tenantA, "vendor:legacy", "imported-protocol", "vendor:legacy:proto:tls13", "TLSv1.3")
 	reconciled := appendStored(tenantA, projections.EventCBOMImportReconciled, projections.CBOMImportReconciled{
-		Source: "vendor:legacy", RunID: "6c3a0000-0000-4000-8000-0000000000b1", ObservedFromSequence: kept.event.Sequence,
+		Source: "vendor:legacy", RunID: "6c3a0000-0000-4000-8000-0000000000b1", ObservedFromRef: kept.event.Sequence,
 	})
 	if err := p.Project(t.Context(), log); err != nil {
 		t.Fatal(err)
@@ -115,9 +115,9 @@ func TestCBOMImportReconciliationRetiresOnlyItsSourceX6L3(t *testing.T) {
 		payload projections.CBOMImportReconciled
 		seq     uint64
 	}{
-		{"no observations", projections.CBOMImportReconciled{Source: "vendor:legacy", ObservedFromSequence: 0}, reconciled.Sequence + 10},
-		{"observed after itself", projections.CBOMImportReconciled{Source: "vendor:legacy", ObservedFromSequence: reconciled.Sequence + 10}, reconciled.Sequence + 10},
-		{"no source", projections.CBOMImportReconciled{ObservedFromSequence: kept.event.Sequence}, reconciled.Sequence + 10},
+		{"no observations", projections.CBOMImportReconciled{Source: "vendor:legacy", ObservedFromRef: 0}, reconciled.Sequence + 10},
+		{"observed after itself", projections.CBOMImportReconciled{Source: "vendor:legacy", ObservedFromRef: reconciled.Sequence + 10}, reconciled.Sequence + 10},
+		{"no source", projections.CBOMImportReconciled{ObservedFromRef: kept.event.Sequence}, reconciled.Sequence + 10},
 	} {
 		data, err := json.Marshal(bad.payload)
 		if err != nil {
@@ -133,4 +133,89 @@ func TestCBOMImportReconciliationRetiresOnlyItsSourceX6L3(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("after a rebuild")
+}
+
+// C0543: a reconciliation written now names its first observation by the
+// tenant's keyed reference. The projection compares the raw stream positions,
+// so it retires exactly what the raw form retires, and a value of the wrong
+// shape for its version retires nothing.
+func TestCBOMImportReconciliationReferenceRetiresByRawPositionC0543(t *testing.T) {
+	st, log := newStore(t), openLog(t)
+	p := projections.New(st)
+	if err := p.Rebuild(t.Context(), log); err != nil {
+		t.Fatal(err)
+	}
+	appendStored := func(tenant, kind string, version int, payload any) events.Event {
+		t.Helper()
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := log.Append(t.Context(), events.Event{TenantID: tenant, Type: kind, SchemaVersion: version, Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	appendStored(tenantA, "tenant.registered", 0, map[string]string{"name": "CBOM reference owner"})
+	appendStored(tenantA, projections.EventDiscoverySourceUpserted, 0, projections.DiscoverySourceUpserted{
+		ID: "6c3a0000-0000-4000-8000-0000000000a1", Kind: "cbom_import_vendor",
+		Name: "cbom-import:vendor:legacy", Config: json.RawMessage(`{"source":"vendor:legacy"}`),
+	})
+	observe := func(source, location, protocol string) (string, events.Event) {
+		t.Helper()
+		asset := store.CryptoAsset{TenantID: tenantA, Kind: "imported-protocol", Location: location, Protocol: protocol}
+		id := store.StableCryptoAssetID(tenantA, asset.Signature())
+		return id, appendStored(tenantA, projections.EventCBOMAssetObserved, 0, projections.CBOMAssetObserved{
+			ID: id, Kind: "imported-protocol", Location: location, Protocol: protocol, Strength: "weak", ImportSource: source,
+		})
+	}
+	dropped, _ := observe("vendor:legacy", "vendor:legacy:proto:tls10", "TLSv1.0")
+	kept, keptEvent := observe("vendor:legacy", "vendor:legacy:proto:tls13", "TLSv1.3")
+	ref := projections.EventSequenceRef(tenantA, keptEvent.Sequence)
+	if ref == 0 || ref == keptEvent.Sequence {
+		t.Fatalf("reference %d for position %d is empty or the position itself", ref, keptEvent.Sequence)
+	}
+	// Wrong shapes: a raw position under the reference version, and a reference
+	// under the raw version. Neither is projected.
+	for _, bad := range []struct {
+		name    string
+		version int
+		value   uint64
+	}{
+		{"raw under the reference version", projections.CBOMImportReconciledRefSchemaVersion, keptEvent.Sequence},
+		{"reference under the raw version", 1, ref},
+	} {
+		data, err := json.Marshal(projections.CBOMImportReconciled{Source: "vendor:legacy", ObservedFromRef: bad.value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Apply(t.Context(), events.Event{TenantID: tenantA, Type: projections.EventCBOMImportReconciled,
+			SchemaVersion: bad.version, Sequence: keptEvent.Sequence + 100, Data: data}); err == nil {
+			t.Fatalf("a reconciliation with a %s was applied", bad.name)
+		}
+	}
+	appendStored(tenantA, projections.EventCBOMImportReconciled, projections.CBOMImportReconciledRefSchemaVersion,
+		projections.CBOMImportReconciled{Source: "vendor:legacy", RunID: "6c3a0000-0000-4000-8000-0000000000b1", ObservedFromRef: ref})
+	if err := p.Project(t.Context(), log); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := st.ListCryptoAssets(t.Context(), tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active []string
+	for _, a := range assets {
+		active = append(active, a.ID)
+	}
+	if got := strings.Join(active, " "); got != kept {
+		t.Fatalf("active after a referenced reconciliation = %q; want only %s (not %s)", got, kept, dropped)
+	}
+	// A rebuild replays the reference to the same state.
+	if err := p.Rebuild(t.Context(), log); err != nil {
+		t.Fatal(err)
+	}
+	if assets, err = st.ListCryptoAssets(t.Context(), tenantA); err != nil || len(assets) != 1 || assets[0].ID != kept {
+		t.Fatalf("after a rebuild: %d assets, err=%v", len(assets), err)
+	}
 }

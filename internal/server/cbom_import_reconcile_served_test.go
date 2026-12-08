@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 // X6-L3: an import retires what a newer BOM of its source no longer lists.
@@ -127,4 +129,27 @@ func TestServedCBOMImportRetiresWhatANewerBOMDropsX6L3(t *testing.T) {
 		t.Fatalf("the next BOM retired %v; want the RSA and TLS 1.3 rows %v", firmwareBOM.RetiredAssetIDs, want)
 	}
 	expect("after the next BOM", active(), locLib, locFwRSA)
+
+	// C0543: every reconciliation names its first observation by the tenant's
+	// keyed reference, never by the stream sequence every tenant's events share.
+	seen := 0
+	if err := h.log.Replay(t.Context(), 0, func(e events.Event) error {
+		if e.TenantID != h.tenant || e.Type != projections.EventCBOMImportReconciled {
+			return nil
+		}
+		seen++
+		var wire struct {
+			From uint64 `json:"observed_from_sequence"`
+		}
+		if err := json.Unmarshal(e.Data, &wire); err != nil {
+			return err
+		}
+		raw, ok := projections.SequenceAt(h.tenant, e.Type, e.SchemaVersion, wire.From)
+		if e.SchemaVersion != projections.CBOMImportReconciledRefSchemaVersion || !ok || raw == 0 || raw >= e.Sequence || wire.From == raw {
+			t.Errorf("reconciliation v%d carries observed_from_sequence %d (raw %d, resolves %t); want a reference to an earlier event", e.SchemaVersion, wire.From, raw, ok)
+		}
+		return nil
+	}); err != nil || seen == 0 {
+		t.Fatalf("replay reconciliations: %d seen, %v", seen, err)
+	}
 }

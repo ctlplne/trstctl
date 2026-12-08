@@ -63,8 +63,15 @@ func (o *Orchestrator) ConfigureAuditFeed(ctx context.Context, tenantID string, 
 }
 
 func (o *Orchestrator) RecordAuditFeedScheduleChecked(ctx context.Context, tenantID string, feed store.AuditFeed) error {
+	// C0543: the event names the feed's configuration event by the tenant's
+	// keyed reference, and so does its identity; the raw stream sequence counts
+	// every tenant's events and a tenant reads both.
+	configRef := projections.EventSequenceRef(tenantID, feed.ConfigEventSequence)
+	if configRef == 0 {
+		return fmt.Errorf("orchestrator: audit feed configuration event cannot be referenced")
+	}
 	pl := projections.AuditFeedScheduleChecked{
-		DestinationID: feed.ID, ConfigEventSequence: feed.ConfigEventSequence,
+		DestinationID: feed.ID, ConfigRef: configRef,
 		Cursor: feed.LastDeliveredSequence, IntervalSeconds: feed.IntervalSeconds,
 		ScheduledFor: feed.NextRunAt.UTC().Format(time.RFC3339Nano),
 	}
@@ -72,11 +79,20 @@ func (o *Orchestrator) RecordAuditFeedScheduleChecked(ctx context.Context, tenan
 	if err != nil {
 		return err
 	}
-	stableID := "audit-feed-checked:" + feed.ID + ":" + strconv.FormatUint(feed.ConfigEventSequence, 10) + ":" +
-		strconv.FormatInt(feed.NextRunAt.UTC().UnixNano(), 10)
+	slot := strconv.FormatInt(feed.NextRunAt.UTC().UnixNano(), 10)
+	// An event an older replica recorded for this slot (raw sequence in its
+	// identity) is the same check.
+	legacyID := "audit-feed-checked:" + feed.ID + ":" + strconv.FormatUint(feed.ConfigEventSequence, 10) + ":" + slot
+	if _, found, err := o.log.EventByID(ctx, legacyID); err != nil {
+		return err
+	} else if found {
+		return nil
+	}
+	stableID := "audit-feed-checked:v2:" + feed.ID + ":" + strconv.FormatUint(configRef, 10) + ":" + slot
 	_, err = o.emitPrepared(ctx, events.Event{
 		ID: stableID, Type: projections.EventAuditFeedScheduleChecked,
-		TenantID: tenantID, Data: payload,
+		SchemaVersion: projections.AuditFeedScheduleCheckedRefSchemaVersion,
+		TenantID:      tenantID, Data: payload,
 	})
 	return err
 }

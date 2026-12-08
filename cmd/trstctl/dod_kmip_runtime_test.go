@@ -80,7 +80,7 @@ const (
 )
 
 // TestDODKMIPProductionAssembly launches the exact full cmd/trstctl artifact
-// through its Enterprise attach seam, drives raw KMIP over TLS 1.3 mTLS, then
+// through the core families attach, drives raw KMIP over TLS 1.3 mTLS, then
 // launches a second exact artifact over the same JetStream/KEK to prove replay.
 func TestDODKMIPProductionAssembly(t *testing.T) {
 	external := proof.StartCommand(t, "secrets_residuals.kmip_wrapping_profile_negotiation")

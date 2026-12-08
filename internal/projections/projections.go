@@ -3939,9 +3939,13 @@ const MaxCBOMAssetsPerEvent = 500
 // BOM dropped — are inactive after it, while their rows and immutable events
 // remain for audit and replay.
 type CBOMImportReconciled struct {
-	Source               string `json:"source"`
-	RunID                string `json:"run_id"`
-	ObservedFromSequence uint64 `json:"observed_from_sequence"`
+	Source string `json:"source"`
+	RunID  string `json:"run_id"`
+	// ObservedFromRef is the tenant's keyed reference for the stream sequence of
+	// the import's first observation (version 2, C0543), or that raw sequence
+	// (version 1). Resolve it with SequenceAt; the projection compares raw
+	// positions, never references.
+	ObservedFromRef uint64 `json:"observed_from_sequence"`
 }
 
 // CBOMSourceReconciled records one fully observed source snapshot. Older facts
@@ -4229,10 +4233,13 @@ type LifecycleRotationRecorded struct {
 // source event; this event binds their identities and digests without creating a
 // second executable command.
 type OutboxReconciliationConflictRecorded struct {
-	SourceEventID       string `json:"source_event_id"`
-	SourceEventSequence uint64 `json:"source_event_sequence"`
-	SourceEventType     string `json:"source_event_type"`
-	IdempotencyKey      string `json:"idempotency_key"`
+	SourceEventID string `json:"source_event_id"`
+	// SourceEventRef is the tenant's keyed reference for the source event's
+	// stream sequence (version 3, C0543), or that raw sequence (versions 1 and
+	// 2). Resolve it with SequenceAt.
+	SourceEventRef  uint64 `json:"source_event_sequence"`
+	SourceEventType string `json:"source_event_type"`
+	IdempotencyKey  string `json:"idempotency_key"`
 	// ExistingOutboxRef is the tenant's keyed reference for the outbox row
 	// (C0543), or the raw row ID in events written before. Resolve with
 	// OutboxRowID.
@@ -4414,11 +4421,14 @@ type AuditFeedDestinationConfigured struct {
 // AuditFeedScheduleChecked advances an empty schedule through the immutable
 // stream. It prevents an empty feed from being re-read on every scheduler tick.
 type AuditFeedScheduleChecked struct {
-	DestinationID       string `json:"destination_id"`
-	ConfigEventSequence uint64 `json:"config_event_sequence"`
-	Cursor              uint64 `json:"cursor"`
-	IntervalSeconds     int    `json:"interval_seconds"`
-	ScheduledFor        string `json:"scheduled_for"`
+	DestinationID string `json:"destination_id"`
+	// ConfigRef is the tenant's keyed reference for the stream sequence of the
+	// feed's configuration event (version 2, C0543), or that raw sequence
+	// (version 1). Resolve it with SequenceAt.
+	ConfigRef       uint64 `json:"config_event_sequence"`
+	Cursor          uint64 `json:"cursor"`
+	IntervalSeconds int    `json:"interval_seconds"`
+	ScheduledFor    string `json:"scheduled_for"`
 }
 
 // AuditFeedBatchQueued binds one exact audit range to one exact outbox command.
@@ -6184,7 +6194,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSSHKRLAdoptionAuthorized:                 {1: true},
 	"cmdb.certificate_export.requested":           {1: true},
 	"cmdb.certificate_export.verified":            {1: true},
-	audit.EventTypeArchived:                       {audit.ArchivedEventSchemaVersion: true},
+	audit.EventTypeArchived:                       {audit.ArchivedEventSchemaVersion: true, audit.ArchivedEventRefSchemaVersion: true},
 	audit.EventTypeArchiveDownloaded:              {audit.ArchiveDownloadedSchemaVersion: true},
 	auditanchor.EventTypeAnchored:                 {auditanchor.AnchoredEventSchemaVersion: true},
 	EventTSACertificateRegistered:                 {1: true},
@@ -6406,7 +6416,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCBOMAssetObserved:                        {1: true},
 	EventCBOMAssetsObserved:                       {1: true},
 	EventCBOMSourceReconciled:                     {1: true},
-	EventCBOMImportReconciled:                     {1: true},
+	EventCBOMImportReconciled:                     {1: true, CBOMImportReconciledRefSchemaVersion: true},
 	EventDeploymentTargetUpserted:                 {1: true},
 	EventDeploymentTargetDeleted:                  {1: true},
 	EventIdentityConnectorTargetBound:             {1: true, 2: true},
@@ -6415,13 +6425,13 @@ var knownSchemaVersions = map[string]map[int]bool{
 	"endpoint.purge.requested":                    {1: true, EndpointPurgeRequestedRefSchemaVersion: true},
 	"connector.takedown.requested":                {1: true, ConnectorTakedownRequestedRefSchemaVersion: true},
 	EventLifecycleRotationRecorded:                {1: true, LifecycleRotationRefSchemaVersion: true},
-	EventOutboxReconciliationConflictRecorded:     {1: true, OutboxReconciliationConflictRefSchemaVersion: true},
+	EventOutboxReconciliationConflictRecorded:     {1: true, OutboxReconciliationConflictRefSchemaVersion: true, OutboxReconciliationConflictStreamRefSchemaVersion: true},
 	EventIncidentExecutionRecorded:                {1: true},
 	EventIncidentFleetReissuanceRecorded:          {1: true},
 	EventRemediationPlaybookRunRecorded:           {1: true, RemediationPlaybookRunRefSchemaVersion: true},
 	EventResponseIntegrationDispatched:            {1: true},
 	EventAuditFeedDestinationConfigured:           {1: true},
-	EventAuditFeedScheduleChecked:                 {1: true},
+	EventAuditFeedScheduleChecked:                 {1: true, AuditFeedScheduleCheckedRefSchemaVersion: true},
 	EventAuditFeedBatchQueued:                     {1: true},
 	EventAuditFeedBatchDelivered:                  {1: true},
 	EventAuditFeedBatchFailed:                     {1: true},
@@ -6869,8 +6879,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if !pl.SourceHistoryRetained {
 			return errors.New("projections: audit.archived does not attest retained AN-2 source history")
 		}
+		boundary, ok := pl.Boundary(e.TenantID, schemaVersionOf(e))
+		if !ok {
+			return errors.New("projections: audit.archived names a boundary this deployment did not reference for the tenant")
+		}
 		return p.store.ApplyAuditCheckpointTx(ctx, tx, audit.Checkpoint{
-			TenantID: e.TenantID, BoundarySeq: pl.BoundarySeq,
+			TenantID: e.TenantID, BoundarySeq: boundary,
 			BoundaryHash: pl.BoundaryHash, RecordCount: pl.Count,
 			ArchiveURI: pl.ArchiveURI,
 		})
@@ -9508,7 +9522,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		return p.store.ApplyCryptoImportReconciledTx(ctx, tx, e.TenantID, pl.Source, pl.ObservedFromSequence, e.Sequence)
+		observedFrom, ok := SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), pl.ObservedFromRef)
+		if !ok {
+			return fmt.Errorf("projections: %s names an observation this deployment did not reference for the tenant", e.Type)
+		}
+		return p.store.ApplyCryptoImportReconciledTx(ctx, tx, e.TenantID, pl.Source, observedFrom, e.Sequence)
 	case EventCBOMSourceReconciled:
 		var pl CBOMSourceReconciled
 		if err := decode(e, &pl); err != nil {
@@ -9715,7 +9733,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		existingRow, existingRowOK := OutboxRowAt(e.TenantID, e.Type, e.SchemaVersion, pl.ExistingOutboxRef)
-		if pl.SourceEventID == "" || pl.SourceEventSequence == 0 || pl.SourceEventType == "" ||
+		sourceSequence, sourceSequenceOK := SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), pl.SourceEventRef)
+		if pl.SourceEventID == "" || !sourceSequenceOK || pl.SourceEventType == "" ||
 			pl.IdempotencyKey == "" || !existingRowOK || pl.ExistingDestination == "" ||
 			pl.ExistingEffectLane == "" || len(pl.ExistingPayloadSHA256) != 64 ||
 			pl.CandidateDestination == "" || pl.CandidateEffectLane == "" ||
@@ -9724,7 +9743,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		return p.store.ApplyOutboxReconciliationConflictRecordedTx(ctx, tx, store.OutboxReconciliationConflict{
 			ID: e.ID, TenantID: e.TenantID, SourceEventID: pl.SourceEventID,
-			SourceEventSequence: pl.SourceEventSequence, SourceEventType: pl.SourceEventType,
+			SourceEventSequence: sourceSequence, SourceEventType: pl.SourceEventType,
 			IdempotencyKey: pl.IdempotencyKey, ExistingOutboxID: existingRow,
 			ExistingDestination: pl.ExistingDestination, ExistingEffectLane: pl.ExistingEffectLane,
 			ExistingPayloadSHA256:     pl.ExistingPayloadSHA256,
@@ -9872,12 +9891,18 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		if pl.DestinationID == "" || pl.ConfigEventSequence == 0 ||
+		if pl.DestinationID == "" || pl.ConfigRef == 0 ||
 			pl.IntervalSeconds < 60 || pl.ScheduledFor == "" {
 			return fmt.Errorf("projections: %s has invalid empty-schedule authority", e.Type)
 		}
+		// The stored configuration authority is the raw stream sequence of the
+		// configuration event; the payload names it by reference (C0543).
+		configSequence, ok := SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), pl.ConfigRef)
+		if !ok {
+			return fmt.Errorf("projections: %s names a configuration event this deployment did not reference for the tenant", e.Type)
+		}
 		return p.store.ApplyAuditFeedScheduleCheckedTx(ctx, tx, e.TenantID, pl.DestinationID,
-			pl.ConfigEventSequence, pl.Cursor, pl.IntervalSeconds, e.Time)
+			configSequence, pl.Cursor, pl.IntervalSeconds, e.Time)
 	case EventAuditFeedBatchQueued:
 		var pl AuditFeedBatchQueued
 		if err := decode(e, &pl); err != nil {
@@ -12689,8 +12714,12 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 			if !payload.SourceHistoryRetained {
 				return errors.New("projections: audit.archived does not attest retained AN-2 source history")
 			}
+			boundary, ok := payload.Boundary(event.TenantID, schemaVersionOf(event))
+			if !ok {
+				return errors.New("projections: audit.archived names a boundary this deployment did not reference for the tenant")
+			}
 			checkpoint := audit.Checkpoint{
-				TenantID: event.TenantID, BoundarySeq: payload.BoundarySeq,
+				TenantID: event.TenantID, BoundarySeq: boundary,
 				BoundaryHash: payload.BoundaryHash, RecordCount: payload.Count,
 				ArchiveURI: payload.ArchiveURI,
 			}

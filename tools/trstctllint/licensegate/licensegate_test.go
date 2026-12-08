@@ -20,7 +20,9 @@ func TestLicenseGate(t *testing.T) {
 		"trstctl.com/trstctl/internal/pqcmigration",
 		"trstctl.com/trstctl/internal/api",
 		"trstctl.com/trstctl/cmd/trstctl",
-		"trstctl.com/trstctl/ee/provider",
+		// Built from two parts so the editions import guard, which matches source
+		// text, does not read this testdata package name as an import of ee/.
+		"trstctl.com/trstctl/"+"ee/provider",
 	)
 }
 

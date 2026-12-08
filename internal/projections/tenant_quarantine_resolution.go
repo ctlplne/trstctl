@@ -21,8 +21,15 @@ import (
 // also clears the durable marker once the tenant's other events are projected.
 const EventProjectionTenantQuarantineResolved = "projection.tenant_quarantine.resolved"
 
-// ProjectionTenantQuarantineResolvedSchemaVersion is the only envelope version.
+// ProjectionTenantQuarantineResolvedSchemaVersion is the envelope version that
+// names the failed event by its deployment-wide stream sequence.
 const ProjectionTenantQuarantineResolvedSchemaVersion = 1
+
+// ProjectionTenantQuarantineResolvedRefSchemaVersion names the failed event by
+// the tenant's keyed reference instead (C0543, M0067): the sequence counts every
+// tenant's events and the resolution is readable by the tenant. Version 1 stays
+// readable for retained history.
+const ProjectionTenantQuarantineResolvedRefSchemaVersion = 2
 
 // QuarantineDispositionSkipEvent accepts the loss of the one named event. It is
 // the only disposition: the event log is immutable, so recovery cannot repair
@@ -31,9 +38,12 @@ const QuarantineDispositionSkipEvent = "skip_event"
 
 // ProjectionTenantQuarantineResolved carries bounded fixed fields only.
 type ProjectionTenantQuarantineResolved struct {
-	FailedSequence uint64 `json:"failed_sequence"`
-	ReasonCode     string `json:"reason_code"`
-	Disposition    string `json:"disposition"`
+	// FailedRef is the tenant's keyed reference for the failed event's stream
+	// sequence (version 2), or the raw sequence (version 1). Resolve it with
+	// SequenceAt; DecodeProjectionTenantQuarantineResolved does.
+	FailedRef   uint64 `json:"failed_sequence"`
+	ReasonCode  string `json:"reason_code"`
+	Disposition string `json:"disposition"`
 	// Reference is an optional change-record identifier (letters, digits,
 	// '.', '_', '-', at most 64 bytes). It is not free text.
 	Reference string `json:"reference,omitempty"`
@@ -41,19 +51,23 @@ type ProjectionTenantQuarantineResolved struct {
 
 func init() {
 	knownSchemaVersions[EventProjectionTenantQuarantineResolved] = map[int]bool{
-		ProjectionTenantQuarantineResolvedSchemaVersion: true,
+		ProjectionTenantQuarantineResolvedSchemaVersion:    true,
+		ProjectionTenantQuarantineResolvedRefSchemaVersion: true,
 	}
-	if err := events.RegisterPrivacyEventPolicy(EventProjectionTenantQuarantineResolved,
-		ProjectionTenantQuarantineResolvedSchemaVersion, events.PrivacyEventPolicy{
-			Rules: []events.PrivacyFieldRule{
-				{Path: "/failed_sequence", Mode: events.PrivacyFieldOpaqueExact},
-				{Path: "/reason_code", Mode: events.PrivacyFieldOpaqueExact},
-				{Path: "/disposition", Mode: events.PrivacyFieldOpaqueExact},
-				{Path: "/reference", Mode: events.PrivacyFieldOpaqueExact},
-			},
-			PayloadShape: events.PrivacyPayloadShapeOf[ProjectionTenantQuarantineResolved](),
-		}); err != nil {
-		panic(err)
+	for _, version := range []int{ProjectionTenantQuarantineResolvedSchemaVersion,
+		ProjectionTenantQuarantineResolvedRefSchemaVersion} {
+		if err := events.RegisterPrivacyEventPolicy(EventProjectionTenantQuarantineResolved,
+			version, events.PrivacyEventPolicy{
+				Rules: []events.PrivacyFieldRule{
+					{Path: "/failed_sequence", Mode: events.PrivacyFieldOpaqueExact},
+					{Path: "/reason_code", Mode: events.PrivacyFieldOpaqueExact},
+					{Path: "/disposition", Mode: events.PrivacyFieldOpaqueExact},
+					{Path: "/reference", Mode: events.PrivacyFieldOpaqueExact},
+				},
+				PayloadShape: events.PrivacyPayloadShapeOf[ProjectionTenantQuarantineResolved](),
+			}); err != nil {
+			panic(err)
+		}
 	}
 }
 
@@ -61,11 +75,21 @@ func init() {
 // well-formed quarantine coordinate.
 var ErrQuarantineResolutionInvalid = errors.New("projections: quarantine resolution is invalid")
 
+// QuarantineResolutionRecord is a well-formed resolution with the failed event's
+// raw stream sequence resolved from either schema version.
+type QuarantineResolutionRecord struct {
+	FailedSequence uint64
+	ReasonCode     string
+	Disposition    string
+	Reference      string
+}
+
 // NewProjectionTenantQuarantineResolved builds the resolution event for the
-// tenant's current marker coordinate.
+// tenant's current marker coordinate. The failed event is named by the
+// tenant's reference, never by the raw sequence.
 func NewProjectionTenantQuarantineResolved(tenantID string, failedSequence uint64, reasonCode, reference string) (events.Event, error) {
 	payload := ProjectionTenantQuarantineResolved{
-		FailedSequence: failedSequence, ReasonCode: reasonCode,
+		FailedRef: EventSequenceRef(tenantID, failedSequence), ReasonCode: reasonCode,
 		Disposition: QuarantineDispositionSkipEvent, Reference: reference,
 	}
 	if uuid.Validate(tenantID) != nil || !validQuarantineResolution(payload) {
@@ -76,25 +100,35 @@ func NewProjectionTenantQuarantineResolved(tenantID string, failedSequence uint6
 		return events.Event{}, err
 	}
 	return events.Event{Type: EventProjectionTenantQuarantineResolved, TenantID: tenantID,
-		SchemaVersion: ProjectionTenantQuarantineResolvedSchemaVersion, Data: data}, nil
+		SchemaVersion: ProjectionTenantQuarantineResolvedRefSchemaVersion, Data: data}, nil
 }
 
-// DecodeProjectionTenantQuarantineResolved returns the payload of a well-formed
-// resolution event.
-func DecodeProjectionTenantQuarantineResolved(e events.Event) (ProjectionTenantQuarantineResolved, error) {
+// DecodeProjectionTenantQuarantineResolved returns a well-formed resolution
+// event with the failed sequence resolved to the raw stream position, from
+// either schema version. A value of the wrong shape for its version, or one
+// this deployment did not make for the tenant, is invalid.
+func DecodeProjectionTenantQuarantineResolved(e events.Event) (QuarantineResolutionRecord, error) {
 	var payload ProjectionTenantQuarantineResolved
-	if e.Type != EventProjectionTenantQuarantineResolved || uuid.Validate(e.TenantID) != nil ||
-		schemaVersionOf(e) != ProjectionTenantQuarantineResolvedSchemaVersion {
-		return payload, ErrQuarantineResolutionInvalid
+	if e.Type != EventProjectionTenantQuarantineResolved || uuid.Validate(e.TenantID) != nil {
+		return QuarantineResolutionRecord{}, ErrQuarantineResolutionInvalid
+	}
+	if v := schemaVersionOf(e); v != ProjectionTenantQuarantineResolvedSchemaVersion &&
+		v != ProjectionTenantQuarantineResolvedRefSchemaVersion {
+		return QuarantineResolutionRecord{}, ErrQuarantineResolutionInvalid
 	}
 	if err := json.Unmarshal(e.Data, &payload); err != nil || !validQuarantineResolution(payload) {
-		return ProjectionTenantQuarantineResolved{}, ErrQuarantineResolutionInvalid
+		return QuarantineResolutionRecord{}, ErrQuarantineResolutionInvalid
 	}
-	return payload, nil
+	raw, ok := SequenceAt(e.TenantID, e.Type, schemaVersionOf(e), payload.FailedRef)
+	if !ok {
+		return QuarantineResolutionRecord{}, ErrQuarantineResolutionInvalid
+	}
+	return QuarantineResolutionRecord{FailedSequence: raw, ReasonCode: payload.ReasonCode,
+		Disposition: payload.Disposition, Reference: payload.Reference}, nil
 }
 
 func validQuarantineResolution(p ProjectionTenantQuarantineResolved) bool {
-	if p.FailedSequence == 0 || p.Disposition != QuarantineDispositionSkipEvent ||
+	if p.FailedRef == 0 || p.Disposition != QuarantineDispositionSkipEvent ||
 		p.ReasonCode == "" || len(p.ReasonCode) > 64 || len(p.Reference) > 64 {
 		return false
 	}

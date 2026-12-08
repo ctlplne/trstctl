@@ -8,12 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 )
@@ -270,6 +272,37 @@ func TestServedAuditFeedsDeliverSplunkAndSentinelWithRetryAUD52(t *testing.T) {
 	}
 	if !h.hasEvent(t, projections.EventAuditFeedScheduleChecked) {
 		t.Fatal("empty schedule did not advance through immutable check evidence")
+	}
+	// C0543: the check names the feed's configuration event, in its payload and
+	// in its identity, by the tenant's keyed reference and not by the stream
+	// sequence every tenant's events share.
+	configSequences := map[uint64]bool{}
+	var checks []events.Event
+	if err := h.log.Replay(t.Context(), 0, func(e events.Event) error {
+		switch {
+		case e.TenantID != h.tenant:
+		case e.Type == projections.EventAuditFeedDestinationConfigured:
+			configSequences[e.Sequence] = true
+		case e.Type == projections.EventAuditFeedScheduleChecked:
+			checks = append(checks, e)
+		}
+		return nil
+	}); err != nil || len(checks) == 0 || len(configSequences) == 0 {
+		t.Fatalf("replay audit feed events: %d checks, %d configurations, %v", len(checks), len(configSequences), err)
+	}
+	for _, check := range checks {
+		var wire struct {
+			ConfigEventSequence uint64 `json:"config_event_sequence"`
+		}
+		if err := json.Unmarshal(check.Data, &wire); err != nil {
+			t.Fatal(err)
+		}
+		raw, ok := projections.SequenceAt(h.tenant, check.Type, check.SchemaVersion, wire.ConfigEventSequence)
+		if check.SchemaVersion != projections.AuditFeedScheduleCheckedRefSchemaVersion || !ok || !configSequences[raw] ||
+			configSequences[wire.ConfigEventSequence] || strings.Contains(check.ID, ":"+strconv.FormatUint(raw, 10)+":") {
+			t.Fatalf("check v%d carries config_event_sequence %d (raw %d, resolves %t) in event %s: want a reference to one of %v",
+				check.SchemaVersion, wire.ConfigEventSequence, raw, ok, check.ID, configSequences)
+		}
 	}
 	queued, err = h.srv.RunAuditFeedSchedulerOnce(t.Context())
 	if err != nil || queued != 0 {

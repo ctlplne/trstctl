@@ -2345,8 +2345,14 @@ func (o *Orchestrator) quarantineOutboxReconciliationConflict(ctx context.Contex
 	if conflict == nil || conflict.TenantID != source.TenantID {
 		return fmt.Errorf("orchestrator: quarantine outbox conflict: tenant identity mismatch")
 	}
-	payload, err := json.Marshal(projections.OutboxReconciliationConflictRecorded{
-		SourceEventID: source.ID, SourceEventSequence: source.Sequence, SourceEventType: source.Type,
+	// C0543: the event names both the outbox row and the source event by the
+	// tenant's keyed reference; both counters count every tenant's activity.
+	sourceRef := projections.EventSequenceRef(source.TenantID, source.Sequence)
+	if sourceRef == 0 {
+		return fmt.Errorf("orchestrator: quarantine outbox conflict: source event cannot be referenced")
+	}
+	want := projections.OutboxReconciliationConflictRecorded{
+		SourceEventID: source.ID, SourceEventRef: sourceRef, SourceEventType: source.Type,
 		IdempotencyKey:             conflict.IdempotencyKey,
 		ExistingOutboxRef:          projections.EventOutboxRef(source.TenantID, conflict.ExistingOutboxID),
 		ExistingDestination:        conflict.ExistingDestination,
@@ -2361,17 +2367,41 @@ func (o *Orchestrator) quarantineOutboxReconciliationConflict(ctx context.Contex
 		CandidateRequiredAgentID:   conflict.CandidateRequiredAgentID,
 		Reason:                     "receiver idempotency key is already bound to a different immutable command",
 		Status:                     "quarantined",
-	})
+	}
+	payload, err := json.Marshal(want)
 	if err != nil {
 		return fmt.Errorf("orchestrator: encode outbox reconciliation conflict: %w", err)
 	}
-	recorded, err := log.Append(ctx, events.Event{
-		ID:       "outbox-reconciliation-conflict:" + source.ID,
-		Type:     projections.EventOutboxReconciliationConflictRecorded,
-		TenantID: source.TenantID, Time: source.Time, SchemaVersion: projections.OutboxReconciliationConflictRefSchemaVersion, Data: payload,
-	})
+	conflictID := "outbox-reconciliation-conflict:" + source.ID
+	// A conflict an older replica already recorded for this source (raw source
+	// sequence) is the same event: keep it rather than append a second shape
+	// under one identity.
+	recorded, found, err := log.EventByID(ctx, conflictID)
 	if err != nil {
-		return fmt.Errorf("orchestrator: append outbox reconciliation conflict: %w", err)
+		return fmt.Errorf("orchestrator: find outbox reconciliation conflict: %w", err)
+	}
+	if found {
+		var got projections.OutboxReconciliationConflictRecorded
+		if recorded.TenantID != source.TenantID || recorded.Type != projections.EventOutboxReconciliationConflictRecorded ||
+			json.Unmarshal(recorded.Data, &got) != nil {
+			return fmt.Errorf("orchestrator: outbox reconciliation conflict identity belongs to another event")
+		}
+		retainedSource, sourceOK := projections.SequenceAt(source.TenantID, recorded.Type, recorded.SchemaVersion, got.SourceEventRef)
+		retainedRow, rowOK := projections.OutboxRowAt(source.TenantID, recorded.Type, recorded.SchemaVersion, got.ExistingOutboxRef)
+		got.SourceEventRef, got.ExistingOutboxRef = want.SourceEventRef, want.ExistingOutboxRef
+		if !sourceOK || !rowOK || retainedSource != source.Sequence || retainedRow != conflict.ExistingOutboxID || got != want {
+			return fmt.Errorf("orchestrator: outbox reconciliation conflict identity belongs to another event")
+		}
+	}
+	if !found {
+		recorded, err = log.Append(ctx, events.Event{
+			ID:       conflictID,
+			Type:     projections.EventOutboxReconciliationConflictRecorded,
+			TenantID: source.TenantID, Time: source.Time, SchemaVersion: projections.OutboxReconciliationConflictStreamRefSchemaVersion, Data: payload,
+		})
+		if err != nil {
+			return fmt.Errorf("orchestrator: append outbox reconciliation conflict: %w", err)
+		}
 	}
 	if err := o.store.WithTenant(ctx, source.TenantID, func(tx pgx.Tx) error {
 		return o.proj.ApplyTx(ctx, tx, recorded)

@@ -170,7 +170,7 @@ func (r Reader) each(ctx context.Context, tenantID string, visit func(Segment, a
 			return err
 		}
 		return r.Log.ReplayTenantMetadataTypesThrough(read, tenantID, 1, head, []string{audit.EventTypeArchived}, func(meta events.EnvelopeMetadata) error {
-			if meta.SchemaVersion != audit.ArchivedEventSchemaVersion {
+			if meta.SchemaVersion != audit.ArchivedEventSchemaVersion && meta.SchemaVersion != audit.ArchivedEventRefSchemaVersion {
 				known = false
 				return nil // legacy segment-local coordinates stay custodian-only
 			}
@@ -185,8 +185,12 @@ func (r Reader) each(ctx context.Context, tenantID string, visit func(Segment, a
 			if err := json.Unmarshal(event.Data, &payload); err != nil {
 				return err
 			}
+			boundary, ok := payload.Boundary(tenantID, meta.SchemaVersion)
+			if !ok {
+				return errors.New("auditarchive: retained segment names a boundary this deployment did not reference for the tenant")
+			}
 			segment := Segment{ID: meta.ID, LastRecord: payload.Count,
-				BoundarySequence: payload.BoundarySeq, ChainHead: payload.BoundaryHash, ArchivedAt: meta.Time.UTC()}
+				BoundarySequence: boundary, ChainHead: payload.BoundaryHash, ArchivedAt: meta.Time.UTC()}
 			if known {
 				segment.FirstRecord = previous + 1
 			}
