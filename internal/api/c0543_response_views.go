@@ -5,7 +5,6 @@ package api
 import (
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -63,15 +62,20 @@ func openAccessActivityCursor(tenantID, cursor string) (time.Time, int64, error)
 }
 
 // shownRenewalAlertDetail is an alert's detail text with the failed host job
-// named by the tenant's own form of its ID. The alert was written with the
-// outbox row ID in the text; the stored alert is not changed (C0543, M0067).
+// named by the tenant's own form of its ID. An alert an older replica wrote has
+// the outbox row ID in the text; a newer one already has the tenant's number
+// (notify.Alert.RenewalJobShown tells them apart). The stored alert is not
+// changed (C0543, M0067).
 func shownRenewalAlertDetail(tenantID string, alert notify.Alert) string {
-	if alert.RenewalJobID == 0 {
-		return alert.Detail
-	}
-	written := fmt.Sprintf(" Failed host job %d, attempt %d.", alert.RenewalJobID, alert.RenewalAttempt)
-	shown := fmt.Sprintf(" Failed host job %d, attempt %d.", tenantview.MaskID(tenantID, tenantview.OutboxID, alert.RenewalJobID), alert.RenewalAttempt)
-	return strings.Replace(alert.Detail, written, shown, 1)
+	_, detail := alert.RenewalJobShown(tenantID)
+	return detail
+}
+
+// shownRenewalAlertJobID is the failed host job number an alert shows: the
+// tenant's number for both the raw and the reference shape.
+func shownRenewalAlertJobID(tenantID string, alert notify.Alert) int64 {
+	shown, _ := alert.RenewalJobShown(tenantID)
+	return shown
 }
 
 // shownServiceDependentRotation returns a copy of a dependent rotation whose

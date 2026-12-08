@@ -66,7 +66,7 @@ func TestC0543StreamFieldShapeFollowsSchemaVersion(t *testing.T) {
 // their order or distance.
 func TestC0543StreamReferencesRevealNeitherOrderNorDistance(t *testing.T) {
 	const a, b = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
-	pairs := [][2]uint64{{10, 11}, {10, 5_000_010}, {100, 101}, {7, 4_000_000}}
+	pairs := orderProbePairs()
 	inversions, same := 0, 0
 	for _, p := range pairs {
 		lo, hi := p[0], p[1]

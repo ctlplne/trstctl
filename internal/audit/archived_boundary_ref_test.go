@@ -44,7 +44,7 @@ func TestArchivedEventBoundaryShapeFollowsSchemaVersionC0543(t *testing.T) {
 func TestArchivedEventBoundaryReferencesCarryNoOrderC0543(t *testing.T) {
 	const a, b = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	inversions := 0
-	for _, pair := range [][2]uint64{{10, 11}, {10, 5_000_010}, {100, 101}, {7, 4_000_000}, {50, 51}, {900, 901}} {
+	for _, pair := range orderProbePairs() {
 		lo, hi := pair[0], pair[1]
 		for _, tenant := range []string{a, b} {
 			rl, rh := audit.ArchivedBoundaryRef(tenant, lo), audit.ArchivedBoundaryRef(tenant, hi)
@@ -71,4 +71,15 @@ func TestArchivedEventBoundaryReferencesCarryNoOrderC0543(t *testing.T) {
 	if inversions == 0 {
 		t.Fatal("every reference pair keeps the order of the positions: the order shows through")
 	}
+}
+
+// orderProbePairs returns enough position pairs that an order-preserving
+// mapping cannot pass by chance: the mask key is random per test process, so
+// each pair keeps its order with probability one half.
+func orderProbePairs() [][2]uint64 {
+	pairs := [][2]uint64{{10, 11}, {10, 5_000_010}, {100, 101}, {7, 4_000_000}, {50, 51}, {900, 901}}
+	for i := uint64(0); i < 60; i++ {
+		pairs = append(pairs, [2]uint64{20 + i, 1_000 + 37*i})
+	}
+	return pairs
 }

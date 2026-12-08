@@ -532,6 +532,13 @@ const LifecycleCompletedSideEffectEventSchemaVersion = 7
 // its own result; the queued host receipt is projected from this same event.
 const LifecycleKeyCompromiseEventSchemaVersion = 8
 
+// LifecycleRenewalFailureRefEventSchemaVersion is the identity.renewal_failed
+// transition whose retained alert names the failed host job by the tenant's
+// keyed reference instead of the raw outbox row (C0543, M0067). Only a failure
+// that carries a host job is written at this version; the other transitions and
+// a failure without a job keep their versions.
+const LifecycleRenewalFailureRefEventSchemaVersion = 10
+
 // OwnerDepthEventSchemaVersion is the first owner.created/owner.updated shape
 // that carries the complete I1 application model. V1 remains readable and is
 // deliberately applied as a basic-field update so absent legacy fields cannot
@@ -4602,6 +4609,14 @@ func IsKeyCompromiseLifecycleVersion(v int) bool {
 	return v == LifecycleKeyCompromiseEventSchemaVersion || v == LifecycleKeyCompromiseRefEventSchemaVersion
 }
 
+// IsRenewalFailureLifecycleVersion reports whether a lifecycle envelope version
+// can be a renewal failure that carries a failed host job: the raw-row version
+// (the side-effect version) or the reference version. A retained event of one
+// is the same command as a candidate of the other.
+func IsRenewalFailureLifecycleVersion(v int) bool {
+	return v == LifecycleSideEffectEventSchemaVersion || v == LifecycleRenewalFailureRefEventSchemaVersion
+}
+
 // identityTransitionEffect mirrors the lifecycle event's durable AN-6 intent
 // without importing the orchestrator package (which already imports projections).
 // Approval schema v4 deliberately carries no nested Payload: its outbox body is
@@ -6353,7 +6368,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventIdentityRevoked:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleKeyCompromiseEventSchemaVersion: true, LifecycleKeyCompromiseRefEventSchemaVersion: true},
 	EventIdentityRenewing:                         {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
 	EventIdentityRenewed:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true, LifecycleCompletedSideEffectEventSchemaVersion: true},
-	EventIdentityRenewalFailed:                    {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
+	EventIdentityRenewalFailed:                    {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleRenewalFailureRefEventSchemaVersion: true},
 	EventIdentityRenewalRecovered:                 {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true},
 	EventIdentityRetired:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
 	EventCertificateRecorded:                      {1: true, CertificateApprovalEventSchemaVersion: true, CertificateValidityEventSchemaVersion: true, CertificateObservationEventSchemaVersion: true},
@@ -11863,6 +11878,21 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 		if !hasApproval {
 			return nil
 		}
+	case LifecycleRenewalFailureRefEventSchemaVersion:
+		if hasApproval || hasIssuance || e.Type != EventIdentityRenewalFailed ||
+			pl.From != "renewing" || pl.To != "renewal_failed" || pl.SideEffect == nil || pl.SideEffect.Completed {
+			return fmt.Errorf("projections: %s renewal-failure payload/schema mismatch", e.Type)
+		}
+		var alert struct {
+			JobRef int64 `json:"renewal_job_id"`
+		}
+		if json.Unmarshal(pl.SideEffect.Payload, &alert) != nil {
+			return fmt.Errorf("projections: %s renewal-failure alert is not decodable", e.Type)
+		}
+		if _, ok := OutboxRowAt(e.TenantID, e.Type, schemaVersion, alert.JobRef); !ok {
+			return fmt.Errorf("projections: %s renewal-failure alert job is not a reference for this tenant", e.Type)
+		}
+		return nil
 	case LifecycleApprovalEventSchemaVersion:
 		if !hasApproval || hasIssuance {
 			return fmt.Errorf("projections: %s approval payload/schema mismatch", e.Type)
@@ -11973,6 +12003,7 @@ func ValidateLifecycleApprovalEvent(e events.Event) error {
 		schemaVersionOf(e) != LifecycleIssuanceEventSchemaVersion &&
 		schemaVersionOf(e) != LifecycleOwnershipReadinessEventSchemaVersion &&
 		schemaVersionOf(e) != LifecycleCompletedSideEffectEventSchemaVersion &&
+		schemaVersionOf(e) != LifecycleRenewalFailureRefEventSchemaVersion &&
 		!IsKeyCompromiseLifecycleVersion(schemaVersionOf(e)) {
 		return nil
 	}

@@ -227,3 +227,28 @@ func TestC0543DependentRotationViewMasksManifestCursorSequence(t *testing.T) {
 		t.Fatal("an unset position gained a value")
 	}
 }
+
+// C0543, M0067: a renewal-failure alert written with the tenant's job reference
+// (new events) and one written with the raw row (retained events) show the same
+// job number in the field and the text, and the text is not masked twice.
+func TestC0543RenewalAlertViewIsConsistentForReferenceAndRawShapes(t *testing.T) {
+	const row = int64(5_000_077)
+	ref, shown, ok := notify.RenewalJobRef(c0543TenantA, row)
+	if !ok {
+		t.Fatal("row cannot be referenced")
+	}
+	build := func(job int64, text int64) notificationResponse {
+		alert := notify.Alert{Kind: notify.KindRenewalFailed, TenantID: c0543TenantA, RenewalJobID: job, RenewalAttempt: 3,
+			Detail: "Failed." + notify.RenewalJobDetail(text, 3) + " Open the run."}
+		raw, _ := json.Marshal(alert)
+		return toNotificationResponse(store.NotificationOutboxRecord{ID: 9, TenantID: c0543TenantA, Payload: raw})
+	}
+	fresh, retained := build(ref, shown), build(row, row)
+	if fresh.RenewalJobID != shown || retained.RenewalJobID != shown || fresh.Detail != retained.Detail ||
+		!strings.Contains(fresh.Detail, "Failed host job "+itoa(shown)+", attempt 3.") {
+		t.Fatalf("fresh %d %q, retained %d %q, want %d", fresh.RenewalJobID, fresh.Detail, retained.RenewalJobID, retained.Detail, shown)
+	}
+	if strings.Contains(fresh.Detail, "job "+itoa(row)+",") || strings.Contains(retained.Detail, "job "+itoa(row)+",") {
+		t.Fatal("the raw row reached the view")
+	}
+}

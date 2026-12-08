@@ -90,7 +90,7 @@ func TestRunIDRefIsNotDerivableFromTheRawRegistrationSequence(t *testing.T) {
 func TestRegistrationRefsRevealNeitherOrderNorDistance(t *testing.T) {
 	const a, b = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	inversions := 0
-	for _, p := range [][2]uint64{{10, 11}, {10, 5_000_010}, {100, 101}, {7, 4_000_000}} {
+	for _, p := range orderProbePairs() {
 		lo, hi := p[0], p[1]
 		for _, tenant := range []string{a, b} {
 			rl, rh := RegistrationRef(tenant, lo), RegistrationRef(tenant, hi)
@@ -111,4 +111,16 @@ func TestRegistrationRefsRevealNeitherOrderNorDistance(t *testing.T) {
 	if inversions == 0 {
 		t.Fatal("every pair keeps its order: the order shows through")
 	}
+}
+
+// orderProbePairs returns enough position pairs that an order-preserving
+// mapping cannot pass by chance. The mask key is random per test process, so
+// each pair keeps its order with probability one half; four pairs let about
+// one run in 250 see no inversion at all.
+func orderProbePairs() [][2]uint64 {
+	pairs := [][2]uint64{{10, 11}, {10, 5_000_010}, {100, 101}, {7, 4_000_000}}
+	for i := uint64(0); i < 60; i++ {
+		pairs = append(pairs, [2]uint64{20 + i, 1_000 + 37*i})
+	}
+	return pairs
 }

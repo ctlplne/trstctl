@@ -131,7 +131,13 @@ func TestRenewalFailureRetainsExactExecutionAcrossSQLRecovery(t *testing.T) {
 	if err := json.Unmarshal(body, &alert); err != nil {
 		t.Fatal(err)
 	}
-	if alert.RotationRunID != runID || alert.RenewalJobID != jobID || alert.RenewalAttempt != attempt.Attempt || !strings.Contains(alert.Detail, "/operations?run="+runID) {
+	// C0543: the alert names the failed job by the tenant's reference, never the row.
+	if row, ok := projections.OutboxRowID(tenantA, alert.RenewalJobID); !ok || row != jobID || alert.RenewalJobID == jobID || !tenantview.IsRef(alert.RenewalJobID) {
+		t.Fatalf("alert job = %d (row %d, ok %v), want the reference of %d", alert.RenewalJobID, row, ok, jobID)
+	}
+	wantSentence := fmt.Sprintf(" Failed host job %d, attempt %d.", tenantview.MaskID(tenantA, tenantview.OutboxID, jobID), attempt.Attempt)
+	if alert.RotationRunID != runID || alert.RenewalAttempt != attempt.Attempt || !strings.Contains(alert.Detail, "/operations?run="+runID) ||
+		!strings.Contains(alert.Detail, wantSentence) || strings.Contains(alert.Detail, fmt.Sprintf("host job %d,", jobID)) {
 		t.Fatalf("wrong retained execution: %+v", alert)
 	}
 	current, err := s.RotationRunHostJob(ctx, tenantA, run)
@@ -191,7 +197,7 @@ func TestRenewalFailureRetainsExactExecutionAcrossSQLRecovery(t *testing.T) {
 		if err = json.Unmarshal(retained.SideEffect.Payload, &rewritten); err != nil {
 			return err
 		}
-		if rewritten.RotationRunID != runID || rewritten.RenewalJobID != jobID || rewritten.RenewalAttempt != attempt.Attempt {
+		if row, ok := projections.OutboxRowID(tenantA, rewritten.RenewalJobID); rewritten.RotationRunID != runID || !ok || row != jobID || rewritten.RenewalAttempt != attempt.Attempt {
 			return errors.New("privacy rewrite changed execution")
 		}
 		return nil

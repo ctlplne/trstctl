@@ -279,6 +279,9 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	// MSP-1: a white-labeled tenant's notifications say "Powered by trstctl".
 	// The line comes from the tenant's brand, never from the payload.
 	alert.PoweredBy = branding.PoweredByLine(ctx, alert.TenantID)
+	// The failed host job is shown as the tenant's own number, whichever shape
+	// the retained alert was written in (C0543).
+	alert = alert.ForTenant(alert.TenantID)
 	channels, route, err := d.effectiveChannels(ctx, alert)
 	// Tenant-authored channels carry credential material for this delivery
 	// only (A98); release them after any resolution or delivery outcome.

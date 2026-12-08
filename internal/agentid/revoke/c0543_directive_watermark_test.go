@@ -148,7 +148,7 @@ func TestC0543ReconcileRefusesWrongShapeAndFutureVersion(t *testing.T) {
 // the references show neither the order nor the distance of the positions.
 func TestC0543DirectiveReferencesAcrossTenantsRevealNeitherOrderNorDistance(t *testing.T) {
 	const a, b = tenantA, tenantB
-	pairs := [][2]uint64{{10, 11}, {10, 5_000_010}, {100, 101}, {7, 4_000_000}}
+	pairs := orderProbePairs()
 	inversions := 0
 	for _, p := range pairs {
 		lo, hi := p[0], p[1]
@@ -178,4 +178,16 @@ func TestC0543DirectiveReferencesAcrossTenantsRevealNeitherOrderNorDistance(t *t
 	if inversions == 0 {
 		t.Fatal("every reference pair keeps the order of the positions: the order shows through")
 	}
+}
+
+// orderProbePairs returns enough position pairs that an order-preserving
+// mapping cannot pass by chance. The mask key is random per test process, so
+// each pair keeps its order with probability one half; four pairs let about
+// one run in 250 see no inversion at all.
+func orderProbePairs() [][2]uint64 {
+	pairs := [][2]uint64{{10, 11}, {10, 5_000_010}, {100, 101}, {7, 4_000_000}}
+	for i := uint64(0); i < 60; i++ {
+		pairs = append(pairs, [2]uint64{20 + i, 1_000 + 37*i})
+	}
+	return pairs
 }

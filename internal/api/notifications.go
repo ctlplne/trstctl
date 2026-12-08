@@ -1612,7 +1612,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		DeploymentReceiptID:    alert.DeploymentReceiptID,
 		DeploymentRecordedAt:   alert.DeploymentRecordedAt,
 		RotationRunID:          alert.RotationRunID,
-		RenewalJobID:           tenantview.MaskID(row.TenantID, tenantview.OutboxID, alert.RenewalJobID),
+		RenewalJobID:           shownRenewalAlertJobID(row.TenantID, alert),
 		RenewalAttempt:         alert.RenewalAttempt,
 		CertificateID:          alert.CertificateID,
 		Subject:                alert.Subject,

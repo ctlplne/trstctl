@@ -232,6 +232,13 @@ func (s eventSink) AppendRevocationCompleted(ctx context.Context, ev depstate.Re
 }
 
 func (s eventSink) appendBoundEventOnce(ctx context.Context, kind, identity string, encoded events.Event) (bool, error) {
+	return s.appendBoundEventOnceSame(ctx, kind, identity, encoded, nil)
+}
+
+// appendBoundEventOnceSame is appendBoundEventOnce with a caller-supplied
+// retained-event comparison (nil: same version and identical bytes).
+func (s eventSink) appendBoundEventOnceSame(ctx context.Context, kind, identity string, encoded events.Event,
+	same func(prior, candidate events.Event) bool) (bool, error) {
 	if s.log == nil || s.store == nil {
 		return false, fmt.Errorf("%w: event log and tenant store are required", ErrExecutorUnavailable)
 	}
@@ -250,6 +257,12 @@ func (s eventSink) appendBoundEventOnce(ctx context.Context, kind, identity stri
 			return err
 		}
 		if found {
+			if same != nil {
+				if !same(prior, encoded) {
+					return ErrCompletionConflict
+				}
+				return nil
+			}
 			if prior.TenantID != encoded.TenantID || prior.Type != encoded.Type ||
 				prior.SchemaVersion != encoded.SchemaVersion || !bytes.Equal(prior.Data, encoded.Data) {
 				return ErrCompletionConflict

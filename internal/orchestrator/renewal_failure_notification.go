@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -38,8 +39,19 @@ func renewalFailureNotification(identity store.Identity, eventID string, evidenc
 		CertificateFingerprint: evidence.Fingerprint, DeploymentReceiptID: evidence.ReceiptID,
 		DeploymentRecordedAt: evidence.RecordedAt,
 		RotationRunID:        evidence.RotationRunID,
-		RenewalJobID:         evidence.RenewalJobID,
 		RenewalAttempt:       evidence.RenewalAttempt,
+	}
+	if evidence.RenewalJobID != 0 {
+		// The failed job is an outbox row, a counter of every tenant's work: the
+		// alert, which the lifecycle event retains and the tenant reads, names it
+		// by the tenant's keyed reference and its own number, never the row
+		// (C0543, M0067).
+		ref, shown, ok := notify.RenewalJobRef(identity.TenantID, evidence.RenewalJobID)
+		if !ok {
+			return nil, fmt.Errorf("orchestrator: renewal failure job %d cannot be referenced", evidence.RenewalJobID)
+		}
+		alert.RenewalJobID = ref
+		evidence.RenewalJobID = shown
 	}
 	if evidence.Cause != "" {
 		// A36: why, in plain words, and the one action that retries it.
@@ -48,7 +60,7 @@ func renewalFailureNotification(identity store.Identity, eventID string, evidenc
 			identity.ID + " starts a new attempt. Verify the current listener certificate and its expiry."
 	}
 	if evidence.RenewalJobID != 0 {
-		alert.Detail += fmt.Sprintf(" Failed host job %d, attempt %d.", evidence.RenewalJobID, evidence.RenewalAttempt)
+		alert.Detail += notify.RenewalJobDetail(evidence.RenewalJobID, evidence.RenewalAttempt)
 	}
 	if evidence.RotationRunID != "" {
 		alert.Detail += " Open the exact run at /operations?run=" + evidence.RotationRunID + "."
@@ -101,7 +113,18 @@ func sameRenewalFailureWithRetainedAlert(expected, retained []byte, tenantID, id
 	if json.Unmarshal(expected, &expectedTransition) != nil || expectedTransition.SideEffect == nil ||
 		json.Unmarshal(expectedTransition.SideEffect.Payload, &expectedAlert) != nil ||
 		expectedAlert.RotationRunID != alert.RotationRunID ||
-		expectedAlert.RenewalJobID != alert.RenewalJobID || expectedAlert.RenewalAttempt != alert.RenewalAttempt {
+		expectedAlert.RenewalAttempt != alert.RenewalAttempt {
+		return false
+	}
+	// The retained alert may carry the failed job as the raw outbox row (an older
+	// replica) or as the tenant's reference; both name the same row.
+	expectedRow, expectedOK := projections.OutboxRowID(tenantID, expectedAlert.RenewalJobID)
+	retainedRow, retainedOK := projections.OutboxRowID(tenantID, alert.RenewalJobID)
+	if expectedAlert.RenewalJobID == 0 || alert.RenewalJobID == 0 {
+		if expectedAlert.RenewalJobID != alert.RenewalJobID {
+			return false
+		}
+	} else if !expectedOK || !retainedOK || expectedRow != retainedRow {
 		return false
 	}
 	ax["payload"] = bx["payload"]

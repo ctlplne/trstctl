@@ -100,6 +100,7 @@ var outboxRefVersions = []outboxRefVersion{
 	{"connector.takedown.requested", ConnectorTakedownRequestedRefSchemaVersion, 1},
 	{"endpoint.containment.requested", EndpointContainmentRequestedRefSchemaVersion, 2},
 	{EventIdentityRevoked, LifecycleKeyCompromiseRefEventSchemaVersion, LifecycleKeyCompromiseEventSchemaVersion},
+	{EventIdentityRenewalFailed, LifecycleRenewalFailureRefEventSchemaVersion, LifecycleSideEffectEventSchemaVersion},
 	{EventWindowsLocalAccountScanObserved, WindowsLocalAccountScanObservedRefSchemaVersion, 1},
 	{EventWindowsLocalAccountScanFailed, WindowsLocalAccountScanFailedRefSchemaVersion, 1},
 	{EventSSHTrustFleetObserved, SSHTrustFleetObservedRefSchemaVersion, 1},

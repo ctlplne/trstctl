@@ -39,5 +39,12 @@ func init() {
 		if err := events.RegisterPrivacyEventPolicy(p.eventType, depstate.SchemaV1, p.policy); err != nil {
 			panic(fmt.Sprintf("vdec reprotect: register privacy policy for %s: %v", p.eventType, err))
 		}
+		// C0543: version 2 of the plan names the ledger position by reference
+		// in the same field; the field set and shape are unchanged.
+		if p.eventType == TypeCredentialPlan {
+			if err := events.RegisterPrivacyEventPolicy(p.eventType, CredentialPlanRefSchemaVersion, p.policy); err != nil {
+				panic(fmt.Sprintf("vdec reprotect: register privacy policy for %s v%d: %v", p.eventType, CredentialPlanRefSchemaVersion, err))
+			}
+		}
 	}
 }

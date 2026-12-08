@@ -2258,6 +2258,7 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 	// version stays for replay; readers resolve under the strict shape rule.
 	jobRefGuards := map[string][]string{
 		"../internal/projections/event_ref_versions.go": {
+			"{EventIdentityRenewalFailed, LifecycleRenewalFailureRefEventSchemaVersion, LifecycleSideEffectEventSchemaVersion},",
 			"{EventWindowsLocalAccountScanObserved, WindowsLocalAccountScanObservedRefSchemaVersion, 1},",
 			"{EventWindowsLocalAccountScanFailed, WindowsLocalAccountScanFailedRefSchemaVersion, 1},",
 			"{EventSSHTrustFleetObserved, SSHTrustFleetObservedRefSchemaVersion, 1},",
@@ -2400,6 +2401,28 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		},
 		"../internal/server/host_rotation_evidence.go": {
 			"sameRetainedCustodyJob(tenantID, receipt, event.SchemaVersion, job.ID)",
+		},
+		"../internal/decommission/reprotect/credential_plan.go": {
+			"const CredentialPlanRefSchemaVersion = 2",
+			"&eventspec.UnknownSchemaVersionError{Family: \"reprotect\"",
+			"projections.SequenceAtVersion(tenantID, CredentialPlanRefSchemaVersion, version, value)",
+			"wire.Job.LedgerPosition = ref",
+		},
+		"../internal/decommission/reprotect/privacy_event_policies.go": {
+			"events.RegisterPrivacyEventPolicy(p.eventType, CredentialPlanRefSchemaVersion, p.policy)",
+		},
+		"../internal/orchestrator/renewal_failure_notification.go": {
+			"notify.RenewalJobRef(identity.TenantID, evidence.RenewalJobID)",
+			"projections.OutboxRowID(tenantID, alert.RenewalJobID)",
+		},
+		"../internal/orchestrator/orchestrator.go": {
+			"schemaVersion = projections.LifecycleRenewalFailureRefEventSchemaVersion",
+		},
+		"../internal/notify/dispatch.go": {
+			"alert = alert.ForTenant(alert.TenantID)",
+		},
+		"../internal/api/notifications.go": {
+			"shownRenewalAlertJobID(row.TenantID, alert)",
 		},
 	}
 	for file, wants := range jobRefGuards {

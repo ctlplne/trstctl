@@ -951,6 +951,12 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 				if err != nil {
 					return err
 				}
+				if evidence.RenewalJobID != 0 {
+					// Only a failure whose alert names a host job changes shape: its
+					// reference is its own envelope version, so an older binary stops
+					// on it instead of reading the reference as an outbox row.
+					schemaVersion = projections.LifecycleRenewalFailureRefEventSchemaVersion
+				}
 				basePayload.SideEffect.Payload = alertBody
 				basePayload.SideEffect.RequiredAgentRole = ""
 				basePayload.SideEffect.RequiredAgentID = ""
@@ -2597,5 +2603,6 @@ func boundDeploymentTargetID(ident store.Identity) string {
 // event of one is the same command as a candidate of the other.
 func sameLifecycleSchemaVersion(retained, candidate int) bool {
 	return retained == candidate ||
-		(projections.IsKeyCompromiseLifecycleVersion(retained) && projections.IsKeyCompromiseLifecycleVersion(candidate))
+		(projections.IsKeyCompromiseLifecycleVersion(retained) && projections.IsKeyCompromiseLifecycleVersion(candidate)) ||
+		(projections.IsRenewalFailureLifecycleVersion(retained) && projections.IsRenewalFailureLifecycleVersion(candidate))
 }

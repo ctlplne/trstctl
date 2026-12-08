@@ -140,11 +140,19 @@ func EventSequenceRef(tenantID string, seq uint64) uint64 {
 // the wrong shape for its version, or one this deployment did not make for the
 // tenant.
 func SequenceAt(tenantID, eventType string, schemaVersion int, value uint64) (uint64, bool) {
-	if value > math.MaxInt64 {
-		return 0, false
-	}
 	refVersion, converted := StreamRefVersionOf(eventType)
 	if !converted {
+		return 0, false
+	}
+	return SequenceAtVersion(tenantID, refVersion, schemaVersion, value)
+}
+
+// SequenceAtVersion is SequenceAt for an event type whose reference version is
+// declared by its own package (a package that imports this one cannot be listed
+// in streamRefVersions): at or above refVersion the value must be a reference,
+// below it a raw number.
+func SequenceAtVersion(tenantID string, refVersion, schemaVersion int, value uint64) (uint64, bool) {
+	if value > math.MaxInt64 {
 		return 0, false
 	}
 	if schemaVersion == 0 {
