@@ -172,12 +172,19 @@ try {
     $sinkJob = Start-Job -ScriptBlock {
         $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 18443)
         $listener.Start()
+        # Poll instead of blocking in AcceptTcpClient: Stop-Job cannot interrupt
+        # a blocking .NET call, so a sink that happened to be waiting for a
+        # connection at cleanup time hung this step until the job timed out.
+        # Start-Sleep is interruptible. Accepted connections are held open (the
+        # handshake never completes) and several can be held at once.
+        $clients = [System.Collections.Generic.List[System.Net.Sockets.TcpClient]]::new()
         try {
             while ($true) {
-                $client = $listener.AcceptTcpClient()
-                try { Start-Sleep -Seconds 300 } finally { $client.Dispose() }
+                while ($listener.Pending()) { $clients.Add($listener.AcceptTcpClient()) }
+                Start-Sleep -Milliseconds 100
             }
         } finally {
+            foreach ($client in $clients) { $client.Dispose() }
             $listener.Stop()
         }
     }
@@ -253,7 +260,9 @@ try {
         sc.exe delete $serviceName | Out-Null
     }
     if ($null -ne $sinkJob) {
-        Stop-Job -Job $sinkJob -ErrorAction SilentlyContinue
+        # Bounded: never wait on the sink for longer than this.
+        $stopping = Stop-Job -Job $sinkJob -PassThru -ErrorAction SilentlyContinue
+        if ($null -ne $stopping) { $null = Wait-Job -Job $sinkJob -Timeout 20 }
         Remove-Job -Job $sinkJob -Force -ErrorAction SilentlyContinue
     }
     if ($null -ne $testCertificate) {
