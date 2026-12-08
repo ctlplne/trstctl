@@ -32,11 +32,22 @@ elif [[ ! -f "$input" ]]; then
 	exit 2
 fi
 MODULE="${MODULE:-trstctl.com/trstctl}"
+# Go instruments local replacements under -coverpkg roots using their original
+# import paths. Count those source blocks, including their uncovered statements.
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+local_modules="$(cd "$repo" && go mod edit -json | python3 -c '
+import json, pathlib, sys
+root = pathlib.Path.cwd()
+for replacement in json.load(sys.stdin).get("Replace") or []:
+    target = replacement["New"]
+    if not target.get("Version") and (root / target["Path"]).resolve().is_relative_to(root):
+        print(replacement["Old"]["Path"])
+')"
 
 tmp="$(mktemp "${output}.tmp.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 
-awk -v module="$MODULE" '
+awk -v module="$MODULE" -v local_modules="$local_modules" '
 	function trim(s) {
 		gsub(/^[[:space:]]+/, "", s)
 		gsub(/[[:space:]]+$/, "", s)
@@ -70,8 +81,9 @@ awk -v module="$MODULE" '
 		# the front of the next complete module path. Keep the complete suffix;
 		# its coordinates and counters are intact, while the prefix is not a
 		# source file that can exist in this module.
-		tail = substr(block, length(module) + 2)
-		nested = index(tail, module "/")
+		match(block, module_prefix_re)
+		tail = substr(block, RLENGTH + 1)
+		nested = match(tail, module_prefix_re)
 		if (nested > 0) {
 			block = substr(tail, nested)
 			malformed_fragments++
@@ -95,8 +107,13 @@ awk -v module="$MODULE" '
 			exit 1
 		}
 		module_re = module
+		n = split(local_modules, modules, "\n")
+		for (i = 1; i <= n; i++) {
+			if (modules[i] != "") module_re = module_re "|" modules[i]
+		}
 		gsub(/[.]/, "[.]", module_re)
-		row_re = module_re "/[^[:space:]]+[.]go:[0-9]+[.][0-9]+,[0-9]+[.][0-9]+ [0-9]+ [0-9]+"
+		module_prefix_re = "(" module_re ")/"
+		row_re = module_prefix_re "[^[:space:]]+[.]go:[0-9]+[.][0-9]+,[0-9]+[.][0-9]+ [0-9]+ [0-9]+"
 		mode = $0
 		next
 	}
@@ -108,9 +125,9 @@ awk -v module="$MODULE" '
 			before = substr(line, 1, RSTART - 1)
 			if (before ~ /[^[:space:]]/) residue = 1
 			row = substr(line, RSTART, RLENGTH)
+			line = substr(line, RSTART + RLENGTH)
 			add_row(row, NR)
 			matched = 1
-			line = substr(line, RSTART + RLENGTH)
 		}
 		if (!matched) {
 			if (is_orphan_fragment(line)) {

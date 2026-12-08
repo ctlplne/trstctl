@@ -82,6 +82,37 @@ fi
 total="$(go tool cover -func="$normalized_profile" | awk '/^total:/ {print $3}')"
 check "normalized profile reports true source coverage" "50.0%" "$total"
 
+# The patched SAML module lives under internal/crypto, but Go emits its
+# declared import path in the same atomic profile as the main module.
+cat >"$repaired_profile" <<EOF
+mode: atomic
+${covered_block} 2 3
+github.com/crewjam/saml/duration.go:18.49,19.12 1 0
+github.com/crewjam/saml/duration.go:18.49,19.12 1 29
+github.com/crewjam/saml/duration.go:19.12,21.3 1 0
+EOF
+cat >"$expected" <<EOF
+mode: atomic
+${covered_block} 2 3
+github.com/crewjam/saml/duration.go:18.49,19.12 1 29
+github.com/crewjam/saml/duration.go:19.12,21.3 1 0
+EOF
+"$normalizer" "$repaired_profile" "$repaired_out"
+if ! cmp "$expected" "$repaired_out"; then
+	echo "FAIL: local replacement lost covered or uncovered statements"
+	fails=1
+fi
+
+cat >"$bad_profile" <<EOF
+mode: atomic
+${covered_block} 2 3
+unrelated.example/saml/duration.go:18.49,19.12 1 5
+EOF
+if "$normalizer" "$bad_profile" "$bad_out" >/dev/null 2>&1; then
+	echo "FAIL: accepted a coverage row from an unrelated module"
+	fails=1
+fi
+
 cat >"$repaired_profile" <<EOF
 mode: atomic
 ${covered_block} trst${uncovered_block} 2 0
