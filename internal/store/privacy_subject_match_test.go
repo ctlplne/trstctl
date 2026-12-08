@@ -4,7 +4,10 @@ package store_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,12 +23,14 @@ func TestPrivacySubjectSelectorsMatchValuesAndCompleteTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	ownerOther, ownerSubject := uuid(tenantA, 8101), uuid(tenantA, 8102)
+	ownerUnicode := uuid(tenantA, 8107)
 	identityOther, identitySubject := uuid(tenantA, 8103), uuid(tenantA, 8104)
 	attestationOther, attestationSubject := uuid(tenantA, 8105), uuid(tenantA, 8106)
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO owners (tenant_id, id, kind, name) VALUES
-			($1, $2, 'Service', 'malice'), ($1, $3, 'Service', 'alice')`,
-			tenantA, ownerOther, ownerSubject); err != nil {
+			($1, $2, 'Service', 'malice'), ($1, $3, 'Service', 'alice'),
+			($1, $4, 'Service', '½alice')`,
+			tenantA, ownerOther, ownerSubject, ownerUnicode); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO identities (tenant_id, id, kind, name, owner_id, attributes) VALUES
@@ -117,20 +122,57 @@ func TestPrivacySubjectTextMatcherFollowsHistoryBoundary(t *testing.T) {
 		{"erased:abcdef012345", "abc"},
 		{"éééalice", "alice"},
 		{"ééé alice", "alice"},
+		{"alice猫", "alice"},
+		{"½alice", "alice"},
+		{"alice🙂", "alice"},
+		{"alice\u0301", "alice"},
 	}
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 		for _, tc := range cases {
-			var got bool
-			if err := tx.QueryRow(ctx, `SELECT privacy_subject_text_match($1::text, $2::text)`,
-				tc.value, tc.subject).Scan(&got); err != nil {
+			var got, underC bool
+			if err := tx.QueryRow(ctx, `SELECT privacy_subject_text_match($1::text, $2::text),
+				privacy_subject_text_match($1::text COLLATE "C", $2::text)`,
+				tc.value, tc.subject).Scan(&got, &underC); err != nil {
 				return err
 			}
-			if want := events.PrivacyFreeTextContainsSubject(tc.value, tc.subject); got != want {
+			want := events.PrivacyFreeTextContainsSubject(tc.value, tc.subject)
+			if got != want {
 				t.Errorf("text matcher for %q and %q = %t, want %t", tc.value, tc.subject, got, want)
+			}
+			if underC != want {
+				t.Errorf("C collation matcher for %q and %q = %t, want %t", tc.value, tc.subject, underC, want)
 			}
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Keep the database's immutable range literal in step with the Go toolchain.
+// A change in the Unicode tables needs a new migration for existing installs.
+func TestPrivacyTokenCodepointsMatchHistoryUnicode(t *testing.T) {
+	var ranges []string
+	var first rune
+	inRange := false
+	for r := rune(0); r <= unicode.MaxRune+1; r++ {
+		inside := r <= unicode.MaxRune && !events.PrivacyFreeTextContainsSubject(string(r)+"alice", "alice")
+		if inside && !inRange {
+			first = r
+		} else if !inside && inRange {
+			ranges = append(ranges, fmt.Sprintf("[%d,%d)", first, r))
+		}
+		inRange = inside
+	}
+	want := "{" + strings.Join(ranges, ",") + "}"
+	s := newStore(t)
+	var equal bool
+	if err := s.WithTenant(t.Context(), tenantA, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT privacy_subject_token_codepoints() = $1::int4multirange`, want).Scan(&equal)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !equal {
+		t.Errorf("database subject token set differs from Go Unicode %s; expected %s", unicode.Version, want)
 	}
 }
