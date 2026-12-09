@@ -574,6 +574,8 @@ describe("RevocationCenter", () => {
     expect(apiMock.bulkRevokeCertificates).not.toHaveBeenCalled();
     expect(apiMock.previewIdentityTransition).not.toHaveBeenCalled();
     expect(await screen.findByText("Exact certificate record")).toBeInTheDocument();
+    expect(screen.getByText(/if OpenSSL reports “different CRL scope”/i)).toHaveTextContent("signed OCSP response");
+
     expect(screen.getByText(brokerCertificate.id)).toBeInTheDocument();
     expect(screen.getByText(brokerCertificate.fingerprint)).toBeInTheDocument();
 

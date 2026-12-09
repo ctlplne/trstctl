@@ -1,1 +1,0 @@
-import{m as s,t}from"./schemas-CRK432J1.js";function m(m){return s(t,m)}export{m as t};

@@ -12868,6 +12868,11 @@ export const messages = {
     defaultMessage: "Read certificate {id} again and require its current status to be revoked.",
     description: "Post-write verification for exact certificate revocation.",
   },
+  "certificates.revocation.certificateClientProof": {
+    defaultMessage:
+      "Check the leaf against its issuer’s signed CRL. If OpenSSL reports “different CRL scope”, check the serial with the issuer’s signed OCSP response or obtain a CRL that matches the leaf’s distribution point.",
+    description: "Stock-client verification and recovery when a signed CRL has the wrong scope for this leaf.",
+  },
   "certificates.revocation.certificateAudit": {
     defaultMessage: "Open the immutable tenant audit event and propagation evidence.",
     description: "Audit verification for exact certificate revocation.",

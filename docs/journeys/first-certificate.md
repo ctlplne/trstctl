@@ -65,4 +65,11 @@ immutable issuance provenance are not silently upgraded. Connector deployment,
 workload possession, certificate installation, restart retention and stock-client
 TLS acceptance require their own real observations.
 
+For a revocation rehearsal, open **Certificates**, select **Review** on the
+issued row, then **Review revocation**. Confirm the exact certificate, choose
+the reason and follow the confirmation. On a default installation, use the
+built-in CA's signed OCSP response to check the result. To verify using its
+tenant CRL, configure the distribution point before issuing the leaf.
+[Stock-client verification commands](automate-fleet-tls.md)
+
 **Journey:** J1

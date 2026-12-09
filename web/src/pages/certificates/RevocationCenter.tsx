@@ -644,7 +644,11 @@ export function RevocationCenter({
                   />
                   <PlanList
                     title={t("certificates.revocation.proof")}
-                    items={[t("certificates.revocation.certificateProof", { id: review.certificate.id }), t("certificates.revocation.certificateAudit")]}
+                    items={[
+                      t("certificates.revocation.certificateProof", { id: review.certificate.id }),
+                      t("certificates.revocation.certificateClientProof"),
+                      t("certificates.revocation.certificateAudit"),
+                    ]}
                   />
                 </>
               )}

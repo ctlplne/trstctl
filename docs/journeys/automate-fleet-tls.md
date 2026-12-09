@@ -291,25 +291,47 @@ verify it independently. For the platform issuer, the tenant CRL is served at
 `/crl/<tenant-id>.crl`; trust its signature against the intended issuer, not merely
 its download URL. A default browser handshake does not prove revocation enforcement.
 Use a stock relying client configured to check revocation, and verify it rejects
-the revoked leaf. Some leaves do not contain a CRL distribution-point URL, so the
-client may need an explicitly supplied CRL.
+the revoked leaf. Inspect the leaf's **CRL Distribution Points** before choosing
+a list. For the built-in CA, set `ca.crl_distribution_points` to the reachable
+tenant route before issuance, for example
+`https://trstctl.example.com/crl/{tenant_id}`. The full CRL names the matching
+tenant distribution point in its signed scope.
 
-For a platform-issued leaf, a local rejection check against the downloaded CRL is:
+After revocation, use the directory's TLS trust file to download the full CRL.
+Use the certificate issuer's trust file to verify the signature and check the
+leaf. Substitute the actual origin, tenant ID and certificate paths below.
 
 ```sh
-curl --fail --cacert directory-trust.pem \
-  https://trstctl.example.com/crl/11111111-1111-4111-8111-111111111111.crl \
-  -o issuer.crl.pem
+status_origin=https://trstctl.example.com
+tenant=11111111-1111-4111-8111-111111111111
+leaf=/etc/letsencrypt/live/api.example.com/cert.pem
+curl --fail --cacert directory-trust.pem "$status_origin/crl/$tenant" -o issuer.crl.der
+openssl crl -inform DER -in issuer.crl.der -out issuer.crl.pem
 openssl crl -in issuer.crl.pem -noout -verify -CAfile issuing-trust.pem
-openssl verify -CAfile issuing-trust.pem -CRLfile issuer.crl.pem -crl_check \
-  /etc/letsencrypt/live/api.example.com/cert.pem
+openssl verify -CAfile issuing-trust.pem -CRLfile issuer.crl.pem -crl_check "$leaf"
 ```
 
-Replace the tenant and trust files with the reviewed values. Require a valid CRL
-signature and a current CRL. The final command should fail with
-`certificate revoked` for the exact retired serial; an unrelated trust or expiry
-error is not revocation proof. Separately verify that the live service presents
-the intended replacement or that the retired listener is closed.
+Require a current CRL with a valid signature. For a revoked leaf with a matching
+distribution point, the final command must report `certificate revoked` for
+that leaf. On a default installation the leaf may omit distribution points.
+OpenSSL then reports `different CRL scope` even when the tenant's signed list
+contains that serial. To check that existing leaf, ask the built-in CA's OCSP
+responder explicitly. In this example `issuing-ca.pem` is the public certificate
+of the CA that signed the leaf.
+
+```sh
+openssl ocsp -issuer issuing-ca.pem -cert "$leaf" -no_nonce -reqout status.req
+curl --fail --cacert directory-trust.pem -H 'Content-Type: application/ocsp-request' \
+  --data-binary @status.req "$status_origin/ocsp/$tenant" -o status.der
+openssl ocsp -respin status.der -issuer issuing-ca.pem -cert "$leaf" \
+  -CAfile issuing-trust.pem -no_nonce
+```
+
+Check for `Response verify OK`, a current validity interval, the leaf's
+`revoked` status and the recorded reason. Existing leaves keep the distribution
+points they were signed with. Configure reachable URLs before renewal for clients
+that fetch status automatically. Separately verify the live service presents the
+replacement or the retired listener is closed.
 
 Remove service references before deleting Certbot's lineage:
 
