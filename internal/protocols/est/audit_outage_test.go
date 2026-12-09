@@ -34,7 +34,7 @@ func TestESTReturnsRetryableErrorWhenDecisionCannotBeRecorded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/.well-known/est/"+tc.path, b64Body(tc.body))
-			req = req.WithContext(est.WithTenant(req.Context(), "tenant-est"))
+			req = req.WithContext(est.WithTenant(req.Context(), estAuditTenant))
 			req.Header.Set("Content-Type", "application/pkcs10")
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, req)

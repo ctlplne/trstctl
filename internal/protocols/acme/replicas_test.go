@@ -45,13 +45,10 @@ func (l *countingLog) LastSequence(ctx context.Context) (uint64, error) {
 func TestScopedServersOnOneLogServeEachOthersStateP15L1(t *testing.T) {
 	ctx := context.Background()
 	log := openACMEStateLog(t)
-	const tenantID = "tenant-acme-replicas"
-	registration, err := log.Append(ctx, events.Event{Type: "tenant.registered", TenantID: tenantID, Data: []byte(`{}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	const tenantID = acmeTestTenant
+	registration := acmeTestRegistration(t, log)
 	scope := func(context.Context) (acmesrv.StateScope, error) {
-		return acmesrv.StateScope{Identity: "registration-p15l1", FirstSequence: registration.Sequence}, nil
+		return acmesrv.StateScope{Identity: registration.ID, FirstSequence: registration.Sequence}, nil
 	}
 	logA, logB := &countingLog{log: log}, &countingLog{log: log}
 	a, err := acmesrv.New(mustBuiltin(t), acmesrv.AcceptAll{}).WithStateScope(scope).WithStateLog(ctx, tenantID, logA)

@@ -73,11 +73,8 @@ func TestEABOrderQuotaIsAtomicAcrossReplicas(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	log := openACMEStateLog(t)
-	const tenantID = "eab-concurrent-quota"
-	registration, err := log.Append(ctx, events.Event{Type: "tenant.registered", TenantID: tenantID, Data: []byte(`{}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	const tenantID = acmeTestTenant
+	registration := acmeTestRegistration(t, log)
 	scope := func(context.Context) (acmesrv.StateScope, error) {
 		return acmesrv.StateScope{Identity: registration.ID, FirstSequence: registration.Sequence}, nil
 	}

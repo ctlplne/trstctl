@@ -11,14 +11,11 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	xacme "golang.org/x/crypto/acme"
 
 	"trstctl.com/trstctl/internal/ca"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/acmekey"
-	"trstctl.com/trstctl/internal/events"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
 )
 
@@ -53,12 +50,8 @@ func (c *interruptedOrderCA) Issue(ctx context.Context, req ca.IssueRequest) (ca
 
 func TestACMEOrderIssuanceIdentitySurvivesInterruptedFinalizeAndRestart(t *testing.T) {
 	ctx := context.Background()
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	const tenant = "acme-order-retry"
+	log := openACMEStateLog(t)
+	const tenant = acmeTestTenant
 	issuer := &interruptedOrderCA{CA: mustBuiltin(t), fail: true, issued: make(map[string]ca.Certificate)}
 	srv, err := acmesrv.New(issuer, acmesrv.AcceptAll{}).WithStateLog(ctx, tenant, log)
 	if err != nil {

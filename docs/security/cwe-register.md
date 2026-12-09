@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4005 annotated sites across 35 rules. Each row is
+4004 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -535,7 +535,7 @@ not this file.
 | `internal/projections/secret_scoped_sync.go:26` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/protocols/acme/eab.go:344` | an event type name, not credential material (CWE-798) |
 | `internal/protocols/acme/eab_rotation_test.go:34` | fabricated fixture reference, not secret material (CWE-798) |
-| `internal/protocols/acme/eab_rotation_test.go:247` | fabricated fixture reference, not secret material (CWE-798) |
+| `internal/protocols/acme/eab_rotation_test.go:248` | fabricated fixture reference, not secret material (CWE-798) |
 | `internal/protocols/acme/email_reply_test.go:23` | RFC 8823 test token and digest, not a credential (CWE-798) |
 | `internal/psa/gradient/gradient_test.go:18` | a test-only value (CWE-798) |
 | `internal/psa/halopsa/halopsa_test.go:21` | a test-only value, with characters a form must escape (CWE-798) |
@@ -1212,7 +1212,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (658 sites)
+### G115 — CWE-190 Integer overflow or wraparound (657 sites)
 
 | Location | Reason |
 |---|---|
@@ -1574,7 +1574,6 @@ not this file.
 | `internal/protocols/est/property_test.go:155` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/protocols/ssh/krl_binary_test.go:29` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/protocols/ssh/ssh.go:743` | SSH wire string length, far under the uint32 bound for certificate fields (CWE-190) |
-| `internal/query/adversarial_test.go:52` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/reconcile/api/c0543_watermark_test.go:59` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/reconcile/stepcasource_test.go:50` | a TCP port from the kernel (CWE-190) |
 | `internal/rotationcommand/identity.go:67` | bounded by MaxInt64 above (CWE-190) |
@@ -3947,7 +3946,7 @@ not this file.
 | `internal/protocols/acme/property_test.go:90` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/protocols/acme/property_test.go:144` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/protocols/ari/ari.go:94` | deterministic per-certificate renewal jitter (int64 seed reinterpreted for the PCG); scheduling spread, not a security decision (CWE-338, CWE-190) |
-| `internal/query/adversarial_test.go:224` | test jitter/shuffle, not a security decision (CWE-338) |
+| `internal/query/adversarial_test.go:163` | test jitter/shuffle, not a security decision (CWE-338) |
 | `internal/query/filter_test.go:150` | test shuffle, not a security decision (CWE-338) |
 | `internal/secretscan/token_corpus_test.go:41` | a fixed, reproducible corpus of synthetic samples, not a secret (CWE-338) |
 | `internal/server/secret_store_generic_entropy_served_test.go:26` | a seeded fixture generator: reproducible test data, not a secret (CWE-338) |

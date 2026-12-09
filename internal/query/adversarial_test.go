@@ -5,20 +5,17 @@ package query_test
 import (
 	"context"
 	"fmt"
-	"io"
 	"math/rand"
-	"net"
 	"os"
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
-
-	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/query"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -39,70 +36,15 @@ var foreignMarkers = map[string][]string{
 	tenantB: {"alpha-owner", "CN=a.svc", "serial-alpha-01", "fp-alpha-01", "a:443", tenantA},
 }
 
-var testDSN string
+var queryDatabases serving.Databases
 
-func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "trstctl-query-pg")
-	if err != nil {
-		panic(err)
-	}
-	port := freePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V16).
-		Port(uint32(port)). // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)
-		RuntimePath(dir + "/rt").
-		DataPath(dir + "/data").
-		BinariesPath(dir + "/bin"). // per-package, not a shared /tmp dir: parallel `go test ./...` packages race the file-by-file extraction into a shared BinariesPath
-		Logger(io.Discard).
-		StartTimeout(60 * time.Second))
-	if err := pg.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "embedded postgres start:", err)
-		_ = os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	testDSN = fmt.Sprintf("postgres://postgres:postgres@localhost:%d/postgres", port)
-	code := m.Run()
-	_ = pg.Stop()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
-}
+func TestMain(m *testing.M) { os.Exit(queryDatabases.Run(m)) }
 
-func freePort() int {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		panic(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
-func newStore(t *testing.T) *store.Store {
+func querySource(t *testing.T) (*store.Store, *events.Log, *orchestrator.Orchestrator) {
 	t.Helper()
-	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	if _, err := s.SystemPool().Exec(ctx,
-		`TRUNCATE tenants, owners, certificates, certificate_metadata_watermarks, certificate_metadata_receipts, crypto_assets, identities, issuers
-		 RESTART IDENTITY CASCADE`); err != nil {
-		t.Fatalf("truncate: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
-}
-
-func openLog(t *testing.T) *events.Log {
-	t.Helper()
-	log, err := eventstest.OpenFixture(context.Background(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("events.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	return log
+	st := queryDatabases.Open(t)
+	log, _ := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}).Open(t)
+	return st, log, orchestrator.NewOrchestrator(log, st, nil)
 }
 
 // seed populates both tenants with distinguishable inventory, CBOM, and log events,
@@ -110,8 +52,7 @@ func openLog(t *testing.T) *events.Log {
 func seed(t *testing.T) (*query.Engine, *store.Store) {
 	t.Helper()
 	ctx := context.Background()
-	st := newStore(t)
-	log := openLog(t)
+	st, log, orch := querySource(t)
 
 	type fix struct {
 		tenant, who, svc, serial, fp, alg, loc string
@@ -120,10 +61,10 @@ func seed(t *testing.T) (*query.Engine, *store.Store) {
 		{tenantA, "alpha-owner", "CN=a.svc", "serial-alpha-01", "fp-alpha-01", "RSA", "a:443"},
 		{tenantB, "beta-owner", "CN=b.svc", "serial-beta-01", "fp-beta-01", "ECDSA", "b:443"},
 	} {
-		if err := st.UpsertTenant(ctx, store.Tenant{TenantID: f.tenant, Name: f.who}); err != nil {
-			t.Fatalf("UpsertTenant: %v", err)
+		if err := orch.RegisterTenant(ctx, f.tenant, f.who, "register"); err != nil {
+			t.Fatalf("register tenant: %v", err)
 		}
-		owner, err := st.CreateOwner(ctx, store.Owner{TenantID: f.tenant, Kind: store.OwnerKind("workload"), Name: f.who})
+		owner, err := orch.CreateOwner(ctx, f.tenant, "workload", f.who, "")
 		if err != nil {
 			t.Fatalf("CreateOwner: %v", err)
 		}
@@ -140,9 +81,7 @@ func seed(t *testing.T) (*query.Engine, *store.Store) {
 		}); err != nil {
 			t.Fatalf("UpsertCryptoAsset: %v", err)
 		}
-		if _, err := log.Append(ctx, events.Event{Type: "owner.created", TenantID: f.tenant, Data: []byte(`{}`)}); err != nil {
-			t.Fatalf("log.Append: %v", err)
-		}
+
 	}
 	return query.New(st, log, nil, query.Config{MaxRows: 500, MaxDepth: 6, Timeout: 5 * time.Second}), st
 }
@@ -276,13 +215,15 @@ func TestJoinAcrossSurfaces(t *testing.T) {
 // last event without changing tenant A's visible offset.
 func TestLogOffsetDoesNotRevealForeignTenantEvents(t *testing.T) {
 	ctx := context.Background()
-	log := openLog(t)
-	if _, err := log.Append(ctx, events.Event{Type: "owner.created", TenantID: tenantA, Data: []byte(`{}`)}); err != nil {
-		t.Fatalf("append tenant A event: %v", err)
+	_, log, orch := querySource(t)
+	for _, tenant := range []string{tenantA, tenantB} {
+		if err := orch.RegisterTenant(ctx, tenant, "Query test", "register"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for i := 0; i < 3; i++ {
-		if _, err := log.Append(ctx, events.Event{Type: "owner.created", TenantID: tenantB, Data: []byte(`{}`)}); err != nil {
-			t.Fatalf("append tenant B event %d: %v", i, err)
+		if _, err := orch.CreateOwner(ctx, tenantB, "workload", fmt.Sprintf("beta-owner-%d", i), ""); err != nil {
+			t.Fatalf("create tenant B owner %d: %v", i, err)
 		}
 	}
 

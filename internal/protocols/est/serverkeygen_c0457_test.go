@@ -21,7 +21,7 @@ func TestC0457ServerKeygenClientKeyIsNamespaced(t *testing.T) {
 		Auth: allowAuth{}, CAChainDER: [][]byte{ca.certDER}, ProfileName: "iot", Log: openESTEventLog(t),
 	})
 	req := httptest.NewRequest(http.MethodPost, "/.well-known/est/serverkeygen", b64Body(deviceCSR(t)))
-	req = req.WithContext(est.WithTenant(req.Context(), "tenant-est"))
+	req = req.WithContext(est.WithTenant(req.Context(), estAuditTenant))
 	req.Header.Set("Content-Type", "application/pkcs10")
 	req.Header.Set("Idempotency-Key", "scep:txn-1")
 	rec := httptest.NewRecorder()

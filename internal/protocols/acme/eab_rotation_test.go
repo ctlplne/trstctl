@@ -28,7 +28,7 @@ import (
 func TestEABPolicyUpdateAndRotationSurviveRestart(t *testing.T) {
 	ctx := context.Background()
 	log := openACMEStateLog(t)
-	const tenant = "eab-rotation"
+	const tenant = acmeTestTenant
 	configuredKey := bytes.Repeat([]byte{0x61}, 32)
 	successorKey := bytes.Repeat([]byte{0x62}, 32)
 	const successorRef = "secret://acme/eab/payments-2" // #nosec G101 -- fabricated fixture reference, not secret material (CWE-798)
@@ -204,6 +204,7 @@ func TestEABPolicyUpdateAndRotationSurviveRestart(t *testing.T) {
 func TestEABDisableReachesOtherReplica(t *testing.T) {
 	ctx := t.Context()
 	log := openACMEStateLog(t)
+	registration := acmeTestRegistration(t, log)
 	build := func() *acmesrv.Server {
 		t.Helper()
 		srv := acmesrv.New(mustBuiltin(t), acmesrv.AcceptAll{})
@@ -215,9 +216,9 @@ func TestEABDisableReachesOtherReplica(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv = srv.WithStateScope(func(context.Context) (acmesrv.StateScope, error) {
-			return acmesrv.StateScope{Identity: "shared-registration", FirstSequence: 1}, nil
+			return acmesrv.StateScope{Identity: registration.ID, FirstSequence: registration.Sequence}, nil
 		})
-		srv, err = srv.WithStateLog(ctx, "eab-replica", log)
+		srv, err = srv.WithStateLog(ctx, acmeTestTenant, log)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -253,7 +254,7 @@ func TestC0372ConfigDisabledEABCredentialCannotBeRotated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if srv, err = srv.WithStateLog(ctx, "eab-c0372", openACMEStateLog(t)); err != nil {
+	if srv, err = srv.WithStateLog(ctx, acmeTestTenant, openACMEStateLog(t)); err != nil {
 		t.Fatal(err)
 	}
 	_, found, err := srv.RotateEABCredential(ctx, "closed", "closed-2", successorRef)

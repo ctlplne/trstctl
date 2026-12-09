@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	xacme "golang.org/x/crypto/acme"
 
@@ -18,17 +18,30 @@ import (
 	"trstctl.com/trstctl/internal/crypto/acmekey"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
 )
 
+const acmeTestTenant = "14d45bc4-5bc4-40eb-afbf-96703a185c8f"
+
+var acmeDatabases serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(acmeDatabases.Run(m)) }
+
 func openACMEStateLog(t *testing.T) *events.Log {
 	t.Helper()
-	log, err := eventstest.OpenFixture(context.Background(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("open ACME state log: %v", err)
+	return acmeDatabases.TenantLog(t, acmeTestTenant)
+}
+
+func acmeTestRegistration(t *testing.T, log *events.Log) events.Event {
+	t.Helper()
+	registration, found, err := log.EventAtSequence(t.Context(), 1)
+	if err != nil || !found || registration.Type != "tenant.registered" || registration.TenantID != acmeTestTenant {
+		t.Fatalf("read original ACME tenant registration: found=%v err=%v", found, err)
 	}
-	t.Cleanup(func() { _ = log.Close() })
-	return log
+	return registration
 }
 
 func rewriteBaseURL(t *testing.T, rawURL, base string) string {
@@ -56,6 +69,64 @@ func TestACMEStateRebuildsFromEventLogAfterRestart(t *testing.T) {
 	t.Cleanup(func() { _ = log.Close() })
 	const tenantID = "tenant-acme-state"
 
+	// Preserve the historical malformed foreign account and unknown event.
+	exerciseACMERestart(t, tenantID, log, func() *events.Log {
+		if _, err := log.Append(ctx, events.Event{Type: "test.unrelated", TenantID: tenantID, Data: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := log.Append(ctx, events.Event{Type: "acme.account.upserted", TenantID: "other-tenant", Data: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := log.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := eventstest.OpenFixture(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = reopened.Close() })
+		return reopened
+	})
+}
+
+func TestACMEProtectedStateRebuildsFromEventLogAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	st := acmeDatabases.Open(t)
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, closeSource := source.Open(t)
+	orch := orchestrator.NewOrchestrator(log, st, nil)
+	const neighbor = "52ae4196-ffa7-490d-9779-63be9741fd04"
+	for _, tenant := range []string{acmeTestTenant, neighbor} {
+		if err := orch.RegisterTenant(ctx, tenant, "ACME enrollment", "register"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exerciseACMERestart(t, acmeTestTenant, log, func() *events.Log {
+		if err := orch.RenameTenant(ctx, acmeTestTenant, "Updated ACME enrollment"); err != nil {
+			t.Fatal(err)
+		}
+		other, err := acmesrv.New(mustBuiltin(t), acmesrv.AcceptAll{}).WithStateLog(ctx, neighbor, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint := httptest.NewServer(other)
+		defer endpoint.Close()
+		client, err := acmekey.NewClient(endpoint.URL + "/directory")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Register(ctx, &xacme.Account{}, xacme.AcceptTOS); err != nil {
+			t.Fatal(err)
+		}
+		closeSource()
+		reopened, _ := source.Open(t)
+		return reopened
+	})
+}
+
+func exerciseACMERestart(t *testing.T, tenantID string, log *events.Log, restart func() *events.Log) {
+	t.Helper()
+	ctx := t.Context()
 	srv1, err := acmesrv.New(mustBuiltin(t), acmesrv.AcceptAll{}).WithStateLog(ctx, tenantID, log)
 	if err != nil {
 		t.Fatalf("first ACME state log bind: %v", err)
@@ -128,19 +199,7 @@ func TestACMEStateRebuildsFromEventLogAfterRestart(t *testing.T) {
 		t.Fatalf("ARI certID: %v", err)
 	}
 	ts1.Close()
-	if _, err := log.Append(ctx, events.Event{Type: "test.unrelated", TenantID: tenantID, Data: []byte(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := log.Append(ctx, events.Event{Type: "acme.account.upserted", TenantID: "other-tenant", Data: []byte(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	log, err = eventstest.OpenFixture(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	log = restart()
 
 	srv2, err := acmesrv.New(mustBuiltin(t), acmesrv.AcceptAll{}).WithStateLog(ctx, tenantID, log)
 	if err != nil {

@@ -8,15 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	mdmchallenge "trstctl.com/trstctl/internal/mdm/challenge"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 func TestIntuneChallengeValidatesTenantAndCSRClaims(t *testing.T) {
@@ -235,7 +237,12 @@ func TestIntuneChallengeBindsCompleteCSRIdentity(t *testing.T) {
 
 func TestIntuneChallengeRecordsAcceptedNonceOnly(t *testing.T) {
 	now := time.Unix(1_900_000_000, 0).UTC()
-	log := openMDMEventLog(t)
+	const tenant = "82e7fa01-9caf-4de2-ad72-337a2cae5798"
+	st := mdmDatabases.Open(t)
+	log, _ := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}).Open(t)
+	if err := orchestrator.NewOrchestrator(log, st, nil).RegisterTenant(t.Context(), tenant, "MDM enrollment", "register"); err != nil {
+		t.Fatal(err)
+	}
 	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
 	if err != nil {
 		t.Fatal(err)
@@ -246,10 +253,10 @@ func TestIntuneChallengeRecordsAcceptedNonceOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	csrDER := newIntuneCSR(t, "device-1", nil)
-	validator := mdmchallenge.NewIntuneChallengeValidator("tenant-a", [][]byte{trustDER},
+	validator := mdmchallenge.NewIntuneChallengeValidator(tenant, [][]byte{trustDER},
 		mdmchallenge.WithIntuneClock(func() time.Time { return now }),
 		mdmchallenge.WithIntuneEventLog(log),
-		mdmchallenge.WithIntuneNonceConsumer(testIntuneNonceConsumer()),
+		mdmchallenge.WithIntuneNonceConsumer(st.ConsumeMDMSCEPNonce),
 	)
 	challenge := signedIntuneChallenge(t, signer, map[string]any{
 		"iat":         now.Add(-time.Minute).Unix(),
@@ -257,11 +264,11 @@ func TestIntuneChallengeRecordsAcceptedNonceOnly(t *testing.T) {
 		"nonce":       "replay-nonce",
 		"device_name": "device-1",
 	})
-	req := mdmchallenge.IntuneChallengeRequest{TenantID: "tenant-a", Challenge: challenge, CSRDER: csrDER, TransactionID: "txn-replay"}
+	req := mdmchallenge.IntuneChallengeRequest{TenantID: tenant, Challenge: challenge, CSRDER: csrDER, TransactionID: "txn-replay"}
 	if err := validator.Validate(context.Background(), req); err != nil {
 		t.Fatalf("first challenge use rejected: %v", err)
 	}
-	if !mdmEventExists(t, log, "mdm.intune_scep_challenge", "tenant-a") {
+	if !mdmEventExists(t, log, "mdm.intune_scep_challenge", tenant) {
 		t.Fatal("accepted challenge did not emit a tenant-scoped decision event")
 	}
 	head, err := log.LastSequence(t.Context())
@@ -281,7 +288,7 @@ func TestIntuneChallengeRecordsAcceptedNonceOnly(t *testing.T) {
 		"nonce":       "fresh-nonce",
 		"device_name": "device-1",
 	})
-	if err := validator.Validate(context.Background(), mdmchallenge.IntuneChallengeRequest{TenantID: "tenant-a", Challenge: distinct, CSRDER: csrDER}); err != nil {
+	if err := validator.Validate(context.Background(), mdmchallenge.IntuneChallengeRequest{TenantID: tenant, Challenge: distinct, CSRDER: csrDER}); err != nil {
 		t.Fatalf("distinct challenge rejected: %v", err)
 	}
 }
@@ -373,15 +380,9 @@ func testIntuneNonceConsumer() mdmchallenge.IntuneNonceConsumer {
 	}
 }
 
-func openMDMEventLog(t *testing.T) *events.Log {
-	t.Helper()
-	log, err := eventstest.OpenFixture(context.Background(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	return log
-}
+var mdmDatabases serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(mdmDatabases.Run(m)) }
 
 func mdmEventExists(t *testing.T, log *events.Log, eventType, tenantID string) bool {
 	t.Helper()

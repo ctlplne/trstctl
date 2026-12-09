@@ -11,15 +11,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/protocols/scep"
 )
 
@@ -162,17 +162,19 @@ func TestSCEPVerifiedChallengeSelectsEnrollmentProfile(t *testing.T) {
 	}
 }
 
+const scepAuditTenant = "caaa8044-835c-41f7-bda6-2a2fc746e099"
+
+var scepDatabases serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(scepDatabases.Run(m)) }
+
 // AUD-50: a device trace is evidence, not a reconstruction from whichever
 // mutable inventory row happens to have the same serial. The served SCEP path
 // therefore has to emit the join keys and the separate request/issuance facts
 // itself. This is deliberately a real PKIOperation: a helper appending a fixture
 // would prove the consumer while leaving the production writer unreachable.
 func TestSCEPEmitsCorrelatableImmutableAttemptEvidence(t *testing.T) {
-	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := scepDatabases.TenantLog(t, scepAuditTenant)
 	ca := newRSACA(t)
 	srv := scep.New(scep.Config{
 		Enroller: realEnroller{ca: ca}, CAChainDER: [][]byte{ca.certDER},
@@ -186,14 +188,14 @@ func TestSCEPEmitsCorrelatableImmutableAttemptEvidence(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/scep?operation=PKIOperation", bytes.NewReader(reqDER))
-	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), "tenant-a")))
+	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), scepAuditTenant)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PKIOperation status = %d, want 200", rec.Code)
 	}
 
 	seen := map[string]scep.AttemptEvidence{}
 	if err := log.Replay(t.Context(), 0, func(ev events.Event) error {
-		if ev.TenantID != "tenant-a" || (ev.Type != scep.EventRequestObserved && ev.Type != scep.EventIssuanceObserved) {
+		if ev.TenantID != scepAuditTenant || (ev.Type != scep.EventRequestObserved && ev.Type != scep.EventIssuanceObserved) {
 			return nil
 		}
 		var evidence scep.AttemptEvidence
@@ -220,11 +222,7 @@ func TestSCEPEmitsCorrelatableImmutableAttemptEvidence(t *testing.T) {
 }
 
 func TestSCEPChallengeRefusalLeavesEventHistoryUnchanged(t *testing.T) {
-	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := scepDatabases.TenantLog(t, scepAuditTenant)
 	ca := newRSACA(t)
 	srv := scep.New(scep.Config{
 		Enroller: realEnroller{ca: ca}, CAChainDER: [][]byte{ca.certDER},
@@ -238,14 +236,14 @@ func TestSCEPChallengeRefusalLeavesEventHistoryUnchanged(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/scep?operation=PKIOperation", bytes.NewReader(reqDER))
-	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), "tenant-a")))
+	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), scepAuditTenant)))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("PKIOperation status = %d, want 403", rec.Code)
 	}
 
 	var attempts int
 	if err := log.Replay(t.Context(), 0, func(ev events.Event) error {
-		if ev.TenantID != "tenant-a" {
+		if ev.TenantID != scepAuditTenant {
 			return nil
 		}
 		switch ev.Type {
@@ -262,11 +260,11 @@ func TestSCEPChallengeRefusalLeavesEventHistoryUnchanged(t *testing.T) {
 }
 
 func TestSCEPDeviceSerialHasFiniteLengthBeforeObservation(t *testing.T) {
-	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
+	log := scepDatabases.TenantLog(t, scepAuditTenant)
+	before, err := log.LastSequence(t.Context())
+	if err != nil || before == 0 {
+		t.Fatalf("missing tenant registration before enrollment: head=%d err=%v", before, err)
 	}
-	t.Cleanup(func() { _ = log.Close() })
 	ca := newRSACA(t)
 	srv := scep.New(scep.Config{
 		Enroller: realEnroller{ca: ca}, CAChainDER: [][]byte{ca.certDER},
@@ -279,11 +277,11 @@ func TestSCEPDeviceSerialHasFiniteLengthBeforeObservation(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/scep?operation=PKIOperation", bytes.NewReader(reqDER))
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), "tenant-a")))
+	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), scepAuditTenant)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("long device serial status = %d, want 400", rec.Code)
 	}
-	if head, err := log.LastSequence(t.Context()); err != nil || head != 0 {
+	if head, err := log.LastSequence(t.Context()); err != nil || head != before {
 		t.Fatalf("device serial refusal left source head %d, err=%v", head, err)
 	}
 }
@@ -424,11 +422,11 @@ func TestMalformedPKIOperationFailsClosed(t *testing.T) {
 }
 
 func TestSCEPMalformedRequestLeavesTenantHistoryUnchanged(t *testing.T) {
-	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
+	log := scepDatabases.TenantLog(t, scepAuditTenant)
+	before, err := log.LastSequence(t.Context())
+	if err != nil || before == 0 {
+		t.Fatalf("missing tenant registration before enrollment: head=%d err=%v", before, err)
 	}
-	t.Cleanup(func() { _ = log.Close() })
 	var diagnoses int
 	var refusalStage string
 	srv := scep.New(scep.Config{Log: log, FailureDiagnosis: func(context.Context, enrollmentdiag.Diagnosis) {
@@ -436,11 +434,11 @@ func TestSCEPMalformedRequestLeavesTenantHistoryUnchanged(t *testing.T) {
 	}, RefusalCount: func(stage string) { refusalStage = stage }})
 	req := httptest.NewRequest(http.MethodPost, "/scep?operation=PKIOperation", bytes.NewReader([]byte("invalid request")))
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), "tenant-a")))
+	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), scepAuditTenant)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("malformed request status = %d, want 400", rec.Code)
 	}
-	if head, err := log.LastSequence(t.Context()); err != nil || head != 0 || diagnoses != 0 || refusalStage != "message" {
+	if head, err := log.LastSequence(t.Context()); err != nil || head != before || diagnoses != 0 || refusalStage != "message" {
 		t.Fatalf("unverified request changed tenant evidence: head=%d diagnoses=%d stage=%q err=%v", head, diagnoses, refusalStage, err)
 	}
 }

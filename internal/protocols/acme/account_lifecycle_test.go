@@ -40,7 +40,8 @@ func requireInactiveACMEAccount(t *testing.T, err error) {
 func TestACMENewAccountAdmitsOnlyBoundedMailContacts(t *testing.T) {
 	ctx := context.Background()
 	log := openACMEStateLog(t)
-	srv, err := acmesrv.New(nil, acmesrv.AcceptAll{}).WithStateLog(ctx, "account-contact", log)
+	registration := acmeTestRegistration(t, log)
+	srv, err := acmesrv.New(nil, acmesrv.AcceptAll{}).WithStateLog(ctx, acmeTestTenant, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestACMENewAccountAdmitsOnlyBoundedMailContacts(t *testing.T) {
 	if _, err := client.Register(ctx, &xacme.Account{Contact: []string{"https://example.test/contact"}}, xacme.AcceptTOS); err == nil {
 		t.Fatal("invalid account contact was admitted")
 	}
-	if seq, err := log.LastSequence(ctx); err != nil || seq != 0 {
+	if seq, err := log.LastSequence(ctx); err != nil || seq != registration.Sequence {
 		t.Fatalf("rejected registration advanced the event log: sequence=%d err=%v", seq, err)
 	}
 }
@@ -63,7 +64,7 @@ func TestACMEAccountWriteBudgetPreservesEventLog(t *testing.T) {
 	log := openACMEStateLog(t)
 	srv, err := acmesrv.New(nil, acmesrv.AcceptAll{}).WithQuota(acmesrv.QuotaConfig{
 		MaxAccountMutationsPerAccount: 2, MaxAccountMutationsPerSource: 2,
-	}).WithStateLog(ctx, "account-budget", log)
+	}).WithStateLog(ctx, acmeTestTenant, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestACMEAccountWriteBudgetPreservesEventLog(t *testing.T) {
 func TestACMEAccountLifecycleSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	log := openACMEStateLog(t)
-	const tenant = "account-lifecycle"
+	const tenant = acmeTestTenant
 	srv, err := acmesrv.New(mustBuiltin(t), acmesrv.AcceptAll{}).WithStateLog(ctx, tenant, log)
 	if err != nil {
 		t.Fatal(err)

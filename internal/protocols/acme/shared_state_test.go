@@ -17,7 +17,6 @@ import (
 	xacme "golang.org/x/crypto/acme"
 
 	"trstctl.com/trstctl/internal/crypto/acmekey"
-	"trstctl.com/trstctl/internal/events"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
 )
 
@@ -125,13 +124,10 @@ func (b *badNonces) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestSharedStateNeedsNoReplicaAffinityP15L7(t *testing.T) {
 	ctx := context.Background()
 	log := openACMEStateLog(t)
-	const tenantID = "tenant-acme-shared"
-	registration, err := log.Append(ctx, events.Event{Type: "tenant.registered", TenantID: tenantID, Data: []byte(`{}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	const tenantID = acmeTestTenant
+	registration := acmeTestRegistration(t, log)
 	scope := func(context.Context) (acmesrv.StateScope, error) {
-		return acmesrv.StateScope{Identity: "registration-p15l7", FirstSequence: registration.Sequence}, nil
+		return acmesrv.StateScope{Identity: registration.ID, FirstSequence: registration.Sequence}, nil
 	}
 	shared := &sharedState{nonces: map[string]time.Time{}, claims: map[string]time.Time{}}
 	replicas := make([]*acmesrv.Server, 2)

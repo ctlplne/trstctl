@@ -11,13 +11,13 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/protocols/est"
 )
 
@@ -87,7 +87,7 @@ func TestServerKeygenEnabledReturnsCertAndEnvelopedKeyWithoutSecretAudit(t *test
 	csrDER := deviceCSR(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/.well-known/est/serverkeygen", b64Body(csrDER))
-	req = req.WithContext(est.WithTenant(req.Context(), "tenant-est"))
+	req = req.WithContext(est.WithTenant(req.Context(), estAuditTenant))
 	req.Header.Set("Content-Type", "application/pkcs10")
 	req.Header.Set("Idempotency-Key", "idem-serverkeygen-1")
 	s.ServeHTTP(rec, req)
@@ -206,14 +206,15 @@ func serverKeygenFixture(t *testing.T) (caFixture, []byte, []byte, []byte) {
 	return ca, leafDER, rawKey, envelopedKeyDER
 }
 
+const estAuditTenant = "949aee71-6235-44d5-8cb4-70d163aae450"
+
+var estDatabases serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(estDatabases.Run(m)) }
+
 func openESTEventLog(t *testing.T) *events.Log {
 	t.Helper()
-	log, err := eventstest.OpenFixture(context.Background(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("open embedded EST event log: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	return log
+	return estDatabases.TenantLog(t, estAuditTenant)
 }
 
 type serverKeygenPart struct {
