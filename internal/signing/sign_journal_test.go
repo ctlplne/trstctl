@@ -5,6 +5,7 @@ package signing
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -100,7 +101,7 @@ func TestPersistentSignJournalResumesExecutingOperationAfterRestart(t *testing.T
 		Purpose:     signerpb.KeyPurpose_KEY_PURPOSE_CODE_SIGN,
 		OperationId: "codesign-operation-interrupted",
 	}
-	if _, replayed, err := keyStore.beginSignOperation(req); err != nil || replayed {
+	if _, replayed, err := keyStore.beginSignOperation(req, syncDirectory); err != nil || replayed {
 		t.Fatalf("seed executing journal = replayed %v err %v", replayed, err)
 	}
 	restarted, err := NewPersistentServer(NewKeyStore(dir, wrapper))
@@ -189,5 +190,52 @@ func TestPersistentSignJournalSerializesConcurrentExactOperation(t *testing.T) {
 	}
 	if first.response.GetReplayed() == second.response.GetReplayed() {
 		t.Fatalf("concurrent replay flags=%v/%v, want one fresh and one replay", first.response.GetReplayed(), second.response.GetReplayed())
+	}
+}
+
+// A failed directory sync leaves readable bytes in the page cache. A retry
+// must establish durability before signing or returning an earlier signature.
+func TestSignJournalRetryAfterUnconfirmedDirectoryPublication(t *testing.T) {
+	for _, state := range []string{"executing", "completed"} {
+		t.Run(state, func(t *testing.T) {
+			wrapper, err := seal.NewLocalKEK(bytes.Repeat([]byte{0x51}, 32))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(wrapper.Destroy)
+			ks := NewKeyStore(t.TempDir(), wrapper)
+			req := &signerpb.SignRequest{OperationId: "journal-publication", Handle: &signerpb.KeyHandle{Id: "signer-test"}, Digest: bytes.Repeat([]byte{9}, 32), Hash: signerpb.Hash_HASH_SHA256}
+			fault := errors.New("journal directory sync unavailable")
+			failJournal := func(path string) error {
+				if path == ks.signJournalDir() {
+					return fault
+				}
+				return syncDirectory(path)
+			}
+			signature := []byte("test signature bytes")
+			if state == "executing" {
+				_, _, err = ks.beginSignOperation(req, failJournal)
+			} else {
+				if _, _, err := ks.beginSignOperation(req, syncDirectory); err != nil {
+					t.Fatal(err)
+				}
+				err = ks.completeSignOperation(req, signature, failJournal)
+			}
+			if !errors.Is(err, fault) {
+				t.Fatalf("initial %s publication = %v, want directory failure", state, err)
+			}
+			restarted := NewKeyStore(ks.dir, wrapper)
+			result, replay, err := restarted.beginSignOperation(req, failJournal)
+			if !errors.Is(err, fault) || result != nil || replay {
+				t.Fatalf("retry accepted an unconfirmed %s record: replay=%t, bytes=%d, err=%v", state, replay, len(result), err)
+			}
+			result, replay, err = restarted.beginSignOperation(req, syncDirectory)
+			if err != nil || replay != (state == "completed") {
+				t.Fatalf("retry after storage recovered: replay=%t, err=%v", replay, err)
+			}
+			if replay && !bytes.Equal(result, signature) || !replay && result != nil {
+				t.Fatalf("unexpected recovered %s result", state)
+			}
+		})
 	}
 }

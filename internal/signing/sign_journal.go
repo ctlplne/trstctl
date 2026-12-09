@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -65,7 +66,7 @@ func signJournalAAD(operationID string) []byte {
 // record is resumed while the caller holds KeyStore.lockSignOperation. A
 // signature cannot escape before the completed record's fsync+rename, so an
 // executing record after restart represents a call that returned no signature.
-func (ks *KeyStore) beginSignOperation(req *signerpb.SignRequest) ([]byte, bool, error) {
+func (ks *KeyStore) beginSignOperation(req *signerpb.SignRequest, syncDir func(string) error) ([]byte, bool, error) {
 	operationID := req.GetOperationId()
 	requestHash, err := signRequestHash(req)
 	if err != nil {
@@ -85,7 +86,7 @@ func (ks *KeyStore) beginSignOperation(req *signerpb.SignRequest) ([]byte, bool,
 		return nil, false, err
 	}
 	defer secret.Wipe(sealed)
-	if err := ks.ensureSignJournalDirectory(syncDirectory); err != nil {
+	if err := ks.ensureSignJournalDirectory(syncDir); err != nil {
 		return nil, false, err
 	}
 	file, err := os.OpenFile(ks.signJournalPath(operationID), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -101,7 +102,7 @@ func (ks *KeyStore) beginSignOperation(req *signerpb.SignRequest) ([]byte, bool,
 		if closeErr := file.Close(); closeErr != nil {
 			return nil, false, closeErr
 		}
-		if err := syncDirectory(ks.signJournalDir()); err != nil {
+		if err := syncDir(ks.signJournalDir()); err != nil {
 			return nil, false, err
 		}
 		return nil, false, nil
@@ -109,12 +110,9 @@ func (ks *KeyStore) beginSignOperation(req *signerpb.SignRequest) ([]byte, bool,
 	if !errors.Is(err, os.ErrExist) {
 		return nil, false, err
 	}
-	existing, err := ks.readSignOperation(operationID)
+	existing, err := ks.readDurableSignOperation(operationID, requestHash, syncDir)
 	if err != nil {
 		return nil, false, err
-	}
-	if existing.RequestHash != requestHash {
-		return nil, false, errSignOperationConflict
 	}
 	switch existing.State {
 	case "completed":
@@ -178,7 +176,7 @@ func (ks *KeyStore) statSignJournalDirectory() (os.FileInfo, os.FileInfo, error)
 	return parent, directory, nil
 }
 
-func (ks *KeyStore) completeSignOperation(req *signerpb.SignRequest, signature []byte) error {
+func (ks *KeyStore) completeSignOperation(req *signerpb.SignRequest, signature []byte, syncDir func(string) error) error {
 	requestHash, err := signRequestHash(req)
 	if err != nil {
 		return err
@@ -222,11 +220,18 @@ func (ks *KeyStore) completeSignOperation(req *signerpb.SignRequest, signature [
 	if err := os.Rename(tempName, ks.signJournalPath(record.OperationID)); err != nil {
 		return err
 	}
-	return syncDirectory(ks.signJournalDir())
+	return syncDir(ks.signJournalDir())
 }
 
-func (ks *KeyStore) readSignOperation(operationID string) (signJournalRecord, error) {
-	sealed, err := os.ReadFile(ks.signJournalPath(operationID))
+// An earlier write or rename can leave a valid record visible even when its
+// fsync failed. Re-establish both durability boundaries before reusing it.
+func (ks *KeyStore) readDurableSignOperation(operationID, requestHash string, syncDir func(string) error) (signJournalRecord, error) {
+	file, err := os.OpenFile(ks.signJournalPath(operationID), os.O_RDWR, 0)
+	if err != nil {
+		return signJournalRecord{}, err
+	}
+	defer func() { _ = file.Close() }()
+	sealed, err := io.ReadAll(file)
 	if err != nil {
 		return signJournalRecord{}, err
 	}
@@ -241,6 +246,15 @@ func (ks *KeyStore) readSignOperation(operationID string) (signJournalRecord, er
 	}
 	if record.Version != signJournalVersion || record.OperationID != operationID {
 		return signJournalRecord{}, errors.New("signing: sign result journal binding mismatch")
+	}
+	if record.RequestHash != requestHash {
+		return signJournalRecord{}, errSignOperationConflict
+	}
+	if err := file.Sync(); err != nil {
+		return signJournalRecord{}, err
+	}
+	if err := syncDir(ks.signJournalDir()); err != nil {
+		return signJournalRecord{}, err
 	}
 	return record, nil
 }

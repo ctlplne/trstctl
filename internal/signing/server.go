@@ -488,7 +488,7 @@ func (s *Server) Sign(ctx context.Context, req *signerpb.SignRequest) (*signerpb
 		}
 		unlock := s.store.lockSignOperation(req.GetOperationId())
 		defer unlock()
-		prior, replayed, err := s.store.beginSignOperation(req)
+		prior, replayed, err := s.store.beginSignOperation(req, syncDirectory)
 		if err != nil {
 			switch {
 			case errors.Is(err, errSignOperationConflict):
@@ -513,7 +513,7 @@ func (s *Server) Sign(ctx context.Context, req *signerpb.SignRequest) (*signerpb
 		return nil, status.Errorf(codes.Internal, "sign: %v", err)
 	}
 	if req.GetOperationId() != "" {
-		if err := s.store.completeSignOperation(req, sig); err != nil {
+		if err := s.store.completeSignOperation(req, sig, syncDirectory); err != nil {
 			return nil, status.Errorf(codes.Internal, "sign journal completion: %v", err)
 		}
 	}
