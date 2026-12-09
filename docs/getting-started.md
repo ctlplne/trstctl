@@ -609,6 +609,12 @@ trstctl-agent --enroll-url https://localhost:8443 \
   --inventory-private-key-roots /etc/ssl/private,/etc/ssh
 ```
 
+The agent saves its enrollment certificate as `agent.crt` in the working directory.
+The wizard advances after the first authenticated heartbeat. If the certificate
+is present and the wizard is still waiting, keep the existing token and identity
+files, check that the agent process can reach the address after `--server`, and
+select **Check for agent**.
+
 When you intentionally replace the control-plane container, use the Compose
 project and explicitly include the login bridge. Both containers must be
 replaced together because the bridge shares the control plane's network namespace:

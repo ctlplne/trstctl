@@ -940,12 +940,12 @@ function AgentStep({
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
           {translateNow("source.agent.11b39c9377")} {agent.name} {translateNow("source.registered.dfd1beafbf")}
         </p>
-      ) : (
+      ) : enrollment && !deferred && !lookup.error && token?.agent_server && !installPlan.blockedReason ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
           {lookup.fetching && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-          {translateNow("source.waiting.for.the.agent.to.register.3e78d9c8a6")}
+          {t("wizard.agent.awaitingHeartbeat", { name: enrollment.name, endpoint: token.agent_server })}
         </p>
-      )}
+      ) : null}
       <Button type="button" variant="outline" className="justify-self-start" disabled={!enrollment || deferred} onClick={lookup.refetch}>
         {translateNow("source.check.for.agent.1649b814df")}
       </Button>

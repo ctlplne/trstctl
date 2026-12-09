@@ -10388,6 +10388,11 @@ export const messages = {
     defaultMessage: "Mint a one-time enrollment token to reveal the exact server-verified install command.",
     description: "Neutral first-run state before the server has returned an enrollment endpoint in a one-time token response.",
   },
+  "wizard.agent.awaitingHeartbeat": {
+    defaultMessage:
+      "Waiting for {name} to send its first heartbeat. If agent.crt is already on the agent host, check that trstctl-agent is running and can reach {endpoint}.",
+    description: "Agent enrollment can finish over HTTPS before the first authenticated heartbeat reaches the agent channel.",
+  },
   "wizard.agent.commandLabel": {
     defaultMessage: "Runnable Linux agent command",
     description: "Accessible label for the first-run agent command block.",
@@ -38474,10 +38479,6 @@ export const messages = {
   "source.view.details.d1bf045bb5": {
     defaultMessage: "View details",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Agents.tsx, src/pages/Identities.tsx.",
-  },
-  "source.waiting.for.the.agent.to.register.3e78d9c8a6": {
-    defaultMessage: "Waiting for the agent to register...",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Wizard.tsx.",
   },
   "source.web.server.e4d165cf07": {
     defaultMessage: "web-server",

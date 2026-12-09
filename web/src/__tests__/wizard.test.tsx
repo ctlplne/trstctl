@@ -384,6 +384,8 @@ describe("first-run wizard", () => {
     await user.click(screen.getByRole("button", { name: /check (for agent|now)/i }));
     await waitFor(() => expect(apiMock.agents).toHaveBeenCalledWith("edge-01"));
     expect(screen.queryByText(/Agent .* registered/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/waiting for edge-01 to send its first heartbeat/i)).toHaveTextContent(/agent\.crt.*19443/i);
+    expect(screen.getByRole("button", { name: /next: review setup/i })).toBeDisabled();
     apiMock.agents.mockResolvedValue([{ id: "ag-1", name: "edge-01", status: "active", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     await user.click(screen.getByRole("button", { name: /check (for agent|now)/i }));
     expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
