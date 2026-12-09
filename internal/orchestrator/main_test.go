@@ -20,12 +20,14 @@ import (
 	"os"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -116,7 +118,7 @@ func newStore(t *testing.T) *store.Store {
 		          trstctl_recovery.tenant_key_domain_snapshots, trstctl_recovery.event_ingress_journal,
 		          trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers,
 		          secret_rotation_schedule_commands, secret_rotation_schedules, migration_runs,
-		          projection_tenant_quarantines,
+		          projection_tenant_quarantines, projection_applied_event_receipts,
 		          tenants, idempotency_keys, outbox, agent_job_attempt_bindings, agent_job_operator_releases,
 		          owners, issuers, identities, identity_transitions, deployment_targets, certificates, certificate_metadata_watermarks, certificate_metadata_receipts,
 		          discovery_sources, kmip_clients,
@@ -153,4 +155,19 @@ func openLogWithOptions(t *testing.T, opts ...events.OpenOption) *events.Log {
 	}
 	t.Cleanup(func() { _ = log.Close() })
 	return log
+}
+
+// openCommandWorker retains source keys across broker restarts. Each named
+// tenant registers through the orchestrator before producing business events.
+func openCommandWorker(t *testing.T, st *store.Store, tenants ...string) (*serving.LocalSource, *events.Log, func(), *orchestrator.Orchestrator) {
+	t.Helper()
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, closeLog := source.Open(t)
+	worker := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	for _, tenant := range tenants {
+		if err := worker.RegisterTenant(t.Context(), tenant, "Command worker customer", "register"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return source, log, closeLog, worker
 }

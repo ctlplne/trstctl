@@ -6,23 +6,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/relay"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/server"
 )
 
 func TestMigrationRunEventProjectsQueuesRecoversAndIsolatesAUD40(t *testing.T) {
 	st := newStore(t)
-	log := openLog(t)
-	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	_, log, _, orch := openCommandWorker(t, st, tenantA, tenantB)
 	ctx := context.Background()
 	runID := "40400000-0000-4000-8000-000000000040"
 	agentID := "40400000-0000-4000-8000-000000000041"
@@ -103,15 +103,15 @@ func TestMigrationRunEventProjectsQueuesRecoversAndIsolatesAUD40(t *testing.T) {
 }
 
 func TestMigrationRunDifferentReceiptCatchesUpAppendWonProjectionLostAUD40(t *testing.T) {
+	for _, recovery := range []string{"next receipt", "startup after projection"} {
+		t.Run(recovery, func(t *testing.T) { recoverMigrationReceipt(t, recovery == "startup after projection") })
+	}
+}
+
+func recoverMigrationReceipt(t *testing.T, projectBeforeRestart bool) {
 	st := newStore(t)
 	ctx := context.Background()
-	cfg := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}
-	log, err := eventstest.OpenFixture(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	source, log, closeLog, orch := openCommandWorker(t, st, tenantA, tenantB)
 	runID := "40400000-0000-4000-8000-000000000050"
 	run, startActions, err := migration.StartRun(migration.Run{ID: runID, Waves: []migration.RunWave{{
 		ID: "canary", Ordinal: 1, Members: []migration.RunMember{{
@@ -148,25 +148,71 @@ func TestMigrationRunDifferentReceiptCatchesUpAppendWonProjectionLostAUD40(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := json.Marshal(projections.MigrationRunRecorded{Run: trustVerified, Actions: issueActions})
-	if err != nil {
+	receiptID := orchestrator.MigrationEventID(tenantA, runID, "trust-receipt")
+	issueKey := "migration:" + runID + ":canary:identity-a:issue_successor"
+	// Fail only the endpoint job insert. Production admission stages the read
+	// model in the writer's transaction, so this also rolls back that write.
+	func() {
+		if _, err := st.SystemPool().Exec(ctx, `CREATE FUNCTION test_migration_outbox_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'test successor queue failure'; END $$;
+		CREATE TRIGGER test_migration_outbox_fault BEFORE INSERT ON outbox FOR EACH ROW
+		WHEN (NEW.destination='endpoint.renew') EXECUTE FUNCTION test_migration_outbox_fault()`); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			_, err := st.SystemPool().Exec(ctx, `DROP TRIGGER IF EXISTS test_migration_outbox_fault ON outbox;
+			DROP FUNCTION IF EXISTS test_migration_outbox_fault()`)
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+		_, err = orch.UpdateMigrationRun(ctx, tenantA, runID, receiptID, func(current migration.Run) (migration.Run, []migration.Action, error) {
+			return migration.Observe(current, migration.Observation{
+				WaveID: "canary", IdentityID: "identity-a", Stage: migration.StageTrust, Verdict: migration.VerdictVerified,
+			})
+		})
+		if err == nil || !strings.Contains(err.Error(), "test successor queue failure") {
+			t.Fatalf("wanted the injected enqueue failure, got %v", err)
+		}
+	}()
+	retained, found, err := log.EventByID(ctx, receiptID)
+	if err != nil || !found || retained.TenantID != tenantA || retained.Type != projections.EventMigrationRunRecorded {
+		t.Fatalf("missing canonical trust receipt after rollback: found=%t err=%v", found, err)
+	}
+	var recorded projections.MigrationRunRecorded
+	if err := json.Unmarshal(retained.Data, &recorded); err != nil || !reflect.DeepEqual(recorded.Actions, issueActions) ||
+		recorded.Run.ID != trustVerified.ID || len(recorded.Run.Waves) != 1 || recorded.Run.Waves[0].Phase != migration.PhaseVerifyingLive {
+		t.Fatalf("retained receipt or actions changed: %v", err)
+	}
+	before, err := st.GetMigrationRun(ctx, tenantA, runID)
+	if err != nil || before.LastEventSequence != projected.LastEventSequence || countOutbox(t, ctx, st.SystemPool(), tenantA, issueKey) != 0 {
+		t.Fatalf("failed transaction persisted its projection or endpoint job: seq=%d err=%v", before.LastEventSequence, err)
+	}
+	if _, err := log.Append(ctx, events.Event{Type: projections.EventOwnerCreated, TenantID: tenantB, Data: ownerCreatedJSON("40400000-0000-4000-8000-000000000054", "Unrelated owner")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := log.Append(ctx, events.Event{
-		ID:   orchestrator.MigrationEventID(tenantA, runID, "trust-receipt"),
-		Type: projections.EventMigrationRunRecorded, TenantID: tenantA, Data: payload,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := log.Append(ctx, events.Event{Type: "unrelated.audit.fact", TenantID: tenantB, Data: []byte(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	log, err = eventstest.OpenFixture(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
+	closeLog()
+	if projectBeforeRestart {
+		// Build runs the installed projector (with its custody-bound digest)
+		// and reconciles outbox effects before it accepts another receipt.
+		d := server.Deps{Store: st}
+		source.OpenForServer(t, &d)
+		srv, err := server.Build(ctx, d)
+		if err != nil {
+			t.Fatalf("restart server after command rollback: %v", err)
+		}
+		t.Cleanup(func() {
+			if err := srv.Shutdown(context.Background()); err != nil {
+				t.Error(err)
+			}
+		})
+		log = d.Log
+		recovered, err := st.GetMigrationRun(ctx, tenantA, runID)
+		if err != nil || recovered.LastEventSequence != retained.Sequence || countOutbox(t, ctx, st.SystemPool(), tenantA, issueKey) != 1 {
+			t.Fatalf("startup did not recover the exact trust receipt and successor job: seq=%d err=%v", recovered.LastEventSequence, err)
+		}
+	} else {
+		log, _ = source.Open(t)
 	}
 	orch = orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
 
@@ -185,7 +231,6 @@ func TestMigrationRunDifferentReceiptCatchesUpAppendWonProjectionLostAUD40(t *te
 		member.Binding.SuccessorFingerprint != issuedFingerprint {
 		t.Fatalf("caught-up migration = %+v", updated.Run)
 	}
-	issueKey := "migration:" + runID + ":canary:identity-a:issue_successor"
 	if got := countOutbox(t, ctx, st.SystemPool(), tenantA, issueKey); got != 1 {
 		t.Fatalf("recovered issue outbox rows = %d, want 1", got)
 	}
