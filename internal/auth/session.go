@@ -53,6 +53,8 @@ type Session struct {
 	Source string `json:"src,omitempty"`
 	// LocalPolicyID binds a local session to the most recent disable event.
 	LocalPolicyID string `json:"local_policy,omitempty"`
+	// LocalPasskeyID binds a session to the exact registration used for sign-in.
+	LocalPasskeyID string `json:"local_passkey,omitempty"`
 }
 
 // LoginSource maps a browser login method to the identity source a member
@@ -80,10 +82,11 @@ type SignIn struct {
 	// say; such a session never counts as a fresh sign-in.
 	AuthTime time.Time
 	// Source is LoginSource of the method that verified the sign-in (C0065).
-	Source        string
-	LocalPolicyID string
-	OIDC          *OIDCSessionBinding
-	SAML          *SAMLSessionBinding
+	Source         string
+	LocalPolicyID  string
+	LocalPasskeyID string
+	OIDC           *OIDCSessionBinding
+	SAML           *SAMLSessionBinding
 }
 
 // SAMLSessionBinding is the IdP-side identity of a SAML login (A78).
@@ -385,7 +388,7 @@ func (s *SessionIssuer) IssueSignIn(ctx context.Context, in SignIn) (string, err
 	case in.SAML != nil && (in.SAML.NameID == "" || in.Subject == ""):
 		return "", ErrSessionInvalid
 	}
-	return s.issueContextFull(ctx, in.Subject, in.TenantID, in.Email, in.Roles, in.OIDC, in.SAML, in.AuthTime, in.Source, in.LocalPolicyID)
+	return s.issueContextFull(ctx, in.Subject, in.TenantID, in.Email, in.Roles, in.OIDC, in.SAML, in.AuthTime, in.Source, in.LocalPolicyID, in.LocalPasskeyID)
 }
 
 // IssueSAMLContext mints a session that remembers the IdP's NameID and
@@ -398,14 +401,14 @@ func (s *SessionIssuer) IssueSAMLContext(ctx context.Context, subject, tenantID,
 }
 
 func (s *SessionIssuer) issueContext(ctx context.Context, subject, tenantID, email string, roles []string, binding *OIDCSessionBinding) (string, error) {
-	return s.issueContextFull(ctx, subject, tenantID, email, roles, binding, nil, time.Time{}, "", "")
+	return s.issueContextFull(ctx, subject, tenantID, email, roles, binding, nil, time.Time{}, "", "", "")
 }
 
 func (s *SessionIssuer) issueContextWithSAML(ctx context.Context, subject, tenantID, email string, roles []string, saml *SAMLSessionBinding) (string, error) {
-	return s.issueContextFull(ctx, subject, tenantID, email, roles, nil, saml, time.Time{}, "", "")
+	return s.issueContextFull(ctx, subject, tenantID, email, roles, nil, saml, time.Time{}, "", "", "")
 }
 
-func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID, email string, roles []string, binding *OIDCSessionBinding, saml *SAMLSessionBinding, authTime time.Time, source, localPolicyID string) (string, error) {
+func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID, email string, roles []string, binding *OIDCSessionBinding, saml *SAMLSessionBinding, authTime time.Time, source, localPolicyID, localPasskeyID string) (string, error) {
 	now := s.now()
 	id, err := randomSessionID()
 	if err != nil {
@@ -415,7 +418,7 @@ func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID,
 	storedID := crypto.SHA256Hex([]byte(id))
 	session := Session{
 		ID: id, Subject: subject, TenantID: tenantID, Email: email, Roles: append([]string(nil), roles...),
-		ExpiresAt: expiresAt.Unix(), Source: source, LocalPolicyID: localPolicyID,
+		ExpiresAt: expiresAt.Unix(), Source: source, LocalPolicyID: localPolicyID, LocalPasskeyID: localPasskeyID,
 	}
 	if saml != nil {
 		session.SAMLNameID, session.SAMLSessionIndex = saml.NameID, saml.SessionIndex

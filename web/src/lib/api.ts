@@ -1929,6 +1929,7 @@ export type TransitionTo = TransitionRequest["to"];
 // is hand-written here rather than generated — and stays minimal by design (subject +
 // tenant; no token/secret ever crosses to the client; SURFACE-I01).
 export interface Me {
+  passkey_enrollment?: "available" | "server_name_required";
   subject: string;
   tenant_id: string;
   email?: string;
@@ -1953,6 +1954,7 @@ export interface AuthMethods {
   ldap_password_change?: boolean;
   /** Passphrase sign-in is available: the first administrator has claimed the install. */
   local?: boolean;
+  local_passkey?: boolean;
   /** The install is unclaimed and waiting for its first administrator. */
   local_setup?: boolean;
   /** Boolean-only public preflight. Provider identity, license, and customer

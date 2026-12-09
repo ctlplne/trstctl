@@ -2517,6 +2517,17 @@ token creation returns the recorded completion status and withholds the
 one-time credential. If a connection fails during delivery, inspect the audit
 record before requesting a replacement.
 
+**Local passkeys.** A signed-in local administrator can register a discoverable
+authenticator from **Account and preferences**. Use the HTTPS hostname named
+by `server.public_origin`, or localhost on a local evaluation. The browser
+confirms user verification for every registration and sign-in. Each challenge
+expires in five minutes and can complete once. A passkey belongs to one
+tenant, account and relying-party hostname. Its private key stays with the
+authenticator. Role changes take effect through the current membership. A
+completed host reset, offboarding or erasure retires the account’s old keys.
+When a synced authenticator reports a lower nonzero counter, the audit trail
+records `auth.local.passkey.counter_warning`. A zero counter is supported.
+
 **Recovering a locked-out administrator.** Run `trstctl admin local-signin reset
 <username>` on the host, using the installation's configuration and working
 directory. Recovery needs the existing deployment key at

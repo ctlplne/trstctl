@@ -10235,6 +10235,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		if !apply {
+			// Later membership wins, but the departure still retires every
+			// authenticator registered through its own source sequence.
+			if e.Sequence > 0 {
+				return p.store.RevokeLocalPasskeysTx(ctx, tx, e.TenantID, privacyref.SubjectRef(e.TenantID, pl.Subject), e.Sequence)
+			}
 			return nil
 		}
 		if err := p.store.ApplyTenantMemberOffboardedTx(ctx, tx, store.TenantMember{

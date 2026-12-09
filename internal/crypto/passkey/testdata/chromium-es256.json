@@ -1,0 +1,36 @@
+{
+  "registration": {
+    "authenticatorAttachment": "platform",
+    "clientExtensionResults": {},
+    "id": "9URsu8S1xWQFCQlRZ72wVv6o-ntRzmGvlukKiJMYwHc",
+    "rawId": "9URsu8S1xWQFCQlRZ72wVv6o-ntRzmGvlukKiJMYwHc",
+    "response": {
+      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAQECAwQFBgcIAQIDBAUGBwgAIPVEbLvEtcVkBQkJUWe9sFb-qPp7Uc5hr5bpCoiTGMB3pQECAyYgASFYIKDufct_xKqFHS9-XiFeSjesC_CMDW5f3S568IPltG8cIlggD__CPRWBWIdaiRI3__ZOshhnsAYREwWCSdPrQioMsaA",
+      "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAQECAwQFBgcIAQIDBAUGBwgAIPVEbLvEtcVkBQkJUWe9sFb-qPp7Uc5hr5bpCoiTGMB3pQECAyYgASFYIKDufct_xKqFHS9-XiFeSjesC_CMDW5f3S568IPltG8cIlggD__CPRWBWIdaiRI3__ZOshhnsAYREwWCSdPrQioMsaA",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiQVFJREJBVUdCd2dKQ2dzTURRNFBFQkVTRXhRVkZoY1lHUm9iSEIwZUh5QSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTg3NjUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyX2tleXNfY2FuX2JlX2FkZGVkX2hlcmUiOiJkbyBub3QgY29tcGFyZSBjbGllbnREYXRhSlNPTiBhZ2FpbnN0IGEgdGVtcGxhdGUuIFNlZSBodHRwczovL2dvby5nbC95YWJQZXgifQ",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEoO59y3_EqoUdL35eIV5KN6wL8IwNbl_dLnrwg-W0bxwP_8I9FYFYh1qJEjf_9k6yGGewBhETBYJJ0-tCKgyxoA",
+      "publicKeyAlgorithm": -7,
+      "transports": [
+        "internal"
+      ]
+    },
+    "type": "public-key"
+  },
+  "assertion": {
+    "authenticatorAttachment": "platform",
+    "clientExtensionResults": {},
+    "id": "9URsu8S1xWQFCQlRZ72wVv6o-ntRzmGvlukKiJMYwHc",
+    "rawId": "9URsu8S1xWQFCQlRZ72wVv6o-ntRzmGvlukKiJMYwHc",
+    "response": {
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSVNJakpDVW1KeWdwS2lzc0xTNHZNREV5TXpRMU5qYzRPVG83UEQwLVAwQSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTg3NjUiLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyX2tleXNfY2FuX2JlX2FkZGVkX2hlcmUiOiJkbyBub3QgY29tcGFyZSBjbGllbnREYXRhSlNPTiBhZ2FpbnN0IGEgdGVtcGxhdGUuIFNlZSBodHRwczovL2dvby5nbC95YWJQZXgifQ",
+      "signature": "MEUCIBSSi8n_-sag7Phfx6Jpv5rCmZnYD9oz4u5EEP7ldQ2EAiEA2hbThAKkr34KBOrOrKINp1cQ8LMmClL-RRVHvCq4JsQ",
+      "userHandle": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A"
+    },
+    "type": "public-key"
+  },
+  "assertionAuthenticator": {
+    "rpId": "localhost",
+    "flags": 5,
+    "signCount": 2
+  }
+}

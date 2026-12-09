@@ -1136,6 +1136,11 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 	if err := lockTenantMemberProjection(ctx, tx, e.TenantID, placeholder); err != nil {
 		return err
 	}
+	if e.SourceSequence > 0 {
+		if err := s.RevokeLocalPasskeysTx(ctx, tx, e.TenantID, e.SubjectRef, e.SourceSequence); err != nil {
+			return err
+		}
+	}
 	if err := s.RevokeBrowserSessionsBySubjectTx(ctx, tx, e.TenantID, e.SubjectRef, e.ErasedAt); err != nil {
 		return err
 	}

@@ -58,3 +58,15 @@ saved state. Each run needs a new installation.
 - `src/pages/*` — one route component per page (~30 pages). See
   `src/lib/navigation.ts` for the full route/nav map and
   [`DESIGN.md`](DESIGN.md) for the page inventory and visual system.
+
+A separate fresh local installation can exercise passkey sign-in in Chromium. Its
+virtual authenticator uses user verification and a discoverable credential. The
+browser pins the public TLS key from that installation. The test also signs in
+with the passphrase on an IP address and a second local hostname.
+
+```sh
+cd web
+TRSTCTL_E2E_SETUP_LINK_FILE=/path/to/private/setup-link \
+TRSTCTL_E2E_SERVER_CERT_FILE=/path/to/data/tls/internal-server.crt \
+  npx playwright test --config e2e/first-passkey.config.ts
+```

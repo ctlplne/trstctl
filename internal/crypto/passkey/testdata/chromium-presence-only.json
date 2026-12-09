@@ -1,0 +1,19 @@
+{
+  "registration": {
+    "authenticatorAttachment": "cross-platform",
+    "clientExtensionResults": {},
+    "id": "X3A_aJJ6KdCpcoaBVL7-hLz7GNTCCh67pQ7M5-3kXEw",
+    "rawId": "X3A_aJJ6KdCpcoaBVL7-hLz7GNTCCh67pQ7M5-3kXEw",
+    "response": {
+      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NBAAAAAQAAAAAAAAAAAAAAAAAAAAAAIF9wP2iSeinQqXKGgVS-_oS8-xjUwgoeu6UOzOft5FxMpQECAyYgASFYIA-U5D0B5InRWQDi21_jlfKK50391xtq2qPbSubUo7xGIlggn5XLuWy9JVdXw2YZqWKUcwSI1rGZ0MJmRNwCiV5hDp4",
+      "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NBAAAAAQAAAAAAAAAAAAAAAAAAAAAAIF9wP2iSeinQqXKGgVS-_oS8-xjUwgoeu6UOzOft5FxMpQECAyYgASFYIA-U5D0B5InRWQDi21_jlfKK50391xtq2qPbSubUo7xGIlggn5XLuWy9JVdXw2YZqWKUcwSI1rGZ0MJmRNwCiV5hDp4",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiQVFJREJBVUdCd2dKQ2dzTURRNFBFQkVTRXhRVkZoY1lHUm9iSEIwZUh5QSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTg3NjUiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAED5TkPQHkidFZAOLbX-OV8ornTf3XG2rao9tK5tSjvEaflcu5bL0lV1fDZhmpYpRzBIjWsZnQwmZE3AKJXmEOng",
+      "publicKeyAlgorithm": -7,
+      "transports": [
+        "usb"
+      ]
+    },
+    "type": "public-key"
+  }
+}

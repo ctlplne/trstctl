@@ -49,3 +49,21 @@ func TestLocalCredentialAuditViewOmitsCredentialMaterial(t *testing.T) {
 		}
 	}
 }
+
+func TestPasskeyAuditRecordRetainsAccountAndDropsVerifierIdentifiers(t *testing.T) {
+	for _, eventType := range []string{"auth.local.passkey.registered", "auth.local.passkey.used"} {
+		record, view, err := redactedRecord(events.Event{Type: eventType, Data: []byte(`{"subject":"admin","registration_id":"event-receipt","credential_id":"authenticator-id","user_handle":"account-handle","sealed_verifier":"protected-verifier"}`)}, privacy.Redactor{}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range [][]byte{record.Data, view.Data} {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if len(fields) != 2 || string(fields["subject"]) != `"admin"` || string(fields["registration_id"]) != `"event-receipt"` {
+				t.Fatalf("%s kept unexpected audit fields", eventType)
+			}
+		}
+	}
+}

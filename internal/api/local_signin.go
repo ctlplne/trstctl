@@ -671,6 +671,10 @@ func (a *API) claimOnClaimedInstall(ctx context.Context, w http.ResponseWriter, 
 // issueLocalSession mints the browser session of a verified local sign-in
 // through the shared session issuer, and sets the session and CSRF cookies.
 func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID, subject string, roles []string, now time.Time, policyID string) error {
+	return a.issueLocalSessionForCredential(w, r, tenantID, subject, roles, now, policyID, "")
+}
+
+func (a *API) issueLocalSessionForCredential(w http.ResponseWriter, r *http.Request, tenantID, subject string, roles []string, now time.Time, policyID, registration string) error {
 	policy, err := a.store.LocalSigninPolicyFor(r.Context(), tenantID)
 	if err != nil {
 		return err
@@ -679,7 +683,7 @@ func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID
 		return store.ErrLocalSigninDisabled
 	}
 	token, err := a.auth.Sessions.IssueSignIn(r.Context(), auth.SignIn{
-		Subject: subject, TenantID: tenantID, Roles: roles, AuthTime: now, Source: auth.LoginSource("local"), LocalPolicyID: policyID,
+		Subject: subject, TenantID: tenantID, Roles: roles, AuthTime: now, Source: auth.LoginSource("local"), LocalPolicyID: policyID, LocalPasskeyID: registration,
 	})
 	if err != nil {
 		return err

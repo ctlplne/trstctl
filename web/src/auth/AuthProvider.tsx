@@ -13,6 +13,18 @@ import type { Me } from "@/lib/api";
 const demoBuild = import.meta.env.VITE_TRSTCTL_DEMO === "1";
 const previewAllowed = import.meta.env.DEV || demoBuild;
 
+const unavailableMethods = {
+  oidc: false,
+  saml: false,
+  ldap: false,
+  kerberos: false,
+  ntlm: false,
+  ldap_password_change: false,
+  local: false,
+  local_passkey: false,
+  local_setup: false,
+};
+
 interface AuthState {
   user: Me | null;
   loading: boolean;
@@ -25,6 +37,7 @@ interface AuthState {
   ldapPasswordChangeAvailable: boolean;
   /** Passphrase sign-in kept in this control plane is available (first administrator claimed). */
   localAvailable: boolean;
+  localPasskeyAvailable: boolean;
   /** The install is waiting for its first administrator to claim it. */
   localSetupAvailable: boolean;
   preview: boolean;
@@ -54,6 +67,7 @@ const AuthContext = createContext<AuthState>({
   ntlmAvailable: false,
   ldapPasswordChangeAvailable: false,
   localAvailable: false,
+  localPasskeyAvailable: false,
   localSetupAvailable: false,
   preview: false,
   previewAvailable: false,
@@ -83,6 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ntlmAvailable: false,
           ldapPasswordChangeAvailable: false,
           localAvailable: false,
+          localPasskeyAvailable: false,
           localSetupAvailable: false,
           preview: true,
           previewAvailable: true,
@@ -98,6 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ntlmAvailable: false,
           ldapPasswordChangeAvailable: false,
           localAvailable: false,
+          localPasskeyAvailable: false,
           localSetupAvailable: false,
           preview: false,
           previewAvailable: previewAllowed,
@@ -121,6 +137,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ntlmAvailable: current.ntlmAvailable,
       ldapPasswordChangeAvailable: current.ldapPasswordChangeAvailable,
       localAvailable: current.localAvailable,
+      localPasskeyAvailable: current.localPasskeyAvailable,
       localSetupAvailable: current.localSetupAvailable,
       preview: true,
       previewAvailable: true,
@@ -143,6 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ntlmAvailable: current.ntlmAvailable,
         ldapPasswordChangeAvailable: current.ldapPasswordChangeAvailable,
         localAvailable: current.localAvailable,
+        localPasskeyAvailable: current.localPasskeyAvailable,
         localSetupAvailable: current.localSetupAvailable,
         preview: false,
         previewAvailable: previewAllowed,
@@ -172,6 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ntlmAvailable: current.ntlmAvailable,
         ldapPasswordChangeAvailable: current.ldapPasswordChangeAvailable,
         localAvailable: current.localAvailable,
+        localPasskeyAvailable: current.localPasskeyAvailable,
         localSetupAvailable: current.localSetupAvailable,
         preview: false,
         previewAvailable: previewAllowed,
@@ -189,9 +208,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Login-method discovery is public UI metadata, not the session
       // authority. A transient failure here must hide login actions safely,
       // but it must not evict an already-authenticated operator.
-      const methods = await api
-        .authMethods()
-        .catch(() => ({ oidc: false, saml: false, ldap: false, kerberos: false, ntlm: false, ldap_password_change: false, local: false, local_setup: false }));
+      const methods = await api.authMethods().catch(() => unavailableMethods);
       try {
         const user = await api.me();
         if (!active || previewRef.current) return;
@@ -208,6 +225,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ntlmAvailable: methods.ntlm ?? false,
           ldapPasswordChangeAvailable: methods.ldap_password_change ?? false,
           localAvailable: methods.local ?? false,
+          localPasskeyAvailable: methods.local_passkey ?? false,
           localSetupAvailable: methods.local_setup ?? false,
           preview: false,
           previewAvailable: import.meta.env.DEV,
@@ -228,6 +246,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             ntlmAvailable: methods.ntlm ?? false,
             ldapPasswordChangeAvailable: methods.ldap_password_change ?? false,
             localAvailable: methods.local ?? false,
+            localPasskeyAvailable: methods.local_passkey ?? false,
             localSetupAvailable: methods.local_setup ?? false,
             preview: false,
             previewAvailable: import.meta.env.DEV,
@@ -244,6 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             ntlmAvailable: methods.ntlm ?? false,
             ldapPasswordChangeAvailable: methods.ldap_password_change ?? false,
             localAvailable: methods.local ?? false,
+            localPasskeyAvailable: methods.local_passkey ?? false,
             localSetupAvailable: methods.local_setup ?? false,
             preview: false,
             previewAvailable: import.meta.env.DEV,

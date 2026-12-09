@@ -358,6 +358,7 @@ var Ephemeral = []string{
 	// Local sign-in failure counters are runtime throttling state; a restore
 	// that drops them only forgives earlier failures.
 	"local_signin_attempts",
+	"webauthn_challenges",
 	// Locators name only live browser cookies. Restored cookies are invalidated,
 	// so these are cleared with the browser-session authority on restore.
 	"oidc_session_locators",

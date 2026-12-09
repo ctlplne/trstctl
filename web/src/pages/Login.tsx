@@ -11,6 +11,7 @@ import { ErrorState } from "@/components/StatePrimitives";
 import { translateNow } from "@/i18n/I18nProvider";
 
 const LDAPLoginForm = lazy(() => import("./login/LDAPLoginForm"));
+const LocalPasskeyAction = lazy(() => import("@/components/LocalPasskeyAction").then((module) => ({ default: module.LocalPasskeyAction })));
 const LocalLoginForm = lazy(() => import("./login/LocalLoginForm"));
 
 export function Login() {
@@ -22,6 +23,7 @@ export function Login() {
     ntlmAvailable,
     ldapPasswordChangeAvailable,
     localAvailable,
+    localPasskeyAvailable,
     localSetupAvailable,
     previewAvailable,
     startPreview,
@@ -157,6 +159,10 @@ export function Login() {
                   </p>
                 }
               >
+                {localPasskeyAvailable && <LocalPasskeyAction purpose="login" returnTo={searchParams.get("return_to") ?? undefined} />}
+                {!localPasskeyAvailable && (/^\d+(?:\.\d+){3}$/.test(window.location.hostname) || window.location.hostname.startsWith("[")) && (
+                  <p className="text-caption text-muted-foreground">{translateNow("auth.passkey.nameRequired")}</p>
+                )}
                 <LocalLoginForm
                   returnTo={searchParams.get("return_to") ?? undefined}
                   secondary={oidcAvailable || showSAML || showKerberos || showNTLM || ldapAvailable}

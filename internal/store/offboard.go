@@ -390,8 +390,12 @@ var TenantScopedTables = []string{
 	"install_state",
 	"setup_secrets",
 	// Local sign-in: the credential projection and the ephemeral failure counters.
+	"local_passkey_revocations",
+	"local_passkeys",
+	"local_passkey_accounts",
 	"local_credentials",
 	"local_signin_attempts",
+	"webauthn_challenges",
 	// The tenant's provider permissions.
 	"tenant_provider_permissions",
 	// N0220: the tenant's subject-reference key salt. Deleting it destroys the

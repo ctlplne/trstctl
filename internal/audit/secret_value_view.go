@@ -10,8 +10,11 @@ import (
 // withoutSecretValueDigest keeps comparison evidence out of audit views,
 // including records written before keyed evidence was available.
 func withoutSecretValueDigest(eventType string, data []byte) ([]byte, error) {
-	if eventType == localCredentialSetEvent {
-		return withoutLocalCredentialMaterial(data)
+	switch eventType {
+	case localCredentialSetEvent:
+		return withoutLocalCredentialMaterial(data, "hash", "sealed_hash")
+	case "auth.local.passkey.registered", "auth.local.passkey.used":
+		return withoutLocalCredentialMaterial(data, "sealed_verifier", "user_handle", "credential_id")
 	}
 	if eventType != "secret.sync.queued" && eventType != "secret.rotated" {
 		return data, nil
@@ -57,9 +60,9 @@ func withoutSecretValueDigest(eventType string, data []byte) ([]byte, error) {
 // show: a passphrase hash is an offline guessing oracle.
 const localCredentialSetEvent = "auth.local.credential.set" // #nosec G101 -- an event type name, not a credential (CWE-798)
 
-// withoutLocalCredentialMaterial drops the credential fields of one
-// auth.local.credential.set payload and keeps the rest as evidence.
-func withoutLocalCredentialMaterial(data []byte) ([]byte, error) {
+// withoutLocalCredentialMaterial retains the event evidence without exposing
+// its verifier, passphrase hash or authenticator tracking identifiers.
+func withoutLocalCredentialMaterial(data []byte, fields ...string) ([]byte, error) {
 	if len(data) == 0 {
 		return data, nil
 	}
@@ -70,12 +73,15 @@ func withoutLocalCredentialMaterial(data []byte) ([]byte, error) {
 	if payload == nil {
 		return data, nil
 	}
-	_, hasHash := payload["hash"]
-	_, hasSealed := payload["sealed_hash"]
-	if !hasHash && !hasSealed {
+	removed := false
+	for _, field := range fields {
+		if _, found := payload[field]; found {
+			delete(payload, field)
+			removed = true
+		}
+	}
+	if !removed {
 		return data, nil
 	}
-	delete(payload, "hash")
-	delete(payload, "sealed_hash")
 	return json.Marshal(payload)
 }

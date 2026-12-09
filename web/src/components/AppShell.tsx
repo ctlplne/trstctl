@@ -1,3 +1,4 @@
+import { LocalPasskeyAction } from "@/components/LocalPasskeyAction";
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -672,6 +673,8 @@ export function AppShell() {
                       {user.tenant_id}
                     </span>
                   </div>
+                  {user.passkey_enrollment === "available" && <LocalPasskeyAction purpose="register" />}
+                  {user.passkey_enrollment === "server_name_required" && <p className="text-caption text-muted-foreground">{t("auth.passkey.nameRequired")}</p>}
                   <label className="grid gap-1 text-caption font-medium text-muted-foreground">
                     {t("shell.locale")}
                     <select

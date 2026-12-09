@@ -146,7 +146,11 @@ func (s *Store) ApplyTenantMemberOffboardedTx(ctx context.Context, tx pgx.Tx, m 
 		  WHERE tenant_members.last_event_sequence < EXCLUDED.last_event_sequence
 		     OR (tenant_members.last_event_sequence = 0 AND EXCLUDED.last_event_sequence = 0)`,
 		m.TenantID, m.Subject, privacy.SubjectRef(m.TenantID, m.Subject), m.UpdatedAt, m.OffboardedBy, m.OffboardReason, m.SCIM, strconv.FormatUint(m.EventSequence, 10))
-	return err
+	if err != nil || m.EventSequence == 0 {
+		return err
+	}
+	// Retire keys that predate this event even when a newer membership has already projected.
+	return s.RevokeLocalPasskeysTx(ctx, tx, m.TenantID, privacy.SubjectRef(m.TenantID, m.Subject), m.EventSequence)
 }
 
 // ValidMemberLoginSource reports a browser login source a member record can

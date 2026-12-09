@@ -2954,6 +2954,25 @@ export const messages = {
   },
   "auth.ldap.rateLimited": { defaultMessage: "Too many sign-in attempts. Wait a moment and try again.", description: "LDAP rate limit recovery." },
   "auth.ldap.failed": { defaultMessage: "Sign-in failed", description: "LDAP submission error heading." },
+  "auth.passkey.add": { defaultMessage: "Add a passkey", description: "Register an authenticator for the current local account." },
+  "auth.passkey.login": { defaultMessage: "Sign in with a passkey", description: "Open the browser passkey chooser." },
+  "auth.passkey.added": {
+    defaultMessage: "Passkey added. You can use it the next time you sign in at this server name.",
+    description: "Successful passkey registration.",
+  },
+  "auth.passkey.freshLogin": { defaultMessage: "Sign in again before adding a passkey.", description: "Registration requires a fresh local session." },
+  "auth.passkey.failed": {
+    defaultMessage: "The passkey request did not finish. Try again or use your passphrase.",
+    description: "Canceled or unsuccessful WebAuthn ceremony.",
+  },
+  "auth.passkey.nameRequired": {
+    defaultMessage: "Passkeys need a server name. Use your passphrase here, or open the console at its HTTPS server name.",
+    description: "An IP address cannot host a passkey.",
+  },
+  "auth.passkey.browserUnavailable": {
+    defaultMessage: "This browser cannot use a passkey here. You can sign in with your passphrase.",
+    description: "WebAuthn JSON support or a secure context is unavailable.",
+  },
   "auth.local.username": { defaultMessage: "User name", description: "Local sign-in user name label." },
   "auth.local.passphrase": { defaultMessage: "Passphrase", description: "Local sign-in passphrase label." },
   "auth.local.action": { defaultMessage: "Sign in with passphrase", description: "Submits the local user name and passphrase." },

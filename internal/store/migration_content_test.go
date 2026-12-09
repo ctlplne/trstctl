@@ -1181,6 +1181,8 @@ const contentPrefixVersion = 31
 var valueChangingMigrationContentHarnesses = map[int]bool{
 	593: true, // TestMigrationDataContentBackfills/0593_local_credential_sources
 	595: true, // TestMigrationDataContentBackfills/0595_setup_issuer_selection
+	598: true, // TestMigrationDataContentBackfills/0598_local_passkey_accounts
+	597: true, // TestMigrationDataContentBackfills/0597_passkey_challenges
 	596: true, // TestMigrationDataContentBackfills/0596_tenant_local_signin_policy
 	590: true, // TestMigrationDataContentBackfills/0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup
 	548: true, // TestMigrationDataContentBackfills/0548_discovery_sources_start_without_a_configurer
@@ -2647,6 +2649,8 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0593_local_credential_sources", testMigration0593LocalCredentialSources)
 	t.Run("0595_setup_issuer_selection", testMigration0595SetupIssuerSelection)
+	t.Run("0598_local_passkey_accounts", testMigration0598LocalPasskeyAccounts)
+	t.Run("0597_passkey_challenges", testMigration0597PasskeyChallenges)
 	t.Run("0596_tenant_local_signin_policy", testMigration0596LocalSigninPolicy)
 	t.Run("0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup", testMigration0590LocalCredentialsKeepTheirHash)
 	t.Run("0548_discovery_sources_start_without_a_configurer", testMigration0548DiscoverySourcesStartWithoutAConfigurer)
@@ -7565,4 +7569,121 @@ func testMigration0596LocalSigninPolicy(t *testing.T) {
 	}
 	check(tenantA, false)
 	check(tenantB, true)
+}
+
+func testMigration0597PasskeyChallenges(t *testing.T) {
+	ctx := t.Context()
+	prefix, target := splitMigrationsAtVersion(t, 597)
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	for _, tenant := range []string{tenantA, tenantB} {
+		if _, err := pool.Exec(ctx, `INSERT INTO local_credentials (tenant_id,subject_ref,hash,sealed_hash,set_at,source_schema,source_event_id)
+			VALUES ($1,'existing-administrator','',$2,now(),3,$3)`, tenant, []byte("opaque-verifier-fixture"), "claim-"+tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	for _, tenant := range []string{tenantA, tenantB} {
+		var pending int
+		var retained bool
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM webauthn_challenges WHERE tenant_id=$1),
+			EXISTS(SELECT 1 FROM local_credentials WHERE tenant_id=$1 AND subject_ref='existing-administrator'
+			AND source_event_id=$2 AND sealed_hash=$3 AND source_schema=3)`, tenant, "claim-"+tenant, []byte("opaque-verifier-fixture")).Scan(&pending, &retained); err != nil || pending != 0 || !retained {
+			t.Fatalf("upgrade: pending=%d original verifier=%v error=%v", pending, retained, err)
+		}
+	}
+	const statement = `INSERT INTO webauthn_challenges(tenant_id,id,purpose,binding,command_id,subject_ref,rp_id,origin,user_handle,nonce,expires_at)
+		VALUES($1,gen_random_uuid(),$2,$3,gen_random_uuid(),$4,'console.example.org','https://console.example.org',$5,$6,statement_timestamp()+$7::interval)`
+	opaque := make([]byte, 32)
+	for _, tc := range []struct {
+		purpose, subject string
+		handle, nonce    []byte
+		ttl              string
+		allowed          bool
+	}{
+		{"login", "", nil, opaque, "5 minutes", true},
+		{"register", "subject-reference", opaque, opaque, "5 minutes", true},
+		{"login", "subject-reference", nil, opaque, "5 minutes", false},
+		{"register", "subject-reference", nil, opaque, "5 minutes", false},
+		{"login", "", nil, opaque, "6 minutes", false},
+		{"login", "", nil, opaque[:8], "5 minutes", false},
+	} {
+		_, err := pool.Exec(ctx, statement, tenantA, tc.purpose, opaque, tc.subject, tc.handle, tc.nonce, tc.ttl)
+		if tc.allowed != (err == nil) {
+			t.Fatalf("%s ttl=%s handle bytes=%d nonce bytes=%d: %v", tc.purpose, tc.ttl, len(tc.handle), len(tc.nonce), err)
+		}
+	}
+}
+
+func testMigration0598LocalPasskeyAccounts(t *testing.T) {
+	ctx := t.Context()
+	prefix, target := splitMigrationsAtVersion(t, 598)
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	for _, tenant := range []string{tenantA, tenantB} {
+		for _, ref := range []string{"old-account", "other-account"} {
+			if _, err := pool.Exec(ctx, `INSERT INTO local_credentials(tenant_id,subject_ref,hash,sealed_hash,set_at,source_schema,source_event_id)
+				VALUES($1,$2,'',$3,now(),3,$4)`, tenant, ref, []byte("original verifier"), "source-"+tenant+"-"+ref); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	handle := make([]byte, 32)
+	putAccount := func(tenant, rp, ref string, handle []byte) error {
+		_, err := pool.Exec(ctx, `INSERT INTO local_passkey_accounts(tenant_id,rp_id,subject_ref,user_handle) VALUES($1,$2,$3,$4)`, tenant, rp, ref, handle)
+		return err
+	}
+	putKey := func(tenant, rp, ref string, id []byte, source string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO local_passkeys(tenant_id,rp_id,subject_ref,credential_id,sealed_verifier,source_event_id,signature_count,registered_at,registration_sequence)
+		VALUES($1,$2,$3,$4,$5,$6,0,now(),10)`, tenant, rp, ref, id, []byte("sealed public verifier"), source)
+		return err
+	}
+	const rp = "console.example.org"
+	for _, tenant := range []string{tenantA, tenantB} {
+		var existing, keys int
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM local_credentials WHERE tenant_id=$1 AND sealed_hash=$2),
+			(SELECT count(*) FROM local_passkeys WHERE tenant_id=$1)`, tenant, []byte("original verifier")).Scan(&existing, &keys); err != nil || existing != 2 || keys != 0 {
+			t.Fatalf("upgrade credentials=%d passkeys=%d err=%v", existing, keys, err)
+		}
+		if err := putAccount(tenant, rp, "old-account", handle); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []byte{1, 2} {
+			if err := putKey(tenant, rp, "old-account", []byte{id}, fmt.Sprintf("source-%s-%d", tenant, id)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := putAccount(tenantA, rp, "other-account", handle); err == nil {
+		t.Fatal("same handle identified two people on one relying party")
+	}
+	if err := putAccount(tenantA, "renamed.example.org", "old-account", handle); err != nil {
+		t.Fatal(err)
+	}
+	other := append([]byte(nil), handle...)
+	other[0] = 1
+	if err := putAccount(tenantA, rp, "other-account", other); err != nil {
+		t.Fatal(err)
+	}
+	if err := putKey(tenantA, rp, "other-account", []byte{1}, "different-source"); err == nil {
+		t.Fatal("credential reassigned to another account")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM local_credentials WHERE tenant_id=$1 AND subject_ref=$2`, tenantA, "old-account"); err != nil {
+		t.Fatal(err)
+	}
+	for tenant, want := range map[string]int{tenantA: 0, tenantB: 2} {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM local_passkeys WHERE tenant_id=$1`, tenant).Scan(&n); err != nil || n != want {
+			t.Fatalf("remaining credentials: %d want %d error %v", n, want, err)
+		}
+	}
 }

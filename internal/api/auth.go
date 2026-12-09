@@ -188,13 +188,14 @@ type AuthConfig struct {
 }
 
 type meResponse struct {
-	Subject     string   `json:"subject"`
-	TenantID    string   `json:"tenant_id"`
-	Email       string   `json:"email,omitempty"`
-	Roles       []string `json:"roles,omitempty"`
-	Permissions []string `json:"permissions,omitempty"`
-	Locale      string   `json:"locale,omitempty"`
-	TimeZone    string   `json:"time_zone,omitempty"`
+	PasskeyEnrollment string   `json:"passkey_enrollment,omitempty"`
+	Subject           string   `json:"subject"`
+	TenantID          string   `json:"tenant_id"`
+	Email             string   `json:"email,omitempty"`
+	Roles             []string `json:"roles,omitempty"`
+	Permissions       []string `json:"permissions,omitempty"`
+	Locale            string   `json:"locale,omitempty"`
+	TimeZone          string   `json:"time_zone,omitempty"`
 	// SignedInAt (A277-O1) is when the person last authenticated, as the
 	// sign-in proved it; absent when the sign-in path cannot say.
 	SignedInAt *time.Time `json:"signed_in_at,omitempty"`
@@ -215,7 +216,8 @@ type authMethodsResponse struct {
 	LocalSetup bool `json:"local_setup"`
 	// Local says a local passphrase sign-in exists on this install (the first
 	// administrator has claimed it), so the console can offer the form.
-	Local bool `json:"local"`
+	Local        bool `json:"local"`
+	LocalPasskey bool `json:"local_passkey,omitempty"`
 }
 
 // authMethods publishes only boolean browser-bootstrap truth: which tenant login
@@ -229,6 +231,14 @@ func (a *API) authMethods(w http.ResponseWriter, r *http.Request) {
 	methods.ProviderPlane = a.providerPlaneAvailable
 	methods.LocalSetup = a.setupUnclaimed(r.Context())
 	methods.Local = a.localSignInAvailable(r.Context())
+	if methods.Local {
+		party, err := a.passkeyParty(r)
+		if err == nil {
+			if tenant, found, err := a.store.LocalSignInTenant(r.Context()); err == nil && found {
+				methods.LocalPasskey, _ = a.store.HasLocalPasskey(r.Context(), tenant, party.ID())
+			}
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	a.writeJSON(w, http.StatusOK, methods)
 }
@@ -1065,6 +1075,12 @@ func (a *API) authMe(w http.ResponseWriter, r *http.Request) {
 		Permissions: permissions,
 		Locale:      preferredWebLocale(r.Header.Get("Accept-Language")),
 	}
+	if sess.Source == "local" {
+		me.PasskeyEnrollment = "available"
+		if _, err := a.passkeyParty(r); err != nil {
+			me.PasskeyEnrollment = "server_name_required"
+		}
+	}
 	if sess.AuthTime > 0 {
 		at := time.Unix(sess.AuthTime, 0).UTC()
 		me.SignedInAt = &at
@@ -1493,6 +1509,12 @@ func (a *API) sessionFrom(r *http.Request) (auth.Session, bool) {
 		policy, err := a.store.LocalSigninPolicyFor(r.Context(), sess.TenantID)
 		if err != nil || !policy.Enabled || sess.LocalPolicyID != policy.LastDisabledID {
 			return auth.Session{}, false
+		}
+		if sess.LocalPasskeyID != "" {
+			active, err := a.store.LocalPasskeyRegistrationActive(r.Context(), sess.TenantID, sess.Subject, sess.LocalPasskeyID)
+			if err != nil || !active {
+				return auth.Session{}, false
+			}
 		}
 	}
 	if a.store != nil && sess.TenantID != "" && sess.Subject != "" {

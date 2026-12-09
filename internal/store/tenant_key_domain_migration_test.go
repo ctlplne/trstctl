@@ -16,6 +16,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/seal"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
@@ -30,6 +31,7 @@ func TestTenantKeyDomainCiphertextMigrationStagesAreFixed(t *testing.T) {
 		"vault_cubbyhole.sealed",
 		"slack_installs.sealed_bot_token",
 		"local_credentials.sealed_hash",
+		"local_passkeys.sealed_verifier",
 		"pam_recording_uploads.sealed",
 		"dynamic_secret_leases.sealed_preparation",
 		"dynamic_secret_leases.sealed_credential",
@@ -488,5 +490,82 @@ func TestStaticPreparationCiphertextDomainMigrationA267(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestLocalPasskeyVerifierRewrapPreservesItsRegistration(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	const subject = "passkey-rewrap-member"
+	const rp = "login.example.test"
+	const event = "passkey-source-event"
+	handle := bytes.Repeat([]byte{7}, 32)
+	id := []byte("test-public-credential-id")
+	now := time.Now().UTC()
+	deployment := migrationTestKEK(t, 0x71)
+	next := migrationTestKEK(t, 0x72)
+	domain := []byte("tenant-key-domain:passkey")
+	aad, err := projections.LocalPasskeyAAD(tenantA, subject, rp, event, id, handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear := []byte("authenticated public verifier fixture")
+	sealed, err := seal.Seal(deployment, clear, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "passkey-rewrap"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = st.WithTenant(context.Background(), tenantA, func(tx pgx.Tx) error {
+			return st.ApplyLocalCredentialRemovedTx(context.Background(), tx, tenantA, subject)
+		})
+	})
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		if err := st.ApplyTenantMemberUpsertedTx(ctx, tx, store.TenantMember{TenantID: tenantA, Subject: subject, CreatedAt: now, UpdatedAt: now, Source: "local", EventSequence: 1}); err != nil {
+			return err
+		}
+		if err := st.BindTenantMemberLoginSourceTx(ctx, tx, tenantA, subject, "local", ""); err != nil {
+			return err
+		}
+		if err := st.ApplyLocalCredentialSetTx(ctx, tx, tenantA, subject, store.LocalCredential{SourceSchema: 3, SourceEventID: "local-passphrase-fixture", SealedHash: sealed, SetAt: now}); err != nil {
+			return err
+		}
+		return st.ApplyLocalPasskeyRegisteredTx(ctx, tx, tenantA, subject, store.LocalPasskey{RegistrationSequence: 2, RPID: rp, UserHandle: handle, CredentialID: id, SourceEventID: event, SealedVerifier: sealed, RegisteredAt: now})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rewrite, err := tenantseal.NewHistoryRewrapper(deployment, next, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stage = "local_passkeys.sealed_verifier"
+	changed, err := st.RewriteTenantKeyDomainCiphertextStage(ctx, tenantA, stage, func(old []byte) ([]byte, bool, error) { return rewrite.Transform("postgres."+stage, 1, old) })
+	if err != nil || changed != 1 {
+		t.Fatalf("changed=%d err=%v", changed, err)
+	}
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		got, key, ok, err := st.LocalPasskeyForAssertionTx(ctx, tx, tenantA, rp, id)
+		if err != nil {
+			return err
+		}
+		if !ok || got != subject || key.SourceEventID != event {
+			t.Fatal("registration binding lost after rewrap")
+		}
+		opened, err := seal.OpenDomain(next, key.SealedVerifier, aad, domain)
+		if err != nil || !bytes.Equal(opened, clear) {
+			t.Fatalf("could not verify migrated public key: %v", err)
+		}
+		other, err := projections.LocalPasskeyAAD(tenantA, subject, rp, "later-event", id, handle)
+		if err != nil {
+			return err
+		}
+		if _, err := seal.OpenDomain(next, key.SealedVerifier, other, domain); err == nil {
+			t.Fatal("migrated key accepted another source event")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

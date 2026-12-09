@@ -33,12 +33,22 @@ func (s *Store) LocalSigninPolicyFor(ctx context.Context, tenantID string) (Loca
 // LockLocalSigninSettingTx serializes the first change too, when no row
 // exists to lock yet. The event and its projection commit under this fence.
 func (s *Store) LockLocalSigninSettingTx(ctx context.Context, tx pgx.Tx, tenantID string) (bool, error) {
+	policy, err := s.LockLocalSigninPolicyTx(ctx, tx, tenantID)
+	return policy.Enabled, err
+}
+
+// LockLocalSigninPolicyTx returns the enabled setting and the last disabling
+// event under one fence, including for a tenant that still uses the default.
+func (s *Store) LockLocalSigninPolicyTx(ctx context.Context, tx pgx.Tx, tenantID string) (LocalSigninPolicy, error) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "local-signin-policy/"+tenantID); err != nil {
-		return false, err
+		return LocalSigninPolicy{}, err
 	}
-	var enabled bool
-	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT enabled FROM tenant_local_signin_policy WHERE tenant_id=$1), true)`, tenantID).Scan(&enabled)
-	return enabled, err
+	var policy LocalSigninPolicy
+	err := tx.QueryRow(ctx, `SELECT enabled,last_disabled_id FROM tenant_local_signin_policy WHERE tenant_id=$1`, tenantID).Scan(&policy.Enabled, &policy.LastDisabledID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LocalSigninPolicy{Enabled: true}, nil
+	}
+	return policy, err
 }
 
 func (s *Store) ApplyLocalSigninPolicyTx(ctx context.Context, tx pgx.Tx, tenantID, eventID string, seq uint64, enabled bool) error {

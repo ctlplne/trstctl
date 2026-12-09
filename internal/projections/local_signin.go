@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -136,7 +137,7 @@ type LocalResetConsumed struct {
 }
 
 func init() {
-	for _, t := range []string{EventLocalResetIssued, EventLocalResetConsumed, EventLocalCredentialSet, EventLocalCredentialRemoved, EventLocalSignInSucceeded, EventLocalSignInFailuresSummary} {
+	for _, t := range []string{EventLocalWebAuthnRegistered, EventLocalWebAuthnUsed, EventLocalWebAuthnCounterWarning, EventLocalResetIssued, EventLocalResetConsumed, EventLocalCredentialSet, EventLocalCredentialRemoved, EventLocalSignInSucceeded, EventLocalSignInFailuresSummary} {
 		knownSchemaVersions[t] = map[int]bool{1: true}
 	}
 	knownSchemaVersions[EventLocalCredentialSet][LocalCredentialSetSealedSchemaVersion] = true
@@ -153,16 +154,19 @@ func (p *Projector) applyLocalSignInTx(ctx context.Context, tx pgx.Tx, e events.
 			if err := decode(e, &pl); err != nil {
 				return true, err
 			}
-			return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, store.LocalCredential{SourceSchema: schema, SourceEventID: e.ID, Hash: pl.Hash, ChangeDigest: pl.ChangeDigest, SetAt: pl.SetAt})
+			return true, p.applyLocalCredentialAndRecoveryTx(ctx, tx, e, pl.Subject, pl.Reason, store.LocalCredential{SourceSchema: schema, SourceEventID: e.ID, Hash: pl.Hash, ChangeDigest: pl.ChangeDigest, SetAt: pl.SetAt})
 		}
 		var pl LocalCredentialSet
 		if err := decode(e, &pl); err != nil {
 			return true, err
 		}
-		return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, store.LocalCredential{SourceSchema: schema, SourceEventID: e.ID, SealedHash: pl.SealedHash, ChangeDigest: pl.ChangeDigest, SetAt: pl.SetAt})
+		return true, p.applyLocalCredentialAndRecoveryTx(ctx, tx, e, pl.Subject, pl.Reason, store.LocalCredential{SourceSchema: schema, SourceEventID: e.ID, SealedHash: pl.SealedHash, ChangeDigest: pl.ChangeDigest, SetAt: pl.SetAt})
 	case EventLocalCredentialRemoved:
 		var pl LocalCredentialRemoved
 		if err := decode(e, &pl); err != nil {
+			return true, err
+		}
+		if err := p.store.RevokeLocalPasskeysTx(ctx, tx, e.TenantID, privacy.SubjectRef(e.TenantID, pl.Subject), e.Sequence); err != nil {
 			return true, err
 		}
 		return true, p.store.ApplyLocalCredentialRemovedTx(ctx, tx, e.TenantID, pl.Subject)
@@ -185,7 +189,17 @@ func (p *Projector) applyLocalSignInTx(ctx context.Context, tx pgx.Tx, e events.
 		var pl LocalSignInFailuresSummary
 		return true, decode(e, &pl)
 	}
-	return false, nil
+	return p.applyLocalPasskeyTx(ctx, tx, e)
+}
+
+func (p *Projector) applyLocalCredentialAndRecoveryTx(ctx context.Context, tx pgx.Tx, e events.Event, subject, reason string, c store.LocalCredential) error {
+	if err := p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, subject, c); err != nil {
+		return err
+	}
+	if reason == LocalCredentialReasonReset {
+		return p.store.RevokeLocalPasskeysTx(ctx, tx, e.TenantID, privacy.SubjectRef(e.TenantID, subject), e.Sequence)
+	}
+	return nil
 }
 
 // localSignInPrivacyPolicies classifies every field. The subject is a user name,
@@ -205,6 +219,14 @@ func localSignInPrivacyPoliciesFor(version int) map[string]events.PrivacyEventPo
 		credField = "/sealed_hash"
 	}
 	return map[string]events.PrivacyEventPolicy{
+		EventLocalWebAuthnRegistered: privacyRules(
+			privacyRule("/subject", exact), privacyRule("/rp_id", opaque), privacyRule("/credential_id", opaque), privacyRule("/user_handle", opaque),
+			privacyRule("/sealed_verifier", opaque), privacyRule("/counter", opaque), privacyRule("/registered_at", opaque)),
+		EventLocalWebAuthnUsed: privacyRules(
+			privacyRule("/subject", exact), privacyRule("/rp_id", opaque), privacyRule("/credential_id", opaque),
+			privacyRule("/registration_id", opaque), privacyRule("/counter", opaque), privacyRule("/used_at", opaque)),
+		EventLocalWebAuthnCounterWarning: privacyRules(
+			privacyRule("/subject", exact), privacyRule("/registration_id", opaque), privacyRule("/previous", opaque), privacyRule("/observed", opaque), privacyRule("/at", opaque)),
 		EventLocalCredentialSet: privacyRules(
 			privacyRule("/subject", exact), privacyRule(credField, opaque), privacyRule("/set_at", opaque),
 			privacyRule("/reason", opaque), privacyRule("/change_digest", opaque)),
@@ -233,6 +255,9 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 }
 
 func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
+	shapes[privacyEventPolicyKey{EventLocalWebAuthnRegistered, 1}] = privacyPayloadShape[LocalPasskeyRegistered]()
+	shapes[privacyEventPolicyKey{EventLocalWebAuthnUsed, 1}] = privacyPayloadShape[LocalPasskeyUsed]()
+	shapes[privacyEventPolicyKey{EventLocalWebAuthnCounterWarning, 1}] = privacyPayloadShape[LocalPasskeyCounterWarning]()
 	shapes[privacyEventPolicyKey{EventLocalCredentialSet, 1}] = privacyPayloadShape[localCredentialSetV1]()
 	for _, v := range []int{LocalCredentialSetSealedSchemaVersion, LocalCredentialSetEventBoundSchemaVersion} {
 		shapes[privacyEventPolicyKey{EventLocalCredentialSet, v}] = privacyPayloadShape[LocalCredentialSet]()

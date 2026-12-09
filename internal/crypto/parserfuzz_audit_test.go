@@ -110,6 +110,10 @@ func TestEveryUntrustedParserIsFuzzed(t *testing.T) {
 		"FuzzVerifyTPMCustodyEvidence":           "retained device-bound custody evidence re-verified offline (deviceattest/tpm.go)",
 	})
 
+	requireFuzzFuncByName(t, "passkey", map[string]string{
+		"FuzzWebAuthnCeremonies": "WebAuthn registration and assertion responses accepted by the local administrator sign-in",
+	})
+
 	// The cloud instance-identity attesters parse the same untrusted CMS family at
 	// their pre-verification entry point (Attest). VerifyCMSSignature is fuzzed at
 	// the boundary above; require the end-to-end attester harnesses too so the JSON

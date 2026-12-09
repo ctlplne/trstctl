@@ -232,12 +232,24 @@ multi-organization deployment: nothing is registered and no link is issued.
 
 On the host, run `trstctl admin local-signin reset <username>`. It prints a
 single-use link (valid 60 minutes) that sets a new passphrase and ends the account's
-sessions; with the bundled PostgreSQL or the embedded event store, stop the service
-first, as for `trstctl token create`. This is also the way back in when an
+sessions. Run it as the installation owner. A running control plane handles the
+command over its local socket. A stopped installation uses its local store. This is also the way back in when an
 attacker has used up the sign-in budget for browsers that have never signed in
 (a browser that signed in before is not affected); waiting out the hour works too.
 The [configuration reference](configuration.md#local-sign-in-the-first-administrator)
 has the details.
+
+#### Add a passkey for this server
+
+After signing in with your local passphrase, open **Account and preferences**
+and choose **Add a passkey**. Follow the browser prompt to unlock your
+authenticator. The next time you open this console, choose **Sign in with a
+passkey**. Registration needs a sign-in from the last 15 minutes.
+
+Use the console’s HTTPS hostname or localhost. An IP address supports
+passphrase sign-in. If your server name changes, sign in with your passphrase
+at the new name and add a passkey there. A host-issued passphrase reset retires
+the account’s previously registered passkeys when the reset is completed.
 
 #### Claim the install
 

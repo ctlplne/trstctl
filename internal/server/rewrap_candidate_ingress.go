@@ -268,6 +268,19 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 			}
 		}
 		return nil
+	case projections.EventLocalWebAuthnRegistered:
+		if event.SchemaVersion != events.DefaultSchemaVersion {
+			return fmt.Errorf("server: unsupported passkey registration schema")
+		}
+		var registration projections.LocalPasskeyRegistered
+		if err := decodeSealedIngressPayload(event.Data, &registration); err != nil {
+			return err
+		}
+		aad, err := projections.LocalPasskeyAAD(event.TenantID, registration.Subject, registration.RPID, event.ID, registration.CredentialID, registration.UserHandle)
+		if err != nil {
+			return err
+		}
+		return check(registration.SealedVerifier, aad)
 	case projections.EventLocalCredentialSet:
 		if event.SchemaVersion != projections.LocalCredentialSetSealedSchemaVersion && event.SchemaVersion != projections.LocalCredentialSetEventBoundSchemaVersion {
 			return fmt.Errorf("server: local credential ingress schema is unsupported")
