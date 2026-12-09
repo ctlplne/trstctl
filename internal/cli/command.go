@@ -238,6 +238,11 @@ var coreCommandTable = []Command{
 	{Name: []string{"kubernetes", "trust-rollouts", "get"}, Method: "GET", Path: "/api/v1/kubernetes/trust-rollouts/{id}", Summary: "Show a TrustBundle rollout and each cluster's verified state"},
 	{Name: []string{"kubernetes", "trust-rollouts", "pause"}, Method: "POST", Path: "/api/v1/kubernetes/trust-rollouts/{id}/pause", Summary: "Pause a TrustBundle rollout before its canary gate"},
 	{Name: []string{"kubernetes", "trust-rollouts", "resume"}, Method: "POST", Path: "/api/v1/kubernetes/trust-rollouts/{id}/resume", Summary: "Resume a paused TrustBundle rollout"},
+	{Name: []string{"setup", "checklist", "show"}, Method: "GET", Path: "/api/v1/setup/checklist", Summary: "Read this tenant's first-run choices, backup confirmation and completion status"},
+	{Name: []string{"setup", "checklist", "completion"}, Method: "PUT", Path: "/api/v1/setup/checklist/completion", Body: bodyFile, Summary: "Finish or reopen the tenant setup guide with a JSON completed boolean"},
+	{Name: []string{"setup", "issuer", "set"}, Method: "PUT", Path: "/api/v1/setup/checklist/issuer", Body: bodyFile, Summary: "Choose an exact private or external issuer by ID, or defer the first-run choice"},
+	{Name: []string{"setup", "key-backup", "confirm"}, Method: "POST", Path: "/api/v1/setup/key-backup/confirm", Body: bodyFile, Summary: "Confirm that the administrator stored the installation's deployment-key backup"},
+	{Name: []string{"tenant", "name", "set"}, Method: "PUT", Path: "/api/v1/tenant/name", Body: bodyFile, Summary: "Set the organization name displayed to this tenant's operators"},
 	{Name: []string{"setup", "protocols", "status"}, Method: "GET", Path: "/api/v1/setup/protocols", Summary: "Show the tenant-bound eval protocol profile status"},
 	{Name: []string{"setup", "protocols", "activate"}, Method: "POST", Path: "/api/v1/setup/protocols/activate", Body: bodyNone, Summary: "Activate the tenant-bound eval protocol profile"},
 

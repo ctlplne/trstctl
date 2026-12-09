@@ -82,6 +82,24 @@ Production deployments should use the operator-managed CA bundle for
 `server.tls.mode=file`. The CLI deliberately has no switch that disables
 certificate verification.
 
+## First-run checklist
+
+Read the current tenant's setup decisions with `trstctl-cli setup checklist show`.
+Use an authenticated tenant administrator credential for changes. The command
+reads the JSON body with `-f <file>` or `-f -` for standard input. Keep the same
+`--idempotency-key` when retrying the same change.
+
+| Command | JSON body |
+| --- | --- |
+| `trstctl-cli tenant name set` | `{"name":"Platform Engineering"}` |
+| `trstctl-cli setup issuer set` | `{"source":"external","id":"<registered-issuer-id>"}`, `{"source":"private","id":"<active-root-id>"}`, or `{"source":"deferred"}` |
+| `trstctl-cli setup key-backup confirm` | `{"confirmed":true}` after storing the deployment-key backup |
+| `trstctl-cli setup checklist completion` | `{"completed":true}` to finish, or `{"completed":false}` to reopen the guide |
+
+Selecting an authority also requires permission to request certificates from
+that issuer. Backup confirmation records the operator's acknowledgement.
+Use the installation's host key-backup command to make the backup itself.
+
 ## Output and exit codes
 
 Responses are pretty-printed JSON on stdout. Exit code is **0** on success, **1**
