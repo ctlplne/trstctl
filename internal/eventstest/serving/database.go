@@ -67,6 +67,13 @@ func (db *Databases) start() {
 // owned database. Replays and tests cannot read another fixture's state.
 func (db *Databases) Open(t testing.TB) *store.Store {
 	t.Helper()
+	return db.NewDatabase(t)()
+}
+
+// NewDatabase creates one isolated database and returns an opener for successive
+// process lifetimes. Each call owns fresh pools for that same database.
+func (db *Databases) NewDatabase(t testing.TB) func() *store.Store {
+	t.Helper()
 	db.once.Do(db.start)
 	if db.err != nil {
 		t.Fatalf("start test PostgreSQL (a disposable external cluster can use TRSTCTL_TEST_POSTGRES_ADMIN_URL): %v", db.err)
@@ -98,19 +105,30 @@ func (db *Databases) Open(t testing.TB) *store.Store {
 	query.Del("dbname")
 	query.Del("database")
 	target.RawQuery = query.Encode()
-	st, err := store.Open(t.Context(), target.String())
+	// Check the actual server destination before migration, even when the
+	// supplied URL carries connection overrides. This needs no bypass-RLS pool.
+	dsn := target.String()
+	probe, err := pgx.Connect(t.Context(), dsn)
 	if err != nil {
-		t.Fatal("cannot open the isolated test database")
+		t.Fatal("cannot connect to the newly created database")
 	}
-	t.Cleanup(st.Close)
 	var connected string
-	if err := st.SystemPool().QueryRow(t.Context(), "SELECT current_database()").Scan(&connected); err != nil || connected != name {
+	probeErr := probe.QueryRow(t.Context(), "SELECT current_database()").Scan(&connected)
+	if err := errors.Join(probeErr, probe.Close(t.Context())); err != nil || connected != name {
 		t.Fatal("test PostgreSQL did not connect to the newly created database")
 	}
-	if err := st.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
+	return func() *store.Store {
+		t.Helper()
+		st, err := store.Open(t.Context(), dsn)
+		if err != nil {
+			t.Fatal("cannot open the isolated test database")
+		}
+		t.Cleanup(st.Close)
+		if err := st.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return st
 	}
-	return st
 }
 
 // TenantLog opens the installed admission path in an isolated store and records

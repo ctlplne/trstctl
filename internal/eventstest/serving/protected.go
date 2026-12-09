@@ -61,6 +61,13 @@ func NewLocalSource(t testing.TB, st *store.Store, nats config.NATS) *LocalSourc
 	return &LocalSource{store: st, config: cfg, deployment: deployment, audit: audit}
 }
 
+// WithStore retains the source files and keys when a restarted service opens
+// new connections to the same test database.
+func (s LocalSource) WithStore(st *store.Store) *LocalSource {
+	s.store = st
+	return &s
+}
+
 // Open begins a source lifetime. Close it before opening another against the
 // same directories. Test cleanup also closes the most recent lifetime.
 func (s *LocalSource) Open(t testing.TB, options ...projections.Option) (*events.Log, func()) {
