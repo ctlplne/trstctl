@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,12 +13,13 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -77,6 +79,9 @@ func TestServedMemberRoleNarrowingDeniesCookieDuringProjectionGap(t *testing.T) 
 		}
 	}
 	defer clearFault()
+	// Ingress stages the member projection before publication. Fail the real
+	// commit after the broker acknowledgment so the retained role change
+	// fences the old cookie while the membership row is still stale.
 	_, err = st.SystemPool().Exec(ctx, fmt.Sprintf(`
 		CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
@@ -85,7 +90,8 @@ func TestServedMemberRoleNarrowingDeniesCookieDuringProjectionGap(t *testing.T) 
 			END IF;
 			RETURN NEW;
 		END $$;
-		CREATE TRIGGER %s BEFORE INSERT OR UPDATE ON tenant_members
+		CREATE CONSTRAINT TRIGGER %s AFTER INSERT OR UPDATE ON tenant_members
+		DEFERRABLE INITIALLY DEFERRED
 		FOR EACH ROW EXECUTE FUNCTION %s()`, function, tenantID, subject, trigger, function))
 	if err != nil {
 		t.Fatalf("install owned role fault: %v", err)
@@ -209,8 +215,25 @@ func TestServedMemberRoleNarrowingDeniesCookieDuringProjectionGap(t *testing.T) 
 	}
 	// The same source event may already exist when offboarding wins projection.
 	// Its later replay must not reactivate the offboarded subject.
-	if _, err := srv.log.Append(ctx, first.Event); err != nil {
-		t.Fatalf("append pending role source: %v", err)
+	rollback := errors.New("owned rollback after role source acknowledgment")
+	err = srv.store.WithPrivacyRecoveryBarrier(ctx, tenantID, "member role recovery test", func(fenced context.Context) error {
+		return srv.store.WithTenantEvent(fenced, tenantID, func(owned context.Context, _ pgx.Tx) error {
+			if _, err := srv.log.Append(owned, first.Event); err != nil {
+				return err
+			}
+			return rollback
+		})
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatalf("retain role source then roll back its projection: %v", err)
+	}
+	retainedRole, found, err := srv.log.EventByID(ctx, first.Event.ID)
+	if err != nil || !found || retainedRole.ID != first.Event.ID {
+		t.Fatalf("rolled-back role command has no retained first-writer event: found=%t err=%v", found, err)
+	}
+	pending, err := srv.store.ListPendingTenantMemberUpsertCommands(ctx, tenantID, 2)
+	if err != nil || len(pending) != 1 || pending[0].Event.ID != first.Event.ID {
+		t.Fatalf("pending role commands after post-ack rollback=%d err=%v, want exact first writer", len(pending), err)
 	}
 	if code, body := doBearer(t, ts, http.MethodPost, "/api/v1/access/members/"+retrySubject+"/offboard",
 		admin, "qa-role-after-append-offboard", map[string]string{"reason": "urgent QA offboard"}); code != http.StatusOK {
