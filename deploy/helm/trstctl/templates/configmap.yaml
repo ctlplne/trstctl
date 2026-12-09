@@ -103,6 +103,13 @@ data:
   # Sealed-at-rest secrets + stable issuing CA + tamper-evident audit chain.
   TRSTCTL_SECRETS_KEK_FILE: "/etc/trstctl/kek/kek.bin"
   TRSTCTL_AUTH_SESSION_SECRET_FILE: "/etc/trstctl/session/{{ with .Values.session }}{{ .existingSecretKey | default "session.secret" }}{{ else }}session.secret{{ end }}"
+  TRSTCTL_SETUP_LINK_FILE: "/data/setup/first-admin-link.txt"
+  {{- with .Values.setup }}
+  TRSTCTL_SETUP_FIRST_RUN: {{ .firstRun | default "auto" | quote }}
+  {{- if and (ne (.firstRun | default "auto") "off") .existingSecret }}
+  TRSTCTL_SETUP_SECRET_FILE: "/etc/trstctl/setup/claim-code"
+  {{- end }}
+  {{- end }}
   TRSTCTL_CA_CERT_FILE: "/data/ca/issuing-ca.crt"
   TRSTCTL_AUDIT_SIGNING_KEY_FILE: "/data/audit/audit-signing.key"
   TRSTCTL_PROTOCOLS_RA_KEY_FILE: "/data/protocols/ra-transport.key"

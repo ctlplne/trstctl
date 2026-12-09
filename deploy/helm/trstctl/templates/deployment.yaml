@@ -5,6 +5,14 @@
        the mode on every helm template/install. */ -}}
 {{- include "trstctl.requiredInputs.guard" . -}}
 {{- include "trstctl.signer.guardMode" . -}}
+{{- $setupSecret := "" -}}
+{{- $setupKey := "claim-code" -}}
+{{- with .Values.setup -}}
+{{- if ne (.firstRun | default "auto") "off" -}}
+{{- $setupSecret = .existingSecret | default "" -}}
+{{- $setupKey = .existingSecretKey | default "claim-code" -}}
+{{- end -}}
+{{- end -}}
 {{- $signerAuthKey := "sign-auth.bin" -}}
 {{- $kmsWrapSecret := "" -}}
 {{- with .Values.externalKMS }}{{- if .enabled }}{{- if .adapterConfigSecret }}{{- $kmsWrapSecret = .adapterConfigSecret }}{{- end }}{{- end }}{{- end }}
@@ -246,6 +254,11 @@ spec:
             - name: kek
               mountPath: /etc/trstctl/kek
               readOnly: true
+            {{- if $setupSecret }}
+            - name: first-admin-code
+              mountPath: /etc/trstctl/setup
+              readOnly: true
+            {{- end }}
             - name: session-secret
               mountPath: /etc/trstctl/session
               readOnly: true
@@ -311,6 +324,15 @@ spec:
           secret:
             secretName: {{ include "trstctl.kekSecretName" . }}
             defaultMode: 0440
+        {{- if $setupSecret }}
+        - name: first-admin-code
+          secret:
+            secretName: {{ $setupSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ $setupKey | quote }}
+                path: claim-code
+        {{- end }}
         - name: session-secret
           secret:
             secretName: {{ include "trstctl.sessionSecretName" . }}

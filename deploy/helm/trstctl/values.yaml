@@ -266,6 +266,13 @@ session:
   existingSecretKey: session.secret
   generate: true
 
+# First administrator on a new install without an identity provider. To preseed
+# the claim, reference an operator-managed Secret containing the setup code.
+setup:
+  firstRun: "auto"
+  existingSecret: ""
+  existingSecretKey: claim-code
+
 # The control plane persists the issuing CA cert + legacy migration path under /data;
 # the signer persists its sealed CA + audit-evidence key store. Both need stable
 # storage so a restart preserves the issuing CA (R3.2) and audit identity (R2.1).

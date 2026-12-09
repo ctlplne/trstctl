@@ -98,6 +98,12 @@ kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl --re
 Reach the console through the hostname covered by `tls.existingSecret`; never
 turn off certificate verification to force a localhost port-forward to work.
 
+## First administrator
+
+On a fresh installation without an identity provider, port-forward the service and follow the first-administrator instructions in `helm get notes <release> -n <namespace>`. By default the control plane writes a one-time link to its shared data volume. Retrieve the link from a control-plane pod with the command in the release notes.
+
+For automated installation, generate a 26-character random Crockford base32 code in private storage, following the entropy requirements in the configuration reference. Create a Kubernetes Secret from that file and set `setup.existingSecret` to its name. The default key is `claim-code`. Select a different key with `setup.existingSecretKey`. Every control-plane pod reads the same code from a read-only volume. Open `/setup` over verified TLS and enter the code. It expires 24 hours after the first boot that reads it. After a successful claim, remove the Secret reference from the release on upgrade before deleting the Secret. Set `setup.firstRun: "off"` for an installation where the operator manages tenant creation. [Configuration reference](../../../docs/configuration.md)
+
 ## Key values
 
 | Key | Default | Notes |

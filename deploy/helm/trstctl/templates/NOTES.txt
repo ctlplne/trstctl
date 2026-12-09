@@ -13,8 +13,24 @@ Topology:
 Reach the API/UI (in-cluster):
 
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "trstctl.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
-  # then open https://localhost:{{ .Values.service.port }} (self-signed if tls.mode=internal; use -k)
+  # Open https://localhost:{{ .Values.service.port }}. For internal TLS, verify the server certificate fingerprint through the cluster before trusting it.
 
+{{- $setup := .Values.setup }}
+{{- if or (not $setup) (ne ($setup.firstRun | default "auto") "off") }}
+First administrator on a new installation without an identity provider
+
+{{- if and $setup $setup.existingSecret }}
+  Open https://localhost:{{ .Values.service.port }}/setup and enter the code held in
+  Secret {{ $setup.existingSecret }}, key {{ $setup.existingSecretKey | default "claim-code" }}.
+  The code expires 24 hours after the first boot that reads it. A completed claim consumes it.
+{{- else }}
+  Retrieve the one-time link from the control plane in a private terminal, then open it
+  over the port-forward. The command also prints the built-in TLS certificate fingerprint.
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "trstctl.fullname" . }} -c trstctl -- /usr/local/bin/trstctl setup-link
+{{- end }}
+
+{{ end -}}
 Check readiness:
 
   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "trstctl.fullname" . }}
