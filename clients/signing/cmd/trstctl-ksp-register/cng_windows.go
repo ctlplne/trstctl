@@ -67,6 +67,11 @@ func (p platform) proc(dll, name string) (*syscall.LazyProc, error) {
 	return proc, nil
 }
 
+// call accepts native pointers converted to uintptr directly in its argument
+// list. Like LazyProc.Call, it must keep their Go storage alive at a stable
+// address, including while resolving the procedure before entering Windows.
+//
+//go:uintptrescapes
 func (p platform) call(dll, name string, args ...uintptr) (ntstatus, error) {
 	proc, err := p.proc(dll, name)
 	if err != nil {
