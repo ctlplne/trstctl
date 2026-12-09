@@ -169,3 +169,38 @@ func TestSoakGateCarriesSpineBurstEvidenceIntoTrendReport(t *testing.T) {
 		t.Fatalf("input_evidence summary lost replay/outbox receipt: %+v", summary)
 	}
 }
+
+func TestControlledBacklogAndServingWindowsEachEnforceTheThresholds(t *testing.T) {
+	healthy := perf.SyntheticHealthySeries(10, time.Minute)
+	leaking := append([]perf.SoakSample(nil), healthy...)
+	leaking[3].OutboxLagItems = perf.DefaultSoakThresholds().MaxOutboxLagItems + 100
+	one, err := perf.AnalyzeSoak("single", healthy, perf.DefaultSoakThresholds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name             string
+		serving, control []perf.SoakSample
+		healthy          bool
+	}{
+		{"healthy", healthy, healthy, true}, {"serving leak", leaking, healthy, false}, {"control leak", healthy, leaking, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			report, err := analyzeSeries("test", c.serving, c.control, nil)
+			if err != nil || report.Summary.OK != c.healthy {
+				t.Fatalf("verdict %+v: %v", report.Summary, err)
+			}
+			if len(report.Trends) != 2*len(one.Trends) {
+				t.Fatal("missing trends for one source")
+			}
+		})
+	}
+	if _, err := analyzeSeries("test", healthy, healthy[:9], nil); err == nil {
+		t.Fatal("accepted missing control sample")
+	}
+	shifted := append([]perf.SoakSample(nil), healthy...)
+	shifted[4].T = shifted[4].T.Add(time.Second)
+	if _, err := analyzeSeries("test", healthy, shifted, nil); err == nil {
+		t.Fatal("accepted mismatched control window")
+	}
+}

@@ -6,7 +6,13 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/server"
 )
 
 type SoakCaptureOptions struct {
@@ -16,13 +22,22 @@ type SoakCaptureOptions struct {
 	LoadSamples int
 	Sleep       bool
 	Sampler     SoakMetricSampler
+	// BacklogProbe drives a separately provisioned, controlled backlog. Its
+	// readings share the workload timestamps but have their own verdict.
+	BacklogProbe SoakMetricSampler
+	// OnSample observes completed workload windows, including the last, before
+	// returning the complete series. No incomplete window reaches it.
+	OnSample func(completed, total int, sample SoakSample)
 }
 
+const ServingSoakSource = "served-routes+embedded-postgres+embedded-jetstream+outbox+metrics+signer-rpc/same-serving-stack"
+
 type SoakSeries struct {
-	Profile     string       `json:"profile"`
-	Source      string       `json:"source"`
-	GeneratedAt string       `json:"generated_at"`
-	Samples     []SoakSample `json:"samples"`
+	Profile           string       `json:"profile"`
+	Source            string       `json:"source"`
+	GeneratedAt       string       `json:"generated_at"`
+	Samples           []SoakSample `json:"samples"`
+	ControlledBacklog []SoakSample `json:"controlled_backlog,omitempty"`
 }
 
 type SoakMetricSampler interface {
@@ -63,16 +78,6 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 	if opts.LoadSamples <= 0 {
 		opts.LoadSamples = 8
 	}
-	sampler := opts.Sampler
-	if sampler == nil {
-		sampler = processSoakSampler{}
-	}
-	source := liveStackProfile
-	if named, ok := sampler.(SoakMetricSource); ok {
-		if s := named.SoakMetricSource(); s != "" {
-			source = s
-		}
-	}
 	// The same bounded startup allowance applies to both live-load and soak
 	// correctness runs. Race and repository-wide coverage instrumentation can
 	// spend most of the default 90 seconds starting the signer and embedded
@@ -83,16 +88,35 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	stack, err := startLiveEvalStack(ctx)
+	pools := bulkhead.Default()
+	stack, err := startLiveEvalStack(ctx, func(d *server.Deps) { d.Bulkhead = pools })
 	if err != nil {
+		pools.Close()
 		return SoakSeries{}, err
 	}
 	defer stack.Close()
+	// Run the deployment's durable projection consumer throughout the load.
+	// Its own work advances the checkpoint that the sampler subsequently reads.
+	tailCtx, stopTail := context.WithCancel(context.Background())
+	tailDone := make(chan struct{})
+	go func() {
+		defer close(tailDone)
+		stack.srv.RunProjectionTail(tailCtx)
+	}()
+	defer func() { stopTail(); <-tailDone }()
 	ops, _, err := stack.servedHotPaths()
 	if err != nil {
 		return SoakSeries{}, err
 	}
 
+	sampler := opts.Sampler
+	source := liveStackProfile
+	if sampler == nil {
+		sampler = stack
+		source = ServingSoakSource
+	} else if named, ok := sampler.(SoakMetricSource); ok && named.SoakMetricSource() != "" {
+		source = named.SoakMetricSource()
+	}
 	series := SoakSeries{
 		Profile:     opts.Profile,
 		Source:      source,
@@ -111,7 +135,7 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 			previousStart = time.Now()
 			sampleTime = previousStart.UTC()
 		}
-		sample, queueRejects, err := captureOneSoakSample(sampleTime, ops, opts.LoadSamples, sampler)
+		sample, queueRejects, err := captureOneSoakSample(sampleTime, ops, opts.LoadSamples, sampler, opts.BacklogProbe)
 		if err != nil {
 			return SoakSeries{}, err
 		}
@@ -119,7 +143,24 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 		if sample.QueueRejects < queueRejectsTotal {
 			sample.QueueRejects = queueRejectsTotal
 		}
+		if opts.BacklogProbe != nil {
+			probe, err := opts.BacklogProbe.CaptureSoakMetrics(0)
+			if err != nil {
+				return SoakSeries{}, fmt.Errorf("capture controlled backlog: %w", err)
+			}
+			controlled := sample.withSpineMetrics(probe)
+			controlled.QueueRejects = max(controlled.QueueRejects, queueRejectsTotal)
+			series.ControlledBacklog = append(series.ControlledBacklog, controlled)
+		}
+		if opts.Sampler == nil {
+			for _, pool := range pools.Stats() {
+				sample.QueueRejects += float64(pool.Rejected)
+			}
+		}
 		series.Samples = append(series.Samples, sample)
+		if opts.OnSample != nil {
+			opts.OnSample(len(series.Samples), opts.Samples, sample)
+		}
 	}
 	return series, nil
 }
@@ -131,7 +172,7 @@ func soakWindowDelay(step, work time.Duration) time.Duration {
 	return max(0, step-work)
 }
 
-func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int, sampler SoakMetricSampler) (SoakSample, float64, error) {
+func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int, sampler, probe SoakMetricSampler) (SoakSample, float64, error) {
 	phase, err := StartBoundedRejectionPhase()
 	if err != nil {
 		return SoakSample{}, 0, err
@@ -160,6 +201,13 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 		}
 	}
 	rm := captureResourceMetrics(projectionLag)
+	rss, _, err := processMemoryBytes(os.Getpid())
+	if err != nil || rss == 0 {
+		return SoakSample{}, 0, fmt.Errorf("perf soak: read control-plane resident memory: bytes=%d error=%v", rss, err)
+	}
+	if observer, ok := probe.(SoakBackpressureObserver); ok {
+		observer.ObserveSoakBackpressure(phase.Stats())
+	}
 	if observer, ok := sampler.(SoakBackpressureObserver); ok {
 		observer.ObserveSoakBackpressure(phase.Stats())
 	}
@@ -175,39 +223,71 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 		metrics.ProjectionLagEvents = float64(projectionLag)
 	}
 	if metrics.StorageBytes <= 0 {
-		metrics.StorageBytes = float64(rm.HeapInuseBytes + rm.StackInuseBytes)
+		return SoakSample{}, 0, fmt.Errorf("perf soak: sampler did not return datastore storage")
 	}
 	sample := SoakSample{
-		T:                   t,
-		RSSBytes:            float64(rm.MemorySysBytes),
-		HeapBytes:           float64(rm.HeapInuseBytes),
-		Goroutines:          float64(rm.Goroutines),
-		OpenFDs:             float64(rm.OpenFDs),
-		DBPoolInUse:         metrics.DBPoolInUse,
-		DBPoolSize:          metrics.DBPoolSize,
-		QueueRejects:        metrics.QueueRejects,
-		SignerRestarts:      metrics.SignerRestarts,
-		ProjectionLagEvents: metrics.ProjectionLagEvents,
-		OutboxLagItems:      metrics.OutboxLagItems,
-		StorageBytes:        metrics.StorageBytes,
-		P95MS:               p95,
-		P99MS:               p99,
+		T:          t,
+		RSSBytes:   float64(rss),
+		HeapBytes:  float64(rm.HeapInuseBytes),
+		Goroutines: float64(rm.Goroutines),
+		OpenFDs:    float64(rm.OpenFDs),
+		P95MS:      p95,
+		P99MS:      p99,
 		// Recorded only; no soak threshold reads them.
 		IssuanceRequests:      issuanceRequests,
 		IssuanceRatePerSecond: issuanceRate,
 	}
+	sample = sample.withSpineMetrics(metrics)
 	if normalizer, ok := sampler.(SoakSampleNormalizer); ok {
 		sample = normalizer.NormalizeSoakSample(sample)
 	}
 	return sample, queueRejects, nil
 }
 
-type processSoakSampler struct{}
+func (s SoakSample) withSpineMetrics(m SoakMetricSnapshot) SoakSample {
+	s.DBPoolInUse, s.DBPoolSize = m.DBPoolInUse, m.DBPoolSize
+	s.StorageBytes, s.SignerRestarts = m.StorageBytes, m.SignerRestarts
+	s.ProjectionLagEvents, s.OutboxLagItems = m.ProjectionLagEvents, m.OutboxLagItems
+	s.QueueRejects = m.QueueRejects
+	return s
+}
 
-func (processSoakSampler) CaptureSoakMetrics(projectionLagHint int) (SoakMetricSnapshot, error) {
-	rm := captureResourceMetrics(projectionLagHint)
+// CaptureSoakMetrics reads the exact stores and child supervisor used by the
+// eight served operations. Sampling never appends an event or finishes a job.
+func (s *liveEvalStack) CaptureSoakMetrics(int) (SoakMetricSnapshot, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream, err := s.log.StreamStats(ctx)
+	if err != nil {
+		return SoakMetricSnapshot{}, err
+	}
+	checkpoint, err := s.store.ProjectionCheckpoint(ctx)
+	if err != nil {
+		return SoakMetricSnapshot{}, err
+	}
+	queue, err := s.store.OutboxQueueStats(ctx, liveTenantID)
+	if err != nil {
+		return SoakMetricSnapshot{}, err
+	}
+
+	var pgBytes int64
+	err = s.store.WithTenant(ctx, liveTenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT pg_database_size(current_database())`).Scan(&pgBytes)
+	})
+	if err != nil {
+		return SoakMetricSnapshot{}, fmt.Errorf("read serving database size: %w", err)
+	}
+	request := s.store.PoolStats()["request"]
+	if pgBytes <= 0 || request.Max <= 0 || s.signer.Pid() <= 0 {
+		return SoakMetricSnapshot{}, fmt.Errorf("perf soak: serving database, request pool or child signer unavailable")
+	}
+	var lag uint64
+	if stream.LastSequence > checkpoint {
+		lag = stream.LastSequence - checkpoint
+	}
 	return SoakMetricSnapshot{
-		ProjectionLagEvents: float64(projectionLagHint),
-		StorageBytes:        float64(rm.HeapInuseBytes + rm.StackInuseBytes),
+		DBPoolInUse: float64(request.Acquired), DBPoolSize: float64(request.Max),
+		ProjectionLagEvents: float64(lag), OutboxLagItems: float64(queue.Pending + queue.Processing),
+		StorageBytes: float64(pgBytes) + float64(stream.Bytes), SignerRestarts: float64(s.signer.Restarts()),
 	}, nil
 }

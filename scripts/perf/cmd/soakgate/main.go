@@ -40,29 +40,35 @@ type seriesFile struct {
 	Workload            *perf.SoakInputWorkload     `json:"workload,omitempty"`
 	SlowUpstream        *perf.SoakInputSlowUpstream `json:"slow_upstream,omitempty"`
 	Summary             *perf.SoakInputSummary      `json:"summary,omitempty"`
+	ControlledBacklog   []perf.SoakSample           `json:"controlled_backlog,omitempty"`
 	Samples             []perf.SoakSample           `json:"samples"`
 }
 
 func main() {
 	var (
-		profile      = flag.String("profile", "soak", "soak profile name")
-		out          = flag.String("out", "", "optional JSON trend report path; stdout when empty")
-		in           = flag.String("in", "", "captured series JSON to analyze ({\"samples\":[...]})")
-		selftestOK   = flag.Bool("selftest-ok", false, "analyze a synthetic healthy series (must exit 0)")
-		selftestFail = flag.Bool("selftest-fail", false, "analyze a synthetic leaking series (must exit non-zero)")
-		samples      = flag.Int("samples", 120, "synthetic sample count for self-test modes")
-		stepSec      = flag.Int("step-seconds", 60, "synthetic inter-sample step for self-test modes")
-		printPretty  = flag.Bool("pretty", true, "pretty-print JSON")
+		profile        = flag.String("profile", "soak", "soak profile name")
+		out            = flag.String("out", "", "optional JSON trend report path; stdout when empty")
+		in             = flag.String("in", "", "captured series JSON to analyze ({\"samples\":[...]})")
+		selftestOK     = flag.Bool("selftest-ok", false, "analyze a synthetic healthy series (must exit 0)")
+		selftestFail   = flag.Bool("selftest-fail", false, "analyze a synthetic leaking series (must exit non-zero)")
+		samples        = flag.Int("samples", 120, "synthetic sample count for self-test modes")
+		stepSec        = flag.Int("step-seconds", 60, "synthetic inter-sample step for self-test modes")
+		requireServing = flag.Bool("require-serving-stack", false, "require paired serving-stack and controlled-backlog measurements")
+		printPretty    = flag.Bool("pretty", true, "pretty-print JSON")
 	)
 	flag.Parse()
 
+	if *requireServing && (*in == "" || *selftestOK || *selftestFail) {
+		fail("--require-serving-stack needs a captured input")
+	}
 	if *selftestOK && *selftestFail {
 		fail("choose at most one of --selftest-ok / --selftest-fail")
 	}
 
 	var (
-		series   []perf.SoakSample
-		evidence *perf.SoakInputEvidence
+		controlled []perf.SoakSample
+		series     []perf.SoakSample
+		evidence   *perf.SoakInputEvidence
 	)
 	switch {
 	case *selftestOK:
@@ -80,6 +86,10 @@ func main() {
 		if err != nil {
 			fail("load series %s: %v", *in, err)
 		}
+		if *requireServing && (sf.Source != perf.ServingSoakSource || len(sf.ControlledBacklog) == 0) {
+			fail("capture lacks paired serving-stack and controlled-backlog measurements")
+		}
+		controlled = sf.ControlledBacklog
 		series = sf.Samples
 		if sf.Profile != "" && *profile == "soak" {
 			*profile = sf.Profile
@@ -89,7 +99,7 @@ func main() {
 		fail("no input: pass --selftest-ok, --selftest-fail, or --in <series.json>")
 	}
 
-	report, err := perf.AnalyzeSoakWithEvidence(*profile, series, perf.DefaultSoakThresholds(), evidence)
+	report, err := analyzeSeries(*profile, series, controlled, evidence)
 	if err != nil {
 		fail("analyze soak: %v", err)
 	}
@@ -98,6 +108,36 @@ func main() {
 	if !report.Summary.OK {
 		fail("soak gate failed: %d of %d metrics breached (leak slope or SLO breach)", report.Summary.Breached, report.Summary.Metrics)
 	}
+}
+
+// Each row in the controlled series shares a workload window with one serving
+// measurement. Apply the same ceilings and slope tests independently.
+func analyzeSeries(profile string, samples, controlled []perf.SoakSample, evidence *perf.SoakInputEvidence) (perf.SoakReport, error) {
+	thresholds := perf.DefaultSoakThresholds()
+	report, err := perf.AnalyzeSoakWithEvidence(profile, samples, thresholds, evidence)
+	if err != nil || controlled == nil {
+		return report, err
+	}
+	if len(controlled) != len(samples) {
+		return perf.SoakReport{}, fmt.Errorf("controlled backlog has %d windows for %d serving windows", len(controlled), len(samples))
+	}
+	for i := range controlled {
+		if !controlled[i].T.Equal(samples[i].T) {
+			return perf.SoakReport{}, fmt.Errorf("controlled backlog window %d has a different timestamp", i+1)
+		}
+	}
+	probe, err := perf.AnalyzeSoak(profile, controlled, thresholds)
+	if err != nil {
+		return perf.SoakReport{}, err
+	}
+	for _, trend := range probe.Trends {
+		trend.Metric = "controlled_backlog." + trend.Metric
+		report.Trends = append(report.Trends, trend)
+	}
+	report.Summary.Metrics += probe.Summary.Metrics
+	report.Summary.Breached += probe.Summary.Breached
+	report.Summary.OK = report.Summary.OK && probe.Summary.OK
+	return report, nil
 }
 
 func writeReport(out string, printPretty bool, report perf.SoakReport) {

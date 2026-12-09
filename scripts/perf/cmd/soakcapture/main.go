@@ -45,20 +45,21 @@ func main() {
 	)
 	flag.Parse()
 
-	sampler, cleanup, err := newConfiguredSoakSampler()
-	if err != nil {
-		fail("start live soak sampler: %v", err)
-	}
-	defer cleanup()
-
-	series, err := perf.CaptureSoakSeries(perf.SoakCaptureOptions{
+	options := perf.SoakCaptureOptions{
 		Profile:     *profile,
 		Samples:     *samples,
 		Step:        time.Duration(*stepSec) * time.Second,
 		LoadSamples: *loadSamples,
 		Sleep:       !*noSleep,
-		Sampler:     sampler,
-	})
+		OnSample: func(completed, total int, sample perf.SoakSample) {
+			if completed == 1 || completed%10 == 0 || completed == total {
+				fmt.Fprintf(os.Stderr, "soak window %d/%d at %s: %d issuances, %.3f/s, p95 %.3f ms, p99 %.3f ms, projection lag %.0f, outbox lag %.0f\n",
+					completed, total, sample.T.UTC().Format(time.RFC3339), sample.IssuanceRequests,
+					sample.IssuanceRatePerSecond, sample.P95MS, sample.P99MS, sample.ProjectionLagEvents, sample.OutboxLagItems)
+			}
+		},
+	}
+	series, err := captureConfiguredSeries(options)
 	if err != nil {
 		fail("capture soak series: %v", err)
 	}
@@ -90,6 +91,21 @@ func main() {
 func fail(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 	os.Exit(1)
+}
+
+func captureConfiguredSeries(options perf.SoakCaptureOptions) (perf.SoakSeries, error) {
+	sampler, cleanup, err := newConfiguredSoakSampler()
+	if err != nil {
+		return perf.SoakSeries{}, fmt.Errorf("start live soak sampler: %w", err)
+	}
+	defer cleanup()
+
+	if probe, ok := sampler.(*liveSoakSampler); ok {
+		options.BacklogProbe = probe
+	} else {
+		options.Sampler = sampler
+	}
+	return perf.CaptureSoakSeries(options)
 }
 
 func newConfiguredSoakSampler() (perf.SoakMetricSampler, func(), error) {

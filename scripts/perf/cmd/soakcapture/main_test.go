@@ -69,6 +69,11 @@ func TestSoakCaptureCommandWritesAnalyzerInput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("soakcapture failed: %v\n%s", err, out)
 	}
+	for _, progress := range []string{"soak window 1/3 at ", "soak window 3/3 at "} {
+		if !strings.Contains(string(out), progress) {
+			t.Fatalf("capture did not report completed workload: missing %q", progress)
+		}
+	}
 	data, err := os.ReadFile(seriesPath) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
 	if err != nil {
 		t.Fatalf("read series: %v", err)

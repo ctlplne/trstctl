@@ -18,6 +18,7 @@ set -euo pipefail
 
 mode=""          # selftest-ok | selftest-fail | in
 in_path=""
+require_serving=false
 out=""
 profile="soak"
 samples="${SOAK_SAMPLES:-120}"
@@ -27,13 +28,14 @@ usage() {
 	cat >&2 <<'EOF'
 usage: scripts/perf/soak.sh [--selftest-ok | --selftest-fail | --in <series.json>]
                             [--out <report.json>] [--profile NAME]
-                            [--samples N] [--step-seconds S]
+                            [--samples N] [--step-seconds S] [--require-serving-stack]
 EOF
 	exit 2
 }
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
+		--require-serving-stack) require_serving=true; shift ;;
 		--selftest-ok)   mode="selftest-ok"; shift ;;
 		--selftest-fail) mode="selftest-fail"; shift ;;
 		--in)            mode="in"; in_path="${2:?--in requires a path}"; shift 2 ;;
@@ -52,6 +54,9 @@ if [[ -z "$mode" ]]; then
 fi
 
 args=(./scripts/perf/cmd/soakgate --profile "$profile" --samples "$samples" --step-seconds "$step_seconds")
+if "$require_serving"; then
+	args+=(--require-serving-stack)
+fi
 case "$mode" in
 	selftest-ok)   args+=(--selftest-ok) ;;
 	selftest-fail) args+=(--selftest-fail) ;;

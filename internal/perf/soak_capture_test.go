@@ -3,9 +3,14 @@
 package perf
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 func TestCaptureSoakSeriesRejectsInvalidInstrumentedStartupTimeout(t *testing.T) {
@@ -112,5 +117,59 @@ func TestSoakWindowCountsWorkTowardItsInterval(t *testing.T) {
 		if got := soakWindowDelay(step, c.work); got != c.idle {
 			t.Errorf("after %s of work: idle %s, want %s", c.work, got, c.idle)
 		}
+	}
+}
+
+func TestServingSoakSnapshotReadsTheWorkloadsQueueAndCheckpoint(t *testing.T) {
+	startup, err := LiveHarnessTimeout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), startup)
+	defer cancel()
+	stack, err := startLiveEvalStack(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stack.Close()
+	if err := stack.rotateSecretOverServedAPI(); err != nil {
+		t.Fatal(err)
+	}
+	head, err := stack.log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := stack.store.ProjectionCheckpoint(ctx)
+	if err != nil || checkpoint >= head {
+		t.Fatalf("idle tail head=%d checkpoint=%d err=%v", head, checkpoint, err)
+	}
+
+	queue := orchestrator.NewOutbox(stack.store)
+	before, err := stack.CaptureSoakMetrics(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = stack.store.WithTenant(ctx, liveTenantID, func(tx pgx.Tx) error {
+		_, err := queue.Enqueue(ctx, tx, orchestrator.Entry{TenantID: liveTenantID, Destination: "perf.held", IdempotencyKey: "held-receipt", Payload: []byte(`{}`)})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := stack.CaptureSoakMetrics(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.OutboxLagItems != before.OutboxLagItems+1 || after.ProjectionLagEvents != float64(head-checkpoint) || after.StorageBytes <= 0 ||
+		after.DBPoolSize != float64(stack.store.PoolStats()["request"].Max) || after.SignerRestarts != float64(stack.signer.Restarts()) {
+		t.Fatalf("sampler diverged from serving resources: before=%+v after=%+v", before, after)
+	}
+	applied, err := stack.store.ProjectionCheckpoint(ctx)
+	if err != nil || applied != checkpoint {
+		t.Fatalf("sampling moved the checkpoint to %d from %d: %v", applied, checkpoint, err)
+	}
+	current, err := stack.log.LastSequence(ctx)
+	if err != nil || current != head {
+		t.Fatalf("sampling moved the stream to %d from %d: %v", current, head, err)
 	}
 }

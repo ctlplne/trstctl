@@ -112,6 +112,22 @@ report. The scheduled CI soak job captures a real local eval-stack series with
 `scripts/perf/soak.sh --in`, uploads the trend report, and separately proves an
 induced leak substitute fails the gate.
 
+In a current capture, `samples` measures the database and JetStream used by
+the eight served operations. Pool utilization uses acquired request connections
+and their configured limit. Projection lag is the stream head less the durable
+consumer checkpoint. Outbox lag counts this tenant’s pending and processing jobs.
+Storage includes PostgreSQL database bytes and JetStream bytes. Signer restarts
+come from the supervisor of the child that signs the certificates. RSS is the
+operating system’s resident memory reading for the control process.
+
+A separate database and stream keep a controlled backlog for the same workload
+windows. Its readings are in `controlled_backlog`. Both series include the
+rejections induced on the bounded pressure-test worker. The serving series also
+counts rejections from the control plane’s own worker pools. The analyzer applies the
+same thresholds to each series and names the controlled trends with the
+`controlled_backlog.` prefix. Nightly CI requires both series. Older captures
+report only the controlled fixture’s database, stream and restart gauges.
+
 The spine-burst gate is the focused event-spine capacity receipt for SPINE-002:
 
 ```sh
