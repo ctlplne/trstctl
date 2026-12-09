@@ -3618,10 +3618,15 @@ jobs:
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('02-scm-stop-start')
 
-      - name: Repair the installed MSI and verify its service
+      - name: Repair the installed MSI
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior')
+
+      - name: Verify service registration and recovery after MSI repair
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-verify-repair')
 
       - name: Retain service receipts before the native upgrade
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}

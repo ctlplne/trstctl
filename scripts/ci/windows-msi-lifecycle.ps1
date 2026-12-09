@@ -107,16 +107,8 @@ Set-Content -LiteralPath $tokenPath -Value 'qa-bootstrap-token-file-only' -NoNew
 
 # What was running when a step stopped making progress.
 function Write-StuckEvidence {
-    param([Parameter(Mandatory = $true)][string]$ReceiptName)
-
-    Write-Stage "$ReceiptName-deadline-collecting-diagnostics"
-    $lines = @(
-        (sc.exe queryex $serviceName 2>&1 | Out-String),
-        (Get-CimInstance -ClassName Win32_Process -Filter "Name='msiexec.exe' OR Name='trstctl-agent.exe'" |
-            Select-Object ProcessId, ParentProcessId, Name, CreationDate, CommandLine | Format-List | Out-String)
-    )
-    $lines | Write-Host
-    $lines | Set-Content -LiteralPath (Join-Path $EvidenceDirectory "$ReceiptName.stuck.txt")
+    param([Parameter(Mandatory = $true)][string]$ReceiptName, [Diagnostics.Process]$Client)
+    & (Join-Path $PSScriptRoot 'windows-msi-deadline.ps1') -EvidenceDirectory $EvidenceDirectory -ReceiptName $ReceiptName -Client $Client
 }
 
 # Stop and start through the SCM, each with a deadline.
@@ -153,12 +145,9 @@ function Invoke-Msi {
     $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "$Arguments /l*v! `"$logPath`"" -PassThru
     $null = $process.Handle
     if (-not $process.WaitForExit($MsiTimeoutSeconds * 1000)) {
-        Write-StuckEvidence -ReceiptName $ReceiptName
-        if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath -Tail 60 | Write-Host }
-        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        Write-StuckEvidence -ReceiptName $ReceiptName -Client $process
         throw "$ReceiptName did not finish within $MsiTimeoutSeconds seconds; inspect $logPath"
     }
-    $process.WaitForExit()
     if ($ExpectFailure) {
         if ($process.ExitCode -eq 0) {
             throw "$ReceiptName unexpectedly succeeded"
@@ -258,6 +247,7 @@ try {
 
     Start-LifecyclePhase '03-repair-prior'
     Invoke-Msi -Arguments "/fa `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '03-repair-prior' | Out-Null
+    Start-LifecyclePhase '03-verify-repair'
     Assert-ServiceContract -Stage '03-repaired-prior'
 
     $priorHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash

@@ -336,7 +336,7 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 		t.Fatal(err)
 	}
 	job := wf.Jobs["windows"]
-	phases := []string{"prepare-state", "01-install-prior", "02-scm-stop-start", "03-repair-prior",
+	phases := []string{"prepare-state", "01-install-prior", "02-scm-stop-start", "03-repair-prior", "03-verify-repair",
 		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current", "07-verify-removal"}
 	var seen []string
 	verified := false
@@ -346,14 +346,14 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 		run := strings.TrimSpace(step.Run)
 		if step.With.Name == "windows-msi-before-upgrade" {
 			const dir = "${{ runner.temp }}/windows-msi-lifecycle/"
-			priorEvidence = slices.Equal(seen, phases[:4]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
+			priorEvidence = slices.Equal(seen, phases[:5]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
 				slices.Equal(strings.Split(strings.TrimSpace(step.With.Path), "\n"), []string{
 					dir + "01-installed-prior.json", dir + "02-scm-stop-start.json", dir + "03-repaired-prior.json",
 				})
 		}
 		if step.With.Name == "windows-msi-before-uninstall" {
 			const dir = "${{ runner.temp }}/windows-msi-lifecycle/"
-			upgradedEvidence = slices.Equal(seen, phases[:8]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
+			upgradedEvidence = slices.Equal(seen, phases[:9]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
 				slices.Equal(strings.Split(strings.TrimSpace(step.With.Path), "\n"), []string{
 					dir + "04-upgraded-current.json", dir + "05-current-preserved-after-downgrade.json", dir + "06-resume-simulation.json",
 				})

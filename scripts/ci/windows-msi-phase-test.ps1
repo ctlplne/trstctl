@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $dir = [IO.Directory]::CreateTempSubdirectory('trstctl MSI phase test ').FullName
 $phaseScript = Join-Path $dir 'windows-msi-phase.ps1'
 $verifier = Join-Path $PSScriptRoot 'windows-msi-lifecycle.ps1'
-$phases = @('prepare-state', '01-install-prior', '02-scm-stop-start', '03-repair-prior',
+$phases = @('prepare-state', '01-install-prior', '02-scm-stop-start', '03-repair-prior', '03-verify-repair',
     '04-upgrade-current', '04-verify-current', '05-downgrade-refused', '06-resume-simulation', '07-uninstall-current','07-verify-removal')
 Push-Location $dir
 try {
@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 $outcome = 'failed'
 try {
     [Console]::Error.WriteLine('installer fixture started')
-    foreach ($p in @('prepare-state','01-install-prior','02-scm-stop-start','03-repair-prior','04-upgrade-current','04-verify-current','05-downgrade-refused','06-resume-simulation','07-uninstall-current','07-verify-removal')) {
+    foreach ($p in @('prepare-state','01-install-prior','02-scm-stop-start','03-repair-prior','03-verify-repair','04-upgrade-current','04-verify-current','05-downgrade-refused','06-resume-simulation','07-uninstall-current','07-verify-removal')) {
         [IO.File]::WriteAllText((Join-Path $EvidenceDirectory "ready-$p"), '')
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while (-not [IO.File]::Exists((Join-Path $EvidenceDirectory "allow-$p"))) {

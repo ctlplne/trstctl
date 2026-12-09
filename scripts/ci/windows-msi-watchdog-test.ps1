@@ -80,3 +80,5 @@ switch ($Mode) {
 }
 
 & (Join-Path $PSScriptRoot 'windows-msi-phase-test.ps1')
+
+& (Join-Path $PSScriptRoot 'windows-msi-deadline-test.ps1')
