@@ -58,29 +58,8 @@ func dodStartShippedSignerProcess(t *testing.T, dir, label, authFile, managedKey
 // its own signing pool, and shutdown closes the connection before a new Run.
 func dodStartRestartableShippedSignerProcess(t *testing.T, dir, label, authFile, managedKeysConfig string, tokenProvider signing.SignTokenProvider, licenses ...dodShippedSignerLicense) (runSigner, func() runSigner) {
 	t.Helper()
-	if len(licenses) > 1 {
-		t.Fatal("shipped signer proof accepts at most one license fixture")
-	}
 	binary := filepath.Join(dir, label+"-trstctl-signer")
-	workingDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("signer proof working directory: %v", err)
-	}
-	repoRoot := filepath.Clean(filepath.Join(workingDir, "../.."))
-	buildArgs := []string{"build"}
-	if len(licenses) == 1 {
-		if licenses[0].file == "" || len(licenses[0].trustedPublicKey) == 0 {
-			t.Fatal("shipped signer proof license fixture is incomplete")
-		}
-		trustedKey := base64.StdEncoding.EncodeToString(licenses[0].trustedPublicKey)
-		buildArgs = append(buildArgs, "-ldflags", "-X trstctl.com/trstctl/internal/license.builtinPubKeysB64="+trustedKey+" "+licensetest.LDFlag())
-	}
-	buildArgs = append(buildArgs, "-o", binary, "./cmd/trstctl-signer")
-	build := exec.Command("go", buildArgs...)
-	build.Dir = repoRoot
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build shipped trstctl-signer: %v\n%s", err, output)
-	}
+	buildShippedSigner(t, binary, licenses...)
 
 	socketDir, err := os.MkdirTemp("", "trstctl-dod-shipped-signer-")
 	if err != nil {
@@ -134,6 +113,32 @@ func dodStartRestartableShippedSignerProcess(t *testing.T, dir, label, authFile,
 	process := &dodShippedSignerProcess{t: t, socket: socket, tokenProvider: tokenProvider, stderr: stderr}
 	first := process.connect()
 	return first, process.connect
+}
+
+func buildShippedSigner(t *testing.T, binary string, licenses ...dodShippedSignerLicense) {
+	t.Helper()
+	if len(licenses) > 1 {
+		t.Fatal("shipped signer proof accepts at most one license fixture")
+	}
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("signer proof working directory: %v", err)
+	}
+	repoRoot := filepath.Clean(filepath.Join(workingDir, "../.."))
+	buildArgs := []string{"build"}
+	if len(licenses) == 1 {
+		if licenses[0].file == "" || len(licenses[0].trustedPublicKey) == 0 {
+			t.Fatal("shipped signer proof license fixture is incomplete")
+		}
+		trustedKey := base64.StdEncoding.EncodeToString(licenses[0].trustedPublicKey)
+		buildArgs = append(buildArgs, "-ldflags", "-X trstctl.com/trstctl/internal/license.builtinPubKeysB64="+trustedKey+" "+licensetest.LDFlag())
+	}
+	buildArgs = append(buildArgs, "-o", binary, "./cmd/trstctl-signer")
+	build := exec.Command("go", buildArgs...)
+	build.Dir = repoRoot
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build shipped trstctl-signer: %v\n%s", err, output)
+	}
 }
 
 func TestShippedSignerBinaryProofHelperUsesProductionMain(t *testing.T) {

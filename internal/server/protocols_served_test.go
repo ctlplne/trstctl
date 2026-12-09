@@ -66,8 +66,8 @@ func dnsProviderWASMFor(dir string) []byte {
 }
 
 // servedHarness is the assembled control plane (server.Build -> Handler) over the
-// embedded stack (bundled PostgreSQL + in-process NATS) and a REAL out-of-process
-// signer over a UDS — the SAME composition cmd/trstctl serves. It is the wire-in
+// embedded stack (bundled PostgreSQL + in-process NATS) and a signer over the production
+// UDS protocol. Process qualification starts the shipped signer executable. It is the wire-in
 // proof rig for EXC-WIRE-02: the protocol acceptance tests drive THIS handler, not a
 // library function, so they fail on the pre-wiring tree (no protocol was mounted) and
 // pass post-wiring.
@@ -169,7 +169,7 @@ func servedUnstagedAdmissionRequested(t *testing.T) bool {
 // newServedHarness boots the full server with the given protocol config and a real
 // signer, returning an httptest.Server serving the assembled handler. PostgreSQL is
 // a shared package fixture reset per test; NATS, signer state, and sockets stay
-// per-test; this verifies transport assembly, not separate address spaces.
+// per-test. The process qualification also exercises signer crashes and restart.
 func newServedHarness(t *testing.T, protocols config.Protocols, opts ...func(*Deps)) *servedHarness {
 	t.Helper()
 	// The served log refuses any event whose payload has no registered privacy
@@ -241,73 +241,15 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 	}
 	t.Cleanup(func() { _ = log.Close() })
 
-	// Real signing transport and persistent key store over a UDS. This harness
-	// runs the signer server in a goroutine, so it does NOT prove AN-4 address-space
-	// isolation. Installed separate-process/container qualification must prove it.
+	// Keep the control-plane envelope key private to this disposable installation.
 	kekW, err := kek.LoadOrCreate(filepath.Join(dir, "kek.bin"))
 	if err != nil {
 		t.Fatalf("kek: %v", err)
 	}
 	t.Cleanup(kekW.Destroy)
-	ks := signing.NewKeyStore(filepath.Join(dir, "keys"), kekW)
-	authz, err := crypto.NewSignAuthorizer(bytes.Repeat([]byte{0x39}, 32))
-	if err != nil {
-		t.Fatalf("NewSignAuthorizer: %v", err)
-	}
-	t.Cleanup(authz.Destroy)
-	// The same key families the binary's signer mints (cmd/trstctl-signer
-	// attaches the PQC key factory in every build), so a served proof can hold
-	// an ML-DSA CA key exactly where production does.
-	reportSigner, err := pqccompatlab.NewArtifactSigner("")
-	if err != nil {
-		t.Fatalf("readiness report signer: %v", err)
-	}
-	// The signer builds its EC weak-key tables in the background at serve start,
-	// and the first key it checks waits for them: on a loaded CI runner the
-	// harness's first RPC, provisioning the issuing CA, ran out its deadline
-	// waiting (CI run 41485378892; the same cause 307 fixed in two other
-	// helpers). Build them first; later harnesses in the process reuse them.
-	crypto.WarmWeakKeyChecks()
-	signerSrv, err := signing.NewPersistentServer(ks, signing.WithAuthorizer(authz), signing.WithKeyFactory(pqc.NewSignerKeyFactory()),
-		signing.WithArtifactSigner(reportSigner))
-	if err != nil {
-		t.Fatalf("new signer: %v", err)
-	}
-	socketDir, err := os.MkdirTemp("", "trstctl-signer-")
-	if err != nil {
-		t.Fatalf("signer socket dir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
-	socket := filepath.Join(socketDir, "s.sock")
-	signerCtx, cancelSigner := context.WithCancel(ctx)
-	signerDone := make(chan error, 1)
-	signerEarlyErr := make(chan error, 1)
-	go func() {
-		serr := signing.ServeServerWithOptions(signerCtx, socket, signerSrv, signing.ServeOptions{AllowInsecureDevNonLinux: runtime.GOOS != "linux"})
-		if serr != nil {
-			signerEarlyErr <- serr
-		}
-		signerDone <- serr
-	}()
-	t.Cleanup(func() {
-		cancelSigner()
-		if serr := <-signerDone; serr != nil {
-			t.Errorf("serve signer: %v", serr)
-		}
-	})
-	client, err := signing.DialReady(ctx, socket, 10*time.Second)
-	if err != nil {
-		select {
-		case serr := <-signerEarlyErr:
-			t.Fatalf("serve signer: %v", serr)
-		default:
-		}
-		t.Fatalf("dial signer: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
+	signerProvider, authz := startServedHarnessSigner(t, dir, kekW)
 
 	caFile := filepath.Join(dir, "issuing-ca.crt")
-	signerProvider := signing.StaticProvider{C: client}
 	deps := Deps{
 		Store:          st,
 		Log:            log,
@@ -365,6 +307,74 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 		log: log, store: st, signer: signerProvider, authz: authz, caFile: caFile,
 		kek: deps.KEK, unstagedWindow: unstagedWindow,
 	}
+}
+
+// Process qualification runs the shipped executable under the single-node
+// supervisor. Both paths use the same UDS client and durable keystore, and
+// ordinary race runs retain the in-process instrumented signing server.
+func startServedHarnessSigner(t *testing.T, dir string, kekW sealKeyWrapper) (SignerProvider, *crypto.SignAuthorizer) {
+	t.Helper()
+	if os.Getenv("TRSTCTL_TEST_SIGNER_PROCESS") == "1" {
+		return startServedSignerChild(t, dir)
+	}
+	ctx := context.Background()
+	ks := signing.NewKeyStore(filepath.Join(dir, "keys"), kekW)
+	authz, err := crypto.NewSignAuthorizer(bytes.Repeat([]byte{0x39}, 32))
+	if err != nil {
+		t.Fatalf("NewSignAuthorizer: %v", err)
+	}
+	t.Cleanup(authz.Destroy)
+	// The same key families the binary's signer mints (cmd/trstctl-signer
+	// attaches the PQC key factory in every build), so a served proof can hold
+	// an ML-DSA CA key exactly where production does.
+	reportSigner, err := pqccompatlab.NewArtifactSigner("")
+	if err != nil {
+		t.Fatalf("readiness report signer: %v", err)
+	}
+	// The signer builds its EC weak-key tables in the background at serve start,
+	// and the first key it checks waits for them: on a loaded CI runner the
+	// harness's first RPC, provisioning the issuing CA, ran out its deadline
+	// waiting (CI run 41485378892; the same cause 307 fixed in two other
+	// helpers). Build them first; later harnesses in the process reuse them.
+	crypto.WarmWeakKeyChecks()
+	signerSrv, err := signing.NewPersistentServer(ks, signing.WithAuthorizer(authz), signing.WithKeyFactory(pqc.NewSignerKeyFactory()),
+		signing.WithArtifactSigner(reportSigner))
+	if err != nil {
+		t.Fatalf("new signer: %v", err)
+	}
+	socketDir, err := os.MkdirTemp("", "trstctl-signer-")
+	if err != nil {
+		t.Fatalf("signer socket dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	socket := filepath.Join(socketDir, "s.sock")
+	signerCtx, cancelSigner := context.WithCancel(ctx)
+	signerDone := make(chan error, 1)
+	signerEarlyErr := make(chan error, 1)
+	go func() {
+		serr := signing.ServeServerWithOptions(signerCtx, socket, signerSrv, signing.ServeOptions{AllowInsecureDevNonLinux: runtime.GOOS != "linux"})
+		if serr != nil {
+			signerEarlyErr <- serr
+		}
+		signerDone <- serr
+	}()
+	t.Cleanup(func() {
+		cancelSigner()
+		if serr := <-signerDone; serr != nil {
+			t.Errorf("serve signer: %v", serr)
+		}
+	})
+	client, err := signing.DialReady(ctx, socket, 10*time.Second)
+	if err != nil {
+		select {
+		case serr := <-signerEarlyErr:
+			t.Fatalf("serve signer: %v", serr)
+		default:
+		}
+		t.Fatalf("dial signer: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return signing.StaticProvider{C: client}, authz
 }
 
 // hasEvent reports whether an event of the given type for the harness tenant exists
