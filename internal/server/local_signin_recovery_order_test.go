@@ -11,8 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
+	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
@@ -126,5 +129,66 @@ func TestServedSetupAndRecoveryCheckExpiryAtCommit(t *testing.T) {
 	advance.Store(true)
 	if st, _ := c.reset(t, reset, claimUser, otherPass, "expired-during-custody", "198.51.100.3"); st != http.StatusUnauthorized || c.credentialRevision(t, tenant, claimUser) != before {
 		t.Fatalf("reset expiry during preparation = %d", st)
+	}
+}
+
+// A disaster-recovery target starts without the source's browser sessions,
+// counters or cleanup receipts. Replaying the real credential history must
+// rebuild the receipt before the operator signs in on the recovered system.
+func TestServedLocalRecoveryRebuildFromEmptyRuntimeState(t *testing.T) {
+	for _, table := range []string{"browser_sessions", "local_signin_attempts", "local_credential_recovery_receipts"} {
+		if class, ok := backup.Classify(table); !ok || class != backup.ClassEphemeral {
+			t.Fatalf("fresh-target recovery class for %s = %q, present = %v", table, class, ok)
+		}
+	}
+	c, tenant := claimedLab(t)
+	ctx := t.Context()
+	code := c.issueResetLink(t, tenant, claimUser)
+	if st, b := c.reset(t, code, claimUser, otherPass, "disaster-recovery", "198.51.100.4"); st != http.StatusOK {
+		t.Fatalf("reset = %d %s", st, b)
+	}
+	sourceSession := newJar()
+	if st, b, _ := c.login(t, claimUser, otherPass, postOpts{jar: sourceSession}); st != http.StatusOK {
+		t.Fatalf("source sign-in = %d %s", st, b)
+	}
+	var sourceReceipt string
+	if err := c.h.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT recovery_hash FROM local_credential_recovery_receipts WHERE tenant_id=$1`, tenant).Scan(&sourceReceipt); err != nil {
+			return err
+		}
+		for _, statement := range []string{
+			`DELETE FROM browser_sessions WHERE tenant_id=$1`,
+			`DELETE FROM local_signin_attempts WHERE tenant_id=$1`,
+			`DELETE FROM local_credential_recovery_receipts WHERE tenant_id=$1`,
+		} {
+			if _, err := tx.Exec(ctx, statement, tenant); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := projections.New(c.h.store).Rebuild(ctx, c.h.log); err != nil {
+		t.Fatal(err)
+	}
+	var restored bool
+	if err := c.h.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM local_credential_recovery_receipts WHERE tenant_id=$1 AND recovery_hash=$2)`, tenant, sourceReceipt).Scan(&restored)
+	}); err != nil || !restored {
+		t.Fatalf("receipt recreated from the reset event = %v, err = %v", restored, err)
+	}
+	if st, _ := c.me(t, sourceSession); st != http.StatusUnauthorized {
+		t.Fatalf("pre-restore cookie = %d", st)
+	}
+	recoveredSession := newJar()
+	if st, b, _ := c.login(t, claimUser, otherPass, postOpts{jar: recoveredSession}); st != http.StatusOK {
+		t.Fatalf("fresh sign-in = %d %s", st, b)
+	}
+	if err := projections.New(c.h.store).Rebuild(ctx, c.h.log); err != nil {
+		t.Fatal(err)
+	}
+	if st, me := c.me(t, recoveredSession); st != http.StatusOK || me["subject"] != claimUser {
+		t.Fatalf("session after ordinary rebuild = %d", st)
 	}
 }

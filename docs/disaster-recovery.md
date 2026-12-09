@@ -431,6 +431,14 @@ independent rows that reference rebuilt state resolve normally. The final rebuil
 runs only after the PostgreSQL artifact has finished replacing independent state, so
 an event that survived an append-ACK/projection-failure crash can recreate its
 durable receiver instead of having that healed row erased by the later import.
+
+After a restore onto a fresh database, local administrators sign in again.
+The credential event restores the passphrase verifier and recreates the receipt
+that marks session cleanup for that credential revision. Browser sessions and
+login failure counters belong to the running installation. An ordinary projection
+rebuild preserves them and their receipts, so replaying an earlier reset leaves
+sessions established after that reset valid.
+
 Secret-sync receiver start counts and frozen failure evidence are independent
 PostgreSQL authority, so current artifacts restore them exactly before the final
 replay. For a pre-0153 artifact, unrelated outbox rows receive only the neutral

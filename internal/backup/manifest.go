@@ -358,6 +358,11 @@ var Ephemeral = []string{
 	// Local sign-in failure counters are runtime throttling state; a restore
 	// that drops them only forgives earlier failures.
 	"local_signin_attempts",
+	// A recovery receipt fences cleanup of one live credential revision. An
+	// ordinary rebuild preserves it with sessions and counters. On a fresh
+	// disaster-recovery target those runtime rows are absent and the credential
+	// event recreates the receipt before a new session is issued.
+	"local_credential_recovery_receipts",
 	"webauthn_challenges",
 	// Locators name only live browser cookies. Restored cookies are invalidated,
 	// so these are cleared with the browser-session authority on restore.
