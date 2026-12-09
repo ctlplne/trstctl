@@ -170,14 +170,17 @@ func (w *TailWorker) Run(ctx context.Context) error {
 			if isKeyStateMutationEventType(e.Type) && !retryExclusive {
 				return errTailNeedsExclusiveKeyState
 			}
-			batchEventStarted = true
-			batchEventPending = true
 			activityTenant := e.TenantID
 			if _, err := uuid.Parse(activityTenant); err != nil {
 				activityTenant = store.RestoreControlTenantID
 			}
 			err := w.proj.store.WithRestoreActivity(readCtx, activityTenant, uuid.NewString(),
 				"worker", "projection-tail", func(ownerCtx context.Context) error {
+					// Fetching an event does not start its projection. If admission
+					// fails before this callback, the batch still has exactly the
+					// effects of its previous, fully checkpointed callbacks.
+					batchEventStarted = true
+					batchEventPending = true
 					var erased bool
 					if err := retryWhileBusy(ownerCtx, func() (err error) {
 						erased, err = w.proj.retainedSourceErased(ownerCtx, w.log, e)

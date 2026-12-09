@@ -428,8 +428,9 @@ func TestTailWorkerRetriesOffboardUnderExclusiveKeyStateAdmission(t *testing.T) 
 		return err == nil && checkpoint >= head
 	}, 8*time.Second, "exclusive tail offboard")
 	cancel()
+	var stopped error
 	select {
-	case <-done:
+	case stopped = <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("offboard tail did not stop")
 	}
@@ -450,7 +451,7 @@ func TestTailWorkerRetriesOffboardUnderExclusiveKeyStateAdmission(t *testing.T) 
 			}
 			rows.Close()
 		}
-		t.Fatalf("offboard tail unresolved tokens=%d err=%v lanes=%v", pending, err, unsettled)
+		t.Fatalf("offboard tail unresolved tokens=%d err=%v lanes=%v worker=%v", pending, err, unsettled, stopped)
 	}
 }
 
