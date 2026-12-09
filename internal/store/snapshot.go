@@ -422,7 +422,8 @@ import (
 // Version 151 carries the local sign-in credentials (Argon2id hashes) and the
 // install claim digest; an older snapshot would restore a claimed install whose
 // administrator cannot sign in.
-const SnapshotFormatVersion = 151
+// Version 152 retains the source schema and event identity for each local verifier.
+const SnapshotFormatVersion = 152
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

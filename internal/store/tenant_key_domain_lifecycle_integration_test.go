@@ -70,6 +70,41 @@ func tenantTransitionAfterOrphanedPairProof(t *testing.T, s *store.Store, label 
 	}
 }
 
+// A cutover refusal must leave the administrator able to finish the database
+// login change and retry. The check runs before receipt or history writes.
+func TestTenantMigrationRefusedBeforeFleetCutoverLeavesNoPendingActivity(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "before-cutover"}); err != nil {
+		t.Fatal(err)
+	}
+	deployment := migrationTestKEK(t, 0x51)
+	wrapperPath := filepath.Join(t.TempDir(), "tenant-wrapper.key")
+	if err := os.WriteFile(wrapperPath, bytes.Repeat([]byte{0x52}, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := tenantseal.NewLocalWrapperRegistry([]tenantseal.LocalWrapper{{ID: "local-custody", Path: wrapperPath}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, options := openTenantKeyDomainHistory(t, s, deployment)
+	lifecycle, err := tenantseal.NewLifecycle(s, log, deployment, registry, options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		_, err := lifecycle.Migrate(ctx, tenantA, tenantseal.WrapperRef{Kind: tenantseal.WrapperKindLocalFile, ID: "local-custody"})
+		if !errors.Is(err, store.ErrRewrapFleetCutoverUnavailable) {
+			t.Fatalf("migration before database cutover: %v", err)
+		}
+		var pending int
+		if err := s.SystemPool().QueryRow(ctx, `SELECT count(*) FROM trstctl_recovery.restore_activity_tokens
+			WHERE tenant_id=$1 AND phase='started' AND lane='tenant-domain-migrate'`, tenantA).Scan(&pending); err != nil || pending != 0 {
+			t.Fatalf("refused migration left %d pending operations: %v", pending, err)
+		}
+	}
+}
+
 // TestTenantKeyDomainLifecycleMigratesSealsAndUnsealsOneTenant proves the real
 // PostgreSQL + embedded-JetStream path: tenant A's hot rows and event history
 // move without payload plaintext, sealing A does not stop B, and neither

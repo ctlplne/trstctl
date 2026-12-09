@@ -205,7 +205,7 @@ func TestLocalCredentialSealedHashRewrapsBeforeOldKEKRetires(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-		return st.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", "", sealed, "digest", time.Now().UTC())
+		return st.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", store.LocalCredential{SourceSchema: 2, SealedHash: sealed, ChangeDigest: "digest", SetAt: time.Now().UTC()})
 	}); err != nil {
 		t.Fatal(err)
 	}

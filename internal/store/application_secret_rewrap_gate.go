@@ -178,6 +178,23 @@ func (s *Store) GetTenantApplicationSecretRewrapGateTx(
 	return gate, err == nil, err
 }
 
+// CheckTenantRewrapReadiness checks fleet exclusion and unresolved activity
+// before the coordinator changes any receipt. Gate activation repeats both
+// checks inside the normal write path.
+func (s *Store) CheckTenantRewrapReadiness(ctx context.Context, tenantID string) error {
+	return s.WithGlobalKeyStateAdmission(ctx, KeyStateExclusive, func(admitted context.Context) error {
+		if err := s.requireRewrapFleetCutoverAdmitted(admitted, s.rewrapFleetCutover); err != nil {
+			return err
+		}
+		tx, err := s.beginTx(admitted, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(admitted) }()
+		return s.requireNoUnresolvedRewrapActivityTx(admitted, tx, tenantID)
+	})
+}
+
 // BeginTenantApplicationSecretRewrap reserves one tenant's independent receipt
 // and pending-command state before the first hot-state rewrite. The SQL trigger
 // serializes this transition with writers from older and newer replicas. A

@@ -143,7 +143,7 @@ func TestLocalCredentialsAreTenantIsolated(t *testing.T) {
 	seedTwoTenants(t, s)
 	now := time.Now().UTC().Truncate(time.Second)
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", "$argon2id$stub", nil, "digest", now)
+		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", store.LocalCredential{SourceSchema: 1, Hash: "$argon2id$stub", ChangeDigest: "digest", SetAt: now})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestLocalCredentialsAreTenantIsolated(t *testing.T) {
 	// A credential in a later, unclaimed tenant never makes it the sign-in tenant:
 	// local sign-in does not cross tenants.
 	if err := s.WithTenant(ctx, tenantB, func(tx pgx.Tx) error {
-		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantB, "bob", "$argon2id$stub-b", nil, "digest", now)
+		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantB, "bob", store.LocalCredential{SourceSchema: 1, Hash: "$argon2id$stub-b", ChangeDigest: "digest", SetAt: now})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestLocalCredentialsAreTenantIsolated(t *testing.T) {
 		t.Fatalf("LocalSignInTenant with a credential only in the unclaimed second tenant = %q %v %v, want not ok", id, ok, err)
 	}
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", "$argon2id$stub", nil, "digest", now)
+		return s.ApplyLocalCredentialSetTx(ctx, tx, tenantA, "alice", store.LocalCredential{SourceSchema: 1, Hash: "$argon2id$stub", ChangeDigest: "digest", SetAt: now})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestLocalSignInTenantIsTheClaimedTenantNotTheEarliestRegistered(t *testing.
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, tenant := range []string{tenantA, tenantB} {
 		if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
-			return s.ApplyLocalCredentialSetTx(ctx, tx, tenant, "admin", "$argon2id$stub", nil, "digest", now)
+			return s.ApplyLocalCredentialSetTx(ctx, tx, tenant, "admin", store.LocalCredential{SourceSchema: 1, Hash: "$argon2id$stub", ChangeDigest: "digest", SetAt: now})
 		}); err != nil {
 			t.Fatal(err)
 		}

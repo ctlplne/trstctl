@@ -522,6 +522,11 @@ func tenantKeyDomainRecovery(domain store.TenantKeyDomain) string {
 }
 
 func mapTenantKeyDomainError(err error) error {
+	if errors.Is(err, store.ErrRewrapFleetCutoverUnavailable) {
+		ae := errStatus(http.StatusConflict, "PostgreSQL has not verified the database login cutover. Ask the database owner to set the old login to NOLOGIN, drain its sessions, and configure the new login and postgres.rewrap_* settings before retrying.")
+		ae.ext = map[string]any{"code": "rewrap_fleet_cutover_unverified"}
+		return ae
+	}
 	if errors.Is(err, store.ErrTenantKeyDomainNotFound) {
 		// A tenant that has not been migrated has no domain to seal, unseal or
 		// rotate: a missing precondition the caller can satisfy, not a fault.

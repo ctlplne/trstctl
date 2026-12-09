@@ -134,6 +134,16 @@ func TestServedMemberRolesReplaceSignInRoles(t *testing.T) {
 
 func servedOIDCLoginF263(t *testing.T, baseURL string, idp *mockIdP, jar http.CookieJar, loginAs string) {
 	t.Helper()
+	resp := servedOIDCCallback(t, baseURL, idp, jar, loginAs)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("GET /auth/callback for %s = %d, want 302 (session established)", loginAs, resp.StatusCode)
+	}
+}
+
+// servedOIDCCallback follows the authorization redirect, code exchange and
+// signature verification. The body is closed; callers check status and cookies.
+func servedOIDCCallback(t *testing.T, baseURL string, idp *mockIdP, jar http.CookieJar, loginAs string) *http.Response {
+	t.Helper()
 	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Get(baseURL + "/auth/login")
 	if err != nil {
@@ -157,9 +167,7 @@ func servedOIDCLoginF263(t *testing.T, baseURL string, idp *mockIdP, jar http.Co
 		t.Fatalf("GET /auth/callback: %v", err)
 	}
 	drainBody(resp)
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("GET /auth/callback for %s = %d, want 302 (session established)", loginAs, resp.StatusCode)
-	}
+	return resp
 }
 
 func servedSessionMeF263(t *testing.T, baseURL string, jar http.CookieJar) ([]string, []string) {

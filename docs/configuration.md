@@ -2496,13 +2496,20 @@ HTTP credential is needed: with an external PostgreSQL and an external event sto
 can run beside the service; with the bundled PostgreSQL or the embedded event store,
 stop the service first. Open the link, choose a new passphrase, and sign in.
 
-The hash is Argon2id (64 MiB, three passes, four lanes). It is sealed under the
-tenant's key (the deployment key custody) before it is written, so the
-`auth.local.credential.set` event (schema 2) and the `local_credentials` table hold
-only ciphertext, a key rotation rewraps it, and no audit view, export, feed or
-archive shows it; an event of schema 1 from an earlier data directory still reads; the
-passphrase and the setup code never appear in a log, an event, an error or a support
-bundle. The attempt counters live in `local_signin_attempts`, an ephemeral
+The server computes an Argon2id verifier using 64 MiB, three passes and four
+lanes. It encrypts that verifier before appending the credential event. In schema
+3 the ciphertext authenticates the tenant, account and event ID. The projection
+records the event's schema and ID, and key rotation preserves that binding.
+Audit views, exports, feeds and generated audit archives redact the verifier.
+
+An upgrade reads earlier sealed credentials (schema 2) and historical clear
+verifiers (schema 1). A passphrase change or host reset writes the current format.
+Historical copies of schema 1 events and pre-upgrade backups can retain the old
+verifier. On replicated installations, upgrade all projectors and writers before
+claiming an account, changing a passphrase or consuming a reset link. An older
+projector stops when it reads the newer event schema.
+
+The attempt counters live in `local_signin_attempts`, an ephemeral
 table like the browser-session table: it is not in snapshots, it is not rebuilt
 from events, and rows idle for a day are removed.
 

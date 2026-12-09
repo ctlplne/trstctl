@@ -26,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/netsec"
@@ -729,7 +730,7 @@ func TestServedLoginSourceBindingHoldsBothWays(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := c.h.srv.orch.SetLocalCredential(events.ContextWithActor(ctx, events.Actor{Subject: claimUser}), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: "idp-user", SealedHash: c.sealedHash(t, tenant, "idp-user", claimPass), ChangeDigest: strings.Repeat("a", 64), Now: c.clock()}); err != nil {
+		TenantID: tenant, Subject: "idp-user", Credential: c.sealedHash(t, tenant, "idp-user", claimPass), ChangeDigest: strings.Repeat("a", 64), Now: c.clock()}); err != nil {
 		t.Fatalf("plant credential: %v", err)
 	}
 	if st, body, _ := c.login(t, "idp-user", claimPass, postOpts{}); st != http.StatusUnauthorized {
@@ -739,17 +740,23 @@ func TestServedLoginSourceBindingHoldsBothWays(t *testing.T) {
 
 // sealedHash hashes pass with the lab's fast parameters and seals it for
 // (tenant, subject) exactly as the API does.
-func (c *claimLab) sealedHash(t *testing.T, tenant, subject, pass string) []byte {
+func (c *claimLab) sealedHash(t *testing.T, tenant, subject, pass string) orchestrator.PreparedLocalCredential {
 	t.Helper()
 	h, err := crypto.HashArgon2id([]byte(pass), crypto.Argon2idParams{MemoryKiB: 64, Iterations: 1, Parallelism: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := sealTenantValue(t.Context(), c.h.srv.tenantCrypto, c.h.srv.kek, tenant, h, projections.LocalCredentialAAD(tenant, subject))
+	defer secret.Wipe(h)
+	id := events.NewID()
+	aad, err := projections.LocalCredentialSealAAD(tenant, subject, projections.LocalCredentialSetEventBoundSchemaVersion, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sealed
+	sealed, err := sealTenantValue(t.Context(), c.h.srv.tenantCrypto, c.h.srv.kek, tenant, h, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return orchestrator.PreparedLocalCredential{EventID: id, SealedHash: sealed}
 }
 
 func TestServedRebuildFromEventsRecreatesCredentialAndClaimedState(t *testing.T) {
@@ -847,5 +854,57 @@ func TestServedPassphraseAndCodeNeverReachLogsEventsErrorsOrBundle(t *testing.T)
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServedClaimedAdministratorKeepsLocalSignInAfterOIDCSetup(t *testing.T) {
+	c, tenant := claimedLab(t)
+	const clientID = "setup-test-console"
+	idp := newMockIdP(t, clientID)
+	idp.registerUser("first-person", claimUser, map[string]any{"tenant": tenant})
+	idp.registerUser("ordinary-person", "sso-operator", map[string]any{"tenant": tenant})
+
+	ts := httptest.NewUnstartedServer(nil)
+	t.Cleanup(ts.Close)
+	baseURL := "http://" + ts.Listener.Addr().String()
+	d := c.deps
+	d.FirstRun = nil // a claimed installation now starts with an identity provider
+	d.APIOptions = nil
+	d.OIDC = config.OIDC{
+		Enabled: true, Issuer: idp.issuer, ClientID: clientID,
+		AuthEndpoint: idp.issuer + "/authorize", TokenEndpoint: idp.issuer + "/token",
+		RedirectURI: baseURL + "/auth/callback", JWKSJSON: idp.jwksJSON(t),
+		SessionSecretFile: c.secrets, SessionTTL: "1h",
+		TenantClaim: "tenant", ClaimIsTenant: true, DefaultRoles: []string{"viewer"},
+	}
+	d.AuthHTTPClient = &http.Client{Timeout: 5 * time.Second}
+	restarted, err := Build(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupServedServer(t, restarted)
+	ts.Config.Handler = restarted.Handler()
+	ts.Start()
+
+	ordinary := newJar()
+	servedOIDCLoginF263(t, ts.URL, idp, ordinary, "ordinary-person")
+	roles, _ := servedSessionMeF263(t, ts.URL, ordinary)
+	if len(roles) != 1 || roles[0] != "viewer" {
+		t.Fatalf("ordinary OIDC session roles = %v, want viewer", roles)
+	}
+
+	jar := newJar()
+	resp := servedOIDCCallback(t, ts.URL, idp, jar, "first-person")
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("OIDC callback for the local administrator = %d, want 403", resp.StatusCode)
+	}
+	for _, cookie := range resp.Cookies() {
+		if (cookie.Name == "trstctl_session" || cookie.Name == "__Host-trstctl_session") && cookie.Value != "" {
+			t.Fatal("the refused callback issued a session cookie")
+		}
+	}
+	_, status, source, found, _, err := c.h.store.MemberSessionAuthorityWithSource(t.Context(), tenant, claimUser)
+	if err != nil || !found || status != "active" || source != "local" {
+		t.Fatalf("claimed member after OIDC sign-in: found=%t status=%q source=%q err=%v", found, status, source, err)
 	}
 }

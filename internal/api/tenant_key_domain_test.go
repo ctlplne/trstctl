@@ -400,3 +400,25 @@ func TestTenantKeyDomainRotateKeepsOrMovesTheWrapperAndReplaysOnce(t *testing.T)
 func anyTenantMayRewriteItsKeyDomain() api.Option {
 	return api.WithTenantKeyDomainPolicy(api.TenantKeyDomainPolicy{Tenants: []string{"*"}})
 }
+
+func TestTenantKeyMigrationExplainsUnverifiedFleetCutover(t *testing.T) {
+	service := &fakeTenantKeyDomainLifecycle{migrateErr: errors.Join(store.ErrRewrapFleetCutoverUnavailable, errors.New("fixture-private-role"))}
+	handler := api.New(nil, orchestrator.NewMemoryIdempotency(), nil,
+		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service),
+		api.WithTenantKeyDomainPolicy(api.TenantKeyDomainPolicy{Tenants: []string{connectorTenantA}}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, tenantDomainRequest(http.MethodPost, "/api/v1/platform/tenant-key-domain/migrate",
+		[]byte(`{"wrapper_kind":"local_file","wrapper_id":"local-wrapper"}`), "tenant-cutover-prerequisite"))
+	var problem struct {
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&problem); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusConflict || problem.Code != "rewrap_fleet_cutover_unverified" ||
+		!strings.Contains(problem.Detail, "NOLOGIN") || !strings.Contains(problem.Detail, "postgres.rewrap_") ||
+		strings.Contains(problem.Detail, "fixture-private-role") {
+		t.Fatalf("unexpected migration prerequisite response: HTTP %d, %+v", rec.Code, problem)
+	}
+}

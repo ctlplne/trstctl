@@ -92,6 +92,11 @@ func (l *Lifecycle) rotateAdmitted(
 		if err := CheckRecordingUploadsSettled(operationCtx, l.store, l.recordingObjects, tenantID); err != nil {
 			return store.RestoreActivityNoEffect(err)
 		}
+		// A refusal here precedes receipt backfill, gate activation and event
+		// publication. Settle only this attempt; every other start stays fenced.
+		if err := l.store.CheckTenantRewrapReadiness(operationCtx, tenantID); err != nil {
+			return store.RestoreActivityNoEffect(err)
+		}
 		if err := backfillMutationReceipts(operationCtx, l.store, l.log, access, tenantID); err != nil {
 			return err
 		}

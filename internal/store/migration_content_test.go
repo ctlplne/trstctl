@@ -1179,6 +1179,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	593: true, // TestMigrationDataContentBackfills/0593_local_credential_sources
 	590: true, // TestMigrationDataContentBackfills/0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup
 	548: true, // TestMigrationDataContentBackfills/0548_discovery_sources_start_without_a_configurer
 	547: true, // TestMigrationDataContentBackfills/0547_mdm_poll_schedules_start_without_a_configurer
@@ -2642,6 +2643,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0593_local_credential_sources", testMigration0593LocalCredentialSources)
 	t.Run("0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup", testMigration0590LocalCredentialsKeepTheirHash)
 	t.Run("0548_discovery_sources_start_without_a_configurer", testMigration0548DiscoverySourcesStartWithoutAConfigurer)
 	t.Run("0547_mdm_poll_schedules_start_without_a_configurer", testMigration0547MDMPollSchedulesStartWithoutAConfigurer)
@@ -7413,4 +7415,50 @@ func testMigration0590LocalCredentialsKeepTheirHash(t *testing.T) {
 	if _, err := pool.Exec(ctx, insert, tenantA, "59000000-0000-4000-8000-000000000012", strings.Repeat("e", 64), strings.Repeat("a", 64)); err == nil {
 		t.Fatal("two active reset secrets were allowed for one tenant")
 	}
+}
+
+// Both earlier credential representations survive the populated upgrade. New
+// event-bound rows must carry an event identity, including after ordinary updates.
+func testMigration0593LocalCredentialSources(t *testing.T) {
+	ctx := t.Context()
+	prefix, target := splitMigrationsAtVersion(t, 593)
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	const subjectRef = "same-subject-reference-in-both-tenants"
+	const clear = "legacy-verifier-fixture"
+	const sealed = "sealed-verifier-fixture"
+	insert := `INSERT INTO local_credentials (tenant_id, subject_ref, hash, sealed_hash, set_at)
+		VALUES ($1, $2, $3, $4, now())`
+	if _, err := pool.Exec(ctx, insert, tenantA, subjectRef, clear, []byte{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, insert, tenantB, subjectRef, "", []byte(sealed)); err != nil {
+		t.Fatal(err)
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	check := func(tenant string, version int, eventID, expectedHash, expectedSealed string) {
+		t.Helper()
+		var matches bool
+		err := pool.QueryRow(ctx, `SELECT source_schema=$3 AND source_event_id=$4 AND hash=$5 AND sealed_hash=$6
+			FROM local_credentials WHERE tenant_id=$1 AND subject_ref=$2`, tenant, subjectRef, version, eventID, expectedHash, []byte(expectedSealed)).Scan(&matches)
+		if err != nil || !matches {
+			t.Fatalf("expected exact format %d and preserved verifier: match=%t error=%v", version, matches, err)
+		}
+	}
+	check(tenantA, 1, "", clear, "")
+	check(tenantB, 2, "", "", sealed)
+	update := `UPDATE local_credentials SET source_schema=3, source_event_id=$3
+		WHERE tenant_id=$1 AND subject_ref=$2`
+	if _, err := pool.Exec(ctx, update, tenantB, subjectRef, ""); err == nil {
+		t.Fatal("an event-bound verifier was accepted without its event identity")
+	}
+	if _, err := pool.Exec(ctx, update, tenantB, subjectRef, "source-event"); err != nil {
+		t.Fatal(err)
+	}
+	check(tenantB, 3, "source-event", "", sealed)
+	check(tenantA, 1, "", clear, "")
 }

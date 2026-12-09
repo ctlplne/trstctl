@@ -333,7 +333,7 @@ func TestServedResetWrongCodeWithAKnownKeyRevokesAndClearsNothing(t *testing.T) 
 	// The administrator's last passphrase change used this key.
 	const key = "change-key-known-to-attacker"
 	if err := c.h.srv.orch.SetLocalCredential(t.Context(), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: claimUser, SealedHash: c.sealedHash(t, tenant, claimUser, claimPass),
+		TenantID: tenant, Subject: claimUser, Credential: c.sealedHash(t, tenant, claimUser, claimPass),
 		ChangeDigest: api.LocalChangeDigest(key, claimUser), Now: c.clock().Add(time.Second),
 	}); err != nil {
 		t.Fatal(err)
@@ -393,7 +393,7 @@ func TestServedResetLinkIsForOneAccountAndWorksOnceUnderConcurrency(t *testing.T
 	c, tenant := claimedLabWith(t, claimLabOptions{maxHashes: 16})
 	const second = "second.user"
 	if err := c.h.srv.orch.SetLocalCredential(t.Context(), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: second, SealedHash: c.sealedHash(t, tenant, second, claimPass),
+		TenantID: tenant, Subject: second, Credential: c.sealedHash(t, tenant, second, claimPass),
 		ChangeDigest: "second-digest", Now: c.clock(),
 	}); err != nil {
 		t.Fatal(err)
@@ -467,7 +467,7 @@ func TestServedResetRetiresDeviceCookiesAndAChangeRetiresResetLinks(t *testing.T
 	link := c.issueResetLink(t, tenant, claimUser)
 	c.advance(time.Second)
 	if err := c.h.srv.orch.SetLocalCredential(t.Context(), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: claimUser, SealedHash: c.sealedHash(t, tenant, claimUser, claimPass),
+		TenantID: tenant, Subject: claimUser, Credential: c.sealedHash(t, tenant, claimUser, claimPass),
 		ChangeDigest: "changed-after-reset", Now: c.clock(),
 	}); err != nil {
 		t.Fatal(err)

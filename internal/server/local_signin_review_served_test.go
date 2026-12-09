@@ -25,6 +25,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/firstrun"
@@ -62,14 +63,15 @@ func TestServedAuditReadersNeverSeeTheAdministratorCredential(t *testing.T) {
 
 	// The event in the log carries a sealed hash, never a hash in clear.
 	var credentialEvents int
+	var sourceEventID string
 	var sealedBlob []byte
 	if err := c.h.log.Replay(ctx, 0, func(e events.Event) error {
 		if e.Type != projections.EventLocalCredentialSet {
 			return nil
 		}
 		credentialEvents++
-		if e.SchemaVersion != projections.LocalCredentialSetSealedSchemaVersion {
-			t.Errorf("credential event schema %d, want %d", e.SchemaVersion, projections.LocalCredentialSetSealedSchemaVersion)
+		if e.SchemaVersion != projections.LocalCredentialSetEventBoundSchemaVersion {
+			t.Errorf("credential event schema %d, want %d", e.SchemaVersion, projections.LocalCredentialSetEventBoundSchemaVersion)
 		}
 		if bytes.Contains(e.Data, []byte("argon2id")) {
 			t.Errorf("the credential event carries a hash in clear: %s", e.Data)
@@ -79,6 +81,7 @@ func TestServedAuditReadersNeverSeeTheAdministratorCredential(t *testing.T) {
 			t.Errorf("credential event has no sealed hash: %s %v", e.Data, err)
 		}
 		sealedBlob = pl.SealedHash
+		sourceEventID = e.ID
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -86,7 +89,16 @@ func TestServedAuditReadersNeverSeeTheAdministratorCredential(t *testing.T) {
 	if credentialEvents != 1 {
 		t.Fatalf("%d credential events, want 1", credentialEvents)
 	}
-	plain, err := openTenantValue(ctx, c.h.srv.tenantCrypto, c.h.srv.kek, tenant, sealedBlob, projections.LocalCredentialAAD(tenant, claimUser))
+	projected, found, err := c.h.store.LocalCredentialFor(ctx, tenant, claimUser)
+	if err != nil || !found || projected.SourceSchema != projections.LocalCredentialSetEventBoundSchemaVersion || projected.SourceEventID != sourceEventID {
+		t.Fatalf("the projected verifier must name the exact credential event: found=%t schema=%d matches=%t err=%v", found, projected.SourceSchema, projected.SourceEventID == sourceEventID, err)
+	}
+	aad, err := projections.LocalCredentialSealAAD(tenant, claimUser, projected.SourceSchema, sourceEventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := openTenantValue(ctx, c.h.srv.tenantCrypto, c.h.srv.kek, tenant, sealedBlob, aad)
+	defer secret.Wipe(plain)
 	if err != nil || !bytes.HasPrefix(plain, []byte("$argon2id$")) {
 		t.Fatalf("the sealed hash does not open to an Argon2id hash: %v", err)
 	}
@@ -183,8 +195,8 @@ func TestServedRebuildRecreatesASealedWorkingCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	cred, ok, err := c.h.store.LocalCredentialFor(t.Context(), tenant, claimUser)
-	if err != nil || !ok || len(cred.SealedHash) == 0 || cred.Hash != "" {
-		t.Fatalf("credential after rebuild: %+v %v %v", cred, ok, err)
+	if err != nil || !ok || !cred.ValidSource() || cred.SourceSchema != projections.LocalCredentialSetEventBoundSchemaVersion {
+		t.Fatalf("credential after rebuild: schema=%d valid=%t found=%t error=%v", cred.SourceSchema, cred.ValidSource(), ok, err)
 	}
 	if st, body, _ := c.login(t, claimUser, claimPass, postOpts{}); st != http.StatusOK {
 		t.Fatalf("login after rebuild = %d %s", st, body)
@@ -486,7 +498,7 @@ func TestServedPassphraseChangeRetryStillRevokesSessions(t *testing.T) {
 	// The first attempt committed the new credential and then died before it
 	// revoked anything: stage exactly that state.
 	if err := c.h.srv.orch.SetLocalCredential(t.Context(), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: claimUser, SealedHash: c.sealedHash(t, tenant, claimUser, otherPass),
+		TenantID: tenant, Subject: claimUser, Credential: c.sealedHash(t, tenant, claimUser, otherPass),
 		ChangeDigest: api.LocalChangeDigest(key, claimUser), Now: c.clock(),
 	}); err != nil {
 		t.Fatal(err)

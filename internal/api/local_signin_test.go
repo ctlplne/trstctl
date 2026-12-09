@@ -3,11 +3,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 
 	"trstctl.com/trstctl/internal/crypto"
 )
@@ -37,8 +40,8 @@ func TestLocalHashPoolIsBoundedAndAnswersBusyWithoutWaiting(t *testing.T) {
 		t.Fatalf("busy answer = %d %v", rec.Code, rec.Header())
 	}
 	a.localSignIn.release()
-	if hash, busy, err := a.hashAndSealPassphrase(context.Background(), "tenant", "alice", []byte("a long enough passphrase")); busy || err != nil || !strings.HasPrefix(string(hash), "sealed:$argon2id$") {
-		t.Fatalf("after a release: %q busy=%v err=%v", hash, busy, err)
+	if hash, busy, err := a.hashAndSealPassphrase(context.Background(), "tenant", "alice", []byte("a long enough passphrase")); busy || err != nil || !strings.HasPrefix(string(hash.SealedHash), "sealed:$argon2id$") {
+		t.Fatalf("after a release: event ID present=%v busy=%v err=%v", hash.EventID != "", busy, err)
 	}
 	a.localSignIn.release()
 	if !a.localSignIn.acquire() {
@@ -249,4 +252,43 @@ func FuzzLocalLoginBody(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestLocalCredentialVerifierUsesItsRecordedSource(t *testing.T) {
+	ctx := context.Background()
+	var openedAAD []byte
+	a := &API{localSignIn: newLocalSignIn(&LocalSignInConfig{HashParams: fastHash,
+		Open: func(_ context.Context, _ string, sealed, aad []byte) ([]byte, error) {
+			openedAAD = append([]byte(nil), aad...)
+			return append([]byte(nil), sealed...), nil
+		}})}
+	for _, tc := range []struct {
+		name string
+		cred store.LocalCredential
+		ok   bool
+	}{
+		{"legacy", store.LocalCredential{SourceSchema: 1, Hash: "legacy-fixture"}, true},
+		{"original seal", store.LocalCredential{SourceSchema: 2, SealedHash: []byte("sealed-fixture")}, true},
+		{"event-bound seal", store.LocalCredential{SourceSchema: 3, SourceEventID: "event-a", SealedHash: []byte("sealed-fixture")}, true},
+		{"missing event identity", store.LocalCredential{SourceSchema: 3, SealedHash: []byte("sealed-fixture")}, false},
+		{"missing sealed verifier", store.LocalCredential{SourceSchema: 2, Hash: "legacy-fixture"}, false},
+		{"ambiguous legacy record", store.LocalCredential{SourceSchema: 1, Hash: "legacy-fixture", SealedHash: []byte("sealed-fixture")}, false},
+		{"unknown source", store.LocalCredential{SourceSchema: 4, Hash: "legacy-fixture"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			openedAAD = nil
+			got, err := a.credentialHash(ctx, "tenant", "alice", tc.cred)
+			if (err == nil) != tc.ok || (len(got) > 0) != tc.ok {
+				t.Fatalf("credential availability=%v error=%v", len(got) > 0, err)
+			}
+			if tc.ok && tc.cred.SourceSchema >= 2 {
+				want, err := projections.LocalCredentialSealAAD("tenant", "alice", tc.cred.SourceSchema, tc.cred.SourceEventID)
+				if err != nil || !bytes.Equal(openedAAD, want) {
+					t.Fatal("verification did not use the event's seal binding")
+				}
+			} else if len(openedAAD) > 0 {
+				t.Fatal("opened a credential without a valid sealed source")
+			}
+		})
+	}
 }

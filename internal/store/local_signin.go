@@ -16,12 +16,28 @@ import (
 // auth.local.credential.set event carries it (sealed since schema 2). It is keyed by the
 // tenant-bound pseudonymous subject reference, so the table holds no user name.
 type LocalCredential struct {
-	// Hash is the hash of a schema 1 event (clear). SealedHash is the schema 2
-	// hash sealed under the tenant's key; exactly one of them is set.
-	Hash         string
-	SealedHash   []byte
-	SetAt        time.Time
-	ChangeDigest string
+	// SourceSchema selects the verifier format recorded by the event. SourceEventID
+	// is required by schema 3 and authenticates that exact event during opening.
+	SourceSchema  int
+	SourceEventID string
+	Hash          string
+	SealedHash    []byte
+	SetAt         time.Time
+	ChangeDigest  string
+}
+
+// ValidSource checks that the recorded event format agrees with its verifier.
+func (c LocalCredential) ValidSource() bool {
+	switch c.SourceSchema {
+	case 1:
+		return c.Hash != "" && len(c.SealedHash) == 0
+	case 2:
+		return c.Hash == "" && len(c.SealedHash) != 0
+	case 3:
+		return c.Hash == "" && len(c.SealedHash) != 0 && c.SourceEventID != ""
+	default:
+		return false
+	}
 }
 
 // Failure scopes of the ephemeral local_signin_attempts table.
@@ -73,12 +89,12 @@ func LocalAccountBackoff(failures int) time.Duration {
 
 // ApplyLocalCredentialSetTx projects auth.local.credential.set: the subject's
 // credential is this hash from now on.
-func (s *Store) ApplyLocalCredentialSetTx(ctx context.Context, tx pgx.Tx, tenantID, subject, hash string, sealedHash []byte, changeDigest string, setAt time.Time) error {
-	if tenantID == "" || subject == "" || (hash == "") == (len(sealedHash) == 0) {
-		return errors.New("store: a local credential needs a tenant, a subject and exactly one of a hash or a sealed hash")
+func (s *Store) ApplyLocalCredentialSetTx(ctx context.Context, tx pgx.Tx, tenantID, subject string, c LocalCredential) error {
+	if tenantID == "" || subject == "" || !c.ValidSource() {
+		return errors.New("store: a local credential needs a tenant, a subject and a verifier matching its source event")
 	}
-	if sealedHash == nil {
-		sealedHash = []byte{}
+	if c.SealedHash == nil {
+		c.SealedHash = []byte{}
 	}
 	ref := privacy.SubjectRef(tenantID, subject)
 	// A new credential supersedes the account's outstanding reset link: a link
@@ -89,14 +105,15 @@ func (s *Store) ApplyLocalCredentialSetTx(ctx context.Context, tx pgx.Tx, tenant
 	}
 	if _, err := tx.Exec(ctx, `UPDATE setup_secrets SET status = $3, ended_at = $4
 		WHERE tenant_id = $1 AND purpose = 'reset' AND status = 'active' AND subject_ref = $2`,
-		tenantID, ref, setupSecretSuperseded, setAt.UTC()); err != nil {
+		tenantID, ref, setupSecretSuperseded, c.SetAt.UTC()); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO local_credentials (tenant_id, subject_ref, hash, sealed_hash, set_at, change_digest)
-		VALUES ($1, $2, $3, $4, $5, $6)
+	_, err := tx.Exec(ctx, `INSERT INTO local_credentials (tenant_id, subject_ref, hash, sealed_hash, set_at, change_digest, source_schema, source_event_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (tenant_id, subject_ref) DO UPDATE SET hash = EXCLUDED.hash, sealed_hash = EXCLUDED.sealed_hash,
-		  set_at = EXCLUDED.set_at, change_digest = EXCLUDED.change_digest`,
-		tenantID, ref, hash, sealedHash, setAt.UTC(), changeDigest)
+		  set_at = EXCLUDED.set_at, change_digest = EXCLUDED.change_digest,
+		  source_schema = EXCLUDED.source_schema, source_event_id = EXCLUDED.source_event_id`,
+		tenantID, ref, c.Hash, c.SealedHash, c.SetAt.UTC(), c.ChangeDigest, c.SourceSchema, c.SourceEventID)
 	return err
 }
 
@@ -113,10 +130,10 @@ func (s *Store) LocalCredentialFor(ctx context.Context, tenantID, subject string
 		out   LocalCredential
 		found bool
 	)
-	err := s.tenantQueryRow(ctx, tenantID, `SELECT hash, sealed_hash, set_at, change_digest FROM local_credentials
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT hash, sealed_hash, set_at, change_digest, source_schema, source_event_id FROM local_credentials
 		WHERE tenant_id = $1 AND subject_ref = $2`,
 		[]any{tenantID, privacy.SubjectRef(tenantID, subject)}, func(row pgx.Row) error {
-			if err := row.Scan(&out.Hash, &out.SealedHash, &out.SetAt, &out.ChangeDigest); err != nil {
+			if err := row.Scan(&out.Hash, &out.SealedHash, &out.SetAt, &out.ChangeDigest, &out.SourceSchema, &out.SourceEventID); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return nil
 				}

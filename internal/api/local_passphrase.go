@@ -143,9 +143,9 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Retry-After", "1")
 			return 0, nil, errStatus(http.StatusTooManyRequests, "too many sign-ins are being checked right now; try again in a moment")
 		}
-		defer secret.Wipe(sealed)
+		defer secret.Wipe(sealed.SealedHash)
 		if err := a.orch.SetLocalCredential(ctx, orchestrator.ChangeLocalCredentialInput{
-			TenantID: tenantID, Subject: subject, SealedHash: sealed, ChangeDigest: digest, Now: now,
+			TenantID: tenantID, Subject: subject, Credential: sealed, ChangeDigest: digest, Now: now,
 		}); err != nil {
 			return 0, nil, err
 		}

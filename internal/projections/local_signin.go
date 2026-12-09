@@ -4,16 +4,18 @@ package projections
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Local sign-in events: the administrator's passphrase kept in this control
 // plane. The credential event carries the Argon2id hash sealed under the tenant's
-// key (schema 2); it never carries the passphrase and never the hash in clear.
+// key. Schema 3 authenticates the event identity alongside the tenant and subject.
 const (
 	// EventLocalCredentialSet records that a subject's local credential is this
 	// hash from now on: at the first-administrator claim, or at a passphrase change.
@@ -44,14 +46,18 @@ const (
 // LocalCredentialSetSealedSchemaVersion is the schema of auth.local.credential.set
 // that carries the Argon2id hash sealed under the tenant's key. Schema 1 carried
 // the hash in clear, which any audit reader could crack offline; writers emit
-// schema 2 and readers still accept schema 1 from an earlier data directory.
+// schema 3. Replay still accepts both earlier formats.
 const LocalCredentialSetSealedSchemaVersion = 2
 
-// LocalCredentialSet is the payload of auth.local.credential.set (schema 2).
+// LocalCredentialSetEventBoundSchemaVersion authenticates the source event ID
+// in addition to the tenant and account. The JSON payload has the same fields.
+const LocalCredentialSetEventBoundSchemaVersion = 3
+
+// LocalCredentialSet is the payload of auth.local.credential.set in schemas 2 and 3.
 type LocalCredentialSet struct {
 	Subject string `json:"subject"`
 	// SealedHash is the encoded Argon2id hash ($argon2id$...) sealed under the
-	// tenant's key with LocalCredentialAAD; never the passphrase, never in clear.
+	// tenant's key with the associated data for the source schema.
 	SealedHash []byte    `json:"sealed_hash"`
 	SetAt      time.Time `json:"set_at"`
 	Reason     string    `json:"reason"`
@@ -72,6 +78,23 @@ type localCredentialSetV1 struct {
 // LocalCredentialAAD binds a sealed local credential to its tenant and subject.
 func LocalCredentialAAD(tenantID, subject string) []byte {
 	return []byte("trstctl/local-credential/v1\x00" + tenantID + "\x00" + subject)
+}
+
+// LocalCredentialSealAAD reconstructs the associated data for the exact
+// source event when verifying ingress, reopening a verifier, or replaying it.
+func LocalCredentialSealAAD(tenantID, subject string, schema int, eventID string) ([]byte, error) {
+	if tenantID == "" || subject == "" {
+		return nil, errors.New("local credential binding needs a tenant and subject")
+	}
+	switch schema {
+	case LocalCredentialSetSealedSchemaVersion:
+		return LocalCredentialAAD(tenantID, subject), nil
+	case LocalCredentialSetEventBoundSchemaVersion:
+		if eventID != "" {
+			return []byte("trstctl/local-credential/v3\x00" + tenantID + "\x00" + subject + "\x00" + eventID), nil
+		}
+	}
+	return nil, errors.New("invalid local credential source event or seal format")
 }
 
 // LocalCredentialRemoved is the payload of auth.local.credential.removed.
@@ -117,24 +140,26 @@ func init() {
 		knownSchemaVersions[t] = map[int]bool{1: true}
 	}
 	knownSchemaVersions[EventLocalCredentialSet][LocalCredentialSetSealedSchemaVersion] = true
+	knownSchemaVersions[EventLocalCredentialSet][LocalCredentialSetEventBoundSchemaVersion] = true
 }
 
 // applyLocalSignInTx projects the credential events and accepts the audit-only ones.
 func (p *Projector) applyLocalSignInTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
 	switch e.Type {
 	case EventLocalCredentialSet:
-		if e.SchemaVersion < LocalCredentialSetSealedSchemaVersion {
+		schema := schemaVersionOf(e)
+		if schema == 1 {
 			var pl localCredentialSetV1
 			if err := decode(e, &pl); err != nil {
 				return true, err
 			}
-			return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, pl.Hash, nil, pl.ChangeDigest, pl.SetAt)
+			return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, store.LocalCredential{SourceSchema: schema, SourceEventID: e.ID, Hash: pl.Hash, ChangeDigest: pl.ChangeDigest, SetAt: pl.SetAt})
 		}
 		var pl LocalCredentialSet
 		if err := decode(e, &pl); err != nil {
 			return true, err
 		}
-		return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, "", pl.SealedHash, pl.ChangeDigest, pl.SetAt)
+		return true, p.store.ApplyLocalCredentialSetTx(ctx, tx, e.TenantID, pl.Subject, store.LocalCredential{SourceSchema: schema, SourceEventID: e.ID, SealedHash: pl.SealedHash, ChangeDigest: pl.ChangeDigest, SetAt: pl.SetAt})
 	case EventLocalCredentialRemoved:
 		var pl LocalCredentialRemoved
 		if err := decode(e, &pl); err != nil {
@@ -202,13 +227,16 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 	for t, p := range localSignInPrivacyPolicies() {
 		policies[privacyEventPolicyKey{t, 1}] = p
 	}
-	policies[privacyEventPolicyKey{EventLocalCredentialSet, LocalCredentialSetSealedSchemaVersion}] =
-		localSignInPrivacyPoliciesFor(LocalCredentialSetSealedSchemaVersion)[EventLocalCredentialSet]
+	for _, v := range []int{LocalCredentialSetSealedSchemaVersion, LocalCredentialSetEventBoundSchemaVersion} {
+		policies[privacyEventPolicyKey{EventLocalCredentialSet, v}] = localSignInPrivacyPoliciesFor(v)[EventLocalCredentialSet]
+	}
 }
 
 func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
 	shapes[privacyEventPolicyKey{EventLocalCredentialSet, 1}] = privacyPayloadShape[localCredentialSetV1]()
-	shapes[privacyEventPolicyKey{EventLocalCredentialSet, LocalCredentialSetSealedSchemaVersion}] = privacyPayloadShape[LocalCredentialSet]()
+	for _, v := range []int{LocalCredentialSetSealedSchemaVersion, LocalCredentialSetEventBoundSchemaVersion} {
+		shapes[privacyEventPolicyKey{EventLocalCredentialSet, v}] = privacyPayloadShape[LocalCredentialSet]()
+	}
 	shapes[privacyEventPolicyKey{EventLocalResetIssued, 1}] = privacyPayloadShape[LocalResetIssued]()
 	shapes[privacyEventPolicyKey{EventLocalResetConsumed, 1}] = privacyPayloadShape[LocalResetConsumed]()
 	shapes[privacyEventPolicyKey{EventLocalCredentialRemoved, 1}] = privacyPayloadShape[LocalCredentialRemoved]()

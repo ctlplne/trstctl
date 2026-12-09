@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
@@ -375,34 +376,46 @@ func changeDigest(key, subject string) string {
 // hashAndSealPassphrase hashes the passphrase within a hashing slot (busy when
 // none is free) and seals the encoded hash under the tenant's key, bound to the
 // tenant and subject. Only the sealed bytes leave this function.
-func (a *API) hashAndSealPassphrase(ctx context.Context, tenantID, subject string, pass []byte) (sealed []byte, busy bool, err error) {
+func (a *API) hashAndSealPassphrase(ctx context.Context, tenantID, subject string, pass []byte) (prepared orchestrator.PreparedLocalCredential, busy bool, err error) {
 	l := a.localSignIn
 	if l.cfg.Seal == nil {
-		return nil, false, errors.New("api: local sign-in has no key custody to seal the credential")
+		return prepared, false, errors.New("api: local sign-in has no key custody to seal the credential")
 	}
 	var encoded []byte
 	var hashErr error
 	if !l.withSlot(func() { encoded, hashErr = crypto.HashArgon2id(pass, l.cfg.HashParams) }) {
-		return nil, true, nil
+		return prepared, true, nil
 	}
 	defer secret.Wipe(encoded)
 	if hashErr != nil {
-		return nil, false, hashErr
+		return prepared, false, hashErr
 	}
-	sealed, err = l.cfg.Seal(ctx, tenantID, encoded, projections.LocalCredentialAAD(tenantID, subject))
-	return sealed, false, err
+	prepared.EventID = events.NewID()
+	aad, err := projections.LocalCredentialSealAAD(tenantID, subject, projections.LocalCredentialSetEventBoundSchemaVersion, prepared.EventID)
+	if err != nil {
+		return prepared, false, err
+	}
+	prepared.SealedHash, err = l.cfg.Seal(ctx, tenantID, encoded, aad)
+	return prepared, false, err
 }
 
 // credentialHash returns the Argon2id hash of a stored credential, opened from
 // its sealed form (or read directly from a schema 1 record). The caller wipes it.
 func (a *API) credentialHash(ctx context.Context, tenantID, subject string, cred store.LocalCredential) ([]byte, error) {
-	if len(cred.SealedHash) == 0 {
+	if !cred.ValidSource() {
+		return nil, errors.New("api: invalid local credential source")
+	}
+	if cred.SourceSchema == 1 {
 		return []byte(cred.Hash), nil
 	}
 	if a.localSignIn.cfg.Open == nil {
 		return nil, errors.New("api: local sign-in has no key custody to open the credential")
 	}
-	return a.localSignIn.cfg.Open(ctx, tenantID, cred.SealedHash, projections.LocalCredentialAAD(tenantID, subject))
+	aad, err := projections.LocalCredentialSealAAD(tenantID, subject, cred.SourceSchema, cred.SourceEventID)
+	if err != nil {
+		return nil, err
+	}
+	return a.localSignIn.cfg.Open(ctx, tenantID, cred.SealedHash, aad)
 }
 
 func (a *API) writeHashBusy(w http.ResponseWriter) {
@@ -572,10 +585,10 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	defer secret.Wipe(sealed)
+	defer secret.Wipe(sealed.SealedHash)
 	err = a.orch.ClaimInstall(ctx, orchestrator.ClaimInstallInput{
 		TenantID: tenantID, Username: username, Presented: req.Code,
-		SealedHash: sealed, ClaimDigest: digest, Now: now,
+		Credential: sealed, ClaimDigest: digest, Now: now,
 	})
 	switch {
 	case errors.Is(err, orchestrator.ErrClaimRefused):

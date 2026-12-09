@@ -140,10 +140,10 @@ func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	defer secret.Wipe(sealed)
+	defer secret.Wipe(sealed.SealedHash)
 	err = a.orch.ConsumeLocalReset(ctx, orchestrator.ConsumeLocalResetInput{
 		TenantID: tenantID, Username: username, Presented: req.Code,
-		SealedHash: sealed, ChangeDigest: digest, Now: now,
+		Credential: sealed, ChangeDigest: digest, Now: now,
 	})
 	switch {
 	case errors.Is(err, orchestrator.ErrClaimRefused):
