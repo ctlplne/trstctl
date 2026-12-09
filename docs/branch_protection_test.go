@@ -239,6 +239,7 @@ var branchProtectionUmbrellaLanes = map[string]string{
 	"go-test-server":              ciUmbrellaCheck,
 	"go-test-extra":               ciUmbrellaCheck,
 	"build-lint":                  ciUmbrellaCheck,
+	"source-lint":                 ciUmbrellaCheck,
 	"sdk-terraform":               ciUmbrellaCheck,
 	"perf-gates":                  ciUmbrellaCheck,
 	"core-integration-succession": ciUmbrellaCheck,

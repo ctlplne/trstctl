@@ -305,6 +305,28 @@ func TestCIRunsEveryTestLaneAndGatesOnAll(t *testing.T) {
 	}
 }
 
+// Lint and tagged builds each keep the full job time budget. A cold default
+// go vet on the same runner left less than two minutes for tagged tests and vet.
+func TestSourceLintRunsIndependentlyOfEditionBuilds(t *testing.T) {
+	wf := readCIWorkflow(t)
+	lane, ok := wf.Jobs["source-lint"]
+	if !ok || len(lane.Needs) != 0 {
+		t.Fatal("source lint must have an independent runner")
+	}
+	tools, lint := false, false
+	for _, step := range lane.Steps {
+		switch strings.TrimSpace(step.Run) {
+		case "make tools":
+			tools = true
+		case "make lint":
+			lint = tools && step.If == ""
+		}
+	}
+	if !lint {
+		t.Fatal("the source lint lane must install its tools and run the complete lint gate")
+	}
+}
+
 // TestEditionsGateTestsThePackagesTheTagChanges keeps the editions gate the owner
 // approved on 2026-11-02: build-lint builds the core-only binary and checks its
 // graph (zero ee/, every core family), then runs the trstctl_core tests of exactly

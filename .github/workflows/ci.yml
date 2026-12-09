@@ -351,6 +351,55 @@ jobs:
           if-no-files-found: error
           retention-days: 1  # per-run artifact (CI-L32: keeps the repository artifact list short)
 
+  # Go vet and the architecture, workflow, web and edition-specific lint
+  # checks have a separate runner from compilation and tagged edition tests.
+  source-lint:
+    name: source lint
+    if: ${{ !inputs.release_gates_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # TEST-004
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        env:
+          GOTOOLCHAIN: local # see the note at the top of this workflow
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: true
+      - name: Prefetch dependencies (retries a transient module-proxy failure)
+        run: scripts/ci/go-mod-download.sh
+
+      - name: Set up Node for console lint
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      # Install the pinned golangci-lint v2 (required for Go 1.26) so the lint
+      # step uses a deterministic version rather than the runner's.
+      - name: Install lint tooling
+        run: make tools
+
+      # golangci-lint keeps its analysis results between runs, keyed by file
+      # content, so a package that did not change is not analyzed again; every
+      # package is still linted. Each run on main saves its own entry and the
+      # next restores the newest (CI 41426772095's cold lint took 601 s).
+      - name: Restore the golangci-lint analysis cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ github.sha }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-${{ hashFiles('go.sum', '.golangci.yml') }}-
+
+      # `make lint` fails closed if golangci-lint/actionlint are absent rather
+      # than silently skipping them (CODE-005). Since `make tools` just installed
+      # the pinned tools, this proves the full lint actually ran in CI.
+      - name: Lint
+        run: make lint
+
   build-lint:
     name: build + lint gates
     if: ${{ !inputs.release_gates_only }}
@@ -390,29 +439,6 @@ jobs:
 
       - name: Smoke test (--version boots and exits cleanly)
         run: ./bin/trstctl --version
-
-      # Install the pinned golangci-lint v2 (required for Go 1.26) so the lint
-      # step uses a deterministic version rather than the runner's.
-      - name: Install lint tooling
-        run: make tools
-
-      # golangci-lint keeps its analysis results between runs, keyed by file
-      # content, so a package that did not change is not analyzed again; every
-      # package is still linted. Each run on main saves its own entry and the
-      # next restores the newest (CI 41426772095's cold lint took 601 s).
-      - name: Restore the golangci-lint analysis cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/golangci-lint
-          key: golangci-lint-${{ runner.os }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ github.sha }}
-          restore-keys: |
-            golangci-lint-${{ runner.os }}-${{ hashFiles('go.sum', '.golangci.yml') }}-
-
-      # `make lint` fails closed if golangci-lint/actionlint are absent rather
-      # than silently skipping them (CODE-005). Since `make tools` just installed
-      # the pinned tools, this proves the full lint actually ran in CI.
-      - name: Lint
-        run: make lint
 
       - name: Editions gate (core-only build and dependency graph)
         run: make editions-gate-build
@@ -1389,7 +1415,7 @@ jobs:
 
   build-test-lint:
     name: build / test / lint
-    needs: [go-test-packages, go-test-server-build, go-test-server, go-test-extra, build-lint, sdk-terraform, os-package-checks, perf-gates, core-integration-succession, core-integration-wire, a239-x86-labs, a239-x86-hana, a240-windows-accounts, a268-windows-native, a267-windows-dependents, p9-ksp-windows-build, p9-windows-signtool, x5-session-observer, a266-scale-smoke, a267-large-manifest, a271-device-labs]
+    needs: [go-test-packages, go-test-server-build, go-test-server, go-test-extra, build-lint, source-lint, sdk-terraform, os-package-checks, perf-gates, core-integration-succession, core-integration-wire, a239-x86-labs, a239-x86-hana, a240-windows-accounts, a268-windows-native, a267-windows-dependents, p9-ksp-windows-build, p9-windows-signtool, x5-session-observer, a266-scale-smoke, a267-large-manifest, a271-device-labs]
     # Always run, so a failed or skipped lane fails this required check instead of
     # leaving it skipped (a skipped required check would read as passing).
     if: ${{ always() && !inputs.release_gates_only }}
