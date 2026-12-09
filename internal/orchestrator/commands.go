@@ -357,6 +357,11 @@ func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next event
 			return err
 		}
 	}
+	if next.Type == projections.EventKeyBackupConfirmed {
+		if err := o.store.LockKeyBackupDecisionTx(ctx, tx, next.TenantID); err != nil {
+			return err
+		}
+	}
 	// A candidate and its SQL projection use this same transaction. Peers
 	// preparing the same event type take one transaction lock to close
 	// same-type races over shared read-model identities.

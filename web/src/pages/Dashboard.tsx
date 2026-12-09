@@ -21,12 +21,12 @@ import {
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
+import { tenantSetupQueryKey } from "@/lib/onboardingState";
 import { PageHeader } from "@/components/PageHeader";
 import { ReadinessPanel } from "@/components/certs";
 import { NhiInventory } from "@/components/nhi";
 import { NotificationCenter } from "@/components/notifications";
 import { OutcomeWorkflows } from "@/components/OutcomeWorkflows";
-import { isOnboardingComplete } from "@/lib/onboardingState";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime, formatShortDate, type FormatPolicy } from "@/i18n/format";
 
@@ -52,13 +52,6 @@ function readNhiInventory(): Promise<NHIInventoryResponse> {
   const client = api as typeof api & { nhiInventory?: () => Promise<NHIInventoryResponse> };
   if (!client.nhiInventory) return Promise.resolve(emptyNhiInventory());
   return Promise.resolve(client.nhiInventory()).then((response) => response ?? emptyNhiInventory());
-}
-
-/** True once the first-run wizard has been completed on this browser. A fresh,
- * empty tenant that has NOT onboarded is sent to setup instead of seeing demo
- * numbers (preview mode is a separate, intentional showcase). */
-function readOnboardingDone(): boolean {
-  return isOnboardingComplete();
 }
 
 function dashboardRiskKind(kind?: string | null): string {
@@ -279,7 +272,7 @@ function servedExpiryBands(certificates: Certificate[]): Array<{ label: string; 
  * tenants and the isolated preview render through the same served read-model
  * shapes; previewData supplies those shapes only in the explicit demo build. */
 export function Dashboard() {
-  const { preview } = useAuth();
+  const { preview, user } = useAuth();
   const { formatNumber, locale, timeZone, t } = useTranslation();
   const secretsList = useCapabilityExecution("F63", "listSecrets");
   const incidentList = useCapabilityExecution("F31", "listIncidentExecutions");
@@ -318,19 +311,22 @@ export function Dashboard() {
   const urgentSummary = urgentRisk.data?.urgent_summary;
   const recordSummary =
     nhiInventory.data?.record_summary?.counting_mode === "durable_source_records_not_unique_credentials" ? nhiInventory.data.record_summary : null;
-  const inventoryTotal = recordSummary?.total_records ?? 0;
-  const resourcesLoading = certs.loading || risk.loading || urgentRisk.loading || identities.loading || nhiInventory.loading;
-  const realEmpty =
-    !resourcesLoading &&
-    [certs, risk, urgentRisk, identities, nhiInventory].every(dashboardSourceReady) &&
-    (certs.data?.length ?? 0) === 0 &&
-    riskRows.length === 0 &&
-    inventoryTotal === 0 &&
-    urgentSummary?.status === "complete" &&
-    urgentSummary.urgent === 0;
-  // A real, empty tenant that has not completed first-run setup is sent to the
-  // wizard. Preview is populated by the isolated read-model catalog.
-  const showOnboarding = realEmpty && !preview && !readOnboardingDone() && !dismissed;
+  const setup = useApiQuery(tenantSetupQueryKey(user?.tenant_id), () => api.tenantSetupChecklist(), {
+    enabled: !preview && Boolean(user?.tenant_id),
+    live: { intervalMs: 30_000 },
+  });
+  const showOnboarding = !preview && !dismissed && setup.data?.guide_complete === false;
+  const checklist = setup.data;
+  const remainingSetup = checklist
+    ? [
+        checklist.key_backup_confirmed === false && t("wizard.organization.pendingBackup"),
+        checklist.ca_configured === false && t("wizard.organization.pendingCA"),
+        checklist.first_workload_certificate === false && t("wizard.organization.pendingCertificate"),
+        checklist.second_administrator === false && t("wizard.organization.pendingAdmin"),
+        checklist.identity_provider_configured === false && t("wizard.organization.pendingProvider"),
+        checklist.agent_seen === false && t("wizard.organization.pendingHeartbeat"),
+      ].filter((item): item is string => typeof item === "string")
+    : [];
   const servedCertificates = certs.data ?? [];
   const servedRotationRuns = rotationRuns.data?.items ?? [];
 
@@ -391,26 +387,6 @@ export function Dashboard() {
   const attentionRows = attentionCount && attentionCount > 0 ? rotateFirst.slice(0, 3) : [];
   const machineIdentityCount = recordSummary?.managed_identity_records ?? 0;
 
-  if (showOnboarding) {
-    return (
-      <section aria-labelledby="dashboard-heading" className="space-y-6">
-        <PageHeader
-          title={t("nav.item.dashboard")}
-          titleId="dashboard-heading"
-          description="A single pane of glass over every non-human identity across your hybrid fleet."
-        />
-        <EmptyState
-          icon={<Rocket className="h-5 w-5" aria-hidden="true" />}
-          title={translateNow("source.welcome.to.trstctl.let.s.set.it.up.7d04de0c8b")}
-          primaryAction={{ label: translateNow("source.set.up.trstctl.b56c208e41"), to: "/wizard", icon: <Rocket className="h-4 w-4" aria-hidden="true" /> }}
-          secondaryAction={{ label: translateNow("source.explore.the.console.1f6607ee75"), onClick: () => setDismissed(true) }}
-        >
-          {t("dashboard.empty.description")}
-        </EmptyState>
-      </section>
-    );
-  }
-
   // Nothing observed means no tile. A verified percentage over an estate
   // nobody has probed would read as an all-clear that nothing earned.
   const summary = verifications.data?.summary;
@@ -454,6 +430,30 @@ export function Dashboard() {
           )
         }
       />
+
+      {showOnboarding && (
+        <EmptyState
+          icon={<Rocket className="h-5 w-5" aria-hidden="true" />}
+          title={translateNow("source.welcome.to.trstctl.let.s.set.it.up.7d04de0c8b")}
+          primaryAction={{ label: translateNow("source.set.up.trstctl.b56c208e41"), to: "/wizard", icon: <Rocket className="h-4 w-4" aria-hidden="true" /> }}
+          secondaryAction={{ label: translateNow("source.explore.the.console.1f6607ee75"), onClick: () => setDismissed(true) }}
+        >
+          {t("dashboard.empty.description")}
+        </EmptyState>
+      )}
+
+      {!preview && remainingSetup.length > 0 && (
+        <section aria-labelledby="dashboard-setup-remaining" className="ui-panel grid gap-2 p-comfortable">
+          <h2 id="dashboard-setup-remaining" className="text-title font-semibold">
+            {t("wizard.organization.remaining")}
+          </h2>
+          <ul className="list-disc space-y-1 ps-5 text-sm">
+            {remainingSetup.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section aria-labelledby="dashboard-attention-heading" className="border-b border-border pb-6">
         <div className="flex flex-wrap items-start justify-between gap-4">

@@ -6364,6 +6364,10 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSetupSecretIssued:                        {1: true},
 	EventSetupSecretRevoked:                       {1: true},
 	EventInstallClaimed:                           {1: true},
+	EventTenantRenamed:                            {1: true},
+	EventSetupGuideCompletionSet:                  {1: true},
+	EventKeyBackupConfirmed:                       {1: true},
+	EventKeyBackupReminder:                        {1: true},
 	EventProviderPermissionsSet:                   {1: true},
 	EventAgentUpgradeCampaignOpened:               {1: true},
 	EventAgentUpgradeCampaignAdvanced:             {1: true},
@@ -7174,6 +7178,30 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplySetupSecretRevokedTx(ctx, tx, e.TenantID, pl.SecretID, pl.RevokedAt)
+	case EventTenantRenamed:
+		var pl TenantRenamed
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyTenantRenamedTx(ctx, tx, e.TenantID, pl.Name)
+	case EventSetupGuideCompletionSet:
+		var pl SetupGuideCompletionSet
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplySetupGuideCompletionTx(ctx, tx, e.TenantID, pl.Completed)
+	case EventKeyBackupReminder:
+		var pl KeyBackupReminder
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyKeyBackupReminderTx(ctx, tx, e.TenantID, e.ID, pl.Day)
+	case EventKeyBackupConfirmed:
+		var pl KeyBackupConfirmed
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyKeyBackupConfirmedTx(ctx, tx, e.TenantID)
 	case EventInstallClaimed:
 		var pl InstallClaimed
 		if err := decode(e, &pl); err != nil {

@@ -8,9 +8,16 @@ import { Wizard } from "@/pages/Wizard";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
+    tenantSetupChecklist: vi.fn(),
+    renameTenant: vi.fn(),
+    singleOperator: vi.fn(),
+    putSingleOperator: vi.fn(),
+    setSetupGuideCompletion: vi.fn(),
+    confirmSetupKeyBackup: vi.fn(),
     createIssuer: vi.fn(),
     issuers: vi.fn(),
     platformSystem: vi.fn(),
+    editions: vi.fn(),
     createEnrollmentToken: vi.fn(),
     agents: vi.fn(),
     createOwner: vi.fn(),
@@ -57,7 +64,14 @@ async function issueFirstCertificate(user: ReturnType<typeof userEvent.setup>, n
 
 describe("first-run wizard", () => {
   beforeEach(() => {
+    apiMock.tenantSetupChecklist.mockReset();
+    apiMock.singleOperator.mockReset();
+    apiMock.renameTenant.mockReset();
+    apiMock.putSingleOperator.mockReset();
+    apiMock.setSetupGuideCompletion.mockReset();
+    apiMock.confirmSetupKeyBackup.mockReset();
     installWizardWireFixture(apiMock);
+    apiMock.editions.mockReset().mockResolvedValue({ install_id: "install-core-123" });
     apiMock.createIssuer.mockReset();
     apiMock.issuers.mockReset().mockResolvedValue([{ id: "iss-1", name: "Internal CA", internal: true }]);
     apiMock.platformSystem.mockReset().mockResolvedValue({
@@ -71,7 +85,7 @@ describe("first-run wizard", () => {
       agent_server_name: "localhost",
       roles: ["host"],
     });
-    apiMock.agents.mockReset().mockResolvedValue([{ id: "ag-1", name: "edge-01", status: "online" }]);
+    apiMock.agents.mockReset().mockResolvedValue([]);
     apiMock.createOwner.mockReset().mockResolvedValue({
       id: "owner-1",
       kind: "workload",
@@ -109,9 +123,126 @@ describe("first-run wizard", () => {
     apiMock.externalCAs.mockReset().mockResolvedValue([]);
   });
 
+  it("saves the tenant name and changes approvals only after an explicit choice", async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    const field = await screen.findByLabelText("Organization name");
+    await user.clear(field);
+    await user.type(field, "Platform Engineering");
+    expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Who approves requests?" }), "self");
+    await user.click(screen.getByRole("button", { name: "Save and continue" }));
+    expect(await screen.findByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
+    expect(apiMock.renameTenant).toHaveBeenCalledWith("Platform Engineering", expect.any(String));
+    expect(apiMock.putSingleOperator).toHaveBeenCalledWith({ enabled: true }, expect.any(String));
+  });
+
+  it("offers the host-only kit and retries only the administrator's attestation", async () => {
+    const user = userEvent.setup();
+    apiMock.confirmSetupKeyBackup.mockRejectedValueOnce(new Error("Receipt unavailable")).mockResolvedValue({ key_backup_confirmed: true });
+    apiMock.platformSystem.mockResolvedValue({ signer_mode: "child", deployment_key_loaded: true, dependencies: [{ name: "signer", ready: true }] });
+    renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
+    await user.click(screen.getByRole("button", { name: "Check signing health" }));
+    expect(await screen.findByText("Deployment encryption key loaded")).toBeInTheDocument();
+    expect(screen.getByText("trstctl admin key-backup create --kit ./trstctl-deployment-key.jwe")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/passphrase/i)).not.toBeInTheDocument();
+    expect(apiMock.confirmSetupKeyBackup).not.toHaveBeenCalled();
+    const confirm = screen.getByRole("button", { name: "I stored and verified the backup" });
+    await user.click(confirm);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Receipt unavailable");
+    await user.click(confirm);
+    expect(await screen.findByText("Key backup confirmed")).toBeInTheDocument();
+    expect(apiMock.confirmSetupKeyBackup.mock.calls).toEqual([[expect.any(String)], [apiMock.confirmSetupKeyBackup.mock.calls[0][0]]]);
+  });
+
+  it("keeps reported, failed and missing health checks distinct when an administrator revisits setup", async () => {
+    const user = userEvent.setup();
+    apiMock.tenantSetupChecklist.mockResolvedValue({ guide_complete: true, key_backup_confirmed: false, agent_seen: true, ca_configured: false });
+    apiMock.platformSystem.mockResolvedValueOnce({
+      dependencies: [
+        { name: "db", ready: true },
+        { name: "nats", ready: false, error: "event stream unavailable" },
+      ],
+    });
+    renderWizard();
+    expect(await screen.findByText("install-core-123")).toBeInTheDocument();
+    const readFact = (label: string) => screen.getByText(label, { selector: "dt" }).nextElementSibling;
+    expect(readFact("Database")).toHaveTextContent("Ready");
+    expect(readFact("Event log")).toHaveTextContent("event stream unavailable");
+    expect(readFact("Signing service")).toHaveTextContent("No status reported");
+    expect(readFact("Key backup")).toHaveTextContent("Awaiting administrator confirmation");
+    expect(readFact("Agent fleet")).toHaveTextContent("Heartbeat observed");
+    expect(readFact("Workload CA configuration")).toHaveTextContent("No workload CA configured");
+    apiMock.editions.mockRejectedValue(new Error("Edition read failed"));
+    await user.click(screen.getByRole("button", { name: "Refresh setup health" }));
+    expect(await screen.findByText("Edition read failed")).toBeInTheDocument();
+    expect(readFact("License install ID")).not.toHaveTextContent("install-core-123");
+    expect(readFact("Signing service")).toHaveTextContent("Ready");
+  });
+
+  it("hides self-approval under regulated governance and skips without writing", async () => {
+    const user = userEvent.setup();
+    apiMock.singleOperator.mockResolvedValue({ available: false, configured: false, enabled: false });
+    renderWizard();
+    expect(await screen.findByRole("combobox", { name: "Who approves requests?" })).toHaveValue("others");
+    expect(screen.getByRole("combobox", { name: "Who approves requests?" })).toBeDisabled();
+    expect(screen.queryByRole("option", { name: "Just me" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
+    expect(await screen.findByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
+    expect(apiMock.renameTenant).not.toHaveBeenCalled();
+    expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+    expect(apiMock.setSetupGuideCompletion).not.toHaveBeenCalled();
+  });
+
+  it("retains a saved name and retries an unconfirmed approval change with the original key", async () => {
+    const user = userEvent.setup();
+    apiMock.putSingleOperator.mockRejectedValueOnce(new Error("Could not confirm the change"));
+    renderWizard();
+    const name = await screen.findByLabelText("Organization name");
+    await user.clear(name);
+    await user.type(name, "Reliability");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Who approves requests?" }), "self");
+    await user.click(screen.getByRole("button", { name: "Save and continue" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the change");
+    await user.click(screen.getByRole("button", { name: "Save and continue" }));
+    expect(await screen.findByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
+    expect(apiMock.renameTenant).toHaveBeenCalledTimes(1);
+    expect(apiMock.putSingleOperator).toHaveBeenCalledTimes(2);
+    expect(apiMock.putSingleOperator.mock.calls[1]).toEqual(apiMock.putSingleOperator.mock.calls[0]);
+  });
+
+  it("can start with an agent and finish without recording a certificate", async () => {
+    const user = userEvent.setup();
+    apiMock.protocolProfileStatus.mockResolvedValue({ active: true, profile: "eval", protocols: ["acme"] });
+    renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
+    await user.click(screen.getByRole("button", { name: "Check signing health" }));
+    await screen.findByText(/separate signer health check passed/i);
+    await user.click(screen.getByRole("button", { name: "Next: enable protocols" }));
+    await screen.findByText(/eval protocol profile is active/i);
+    await user.click(screen.getByRole("button", { name: "Next: issue certificate" }));
+    await screen.findByRole("heading", { name: /issue your first certificate/i });
+    await user.click(screen.getByRole("button", { name: "Install an agent first" }));
+    expect(await screen.findByLabelText(/agent identity/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Previous" }));
+    expect(await screen.findByLabelText("Public certificate request (CSR)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Install an agent first" }));
+    await user.click(screen.getByRole("button", { name: "Skip agent for now" }));
+    await user.click(screen.getByRole("button", { name: "Next: review setup" }));
+    expect(screen.getByText("Certificate", { selector: "dt" }).nextElementSibling).toHaveTextContent("Deferred");
+    expect(screen.queryByText(/public certificate result is recorded/i)).not.toBeInTheDocument();
+    expect(apiMock.createOwner).not.toHaveBeenCalled();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+    expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Complete setup" }));
+    expect(apiMock.setSetupGuideCompletion).toHaveBeenCalledWith(true, expect.any(String));
+  });
+
   it("walks internal-CA → issue-first-cert → install-agent and completes setup", async () => {
     const user = userEvent.setup();
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     // Step 1 — use the already-provisioned internal signer-backed CA. The wizard
     // must not post a name-only x509_ca issuer, because the served API rejects X.509
@@ -167,7 +298,7 @@ describe("first-run wizard", () => {
     expect(screen.queryByLabelText("Runnable Linux agent command")).not.toBeInTheDocument();
     await user.type(await screen.findByLabelText(/agent identity/i), "edge-01");
     await user.click(screen.getByRole("button", { name: /mint enrollment token/i }));
-    await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01" }));
+    await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", require_unused_identity: true }));
     expect(await screen.findByText(/BOOT-TOKEN-XYZ/)).toBeInTheDocument();
     const command = screen.getByLabelText("Runnable Linux agent command").textContent ?? "";
     expect(command).toContain("--enroll-url http://localhost");
@@ -178,6 +309,18 @@ describe("first-run wizard", () => {
     expect(command).toContain("--inventory-cert-roots /etc/ssl,/etc/pki/tls/certs");
     expect(command).not.toContain("/enroll/bootstrap");
     expect(command).not.toContain("<");
+    expect(command).not.toContain("\n");
+    expect(command).not.toContain("BOOT-TOKEN-XYZ");
+    await user.click(screen.getByRole("button", { name: "Copy command" }));
+    expect(await navigator.clipboard.readText()).toBe(command);
+    apiMock.agents.mockResolvedValue([
+      { id: "ag-other", name: "edge-other", status: "active", first_heartbeat_at: "2026-12-01T00:00:00Z" },
+      { id: "ag-1", name: "edge-01", status: "active", last_seen_at: "2026-12-02T00:00:00Z" },
+    ]);
+    await user.click(screen.getByRole("button", { name: /check (for agent|now)/i }));
+    await waitFor(() => expect(apiMock.agents).toHaveBeenCalledWith("edge-01"));
+    expect(screen.queryByText(/Agent .* registered/i)).not.toBeInTheDocument();
+    apiMock.agents.mockResolvedValue([{ id: "ag-1", name: "edge-01", status: "active", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     await user.click(screen.getByRole("button", { name: /check (for agent|now)/i }));
     expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /next: review setup/i }));
@@ -188,6 +331,7 @@ describe("first-run wizard", () => {
   it("does not promise automatic renewal after setup and links to the track/renew worklist", async () => {
     const user = userEvent.setup();
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await waitFor(() => expect(screen.getByText(/separate signer health check passed/i)).toBeInTheDocument());
@@ -203,8 +347,11 @@ describe("first-run wizard", () => {
     await screen.findByRole("heading", { name: /verify configured integrations/i });
     await user.click(screen.getByRole("button", { name: /skip integration proof/i }));
     await user.click(screen.getByRole("button", { name: /next: optional agent/i }));
+    await user.type(await screen.findByLabelText(/agent identity/i), "edge-01");
+    await user.click(screen.getByRole("button", { name: /mint enrollment token/i }));
+    apiMock.agents.mockResolvedValue([{ id: "ag-1", name: "edge-01", status: "active", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     await user.click(await screen.findByRole("button", { name: /check (for agent|now)/i }));
-    await waitFor(() => expect(screen.getByText(/edge-01/)).toBeInTheDocument());
+    expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /next: review setup/i }));
     await user.click(screen.getByRole("button", { name: /complete setup/i }));
 
@@ -218,6 +365,7 @@ describe("first-run wizard", () => {
     apiMock.transitionIdentity.mockRejectedValueOnce(new Error("boom"));
     const user = userEvent.setup();
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await waitFor(() => expect(screen.getByText(/separate signer health check passed/i)).toBeInTheDocument());
@@ -241,6 +389,7 @@ describe("first-run wizard", () => {
     apiMock.issuers.mockResolvedValueOnce([]);
     const user = userEvent.setup();
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
 
@@ -256,6 +405,7 @@ describe("first-run wizard", () => {
     });
     const user = userEvent.setup();
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
 
@@ -266,6 +416,7 @@ describe("first-run wizard", () => {
   it("lets a blank install defer the optional agent without pretending one registered", async () => {
     const user = userEvent.setup();
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await screen.findByText(/signer health check passed/i);
@@ -298,6 +449,7 @@ describe("first-run wizard", () => {
     });
     const user = userEvent.setup();
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await screen.findByText(/signer health check passed/i);
@@ -326,8 +478,10 @@ describe("legacy unbound reload hint", () => {
   });
   it("does not use an old issued identity ID as exact certificate delivery", async () => {
     localStorage.setItem("trstctl:onboarding-issued-identity", "id-1");
+    const user = userEvent.setup();
     apiMock.getIdentity.mockClear().mockResolvedValue({ id: "id-1", name: "payments", status: "issued" });
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
     await waitFor(() => expect(localStorage.getItem("trstctl:onboarding-issued-identity")).toBeNull());
     expect(apiMock.getIdentity).not.toHaveBeenCalled();
     expect(screen.queryByText(/payments was issued/)).not.toBeInTheDocument();

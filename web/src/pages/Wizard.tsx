@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Cable, CheckCircle2, KeyRound, Loader2, Network, RotateCcw, Server, ShieldCheck } from "lucide-react";
 import { ApiError, api, type Agent, type EnrollmentToken, type Identity, type ProtocolProfileStatus } from "@/lib/api";
@@ -6,14 +6,21 @@ import { useAuth } from "@/auth/AuthProvider";
 import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import type { WizardRecordedCertificate } from "@/lib/wizardFirstCertificate";
 import { PageHeader } from "@/components/PageHeader";
+import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
 import { Button } from "@/components/ui/button";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
-import { forgetIssuedIdentity, markOnboardingComplete, resetOnboarding } from "@/lib/onboardingState";
+import { forgetIssuedIdentity, tenantSetupQueryKey } from "@/lib/onboardingState";
+import { useApiQuery, useQueryClient } from "@/lib/query";
+import { newIdempotencyKey } from "@/lib/apiTransport";
+import { useCan } from "@/components/rbac";
+import { OrganizationStep } from "@/pages/wizard/OrganizationStep";
+import { SetupHealthSummary } from "@/pages/wizard/SetupHealthSummary";
+import { SetupKeyBackup } from "@/pages/wizard/SetupKeyBackup";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
 
-type WizardStepID = "issuer" | "protocols" | "certificate" | "integrations" | "agent" | "complete";
+type WizardStepID = "organization" | "issuer" | "protocols" | "certificate" | "integrations" | "agent" | "complete";
 
 function optionalCatalogIsUnavailable(reason: unknown): boolean {
   return reason instanceof ApiError && [404, 501, 503].includes(reason.status);
@@ -27,6 +34,7 @@ function optionalCatalog<T>(result: PromiseSettledResult<T>): T | undefined {
 
 function onboardingSteps(t: ReturnType<typeof useTranslation>["t"]): CarouselStep[] {
   return [
+    { id: "organization", label: t("wizard.organization.heading"), description: t("wizard.organization.description") },
     {
       id: "issuer",
       label: t("wizard.issuer.stepLabel"),
@@ -51,16 +59,13 @@ function onboardingSteps(t: ReturnType<typeof useTranslation>["t"]): CarouselSte
     {
       id: "complete",
       label: translateNow("source.complete.143b270a32"),
-      description: translateNow("source.latch.this.first.run.guide.and.jump.into.d.708bd1e5a1"),
+      description: t("wizard.organization.finishStep"),
     },
   ];
 }
 
-/** Wizard is the first-run flow (F12): a fresh install proves signer health,
- * activates the explicit eval enrollment profile when configured, issues its
- * first certificate, optionally proves integrations or enrolls an agent, then latches a browser-local completion
- * flag (see lib/onboardingState) so the dashboard stops prompting setup on later
- * visits. "Reopen setup guide" clears the flag. */
+/** The guide records tenant setup choices on the server and checks the
+ * actual signer, issued certificate and enrolled agent as the operator proceeds. */
 export function Wizard({ pollMs = 4000 }: { pollMs?: number }) {
   const { user, preview } = useAuth();
   const scope = JSON.stringify([user?.tenant_id, user?.subject, preview]);
@@ -69,10 +74,14 @@ export function Wizard({ pollMs = 4000 }: { pollMs?: number }) {
 
 function WizardBody({ pollMs }: { pollMs: number }) {
   const { t } = useTranslation();
-  const steps = onboardingSteps(t);
+  const [agentFirst, setAgentFirst] = useState(false);
+  const steps = onboardingSteps(t)
+    .filter((step) => !agentFirst || step.id !== "integrations")
+    .map((step) => (agentFirst && step.id === "certificate" ? { ...step, label: t("wizard.firstLeaf.firstTask") } : step));
   const [stepIndex, setStepIndex] = useState(0);
   const [issuerReady, setIssuerReady] = useState(false);
   const [issuerProof, setIssuerProof] = useState<string | null>(null);
+  const [deploymentKeyLoaded, setDeploymentKeyLoaded] = useState<boolean | undefined>();
   const [protocolSummary, setProtocolSummary] = useState<string | null>(null);
   const [recorded, setRecorded] = useState<WizardRecordedCertificate | null>(null);
   const certificate = recorded?.result.certificate.status === "active" ? recorded.identity : null;
@@ -80,7 +89,23 @@ function WizardBody({ pollMs }: { pollMs: number }) {
   const [integrationSummary, setIntegrationSummary] = useState<string | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [agentDeferred, setAgentDeferred] = useState(false);
-  const [completed, setCompleted] = useState(false);
+  const onAgent = useCallback(
+    (nextAgent: Agent | null) => {
+      setAgent(nextAgent);
+      setAgentDeferred(false);
+    },
+    [setAgent, setAgentDeferred],
+  );
+  const { user, preview } = useAuth();
+  const canConfigure = useCan("*") && !preview;
+  const queryClient = useQueryClient();
+  const setupKey = tenantSetupQueryKey(user?.tenant_id);
+  const setup = useApiQuery(setupKey, () => api.tenantSetupChecklist(), { enabled: !preview && Boolean(user?.tenant_id), retry: false });
+  const [savingCompletion, setSavingCompletion] = useState(false);
+  const [savingOrganization, setSavingOrganization] = useState(false);
+  const [completionError, setCompletionError] = useState("");
+  const completionRequest = useRef<{ value: boolean; key: string } | null>(null);
+  const completed = setup.data?.guide_complete === true;
 
   const currentStep = steps[stepIndex]?.id as WizardStepID;
 
@@ -92,39 +117,53 @@ function WizardBody({ pollMs }: { pollMs: number }) {
   }, []);
 
   const nextEnabled =
+    currentStep === "organization" ||
     (currentStep === "issuer" && issuerReady) ||
     (currentStep === "protocols" && Boolean(protocolSummary)) ||
     (currentStep === "certificate" && Boolean(certificate)) ||
     (currentStep === "integrations" && Boolean(integrationSummary)) ||
     (currentStep === "agent" && (Boolean(agent) || agentDeferred));
 
+  function startWithAgent() {
+    setAgentFirst(true);
+    setStepIndex((current) => current + 1);
+  }
+
   function resetWizard() {
     setStepIndex(0);
+    setAgentFirst(false);
     setIssuerReady(false);
     setIssuerProof(null);
+    setDeploymentKeyLoaded(undefined);
     setProtocolSummary(null);
     setRecorded(null);
     setIntegrationSummary(null);
     setAgent(null);
     setAgentDeferred(false);
-    setCompleted(false);
     forgetIssuedIdentity();
-    resetOnboarding();
   }
 
-  function markComplete() {
-    setCompleted(true);
-    markOnboardingComplete();
+  async function setGuideCompletion(value: boolean) {
+    if (!canConfigure || savingCompletion) return;
+    setSavingCompletion(true);
+    setCompletionError("");
+    if (completionRequest.current?.value !== value) completionRequest.current = { value, key: newIdempotencyKey() };
+    try {
+      const saved = await api.setSetupGuideCompletion(value, completionRequest.current.key);
+      queryClient.setQueryData(setupKey, saved);
+      completionRequest.current = null;
+      if (!value) resetWizard();
+    } catch (error) {
+      setCompletionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSavingCompletion(false);
+    }
   }
 
   if (completed) {
     return (
       <section aria-labelledby="wizard-heading" className="mx-auto grid max-w-3xl gap-6">
-        <PageHeader
-          title={translateNow("source.set.up.trstctl.b56c208e41")}
-          titleId="wizard-heading"
-          description="First-run guide completed — trstctl will not prompt setup again on this browser."
-        />
+        <PageHeader title={translateNow("source.set.up.trstctl.b56c208e41")} titleId="wizard-heading" description={t("wizard.organization.guideFinished")} />
         <section className="ui-panel grid gap-4 p-comfortable" aria-labelledby="setup-complete-heading">
           <div className="flex items-start gap-3">
             <CheckCircle2 className="mt-1 h-5 w-5 shrink-0 text-status-success" aria-hidden="true" />
@@ -132,7 +171,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
               <h2 id="setup-complete-heading" className="text-title font-semibold">
                 {translateNow("source.setup.complete.aadaf35950")}
               </h2>
-              <p className="mt-1 text-sm text-muted-foreground">{t("wizard.firstLeaf.completed")}</p>
+              {setup.data?.first_workload_certificate && <p className="mt-1 text-sm text-muted-foreground">{t("wizard.firstLeaf.completed")}</p>}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -142,11 +181,13 @@ function WizardBody({ pollMs }: { pollMs: number }) {
             >
               {translateNow("source.track.and.renew.certificates.f0f36882b6")}
             </Link>
-            <Button type="button" variant="outline" onClick={resetWizard}>
+            <Button type="button" variant="outline" disabled={!canConfigure || savingCompletion} onClick={() => void setGuideCompletion(false)}>
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               {translateNow("source.reopen.setup.guide.0f10355fd2")}
             </Button>
           </div>
+          <SetupHealthSummary />
+          {completionError && <p role="alert">{completionError}</p>}
         </section>
       </section>
     );
@@ -164,36 +205,49 @@ function WizardBody({ pollMs }: { pollMs: number }) {
       <StepShell
         steps={steps}
         currentIndex={stepIndex}
-        onPrevious={() => setStepIndex((current) => Math.max(0, current - 1))}
+        onPrevious={() => {
+          if (currentStep === "agent" && agentFirst) setAgentFirst(false);
+          setStepIndex((current) => Math.max(0, current - 1));
+        }}
         onNext={currentStep === "complete" ? undefined : () => setStepIndex((current) => Math.min(steps.length - 1, current + 1))}
-        nextDisabled={!nextEnabled}
+        nextDisabled={!nextEnabled || savingOrganization}
         nextLabel={nextLabel(currentStep, t)}
       >
-        {currentStep === "issuer" && (
-          <IssuerStep
-            ready={issuerReady}
-            proof={issuerProof}
-            onReady={(_name, proof) => {
-              setIssuerProof(proof);
-              setIssuerReady(true);
-            }}
+        {currentStep === "organization" && (
+          <OrganizationStep
+            checklist={setup.data}
+            readError={setup.error}
+            canConfigure={canConfigure}
+            preview={preview}
+            onRetry={setup.refetch}
+            onSaving={setSavingOrganization}
+            onSaved={(value) => queryClient.setQueryData(setupKey, value)}
+            onContinue={() => setStepIndex(1)}
           />
+        )}
+        {currentStep === "issuer" && (
+          <>
+            <IssuerStep
+              ready={issuerReady}
+              proof={issuerProof}
+              onKeyStatus={setDeploymentKeyLoaded}
+              onReady={(_name, proof) => {
+                setIssuerProof(proof);
+                setIssuerReady(true);
+              }}
+            />
+            <SetupKeyBackup
+              keyLoaded={deploymentKeyLoaded}
+              canConfirm={canConfigure && Boolean(setup.data) && !setup.error}
+              confirmed={setup.data?.key_backup_confirmed === true}
+              onSaved={(value) => queryClient.setQueryData(setupKey, value)}
+            />
+          </>
         )}
         {currentStep === "protocols" && <ProtocolProfileStep onReady={setProtocolSummary} />}
-        {currentStep === "certificate" && <FirstCertificateStep onRecorded={onRecorded} />}
+        {currentStep === "certificate" && <FirstCertificateStep onRecorded={onRecorded} onAgentFirst={startWithAgent} />}
         {currentStep === "integrations" && certificate && <IntegrationProofStep identity={certificate} onReady={setIntegrationSummary} />}
-        {currentStep === "agent" && (
-          <AgentStep
-            pollMs={pollMs}
-            agent={agent}
-            deferred={agentDeferred}
-            onAgent={(nextAgent) => {
-              setAgent(nextAgent);
-              setAgentDeferred(false);
-            }}
-            onDefer={setAgentDeferred}
-          />
-        )}
+        {currentStep === "agent" && <AgentStep pollMs={pollMs} agent={agent} deferred={agentDeferred} onAgent={onAgent} onDefer={setAgentDeferred} />}
         {currentStep === "complete" && (
           <CompleteStep
             certificateName={certificate?.name ?? null}
@@ -202,10 +256,12 @@ function WizardBody({ pollMs }: { pollMs: number }) {
             integrationSummary={integrationSummary}
             agent={agent}
             agentDeferred={agentDeferred}
-            onComplete={markComplete}
+            onComplete={() => void setGuideCompletion(true)}
+            disabled={!canConfigure || savingCompletion}
           />
         )}
       </StepShell>
+      {completionError && <p role="alert">{completionError}</p>}
     </section>
   );
 }
@@ -313,7 +369,17 @@ function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }
   );
 }
 
-function IssuerStep({ onReady, proof, ready }: { onReady: (name: string, proof: string) => void; proof: string | null; ready: boolean }) {
+function IssuerStep({
+  onReady,
+  onKeyStatus,
+  proof,
+  ready,
+}: {
+  onReady: (name: string, proof: string) => void;
+  onKeyStatus: (value: boolean | undefined) => void;
+  proof: string | null;
+  ready: boolean;
+}) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -323,6 +389,7 @@ function IssuerStep({ onReady, proof, ready }: { onReady: (name: string, proof: 
     setError(null);
     try {
       const system = await api.platformSystem();
+      onKeyStatus(system.deployment_key_loaded);
       const signer = system.dependencies.find((dependency) => dependency.name.toLowerCase() === "signer");
       if (system.signer_mode === "none" || !signer?.ready) {
         throw new Error(t("wizard.issuer.signerUnhealthy", { error: signer?.error ?? t("wizard.issuer.signerMissing") }));
@@ -707,6 +774,8 @@ function ProofStatus({ text }: { text: string }) {
   );
 }
 
+const defaultAgentName = "edge-agent-1";
+
 function AgentStep({
   agent,
   deferred,
@@ -716,37 +785,35 @@ function AgentStep({
 }: {
   agent: Agent | null;
   deferred: boolean;
-  onAgent: (agent: Agent) => void;
+  onAgent: (agent: Agent | null) => void;
   onDefer: (deferred: boolean) => void;
   pollMs: number;
 }) {
   const { t } = useTranslation();
-  const [token, setToken] = useState<EnrollmentToken | null>(null);
+  const [enrollment, setEnrollment] = useState<{ token: EnrollmentToken; name: string; lookupKey: string } | null>(null);
+  const token = enrollment?.token;
   const [agentIdentity, setAgentIdentity] = useState("");
-  const [tokenIdentity, setTokenIdentity] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [minting, setMinting] = useState(false);
-  const [checking, setChecking] = useState(false);
-
+  const lookup = useApiQuery(["first-run-agent", enrollment?.lookupKey, enrollment?.name], () => api.agents(enrollment?.name), {
+    enabled: Boolean(enrollment) && !agent && !deferred,
+    live: { intervalMs: pollMs },
+    retry: false,
+  });
   useEffect(() => {
-    if (agent) return undefined;
-    const id = window.setInterval(() => {
-      void check();
-    }, pollMs);
-    return () => window.clearInterval(id);
-    // check is intentionally not a dependency; each tick uses the latest setter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agent, pollMs]);
+    if (!enrollment || agent || deferred) return;
+    const matched = lookup.data?.find((row) => row.name === enrollment.name && row.status !== "offboarded" && row.first_heartbeat_at);
+    if (matched) onAgent(matched);
+  }, [agent, deferred, enrollment, lookup.data, onAgent]);
 
   async function mintToken() {
     setError(null);
     setMinting(true);
     try {
-      const allowedIdentity = agentIdentity.trim();
-      const result = await api.createEnrollmentToken(allowedIdentity ? { allowed_identity: allowedIdentity } : undefined);
-      setToken(result);
-      setTokenIdentity(allowedIdentity);
-      onDefer(false);
+      const name = agentIdentity.trim() || defaultAgentName;
+      const result = await api.createEnrollmentToken({ allowed_identity: name, require_unused_identity: true });
+      setEnrollment({ token: result, name, lookupKey: newIdempotencyKey() });
+      onAgent(null);
     } catch (err) {
       setError(`Could not mint an enrollment token: ${String(err instanceof Error ? err.message : err)}`);
     } finally {
@@ -754,28 +821,14 @@ function AgentStep({
     }
   }
 
-  async function check() {
-    setChecking(true);
-    try {
-      const list = await api.agents();
-      const first = list[0];
-      if (first) onAgent(first);
-    } catch {
-      // Transient network errors are retried by the next poll or manual check.
-    } finally {
-      setChecking(false);
-    }
-  }
-
   const origin = typeof window !== "undefined" ? window.location.origin : "https://trstctl.example";
-  const nameArg = (token ? tokenIdentity : agentIdentity).trim() || "edge-agent-1";
+  const nameArg = enrollment?.name ?? (agentIdentity.trim() || defaultAgentName);
   const installPlan = buildAgentInstallPlan({
     origin,
     agentName: nameArg,
     roles: token?.roles,
     agentServer: token?.agent_server,
     agentServerName: token?.agent_server_name,
-    multiline: true,
   });
 
   return (
@@ -794,7 +847,7 @@ function AgentStep({
           {translateNow("source.agent.identity.698c87920a")}
           <input
             className="rounded-control border border-border bg-background px-3 py-2 text-sm font-normal"
-            placeholder={translateNow("source.node.a.66570ff05a")}
+            placeholder={defaultAgentName}
             value={agentIdentity}
             onChange={(event) => setAgentIdentity(event.target.value)}
             disabled={minting}
@@ -823,9 +876,12 @@ function AgentStep({
           {installPlan.blockedReason}
         </p>
       ) : (
-        <pre className="overflow-x-auto rounded-control border border-border bg-muted p-3 text-caption" aria-label={t("wizard.agent.commandLabel")}>
-          <code>{installPlan.command}</code>
-        </pre>
+        <div className="grid gap-2">
+          <pre className="overflow-x-auto rounded-control border border-border bg-muted p-3 text-caption" aria-label={t("wizard.agent.commandLabel")}>
+            <code>{installPlan.command}</code>
+          </pre>
+          <CopyAgentInstallCommand key={installPlan.command} command={installPlan.command} />
+        </div>
       )}
       {agent ? (
         <p className="flex items-center gap-2 text-sm font-medium text-status-success">
@@ -834,11 +890,11 @@ function AgentStep({
         </p>
       ) : (
         <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-          {checking && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          {lookup.fetching && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           {translateNow("source.waiting.for.the.agent.to.register.3e78d9c8a6")}
         </p>
       )}
-      <Button type="button" variant="outline" className="justify-self-start" onClick={() => void check()}>
+      <Button type="button" variant="outline" className="justify-self-start" disabled={!enrollment || deferred} onClick={lookup.refetch}>
         {translateNow("source.check.for.agent.1649b814df")}
       </Button>
       {deferred ? (
@@ -853,9 +909,9 @@ function AgentStep({
           {t("wizard.agent.skip")}
         </Button>
       )}
-      {error && (
+      {(error || lookup.error) && (
         <p role="alert" className="text-sm text-destructive">
-          {error}
+          {error || lookup.error}
         </p>
       )}
     </section>
@@ -870,6 +926,7 @@ function CompleteStep({
   issuerName,
   protocolSummary,
   onComplete,
+  disabled,
 }: {
   agent: Agent | null;
   agentDeferred: boolean;
@@ -878,6 +935,7 @@ function CompleteStep({
   issuerName: string | null;
   protocolSummary: string | null;
   onComplete: () => void;
+  disabled: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -889,12 +947,13 @@ function CompleteStep({
       <dl className="grid gap-3 sm:grid-cols-2">
         <SummaryItem label={t("wizard.firstLeaf.issuerLabel")} value={issuerName ?? t("wizard.firstLeaf.unknownAuthority")} />
         <SummaryItem label="Protocols" value={protocolSummary ?? "Not configured"} />
-        <SummaryItem label="Certificate" value={certificateName ?? "first-service"} />
+        <SummaryItem label="Certificate" value={certificateName ?? t("wizard.firstLeaf.deferred")} />
         <SummaryItem label="Integrations" value={integrationSummary ?? "Not exercised"} />
         <SummaryItem label="Agent" value={agent?.name ?? t(agentDeferred ? "wizard.agent.summaryDeferred" : "wizard.agent.summaryMissing")} />
       </dl>
-      <p className="text-sm text-muted-foreground">{t("wizard.firstLeaf.completed")}</p>
-      <Button type="button" className="justify-self-start" onClick={onComplete}>
+      {certificateName && <p className="text-sm text-muted-foreground">{t("wizard.firstLeaf.completed")}</p>}
+      <SetupHealthSummary />
+      <Button type="button" className="justify-self-start" disabled={disabled} onClick={onComplete}>
         {translateNow("source.complete.setup.fe3da4e70b")}
       </Button>
     </section>
@@ -911,6 +970,7 @@ function SummaryItem({ label, value }: { label: string; value: string }) {
 }
 
 function nextLabel(step: WizardStepID, t: ReturnType<typeof useTranslation>["t"]): string {
+  if (step === "organization") return t("wizard.organization.skip");
   if (step === "issuer") return t("wizard.protocols.next");
   if (step === "protocols") return "Next: issue certificate";
   if (step === "certificate") return "Next: prove integrations";

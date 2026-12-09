@@ -9,6 +9,11 @@ import { ApiError } from "@/lib/api";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
+    tenantSetupChecklist: vi.fn(),
+    renameTenant: vi.fn(),
+    singleOperator: vi.fn(),
+    putSingleOperator: vi.fn(),
+    setSetupGuideCompletion: vi.fn(),
     createIssuer: vi.fn(),
     issuers: vi.fn(),
     platformSystem: vi.fn(),
@@ -71,6 +76,7 @@ async function completeOwnerFields(user: ReturnType<typeof userEvent.setup>) {
 async function openIntegrationStep() {
   const user = userEvent.setup();
   renderWizard();
+  await user.click(screen.getByRole("button", { name: "Skip for now" }));
   await user.click(screen.getByRole("button", { name: "Check signing health" }));
   await user.click(await screen.findByRole("button", { name: "Next: enable protocols" }));
   await user.click(await screen.findByRole("button", { name: "Activate eval protocol profile" }));
@@ -92,7 +98,7 @@ describe("C10-7 carousel onboarding wizard", () => {
     apiMock.issuers.mockResolvedValue([{ id: "iss-1", tenant_id: "t1", name: "Internal CA", kind: "x509_ca", internal: true }]);
     apiMock.platformSystem.mockResolvedValue({ signer_mode: "external", dependencies: [{ name: "signer", ready: true }] });
     apiMock.createEnrollmentToken.mockResolvedValue({ token: "BOOT-TOKEN-C10" });
-    apiMock.agents.mockResolvedValue([{ id: "agent-1", tenant_id: "t1", name: "edge-01", status: "online" }]);
+    apiMock.agents.mockResolvedValue([{ id: "agent-1", tenant_id: "t1", name: "edge-01", status: "online", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     apiMock.createOwner.mockResolvedValue({ id: "owner-1", ownership_complete: true, ownership_current: false });
     apiMock.attestOwner.mockResolvedValue({ id: "owner-1", ownership_complete: true, ownership_current: true });
     apiMock.transitionIdentity.mockResolvedValue({ id: "id-1", tenant_id: "t1", name: "payments", kind: "x509_certificate", status: "issued" });
@@ -115,6 +121,8 @@ describe("C10-7 carousel onboarding wizard", () => {
     renderWizard();
 
     expect(screen.getByRole("region", { name: "Onboarding carousel" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Set up your organization" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
     expect(screen.getByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Check signing health" }));
@@ -141,10 +149,10 @@ describe("C10-7 carousel onboarding wizard", () => {
 
     await user.type(await screen.findByLabelText("Agent identity"), "edge-01");
     await user.click(screen.getByRole("button", { name: "Mint enrollment token" }));
-    await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01" }));
+    await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", require_unused_identity: true }));
     expect(await screen.findByText("BOOT-TOKEN-C10")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Check for agent" }));
-    await waitFor(() => expect(apiMock.agents).toHaveBeenCalled());
+    await waitFor(() => expect(apiMock.agents).toHaveBeenCalledWith("edge-01"));
     expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Next: review setup" }));
 
@@ -156,6 +164,8 @@ describe("C10-7 carousel onboarding wizard", () => {
 
     await user.click(screen.getByRole("button", { name: "Reopen setup guide" }));
     expect(await screen.findByRole("region", { name: "Onboarding carousel" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Set up your organization" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
     expect(screen.getByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
   });
 

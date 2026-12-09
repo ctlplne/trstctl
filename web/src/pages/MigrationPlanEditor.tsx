@@ -117,7 +117,7 @@ export function MigrationPlanEditor({
   // Vendor issuers are optional: a registry that cannot be read offers none.
   const vendorsQuery = useApiQuery(["migration-plan", "external-cas"], api.externalCAs, { retry: false });
   const identitiesQuery = useApiQuery(["migration-plan", "identities"], api.identities, { retry: false });
-  const agentsQuery = useApiQuery(["migration-plan", "agents"], api.agents, { retry: false });
+  const agentsQuery = useApiQuery(["migration-plan", "agents"], () => api.agents(), { retry: false });
   const schema = useMemo(() => {
     const required = t("broker.form.required");
     const member = z.object({

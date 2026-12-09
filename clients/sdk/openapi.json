@@ -7130,6 +7130,11 @@
           "enrollment_proxy": {
             "$ref": "#/components/schemas/AgentEnrollmentProxyStatus"
           },
+          "first_heartbeat_at": {
+            "description": "Control-plane time of the first recorded authenticated heartbeat. Omitted until observed.",
+            "format": "date-time",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -26733,6 +26738,10 @@
         "properties": {
           "allowed_identity": {
             "type": "string"
+          },
+          "require_unused_identity": {
+            "description": "Require an explicitly named agent with no existing enrollment at mint time.",
+            "type": "boolean"
           },
           "roles": {
             "items": {
@@ -61605,6 +61614,29 @@
         ],
         "type": "object"
       },
+      "SetupBackupConfirmation": {
+        "properties": {
+          "confirmed": {
+            "description": "Confirm only after storing the host-created backup.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "type": "object"
+      },
+      "SetupGuideCompletion": {
+        "properties": {
+          "completed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "completed"
+        ],
+        "type": "object"
+      },
       "SharePreview": {
         "properties": {
           "blockers": {
@@ -62999,6 +63031,10 @@
           "deployment": {
             "$ref": "#/components/schemas/DeploymentTriState"
           },
+          "deployment_key_loaded": {
+            "description": "Whether this control plane opened a deployment encryption key wrapper.",
+            "type": "boolean"
+          },
           "fips_module_active": {
             "type": "boolean"
           },
@@ -63448,6 +63484,63 @@
           "local_wrapper_zero_egress",
           "remote_wrapper_state",
           "recovery"
+        ],
+        "type": "object"
+      },
+      "TenantOrganizationName": {
+        "properties": {
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "TenantSetupChecklist": {
+        "properties": {
+          "agent_seen": {
+            "type": "boolean"
+          },
+          "ca_configured": {
+            "type": "boolean"
+          },
+          "first_workload_certificate": {
+            "type": "boolean"
+          },
+          "guide_complete": {
+            "type": "boolean"
+          },
+          "identity_provider_configured": {
+            "description": "An external browser login method is configured on the control plane.",
+            "type": "boolean"
+          },
+          "key_backup_confirmed": {
+            "type": "boolean"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "organization_named": {
+            "type": "boolean"
+          },
+          "second_administrator": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "organization_name",
+          "organization_named",
+          "guide_complete",
+          "key_backup_confirmed",
+          "first_workload_certificate",
+          "agent_seen",
+          "ca_configured",
+          "second_administrator",
+          "identity_provider_configured"
         ],
         "type": "object"
       },
@@ -77035,6 +77128,14 @@
       "get": {
         "operationId": "listAgents",
         "parameters": [
+          {
+            "description": "Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a cursor.",
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "maximum items per page (1-100, default 20)",
             "in": "query",
@@ -117274,6 +117375,189 @@
         "x-trstctl-permission": "secrets:read"
       }
     },
+    "/api/v1/setup/checklist": {
+      "get": {
+        "operationId": "getTenantSetupChecklist",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSetupChecklist"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read this tenant's first-run progress",
+        "x-trstctl-permission": "access:read"
+      }
+    },
+    "/api/v1/setup/checklist/completion": {
+      "put": {
+        "operationId": "setSetupGuideCompletion",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupGuideCompletion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSetupChecklist"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Finish or reopen the first-run guide for this tenant",
+        "x-trstctl-permission": "*"
+      }
+    },
+    "/api/v1/setup/key-backup/confirm": {
+      "post": {
+        "operationId": "confirmSetupKeyBackup",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupBackupConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSetupChecklist"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Record the administrator's confirmation that the key backup is stored",
+        "x-trstctl-permission": "*"
+      }
+    },
     "/api/v1/setup/protocols": {
       "get": {
         "operationId": "getProtocolProfile",
@@ -119651,6 +119935,74 @@
         ],
         "summary": "Turn control-plane key generation on or off for this tenant, with a reason",
         "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/tenant/name": {
+      "put": {
+        "operationId": "renameTenant",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantOrganizationName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSetupChecklist"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Set the organization name shown to operators",
+        "x-trstctl-permission": "*"
       }
     },
     "/api/v1/tenant/provider-permissions": {

@@ -516,6 +516,7 @@ git clone https://github.com/ctlplne/trstctl
 cd trstctl
 make build           # builds all eight repository commands into ./bin
 sudo install -m 0755 bin/trstctl /usr/local/bin/trstctl
+sudo install -m 0755 bin/trstctl-signer /usr/local/bin/trstctl-signer
 sudo install -m 0755 bin/trstctl-agent /usr/local/bin/trstctl-agent
 ```
 
@@ -523,7 +524,10 @@ sudo install -m 0755 bin/trstctl-agent /usr/local/bin/trstctl-agent
 `trstctl-signer`, `trstctl-agent`, `trstctl-cli`, `trstctl-operator`,
 `trstctl-license`, `terraform-provider-trstctl`, and
 `trstctl-spire-upstream-authority`. Install only the roles this host needs; do
-not place the vendor-side license signer on a control-plane host.
+not place the vendor-side license signer on a control-plane host. In child-signer
+mode, keep `trstctl-signer` beside `trstctl`. The control plane starts that
+executable as a separate process to hold its signing keys. An agent-only host
+needs just `trstctl-agent`.
 
 If you installed from an archive or built from source instead of a package, run
 the agent under systemd so it restarts on failure and on boot. A minimal

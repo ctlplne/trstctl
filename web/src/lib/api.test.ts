@@ -1356,6 +1356,15 @@ describe("api CSRF contract (SEC-001)", () => {
     expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({ allowed_identity: "node-a" });
   });
 
+  it("requires an unused pinned identity and checks that agent by exact name", async () => {
+    mockFetch(201, JSON.stringify({ token: "BOOT-TOKEN-PINNED" }));
+    await api.createEnrollmentToken({ allowed_identity: "new-node", require_unused_identity: true });
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({ allowed_identity: "new-node", require_unused_identity: true });
+    mockFetch(200, JSON.stringify({ agents: [] }));
+    expect(await api.agents("new-node")).toEqual([]);
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/agents?name=new-node");
+  });
+
   it("carries the agent role grant to the wire, not just to the client", async () => {
     // A2/A3 regression pin. The request builder once rebuilt the body from
     // allowed_identity alone, so the console's role selector minted host-only

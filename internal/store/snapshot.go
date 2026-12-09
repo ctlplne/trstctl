@@ -423,7 +423,8 @@ import (
 // install claim digest; an older snapshot would restore a claimed install whose
 // administrator cannot sign in.
 // Version 152 retains the source schema and event identity for each local verifier.
-const SnapshotFormatVersion = 152
+// Version 153 includes tenant setup progress and the first authenticated agent heartbeat.
+const SnapshotFormatVersion = 153
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -606,7 +607,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	// ReadModelTables.
 	"install_state", "setup_secrets",
 	// Format 151: the local sign-in credentials; same pairing with ReadModelTables.
-	"local_credentials"}
+	"local_credentials", "tenant_setup_preferences"}
 
 // joinReadModel renders the read-model table list for a TRUNCATE, matching the set
 // the rebuild path empties so a snapshot restore starts from the same clean slate.
@@ -1006,7 +1007,8 @@ SELECT jsonb_build_object(
   'tenant_provider_permissions', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_provider_permissions t),
   'install_state', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM install_state t),
   'setup_secrets', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM setup_secrets t),
-  'local_credentials', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_credentials t)
+  'local_credentials', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_credentials t),
+  'tenant_setup_preferences', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_setup_preferences t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

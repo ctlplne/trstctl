@@ -126,12 +126,12 @@ func (a *API) customerAssuranceReport(ctx context.Context, tenantID string, now,
 	if err != nil {
 		return assurance.CustomerReport{}, err
 	}
-	tenant, err := a.store.GetTenant(ctx, tenantID)
+	name, err := a.store.TenantDisplayName(ctx, tenantID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return assurance.CustomerReport{}, err
 	}
 	in := assurance.CustomerInputs{
-		TenantID: tenantID, TenantName: tenant.Name, Brand: branding.Resolve(ctx, "", tenantID),
+		TenantID: tenantID, TenantName: name, Brand: branding.Resolve(ctx, "", tenantID),
 		GeneratedAt: now, From: from, Through: through, Facts: facts, Inventory: inventory,
 		Previous: previous, PreviousNote: previousNote,
 	}

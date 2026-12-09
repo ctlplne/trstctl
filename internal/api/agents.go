@@ -23,6 +23,7 @@ import (
 )
 
 const agentInventoryReportPath = "agent.mtls.ReportInventory"
+const agentNameInUse = "This agent name already has an enrollment. Choose an unused name for the new agent."
 
 // Where an agent's reported roles came from (epic A2). The console shows this so
 // an operator can tell a real grant from a gap in reporting.
@@ -94,6 +95,7 @@ func agentDiscoveryCapabilities() []agentDiscoveryCapabilityResponse {
 
 // agentResponse is an in-network agent in the API's JSON shape.
 type agentResponse struct {
+	FirstHeartbeatAt      *time.Time                         `json:"first_heartbeat_at,omitempty"`
 	ID                    string                             `json:"id"`
 	Name                  string                             `json:"name"`
 	Status                string                             `json:"status"`
@@ -581,6 +583,7 @@ func toAgentResponseAt(a store.Agent, now time.Time, heartbeatInterval time.Dura
 		out.Roles = []string{}
 		out.RoleSource = agentRoleSourceUnreported
 	}
+	out.FirstHeartbeatAt = a.FirstHeartbeatAt
 	if a.LastSeenAt != nil {
 		s := a.LastSeenAt.UTC().Format(time.RFC3339Nano)
 		out.LastSeenAt = &s
@@ -661,7 +664,23 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		afterCreatedAt = ts
 		afterID = id
 	}
-	agents, err := a.store.ListAgentsPage(r.Context(), tenantID, afterCreatedAt, afterID, limit)
+	var agents []store.Agent
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		agents, err = a.store.ListAgentsPage(r.Context(), tenantID, afterCreatedAt, afterID, limit)
+	} else {
+		if afterCreatedAt != nil || mtls.ValidateAgentCommonName(name) != nil {
+			a.writeError(w, errStatus(http.StatusBadRequest, "use an exact agent name without a pagination cursor"))
+			return
+		}
+		var ag store.Agent
+		ag, err = a.store.GetAgent(r.Context(), tenantID, sshtrustrollout.EnrolledAgentID(tenantID, name))
+		if store.IsNotFound(err) {
+			err = nil
+		} else if err == nil {
+			agents = []store.Agent{ag}
+		}
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -680,7 +699,7 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := ""
-	if len(agents) == limit {
+	if name == "" && len(agents) == limit {
 		next = encodeAgentCursor(agents[len(agents)-1])
 	}
 	a.writeJSON(w, http.StatusOK, agentListResponse{Agents: items, NextCursor: next})
@@ -737,7 +756,8 @@ func (r enrollmentTokenResponse) wipeSecrets() { r.Token.wipe() }
 // single agent identity that may redeem it. Empty preserves the legacy "any
 // identity within the tenant" behavior for existing clients.
 type enrollmentTokenRequest struct {
-	AllowedIdentity string `json:"allowed_identity,omitempty"`
+	AllowedIdentity       string `json:"allowed_identity,omitempty"`
+	RequireUnusedIdentity bool   `json:"require_unused_identity,omitempty"`
 	// Roles is the capability grant the enrolled agent's certificate will carry
 	// (epic A2): "host", "network", "observer" (X1), "gateway" (A254), "session-observer" (X5), or several. Empty means host-only, which is what
 	// every agent enrolled before roles existed effectively had.
@@ -824,6 +844,21 @@ func (a *API) previewEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	blocked := a.agentEnrollmentBlockers()
+	if req.RequireUnusedIdentity {
+		tenantID, ok := a.tenant(r)
+		if !ok {
+			a.writeProblem(w, problemUnauthorized())
+			return
+		}
+		available, err := a.store.AgentNameAvailableForEnrollment(r.Context(), tenantID, sshtrustrollout.EnrolledAgentID(tenantID, req.AllowedIdentity))
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		if !available {
+			blocked = append(blocked, agentNameInUse)
+		}
+	}
 	permissions := []string{string(authz.AgentsWrite)}
 	if grantsPrivilegedAgentRole(roles) {
 		permissions = append(permissions, string(authz.AgentsGrantRelay))
@@ -869,6 +904,15 @@ func (a *API) createEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		if req.RequireUnusedIdentity {
+			available, err := a.store.AgentNameAvailableForEnrollment(ctx, tenantID, sshtrustrollout.EnrolledAgentID(tenantID, req.AllowedIdentity))
+			if err != nil {
+				return 0, nil, err
+			}
+			if !available {
+				return 0, nil, errStatus(http.StatusConflict, agentNameInUse)
+			}
+		}
 		token, err := a.agentTokens.IssueBootstrapTokenWithRoles(ctx, tenantID, req.AllowedIdentity, roles)
 		if err != nil {
 			return 0, nil, err
@@ -894,6 +938,9 @@ func (a *API) parseEnrollmentTokenGrant(r *http.Request) (enrollmentTokenRequest
 		}
 	}
 	req.AllowedIdentity = strings.TrimSpace(req.AllowedIdentity)
+	if req.RequireUnusedIdentity && req.AllowedIdentity == "" {
+		return enrollmentTokenRequest{}, nil, errStatus(http.StatusBadRequest, "a new agent requires an explicit allowed_identity")
+	}
 	if req.AllowedIdentity != "" {
 		if err := mtls.ValidateAgentCommonName(req.AllowedIdentity); err != nil {
 			return enrollmentTokenRequest{}, nil, errWithStatus(http.StatusBadRequest, err)

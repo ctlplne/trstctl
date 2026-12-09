@@ -689,7 +689,7 @@ func TestWizardFirstCertificateContractIsBackedByOpenAPIAndStoreValidator(t *tes
 	// component and its actual operation before checking the retained contract.
 	requireAllContained(t, "DOCS-003", "Wizard.tsx", wizardTS,
 		`import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep"`,
-		`<FirstCertificateStep onRecorded={onRecorded} />`,
+		`<FirstCertificateStep onRecorded={onRecorded} onAgentFirst={startWithAgent} />`,
 	)
 	requireAllContained(t, "DOCS-003", "FirstCertificateStep.tsx", wizardStep,
 		`from "@/lib/wizardFirstCertificate"`, "submitWizardCertificateAttempt(",

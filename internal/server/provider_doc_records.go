@@ -53,8 +53,8 @@ func (d *issuanceDispatcher) handleDocRecord(ctx context.Context, m orchestrator
 		return err
 	}
 	name := m.TenantID
-	if tenant, err := d.store.GetTenant(ctx, m.TenantID); err == nil && strings.TrimSpace(tenant.Name) != "" {
-		name = tenant.Name
+	if label, err := d.store.TenantDisplayName(ctx, m.TenantID); err == nil && strings.TrimSpace(label) != "" {
+		name = label
 	}
 	rows := make([]docsys.Certificate, 0, len(certs))
 	for _, c := range certs {

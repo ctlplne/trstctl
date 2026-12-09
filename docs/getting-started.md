@@ -350,22 +350,48 @@ and the automatic IdP bind to host loopback; another machine cannot use this
 evaluation administrator. Open **Set up trstctl** on the welcome screen. If
 Home opens on the dashboard, go to the [setup wizard](https://localhost:8443/wizard).
 The default Compose profile creates three certificates for CMP and SCEP during
-startup, so Home can show certificate inventory before you issue a workload
-certificate. The wizard has six screens: prove signer
-health, activate the evaluation enrollment profile, issue the first certificate,
-optionally prove configured integrations, optionally connect an agent, and
-review setup.
+startup, so inventory can already contain certificates. The wizard has seven
+screens. Name your organization and choose approvers, check the signer and
+back up its deployment key, review enrollment protocols, issue a workload
+certificate, try an integration, connect an agent and review setup. An
+organization administrator can finish or reopen the guide for the tenant.
+
+If agent enrollment is your first task, choose **Install an agent first** on the
+certificate screen. You can finish setup and return to issuance later. Home
+keeps the certificate task visible until the tenant has a workload certificate.
+
+### Name your organization and choose approvers
+
+Enter the organization name you want on customer assurance reports. **Just me**
+allows the sole eligible operator to explicitly approve their own requests.
+**Me and others** requires a different approver. Regulated governance requires
+the second option. **Skip for now** keeps the current settings. **Save and
+continue** records the decisions in the tenant's audit history.
 
 ## 3. Run the wizard (about 10 minutes)
 
 ### Check signing health
 
-Choose **Check signing health**. The wizard reads the same separate-signer probe
-shown on System health plus the issuer catalog. A named issuer is reported only
-when a real catalog row exists. On a fresh blank stack, the UI says that the
-built-in setup issuer is selected and that the next certificate step is the
-end-to-end proof; it does not invent an “Internal CA” row. External X.509 issuers require a certificate chain and are added after setup from the
-issuers/API surface.
+Choose **Check signing health** to read the same separate-signer probe shown
+on System health. The issuer catalog lists configured authorities. After a
+successful issuance, the certificate result names the actual issuer and shows
+the public certificate, its chain and serial number. External X.509 issuers require a certificate chain when registered.
+
+### Save the deployment key backup
+
+Under **Back up your deployment key**, check whether the service has loaded
+its encryption key. Run the displayed commands as the service account or
+inside the control-plane container. The first command wraps the key with a
+recovery passphrase. The second checks it against this installation and prints
+the encrypted file's SHA-256 digest. Store the kit off-host, compare the
+stored copy's digest, and keep the passphrase separately. Select **I stored
+and verified the backup** to record that decision for your organization.
+Until confirmation, **Notifications** shows reminders at 1, 3 and 7 days.
+For a locally claimed installation, the clock starts when its administrator
+claims it. If the service was stopped, the next sweep sends the most recent
+due reminder. Confirmation stops future reminders. Recovery commands and
+the other data your installation needs are in the
+[CLI guide](cli.md#back-up-and-verify-the-deployment-encryption-key).
 
 ### Enable enrollment protocols
 
@@ -494,9 +520,10 @@ for now** if this evaluation should not inspect or deploy to a host; the review
 screen records that the optional step was deferred rather than claiming an
 agent exists.
 
-To add discovery and deployment now, mint a one-time bootstrap token. Save it
-to a file readable only
-by the installing user, then build the local evaluation CA bundle the agent
+To add discovery and deployment now, enter an unused agent name and mint a
+one-time bootstrap token. If the name already has an enrolled certificate, the
+wizard asks you to choose another. Save the token to a file readable only by
+the installing user, then build the local evaluation CA bundle the agent
 pins — the HTTPS self-signed eval certificate (used for `/enroll/bootstrap`)
 plus the signer-custodied agent-channel CA (mTLS on `localhost:19443`):
 
@@ -544,17 +571,25 @@ keys never leave the host**. The three `--inventory-*` flags report,
 respectively: public certificate metadata from those directories, the CA
 trust anchors the host trusts, and private-key locations as metadata plus
 public-key-derived fingerprints only. Findings appear in discovery inventory
-and the credential graph. The wizard polls and advances once the agent
-registers (typically well under five minutes). See [Install](install.md) for
+and the credential graph. The wizard supplies a copyable command for the name
+you entered and waits for that agent's first authenticated heartbeat. Minting
+the token and issuing the agent certificate are earlier steps. To inspect the
+same receipt through the API, read `GET /api/v1/agents?name=edge-agent-1` and
+check `first_heartbeat_at` on the matching agent. See [Install](install.md) for
 getting the `trstctl-agent` binary on Linux, macOS, and Windows.
 
 ### Complete setup
 
-Review the proved signer/issuer state, protocol profile, issued certificate,
-integration-proof status, and either the enrolled agent or the explicit
-optional-step deferral. **Complete setup** latches the wizard closed in this
-browser and leaves a clear **Track and renew certificates** link. It does not
-redirect without warning; use that link to open certificate operations.
+Review the issuer recorded on the certificate, the protocol profile, the
+integration result, and the agent you enrolled or deferred. **Setup health**
+shows the signing service, PostgreSQL and event-log probe results alongside
+the organization's CA configuration, key-backup confirmation and agent
+heartbeat status. It also shows the license install ID when available. Use
+**Refresh setup health** to check again after fixing a failed dependency.
+
+**Complete setup** saves the decision for this organization. Administrators
+can revisit the health summary or reopen the guide from another browser.
+Choose **Track and renew certificates** to open certificate operations.
 
 ## Get your first API token
 

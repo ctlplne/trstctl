@@ -406,6 +406,14 @@ func TestServedAgentChannelEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	assertHeartbeatChecklist := func(want bool) {
+		t.Helper()
+		facts, err := h.store.TenantSetupChecklistFor(ctx, h.tenant)
+		if err != nil || facts.AgentSeen != want {
+			t.Fatalf("setup checklist heartbeat = %v, want %v: %v", facts.AgentSeen, want, err)
+		}
+	}
+	assertHeartbeatChecklist(false)
 	// 1) Heartbeat: the server records the agent under its certificate-derived tenant.
 	hbResp, err := a.Heartbeat(ctx, ch, map[string]int64{"certs": 3})
 	if err != nil {
@@ -414,6 +422,7 @@ func TestServedAgentChannelEndToEnd(t *testing.T) {
 	if hbResp.TenantID != h.tenant {
 		t.Fatalf("heartbeat tenant = %q, want the agent's cert tenant %q (AN-1)", hbResp.TenantID, h.tenant)
 	}
+	assertHeartbeatChecklist(true)
 	// AN-1: the agent is recorded, tenant-scoped (only under its own tenant).
 	agents, err := h.store.ListAgentsPage(ctx, h.tenant, nil, store.ZeroUUID, 20)
 	if err != nil {

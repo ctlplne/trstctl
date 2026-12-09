@@ -1282,6 +1282,7 @@ export interface Agent {
   clock_skew?: AgentClockSkew;
   discovery_capabilities: AgentDiscoveryCapability[];
   enrollment_proxy: AgentEnrollmentProxyStatus;
+  first_heartbeat_at?: string;
   id: string;
   inventory_report_path: string;
   last_seen_at?: string;
@@ -5392,6 +5393,7 @@ export interface EnrollmentToken {
 
 export interface EnrollmentTokenRequest {
   allowed_identity?: string;
+  require_unused_identity?: boolean;
   roles?: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
 }
 
@@ -12978,6 +12980,14 @@ export interface ServiceNowTicketRequest {
   urgency?: string;
 }
 
+export interface SetupBackupConfirmation {
+  confirmed: boolean;
+}
+
+export interface SetupGuideCompletion {
+  completed: boolean;
+}
+
 export interface SharePreview {
   blockers: string[];
   capability: string;
@@ -13174,6 +13184,7 @@ export interface SystemReadout {
   commit: string;
   dependencies: SystemDependency[];
   deployment?: DeploymentTriState;
+  deployment_key_loaded?: boolean;
   fips_module_active: boolean;
   go_version: string;
   idempotency_results: IdempotencyResultProtectionReadout;
@@ -13291,6 +13302,22 @@ export interface TenantKeyDomainStatus {
   state: string;
   wrapper_id?: string;
   wrapper_kind?: string;
+}
+
+export interface TenantOrganizationName {
+  name: string;
+}
+
+export interface TenantSetupChecklist {
+  agent_seen: boolean;
+  ca_configured: boolean;
+  first_workload_certificate: boolean;
+  guide_complete: boolean;
+  identity_provider_configured: boolean;
+  key_backup_confirmed: boolean;
+  organization_name: string;
+  organization_named: boolean;
+  second_administrator: boolean;
 }
 
 export interface TenantWriteFence {

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { axe } from "vitest-axe";
 import { Agents } from "@/pages/Agents";
@@ -726,6 +727,7 @@ describe("agent fleet surface", () => {
   });
 
   it("mints a one-time enrollment token without storing it in browser storage", async () => {
+    const user = userEvent.setup();
     const storageSpy = vi.spyOn(Storage.prototype, "setItem");
     renderAgents();
     await screen.findByRole("heading", { name: /1 of 3 active agents/i });
@@ -756,6 +758,16 @@ describe("agent fleet surface", () => {
     expect(command).toContain("--name edge-01");
     expect(command).not.toContain("/enroll/bootstrap");
     expect(command).not.toContain("<control-plane");
+    const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("clipboard denied"));
+    const copy = screen.getByRole("button", { name: "Copy command" });
+    await user.click(copy);
+    expect(await screen.findByText(/copy failed/i)).toBeInTheDocument();
+    expect(screen.queryByText(/copied once/i)).not.toBeInTheDocument();
+    await user.click(copy);
+    expect(await screen.findByText(/copied once/i)).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(command);
+    expect(clipboard).toHaveBeenLastCalledWith(command);
+    expect(command).not.toContain("BOOT-TOKEN-XYZ");
     expect(storageSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);

@@ -1,0 +1,160 @@
+import { expect, test, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { randomBytes, X509Certificate } from "node:crypto";
+import { constants } from "node:fs";
+import { chmod, mkdtemp, open, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+async function localSetupLink() {
+  const path = process.env.TRSTCTL_E2E_SETUP_LINK_FILE;
+  if (!path) throw new Error("Set TRSTCTL_E2E_SETUP_LINK_FILE to the owner-only setup link from a fresh local installation.");
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let value: string;
+  try {
+    const metadata = await file.stat();
+    if (!metadata.isFile() || (metadata.mode & 0o077) !== 0 || (process.getuid && metadata.uid !== process.getuid())) {
+      throw new Error("The setup link needs an owner-only regular file.");
+    }
+    value = (await file.readFile("utf8")).trim();
+  } finally {
+    await file.close();
+  }
+  if (!URL.canParse(value)) throw new Error("The setup link file must contain one URL.");
+  const url = new URL(value);
+  const code = new URLSearchParams(url.hash.slice(1)).get("code");
+  if (
+    url.protocol !== "https:" ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+    url.pathname !== "/setup" ||
+    url.username ||
+    url.password ||
+    !code
+  ) {
+    throw new Error("A fresh local HTTPS setup link is required.");
+  }
+  return { origin: url.origin, code };
+}
+
+async function downloadPublicPEM(page: Page, label: string, destination: string) {
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: label, exact: true }).click()]);
+  await download.saveAs(destination);
+}
+
+test("a new administrator claims the installation, issues a CSR-backed certificate and finishes setup", async ({ browser }) => {
+  const { origin, code } = await localSetupLink();
+  const issuerFile = process.env.TRSTCTL_E2E_ISSUER_CA_FILE;
+  if (!issuerFile) throw new Error("Set TRSTCTL_E2E_ISSUER_CA_FILE to the public issuing CA certificate from this installation.");
+  const expectedCA = new X509Certificate(await readFile(issuerFile));
+  expect(expectedCA.ca).toBe(true);
+  const context = await browser.newContext({ baseURL: origin });
+  const work = await mkdtemp(join(tmpdir(), "trstctl-first-admin-"));
+  const name = "first-workload.example.test";
+  try {
+    const page = await context.newPage();
+    await page.goto("/setup");
+    await expect(page.getByRole("heading", { level: 1, name: "Claim this install" })).toBeVisible();
+    // Do not include the setup fragment in navigation or a traced browser context.
+    // Keep the credential fields out of Playwright failure diagnostics.
+    try {
+      const passphrase = randomBytes(36).toString("base64url");
+      await page.getByLabel("Setup code", { exact: true }).fill(code);
+      await page.getByLabel("Administrator user name", { exact: true }).fill("first-admin");
+      await page.getByLabel("Passphrase", { exact: true }).fill(passphrase);
+      await page.getByLabel("Confirm passphrase", { exact: true }).fill(passphrase);
+      await page.getByRole("button", { name: "Create administrator" }).click();
+      await page.waitForURL("**/wizard");
+    } catch {
+      throw new Error("Administrator claim did not open the setup wizard.");
+    }
+
+    await page.getByLabel("Organization name").fill("First Run Engineering");
+    await page.getByLabel("Who approves requests?").selectOption("others");
+    await page.getByRole("button", { name: "Save and continue" }).click();
+    await page.getByRole("button", { name: "Check signing health" }).click();
+    await expect(page.getByText(/separate signer health check passed/i)).toBeVisible();
+    await page.getByRole("button", { name: "Next: enable protocols" }).click();
+    // Production and no-IdP configurations leave protocol activation to the operator.
+    const next = page.getByRole("button", { name: "Next: issue certificate" });
+    const activate = page.getByRole("button", { name: /activate eval protocol profile/i });
+    await expect(activate.or(next.and(page.locator(":enabled"))).first()).toBeVisible();
+    if (await activate.isVisible()) await activate.click();
+    await next.click();
+
+    const csr = join(work, "workload.csr");
+    const key = join(work, "workload.key");
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-new",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:P-256",
+        "-nodes",
+        "-subj",
+        `/CN=${name}`,
+        "-addext",
+        `subjectAltName=DNS:${name}`,
+        "-keyout",
+        key,
+        "-out",
+        csr,
+      ],
+      { stdio: "pipe" },
+    );
+    await chmod(key, 0o600);
+    await page.getByLabel(/service name/i).fill(name);
+    await page.getByLabel("Application ID").fill("APP-FIRST-RUN");
+    await page.getByLabel("Environment").fill("evaluation");
+    await page.getByLabel(/alert contact/i).fill("first-run@example.test");
+    await page.getByLabel("I confirm this application owns the certificate").check();
+    await page.getByLabel("Public certificate request (CSR)").fill(await readFile(csr, "utf8"));
+    await page.getByRole("button", { name: "Issue certificate", exact: true }).click();
+    const leaf = join(work, "leaf.pem");
+    const chain = join(work, "chain.pem");
+    await expect(page.getByRole("button", { name: "Download leaf certificate" })).toBeVisible({ timeout: 60_000 });
+    await downloadPublicPEM(page, "Download leaf certificate", leaf);
+    await downloadPublicPEM(page, "Download returned certificate chain", chain);
+    const publicKey = (args: string[]) => execFileSync("openssl", args, { encoding: "utf8" }).trim();
+    expect(publicKey(["x509", "-in", leaf, "-pubkey", "-noout"])).toBe(publicKey(["req", "-in", csr, "-pubkey", "-noout"]));
+    const certificates = (await readFile(chain, "utf8")).match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
+    const roots = certificates.filter((pem) => {
+      const cert = new X509Certificate(pem);
+      return cert.ca && cert.checkIssued(cert) && cert.verify(cert.publicKey);
+    });
+    expect(roots).toHaveLength(1);
+    expect(new X509Certificate(roots[0]).fingerprint256).toBe(expectedCA.fingerprint256);
+    execFileSync("openssl", ["verify", "-purpose", "sslserver", "-verify_hostname", name, "-CAfile", issuerFile, "-untrusted", chain, leaf]);
+    const certificate = new X509Certificate(await readFile(leaf));
+    const publicReceipt = { hostname: name, serial: certificate.serialNumber, leaf_sha256: certificate.fingerprint256, ca_sha256: expectedCA.fingerprint256 };
+    process.stdout.write("Verified first certificate " + JSON.stringify(publicReceipt) + "\n");
+
+    await page.getByRole("button", { name: "Next: prove integrations" }).click();
+    await page.getByRole("button", { name: /skip integration proof/i }).click();
+    await page.getByRole("button", { name: "Next: optional agent" }).click();
+    await page.getByRole("button", { name: "Skip agent for now" }).click();
+    await page.getByRole("button", { name: "Next: review setup" }).click();
+    await page.getByRole("button", { name: "Complete setup" }).click();
+    await expect(page.getByRole("button", { name: "Reopen setup guide" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Reopen setup guide" })).toBeVisible();
+    const facts = await page.evaluate(async () => {
+      const response = await fetch("/api/v1/setup/checklist");
+      if (!response.ok) throw new Error("Setup checklist read failed");
+      const { organization_name, guide_complete, first_workload_certificate, key_backup_confirmed, agent_seen } = await response.json();
+      return { organization_name, guide_complete, first_workload_certificate, key_backup_confirmed, agent_seen };
+    });
+    expect(facts).toEqual({
+      organization_name: "First Run Engineering",
+      guide_complete: true,
+      first_workload_certificate: true,
+      key_backup_confirmed: false,
+      agent_seen: false,
+    });
+  } finally {
+    await context.close();
+    await rm(work, { recursive: true, force: true });
+  }
+});

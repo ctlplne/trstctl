@@ -2477,6 +2477,96 @@ export const messages = {
   },
   "wizard.firstLeaf.cancelCorrection": { defaultMessage: "Cancel CSR correction", description: "Leave the retained rejected request unchanged." },
   "wizard.firstLeaf.editCSR": { defaultMessage: "Correct the rejected CSR", description: "Begin deliberate correction of the confirmed rejected CSR." },
+  "wizard.backup.heading": { defaultMessage: "Back up your deployment key", description: "Host-side deployment key backup in first-run setup." },
+  "wizard.backup.loaded": { defaultMessage: "Deployment encryption key loaded", description: "Host-side deployment key backup in first-run setup." },
+  "wizard.backup.missing": {
+    defaultMessage: "The control plane has no deployment encryption key loaded.",
+    description: "Host-side deployment key backup in first-run setup.",
+  },
+  "wizard.backup.confirmed": { defaultMessage: "Key backup confirmed", description: "Host-side deployment key backup in first-run setup." },
+  "wizard.backup.instructions": {
+    defaultMessage:
+      "Run these commands as the control-plane service account using this installation’s configuration. Choose a separate recovery passphrase when prompted.",
+    description: "Host-side deployment key backup in first-run setup.",
+  },
+  "wizard.backup.compose": { defaultMessage: "Docker Compose commands", description: "Host-side deployment key backup in first-run setup." },
+  "wizard.backup.composeHelp": {
+    defaultMessage: "Run these commands from the checkout using the Compose project and files that started this installation.",
+    description: "Host-side deployment key backup in first-run setup.",
+  },
+  "wizard.backup.storage": {
+    defaultMessage:
+      "Copy the kit outside this host. Compare the saved copy’s SHA-256 digest with the digest printed by verify. Store its passphrase separately. The kit covers the file-backed deployment key. Keep your database, event log, signer keystore and any separate signer or tenant wrapping keys in your recovery plan.",
+    description: "Host-side deployment key backup in first-run setup.",
+  },
+  "wizard.backup.attest": { defaultMessage: "I stored and verified the backup", description: "Host-side deployment key backup in first-run setup." },
+  "wizard.backup.noReceipt": {
+    defaultMessage: "The server did not confirm the backup. Retry to check the same request.",
+    description: "Host-side deployment key backup in first-run setup.",
+  },
+  "wizard.health.heading": { defaultMessage: "Setup health", description: "First-run setup health summary." },
+  "wizard.health.signer": { defaultMessage: "Signing service", description: "First-run setup health summary." },
+  "wizard.health.db": { defaultMessage: "Database", description: "First-run setup health summary." },
+  "wizard.health.nats": { defaultMessage: "Event log", description: "First-run setup health summary." },
+  "wizard.health.unknown": { defaultMessage: "No status reported", description: "First-run setup health summary." },
+  "wizard.health.failed": { defaultMessage: "Check failed", description: "First-run setup health summary." },
+  "wizard.health.backup": { defaultMessage: "Key backup", description: "First-run setup health summary." },
+  "wizard.health.confirmed": { defaultMessage: "Confirmed by administrator", description: "First-run setup health summary." },
+  "wizard.health.unconfirmed": { defaultMessage: "Awaiting administrator confirmation", description: "First-run setup health summary." },
+  "wizard.health.agents": { defaultMessage: "Agent fleet", description: "First-run setup health summary." },
+  "wizard.health.observed": { defaultMessage: "Heartbeat observed", description: "First-run setup health summary." },
+  "wizard.health.unseen": { defaultMessage: "Awaiting first heartbeat", description: "First-run setup health summary." },
+  "wizard.health.ca": { defaultMessage: "Workload CA configuration", description: "First-run setup health summary." },
+  "wizard.health.configured": { defaultMessage: "Configured", description: "First-run setup health summary." },
+  "wizard.health.unconfigured": { defaultMessage: "No workload CA configured", description: "First-run setup health summary." },
+  "wizard.health.license": { defaultMessage: "License install ID", description: "First-run setup health summary." },
+  "wizard.health.readID": { defaultMessage: "Run trstctl license install-id on the control-plane host.", description: "First-run setup health summary." },
+  "wizard.health.refresh": { defaultMessage: "Refresh setup health", description: "First-run setup health summary." },
+  "wizard.health.loading": { defaultMessage: "Checking…", description: "First-run setup health summary." },
+  "wizard.organization.remaining": { defaultMessage: "Remaining setup", description: "Tenant setup checklist item." },
+  "wizard.organization.pendingBackup": { defaultMessage: "Confirm the control-plane key backup.", description: "Tenant setup checklist item." },
+  "wizard.organization.pendingCA": { defaultMessage: "Choose a certificate authority for workload certificates.", description: "Tenant setup checklist item." },
+  "wizard.organization.pendingAdmin": { defaultMessage: "Add a second administrator for independent approvals.", description: "Tenant setup checklist item." },
+  "wizard.organization.pendingProvider": {
+    defaultMessage: "Configure an external sign-in provider for this installation.",
+    description: "Tenant setup checklist item.",
+  },
+  "wizard.organization.pendingHeartbeat": { defaultMessage: "Enroll an agent and wait for its first heartbeat.", description: "Tenant setup checklist item." },
+  "wizard.organization.finishStep": {
+    defaultMessage: "Review the results and save guide completion for this organization.",
+    description: "Tenant-wide guide completion.",
+  },
+  "wizard.organization.heading": { defaultMessage: "Set up your organization", description: "First-run organization settings." },
+  "wizard.organization.description": {
+    defaultMessage: "Choose a name for this tenant and decide who can approve requests.",
+    description: "First-run organization settings.",
+  },
+  "wizard.organization.skip": { defaultMessage: "Skip for now", description: "First-run organization settings." },
+  "wizard.organization.guideFinished": { defaultMessage: "Setup is complete for this organization.", description: "First-run organization settings." },
+  "wizard.organization.preview": {
+    defaultMessage: "Sign in to an installed control plane to save organization settings.",
+    description: "First-run organization settings.",
+  },
+  "wizard.organization.retry": { defaultMessage: "Retry loading settings", description: "First-run organization settings." },
+  "wizard.organization.loading": { defaultMessage: "Loading organization settings…", description: "First-run organization settings." },
+  "wizard.organization.name": { defaultMessage: "Organization name", description: "First-run organization settings." },
+  "wizard.organization.approvers": { defaultMessage: "Who approves requests?", description: "First-run organization settings." },
+  "wizard.organization.choose": { defaultMessage: "Choose an approval setting", description: "Empty choice for the first-run approval question." },
+  "wizard.organization.justMe": { defaultMessage: "Just me", description: "First-run organization settings." },
+  "wizard.organization.others": { defaultMessage: "Me and others", description: "First-run organization settings." },
+  "wizard.organization.approvalHelp": {
+    defaultMessage:
+      "With “Just me”, the sole operator can explicitly approve their own requests. Each approval is audited. Once another operator joins, a different person must approve.",
+    description: "First-run organization settings.",
+  },
+  "wizard.organization.save": { defaultMessage: "Save and continue", description: "First-run organization settings." },
+  "wizard.firstLeaf.firstTask": { defaultMessage: "Choose your first task", description: "Choice between issuing a certificate and installing an agent." },
+  "wizard.firstLeaf.agentFirst": {
+    defaultMessage: "Install an agent first",
+    description: "Continue setup with agent enrollment before issuing a certificate.",
+  },
+  "wizard.firstLeaf.deferred": { defaultMessage: "Deferred", description: "Certificate status when the operator chose to install an agent first." },
+  "wizard.organization.pendingCertificate": { defaultMessage: "Issue your first workload certificate.", description: "Remaining tenant setup task." },
   "wizard.firstLeaf.completed": {
     defaultMessage:
       "The public certificate result is recorded. Deployment, TLS checks and renewal are separate lifecycle operations; this guide has not performed them.",
@@ -10049,7 +10139,8 @@ export const messages = {
     description: "Explains the value and optional nature of an agent in plain language.",
   },
   "wizard.agent.commandIntro": {
-    defaultMessage: "Linux example for the blank Compose stack. Save the one-time token and CA bundle beside this command first.",
+    defaultMessage:
+      "On the Linux host, save the one-time token in ./trstctl-bootstrap-token with file mode 0600. Put the trusted HTTPS and agent-channel CA certificates in ./trstctl-ca.pem. Run the command in that directory.",
     description: "Context immediately before the runnable first-run agent command.",
   },
   "wizard.agent.commandPending": {
@@ -33785,10 +33876,6 @@ export const messages = {
     defaultMessage: "Last seen",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Agents.tsx.",
   },
-  "source.latch.this.first.run.guide.and.jump.into.d.708bd1e5a1": {
-    defaultMessage: "Latch this first-run guide and jump into day-two certificate operations.",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Wizard.tsx.",
-  },
   "source.lease.id.9730377afc": {
     defaultMessage: "Lease ID",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/secrets/SecretsPageParts.tsx.",
@@ -37704,7 +37791,7 @@ export const messages = {
   },
   "dashboard.empty.description": {
     defaultMessage:
-      "This tenant has no credentials yet. The six-screen guide checks signing, enables the evaluation protocols, issues your first certificate, and offers optional integration and agent steps — about ten minutes. Prefer to look around first? Explore the console.",
+      "The seven-screen guide covers organization settings, signing, evaluation protocols, your first certificate, and optional integration and agent steps. Allow about ten minutes with a certificate request ready.",
     description: "Honest first-run duration and scope shown on an empty tenant dashboard.",
   },
   "certificates.readiness.current": {

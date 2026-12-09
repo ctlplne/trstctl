@@ -25,6 +25,27 @@ the current `a11y-evidence-receipt` JSON artifact after the Vitest + axe run.
 embeds with `//go:embed` and serves from `internal/webui` (SPA fallback). From the
 repository root, `make web` runs the install + build.
 
+### Exercise a fresh first-administrator install
+
+Start a disposable, unclaimed installation and trust its public HTTPS certificate
+in the test browser. Save the full loopback setup URL from `trstctl setup-link` in
+an owner-only regular file (mode 0600). Obtain the public issuing CA certificate
+from the service host (default `data/ca/issuing-ca.crt`) or copy
+`/data/ca/issuing-ca.crt` from the control-plane container. With Node 22,
+OpenSSL and the Playwright
+browser installed, run this from the repository root:
+
+```sh
+TRSTCTL_E2E_SETUP_LINK_FILE=/path/to/private/setup-link \
+  TRSTCTL_E2E_ISSUER_CA_FILE=/path/to/issuing-ca.crt \
+  npm --prefix web run e2e:first-run -- --browser webkit
+```
+
+This test consumes the link, creates the first administrator and a workload
+certificate, and completes setup. It verifies the CSR public key, certificate
+chain, DNS name and TLS server purpose, then reloads the wizard and checks its
+saved state. Each run needs a new installation.
+
 ## Layout
 
 - `src/components/AppShell.tsx` — authenticated layout: skip link, banner, primary

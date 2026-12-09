@@ -139,7 +139,7 @@ func TestPlatformSystemReadoutUnwiredStillAnswers(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d", code)
 	}
-	if body.GoVersion == "" || len(body.Dependencies) != 0 {
+	if body.DeploymentKeyLoaded != nil || body.GoVersion == "" || len(body.Dependencies) != 0 {
 		t.Fatalf("unwired readout = %+v", body)
 	}
 }

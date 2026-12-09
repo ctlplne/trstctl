@@ -89,6 +89,14 @@ func TestServedExternalCARegistryIssuesViaConfiguredBackends(t *testing.T) {
 		}
 	})
 
+	checklistCode, checklistBody := doExternalCARequest(t, h, http.MethodGet, "/api/v1/setup/checklist", "", nil)
+	var setup struct {
+		CAConfigured bool `json:"ca_configured"`
+	}
+	if err := json.Unmarshal(checklistBody, &setup); err != nil || checklistCode != http.StatusOK || !setup.CAConfigured {
+		t.Fatalf("served registry absent from tenant setup facts: status %d, configured %v, error %v", checklistCode, setup.CAConfigured, err)
+	}
+
 	var listed struct {
 		Items []externalCAListItem `json:"items"`
 	}

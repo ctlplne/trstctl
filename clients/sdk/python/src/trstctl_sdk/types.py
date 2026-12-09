@@ -1774,6 +1774,7 @@ Agent = TypedDict(
         'clock_skew': dict[str, Any],
         'discovery_capabilities': list[dict[str, Any]],
         'enrollment_proxy': dict[str, Any],
+        'first_heartbeat_at': str,
         'id': str,
         'inventory_report_path': str,
         'last_seen_at': str,
@@ -7472,6 +7473,7 @@ EnrollmentTokenRequest = TypedDict(
     'EnrollmentTokenRequest',
     {
         'allowed_identity': str,
+        'require_unused_identity': bool,
         'roles': list[str],
     },
     total=False,
@@ -18028,6 +18030,22 @@ ServiceNowTicketRequest = TypedDict(
     total=False,
 )
 
+SetupBackupConfirmation = TypedDict(
+    'SetupBackupConfirmation',
+    {
+        'confirmed': bool,
+    },
+    total=False,
+)
+
+SetupGuideCompletion = TypedDict(
+    'SetupGuideCompletion',
+    {
+        'completed': bool,
+    },
+    total=False,
+)
+
 SharePreview = TypedDict(
     'SharePreview',
     {
@@ -18330,6 +18348,7 @@ SystemReadout = TypedDict(
         'commit': str,
         'dependencies': list[dict[str, Any]],
         'deployment': dict[str, Any],
+        'deployment_key_loaded': bool,
         'fips_module_active': bool,
         'go_version': str,
         'idempotency_results': dict[str, Any],
@@ -18499,6 +18518,30 @@ TenantKeyDomainStatus = TypedDict(
         'state': str,
         'wrapper_id': str,
         'wrapper_kind': str,
+    },
+    total=False,
+)
+
+TenantOrganizationName = TypedDict(
+    'TenantOrganizationName',
+    {
+        'name': str,
+    },
+    total=False,
+)
+
+TenantSetupChecklist = TypedDict(
+    'TenantSetupChecklist',
+    {
+        'agent_seen': bool,
+        'ca_configured': bool,
+        'first_workload_certificate': bool,
+        'guide_complete': bool,
+        'identity_provider_configured': bool,
+        'key_backup_confirmed': bool,
+        'organization_name': str,
+        'organization_named': bool,
+        'second_administrator': bool,
     },
     total=False,
 )

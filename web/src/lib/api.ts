@@ -828,6 +828,7 @@ import type {
   ControlPlaneKeygenInput,
   SingleOperator,
   SingleOperatorInput,
+  TenantSetupChecklist,
   UncertainDeliveryList,
   UncertainDeliveryRelease,
   UncertainDeliveryReleaseInput,
@@ -1065,7 +1066,7 @@ export type {
 export type { OwnershipConflictList, OwnershipConflict, OwnershipImportResult } from "./api-types.gen";
 export type { CMDBReconcileRunNow, CMDBReconcileSchedule, CMDBReconcileScheduleInput } from "./api-types.gen";
 export type { ControlPlaneKeygen, ControlPlaneKeygenInput } from "./api-types.gen";
-export type { SingleOperator, SingleOperatorInput } from "./api-types.gen";
+export type { SingleOperator, SingleOperatorInput, TenantSetupChecklist } from "./api-types.gen";
 export type { UncertainDelivery, UncertainDeliveryList, UncertainDeliveryRelease, UncertainDeliveryReleaseInput } from "./api-types.gen";
 
 /** Marks an approval as the tenant's only operator approving their own request; sent only from the distinct console action. */
@@ -2290,9 +2291,10 @@ function enrollmentTokenRequest(input?: EnrollmentTokenRequest): EnrollmentToken
   // role selector minted host-only tokens no matter what the operator chose,
   // and the page test missed it because it asserted against a mocked client.
   // The wire-level test in api.test.ts is what pins this now.
-  if (!allowedIdentity && roles.length === 0) return undefined;
+  if (!allowedIdentity && roles.length === 0 && !input?.require_unused_identity) return undefined;
   return {
     ...(allowedIdentity ? { allowed_identity: allowedIdentity } : {}),
+    ...(input?.require_unused_identity ? { require_unused_identity: true } : {}),
     ...(roles.length > 0 ? { roles } : {}),
   };
 }
@@ -2405,6 +2407,10 @@ export interface Api {
   controlPlaneKeygen(): Promise<ControlPlaneKeygen>;
   putControlPlaneKeygen(input: ControlPlaneKeygenInput, idempotencyKey?: string): Promise<ControlPlaneKeygen>;
   /** Whether the only operator of this tenant may approve their own requests; changing it needs an administrator. */
+  tenantSetupChecklist(): Promise<TenantSetupChecklist>;
+  renameTenant(name: string, idempotencyKey?: string): Promise<TenantSetupChecklist>;
+  setSetupGuideCompletion(completed: boolean, idempotencyKey?: string): Promise<TenantSetupChecklist>;
+  confirmSetupKeyBackup(idempotencyKey?: string): Promise<TenantSetupChecklist>;
   singleOperator(): Promise<SingleOperator>;
   putSingleOperator(input: SingleOperatorInput, idempotencyKey?: string): Promise<SingleOperator>;
   uncertainDeliveries(): Promise<UncertainDeliveryList>;
@@ -2563,7 +2569,7 @@ export interface Api {
   /** issueCertificate is the one-call convenience the wizard and the "issue"
    * action use: it ensures an owner, creates the identity, and issues it. */
   issueCertificate(input: IssueCertificateInput): Promise<Identity>;
-  agents(): Promise<Agent[]>;
+  agents(name?: string): Promise<Agent[]>;
   agentPage(options?: { limit?: number; cursor?: string }): Promise<AgentList>;
   previewEnrollmentPlan(input?: EnrollmentTokenRequest): Promise<EnrollmentPlanPreview>;
   createEnrollmentToken(input?: EnrollmentTokenRequest): Promise<EnrollmentToken>;
@@ -3365,6 +3371,11 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     }),
   controlPlaneKeygen: () => req<ControlPlaneKeygen>("/api/v1/tenant/key-generation"),
   putControlPlaneKeygen: (input, idempotencyKey) => mutate<ControlPlaneKeygen>("PUT", "/api/v1/tenant/key-generation", input, idempotencyKey),
+  tenantSetupChecklist: () => req<TenantSetupChecklist>("/api/v1/setup/checklist"),
+  renameTenant: (name, idempotencyKey) => mutate<TenantSetupChecklist>("PUT", "/api/v1/tenant/name", { name }, idempotencyKey),
+  setSetupGuideCompletion: (completed, idempotencyKey) =>
+    mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/completion", { completed }, idempotencyKey),
+  confirmSetupKeyBackup: (idempotencyKey) => mutate<TenantSetupChecklist>("POST", "/api/v1/setup/key-backup/confirm", { confirmed: true }, idempotencyKey),
   singleOperator: () => req<SingleOperator>("/api/v1/tenant/single-operator"),
   putSingleOperator: (input, idempotencyKey) => mutate<SingleOperator>("PUT", "/api/v1/tenant/single-operator", input, idempotencyKey),
   uncertainDeliveries: () => req<UncertainDeliveryList>("/api/v1/uncertain-deliveries?limit=100"),
@@ -3620,7 +3631,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       input.subjectCSRPEM,
     );
   },
-  agents: () => req<{ agents: Agent[] }>("/api/v1/agents").then((r) => r.agents ?? []),
+  agents: (name) => req<{ agents: Agent[] }>(name ? `/api/v1/agents?name=${encodeURIComponent(name)}` : "/api/v1/agents").then((r) => r.agents ?? []),
   agentPage: (options) => req<AgentList>(`/api/v1/agents${pageQueryString(options)}`),
   previewEnrollmentPlan: (input) =>
     req<EnrollmentPlanPreview>("/api/v1/agents/enrollment-tokens/preview", {

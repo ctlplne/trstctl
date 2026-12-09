@@ -8,6 +8,11 @@ import { Wizard } from "@/pages/Wizard";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
+    tenantSetupChecklist: vi.fn(),
+    renameTenant: vi.fn(),
+    singleOperator: vi.fn(),
+    putSingleOperator: vi.fn(),
+    setSetupGuideCompletion: vi.fn(),
     issuers: vi.fn(),
     platformSystem: vi.fn(),
     protocolProfileStatus: vi.fn(),
@@ -101,7 +106,7 @@ describe("first-run served capability journey", () => {
       agent_server_name: "localhost",
       roles: ["host"],
     });
-    apiMock.agents.mockResolvedValue([{ id: "agent-1", name: "edge-01", status: "online" }]);
+    apiMock.agents.mockResolvedValue([{ id: "agent-1", name: "edge-01", status: "online", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
   });
 
   it("issues, deploys, exercises an upstream CA and lease backend, then enrolls", async () => {
@@ -114,6 +119,7 @@ describe("first-run served capability journey", () => {
       </MemoryRouter>,
     );
 
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await screen.findByText(/separate signer health check passed/i);
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
@@ -172,6 +178,8 @@ describe("first-run served capability journey", () => {
     await user.click(screen.getByRole("button", { name: /mint enrollment token/i }));
     await user.click(screen.getByRole("button", { name: /check (for agent|now)/i }));
     await screen.findByText(/agent edge-01 registered/i);
+    expect(apiMock.agents).toHaveBeenCalledWith("edge-01");
+    expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", require_unused_identity: true });
 
     expect(apiMock.deployConnectorTarget).toHaveBeenCalledTimes(1);
     expect(apiMock.issueExternalCA).toHaveBeenCalledTimes(1);

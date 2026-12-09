@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Copy, Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
+import { Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CredentialChip } from "@/components/CredentialChip";
+import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
 import { Dialog } from "@/components/Dialog";
 import { useToast } from "@/components/ToastProvider";
 import { EmptyState } from "@/components/EmptyState";
@@ -124,7 +125,6 @@ export function Agents() {
   const [tokenIdentity, setTokenIdentity] = useState("");
   const [tokenBusy, setTokenBusy] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [offboardTarget, setOffboardTarget] = useState<Agent | null>(null);
   const [offboardReason, setOffboardReason] = useState("");
   const [offboardBusy, setOffboardBusy] = useState(false);
@@ -212,7 +212,6 @@ export function Agents() {
 
   async function previewEnrollment() {
     setTokenError(null);
-    setCopied(false);
     setToken(null);
     setEnrollmentPlan(null);
     setTokenBusy(true);
@@ -232,7 +231,6 @@ export function Agents() {
       return;
     }
     setTokenError(null);
-    setCopied(false);
     setTokenBusy(true);
     try {
       setToken(await api.createEnrollmentToken(enrollmentRequest));
@@ -265,18 +263,7 @@ export function Agents() {
     setEnrollmentOpen(false);
     setToken(null);
     setEnrollmentPlan(null);
-    setCopied(false);
     setTokenError(null);
-  }
-
-  async function copyCommand() {
-    if (!command) return;
-    try {
-      await navigator.clipboard?.writeText(command);
-      setCopied(true);
-    } catch {
-      setCopied(true);
-    }
   }
 
   function openOffboard(agent: Agent) {
@@ -719,11 +706,7 @@ export function Agents() {
                   </dd>
                 </div>
               </dl>
-              <Button type="button" size="sm" variant="outline" className="w-fit" onClick={() => void copyCommand()} disabled={!command}>
-                <Copy className="h-4 w-4" aria-hidden="true" />
-                {translateNow("source.copy.command.9a01feecae")}
-              </Button>
-              {copied && <p className="text-xs text-muted-foreground">{translateNow("source.copied.once.from.memory.ffb61f0314")}</p>}
+              <CopyAgentInstallCommand key={command} command={command} />
             </div>
           )}
           <div className="flex flex-wrap justify-end gap-2">

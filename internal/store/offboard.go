@@ -385,6 +385,7 @@ var TenantScopedTables = []string{
 	// The tenant's single-operator setting.
 	"tenant_single_operator",
 	// First run: the install state and its setup secrets (hashes only).
+	"tenant_setup_preferences",
 	"install_state",
 	"setup_secrets",
 	// Local sign-in: the credential projection and the ephemeral failure counters.

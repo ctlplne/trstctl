@@ -30,7 +30,13 @@ import {
   type WizardRecordedCertificate,
 } from "@/lib/wizardFirstCertificate";
 
-export function FirstCertificateStep({ onRecorded }: { onRecorded: (record: WizardRecordedCertificate | null) => void }) {
+export function FirstCertificateStep({
+  onRecorded,
+  onAgentFirst,
+}: {
+  onRecorded: (record: WizardRecordedCertificate | null) => void;
+  onAgentFirst?: () => void;
+}) {
   const { user, preview } = useAuth();
   const { t } = useTranslation();
   const principal = useMemo(
@@ -200,6 +206,11 @@ export function FirstCertificateStep({ onRecorded }: { onRecorded: (record: Wiza
       <h3 id="step-cert-heading" className="text-title font-semibold">
         {t("wizard.firstLeaf.heading")}
       </h3>
+      {onAgentFirst && !attempt && !busy && (
+        <Button type="button" variant="outline" className="justify-self-start" onClick={onAgentFirst}>
+          {t("wizard.firstLeaf.agentFirst")}
+        </Button>
+      )}
       <p className="text-sm text-muted-foreground">{t("wizard.firstLeaf.custody")}</p>
       <p className="text-caption text-muted-foreground">{t("wizard.firstLeaf.reload")}</p>
       <form onSubmit={(event) => void handleSubmit((input) => void submit(input))(event)} className="grid gap-3">

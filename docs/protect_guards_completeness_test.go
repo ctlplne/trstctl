@@ -658,7 +658,7 @@ func TestJourney005IssueFlowAndRouteParityStayWired(t *testing.T) {
 	)
 	requireAllContained(t, "JOURNEY-005", "web/src/pages/Wizard.tsx", wizardTS,
 		`import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep"`,
-		`<FirstCertificateStep onRecorded={onRecorded} />`,
+		`<FirstCertificateStep onRecorded={onRecorded} onAgentFirst={startWithAgent} />`,
 	)
 	wizardStep := read(t, "../web/src/pages/wizard/FirstCertificateStep.tsx")
 	requireAllContained(t, "JOURNEY-005", "FirstCertificateStep.tsx", wizardStep,

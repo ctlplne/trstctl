@@ -11627,6 +11627,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup/checklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read this tenant's first-run progress */
+        get: operations["getTenantSetupChecklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/checklist/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Finish or reopen the first-run guide for this tenant */
+        put: operations["setSetupGuideCompletion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/key-backup/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record the administrator's confirmation that the key backup is stored */
+        post: operations["confirmSetupKeyBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup/protocols": {
         parameters: {
             query?: never;
@@ -12170,6 +12221,23 @@ export interface paths {
         get: operations["getControlPlaneKeygen"];
         /** Turn control-plane key generation on or off for this tenant, with a reason */
         put: operations["putControlPlaneKeygen"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenant/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the organization name shown to operators */
+        put: operations["renameTenant"];
         post?: never;
         delete?: never;
         options?: never;
@@ -14488,6 +14556,11 @@ export interface components {
             clock_skew?: components["schemas"]["AgentClockSkew"];
             discovery_capabilities: components["schemas"]["AgentDiscoveryCapability"][];
             enrollment_proxy: components["schemas"]["AgentEnrollmentProxyStatus"];
+            /**
+             * Format: date-time
+             * @description Control-plane time of the first recorded authenticated heartbeat. Omitted until observed.
+             */
+            first_heartbeat_at?: string;
             /** Format: uuid */
             id: string;
             inventory_report_path: string;
@@ -19975,6 +20048,8 @@ export interface components {
         };
         EnrollmentTokenRequest: {
             allowed_identity?: string;
+            /** @description Require an explicitly named agent with no existing enrollment at mint time. */
+            require_unused_identity?: boolean;
             roles?: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
         };
         EnterpriseProfessionalService: {
@@ -29514,6 +29589,13 @@ export interface components {
             token_ref: string;
             urgency?: string;
         };
+        SetupBackupConfirmation: {
+            /** @description Confirm only after storing the host-created backup. */
+            confirmed: boolean;
+        };
+        SetupGuideCompletion: {
+            completed: boolean;
+        };
         SharePreview: {
             blockers: string[];
             capability: string;
@@ -29899,6 +29981,8 @@ export interface components {
             commit: string;
             dependencies: components["schemas"]["SystemDependency"][];
             deployment?: components["schemas"]["DeploymentTriState"];
+            /** @description Whether this control plane opened a deployment encryption key wrapper. */
+            deployment_key_loaded?: boolean;
             fips_module_active: boolean;
             go_version: string;
             idempotency_results: components["schemas"]["IdempotencyResultProtectionReadout"];
@@ -30034,6 +30118,21 @@ export interface components {
             state: string;
             wrapper_id?: string;
             wrapper_kind?: string;
+        };
+        TenantOrganizationName: {
+            name: string;
+        };
+        TenantSetupChecklist: {
+            agent_seen: boolean;
+            ca_configured: boolean;
+            first_workload_certificate: boolean;
+            guide_complete: boolean;
+            /** @description An external browser login method is configured on the control plane. */
+            identity_provider_configured: boolean;
+            key_backup_confirmed: boolean;
+            organization_name: string;
+            organization_named: boolean;
+            second_administrator: boolean;
         };
         TenantWriteFence: {
             conflict_outcome: string;
@@ -37833,6 +37932,8 @@ export interface operations {
     listAgents: {
         parameters: {
             query?: {
+                /** @description Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a cursor. */
+                name?: string;
                 /** @description maximum items per page (1-100, default 20) */
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */
@@ -65112,6 +65213,134 @@ export interface operations {
             };
         };
     };
+    getTenantSetupChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSetupChecklist"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setSetupGuideCompletion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupGuideCompletion"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSetupChecklist"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmSetupKeyBackup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupBackupConfirmation"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSetupChecklist"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getProtocolProfile: {
         parameters: {
             query?: never;
@@ -66718,6 +66947,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlPlaneKeygen"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameTenant: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantOrganizationName"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSetupChecklist"];
                 };
             };
             /** @description client error */

@@ -54,6 +54,14 @@ func TestServedFirstLeafResultIsExactPendingIdempotentAndReplayable(t *testing.T
 	if err := json.Unmarshal(body, &pending); err != nil || status != http.StatusOK || pending.State != "pending" || pending.PEM != "" || len(pending.Certificate) != 0 {
 		t.Fatalf("accepted transition is not yet a leaf: status=%d body=%s err=%v", status, body, err)
 	}
+	checkSetupCertificate := func(want bool) {
+		t.Helper()
+		setup, err := h.store.TenantSetupChecklistFor(t.Context(), h.tenant)
+		if err != nil || setup.FirstWorkloadCertificate != want {
+			t.Fatalf("setup checklist workload certificate = %v, want %v: %v", setup.FirstWorkloadCertificate, want, err)
+		}
+	}
+	checkSetupCertificate(false)
 	if err := h.srv.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +119,7 @@ func TestServedFirstLeafResultIsExactPendingIdempotentAndReplayable(t *testing.T
 		}
 	}
 	assertInventoryBinding()
+	checkSetupCertificate(true)
 	counts := tenantEventTypes(t, h.log, h.tenant)
 	if counts["issuance.server_side_keygen"] != 0 {
 		t.Fatal("caller CSR fell back to server key generation")

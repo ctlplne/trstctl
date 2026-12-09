@@ -106,7 +106,7 @@ func (s *Store) ApplyNotificationTestQueuedTx(
 		return err
 	}
 
-	outboxID, err := ensureNotificationTestOutboxTx(ctx, tx, op.TenantID, op.ID, effectLane, payload)
+	outboxID, err := ensureNotificationOutboxTx(ctx, tx, op.TenantID, op.ID, notificationTestDestination, effectLane, payload)
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func sameNotificationTestOperation(a, b NotificationTestOperation) bool {
 			b.QueuedAt.UTC().Truncate(time.Microsecond))
 }
 
-func ensureNotificationTestOutboxTx(ctx context.Context, tx pgx.Tx, tenantID, key, effectLane string, payload []byte) (int64, error) {
+func ensureNotificationOutboxTx(ctx context.Context, tx pgx.Tx, tenantID, key, destination, effectLane string, payload []byte) (int64, error) {
 	var (
 		id                  int64
 		existingDestination string
@@ -146,8 +146,8 @@ func ensureNotificationTestOutboxTx(ctx context.Context, tx pgx.Tx, tenantID, ke
 		  ORDER BY id LIMIT 1`, tenantID, key).
 		Scan(&id, &existingDestination, &existingLane, &existingPayload)
 	if err == nil {
-		if existingDestination != notificationTestDestination || existingLane != effectLane || !bytes.Equal(existingPayload, payload) {
-			return 0, fmt.Errorf("%w: notification test outbox command differs", ErrIdempotencyConflict)
+		if existingDestination != destination || existingLane != effectLane || !bytes.Equal(existingPayload, payload) {
+			return 0, fmt.Errorf("%w: notification outbox command differs", ErrIdempotencyConflict)
 		}
 		return id, nil
 	}
@@ -160,8 +160,8 @@ func ensureNotificationTestOutboxTx(ctx context.Context, tx pgx.Tx, tenantID, ke
 	if err := tx.QueryRow(ctx,
 		`INSERT INTO outbox (tenant_id, destination, effect_lane, payload, idempotency_key, status, delivered_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)
-		 RETURNING id`, tenantID, notificationTestDestination, effectLane, payload, key, status, deliveredAt).Scan(&id); err != nil {
-		return 0, fmt.Errorf("store: enqueue notification test: %w", err)
+		 RETURNING id`, tenantID, destination, effectLane, payload, key, status, deliveredAt).Scan(&id); err != nil {
+		return 0, fmt.Errorf("store: enqueue notification: %w", err)
 	}
 	return id, nil
 }

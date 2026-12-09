@@ -33,15 +33,17 @@ const systemReadoutTimeout = 3 * time.Second
 var systemDependencyOrder = [...]string{"db", "nats", "projection", "signer"}
 
 func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
+	keyLoaded := s.kek != nil
 	readout := api.SystemReadout{
-		Version:          buildinfo.Version(),
-		Commit:           buildinfo.Commit(),
-		BuildDate:        buildinfo.Date(),
-		GoVersion:        runtime.Version(),
-		StartedAt:        s.startedAt,
-		SignerMode:       s.signerMode(),
-		FIPSModuleActive: crypto.FIPSEnabled(),
-		Dependencies:     []api.SystemDependency{},
+		DeploymentKeyLoaded: &keyLoaded,
+		Version:             buildinfo.Version(),
+		Commit:              buildinfo.Commit(),
+		BuildDate:           buildinfo.Date(),
+		GoVersion:           runtime.Version(),
+		StartedAt:           s.startedAt,
+		SignerMode:          s.signerMode(),
+		FIPSModuleActive:    crypto.FIPSEnabled(),
+		Dependencies:        []api.SystemDependency{},
 	}
 	if !s.startedAt.IsZero() {
 		readout.UptimeSeconds = int64(time.Since(s.startedAt).Seconds())

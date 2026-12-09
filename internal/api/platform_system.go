@@ -69,6 +69,9 @@ type SystemReadout struct {
 	// separate process, and an operator should be able to confirm which
 	// topology is live without reading the config.
 	SignerMode string `json:"signer_mode"`
+	// DeploymentKeyLoaded reports whether this process opened a deployment
+	// wrapper. Attestation that a separate copy exists is a tenant setup fact.
+	DeploymentKeyLoaded *bool `json:"deployment_key_loaded,omitempty"`
 	// FIPSModuleActive reports whether the Go FIPS 140-3 module is routing
 	// crypto/* in this process (artifact-gated by `make fips-build`).
 	FIPSModuleActive   bool                               `json:"fips_module_active"`

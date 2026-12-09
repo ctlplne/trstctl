@@ -106,6 +106,9 @@ func TestDODGateProductionAssemblyCanary(t *testing.T) {
 	if err := json.NewDecoder(recorder.Body).Decode(&readout); err != nil {
 		t.Fatalf("decode platform system readout: %v", err)
 	}
+	if readout.DeploymentKeyLoaded == nil || !*readout.DeploymentKeyLoaded {
+		t.Fatal("production assembly omitted the live deployment key loaded by the service")
+	}
 	if readout.IdempotencyResults.State != "empty" || readout.IdempotencyResults.RawV0Remaining != 0 {
 		t.Fatalf("default-binary idempotency protection readout = %+v", readout.IdempotencyResults)
 	}

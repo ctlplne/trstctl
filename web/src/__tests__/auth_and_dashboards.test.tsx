@@ -15,6 +15,7 @@ import { Dashboard } from "@/pages/Dashboard";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     me: vi.fn(),
+    tenantSetupChecklist: vi.fn(),
     authMethods: vi.fn(),
     logout: vi.fn(),
     certificates: vi.fn(),
@@ -221,6 +222,7 @@ function contextualRiskFixture(critical: number, high: number) {
 describe("auth + dashboards", () => {
   beforeEach(() => {
     apiMock.me.mockReset();
+    apiMock.tenantSetupChecklist.mockReset().mockResolvedValue({ guide_complete: true });
     apiMock.authMethods.mockReset();
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.logout.mockReset();
@@ -534,8 +536,17 @@ describe("auth + dashboards", () => {
 
   it("sends a fresh, empty tenant to first-run setup instead of demo data", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
-    // certificates/identities/risk default to [] in beforeEach -> empty REAL tenant.
-    // A brand-new authenticated tenant is routed to onboarding, not shown demo numbers.
+    apiMock.tenantSetupChecklist.mockResolvedValue({
+      guide_complete: false,
+      first_workload_certificate: false,
+      agent_seen: false,
+      key_backup_confirmed: false,
+      ca_configured: true,
+      second_administrator: true,
+      identity_provider_configured: true,
+    });
+    // System-issued certificates can exist before the first workload is set up.
+    apiMock.certificates.mockResolvedValue([{ id: "bootstrap", subject: "CN=setup", status: "active" }]);
 
     renderAt("/");
 
@@ -545,8 +556,12 @@ describe("auth + dashboards", () => {
     // gate settles — awaiting the CTA is the settle point.
     expect(await within(dash).findByText(/Welcome to trstctl/)).toBeInTheDocument();
     expect(within(dash).getByRole("link", { name: /Set up trstctl/ })).toBeInTheDocument();
-    expect(within(dash).getByText(/six-screen guide/i)).toHaveTextContent(/about ten minutes/i);
-    expect(within(dash).getByText(/six-screen guide/i)).toHaveTextContent(/optional integration and agent steps/i);
+    expect(within(dash).getByText(/seven-screen guide/i)).toHaveTextContent(/about ten minutes/i);
+    expect(within(dash).getByText(/seven-screen guide/i)).toHaveTextContent(/optional integration and agent steps/i);
+    const remaining = within(dash).getByRole("region", { name: "Remaining setup" });
+    expect(within(remaining).getByText("Confirm the control-plane key backup.")).toBeInTheDocument();
+    expect(within(remaining).getByText(/first heartbeat/i)).toBeInTheDocument();
+    expect(within(remaining).queryByText(/choose a certificate authority/i)).not.toBeInTheDocument();
     // No demo numbers for a real, empty tenant.
     expect(within(dash).queryByText(/Issuance trend/)).not.toBeInTheDocument();
   });

@@ -8,6 +8,11 @@ import { Wizard } from "@/pages/Wizard";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
+    tenantSetupChecklist: vi.fn(),
+    renameTenant: vi.fn(),
+    singleOperator: vi.fn(),
+    putSingleOperator: vi.fn(),
+    setSetupGuideCompletion: vi.fn(),
     createIssuer: vi.fn(),
     issuers: vi.fn(),
     platformSystem: vi.fn(),
@@ -50,7 +55,7 @@ describe("DESIGN-001 first-certificate onboarding cues", () => {
     apiMock.issuers.mockResolvedValue([{ id: "iss-1", tenant_id: "t1", name: "Internal CA", kind: "x509_ca", internal: true }]);
     apiMock.platformSystem.mockResolvedValue({ signer_mode: "external", dependencies: [{ name: "signer", ready: true }] });
     apiMock.createEnrollmentToken.mockResolvedValue({ token: "BOOT-TOKEN-DESIGN-001" });
-    apiMock.agents.mockResolvedValue([{ id: "agent-1", tenant_id: "t1", name: "edge-01", status: "online" }]);
+    apiMock.agents.mockResolvedValue([{ id: "agent-1", tenant_id: "t1", name: "edge-01", status: "online", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     apiMock.createOwner.mockResolvedValue({ id: "owner-1", ownership_complete: true, ownership_current: false });
     apiMock.attestOwner.mockResolvedValue({ id: "owner-1", ownership_complete: true, ownership_current: true });
     apiMock.transitionIdentity.mockResolvedValue({ id: "id-1", tenant_id: "t1", name: "payments", kind: "x509_certificate", status: "issued" });
@@ -71,6 +76,7 @@ describe("DESIGN-001 first-certificate onboarding cues", () => {
   it("keeps the wizard order aligned with docs and names the issuance credential boundary", async () => {
     const user = userEvent.setup();
     renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     expect(screen.getByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Check signing health" }));
@@ -102,7 +108,7 @@ describe("DESIGN-001 first-certificate onboarding cues", () => {
     expect(await screen.findByRole("heading", { name: "Connect an agent (optional)", level: 3 })).toBeInTheDocument();
     await user.type(screen.getByLabelText("Agent identity"), "edge-01");
     await user.click(screen.getByRole("button", { name: "Mint enrollment token" }));
-    await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01" }));
+    await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", require_unused_identity: true }));
     expect(await screen.findByText("BOOT-TOKEN-DESIGN-001")).toBeInTheDocument();
     expect(screen.getByText(/enrollment token.*cannot issue certificates/i)).toBeInTheDocument();
   });

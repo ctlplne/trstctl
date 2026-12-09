@@ -29,8 +29,9 @@ type Agent struct {
 	// Roles is the capability grant projected from the agent's certificate SANs
 	// (epic A2). Display only: the certificate is what the claim path reads, so
 	// editing this column grants nothing.
-	Roles      []string
-	LastSeenAt *time.Time
+	Roles            []string
+	LastSeenAt       *time.Time
+	FirstHeartbeatAt *time.Time
 	// WorkloadAPIServed, WorkloadAPISVIDs and WorkloadAPIReportedAt are this
 	// host's SPIFFE Workload API posture (epic B3).
 	//
@@ -187,7 +188,7 @@ func (s *Store) ApplyAgentHeartbeatTx(ctx context.Context, tx pgx.Tx, a Agent) e
 	// both the primary and foreign-key identity, so every matching unique index is
 	// an arbiter for this tenant-scoped conflict target and the replay converges.
 	_, err = tx.Exec(ctx,
-		`INSERT INTO agents (id, tenant_id, name, status, version, roles, last_seen_at,
+		`INSERT INTO agents (id, tenant_id, name, status, version, roles, last_seen_at, first_heartbeat_at,
 		                     workload_api_served, workload_api_svids, workload_api_reported_at,
 		                     enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
 		                     enrollment_proxy_healthy_upstreams, enrollment_proxy_unhealthy_upstreams, enrollment_proxy_unknown_upstreams,
@@ -202,7 +203,7 @@ func (s *Store) ApplyAgentHeartbeatTx(ctx context.Context, tx pgx.Tx, a Agent) e
 		                     ssh_krl, ssh_krl_statement, ssh_krl_signature,
 		                     ssh_krl_signer_fingerprint, ssh_krl_reported_at,
 		                     clock_skew_ms, clock_skew_observed_at)
-		 VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10,
+		 VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $7, $8, $9, $10,
 		         $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
 		         $23::jsonb, $24, $25, $26, $27,
 		         $28::jsonb, $29, $30, $31, $32,
@@ -211,6 +212,8 @@ func (s *Store) ApplyAgentHeartbeatTx(ctx context.Context, tx pgx.Tx, a Agent) e
 		         $40, $41)
 		 ON CONFLICT (tenant_id, id) DO UPDATE
 		    SET name = CASE WHEN agents.status = 'offboarded' THEN agents.name ELSE EXCLUDED.name END,
+		        first_heartbeat_at = CASE WHEN agents.status = 'offboarded' THEN agents.first_heartbeat_at
+                                         ELSE LEAST(agents.first_heartbeat_at, EXCLUDED.first_heartbeat_at) END,
 		        status = CASE WHEN agents.status = 'offboarded' THEN agents.status ELSE EXCLUDED.status END,
 		        version = CASE WHEN agents.status = 'offboarded' THEN agents.version ELSE EXCLUDED.version END,
 		        roles = CASE WHEN agents.status = 'offboarded' THEN agents.roles ELSE EXCLUDED.roles END,
@@ -615,7 +618,7 @@ func (s *Store) GetAgent(ctx context.Context, tenantID, id string) (Agent, error
 	var relayPlugins, revocationCaches []byte
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, created_at,
+			`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
 			        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 			        workload_api_served, workload_api_svids, workload_api_reported_at,
 			        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -628,7 +631,7 @@ func (s *Store) GetAgent(ctx context.Context, tenantID, id string) (Agent, error
 			        revocation_caches_signer_fingerprint, revocation_caches_reported_at,
 			        executors, executors_reported_at, clock_skew_ms, clock_skew_observed_at
 			   FROM agents WHERE tenant_id = $1 AND id = $2`, tenantID, id).
-			Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.Roles, &a.LastSeenAt, &a.CreatedAt,
+			Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
 				&a.OffboardedAt, &a.OffboardedBy, &a.OffboardReason,
 				&a.WorkloadAPIServed, &a.WorkloadAPISVIDs, &a.WorkloadAPIReportedAt,
 				&a.EnrollmentProxyServing, &a.EnrollmentProxySegment, &a.EnrollmentProxyPublicURL,
@@ -719,7 +722,7 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 		)
 		if afterCreatedAt != nil {
 			rows, err = tx.Query(ctx,
-				`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, created_at,
+				`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
 				        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 				        workload_api_served, workload_api_svids, workload_api_reported_at,
 				        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -738,7 +741,7 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 				tenantID, *afterCreatedAt, afterID, limit)
 		} else {
 			rows, err = tx.Query(ctx,
-				`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, created_at,
+				`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
 				        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 				        workload_api_served, workload_api_svids, workload_api_reported_at,
 				        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -763,7 +766,7 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 		for rows.Next() {
 			var a Agent
 			var relayPlugins, revocationCaches []byte
-			if err := rows.Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.Roles, &a.LastSeenAt, &a.CreatedAt,
+			if err := rows.Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
 				&a.OffboardedAt, &a.OffboardedBy, &a.OffboardReason,
 				&a.WorkloadAPIServed, &a.WorkloadAPISVIDs, &a.WorkloadAPIReportedAt,
 				&a.EnrollmentProxyServing, &a.EnrollmentProxySegment, &a.EnrollmentProxyPublicURL,

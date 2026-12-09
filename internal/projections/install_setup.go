@@ -22,8 +22,28 @@ const (
 	// EventInstallClaimed records that the first administrator claimed the
 	// install. After it no setup secret is ever issued again. POST /setup/claim
 	// writes it in one step with the administrator's member record and credential.
-	EventInstallClaimed = "install.claimed"
+	EventInstallClaimed          = "install.claimed"
+	EventTenantRenamed           = "tenant.renamed"
+	EventSetupGuideCompletionSet = "setup.guide.completion_set"
+	EventKeyBackupConfirmed      = "setup.key_backup.confirmed"
+	EventKeyBackupReminder       = "setup.key_backup.reminder"
 )
+
+// TenantRenamed changes the operator-visible label, preserving the registration receipt.
+type TenantRenamed struct {
+	Name string `json:"name"`
+}
+
+type SetupGuideCompletionSet struct {
+	Completed bool `json:"completed"`
+}
+
+// The confirming administrator and time are in the authenticated event envelope.
+type KeyBackupConfirmed struct{}
+
+type KeyBackupReminder struct {
+	Day int `json:"day"`
+}
 
 // Install states.
 const (
@@ -80,6 +100,10 @@ func installSetupPrivacyPolicies() map[string]events.PrivacyEventPolicy {
 		opaque = events.PrivacyFieldOpaqueExact
 	)
 	return map[string]events.PrivacyEventPolicy{
+		EventTenantRenamed:           privacyRules(privacyRule("/name", events.PrivacyFieldFreeTextClear)),
+		EventSetupGuideCompletionSet: privacyRules(privacyRule("/completed", opaque)),
+		EventKeyBackupConfirmed:      privacyRules(),
+		EventKeyBackupReminder:       privacyRules(privacyRule("/day", opaque)),
 		EventSetupSecretIssued: privacyRules(
 			privacyRule("/secret_id", opaque), privacyRule("/hash", opaque), privacyRule("/issued_at", opaque),
 			privacyRule("/expires_at", opaque), privacyRule("/delivery", opaque)),
@@ -100,5 +124,9 @@ func addInstallSetupPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pr
 func addInstallSetupPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
 	shapes[privacyEventPolicyKey{EventSetupSecretIssued, 1}] = privacyPayloadShape[SetupSecretIssued]()
 	shapes[privacyEventPolicyKey{EventSetupSecretRevoked, 1}] = privacyPayloadShape[SetupSecretRevoked]()
+	shapes[privacyEventPolicyKey{EventTenantRenamed, 1}] = privacyPayloadShape[TenantRenamed]()
+	shapes[privacyEventPolicyKey{EventSetupGuideCompletionSet, 1}] = privacyPayloadShape[SetupGuideCompletionSet]()
+	shapes[privacyEventPolicyKey{EventKeyBackupReminder, 1}] = privacyPayloadShape[KeyBackupReminder]()
+	shapes[privacyEventPolicyKey{EventKeyBackupConfirmed, 1}] = privacyPayloadShape[KeyBackupConfirmed]()
 	shapes[privacyEventPolicyKey{EventInstallClaimed, 1}] = privacyPayloadShape[InstallClaimed]()
 }

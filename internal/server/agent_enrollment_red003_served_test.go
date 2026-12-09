@@ -10,13 +10,98 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/agent"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/secretjson"
 )
+
+func TestFirstRunNamesTheNewAgentAndWaitsForItsHeartbeat(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withAgentChannel)
+	bearer := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	const name = "new-edge"
+	const path = "/api/v1/agents/enrollment-tokens"
+	input := map[string]any{"allowed_identity": name, "require_unused_identity": true}
+	status, _ := secretsReqKey(t, h, http.MethodPost, path, bearer, "empty-name", map[string]any{"require_unused_identity": true})
+	if status != http.StatusBadRequest {
+		t.Fatalf("new agent mint without a name returned %d", status)
+	}
+	status, original := secretsReqKey(t, h, http.MethodPost, path, bearer, "guide-mint", input)
+	defer secret.Wipe(original)
+	if status != http.StatusCreated {
+		t.Fatalf("mint for unused name returned %d", status)
+	}
+	var token struct {
+		Token secretjson.StringBytes `json:"token"`
+	}
+	if err := json.Unmarshal(original, &token); err != nil || len(token.Token) == 0 {
+		t.Fatal("mint did not return a bootstrap credential")
+	}
+	defer secret.Wipe(token.Token)
+	a := agent.New(agent.Config{CommonName: name, BootstrapToken: token.Token, ServerName: "agent.trstctl.local",
+		ServerCAPEM: h.srv.AgentCACertPEM(), Version: "guide"},
+		agent.NewHTTPEnroller(h.ts.URL, h.ts.Client(), agent.WithLoopbackDevHTTP()))
+	if err := a.Bootstrap(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	status, replay := secretsReqKey(t, h, http.MethodPost, path, bearer, "guide-mint", input)
+	defer secret.Wipe(replay)
+	if status != http.StatusCreated || !bytes.Equal(original, replay) {
+		t.Fatalf("same mint after enrollment did not replay its original response (HTTP %d)", status)
+	}
+	status, _ = secretsReqKey(t, h, http.MethodPost, path, bearer, "new-attempt", input)
+	if status != http.StatusConflict {
+		t.Fatalf("new mint for an already certified name returned %d", status)
+	}
+	status, preview := secretsReq(t, h, http.MethodPost, path+"/preview", bearer, input)
+	var plan struct {
+		Ready          *bool    `json:"ready"`
+		BlockedReasons []string `json:"blocked_reasons"`
+	}
+	if status != http.StatusOK || json.Unmarshal(preview, &plan) != nil || plan.Ready == nil || *plan.Ready || len(plan.BlockedReasons) == 0 {
+		t.Fatalf("preview did not explain the occupied name (HTTP %d)", status)
+	}
+	type heartbeatReceipt struct {
+		Name             string
+		FirstHeartbeatAt *time.Time `json:"first_heartbeat_at"`
+	}
+	read := func(query string) []heartbeatReceipt {
+		t.Helper()
+		status, body := secretsReq(t, h, http.MethodGet, "/api/v1/agents?name="+query, bearer, nil)
+		var page struct {
+			Agents []heartbeatReceipt
+		}
+		if status != http.StatusOK || json.Unmarshal(body, &page) != nil {
+			t.Fatalf("agent lookup returned %d", status)
+		}
+		return page.Agents
+	}
+	for _, row := range read(name) {
+		if row.FirstHeartbeatAt != nil {
+			t.Fatal("bootstrap alone counted as the first heartbeat")
+		}
+	}
+	heartbeatEnrolledAgent(t, h, a)
+	rows := read(name)
+	if len(rows) != 1 || rows[0].Name != name || rows[0].FirstHeartbeatAt == nil {
+		t.Fatalf("named heartbeat absent from the API: %+v", rows)
+	}
+	first := *rows[0].FirstHeartbeatAt
+	heartbeatEnrolledAgent(t, h, a)
+	rows = read(name)
+	if len(rows) != 1 || rows[0].FirstHeartbeatAt == nil || !first.Equal(*rows[0].FirstHeartbeatAt) {
+		t.Fatalf("second heartbeat replaced the first receipt: %+v", rows)
+	}
+	if rows := read("another-edge"); len(rows) != 0 {
+		t.Fatalf("lookup of an absent agent returned %d unrelated rows", len(rows))
+	}
+}
 
 func TestServedEnrollmentTokenPersistsAllowedIdentityRED003(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withAgentChannel)

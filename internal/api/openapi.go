@@ -4353,11 +4353,12 @@ func componentSchemas() map[string]*Schema {
 	systemReadout := object(map[string]*Schema{
 		"version": str(), "commit": str(), "build_date": str(), "go_version": str(),
 		"started_at": timestamp(), "uptime_seconds": {Type: "integer"},
-		"signer_mode":         {Type: "string", Enum: []string{"child", "external", "none"}},
-		"fips_module_active":  {Type: "boolean"},
-		"dependencies":        {Type: "array", Items: ref("SystemDependency")},
-		"idempotency_results": ref("IdempotencyResultProtectionReadout"),
-		"deployment":          ref("DeploymentTriState"),
+		"signer_mode":           {Type: "string", Enum: []string{"child", "external", "none"}},
+		"deployment_key_loaded": {Type: "boolean", Description: "Whether this control plane opened a deployment encryption key wrapper."},
+		"fips_module_active":    {Type: "boolean"},
+		"dependencies":          {Type: "array", Items: ref("SystemDependency")},
+		"idempotency_results":   ref("IdempotencyResultProtectionReadout"),
+		"deployment":            ref("DeploymentTriState"),
 	}, "version", "commit", "build_date", "go_version", "started_at", "uptime_seconds", "signer_mode", "fips_module_active", "dependencies", "idempotency_results")
 	// B-1: bounded worker-pool pressure (AN-7) as served telemetry.
 	bulkheadPool := object(map[string]*Schema{
@@ -6983,6 +6984,12 @@ func componentSchemas() map[string]*Schema {
 		"zero_trust_approval": {Type: "boolean", Description: "True while this tenant's own approver key is pinned in the signer. The setting then cannot be turned on and gives no standing."},
 		"guidance":            str(),
 	}, "configured", "enabled", "set_by", "set_at", "available", "guidance")
+	tenantSetupChecklist := object(map[string]*Schema{
+		"organization_name": {Type: "string"}, "organization_named": {Type: "boolean"},
+		"guide_complete": {Type: "boolean"}, "key_backup_confirmed": {Type: "boolean"},
+		"first_workload_certificate": {Type: "boolean"}, "agent_seen": {Type: "boolean"},
+		"ca_configured": {Type: "boolean"}, "second_administrator": {Type: "boolean"}, "identity_provider_configured": {Type: "boolean", Description: "An external browser login method is configured on the control plane."},
+	}, "organization_name", "organization_named", "guide_complete", "key_backup_confirmed", "first_workload_certificate", "agent_seen", "ca_configured", "second_administrator", "identity_provider_configured")
 	singleOperatorInput := object(map[string]*Schema{
 		"enabled": {Type: "boolean", Description: "True to let the only operator of this tenant approve their own requests; false to require another approver."},
 	}, "enabled")
@@ -7183,7 +7190,8 @@ func componentSchemas() map[string]*Schema {
 		"detail":       str(),
 	}, "state", "online", "evaluated_at", "detail")
 	agent := object(map[string]*Schema{
-		"id": uuid(), "name": str(), "status": str(), "version": str(), "last_seen_at": timestamp(),
+		"first_heartbeat_at": {Type: "string", Format: "date-time", Description: "Control-plane time of the first recorded authenticated heartbeat. Omitted until observed."},
+		"id":                 uuid(), "name": str(), "status": str(), "version": str(), "last_seen_at": timestamp(),
 		"presence":      ref("AgentPresence"),
 		"offboarded_at": timestamp(), "offboarded_by": str(), "offboard_reason": str(),
 		"inventory_report_path":  str(),
@@ -7275,7 +7283,8 @@ func componentSchemas() map[string]*Schema {
 		"roles": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"host", "network", "observer", "gateway", "session-observer"}}},
 	}, "token", "roles", "agent_server", "agent_server_name")
 	enrollmentTokenReq := object(map[string]*Schema{
-		"allowed_identity": str(),
+		"require_unused_identity": {Type: "boolean", Description: "Require an explicitly named agent with no existing enrollment at mint time."},
+		"allowed_identity":        str(),
 		// Capability grant for the enrolled agent. Empty means host-only.
 		// Requesting "network" additionally requires the agents:relay.grant
 		// permission, because a relay holds the credentials for the appliances it
@@ -9800,6 +9809,10 @@ func componentSchemas() map[string]*Schema {
 		"ACMECAAPolicy":                      acmeCAAPolicy,
 		"ACMECAAPolicyInput":                 acmeCAAPolicyInput,
 		"SingleOperator":                     singleOperator,
+		"TenantSetupChecklist":               tenantSetupChecklist,
+		"TenantOrganizationName":             object(map[string]*Schema{"name": {Type: "string", MinLength: 1, MaxLength: 128}}, "name"),
+		"SetupGuideCompletion":               object(map[string]*Schema{"completed": {Type: "boolean"}}, "completed"),
+		"SetupBackupConfirmation":            object(map[string]*Schema{"confirmed": {Type: "boolean", Description: "Confirm only after storing the host-created backup."}}, "confirmed"),
 		"SingleOperatorInput":                singleOperatorInput,
 		"LocalPassphraseChange":              localPassphraseChange,
 		"LocalPassphraseChanged":             localPassphraseChanged,

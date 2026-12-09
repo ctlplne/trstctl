@@ -225,9 +225,16 @@ type authMethodsResponse struct {
 // cannot exist. Provider metadata, tenant mappings, license contents, IdP details,
 // and endpoint URLs remain authenticated.
 func (a *API) authMethods(w http.ResponseWriter, r *http.Request) {
-	methods := authMethodsResponse{ProviderPlane: a.providerPlaneAvailable}
+	methods := a.externalBrowserAuthMethods()
+	methods.ProviderPlane = a.providerPlaneAvailable
 	methods.LocalSetup = a.setupUnclaimed(r.Context())
 	methods.Local = a.localSignInAvailable(r.Context())
+	w.Header().Set("Cache-Control", "no-store")
+	a.writeJSON(w, http.StatusOK, methods)
+}
+
+func (a *API) externalBrowserAuthMethods() authMethodsResponse {
+	var methods authMethodsResponse
 	if a.auth != nil {
 		methods.OIDC = a.auth.OIDCEnabled || a.auth.Exchange != nil || a.auth.VerifyIDToken != nil
 		methods.SAML = a.auth.SAMLEnabled || a.auth.VerifySAMLResponse != nil
@@ -236,8 +243,7 @@ func (a *API) authMethods(w http.ResponseWriter, r *http.Request) {
 		methods.NTLM = a.auth.NTLMEnabled || a.auth.NTLMLogin != nil
 		methods.LDAPPasswordChange = a.auth.ChangeLDAPPassword != nil
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	a.writeJSON(w, http.StatusOK, methods)
+	return methods
 }
 
 type ldapLoginRequest struct {

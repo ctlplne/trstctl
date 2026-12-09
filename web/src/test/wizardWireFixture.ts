@@ -7,6 +7,31 @@ import { bindFirstCertificatePrincipal } from "@/lib/firstCertificateMemory";
 export const wizardFixtureCSR = "-----BEGIN CERTIFICATE REQUEST-----\nAQID\n-----END CERTIFICATE REQUEST-----";
 export const wizardFixturePrincipal = { tenantId: "t1", subject: "operator-1" };
 export function installWizardWireFixture(mock: Record<string, Mock>, identityID = "id-1") {
+  let checklist = {
+    organization_name: "My organization",
+    organization_named: false,
+    guide_complete: false,
+    key_backup_confirmed: false,
+    first_workload_certificate: false,
+    agent_seen: false,
+    ca_configured: false,
+    second_administrator: false,
+  };
+  let policy = { enabled: false, configured: false, available: true, guidance: "", set_at: "", set_by: "" };
+  mock.tenantSetupChecklist?.mockImplementation(async () => ({ ...checklist }));
+  mock.singleOperator?.mockImplementation(async () => ({ ...policy }));
+  mock.renameTenant?.mockImplementation(async (name: string) => {
+    checklist = { ...checklist, organization_named: true, organization_name: name };
+    return { ...checklist };
+  });
+  mock.putSingleOperator?.mockImplementation(async ({ enabled }: { enabled: boolean }) => {
+    policy = { ...policy, enabled, configured: true };
+    return { ...policy };
+  });
+  mock.setSetupGuideCompletion?.mockImplementation(async (complete: boolean) => {
+    checklist = { ...checklist, guide_complete: complete };
+    return { ...checklist };
+  });
   bindFirstCertificatePrincipal(null);
   bindFirstCertificatePrincipal(wizardFixturePrincipal);
   vi.stubGlobal("crypto", webcrypto);
@@ -27,6 +52,7 @@ export function installWizardWireFixture(mock: Record<string, Mock>, identityID 
         await mock.transitionIdentity(JSON.parse(init!.body as string));
         identity = { ...identity, status: "issued" };
         transitioned = true;
+        checklist = { ...checklist, first_workload_certificate: true };
         value = identity;
       } else if (url.includes("/issuance-result?")) {
         if (!transitioned) return new Response("{}", { status: 404 });
