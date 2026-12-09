@@ -747,7 +747,7 @@ func startPAMPostgres(t *testing.T) (string, func()) {
 		Version(embeddedpostgres.V16).
 		Username("postgres").Password("postgres").Database("postgres").
 		Port(uint32(port)).RuntimePath(runtime).DataPath(data).BinariesPath(binaries). // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)
-		StartParameters(map[string]string{"ssl": "on", "ssl_cert_file": certFile, "ssl_key_file": keyFile}))
+		StartParameters(pamPostgresTargetSettings(certFile, keyFile)))
 	if err := db.Start(); err != nil {
 		_ = os.RemoveAll(dir)
 		t.Fatalf("start target PostgreSQL with TLS: %v", err)
@@ -1066,4 +1066,12 @@ func freePAMPort(t *testing.T) int {
 	}
 	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+// A canceled role change can include a password verifier in PostgreSQL's
+// expanded statement context. Preserve the error while keeping credential
+// statements and their parameters out of the disposable target's CI output.
+func pamPostgresTargetSettings(certFile, keyFile string) map[string]string {
+	return map[string]string{"ssl": "on", "ssl_cert_file": certFile, "ssl_key_file": keyFile,
+		"log_error_verbosity": "terse", "log_min_error_statement": "panic"}
 }

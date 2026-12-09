@@ -47,9 +47,20 @@ test("mobile first-run shows only the current step and its nearest context", asy
   const compact = page.getByTestId("compact-step-progress");
   await expect(compact).toBeVisible();
   await expect(compact.getByRole("listitem")).toHaveCount(2);
-  await expect(compact).toContainText("Check signing");
-  await expect(compact).toContainText("Enable protocols");
+  const nearby = compact.getByRole("listitem");
+  await expect(nearby.nth(0)).toHaveAttribute("aria-current", "step");
+  await expect(nearby.nth(0)).toContainText("Set up your organization");
+  await expect(nearby.nth(1)).toContainText("Check signing");
+  await expect(compact).not.toContainText("Enable protocols");
   await expect(compact).not.toContainText("Complete");
+
+  await full.getByText("View all setup steps").click();
+  const allSteps = full.getByRole("listitem");
+  await expect(allSteps).toHaveCount(7);
+  await expect(allSteps.nth(0)).toContainText("Set up your organization");
+  await expect(allSteps.nth(1)).toContainText("Check signing");
+  await expect(allSteps.nth(2)).toContainText("Enable protocols");
+  await expect(allSteps.last()).toContainText("Complete");
 });
 
 for (const { space, row } of spaceSmoke) {

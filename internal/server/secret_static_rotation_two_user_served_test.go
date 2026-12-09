@@ -383,8 +383,8 @@ func TestServedTwoUserStaticRotationKeepsGrantsA240(t *testing.T) {
 	app := &twoUserOrdersApp{token: seedScopedTokenSubject(t, h.store, h.tenant, "orders-app", "secrets:read"),
 		client: &http.Client{Timeout: 5 * time.Second}, writes: map[string]int{},
 		clientDSN: func(dsn string) string { return pamPostgresClientDSN(t, dsn, pgDSN) }}
-	base := h.ts.URL
-	app.base.Store(&base)
+	initialURL := h.ts.URL
+	app.base.Store(&initialURL)
 	appCtx, stopApp := context.WithCancel(ctx)
 	appDone := make(chan struct{})
 	go app.run(appCtx, appDone)
@@ -584,8 +584,9 @@ func TestServedTwoUserStaticRotationKeepsGrantsA240(t *testing.T) {
 	restartedTS := httptest.NewServer(restarted.Handler())
 	t.Cleanup(restartedTS.Close)
 	h.srv, h.ts = restarted, restartedTS
-	base = restartedTS.URL
-	app.base.Store(&base)
+	// Publish a new immutable string. An in-flight request may still hold the first pointer.
+	restartedURL := restartedTS.URL
+	app.base.Store(&restartedURL)
 	if err := blockerTx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
