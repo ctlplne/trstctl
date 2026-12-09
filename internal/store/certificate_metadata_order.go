@@ -66,16 +66,27 @@ func (s *Store) GuardCertificateRecordingMetadataTx(ctx context.Context, tx pgx.
 	if sequence > math.MaxInt64 {
 		return errors.New("store: invalid certificate metadata sequence")
 	}
-	if err := s.LockCertificateMetadataOrderTx(ctx, tx, tenantID); err != nil {
-		return err
-	}
+	// Keep these as two ordered statements. Under READ COMMITTED the watermark
+	// read takes its snapshot after a competing writer releases the fence.
+	batch := &pgx.Batch{}
+	batch.Queue(certificateMetadataOrderLockSQL, tenantID)
+	batch.Queue(`SELECT latest_sequence,unknown_write FROM certificate_metadata_watermarks WHERE tenant_id=$1`, tenantID)
 	var latest int64
 	var unknown bool
-	err := tx.QueryRow(ctx, `SELECT latest_sequence,unknown_write FROM certificate_metadata_watermarks WHERE tenant_id=$1`, tenantID).Scan(&latest, &unknown)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	err := runTxBatch(ctx, tx, batch, func(results pgx.BatchResults) error {
+		if _, err := results.Exec(); err != nil {
+			return err
+		}
+		err := results.QueryRow().Scan(&latest, &unknown)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
 		return err
 	}
-	if err == nil && (unknown || latest < 0 || uint64(latest) > sequence) {
+	if unknown || latest < 0 || uint64(latest) > sequence {
 		return fmt.Errorf("%w: tenant certificate statement at %d (unknown=%t) is later than retained recording %d", ErrCertificateRecordingRebuildRequired, latest, unknown, sequence)
 	}
 	if sequence == 0 {
