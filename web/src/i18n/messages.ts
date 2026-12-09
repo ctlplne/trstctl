@@ -19335,6 +19335,14 @@ export const messages = {
     defaultMessage: "Review becomes available when a request enters either protected queue. Completed requests remain in history.",
     description: "Empty approval action explanation.",
   },
+  "approvals.issuance.soleOperatorHelp": {
+    defaultMessage: "Review your certificate request. Single-operator approval requires your confirmation.",
+    description: "Explains the review action for an eligible sole certificate approver.",
+  },
+  "approvals.issuance.reviewOwn": {
+    defaultMessage: "Review your certificate request for {subject}",
+    description: "Opens the exact certificate request from the decision history.",
+  },
   "approvals.design.reviewOwn": {
     defaultMessage: "You requested every waiting change, so a different person must decide it.",
     description: "Self-approval boundary at the opening action.",

@@ -53,6 +53,7 @@ export function Approvals() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const canReadGeneral = ["certs:issue", "secrets:write", "keys:approve", "access:approve"].some((permission) => hasPermission(user, permission));
+  const canApproveIssuance = hasPermission(user, "certs:issue");
   const canReadIssuance = hasPermission(user, "certs:read");
   const canReadProfiles = hasPermission(user, "profiles:read");
   const canApproveProfiles = hasPermission(user, "profiles:write");
@@ -127,13 +128,16 @@ export function Approvals() {
   const waitingProfiles = profileItems.filter((request) => request.state === "awaiting_approval");
   const waitingCount = rows.length + waitingIssuance.length + waitingProfiles.length;
   const reviewableRequest = rows.find((row) => !requesterMatchesPrincipal(row, user)) ?? null;
-  const reviewableIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user)) ?? null;
+  const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
   const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
   const hasOwnRequest =
     rows.some((row) => requesterMatchesPrincipal(row, user)) ||
     waitingIssuance.some((request) => issuanceRequesterMatchesPrincipal(request, user)) ||
     waitingProfiles.some((request) => profileRequesterMatchesPrincipal(request, user));
   const singleOperatorOn = useSingleOperatorMode(hasOwnRequest);
+  const ownIssuance = singleOperatorOn && canApproveIssuance ? waitingIssuance.find((request) => issuanceRequesterMatchesPrincipal(request, user)) : undefined;
+  const reviewableIssuance = independentIssuance ?? ownIssuance;
+  const selectedOwnIssuance = Boolean(selectedIssuance && issuanceRequesterMatchesPrincipal(selectedIssuance, user));
   const ownOnly = waitingCount > 0 && !reviewableRequest && !reviewableIssuance && !reviewableProfile;
   const profileWriteNeeded = ownOnly && !canApproveProfiles && waitingProfiles.some((request) => !profileRequesterMatchesPrincipal(request, user));
   const queryError = canReadGeneral && requests.errorValue ? noticeForError(requests.errorValue) : null;
@@ -463,9 +467,11 @@ export function Approvals() {
         ? t("approvals.design.reviewEmpty")
         : ownOnly
           ? t(profileWriteNeeded ? "approvals.profile.permissionNeeded" : "approvals.design.reviewOwn")
-          : reviewableProfile && !reviewableRequest && !reviewableIssuance
-            ? t("approvals.profile.reviewActionHelp")
-            : t("approvals.design.reviewHelp");
+          : !reviewableRequest && reviewableIssuance && reviewableIssuance === ownIssuance
+            ? t("approvals.issuance.soleOperatorHelp")
+            : reviewableProfile && !reviewableRequest && !reviewableIssuance
+              ? t("approvals.profile.reviewActionHelp")
+              : t("approvals.design.reviewHelp");
 
   return (
     <section aria-labelledby="approvals-heading" className="space-y-4">
@@ -586,7 +592,9 @@ export function Approvals() {
               ) : null}
             </section>
           ) : null}
-          {open.history && canReadIssuance ? <IssuanceRequestsPanel currentPrincipal={user} /> : null}
+          {open.history && canReadIssuance ? (
+            <IssuanceRequestsPanel currentPrincipal={user} onReviewOwn={singleOperatorOn && canApproveIssuance ? openIssuanceReview : undefined} />
+          ) : null}
           {open.history &&
           canReadIssuance &&
           !issuanceRequests.loading &&
@@ -956,13 +964,22 @@ export function Approvals() {
                 <Button type="button" variant="ghost" onClick={closeIssuanceReview}>
                   {t("source.cancel.19766ed6cc")}
                 </Button>
-                <Button type="button" variant="outline" disabled={busyKey === `issuance:${selectedIssuance.id}`} onClick={() => setIssuanceRejectionOpen(true)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!canApproveIssuance || selectedOwnIssuance || busyKey === `issuance:${selectedIssuance.id}`}
+                  onClick={() => setIssuanceRejectionOpen(true)}
+                >
                   {t("approvals.design.reject")}
                 </Button>
-                <Button type="button" disabled={busyKey === `issuance:${selectedIssuance.id}`} onClick={() => void approveIssuance(selectedIssuance)}>
+                <Button
+                  type="button"
+                  disabled={!canApproveIssuance || selectedOwnIssuance || busyKey === `issuance:${selectedIssuance.id}`}
+                  onClick={() => void approveIssuance(selectedIssuance)}
+                >
                   {t("approvals.design.approve")}
                 </Button>
-                {singleOperatorOn && issuanceRequesterMatchesPrincipal(selectedIssuance, user) ? (
+                {singleOperatorOn && canApproveIssuance && selectedOwnIssuance ? (
                   <SingleOperatorApproveAction busy={busyKey === `issuance:${selectedIssuance.id}`} onConfirm={() => approveIssuance(selectedIssuance, true)} />
                 ) : null}
               </div>

@@ -26,12 +26,13 @@ export function readIssuanceRequests(): Promise<IssuanceRequestList> {
 // outstanding work, because approval is a decision and issuance is an outcome —
 // a request approved but never minted would otherwise vanish from every queue.
 export interface IssuanceRequestsPanelProps {
+  onReviewOwn?: (request: IssuanceRequest) => void;
   currentPrincipal?: { subject?: string; email?: string; permissions?: string[] } | null;
 }
 
 export const issuanceRequestsQueryKey = ["issuance-requests"] as const;
 
-export function IssuanceRequestsPanel({ currentPrincipal }: IssuanceRequestsPanelProps = {}) {
+export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: IssuanceRequestsPanelProps = {}) {
   const queryClient = useQueryClient();
   const requests = useApiQuery(issuanceRequestsQueryKey, readIssuanceRequests);
   const [busyRequestID, setBusyRequestID] = useState<string | null>(null);
@@ -249,7 +250,13 @@ export function IssuanceRequestsPanel({ currentPrincipal }: IssuanceRequestsPane
                     </span>
                   ) : null}
                   {item.status === "requested" && ownRequest ? (
-                    <p className="mt-2 text-caption text-muted-foreground">{translateNow("source.issuance.requests.selfapproval.i3req00007")}</p>
+                    onReviewOwn && canDecideRequests ? (
+                      <Button type="button" size="sm" variant="outline" onClick={() => onReviewOwn(item)}>
+                        {translateNow("approvals.issuance.reviewOwn", { subject: item.subject })}
+                      </Button>
+                    ) : (
+                      <p className="mt-2 text-caption text-muted-foreground">{translateNow("source.issuance.requests.selfapproval.i3req00007")}</p>
+                    )
                   ) : null}
                   {item.status === "requested" && !ownRequest && canDecideRequests ? (
                     <div

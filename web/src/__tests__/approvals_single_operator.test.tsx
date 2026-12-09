@@ -132,6 +132,55 @@ describe("single-operator approval in the approvals inbox", () => {
     expect(within(dialog).queryByRole("button", { name: "Approve as the only operator" })).not.toBeInTheDocument();
   });
 
+  it("lets the only operator review and explicitly confirm an exact certificate request", async () => {
+    apiMock.approvalRequests.mockResolvedValue([]);
+    const request = {
+      id: "leaf-request",
+      subject: "workload.example.test",
+      requester: "dev-1",
+      status: "requested",
+      created_at: "2026-06-19T17:00:00Z",
+      expires_at: "2026-06-19T18:00:00Z",
+    };
+    apiMock.issuanceRequests.mockResolvedValue({ items: [request], open: 1, guidance: "" });
+    apiMock.approveIssuanceRequest.mockResolvedValue({ ...request, status: "approved", sole_operator: true });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await screen.findByRole("heading", { name: "1 request is waiting" });
+    const review = screen.getByRole("button", { name: "Review request" });
+    await waitFor(() => expect(review).toBeEnabled());
+    await user.click(review);
+    const dialog = screen.getByRole("dialog", { name: "Review request" });
+    expect(within(dialog).getByRole("heading", { name: /workload\.example\.test/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Approve as the only operator" }));
+    expect(apiMock.approveIssuanceRequest).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Record single-operator approval" }));
+    await waitFor(() => expect(apiMock.approveIssuanceRequest).toHaveBeenCalledWith("leaf-request", { singleOperator: true }));
+  });
+
+  it.each([
+    { enabled: false, permissions: ["*"] },
+    { enabled: true, permissions: ["certs:read"] },
+  ])("keeps a requester's certificate decision closed with mode=$enabled, permissions=$permissions", async ({ enabled, permissions }) => {
+    apiMock.me.mockResolvedValue({ permissions, subject: "dev-1", tenant_id: "t1", email: "dev@example.test" });
+    apiMock.singleOperator.mockResolvedValue({ available: true, configured: true, enabled });
+    apiMock.approvalRequests.mockResolvedValue([]);
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [{ id: "own-leaf", subject: "owned.example.test", requester: "dev-1", status: "requested" }],
+      open: 1,
+      guidance: "",
+    });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await screen.findByRole("heading", { name: "1 request is waiting" });
+    await waitFor(() => expect(apiMock.singleOperator).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Review request" })).toBeDisabled();
+    await user.click(screen.getByText("Decision lifecycle and history"));
+    expect(screen.queryByRole("button", { name: /Review your certificate request/ })).not.toBeInTheDocument();
+    expect(apiMock.approveIssuanceRequest).not.toHaveBeenCalled();
+  });
+
   it("shows the server's refusal as written", async () => {
     apiMock.approveApprovalRequest.mockRejectedValue(
       new ApiError(403, JSON.stringify({ title: "Forbidden", detail: "single-operator approval refused: another operator can approve this request" })),
