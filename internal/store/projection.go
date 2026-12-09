@@ -500,7 +500,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 	// index first. Ignore either insert conflict, then converge through the tenant +
 	// fingerprint key below. A true id reuse with a different fingerprint is detected
 	// explicitly instead of being swallowed.
-	_, err := tx.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`INSERT INTO certificates
 		        (id, tenant_id, owner_id, subject, sans, issuer, serial, fingerprint,
 		         key_algorithm, not_before, not_after, deployment_location, source, certificate_der, certificate_pem, issuance_response,
@@ -525,7 +525,12 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 	if err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx,
+	// INSERT runs both metadata-order triggers and supplies all the scalar
+	// facts. Only a uniqueness conflict needs to merge into a retained row.
+	if tag.RowsAffected() == 1 {
+		return finishCertificateRecordingTx(ctx, tx, c)
+	}
+	tag, err = tx.Exec(ctx,
 		`UPDATE certificates
 		    SET owner_id = CASE WHEN $28::boolean THEN owner_id ELSE $2 END,
 		        subject = CASE WHEN $28::boolean THEN subject ELSE $3 END,
@@ -625,13 +630,19 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		}
 		return fmt.Errorf("certificate event reuses id %s outside tenant %s or references an unavailable row", c.ID, c.TenantID)
 	}
+	return finishCertificateRecordingTx(ctx, tx, c)
+}
+
+// Broker evidence and predecessor retirement share the recording transaction
+// for both a new certificate and a refreshed fingerprint.
+func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate) error {
 	if err := applyBrokerIssuanceTx(ctx, tx, c); err != nil {
 		return err
 	}
 	if c.ReplacesID == nil || *c.ReplacesID == "" {
 		return nil
 	}
-	tag, err = tx.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`UPDATE certificates
 		    SET status = 'superseded', renewed_at = $3
 		  WHERE tenant_id = $1 AND id = $2 AND status <> 'revoked'`,
