@@ -119,7 +119,7 @@ func (a *API) acceptAdministratorInvitation(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := checkPassphrase(req.Passphrase, subject); err != nil {
-		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, err.Error()))
+		a.writeError(w, errStatusFrom(http.StatusUnprocessableEntity, err))
 		return
 	}
 	ctx := r.Context()
