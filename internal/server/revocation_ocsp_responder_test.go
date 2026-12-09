@@ -98,6 +98,14 @@ func TestServedOCSPUsesDelegatedResponderAndRotates(t *testing.T) {
 	if err := svc.ensureCRL(ctx, publicCRLTestTenant); err != nil {
 		t.Fatalf("provision responder on issuance: %v", err)
 	}
+	lastReplay := svc.lastCatchUp
+	now = now.Add(ocspCatchUpInterval + time.Second)
+	if err := svc.ensureCRL(ctx, publicCRLTestTenant); err != nil {
+		t.Fatalf("second issuance with a current responder: %v", err)
+	}
+	if !svc.lastCatchUp.Equal(lastReplay) {
+		t.Fatal("issuance replayed deployment history to reuse an already current delegated responder")
+	}
 
 	firstDER, err := svc.respondOCSP(ctx, publicCRLTestTenant, reqDER)
 	if err != nil {

@@ -92,12 +92,18 @@ type revocationService struct {
 	// catchUpMu/lastCatchUp debounce the projection catch-up on the OCSP serving
 	// path. See catchUp.
 	catchUpMu   sync.Mutex
-	lastCatchUp time.Time
+	lastCatchUp time.Time // completion time, zero while a replay is running
+	catchUpRun  *revocationReplay
 
 	// generating serializes CRL generation per tenant for this CA inside the
 	// process, so concurrent revocations cannot reuse a CRL number or publish
 	// a list read before another's revocation committed (C0468).
 	generating sync.Map // tenantID -> chan struct{} (capacity 1)
+}
+
+type revocationReplay struct {
+	done chan struct{}
+	err  error
 }
 
 // ocspCatchUpInterval is the shortest gap between projection catch-ups on the
@@ -302,7 +308,7 @@ func (s *revocationService) activeOCSPResponder(ctx context.Context, tenantID st
 		if err != nil {
 			return err
 		}
-		if found && current.NotAfter.After(now.Add(ocspResponderRotateBefore)) && s.ocspResponderUsable(current) {
+		if found && s.ocspResponderCurrent(current, now) {
 			active = current
 			return nil
 		}
@@ -321,6 +327,10 @@ func (s *revocationService) activeOCSPResponder(ctx context.Context, tenantID st
 		return store.OCSPResponder{}, err
 	}
 	return active, nil
+}
+
+func (s *revocationService) ocspResponderCurrent(active store.OCSPResponder, now time.Time) bool {
+	return active.NotAfter.After(now.Add(ocspResponderRotateBefore)) && s.ocspResponderUsable(active)
 }
 
 func (s *revocationService) ocspResponderUsable(active store.OCSPResponder) bool {
@@ -588,8 +598,18 @@ func crlDeltaEntries(entries []crypto.RevokedSerial, previous store.CRL, issuerD
 
 func (s *revocationService) ensureCRL(ctx context.Context, tenantID string) error {
 	if s.ocspSigner != nil {
-		if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
+		// Issuance only needs a usable delegated responder. The public key,
+		// issuer and rotation window are checked against this tenant's row.
+		// A missing or unusable row still goes through recovery and the
+		// locked recheck before any responder is minted.
+		current, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
+		if err != nil {
 			return err
+		}
+		if !found || !s.ocspResponderCurrent(current, s.now()) {
+			if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
+				return err
+			}
 		}
 	}
 	due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, s.now(), crlRefreshLead)
@@ -887,14 +907,26 @@ func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
 // catchUp advances the projection at most once per ocspCatchUpInterval.
 func (s *revocationService) catchUp(ctx context.Context) error {
 	s.catchUpMu.Lock()
-	if now := s.now(); now.Sub(s.lastCatchUp) < ocspCatchUpInterval {
+	run := s.catchUpRun
+	if run != nil && (s.lastCatchUp.IsZero() || s.now().Sub(s.lastCatchUp) < ocspCatchUpInterval) {
 		s.catchUpMu.Unlock()
-		return nil
-	} else {
-		s.lastCatchUp = now
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-run.done:
+			return run.err
+		}
 	}
+	run = &revocationReplay{done: make(chan struct{})}
+	s.catchUpRun, s.lastCatchUp = run, time.Time{}
 	s.catchUpMu.Unlock()
-	return s.catchUpNow(ctx)
+
+	run.err = s.catchUpNow(ctx)
+	s.catchUpMu.Lock()
+	s.lastCatchUp = s.now()
+	close(run.done)
+	s.catchUpMu.Unlock()
+	return run.err
 }
 
 func (s *revocationService) catchUpNow(ctx context.Context) error {

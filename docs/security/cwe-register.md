@@ -1615,7 +1615,7 @@ not this file.
 | `internal/server/recovery_projection_factory_test.go:174` | event test sequence is PostgreSQL bigint-bounded. |
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
 | `internal/server/restore_outbox_pairs.go:109` | positive int64 is representable. |
-| `internal/server/revocation.go:560` | value reduced modulo the shard count before conversion (CWE-190) |
+| `internal/server/revocation.go:570` | value reduced modulo the shard count before conversion (CWE-190) |
 | `internal/server/run.go:394` | bounded small ints from config (CWE-190) |
 | `internal/server/secret_integrations_outbox.go:1365` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_integrations_outbox.go:1369` | positive int64 is exactly representable as uint64. |

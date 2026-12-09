@@ -3,9 +3,52 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/store"
 )
+
+func TestRevocationCatchUpWaitsForRunningReplay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := &revocationReplay{done: make(chan struct{})}
+		s := &revocationService{now: time.Now, catchUpRun: run}
+		result := make(chan error, 1)
+		go func() { result <- s.catchUp(t.Context()) }()
+		synctest.Wait()
+		select {
+		case <-result:
+			t.Fatal("freshness check returned while replay was running")
+		default:
+		}
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := s.catchUp(canceled); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled waiter returned %v", err)
+		}
+		run.err = errors.New("projection unavailable")
+		close(run.done)
+		if err := <-result; err != run.err {
+			t.Fatalf("waiting caller lost the replay failure: %v", err)
+		}
+	})
+}
+
+func TestRevocationCatchUpRetainsFailureDuringDebounce(t *testing.T) {
+	now := time.Now()
+	s := &revocationService{now: func() time.Time { return now }, store: &store.Store{}, log: &events.Log{}}
+	first := s.catchUp(t.Context())
+	if first == nil {
+		t.Fatal("catch-up succeeded without a projector")
+	}
+	if err := s.catchUp(t.Context()); err != first {
+		t.Fatalf("a repeated freshness check returned %v after catch-up failed with %v", err, first)
+	}
+}
 
 // TestOCSPCatchUpIsRateLimited is the regression guard for the unauthenticated
 // replay-amplification defect. /ocsp is public, and activeOCSPResponder ran a
