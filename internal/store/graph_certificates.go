@@ -64,7 +64,7 @@ func scanGraphCertificate(rows pgx.CollectableRow) (GraphCertificate, error) {
 // GraphCredentialInventory groups each certificate with the identity and binding
 // evidence visible at the same instant in the tenant's read model.
 type GraphCredentialInventory struct {
-	Identities   []Identity
+	Identities   []GraphIdentity
 	Certificates []GraphCertificate
 	Bindings     []GraphCertificateBinding
 }
@@ -81,7 +81,7 @@ func (s *Store) ReadGraphCredentialInventory(ctx context.Context, tenantID strin
 	var inventory GraphCredentialInventory
 	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		inventory.Identities, err = listIdentitiesTx(ctx, tx, tenantID)
+		inventory.Identities, err = listGraphIdentitiesTx(ctx, tx, tenantID)
 		if err != nil {
 			return err
 		}
