@@ -11,10 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -32,6 +30,8 @@ func TestServedABACDenyOverlayEnforcesChangeWindow(t *testing.T) {
 	const tenantID = "11111111-1111-1111-1111-111111111111"
 
 	st := newServerTestStore(t)
+	deps := openServedTestSource(t, st)
+	registerServerTestTenant(t, st, deps.Log, tenantID, "ABAC operating tenant")
 	storeServerTestProfile(t, st, tenantID, "tls-server", profile.CertificateProfile{
 		Name: "tls-server", AllowedEKUs: []string{"serverAuth"},
 		MaxValidity: profile.Duration(365 * 24 * time.Hour), AllowedProtocols: []string{"api"},
@@ -40,23 +40,14 @@ func TestServedABACDenyOverlayEnforcesChangeWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed owner: %v", err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	deps.DefaultProfile = "tls-server"
+	deps.EnablePolicyGate = true
+	deps.EnableABAC = true
+	deps.ABACModule = servedABACChangeWindowPolicy
+	deps.ABACEnvironment = map[string]string{"change_window": "false"}
+	deps.APIOptions = []api.Option{api.WithInsecureHeaderResolver()}
+	srv, err := Build(ctx, deps)
 	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	registerServerTestTenant(t, st, log, tenantID, "ABAC operating tenant")
-	srv, err := Build(ctx, Deps{
-		Store:            st,
-		Log:              log,
-		DefaultProfile:   "tls-server",
-		EnablePolicyGate: true,
-		EnableABAC:       true,
-		ABACModule:       servedABACChangeWindowPolicy,
-		ABACEnvironment:  map[string]string{"change_window": "false"},
-		APIOptions:       []api.Option{api.WithInsecureHeaderResolver()},
-	})
-	if err != nil {
-		_ = log.Close()
 		t.Fatalf("build control plane: %v", err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()

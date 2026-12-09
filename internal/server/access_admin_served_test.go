@@ -12,12 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -42,9 +40,9 @@ func TestServedAccessAdminOnboardsAndOffboardsDistinctApprover(t *testing.T) {
 	const tenantID = "11111111-1111-1111-1111-111111111111"
 
 	st := newServerTestStore(t)
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "acme"}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
-	}
+	deps := openServedTestSource(t, st)
+	log := deps.Log
+	registerServerTestTenant(t, st, log, tenantID, "acme")
 	storeServerTestProfile(t, st, tenantID, "tls-server", profile.CertificateProfile{
 		Name: "tls-server", AllowedEKUs: []string{"serverAuth"},
 		MaxValidity: profile.Duration(365 * 24 * time.Hour), AllowedProtocols: []string{"api"},
@@ -68,33 +66,18 @@ func TestServedAccessAdminOnboardsAndOffboardsDistinctApprover(t *testing.T) {
 	}
 	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "platform-admin", adminScopes)
 
-	log, err := eventstest.OpenFixture(
-		ctx,
-		config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
-		events.WithRequiredPrivacyEventPolicies(),
-	)
+	deps.DefaultProfile = "tls-server"
+	deps.EnablePolicyGate = true
+	deps.RequireApproval = true
+	deps.APIOptions = []api.Option{api.WithAuth(api.AuthConfig{
+		OIDCEnabled: true, TenantClaim: "org", GroupsClaim: "groups",
+		DefaultRoles: []string{"viewer"},
+		TenantMappings: []api.AuthTenantMapping{{
+			Group: "pki-approvers", TenantID: tenantID, Roles: []string{"operator"},
+		}},
+	})}
+	srv, err := Build(ctx, deps)
 	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	// Policy and approval commands resolve the live tenant's retained
-	// registration, so the tenant is registered through the event spine.
-	registerServerTestTenant(t, st, log, tenantID, "acme")
-	srv, err := Build(ctx, Deps{
-		Store:            st,
-		Log:              log,
-		DefaultProfile:   "tls-server",
-		EnablePolicyGate: true,
-		RequireApproval:  true,
-		APIOptions: []api.Option{api.WithAuth(api.AuthConfig{
-			OIDCEnabled: true, TenantClaim: "org", GroupsClaim: "groups",
-			DefaultRoles: []string{"viewer"},
-			TenantMappings: []api.AuthTenantMapping{{
-				Group: "pki-approvers", TenantID: tenantID, Roles: []string{"operator"},
-			}},
-		})},
-	})
-	if err != nil {
-		_ = log.Close()
 		t.Fatalf("build server: %v", err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()

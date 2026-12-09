@@ -7,10 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/bulkhead"
-	"trstctl.com/trstctl/internal/config"
 )
 
 // TestHeavyReadRoutesUseSeparatePool checks that history and computed reads
@@ -22,20 +20,18 @@ func TestHeavyReadRoutesUseSeparatePool(t *testing.T) {
 	ctx := context.Background()
 
 	st := newServerTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
+	deps := openServedTestSource(t, st)
 
 	// The query pool has one occupied worker and no queue; the API pool is free.
 	set := bulkhead.NewSet(
 		bulkhead.Config{Name: bulkhead.SubsystemAPI, Workers: 4, Queue: 64},
 		bulkhead.Config{Name: bulkhead.SubsystemQuery, Workers: 1, Queue: 0},
+		bulkhead.Config{Name: bulkhead.SubsystemOutboxEventKeyPreparation, Workers: 1, Queue: 4},
+		bulkhead.Config{Name: bulkhead.SubsystemOutboxEventKeyDestruction, Workers: 1, Queue: 4},
 	)
-	srv, err := Build(ctx, Deps{Store: st, Log: log, Bulkhead: set})
+	deps.Bulkhead = set
+	srv, err := Build(ctx, deps)
 	if err != nil {
-		_ = log.Close()
-		st.Close()
 		t.Fatalf("build control plane: %v", err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()
