@@ -94,7 +94,8 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 		// Read the certificate after delivery bookkeeping. A receiver that
 		// records its public result before failing must still expose that leaf.
 		rows, err = tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
-			WHERE tenant_id = $1 AND issuance_idempotency_key = $2 ORDER BY id LIMIT 2`,
+			WHERE tenant_id = $1 AND issuance_idempotency_key = $2 AND issuance_idempotency_key <> ''
+			ORDER BY id LIMIT 2`,
 			tenantID, "issue:transition:"+requestKey)
 		if err != nil {
 			return err

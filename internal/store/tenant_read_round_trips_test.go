@@ -37,6 +37,11 @@ func TestIssuanceReadsAreOneRoundTripEach(t *testing.T) {
 		{"CRLDueForRegeneration", func() error { _, err := s.CRLDueForRegeneration(ctx, tenantA, id, time.Now(), time.Hour); return err }},
 		{"LatestCRL", func() error { _, _, err := s.LatestCRL(ctx, tenantA, id); return err }},
 		{"GetCertificateByFingerprint", func() error { _, err := s.GetCertificateByFingerprint(ctx, tenantA, "ab"); return err }},
+		{"ListCertificatesByIssuanceIdempotencyKey", func() error {
+			_, err := s.ListCertificatesByIssuanceIdempotencyKey(ctx, tenantA, "issue:absent")
+			return err
+		}},
+		{"GetIssuedCertificateRecovery", func() error { _, err := s.GetIssuedCertificateRecovery(ctx, tenantA, "issue:absent"); return err }},
 		{"GetIssuer", func() error { _, err := s.GetIssuer(ctx, tenantA, id); return err }},
 		{"CompromisedSubjectKey", func() error { _, _, err := s.CompromisedSubjectKey(ctx, tenantA, "cd"); return err }},
 		{"IdentityInitialIssuance", func() error { _, _, err := s.IdentityInitialIssuance(ctx, tenantA, id); return err }},

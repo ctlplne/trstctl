@@ -553,17 +553,10 @@ func (s *Store) ListCertificatesByIssuanceIdempotencyKey(ctx context.Context, te
 		return nil, nil
 	}
 	var out []Certificate
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT `+certificateColumns+`
-			   FROM certificates
-			  WHERE tenant_id = $1 AND issuance_idempotency_key = $2
-			  ORDER BY created_at, id`,
-			tenantID, key)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
+	err := s.tenantQuery(ctx, tenantID, `SELECT `+certificateColumns+`
+		FROM certificates
+		WHERE tenant_id = $1 AND issuance_idempotency_key = $2 AND issuance_idempotency_key <> ''
+		ORDER BY created_at, id`, []any{tenantID, key}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var c Certificate
 			if err := scanCertificate(rows, &c); err != nil {
@@ -581,17 +574,16 @@ func (s *Store) ListCertificatesByIssuanceIdempotencyKey(ctx context.Context, te
 // command cannot have two authoritative certificates.
 func (s *Store) GetIssuedCertificateRecovery(ctx context.Context, tenantID, key string) (IssuedCertificateRecovery, error) {
 	var out IssuedCertificateRecovery
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT certificate_pem, issuance_response, serial, issuer, not_after, issuance_request_binding
-			   FROM certificates
-			  WHERE tenant_id = $1 AND issuance_idempotency_key = $2
-			  ORDER BY created_at, id
-			  LIMIT 2`, tenantID, key)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
+	if key == "" {
+		// ErrNoRows would tell the issuer it may proceed with a new signing.
+		return out, fmt.Errorf("%w: certificate recovery requires an issuance key", ErrIdempotencyConflict)
+	}
+	// The partial issuance index excludes uncorrelated inventory. State its
+	// predicate explicitly so PostgreSQL can use it even with a generic plan.
+	err := s.tenantQuery(ctx, tenantID, `SELECT certificate_pem, issuance_response, serial, issuer, not_after, issuance_request_binding
+		FROM certificates
+		WHERE tenant_id = $1 AND issuance_idempotency_key = $2 AND issuance_idempotency_key <> ''
+		ORDER BY created_at, id LIMIT 2`, []any{tenantID, key}, func(rows pgx.Rows) error {
 		count := 0
 		for rows.Next() {
 			count++
