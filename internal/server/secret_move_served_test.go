@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -89,14 +88,7 @@ func TestServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6(t *testing.T) 
 
 	// The repository: the token committed in app.env.
 	origin := t.TempDir()
-	git := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", origin}, args...)...).CombinedOutput() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-		if err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
+	git := localFixtureGit(t, origin)
 	writeEnv := func(content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(origin, "app.env"), []byte(content), 0o600); err != nil {

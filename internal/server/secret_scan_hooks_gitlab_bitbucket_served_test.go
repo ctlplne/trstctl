@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -52,14 +51,7 @@ func TestServedGitLabAndBitbucketSecretScanHooksOD3(t *testing.T) {
 	// Its smart-HTTPS URL ends in .git, as Bitbucket Cloud's html link plus
 	// ".git" does. The test grants only its own loopback host.
 	origin := filepath.Join(t.TempDir(), "payments.git")
-	gitRun := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", origin}, args...)...).CombinedOutput() // #nosec G204 -- the local git over the test's own repository (CWE-78)
-		if err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
+	gitRun := localFixtureGit(t, origin)
 	if err := os.MkdirAll(origin, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -22,6 +22,21 @@ func serveTestGitHTTPS(t *testing.T, source string) string {
 	return cloneURL
 }
 
+// localFixtureGit runs the test's Git commands in its private working tree.
+func localFixtureGit(t *testing.T, dir string) func(...string) string {
+	t.Helper()
+	return func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...) // #nosec G204 -- fixed Git tool and fixture-owned commands (CWE-78)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+}
+
 // serveTestGitHTTPSRepository also returns the hosted bare repository's path,
 // so a test that commits after the first clone can push to it.
 func serveTestGitHTTPSRepository(t *testing.T, source string) (string, string) {

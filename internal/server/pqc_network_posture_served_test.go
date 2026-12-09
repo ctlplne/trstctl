@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -12,13 +13,24 @@ import (
 
 	agentrelay "trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/pqcmigration"
 	"trstctl.com/trstctl/internal/store"
 )
+
+// Record the endpoint with the same classifier, event writer and projector as a scan.
+func recordPostureEndpoint(t *testing.T, ctx context.Context, h *roleHarness, address string) string {
+	t.Helper()
+	finding := cbom.Finding{Kind: cbom.AssetTLSEndpoint, Location: address, Protocol: "TLSv1.2"}.Classified(cbom.DefaultPolicy())
+	sink := eventedCBOMSink{store: h.store, log: h.log, tenantID: h.tenant}
+	if err := sink.Record(ctx, finding); err != nil {
+		t.Fatal(err)
+	}
+	return cbomAssetFor(h.tenant, finding).ID
+}
 
 // A104: a remote Envoy that declares vantage network takes its PQC TLS
 // posture rollout from the network relay the target names in
@@ -28,12 +40,8 @@ import (
 // finding; the rollback returns to the same relay, which restores the
 // predecessor it recorded.
 func TestServedRemoteEnvoyPostureRunsOnTheRelayTheTargetNames(t *testing.T) {
-	h := newRoleHarnessWithEventOptions(t, []string{mtls.AgentRoleNetwork},
+	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork},
 		[]string{agentrelay.KindPQCPosture, agentrelay.KindPQCPostureRollback},
-		// The PQC migration event schemas are registered by the licensed
-		// catalog the full binary links (ee/privacy_event_policies.go, whose
-		// census covers them); this core test binary does not link it.
-		[]events.OpenOption{withSyntheticEventTypes},
 		func(d *Deps) {
 			runtime := pqcmigration.NewRuntime(d.Store)
 			d.LicensedAPIOptionsFactory = runtime.APIOptionsFactory
@@ -50,12 +58,7 @@ func TestServedRemoteEnvoyPostureRunsOnTheRelayTheTargetNames(t *testing.T) {
 		targetID = "a1040000-0000-4000-8000-000000000001"
 		listener = "192.0.2.10:11444"
 	)
-	asset, err := h.store.UpsertCryptoAsset(ctx, store.CryptoAsset{
-		TenantID: h.tenant, Kind: "tls-endpoint", Location: listener, Protocol: "TLSv1.2", Strength: "acceptable",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	assetID := recordPostureEndpoint(t, ctx, h, listener)
 	upsertTarget := func(assign bool) {
 		t.Helper()
 		config := map[string]any{"vantage": "network", "endpoint": "https://192.0.2.10:19080", "secret_name": "edge",
@@ -64,7 +67,7 @@ func TestServedRemoteEnvoyPostureRunsOnTheRelayTheTargetNames(t *testing.T) {
 			config["required_agent_id"] = relayID
 		}
 		raw, _ := json.Marshal(config)
-		if err := h.store.UpsertDeploymentTarget(ctx, store.DeploymentTarget{
+		if _, err := h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, store.DeploymentTarget{
 			ID: targetID, TenantID: h.tenant, Name: "edge-listener", Type: "envoy", Config: raw, Enabled: true, EnabledSet: true,
 		}); err != nil {
 			t.Fatal(err)
@@ -74,8 +77,8 @@ func TestServedRemoteEnvoyPostureRunsOnTheRelayTheTargetNames(t *testing.T) {
 	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:issue")
 	start := func(key string) (int, []byte) {
 		return secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/pqc/migrations", tok, key, map[string]any{
-			"asset_ids": []string{asset.ID}, "target_algorithm": "ML-DSA-65", "protocol": "acme",
-			"tls_bindings": []map[string]any{{"asset_id": asset.ID, "target_id": targetID, "desired": desired}},
+			"asset_ids": []string{assetID}, "target_algorithm": "ML-DSA-65", "protocol": "acme",
+			"tls_bindings": []map[string]any{{"asset_id": assetID, "target_id": targetID, "desired": desired}},
 		})
 	}
 	type postureRow struct {
@@ -186,7 +189,7 @@ func TestServedRemoteEnvoyPostureRunsOnTheRelayTheTargetNames(t *testing.T) {
 	}
 
 	status, body = secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/pqc/migrations/"+started.RunID+"/rollback", tok,
-		"a104-rollback", map[string]any{"asset_ids": []string{asset.ID}, "reason": "a104 relay rollback"})
+		"a104-rollback", map[string]any{"asset_ids": []string{assetID}, "reason": "a104 relay rollback"})
 	if status != http.StatusAccepted {
 		t.Fatalf("rollback = %d %s", status, body)
 	}

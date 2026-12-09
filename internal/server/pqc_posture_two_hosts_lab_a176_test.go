@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,7 +18,6 @@ import (
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/pqcmigration"
 	"trstctl.com/trstctl/internal/store"
 
@@ -41,9 +41,8 @@ func TestServedPostureRolloutAcrossTwoContainerHostsA176(t *testing.T) {
 	if lab == "" || image == "" {
 		t.Skip("run runners/a176-two-host-proof.sh (the agent built for Linux and its image)")
 	}
-	h := newRoleHarnessWithEventOptions(t, []string{mtls.AgentRoleHost},
+	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost},
 		[]string{agentrelay.KindPQCPosture, agentrelay.KindPQCPostureRollback},
-		[]events.OpenOption{withSyntheticEventTypes},
 		func(d *Deps) {
 			runtime := pqcmigration.NewRuntime(d.Store)
 			d.LicensedAPIOptionsFactory = runtime.APIOptionsFactory
@@ -78,6 +77,25 @@ func TestServedPostureRolloutAcrossTwoContainerHostsA176(t *testing.T) {
 			t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 		return out
+	}
+	// Capture the ID at creation so cleanup only removes this run's containers
+	// and their anonymous volumes, even if startup or a later assertion fails.
+	startContainer := func(label string, args ...string) string {
+		t.Helper()
+		cidFile := filepath.Join(work, label+".cid")
+		docker(append([]string{"create", "--cidfile", cidFile}, args...)...)
+		raw, err := os.ReadFile(cidFile) // #nosec G304 -- Docker wrote this ID inside the test's temporary directory (CWE-22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := strings.TrimSpace(string(raw))
+		t.Cleanup(func() {
+			if out, err := exec.Command("docker", "rm", "-f", "-v", id).CombinedOutput(); err != nil { // #nosec G204 -- Docker's ID for this test's own container (CWE-78)
+				t.Errorf("remove %s: %v: %s", label, err, out)
+			}
+		})
+		docker("start", id)
+		return id
 	}
 	agentBinary, err := os.ReadFile(filepath.Join(lab, "trstctl-agent")) // #nosec G304 G703 -- the lab runner's build output (CWE-22)
 	if err != nil {
@@ -121,17 +139,12 @@ func TestServedPostureRolloutAcrossTwoContainerHostsA176(t *testing.T) {
 	write("envoy-bootstrap.json", bytes.ReplaceAll(bootstrap, []byte(`"address": "pqc-envoy-controller"`), []byte(`"address": "127.0.0.1"`)), 0o644)
 
 	type labHost struct {
-		name, project, serverName, controllerPort, tlsPort, agentName, agentContainer, agentID, targetID string
-		asset                                                                                            store.CryptoAsset
+		name, serverName, tlsPort, envoyContainer, agentName, agentContainer, agentID, targetID string
 	}
 	hosts := []*labHost{{name: "a"}, {name: "b"}}
 	for i, host := range hosts {
-		host.project = "trstctl-a176-" + host.name
 		host.serverName = "edge-" + host.name + ".lab.test"
-		host.controllerPort = fmt.Sprint(19281 + i)
-		host.tlsPort = fmt.Sprint(11651 + i)
 		host.agentName = "a176-edge-" + host.name
-		host.agentContainer = "trstctl-a176-agent-" + host.name
 		host.targetID = fmt.Sprintf("a1760000-0000-4000-8000-00000000000%d", i+1)
 		certs := filepath.Join(work, "certs-"+host.name)
 		if err := os.MkdirAll(certs, 0o755); err != nil { // #nosec G301 -- a disposable lab certificate the Envoy container reads
@@ -140,16 +153,14 @@ func TestServedPostureRolloutAcrossTwoContainerHostsA176(t *testing.T) {
 		docker("run", "--rm", "-v", certs+":/out", image, "sh", "-c",
 			"openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN="+host.serverName+" -addext subjectAltName=DNS:"+host.serverName+
 				" -keyout /out/key.pem -out /out/cert.pem 2>/dev/null && chmod 644 /out/key.pem /out/cert.pem")
-		controller, envoy := host.project+"-controller", host.project+"-envoy"
-		for _, name := range []string{envoy, controller} {
-			name := name
-			t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", name).Run() }) // #nosec G204 -- the lab's own container names (CWE-78)
-		}
-		docker("run", "-d", "--name", controller,
-			"-p", "127.0.0.1:"+host.controllerPort+":19080", "-p", "127.0.0.1:"+host.tlsPort+":8443", "-p", "127.0.0.1:"+fmt.Sprint(19381+i)+":9901",
+		controller := startContainer("controller-"+host.name, "-p", "127.0.0.1::8443",
 			"-v", "/state", "-v", filepath.Join(fixture, "pqc-envoy-controller.mjs")+":/app/controller.mjs:ro",
 			"-v", filepath.Join(fixture, "pqc-envoy-lds.json")+":/app/initial-lds.json:ro", nodeImage, "node", "/app/controller.mjs")
-		docker("run", "-d", "--name", envoy, "--network", "container:"+controller,
+		_, host.tlsPort, err = net.SplitHostPort(strings.TrimSpace(docker("port", controller, "8443/tcp")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		host.envoyContainer = startContainer("envoy-"+host.name, "--network", "container:"+controller,
 			"-v", filepath.Join(work, "envoy-bootstrap.json")+":/etc/envoy/bootstrap.json:ro", "-v", certs+":/etc/envoy-secrets:ro",
 			envoyImage, "-c", "/etc/envoy/bootstrap.json")
 		token, err := h.srv.agentEnroll.IssueBootstrapTokenWithRoles(ctx, h.tenant, host.agentName, []string{mtls.AgentRoleHost})
@@ -157,8 +168,6 @@ func TestServedPostureRolloutAcrossTwoContainerHostsA176(t *testing.T) {
 			t.Fatal(err)
 		}
 		write("token-"+host.name, []byte(token), 0o644)
-		agentContainer := host.agentContainer
-		t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", agentContainer).Run() }) // #nosec G204 -- the lab's own container name (CWE-78)
 		script := strings.Join([]string{
 			"socat TCP-LISTEN:18080,fork,reuseaddr,bind=127.0.0.1 TCP:host.docker.internal:" + httpPort + " &",
 			"socat TCP-LISTEN:18443,fork,reuseaddr,bind=127.0.0.1 TCP:host.docker.internal:" + channelPort + " &",
@@ -167,7 +176,7 @@ func TestServedPostureRolloutAcrossTwoContainerHostsA176(t *testing.T) {
 				" --bootstrap-token-file /work/token-" + host.name + " --ca-bundle /work/agent-ca.pem --server 127.0.0.1:18443 --server-name " + h.serverName +
 				" --key /state/agent.key --cert /state/agent.crt --relay-claim --host-rollback-dir /state/rollback",
 		}, "\n")
-		docker("run", "-d", "--name", host.agentContainer, "--network", "container:"+controller,
+		host.agentContainer = startContainer("agent-"+host.name, "--network", "container:"+controller,
 			"-v", work+":/work:ro", image, "sh", "-c", "mkdir -p /state/rollback && chmod 700 /state/rollback\n"+script)
 	}
 
@@ -197,18 +206,14 @@ func TestServedPostureRolloutAcrossTwoContainerHostsA176(t *testing.T) {
 	for _, host := range hosts {
 		raw, _ := json.Marshal(map[string]any{"endpoint": "http://127.0.0.1:19080", "secret_name": "pqc-edge",
 			"verify_address": "127.0.0.1:8443", "verify_server_name": host.serverName, "required_agent_id": host.agentID})
-		if err := h.store.UpsertDeploymentTarget(ctx, store.DeploymentTarget{
+		if _, err := h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, store.DeploymentTarget{
 			ID: host.targetID, TenantID: h.tenant, Name: "pqc-edge", Type: "envoy", Config: raw, Enabled: true, EnabledSet: true,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if host.asset, err = h.store.UpsertCryptoAsset(ctx, store.CryptoAsset{
-			TenantID: h.tenant, Kind: "tls-endpoint", Location: host.serverName + ":8443", Protocol: "TLSv1.2", Strength: "acceptable",
-		}); err != nil {
-			t.Fatal(err)
-		}
-		assetIDs = append(assetIDs, host.asset.ID)
-		bindings = append(bindings, map[string]any{"asset_id": host.asset.ID, "target_id": host.targetID, "desired": desired})
+		assetID := recordPostureEndpoint(t, ctx, h, host.serverName+":8443")
+		assetIDs = append(assetIDs, assetID)
+		bindings = append(bindings, map[string]any{"asset_id": assetID, "target_id": host.targetID, "desired": desired})
 	}
 
 	probe := func(host *labHost, args ...string) (string, error) {
@@ -225,7 +230,7 @@ func TestServedPostureRolloutAcrossTwoContainerHostsA176(t *testing.T) {
 				break
 			}
 			if time.Now().After(ready) {
-				logs, _ := dockerTry("logs", "--tail", "30", host.project+"-envoy")
+				logs, _ := dockerTry("logs", "--tail", "30", host.envoyContainer)
 				t.Fatalf("host %s before the rollout: TLS 1.2 refused: %v\n%s\n== envoy\n%s", host.name, err, out, logs)
 			}
 			time.Sleep(time.Second)

@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,14 +40,7 @@ func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	leaked := sec07SlackBotToken
 
 	origin := t.TempDir()
-	git := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", origin}, args...)...).CombinedOutput() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-		if err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
+	git := localFixtureGit(t, origin)
 	write := func(name, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(origin, name), []byte(content), 0o600); err != nil {

@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4003 annotated sites across 35 rules. Each row is
+4000 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2075,7 +2075,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (494 sites)
+### G204 — CWE-78 OS command injection (490 sites)
 
 | Location | Reason |
 |---|---|
@@ -2444,9 +2444,8 @@ not this file.
 | `internal/server/pqc_pilot_refusal_served_test.go:154` | the lab's own OpenSSL binary and test-owned arguments (CWE-78) |
 | `internal/server/pqc_pilot_refusal_served_test.go:168` | the lab's own OpenSSL binary and test-owned arguments (CWE-78) |
 | `internal/server/pqc_pilot_refusal_served_test.go:205` | the lab's own OpenSSL binary (CWE-78) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:68` | docker with the lab's own arguments and the runner's image (CWE-78) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:146` | the lab's own container names (CWE-78) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:161` | the lab's own container name (CWE-78) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:67` | docker with the lab's own arguments and the runner's image (CWE-78) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:93` | Docker's ID for this test's own container (CWE-78) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:323` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:382` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:412` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2477,15 +2476,12 @@ not this file.
 | `internal/server/secret_dynamic_lease_rotation_container_test.go:52` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_dynamic_lease_rotation_container_test.go:60` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_dynamic_lease_rotation_container_test.go:90` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/secret_move_residue_finding_served_test.go:71` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/secret_move_residue_served_test.go:46` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/secret_move_served_test.go:94` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/secret_repository_https_fixture_test.go:29` | fixed local Git tool (CWE-78) |
-| `internal/server/secret_repository_https_fixture_test.go:38` | source and target are test-owned repositories (CWE-78) |
+| `internal/server/secret_repository_https_fixture_test.go:30` | fixed Git tool and fixture-owned commands (CWE-78) |
+| `internal/server/secret_repository_https_fixture_test.go:44` | fixed local Git tool (CWE-78) |
+| `internal/server/secret_repository_https_fixture_test.go:53` | source and target are test-owned repositories (CWE-78) |
 | `internal/server/secret_repository_private_clone_served_test.go:41` | the local git over the test's own repository (CWE-78) |
 | `internal/server/secret_repository_private_clone_served_test.go:48` | the local git (CWE-78) |
 | `internal/server/secret_repository_private_clone_served_test.go:221` | the local git over the test's own repository (CWE-78) |
-| `internal/server/secret_scan_hooks_gitlab_bitbucket_served_test.go:57` | the local git over the test's own repository (CWE-78) |
 | `internal/server/secret_scan_hooks_served_test.go:43` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_scan_hooks_served_test.go:51` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_scan_hooks_served_test.go:55` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2622,7 +2618,7 @@ not this file.
 | `internal/server/mcp_authorization_keycloak_test.go:245` | the container's keycloak user must read the import directory (CWE-276) |
 | `internal/server/pam_gateway_private_ca_served_test.go:64` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/pam_served_test.go:730` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:137` | a disposable lab certificate the Envoy container reads |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:150` | a disposable lab certificate the Envoy container reads |
 | `internal/server/protocols_served_stock_clients_test.go:51` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/protocols_served_stock_clients_test.go:94` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/protocols_served_stock_clients_test.go:747` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
@@ -2735,7 +2731,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (943 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (944 sites)
 
 | Location | Reason |
 |---|---|
@@ -3452,9 +3448,10 @@ not this file.
 | `internal/server/plugins.go:246` | operator-configured plugin dir; WASM and signature are verified after the read (CWE-22) |
 | `internal/server/plugins.go:252` | operator-configured plugin dir; the signature names this version (CWE-22) |
 | `internal/server/pqc_pilot_refusal_served_test.go:187` | the lab's own temporary certificate (CWE-22) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:82` | the lab runner's build output (CWE-22) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:97` | the repository's own fixture (CWE-22) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:117` | the repository's own fixture (CWE-22) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:87` | Docker wrote this ID inside the test's temporary directory (CWE-22) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:100` | the lab runner's build output (CWE-22) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:115` | the repository's own fixture (CWE-22) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:135` | the repository's own fixture (CWE-22) |
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/protocol_mounts.go:791` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocol_mounts.go:913` | operator-configured local file path from deployment config (CWE-22) |
@@ -3501,7 +3498,7 @@ not this file.
 | `internal/server/secret_render_served_test.go:370` | the test's own temp file (CWE-22) |
 | `internal/server/secret_render_served_test.go:382` | the test's own temp file (CWE-22) |
 | `internal/server/secret_repository_private_clone_served_test.go:101` | the server's own temporary clone (CWE-22) |
-| `internal/server/secret_scan_hooks_gitlab_bitbucket_served_test.go:42` | the server's own temporary clone (CWE-22) |
+| `internal/server/secret_scan_hooks_gitlab_bitbucket_served_test.go:41` | the server's own temporary clone (CWE-22) |
 | `internal/server/secret_third_party_scan_signature_served_test.go:35` | test reads its own tempdir path (CWE-22) |
 | `internal/server/secret_validity_providers_served_test.go:51` | test fixture under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:80` | test-owned path under t.TempDir (CWE-22) |
@@ -3811,7 +3808,7 @@ not this file.
 | `internal/server/mcp_authorization_keycloak_test.go:252` | public cache configuration the container reads (CWE-276) |
 | `internal/server/pam_served_test.go:946` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/pam_served_test.go:958` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:60` | public lab inputs the containers read (CWE-22) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:59` | public lab inputs the containers read (CWE-22) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:527` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:581` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/protocols_served_stock_clients_test.go:588` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -4066,7 +4063,7 @@ not this file.
 | `internal/server/pqc_pilot_refusal_served_test.go:154` | the lab's own OpenSSL binary and test-owned arguments (CWE-78) |
 | `internal/server/pqc_pilot_refusal_served_test.go:168` | the lab's own OpenSSL binary and test-owned arguments (CWE-78) |
 | `internal/server/pqc_pilot_refusal_served_test.go:205` | the lab's own OpenSSL binary (CWE-78) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:68` | docker with the lab's own arguments and the runner's image (CWE-78) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:67` | docker with the lab's own arguments and the runner's image (CWE-78) |
 | `internal/server/protocols_served_stock_clients_test.go:314` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/redfish_mockup_served_test.go:79` | the interpreter and checkout the CI lab names, fixed arguments (CWE-78) |
 | `internal/server/revocation_openssl_test.go:225` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -4213,8 +4210,8 @@ not this file.
 | `internal/server/pam_served_test.go:741` | fixed fixture file names in the test-owned directory (CWE-22) |
 | `internal/server/pam_webconsole_served_test.go:579` | the operator-named handshake directory of an opt-in test run, with constant file names (CWE-22) |
 | `internal/server/pam_webconsole_served_test.go:583` | the operator-named handshake directory of an opt-in test run, with constant file names (CWE-22) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:60` | public lab inputs the containers read (CWE-22) |
-| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:82` | the lab runner's build output (CWE-22) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:59` | public lab inputs the containers read (CWE-22) |
+| `internal/server/pqc_posture_two_hosts_lab_a176_test.go:100` | the lab runner's build output (CWE-22) |
 | `internal/server/protocols_served_stock_clients_test.go:328` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/protocols_served_stock_clients_test.go:706` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/protocols_served_stock_clients_test.go:747` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
