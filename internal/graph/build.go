@@ -79,12 +79,24 @@ type PAMTargetRef struct {
 func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts BuildOptions) (*Graph, error) {
 	g := New()
 
-	owners, err := st.ListOwners(ctx, tenantID)
+	findings, err := allDiscoveryFindings(ctx, st, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	ownerByName := make(map[string]string, len(owners))
-	for _, o := range owners {
+	needDER := false
+	for _, finding := range findings {
+		if storedPrivateKeySPKI(finding) != "" {
+			needDER = true
+			break
+		}
+	}
+	inventory, err := st.ReadGraphCredentialInventory(ctx, tenantID, needDER, !opts.OmitAccess)
+	if err != nil {
+		return nil, err
+	}
+
+	ownerByName := make(map[string]string, len(inventory.Owners))
+	for _, o := range inventory.Owners {
 		g.AddNode(Node{
 			ID:    workloadID(o.ID),
 			Kind:  KindWorkload,
@@ -100,13 +112,9 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		ownerByName[o.Name] = o.ID
 	}
 
-	issuers, err := st.ListIssuers(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	issuerByName := make(map[string]string, len(issuers)) // issuer name → node ID
-	issuerAnchors := newIssuerAnchorIndex(issuers)
-	for _, is := range issuers {
+	issuerByName := make(map[string]string, len(inventory.Issuers)) // issuer name → node ID
+	issuerAnchors := newIssuerAnchorIndex(inventory.Issuers)
+	for _, is := range inventory.Issuers {
 		nid := issuerID(is.ID)
 		attrs := map[string]string{"issuer_kind": string(is.Kind)}
 		if info, ok := managedIssuerCertificateInfo(is); ok {
@@ -126,11 +134,7 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 
 	// Deployment targets first, so their richer attributes win over the bare
 	// resource nodes synthesized from credential locations below.
-	targets, err := st.ListDeploymentTargets(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	for _, t := range targets {
+	for _, t := range inventory.Targets {
 		g.AddNode(Node{
 			ID:    resourceID(t.Name),
 			Kind:  KindResource,
@@ -139,21 +143,6 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		})
 	}
 
-	findings, err := allDiscoveryFindings(ctx, st, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	needDER := false
-	for _, finding := range findings {
-		if storedPrivateKeySPKI(finding) != "" {
-			needDER = true
-			break
-		}
-	}
-	inventory, err := st.ReadGraphCredentialInventory(ctx, tenantID, needDER, !opts.OmitAccess)
-	if err != nil {
-		return nil, err
-	}
 	// Identities carry real owner and issuer foreign keys.
 	for _, it := range inventory.Identities {
 		nid := credentialID("id", it.ID)

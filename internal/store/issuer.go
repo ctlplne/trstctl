@@ -155,29 +155,27 @@ func (s *Store) GetIssuer(ctx context.Context, tenantID, id string) (Issuer, err
 	return i, err
 }
 
+const listedIssuersSQL = `SELECT id::text, tenant_id::text, kind, name, chain, public_key, internal, created_at
+	FROM issuers WHERE tenant_id = $1 ORDER BY created_at, id`
+
+func collectListedIssuers(rows pgx.Rows) ([]Issuer, error) {
+	return pgx.AppendRows([]Issuer(nil), rows, func(row pgx.CollectableRow) (Issuer, error) {
+		var issuer Issuer
+		err := row.Scan(&issuer.ID, &issuer.TenantID, &issuer.Kind, &issuer.Name, &issuer.Chain, &issuer.PublicKey, &issuer.Internal, &issuer.CreatedAt)
+		return issuer, err
+	})
+}
+
 // ListIssuers returns all issuers for a tenant.
 func (s *Store) ListIssuers(ctx context.Context, tenantID string) ([]Issuer, error) {
 	var out []Issuer
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT id::text, tenant_id::text, kind, name, chain, public_key, internal, created_at
-			   FROM issuers WHERE tenant_id = $1 ORDER BY created_at, id`, tenantID)
+		rows, err := tx.Query(ctx, listedIssuersSQL, tenantID)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				i    Issuer
-				kind string
-			)
-			if err := rows.Scan(&i.ID, &i.TenantID, &kind, &i.Name, &i.Chain, &i.PublicKey, &i.Internal, &i.CreatedAt); err != nil {
-				return err
-			}
-			i.Kind = IssuerKind(kind)
-			out = append(out, i)
-		}
-		return rows.Err()
+		out, err = collectListedIssuers(rows)
+		return err
 	})
 	return out, err
 }

@@ -61,9 +61,23 @@ func scanGraphCertificate(rows pgx.CollectableRow) (GraphCertificate, error) {
 	return c, err
 }
 
-// GraphCredentialInventory groups each certificate with the identity and binding
-// evidence visible at the same instant in the tenant's read model.
+// GraphOwner and GraphDeploymentTarget carry the attributes the graph publishes.
+// Contact details and deployment configuration stay in their source tables.
+type GraphOwner struct {
+	ID, Name string
+	Kind     OwnerKind
+}
+
+type GraphDeploymentTarget struct {
+	ID, Name, Type string
+}
+
+// GraphCredentialInventory groups credentials with their owners, issuers,
+// deployment targets and binding evidence at one instant in the tenant.
 type GraphCredentialInventory struct {
+	Owners       []GraphOwner
+	Issuers      []Issuer
+	Targets      []GraphDeploymentTarget
 	Identities   []GraphIdentity
 	Certificates []GraphCertificate
 	Bindings     []GraphCertificateBinding
@@ -74,12 +88,35 @@ type GraphCertificateBinding struct {
 	CertificateID, IdentityID string
 }
 
-// ReadGraphCredentialInventory reads the three sides of an issuance under the
-// same tenant role and repeatable snapshot. A new issuance becomes visible as
-// a unit even when it commits while the reader is fetching certificates.
+func (inventory *GraphCredentialInventory) readReferences(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	var batch pgx.Batch
+	batch.Queue(`SELECT id::text, name, kind FROM owners WHERE tenant_id=$1 ORDER BY created_at, id`, tenantID).Query(func(rows pgx.Rows) error {
+		var err error
+		inventory.Owners, err = pgx.CollectRows(rows, pgx.RowToStructByPos[GraphOwner])
+		return err
+	})
+	batch.Queue(listedIssuersSQL, tenantID).Query(func(rows pgx.Rows) error {
+		var err error
+		inventory.Issuers, err = collectListedIssuers(rows)
+		return err
+	})
+	batch.Queue(`SELECT id::text, name, type FROM deployment_targets WHERE tenant_id=$1 ORDER BY created_at, id`, tenantID).Query(func(rows pgx.Rows) error {
+		var err error
+		inventory.Targets, err = pgx.CollectRows(rows, pgx.RowToStructByPos[GraphDeploymentTarget])
+		return err
+	})
+	return tx.SendBatch(ctx, &batch).Close()
+}
+
+// ReadGraphCredentialInventory reads credentials and the records they reference
+// under one tenant role and repeatable snapshot. A concurrent issuance and its
+// owner become visible together.
 func (s *Store) ReadGraphCredentialInventory(ctx context.Context, tenantID string, includeDER, includeAccess bool) (GraphCredentialInventory, error) {
 	var inventory GraphCredentialInventory
 	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := inventory.readReferences(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		var err error
 		inventory.Identities, err = listGraphIdentitiesTx(ctx, tx, tenantID)
 		if err != nil {
