@@ -85,6 +85,40 @@ test("command palette opens, groups by space, and jumps", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "SSH access" })).toBeVisible();
 });
 
+test("inventory search keeps the route under the operator's pointer", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const now = new Date();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  // Hold one inventory response across the route selection so the debounce and
+  // network wait happen between pressing and releasing the pointer.
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/certificates?*", async (route) => {
+    await pending;
+    await route.continue();
+  });
+  try {
+    await dialog.getByRole("searchbox").fill("ssh trust");
+    const button = dialog.getByRole("button", { name: /ssh trust/i }).first();
+    const box = await button.boundingBox();
+    if (!box) throw new Error("The SSH route has no pointer target");
+    await page.mouse.move(box.x + box.width / 2, box.y + 6);
+    await page.mouse.down();
+    await page.clock.runFor(300);
+    await expect(dialog.getByText("Searching inventory...")).toBeVisible();
+    await page.mouse.up();
+  } finally {
+    release();
+    await page.clock.resume();
+  }
+  await expect(page).toHaveURL(/\/ssh$/);
+  await expect(page.getByRole("heading", { level: 1, name: "SSH access" })).toBeVisible();
+});
+
 test("legacy /secrets?tab= deep links redirect to the workspace routes", async ({ page }) => {
   await page.goto("/secrets?tab=engines");
   await expect(page).toHaveURL(/\/secrets\/engines$/);

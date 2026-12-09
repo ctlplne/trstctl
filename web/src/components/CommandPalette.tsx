@@ -319,10 +319,8 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
             className="h-10 w-full rounded-md border border-border bg-background ps-9 pe-3 text-sm outline-hidden focus:ring-2 focus:ring-ring"
           />
         </label>
-        {search.unavailableSources.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{t("command.sourcesUnavailable")}</p>}
       </div>
       <div className="max-h-96 overflow-y-auto p-2">
-        {search.loading && <p className="px-3 py-2 text-sm text-muted-foreground">{t("command.searchingInventory")}</p>}
         {filteredActions.length > 0 && (
           <PaletteSection title={translateNow("source.actions.ff8059dc67")}>
             {filteredActions.map((command) => (
@@ -338,6 +336,12 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
               ))}
             </PaletteSection>
           ))}
+        {/* Inventory refreshes asynchronously. Keep its status below the
+            commands so a result cannot move between pointer down and up. */}
+        <div role="status">
+          {search.loading && <p className="px-3 py-2 text-sm text-muted-foreground">{t("command.searchingInventory")}</p>}
+          {search.unavailableSources.length > 0 && <p className="px-3 py-2 text-xs text-muted-foreground">{t("command.sourcesUnavailable")}</p>}
+        </div>
         {search.results.length > 0 && (
           <PaletteSection title={t("command.inventory")}>
             {search.results.map((result) => (
