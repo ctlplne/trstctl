@@ -234,8 +234,12 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 		}
 		return stagedAdmission(admitted, candidate, publish)
 	})
-	fixtureOptions := append([]events.OpenOption{defaultAdmission}, eventOptions...)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(dir, "nats")}, fixtureOptions...)
+	options := append([]events.OpenOption{defaultAdmission}, eventOptions...)
+	// Apply the same source-mode floor as the served binary. Overrides may
+	// exercise a failing admission adapter, but removing it cannot admit a
+	// write and legacy physical history mutations stay closed.
+	options = append(options, events.WithRequiredAppendAdmission())
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(dir, "nats")}, options...)
 	if err != nil {
 		t.Fatalf("open event log: %v", err)
 	}
