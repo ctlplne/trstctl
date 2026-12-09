@@ -99,6 +99,8 @@ func walkInventoryCertificateBindingsTx(ctx context.Context, tx pgx.Tx, tenantID
 // and canonical identity-text joins. Compute the receiver lane and key once per
 // selected certificate so PostgreSQL can seek each matching job and transition
 // by its indexed key, even before a new installation has table statistics.
+// An issuance job and its transition often attest the same pair. Match each
+// distinct pair to the tenant’s canonical X.509 identity only once.
 func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, visit func(string, string) error, args ...any) error {
 	rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
             SELECT id, fingerprint, issuance_idempotency_key,
@@ -132,7 +134,8 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, 
 			UNION ALL
 			SELECT j.certificate_id, convert_from(j.payload,'UTF8')::jsonb->>'identity_id' FROM matching_jobs j
 		)
-		SELECT DISTINCT b.certificate_id, i.id::text FROM bindings b
+		SELECT b.certificate_id, i.id::text
+		FROM (SELECT DISTINCT certificate_id, identity_id FROM bindings) b
 		JOIN identities i ON i.tenant_id=$1 AND i.kind IN ('x509_certificate','x509') AND i.id::text=b.identity_id
 		ORDER BY b.certificate_id, i.id::text`, args...)
 	if err != nil {
