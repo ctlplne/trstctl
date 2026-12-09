@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -274,17 +275,48 @@ func TestServedBreakglassReconcileRejectsConflictingSignedRequestID(t *testing.T
 
 func TestBreakglassReconcileSerializesConcurrentStoreClients(t *testing.T) {
 	bundle, caDER, pubDER := servedBreakglassBundle(t)
-	h := newOperatingServedHarness(t, config.Protocols{}, func(*Deps) {})
+	firstStore := newServerTestStore(t)
+	broker := startBackupTestNATS(t)
+	cfg := eventProtectionRuntimeConfigFixture(t)
+	cfg.NATS.Mode, cfg.NATS.URL = config.NATSExternal, broker.ClientURL()
+	cfg.NATS.Replicas, cfg.NATS.AllowSingleReplica = 1, true
+	cfg.NATS.StoreDir = broker.JetStreamConfig().StoreDir
+	deployment, err := kek.LoadOrCreate(cfg.Secrets.KEKFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(deployment.Destroy)
+	auditKey := testAuditSigningKey(t)
+	// A replica's admission callback must validate the same PostgreSQL
+	// session that is fencing its reconciliation. Both clients read and
+	// append to the same broker, each through its own source runtime.
+	openSource := func(st *store.Store) *events.Log {
+		t.Helper()
+		d := Deps{Store: st, AuditSigningKey: auditKey}
+		closeSource, err := d.OpenLocalProjectionSource(t.Context(), cfg, deployment, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := closeSource(); err != nil {
+				t.Error(err)
+			}
+		})
+		return d.Log
+	}
+	firstLog := openSource(firstStore)
+	registerServerTestTenant(t, firstStore, firstLog, servedTestTenant, "Break-glass operators")
 	secondStore, err := store.Open(t.Context(), serverTestPostgresDSN(t))
 	if err != nil {
 		t.Fatalf("open second PostgreSQL client: %v", err)
 	}
 	t.Cleanup(secondStore.Close)
+	secondLog := openSource(secondStore)
 	reconcilers := []breakglassReconciler{
-		{tenantID: servedTestTenant, caCertDER: caDER, publicDER: pubDER, store: h.store, log: h.log},
-		{tenantID: servedTestTenant, caCertDER: caDER, publicDER: pubDER, store: secondStore, log: h.log},
+		{tenantID: servedTestTenant, caCertDER: caDER, publicDER: pubDER, store: firstStore, log: firstLog},
+		{tenantID: servedTestTenant, caCertDER: caDER, publicDER: pubDER, store: secondStore, log: secondLog},
 	}
-	before, err := h.log.LastSequence(t.Context())
+	before, err := firstLog.LastSequence(t.Context())
 	if err != nil {
 		t.Fatalf("read event head: %v", err)
 	}
@@ -298,7 +330,7 @@ func TestBreakglassReconcileSerializesConcurrentStoreClients(t *testing.T) {
 	for i := range replicas {
 		go func(reconciler breakglassReconciler) {
 			<-start
-			count, reconcileErr := reconciler.ReconcileBreakglass(t.Context(), h.tenant, []breakglass.Bundle{bundle})
+			count, reconcileErr := reconciler.ReconcileBreakglass(t.Context(), servedTestTenant, []breakglass.Bundle{bundle})
 			results <- result{count, reconcileErr}
 		}(reconcilers[i%len(reconcilers)])
 	}
@@ -311,10 +343,15 @@ func TestBreakglassReconcileSerializesConcurrentStoreClients(t *testing.T) {
 		}
 		total += got.count
 	}
-	after, err := h.log.LastSequence(t.Context())
+	after, err := firstLog.LastSequence(t.Context())
 	if err != nil || total != 1 || after != before+1 {
 		t.Fatalf("concurrent replicas appended %d issuance events; before=%d after=%d err=%v", total, before, after, err)
 	}
+	otherHead, err := secondLog.LastSequence(t.Context())
+	if err != nil || otherHead != after {
+		t.Fatalf("second replica read head %d, want %d: %v", otherHead, after, err)
+	}
+
 }
 
 func TestBreakglassReconcileColdEventLogReplaySkipsSignedBundle(t *testing.T) {
