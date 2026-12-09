@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -134,6 +135,19 @@ func (r *GitleaksRunner) unredactedReport(ctx context.Context, bin, target, comm
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// Some builds interpret "--report-path -" as a regular file in the
+	// checkout. Check the supported release before passing it any scan data.
+	env := sanitizedGitleaksEnv(os.Environ())
+	version := exec.CommandContext(ctx, bin, "version") // #nosec G204 -- resolved scanner executable with a fixed version query (CWE-78)
+	version.Env = env
+	var reported limitedBuffer
+	version.Stdout = &reported
+	if err := version.Run(); err != nil {
+		return nil, fmt.Errorf("secretscan: verify Gitleaks %s before reading secret values: %w", GitleaksPinnedVersion, err)
+	}
+	if reported.truncated || strings.TrimPrefix(strings.TrimSpace(reported.buf.String()), "v") != strings.TrimPrefix(GitleaksPinnedVersion, "v") {
+		return nil, fmt.Errorf("secretscan: reading secret values requires Gitleaks %s. Set TRSTCTL_GITLEAKS_BIN to the release installed by tools/gitleaks/install.sh", GitleaksPinnedVersion)
+	}
 	maxMB := r.MaxTargetMegabytes
 	if maxMB <= 0 {
 		maxMB = 50
@@ -149,7 +163,7 @@ func (r *GitleaksRunner) unredactedReport(ctx context.Context, bin, target, comm
 	if info, err := os.Stat(target); err == nil && !info.IsDir() {
 		cmd.Dir = filepath.Dir(target) // one export file (P6-L7)
 	}
-	cmd.Env = sanitizedGitleaksEnv(os.Environ())
+	cmd.Env = env
 	var out wipingBuffer
 	defer out.wipe()
 	var stderr limitedBuffer

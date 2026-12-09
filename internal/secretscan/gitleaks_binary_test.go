@@ -5,11 +5,20 @@ package secretscan
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func writeScannerFixture(t *testing.T, path, script string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { // #nosec G306 -- only the test owner can run this fixture (CWE-276)
+		t.Fatal(err)
+	}
+}
 
 func TestGitleaksBinaryUsesResolvedPathOutsideScanRoot(t *testing.T) {
 	root := t.TempDir()
@@ -17,9 +26,7 @@ func TestGitleaksBinaryUsesResolvedPathOutsideScanRoot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(trusted), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(trusted, []byte("#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--report-path\" ]; then\n    shift\n    printf '[]\\n' > \"$1\"\n    break\n  fi\n  shift\ndone\n"), 0o700); err != nil { // #nosec G306 -- executable is an isolated test fixture
-		t.Fatal(err)
-	}
+	writeScannerFixture(t, trusted, "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--report-path\" ]; then\n    shift\n    printf '[]\\n' > \"$1\"\n    break\n  fi\n  shift\ndone\n")
 	checkout := filepath.Join(root, "checkout")
 	if err := os.Mkdir(checkout, 0o700); err != nil {
 		t.Fatal(err)
@@ -29,9 +36,7 @@ func TestGitleaksBinaryUsesResolvedPathOutsideScanRoot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(other), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(other, []byte("#!/bin/sh\nprintf ran > "+shellQuoteForTest(marker)+"\n"), 0o700); err != nil { // #nosec G306 -- executable is an isolated test fixture
-		t.Fatal(err)
-	}
+	writeScannerFixture(t, other, "#!/bin/sh\nprintf ran > "+shellQuoteForTest(marker)+"\n")
 	t.Chdir(root)
 	t.Setenv("TRSTCTL_GITLEAKS_BIN", "")
 	t.Setenv("PATH", "")
@@ -61,16 +66,12 @@ func TestGitleaksBinaryUsesResolvedPathOutsideScanRoot(t *testing.T) {
 func TestServedGitleaksRequiresAbsoluteConfiguredBinary(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "gitleaks")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { // #nosec G306 -- executable is an isolated test fixture
-		t.Fatal(err)
-	}
+	writeScannerFixture(t, bin, "#!/bin/sh\nexit 0\n")
 	defaultBin := filepath.Join(root, "tools", "bin", "gitleaks")
 	if err := os.MkdirAll(filepath.Dir(defaultBin), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(defaultBin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { // #nosec G306 -- executable is an isolated test fixture
-		t.Fatal(err)
-	}
+	writeScannerFixture(t, defaultBin, "#!/bin/sh\nexit 0\n")
 	t.Chdir(root)
 	t.Setenv("TRSTCTL_GITLEAKS_BIN", "")
 	t.Setenv("PATH", "")
@@ -101,5 +102,16 @@ func TestGitleaksChildEnvironmentContainsOnlyRequiredSettings(t *testing.T) {
 	}
 	if len(env) != 4 {
 		t.Fatalf("child environment has %d entries, want only required settings", len(env))
+	}
+}
+
+// exec.Cmd copies subprocess output through io.Copy, which can use ReaderFrom
+// when the source has no WriterTo. It must still drain and keep only the prefix.
+func TestScannerOutputCopyHonorsDiagnosticLimit(t *testing.T) {
+	const emitted = 5000
+	var output limitedBuffer
+	n, err := io.Copy(&output, io.LimitReader(strings.NewReader(strings.Repeat("x", emitted)), emitted))
+	if err != nil || n != emitted || output.buf.Len() != 4096 || !output.truncated {
+		t.Fatalf("read %d bytes, retained %d, truncated=%t: %v", n, output.buf.Len(), output.truncated, err)
 	}
 }

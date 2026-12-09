@@ -83,6 +83,13 @@ jobs:
           TRSTCTL_GITLEAKS_BIN: ${{ steps.install-gitleaks.outputs.bin }}
         run: go test ./internal/secretscan ./internal/server -run 'Test(ServedGitleaksScanDetectsPlantedSecret|ServedGitleaksRepoConfigFlagsShortVaultStyleTokens|ServedDeepSecretScanCAPSCAN03UsesHistoryAndCustomRules|ParseGitleaks)' -count=1
 
+      - name: Move a finding from a real Git checkout and recheck its history
+        env:
+          TRSTCTL_GITLEAKS_BIN: ${{ steps.install-gitleaks.outputs.bin }}
+        run: >-
+          go test ./internal/secretscan ./internal/server -count=1
+          -run 'Test(MoveRefusesIncompatibleScanner|LocateSecretForMove|ServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6|ServedMovedSecretResidueIsRecheckedByLaterScansP6L5|ServedHistoryResidueBecomesItsOwnFindingP6L6)'
+
       # `detect` scans the committed history; `--no-banner --redact` keeps logs
       # clean and never echoes a matched secret. Non-zero exit (a finding) fails
       # the job. The config (.gitleaks.toml) allowlists ONLY the published

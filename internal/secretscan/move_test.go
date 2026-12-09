@@ -68,6 +68,25 @@ func p6Repo(t *testing.T, files map[string]string) (string, func(...string) stri
 
 var p6Token = strings.Join([]string{"xoxb", "123456789012", "123456789012", "abcdefghijklmnopqrstuvwx"}, "-")
 
+func TestMoveRefusesIncompatibleScannerBeforeItReadsTheCheckout(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "scanner")
+	const incompatible = `#!/bin/sh
+echo "$1" >> "$0.calls"
+echo "development build"
+`
+	writeScannerFixture(t, bin, incompatible)
+	runner := NewGitleaksRunner(bin)
+	runner.AllowedRoots = []string{root}
+	value, _, err := runner.LocateSecretForMove(t.Context(), root, SecretLocation{RuleID: "test", File: "sample", Line: 1})
+	if err == nil || !strings.Contains(err.Error(), GitleaksPinnedVersion) || value != nil {
+		t.Fatalf("expected pinned release error before reading any value: %v", err)
+	}
+	if got := readText(t, bin+".calls"); got != "version\n" {
+		t.Fatalf("unexpected scanner operations: %q", got)
+	}
+}
+
 // The CLI's locate re-finds exactly the value a redacted finding names, and
 // every history commit that still holds it; a line that holds no value is
 // refused rather than guessed.

@@ -2886,7 +2886,11 @@ checksums the release tarball before installing. Set it to an absolute path outs
 every scan root; served scans fail closed without that path (or an absolute
 `TRSTCTL_GITLEAKS_BIN`). CLI scans may also find the binary under
 `tools/bin/gitleaks` or on `PATH`, but the resolved executable must be outside
-the scan root. Scanner child processes receive only `PATH`, `HOME`, and scanner
+the scan root. Before reading a secret for a move or checking its history, trstctl
+verifies that the scanner reports version 8.27.2. This release streams the
+unredacted report through a pipe. If the check fails, install the pinned
+release and set `TRSTCTL_GITLEAKS_BIN` to its path.
+Scanner child processes receive only `PATH`, `HOME`, and scanner
 color/update settings. `secrets.scan_roots` (or
 `TRSTCTL_SECRETS_SCAN_ROOTS`, a comma-separated list) is the closed set of mounted
 filesystem parent directories for served paths and custom rules. Put each tenant's

@@ -780,17 +780,23 @@ func sanitizedGitleaksEnv(env []string) []string {
 	return out
 }
 
-type limitedBuffer struct{ bytes.Buffer }
+// Keep the buffer private so io.Copy cannot bypass Write via bytes.Buffer.ReadFrom.
+type limitedBuffer struct {
+	buf       bytes.Buffer
+	truncated bool
+}
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len() < 4096 {
-		_, _ = b.Buffer.Write(p[:min(len(p), 4096-b.Len())])
+	n := min(len(p), 4096-b.buf.Len())
+	_, _ = b.buf.Write(p[:n])
+	if n < len(p) {
+		b.truncated = true
 	}
 	return len(p), nil
 }
 
 func (b *limitedBuffer) suffix() string {
-	msg := strings.TrimSpace(b.String())
+	msg := strings.TrimSpace(b.buf.String())
 	if msg == "" {
 		return ""
 	}

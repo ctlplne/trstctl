@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4000 annotated sites across 35 rules. Each row is
+3996 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1212,7 +1212,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (656 sites)
+### G115 — CWE-190 Integer overflow or wraparound (655 sites)
 
 | Location | Reason |
 |---|---|
@@ -1465,7 +1465,6 @@ not this file.
 | `internal/crypto/weakkey/weakkey.go:403` | the sieve index is below 2^16, so it fits a uint64 (CWE-190) |
 | `internal/decommission/gate/tenant_frame_test.go:42` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/decommission/reprotect/c0543_credential_plan_ref_test.go:112` | port was checked against the uint16 maximum above (CWE-190) |
-| `internal/decommission/reprotect/completion_durable_test.go:38` | port was checked against the uint16 maximum above. |
 | `internal/decommission/reprotect/host_custody_test.go:40` | port was checked against the uint16 maximum above (CWE-190) |
 | `internal/decommission/store/projection.go:202` | rejected values above MaxInt64 immediately above. |
 | `internal/decommission/store/projection.go:288` | rejected above MaxInt64 immediately above (CWE-190) |
@@ -1526,7 +1525,7 @@ not this file.
 | `internal/objectstore/s3.go:515` | limit is at most listPageSize (CWE-190) |
 | `internal/observ/trace.go:228` | deliberate byte packing of a trace id (CWE-190) |
 | `internal/orchestrator/discovery.go:400` | retained sequence was checked against MaxInt64 before conversion. |
-| `internal/orchestrator/main_test.go:75` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `internal/orchestrator/main_test.go:77` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/orchestrator/operation_approvals.go:470` | a tombstone version is positive (CHECK version > 0) (CWE-190). |
 | `internal/orchestrator/operation_approvals.go:480` | a negative stored version is classified as drift before conversion (CWE-190). |
 | `internal/orchestrator/outbox_handle.go:19` | the top bit is cleared first, so the value fits int64 (CWE-190) |
@@ -2300,7 +2299,8 @@ not this file.
 | `internal/secretscan/gitleaks.go:409` | fixed git/gitleaks binaries over the operator's own repository (CWE-78) |
 | `internal/secretscan/installer_retry_test.go:96` | the test's own script, against its own server (CWE-78) |
 | `internal/secretscan/installer_retry_test.go:192` | the shipped wrapper around the test's own stand-in (CWE-78) |
-| `internal/secretscan/move.go:147` | the pinned gitleaks binary over the operator's own checkout (CWE-78) |
+| `internal/secretscan/move.go:141` | resolved scanner executable with a fixed version query (CWE-78) |
+| `internal/secretscan/move.go:161` | the pinned gitleaks binary over the operator's own checkout (CWE-78) |
 | `internal/secretscan/move_test.go:52` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/secretscan/repository.go:411` | fixed git/gitleaks binaries over the operator's own repository (CWE-78) |
 | `internal/secretscan/repository_credential_test.go:45` | the local git (CWE-78) |
@@ -2476,9 +2476,8 @@ not this file.
 | `internal/server/secret_dynamic_lease_rotation_container_test.go:52` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_dynamic_lease_rotation_container_test.go:60` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/secret_dynamic_lease_rotation_container_test.go:90` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/secret_repository_https_fixture_test.go:30` | fixed Git tool and fixture-owned commands (CWE-78) |
-| `internal/server/secret_repository_https_fixture_test.go:44` | fixed local Git tool (CWE-78) |
-| `internal/server/secret_repository_https_fixture_test.go:53` | source and target are test-owned repositories (CWE-78) |
+| `internal/server/secret_repository_https_fixture_test.go:43` | fixed local Git tool (CWE-78) |
+| `internal/server/secret_repository_https_fixture_test.go:52` | source and target are test-owned repositories (CWE-78) |
 | `internal/server/secret_repository_private_clone_served_test.go:41` | the local git over the test's own repository (CWE-78) |
 | `internal/server/secret_repository_private_clone_served_test.go:48` | the local git (CWE-78) |
 | `internal/server/secret_repository_private_clone_served_test.go:221` | the local git over the test's own repository (CWE-78) |
@@ -3498,7 +3497,7 @@ not this file.
 | `internal/server/secret_render_served_test.go:370` | the test's own temp file (CWE-22) |
 | `internal/server/secret_render_served_test.go:382` | the test's own temp file (CWE-22) |
 | `internal/server/secret_repository_private_clone_served_test.go:101` | the server's own temporary clone (CWE-22) |
-| `internal/server/secret_scan_hooks_gitlab_bitbucket_served_test.go:41` | the server's own temporary clone (CWE-22) |
+| `internal/server/secret_scan_hooks_gitlab_bitbucket_served_test.go:42` | the server's own temporary clone (CWE-22) |
 | `internal/server/secret_third_party_scan_signature_served_test.go:35` | test reads its own tempdir path (CWE-22) |
 | `internal/server/secret_validity_providers_served_test.go:51` | test fixture under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:80` | test-owned path under t.TempDir (CWE-22) |
@@ -3680,7 +3679,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (167 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (164 sites)
 
 | Location | Reason |
 |---|---|
@@ -3779,10 +3778,7 @@ not this file.
 | `internal/reconcile/kmipsource_pykmip_test.go:90` | test server configuration (CWE-276) |
 | `internal/secrets/vault_test.go:147` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/secrets/vault_test.go:180` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/secretscan/gitleaks_binary_test.go:20` | executable is an isolated test fixture |
-| `internal/secretscan/gitleaks_binary_test.go:32` | executable is an isolated test fixture |
-| `internal/secretscan/gitleaks_binary_test.go:64` | executable is an isolated test fixture |
-| `internal/secretscan/gitleaks_binary_test.go:71` | executable is an isolated test fixture |
+| `internal/secretscan/gitleaks_binary_test.go:18` | only the test owner can run this fixture (CWE-276) |
 | `internal/secretscan/gitleaks_options_test.go:73` | executable is an isolated test fixture |
 | `internal/secretscan/gitleaks_options_test.go:213` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/secretscan/installer_retry_test.go:183` | a test-owned executable stand-in (CWE-276). |
@@ -4156,7 +4152,7 @@ not this file.
 | `internal/protocols/scep/sscep_client_test.go:205` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/reconcile/kmipsource_pykmip_test.go:67` | test-named files in the test's temp dir, readable by the container's server user (CWE-22, CWE-276) |
 | `internal/secretscan/gitleaks.go:677` | scanner path is resolved before it is used |
-| `internal/secretscan/gitleaks.go:977` | the scan target's own config file, under an allowed root (CWE-22) |
+| `internal/secretscan/gitleaks.go:983` | the scan target's own config file, under an allowed root (CWE-22) |
 | `internal/secretscan/move_test.go:38` | locates the pinned gitleaks binary in known tool dirs (CWE-22) |
 | `internal/secretscan/repository_config_admission_test.go:82` | checks the test-owned temporary files |
 | `internal/secretscan/thirdparty_m0055_test.go:58` | test-owned temp path |
