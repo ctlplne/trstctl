@@ -8,14 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/schedulerhistory"
 )
 
@@ -23,6 +26,10 @@ const (
 	tenantA = "11111111-1111-1111-1111-111111111111"
 	tenantB = "22222222-2222-2222-2222-222222222222"
 )
+
+var auditDatabases serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(auditDatabases.Run(m)) }
 
 func openLog(t *testing.T) *events.Log {
 	t.Helper()
@@ -139,12 +146,21 @@ func TestSearchFiltersByTenantAndType(t *testing.T) {
 }
 
 func TestSearchLatestWindowKeepsTenantScopeAndSignedExport(t *testing.T) {
-	log := openLog(t)
-	ctx := context.Background()
-	for _, typ := range []string{"identity.issued", "identity.deployed", "identity.renewed", "identity.verified"} {
-		appendEvent(t, log, tenantA, typ)
+	ctx := t.Context()
+	st := auditDatabases.Open(t)
+	log, _ := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}).Open(t)
+	orch := orchestrator.NewOrchestrator(log, st, nil)
+	if err := orch.RegisterTenant(ctx, tenantA, "Audit customer", "register"); err != nil {
+		t.Fatal(err)
 	}
-	appendEvent(t, log, tenantB, "identity.revoked")
+	for _, name := range []string{"Payments", "Inventory", "Operations"} {
+		if _, err := orch.CreateOwner(ctx, tenantA, "team", name, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := orch.RegisterTenant(ctx, tenantB, "Neighbor", "register"); err != nil {
+		t.Fatal(err)
+	}
 	svc := newService(t, log)
 	oldest, err := svc.Search(ctx, audit.Query{TenantID: tenantA, Limit: 2})
 	if err != nil || len(oldest) != 2 || oldest[0].Sequence != 1 || oldest[1].Sequence != 2 {
@@ -168,6 +184,15 @@ func TestSearchLatestWindowKeepsTenantScopeAndSignedExport(t *testing.T) {
 	}
 	if _, err := audit.VerifyChainFrom(seed, latest); err != nil {
 		t.Fatalf("latest window chain: %v", err)
+	}
+	signed, err := svc.Export(ctx, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := audit.VerifyBundle(signed, svc.VerificationKeys())
+	if err != nil || verified.Query.TenantID != tenantA || verified.Count != 2 || len(verified.Records) != 2 ||
+		verified.PrevHash != seed || verified.Records[0].ID != latest[0].ID || verified.Records[1].ID != latest[1].ID {
+		t.Fatalf("signed window diverged from the tenant's selected records: count=%d, err=%v", verified.Count, err)
 	}
 }
 
