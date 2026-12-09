@@ -3618,6 +3618,17 @@ jobs:
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('02-scm-stop-start')
 
+      - name: Retain the installed and restarted service before native repair
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-msi-before-repair
+          path: |
+            ${{ runner.temp }}/windows-msi-lifecycle/01-installed-prior.json
+            ${{ runner.temp }}/windows-msi-lifecycle/02-scm-stop-start.json
+          if-no-files-found: error
+          retention-days: 7  # per-run service receipts
+
       - name: Repair the installed MSI
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh

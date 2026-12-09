@@ -340,10 +340,18 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current", "07-verify-removal"}
 	var seen []string
 	verified := false
+	beforeRepair := false
 	priorEvidence := false
 	upgradedEvidence := false
 	for i, step := range job.Steps {
 		run := strings.TrimSpace(step.Run)
+		if step.With.Name == "windows-msi-before-repair" {
+			const dir = "${{ runner.temp }}/windows-msi-lifecycle/"
+			beforeRepair = slices.Equal(seen, phases[:3]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
+				slices.Equal(strings.Split(strings.TrimSpace(step.With.Path), "\n"), []string{
+					dir + "01-installed-prior.json", dir + "02-scm-stop-start.json",
+				})
+		}
 		if step.With.Name == "windows-msi-before-upgrade" {
 			const dir = "${{ runner.temp }}/windows-msi-lifecycle/"
 			priorEvidence = slices.Equal(seen, phases[:5]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
@@ -379,6 +387,9 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	}
 	if !upgradedEvidence {
 		t.Fatal("the upgraded executable and resumed service receipts must survive a runner loss during removal")
+	}
+	if !beforeRepair {
+		t.Fatal("the prior install and restarted service receipts must survive a runner loss during native repair")
 	}
 	if !priorEvidence {
 		t.Fatal("the three service receipts must be retained before granting the native upgrade")
