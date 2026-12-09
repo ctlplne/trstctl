@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/ee/silo"
+	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
 )
 
@@ -298,6 +299,7 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		entry(provider.AuditUnregisteredTenantOffboarded, 1, erasurePolicy),
 		entry(provider.AuditTenantErasureFailed, 1, erasurePolicy),
 		entry(provider.AuditTenantErasureCompleted, 1, erasurePolicy),
+		entry(provider.AuditTenantErasureCompleted, 2, rejectingTypedLicensedPrivacyPolicy[eventprivacy.OffboardConfirmation]()),
 		entry(provider.EventDelegationGranted, 1, delegationPolicy),
 		entry(provider.EventDelegationRevoked, 1, delegationPolicy),
 		entry(provider.EventOperatorUpserted, 1, operatorPolicy),

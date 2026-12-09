@@ -79,7 +79,7 @@ func (b reportBrandStore) Invalidate() { b.resolver.Invalidate() }
 // key the plane lists. An undelegated customer's reports stay closed.
 func TestProviderSharesASignedBrandedAssuranceReport(t *testing.T) {
 	ctx := t.Context()
-	st, log, sink := isolatedTemplateFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("assurance-customer")
 	other := CustomerID("assurance-other")
 	delegations := StaticDelegations{

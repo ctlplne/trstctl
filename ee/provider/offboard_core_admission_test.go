@@ -22,7 +22,7 @@ import (
 func TestProviderOffboardRequestFailureRetainsCoreAdmissionDenial(t *testing.T) {
 	for _, stage := range []string{"request-projection", "before-request-append"} {
 		t.Run(stage, func(t *testing.T) {
-			st, log, sink := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+			st, log, sink := isolatedProviderFixture(t)
 			ctx := t.Context()
 			id := CustomerID("request-projection-core-admission-" + stage)
 			now := time.Now().UTC()

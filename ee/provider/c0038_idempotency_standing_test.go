@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
@@ -21,7 +20,7 @@ import (
 // (or in a tenant that does not exist), and that a non-UUID customer segment is a fixed
 // 400 that never reaches the datastore (C0228).
 func TestC0038UndelegatedOperatorBindsNoCustomerReceipt(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+	st, log, sink := isolatedProviderFixture(t)
 	ctx := t.Context()
 	id := CustomerID("c0038-customer")
 	now := time.Now().UTC()

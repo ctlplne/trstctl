@@ -118,7 +118,7 @@ func TestAUD60ProviderHealthAuthorizesBeforeCustomerRLSRead(t *testing.T) {
 
 func TestAUD60ProviderHealthSurvivesRestartAndIsolatesCertificateCounts(t *testing.T) {
 	ctx := t.Context()
-	firstStore, log, _ := authorityReplayFixture(t)
+	firstStore, log, _ := isolatedProviderFixture(t)
 	alpha := CustomerID("aud60-alpha")
 	bravo := CustomerID("aud60-bravo")
 	other := CustomerID("aud60-other")
@@ -135,9 +135,10 @@ func TestAUD60ProviderHealthSurvivesRestartAndIsolatesCertificateCounts(t *testi
 	for _, fingerprint := range []string{"aud60-other-a", "aud60-other-b", "aud60-other-c"} {
 		seedCert(t, firstStore, other, fingerprint, "active")
 	}
+	dsn := firstStore.SystemPool().Config().ConnConfig.ConnString()
 	firstStore.Close()
 
-	restartedStore, err := corestore.Open(ctx, providerTestDSN)
+	restartedStore, err := corestore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

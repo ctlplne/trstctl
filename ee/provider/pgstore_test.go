@@ -193,7 +193,7 @@ func TestProviderRegistrySurvivesARestart(t *testing.T) {
 
 func TestLicensedTenantCountIncludesBothRegistriesOnce(t *testing.T) {
 	ctx := t.Context()
-	st, _, _ := isolatedTemplateFixture(t)
+	st, _, _ := isolatedProviderFixture(t)
 	providerOnly := CustomerID("licensed-provider-only")
 	shared := CustomerID("licensed-shared")
 	coreOnly := CustomerID("licensed-core-only")

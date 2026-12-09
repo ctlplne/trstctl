@@ -30,10 +30,11 @@ type ActivationCustody interface {
 // SourceAdmission holds the same tenant fence as custody through append. Policy
 // comes from retained events; deleting or changing a SQL view cannot disable it.
 type SourceAdmission struct {
-	Policy  SourcePolicy
-	Guard   TenantGuard
-	Custody ActivationCustody
-	Holds   HoldClearancePolicy
+	Policy                     SourcePolicy
+	Guard                      TenantGuard
+	Custody                    ActivationCustody
+	Holds                      HoldClearancePolicy
+	VerifyOffboardConfirmation func(context.Context, *events.Log, events.Event, string, string, OffboardConfirmation) bool
 }
 
 func (admission SourceAdmission) WithTenantEventProtection(ctx context.Context, tenantID string, visit func(context.Context) error) error {
@@ -65,6 +66,26 @@ func (admission SourceAdmission) EventProtectionFor(ctx context.Context, event e
 	lifetime, err := admission.Policy.LatestLifetime(ctx, tenant.String())
 	if err != nil {
 		return events.EventProtectionDecision{}, err
+	}
+	if event.Type == ProviderErasureCompleted && event.SchemaVersion == 2 {
+		body, requestID, err := ParseOffboardConfirmation(event)
+		if err != nil || lifetime.Offboard == nil || body.RequestSequence <= lifetime.Registration.Sequence ||
+			body.OffboardSequence != lifetime.Offboard.Sequence || admission.VerifyOffboardConfirmation == nil ||
+			!admission.VerifyOffboardConfirmation(ctx, admission.Policy.Log, event, requestID, lifetime.Offboard.ID, body) {
+			return events.EventProtectionDecision{}, ErrSource
+		}
+		// A history replacement must not let a grant from the prior stream
+		// name an unrelated request in the new generation at that position.
+		reader := admission.Policy.sourceReader()
+		request, found, err := reader.TenantMetadataByID(ctx, event.TenantID, requestID)
+		if err != nil {
+			return events.EventProtectionDecision{}, err
+		}
+		if !found || request.Type != ProviderErasureRequested || request.SchemaVersion != 1 ||
+			request.TenantID != event.TenantID || request.Sequence != body.RequestSequence {
+			return events.EventProtectionDecision{}, ErrSource
+		}
+		return events.EventProtectionDecision{Mode: events.EventProtectionPublicControl}, nil
 	}
 	if lifetime.Activation == nil {
 		if err := admission.Policy.withRegistrationFloor(ctx, lifetime, admission.Custody, func(_ context.Context, floor registrationFloor) error {

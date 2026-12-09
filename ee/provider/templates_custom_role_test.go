@@ -17,7 +17,7 @@ import (
 // Customer role definitions and assignments stay with the customer tenant.
 func TestProviderTemplateLeavesCustomerRolesWithTenant(t *testing.T) {
 	ctx := t.Context()
-	st, log, sink := isolatedTemplateFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("template-custom-role")
 	delegations := StaticDelegations{
 		{OperatorID: "op-1", CustomerID: customer, Operations: []Operation{OpRead, OpProvision}},

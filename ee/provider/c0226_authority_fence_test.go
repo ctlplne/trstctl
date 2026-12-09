@@ -8,8 +8,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"trstctl.com/trstctl/internal/events"
 )
 
 // raceUnderFence starts command while the test holds the Provider authority fence, lets it
@@ -41,7 +39,7 @@ func raceUnderFence(t *testing.T, sink *EventMutationSink, command func(context.
 // TestC0226SetOperatorRoleCannotReactivateARacingOffboard proves a role change that races
 // a SCIM deprovision does not restore the offboarded operator from a stale snapshot.
 func TestC0226SetOperatorRoleCannotReactivateARacingOffboard(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+	st, log, sink := isolatedProviderFixture(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
 	access := NewPGAccessStore(st)
@@ -80,7 +78,7 @@ func TestC0226SetOperatorRoleCannotReactivateARacingOffboard(t *testing.T) {
 // TestC0229ConsentCannotEraseARacingDenial proves an approval that races a denial reads the
 // grant under the fence and is refused, instead of overwriting the denial.
 func TestC0229ConsentCannotEraseARacingDenial(t *testing.T) {
-	st, _, sink := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+	st, _, sink := isolatedProviderFixture(t)
 	ctx := t.Context()
 	customer := CustomerID("c0229-customer")
 	now := time.Now().UTC()

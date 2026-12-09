@@ -27,7 +27,7 @@ func TestProviderStatusRefusesWhileCustomerWorkIsInFlight(t *testing.T) {
 	for _, tc := range []struct{ lane, action string }{{"request", "suspend"}, {"delivery", "suspend"}, {"request", "offboard"}, {"delivery", "offboard"}} {
 		lane, action := tc.lane, tc.action
 		t.Run(action+"/"+lane, func(t *testing.T) {
-			st, log, runtimeSink := authorityReplayFixture(t)
+			st, log, runtimeSink := isolatedProviderFixture(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			id := CustomerID("in-flight-" + action + "-" + lane)

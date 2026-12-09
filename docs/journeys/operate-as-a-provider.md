@@ -662,14 +662,18 @@ refused. An empty object starts a new authorization rather than a continuation.
 
 `offboard_state` distinguishes `pending`, `failed` and `completed`.
 `provider.tenant_erasure.completed` is recorded only after the deletion command
-verifies completion; the earlier request or erase event alone is insufficient.
+verifies that the same registration was erased and its database transaction
+committed. For a registered customer, the new receipt contains just the log
+positions of the original request and the core deletion. The original request
+retains the operator evidence under the customer’s existing retention policy.
+Older receipts remain readable.
 The console then shows **Deletion verified**. A failed request needs review and
 a separately authorized new offboard action. Recent activity defaults to 100 items
 and accepts `limit` up to 250; retain the request reference for older operations.
 No operator credential is saved in browser storage for this recovery.
 
 An older retained registration can still authorize offboarding. If a customer's
-database row cannot be bound to its retained registration, the server returns409
+database row cannot be bound to its retained registration, the server returns HTTP 409
 `customer_state_conflict` before starting deletion and preserves customer data.
 Restore and verify the actual registration history and its read model before a
 new attempt. Rebuilding the read model can recover a lost registration position

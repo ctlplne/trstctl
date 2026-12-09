@@ -12,7 +12,6 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	corestore "trstctl.com/trstctl/internal/store"
@@ -24,7 +23,7 @@ import (
 func TestProviderRestrictionSurvivesCoreOnlyAdmissionAndRebuild(t *testing.T) {
 	for _, status := range []TenantStatus{TenantSuspended, TenantOffboarded} {
 		t.Run(string(status), func(t *testing.T) {
-			st, log, sink := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+			st, log, sink := isolatedProviderFixture(t)
 			ctx := t.Context()
 			id := CustomerID("core-restriction-" + string(status))
 			now := time.Now().UTC()

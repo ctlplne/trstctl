@@ -111,6 +111,7 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: provider.AuditUnregisteredTenantOffboarded, SchemaVersion: 1},
 		{EventType: provider.AuditTenantErasureFailed, SchemaVersion: 1},
 		{EventType: provider.AuditTenantErasureCompleted, SchemaVersion: 1},
+		{EventType: provider.AuditTenantErasureCompleted, SchemaVersion: 2},
 		{EventType: provider.EventDelegationGranted, SchemaVersion: 1},
 		{EventType: provider.EventDelegationRevoked, SchemaVersion: 1},
 		{EventType: provider.EventOperatorUpserted, SchemaVersion: 1},

@@ -47,7 +47,7 @@ func customerDelegationEvents(t *testing.T, log *events.Log, customer string) []
 // tenant that is claimed and on one that is not. The event is the authority
 // row, so a grant whose record cannot be written does not exist.
 func TestDelegationChangesAreInTheCustomersHistory(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("deleg-history")
 	projectTenantFixture(t, st, Tenant{ID: customer, Slug: "deleg-history", Name: "deleg-history", Status: TenantActive})
 	registerCoreCustomerFixture(t, st, log, customer)
@@ -155,7 +155,7 @@ func TestDelegationChangesAreInTheCustomersHistory(t *testing.T) {
 // the read class does not vanish from the operator's list, and an operator
 // sees nothing it is not delegated.
 func TestListTenantsIsDelegationFilteredAndNotACustomerClass(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	mine, other := CustomerID("list-mine"), CustomerID("list-other")
 	for _, id := range []string{mine, other} {
 		projectTenantFixture(t, st, Tenant{ID: id, Slug: id[:8], Name: id, Status: TenantActive})

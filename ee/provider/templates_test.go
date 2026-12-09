@@ -31,20 +31,29 @@ import (
 
 const templateOperatorCredential = "Bearer template-operator"
 
-var templateDatabaseID atomic.Int64
+var providerFixtureDatabaseID atomic.Int64
 
-// isolatedTemplateFixture opens a store on a database of its own in the
+// isolatedProviderFixture opens a store on a database of its own in the
 // package's embedded cluster, with a fresh event log. An assembled server checks
 // its store against its log, so it cannot share the package database that other
 // tests' logs wrote.
-func isolatedTemplateFixture(t *testing.T) (*corestore.Store, *events.Log, *EventMutationSink) {
+func isolatedProviderFixture(t *testing.T) (*corestore.Store, *events.Log, *EventMutationSink) {
+	t.Helper()
+	st, source := isolatedProviderSource(t)
+	projection := NewAuthorityProjection(st)
+	log, _ := source.Open(t, projections.WithEventProjection(projection))
+	projection.log = log
+	return st, log, NewEventMutationSink(log, projection)
+}
+
+func isolatedProviderSource(t *testing.T) (*corestore.Store, *serving.LocalSource) {
 	t.Helper()
 	ctx := t.Context()
 	conn, err := pgx.Connect(ctx, providerTestDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := fmt.Sprintf("provider_templates_%d_%d", os.Getpid(), templateDatabaseID.Add(1))
+	name := fmt.Sprintf("provider_fixture_%d_%d", os.Getpid(), providerFixtureDatabaseID.Add(1))
 	_, err = conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
 	_ = conn.Close(context.Background())
 	if err != nil {
@@ -59,10 +68,7 @@ func isolatedTemplateFixture(t *testing.T) (*corestore.Store, *events.Log, *Even
 		t.Fatal(err)
 	}
 	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
-	projection := NewAuthorityProjection(st)
-	log, _ := serving.NewLocalSource(t, st, nats).Open(t, projections.WithEventProjection(projection))
-	projection.log = log
-	return st, log, NewEventMutationSink(log, projection)
+	return st, serving.NewLocalSource(t, st, nats)
 }
 
 func templateRequest(t *testing.T, h http.Handler, method, path, key string, body any) *httptest.ResponseRecorder {
@@ -103,7 +109,7 @@ certificate_posture contains {"rule": "provider-template", "severity": "low", "r
 
 func TestProviderTemplateRequiresAuthorizedCoreRegistration(t *testing.T) {
 	ctx := t.Context()
-	st, log, sink := isolatedTemplateFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("template-registration-proof")
 	otherCustomer := CustomerID("template-registration-receipt")
 	var orch *orchestrator.Orchestrator
@@ -163,7 +169,7 @@ func TestProviderTemplateRequiresAuthorizedCoreRegistration(t *testing.T) {
 
 func TestTemplateRegistrationBindsManagedProvider(t *testing.T) {
 	ctx := t.Context()
-	st, log, sink := isolatedTemplateFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("template-managed-registration")
 	providerID := CustomerID("template-provider-root")
 	name := "Template Managed Registration"
@@ -196,7 +202,7 @@ func TestTemplateRegistrationBindsManagedProvider(t *testing.T) {
 // is refused, and the rollout applies, each application an audited event.
 func TestProviderTemplatesOnboardDriftAndRollout(t *testing.T) {
 	ctx := t.Context()
-	st, log, sink := isolatedTemplateFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("template-customer")
 	other := CustomerID("template-other")
 	delegations := StaticDelegations{

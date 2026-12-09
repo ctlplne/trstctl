@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/eventprotect"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -77,6 +79,9 @@ func newEventProtectionRuntime(cfg *config.Config, st *store.Store, key *jose.Si
 	}
 	r := &eventProtectionRuntime{policy: eventprivacy.SourcePolicy{Trust: key.JWKS(), VerificationKeys: verification}, probeSlots: make(chan struct{}, 1), readbacks: newKeyReadbacks(), retentionFloor: floor}
 	r.admission = &eventprivacy.SourceAdmission{Guard: st, Policy: r.policy}
+	r.admission.VerifyOffboardConfirmation = func(ctx context.Context, log *events.Log, event events.Event, requestID, offboardID string, positions eventprivacy.OffboardConfirmation) bool {
+		return orchestrator.TenantOffboardConfirmationVerified(ctx, st, log, event, requestID, offboardID, positions)
+	}
 	r.reader = &eventprivacy.SourceKeys{Policy: r.policy}
 	if cfg.Privacy.EventProtection.KeyDirectory != "" {
 		r.authority = eventprivacy.NewDestructionAuthority()

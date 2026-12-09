@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -21,7 +22,7 @@ import (
 func TestProviderOffboardHTTPRecoversAfterEraseBeforeResult(t *testing.T) {
 	for _, stage := range []string{"after-erase", "projection", "projection-later-authority", "projection-continuation", "projection-legacy-registration"} {
 		t.Run(stage, func(t *testing.T) {
-			st, log, sink := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+			st, log, sink := isolatedProviderFixture(t)
 			ctx := t.Context()
 			id := CustomerID("offboard-interrupted-http-result-" + stage)
 			now := time.Now().UTC()
@@ -217,6 +218,18 @@ func TestProviderOffboardHTTPRecoversAfterEraseBeforeResult(t *testing.T) {
 				if event.Type != "provider.tenant_erasure.completed" || event.TenantID != id {
 					t.Fatalf("retry appended an unexpected effect: %s %s", event.Type, event.TenantID)
 				}
+				body, requestID, err := eventprivacy.ParseOffboardConfirmation(event)
+				if err != nil {
+					t.Fatalf("expected a closed version-two acknowledgement without actor or customer data: %v", err)
+				}
+				original, ok, err := log.EventAtSequence(ctx, body.RequestSequence)
+				if err != nil || !ok || original.ID != requestID || original.Type != AuditTenantErasureRequested || original.TenantID != id {
+					t.Fatalf("acknowledgement did not name the original request: found=%v err=%v", ok, err)
+				}
+				erased, ok, err := log.EventAtSequence(ctx, body.OffboardSequence)
+				if err != nil || !ok || erased.Type != projections.EventTenantOffboarded || erased.TenantID != id {
+					t.Fatalf("acknowledgement did not name the customer's core erasure: found=%v err=%v", ok, err)
+				}
 				completions++
 				return nil
 			}); err != nil || completions != 1 {
@@ -245,7 +258,7 @@ func TestProviderOffboardHTTPRecoversAfterEraseBeforeResult(t *testing.T) {
 // deletion is invoked explicitly here to isolate receipt lifetime from the
 // still-separate Provider command wiring; this is not an installed journey.
 func TestProviderOffboardHTTPReceiptSurvivesCustomerErasure(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	ctx := events.ContextWithActor(t.Context(), events.Actor{Subject: "op-1", Roles: []string{"admin"}})
 	runtime := NewAuthorityRuntime(st, log)
 	projector := projections.New(st, runtime.ProjectionOptions...)

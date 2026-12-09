@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/ee/billing"
+	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -623,6 +624,10 @@ func (p *AuthorityProjection) applyOne(ctx context.Context, event eventspec.Even
 // keep EE and core projections all-or-nothing; normal inline/tail application
 // reaches it through Apply's short system-pool transaction.
 func (p *AuthorityProjection) ApplyTx(ctx context.Context, tx pgx.Tx, event eventspec.Event) error {
+	return p.applyTx(ctx, tx, event, false)
+}
+
+func (p *AuthorityProjection) applyTx(ctx context.Context, tx pgx.Tx, event eventspec.Event, retainedHistory bool) error {
 	if p == nil || p.store == nil {
 		return errors.New("provider: authority projection store is not configured")
 	}
@@ -640,18 +645,30 @@ func (p *AuthorityProjection) ApplyTx(ctx context.Context, tx pgx.Tx, event even
 	if !providerAuthorityEvent(event.Type) && !coreOffboard {
 		return nil
 	}
-	if event.SchemaVersion != 0 && event.SchemaVersion != eventspec.DefaultSchemaVersion {
+	confirmation := event.Type == AuditTenantErasureCompleted && event.SchemaVersion == 2
+	if !confirmation && event.SchemaVersion != 0 && event.SchemaVersion != eventspec.DefaultSchemaVersion {
 		return fmt.Errorf("provider: unsupported %s schema version %d", event.Type, event.SchemaVersion)
 	}
 	var payload AuthorityEvent
-	if err := json.Unmarshal(event.Data, &payload); err != nil {
+	if event.SensitiveErased {
+		// Only a pinned replay through the log's verified custody reader can
+		// supply this view. A caller-provided missing payload proves nothing.
+		if !retainedHistory || event.Protection == nil || len(event.Data) != 0 || event.Actor != nil || confirmation {
+			return ErrMutationConflict
+		}
+		if !coreOffboard {
+			// The protected customer's details have been destroyed. Its core
+			// offboard below still removes grants recorded before protection.
+			return nil
+		}
+	} else if err := json.Unmarshal(event.Data, &payload); err != nil {
 		return fmt.Errorf("provider: decode %s: %w", event.Type, err)
 	}
 	// Legacy provider events were audit-only payloads appended after a direct
 	// table mutation. They cannot rebuild state, but they must not brick an
 	// upgraded deployment. Bootstrap emits complete result events before this
 	// projection is registered; audit-only history is therefore ignored here.
-	if !coreOffboard && !payload.hasState() {
+	if !confirmation && !coreOffboard && !payload.hasState() {
 		return nil
 	}
 	if coreOffboard {
@@ -665,11 +682,17 @@ func (p *AuthorityProjection) ApplyTx(ctx context.Context, tx pgx.Tx, event even
 		if _, err := uuid.Parse(event.TenantID); err != nil {
 			return fmt.Errorf("provider: core tenant offboard has invalid tenant id: %w", err)
 		}
-		var deletion struct {
-			RowsDeleted int `json:"rows_deleted"`
+		if !event.SensitiveErased {
+			var deletion struct {
+				RowsDeleted int `json:"rows_deleted"`
+			}
+			if err := json.Unmarshal(event.Data, &deletion); err != nil {
+				return fmt.Errorf("provider: decode core tenant offboard: %w", err)
+			}
 		}
-		if err := json.Unmarshal(event.Data, &deletion); err != nil {
-			return fmt.Errorf("provider: decode core tenant offboard: %w", err)
+	} else if confirmation {
+		if _, _, err := eventprivacy.ParseOffboardConfirmation(event); err != nil {
+			return err
 		}
 	} else {
 		if err := validateAuthorityEvent(event, payload); err != nil {

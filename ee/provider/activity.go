@@ -11,7 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 const (
@@ -61,12 +63,37 @@ func (s eventLogActivitySource) ProviderActivity(ctx context.Context) ([]Provide
 		return nil, errors.New("provider: activity event log is not configured")
 	}
 	out := []ProviderActivity{}
-	requests := map[string]AuthorityEvent{}
+	type requestEvidence struct {
+		tenant   string
+		sequence uint64
+		command  *AuthorityEvent // absent after verified event-key destruction
+	}
+	requests := map[string]requestEvidence{}
 	states := map[string]string{}
+	offboards := map[string]uint64{}
 	claimedDomains := map[string]string{}
 	tenantDomains := map[string]string{}
 	apply := func(event events.Event) error {
+		if event.Type == projections.EventTenantOffboarded {
+			if err := projections.ValidateSchemaVersion(event); err != nil {
+				return err
+			}
+			offboards[event.TenantID] = event.Sequence
+			return nil
+		}
 		if !providerActivityEvent(event.Type) {
+			return nil
+		}
+		// The log returns an erased view only after verifying destruction of
+		// its own key. Retain its coordinates for the public receipt, without
+		// attributing an actor or a request body that no longer exists.
+		if event.SensitiveErased {
+			if event.Protection == nil || event.Actor != nil || len(event.Data) != 0 {
+				return ErrMutationConflict
+			}
+			if event.Type == AuditTenantErasureRequested && event.SchemaVersion == 1 {
+				requests[event.ID] = requestEvidence{tenant: event.TenantID, sequence: event.Sequence}
+			}
 			return nil
 		}
 		audit := decodeProviderAudit(event)
@@ -106,6 +133,23 @@ func (s eventLogActivitySource) ProviderActivity(ctx context.Context) ([]Provide
 				}
 			}
 		case AuditTenantErasureRequested, AuditTenantErasureFailed, AuditTenantErasureCompleted:
+			if event.Type == AuditTenantErasureCompleted && event.SchemaVersion == 2 {
+				body, id, err := eventprivacy.ParseOffboardConfirmation(event)
+				original, found := requests[id]
+				if err != nil || !found || original.tenant != event.TenantID || original.sequence != body.RequestSequence ||
+					offboards[event.TenantID] != body.OffboardSequence {
+					return ErrMutationConflict
+				}
+				if original.command != nil {
+					if original.command.Erasure.RegistrationAbsent {
+						return ErrMutationConflict
+					}
+					item.OperatorID, item.OperatorEmail = original.command.Audit.OperatorID, original.command.Audit.OperatorEmail
+				}
+				item.RequestEventID, item.OffboardState = id, "completed"
+				states[id] = "completed"
+				break
+			}
 			var command AuthorityEvent
 			if event.SchemaVersion != events.DefaultSchemaVersion || json.Unmarshal(event.Data, &command) != nil || validateAuthorityEvent(event, command) != nil {
 				return ErrMutationConflict
@@ -121,10 +165,11 @@ func (s eventLogActivitySource) ProviderActivity(ctx context.Context) ([]Provide
 				return ErrMutationConflict
 			}
 			if state == "pending" {
-				requests[requestID] = command
+				requests[requestID] = requestEvidence{tenant: event.TenantID, sequence: event.Sequence, command: &command}
 			} else {
-				original, found := requests[requestID]
-				if !found || original.Tenant.ID != event.TenantID || original.RequestBinding != command.RequestBinding ||
+				source, found := requests[requestID]
+				original := source.command
+				if !found || original == nil || original.Tenant.ID != event.TenantID || original.RequestBinding != command.RequestBinding ||
 					original.Audit.OperatorID != command.Audit.OperatorID ||
 					original.Erasure.RegistrationIdentity != command.Erasure.RegistrationIdentity ||
 					original.Erasure.RegistrationSequence != command.Erasure.RegistrationSequence ||
@@ -144,7 +189,7 @@ func (s eventLogActivitySource) ProviderActivity(ctx context.Context) ([]Provide
 			return err
 		}
 		types := append(make([]string, 0, len(providerAuthorityEventTypes)+1), providerAuthorityEventTypes...)
-		types = append(types, "provider.isolation.drill")
+		types = append(types, "provider.isolation.drill", projections.EventTenantOffboarded)
 		return s.log.ReplayTypesThrough(readCtx, 1, head, types, apply)
 	})
 	for i := range out {

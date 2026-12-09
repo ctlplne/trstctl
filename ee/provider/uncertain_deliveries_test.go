@@ -25,7 +25,7 @@ import (
 // A claimed tenant refuses the release class until it allows it; the provider
 // then lists and asks, but the tenant's own approval rule still decides.
 func TestProviderUncertainDeliveryNeedsTheReleaseClassOnAClaimedTenant(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("release-class")
 	projectTenantFixture(t, st, Tenant{ID: customer, Slug: "release-class", Name: "release-class", Status: TenantActive})
 	registerCoreCustomerFixture(t, st, log, customer)
@@ -71,7 +71,7 @@ func TestProviderUncertainDeliveryNeedsTheReleaseClassOnAClaimedTenant(t *testin
 // an independent customer administrator approves before the provider can erase.
 func TestProviderApprovedDeliveryReleaseUnblocksOffboarding(t *testing.T) {
 	ctx := t.Context()
-	st, log, sink := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+	st, log, sink := isolatedProviderFixture(t)
 	id := CustomerID("approved-delivery-offboard")
 	now := time.Now().UTC()
 	tenant := Tenant{ID: id, Slug: "approved-delivery-offboard", Name: "Snapshot customer", Status: TenantActive, CreatedAt: now, UpdatedAt: now}

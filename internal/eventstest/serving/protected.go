@@ -26,6 +26,9 @@ import (
 type LocalSource struct {
 	// DuplicateWindow can shorten broker deduplication for crash recovery tests.
 	DuplicateWindow time.Duration
+	// AuditRetentionFloor sets the operator's retention in this installation.
+	// A zero duration uses the ordinary deployment default.
+	AuditRetentionFloor time.Duration
 
 	store      *store.Store
 	config     config.Config
@@ -75,7 +78,11 @@ func (s *LocalSource) OpenForServer(t testing.TB, d *server.Deps) func() {
 		t.Fatal("local source requires its own database and audit key")
 	}
 	d.AuditSigningKey = s.audit
-	closeSource, err := d.OpenLocalProjectionSource(t.Context(), &s.config, s.deployment, s.DuplicateWindow)
+	cfg := s.config
+	if s.AuditRetentionFloor > 0 {
+		cfg.Privacy.EventProtection.AuditRetentionFloor = s.AuditRetentionFloor.String()
+	}
+	closeSource, err := d.OpenLocalProjectionSource(t.Context(), &cfg, s.deployment, s.DuplicateWindow)
 	if err != nil {
 		t.Fatal(err)
 	}

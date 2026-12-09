@@ -25,7 +25,7 @@ import (
 func TestProviderStatusRefusesClaimedRemoteWork(t *testing.T) {
 	for _, action := range []string{"suspend", "offboard"} {
 		t.Run(action, func(t *testing.T) {
-			st, log, runtimeSink := authorityReplayFixture(t)
+			st, log, runtimeSink := isolatedProviderFixture(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			id := CustomerID("remote-in-flight-" + action)
@@ -113,7 +113,7 @@ func TestProviderStatusRefusesClaimedRemoteWork(t *testing.T) {
 func TestProviderStatusRefusesUncertainControlPlaneDelivery(t *testing.T) {
 	for _, action := range []string{"suspend", "offboard"} {
 		t.Run(action, func(t *testing.T) {
-			st, log, runtimeSink := authorityReplayFixture(t)
+			st, log, runtimeSink := isolatedProviderFixture(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			id := CustomerID("native-uncertain-" + action)

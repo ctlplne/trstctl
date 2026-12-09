@@ -13,7 +13,7 @@ import (
 )
 
 func TestProviderProvisionSerializesLicensedTenantBand(t *testing.T) {
-	st, log, sink := isolatedTemplateFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	firstID := CustomerID("licensed-first")
 	secondID := CustomerID("licensed-second")
 	entered := make(chan struct{})
@@ -80,7 +80,7 @@ func TestProviderProvisionSerializesLicensedTenantBand(t *testing.T) {
 }
 
 func TestProviderProvisionReplaysAdmittedCustomerAtBandLimit(t *testing.T) {
-	st, _, sink := isolatedTemplateFixture(t)
+	st, _, sink := isolatedProviderFixture(t)
 	id := CustomerID("licensed-replay")
 	svc := NewService(Config{License: providerLicense(t, 1), Store: NewPGStore(st), Mutations: sink,
 		Clock: fixedClock(), Delegations: fullyDelegated("op-1", id)})

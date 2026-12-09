@@ -32,7 +32,7 @@ func customerEventCount(t *testing.T, log *events.Log, tenantID, typ string) int
 // authorize chokepoint, with the refusal and the read left in the customer's
 // own event history.
 func TestCustomerPermissionsEnforcedFromTheReadModel(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("perm-e2e")
 	projectTenantFixture(t, st, Tenant{ID: customer, Slug: "perm-e2e", Name: "perm-e2e", Status: TenantActive})
 	registerCoreCustomerFixture(t, st, log, customer)

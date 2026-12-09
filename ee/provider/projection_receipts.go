@@ -161,7 +161,7 @@ func (p *AuthorityProjection) recoverHistory(ctx context.Context, log *events.Lo
 		}
 		if head != 0 {
 			if err := log.ReplayThrough(ctx, 1, head, func(event events.Event) error {
-				return p.ApplyTx(ctx, tx, event)
+				return p.applyTx(ctx, tx, event, true)
 			}); err != nil {
 				return err
 			}

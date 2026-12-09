@@ -13,13 +13,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 )
 
 func TestProviderCustomerSetupDistinguishesAccessFromEmptyInventory(t *testing.T) {
-	st, log, _ := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+	st, log, _ := isolatedProviderFixture(t)
 	ctx := t.Context()
 	id, neighbor := CustomerID("setup-pending"), CustomerID("setup-neighbor")
 	runtime := NewAuthorityRuntime(st, log)

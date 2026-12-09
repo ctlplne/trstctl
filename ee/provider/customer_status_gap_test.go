@@ -20,7 +20,7 @@ import (
 )
 
 func TestProviderRetainedSuspendDeniesCustomerBeforeProjection(t *testing.T) {
-	st, log, _ := authorityReplayFixture(t)
+	st, log, _ := isolatedProviderFixture(t)
 	ctx := context.Background()
 	id := uuid.NewString()
 	now := time.Now().UTC()

@@ -221,7 +221,15 @@ func (o *TenantOffboarder) executeQuiesced(ctx context.Context, service *Service
 			TenantID: tenantID, RegistrationIdentity: request.Erasure.RegistrationIdentity,
 		}
 		eraseCtx := events.ContextWithActor(ctx, request.Erasure.Actor)
-		_, err = o.orch.OffboardTenant(eraseCtx, command)
+		complete := func(proofCtx context.Context, confirmation events.Event) error {
+			if o.afterErase != nil {
+				if err := o.afterErase(); err != nil {
+					return fmt.Errorf("%w: %v", ErrMutationPersistence, err)
+				}
+			}
+			return o.recordRegisteredErasureCompletion(proofCtx, retained, request, confirmation)
+		}
+		err = o.orch.WithTenantOffboardConfirmation(eraseCtx, command, retained.ID, complete)
 		if errors.Is(err, ErrAuthorityRebuildRequired) {
 			// The core transaction has rolled back. Recover Provider's ordered
 			// prefix outside that transaction, then retry the exact core command.
@@ -230,7 +238,7 @@ func (o *TenantOffboarder) executeQuiesced(ctx context.Context, service *Service
 			if recoveryErr := o.mutations.projection.recoverOrdered(ctx, o.log); recoveryErr != nil {
 				return fmt.Errorf("%w: recover authority before tenant erasure: %v", ErrMutationPersistence, recoveryErr)
 			}
-			_, err = o.orch.OffboardTenant(eraseCtx, command)
+			err = o.orch.WithTenantOffboardConfirmation(eraseCtx, command, retained.ID, complete)
 		}
 		if errors.Is(err, orchestrator.ErrIdempotencyConflict) {
 			if recordErr := o.recordErasureConflict(ctx, retained, request, service.clock()); recordErr != nil {
@@ -241,11 +249,6 @@ func (o *TenantOffboarder) executeQuiesced(ctx context.Context, service *Service
 		if err != nil {
 			return fmt.Errorf("%w: complete tenant erasure: %w", ErrMutationPersistence, err)
 		}
-		if o.afterErase != nil {
-			if err := o.afterErase(); err != nil {
-				return fmt.Errorf("%w: %v", ErrMutationPersistence, err)
-			}
-		}
-		return o.recordErasureCompletion(ctx, retained, request, service.clock())
+		return nil
 	})
 }

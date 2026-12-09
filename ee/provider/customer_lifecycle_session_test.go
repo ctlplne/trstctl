@@ -20,7 +20,7 @@ import (
 )
 
 func TestProviderSuspensionCannotOutliveItsServiceSession(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t)
+	st, log, sink := isolatedProviderFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	id := CustomerID("lifecycle-session-loss")

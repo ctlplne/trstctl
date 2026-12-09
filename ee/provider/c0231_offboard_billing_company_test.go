@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 )
@@ -20,7 +19,7 @@ import (
 // a never-enrolled customer removes its provider_billing_companies mapping, so the
 // mapping is not inherited by a customer later provisioned under the same slug.
 func TestC0231OffboardUnregisteredDeletesBillingCompany(t *testing.T) {
-	st, log, sink := authorityReplayFixture(t, events.WithRequiredPrivacyEventPolicies())
+	st, log, sink := isolatedProviderFixture(t)
 	ctx := t.Context()
 	id := CustomerID("c0231-billing-company")
 	now := time.Now().UTC()
