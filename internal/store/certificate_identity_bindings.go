@@ -37,45 +37,44 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 		if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
 			return err
 		}
+		// Decode the fixed prefix on this page's request keys. A join on the
+		// stored destination and idempotency key can discard unrelated jobs
+		// before fetching their payloads. Parse only the matched payloads.
 		rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
-            SELECT id, fingerprint, issuance_idempotency_key FROM certificates
-            WHERE tenant_id=$1 AND id=ANY($2::uuid[])
-        ), retained_transitions AS MATERIALIZED (
-            SELECT identity_id, CASE event_type
-             WHEN 'identity.issued' THEN 'issue:transition:' || idempotency_key
-             WHEN 'identity.renewing' THEN 'renew:transition:' || idempotency_key END AS request_key
-            FROM identity_transitions WHERE tenant_id=$1 AND idempotency_key <> ''
-             AND event_type IN ('identity.issued','identity.renewing')
-        ), retained_jobs AS MATERIALIZED (
-            SELECT id::text AS job_id, destination, required_agent_role, payload,
-             CASE destination WHEN 'ca.issue' THEN 'issue:' || idempotency_key
-              WHEN 'ca.renew' THEN 'renew:' || idempotency_key END AS request_key
-            FROM outbox WHERE tenant_id=$1 AND destination IN ('ca.issue','ca.renew','endpoint.renew')
-        ), matching_jobs AS MATERIALIZED (
-            SELECT c.id AS certificate_id, j.payload FROM selected c
-            JOIN retained_jobs j ON c.issuance_idempotency_key=j.request_key
-            WHERE j.destination IN ('ca.issue','ca.renew')
-            UNION ALL
-            SELECT c.id, j.payload FROM selected c
-            JOIN retained_jobs j ON j.destination='endpoint.renew'
-             AND j.required_agent_role='host'
-             AND `+agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.job_id")+`
-        ), bindings AS MATERIALIZED (
-            SELECT c.id AS certificate_id, t.identity_id::text FROM selected c
-            JOIN retained_transitions t ON c.issuance_idempotency_key=t.request_key
-            UNION ALL
-            SELECT c.id, r.identity_id::text FROM selected c
-            JOIN connector_delivery_receipts r ON r.tenant_id=$1 AND r.fingerprint=c.fingerprint
-            WHERE r.identity_id IS NOT NULL AND (
-             (r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
-             OR (r.destination='connector.rollback' AND r.status='rolled_back'))
-            UNION ALL
-            SELECT j.certificate_id, convert_from(j.payload,'UTF8')::jsonb->>'identity_id' FROM matching_jobs j
-        )
-        , eligible_identities AS MATERIALIZED (SELECT id::text AS id FROM identities WHERE tenant_id=$1 AND kind IN ('x509_certificate','x509'))
-        SELECT DISTINCT b.certificate_id::text, i.id FROM bindings b
-        JOIN eligible_identities i ON i.id=b.identity_id
-        ORDER BY b.certificate_id::text, i.id::text`, tenantID, certificateIDs)
+			SELECT id, fingerprint, issuance_idempotency_key FROM certificates
+			WHERE tenant_id=$1 AND id=ANY($2::uuid[])
+		), matching_jobs AS MATERIALIZED (
+			SELECT c.id AS certificate_id, j.payload FROM selected c
+			JOIN outbox j ON j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew')
+			 AND j.destination = CASE
+			      WHEN starts_with(c.issuance_idempotency_key,'issue:') THEN 'ca.issue'
+			      WHEN starts_with(c.issuance_idempotency_key,'renew:') THEN 'ca.renew' END
+			 AND j.idempotency_key = substr(c.issuance_idempotency_key, length('issue:')+1)
+			UNION ALL
+			SELECT c.id, j.payload FROM selected c
+			JOIN outbox j ON j.tenant_id=$1 AND j.destination='endpoint.renew'
+			 AND j.required_agent_role='host'
+			 AND `+agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.id::text")+`
+		), bindings AS MATERIALIZED (
+			SELECT c.id AS certificate_id, t.identity_id::text FROM selected c
+			JOIN identity_transitions t ON t.tenant_id=$1 AND t.idempotency_key <> ''
+			 AND t.event_type IN ('identity.issued','identity.renewing')
+			 AND t.event_type = CASE
+			      WHEN starts_with(c.issuance_idempotency_key,'issue:transition:') THEN 'identity.issued'
+			      WHEN starts_with(c.issuance_idempotency_key,'renew:transition:') THEN 'identity.renewing' END
+			 AND t.idempotency_key = substr(c.issuance_idempotency_key, length('issue:transition:')+1)
+			UNION ALL
+			SELECT c.id, r.identity_id::text FROM selected c
+			JOIN connector_delivery_receipts r ON r.tenant_id=$1 AND r.fingerprint=c.fingerprint
+			WHERE r.identity_id IS NOT NULL AND (
+			 (r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
+			 OR (r.destination='connector.rollback' AND r.status='rolled_back'))
+			UNION ALL
+			SELECT j.certificate_id, convert_from(j.payload,'UTF8')::jsonb->>'identity_id' FROM matching_jobs j
+		)
+		SELECT DISTINCT b.certificate_id::text, i.id::text FROM bindings b
+		JOIN identities i ON i.tenant_id=$1 AND i.kind IN ('x509_certificate','x509') AND i.id::text=b.identity_id
+		ORDER BY b.certificate_id::text, i.id::text`, tenantID, certificateIDs)
 		if err != nil {
 			return err
 		}

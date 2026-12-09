@@ -646,8 +646,10 @@ func addCertificateIdentityBindings(ctx context.Context, st *store.Store, tenant
 		if err != nil {
 			return fmt.Errorf("graph: resolve certificate identity bindings: %w", err)
 		}
-		for certificate, identities := range bindings {
-			for _, identity := range identities {
+		// Insert in inventory order so repeated reads of the same page
+		// serialize the same binding edges. The store orders each identity list.
+		for _, certificate := range ids {
+			for _, identity := range bindings[certificate] {
 				target := credentialID("id", identity)
 				if _, ok := g.Node(target); !ok {
 					return fmt.Errorf("graph: identity inventory changed while resolving certificate bindings; reload the graph")

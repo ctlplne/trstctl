@@ -43,6 +43,7 @@ func TestCertificateIdentityBindingsRequireExactTenantEvidence(t *testing.T) {
 	}
 	first := makeCert("issue:transition:first")
 	renewed := makeCert("renew:transition:renewed")
+	retried := makeCert("renew:transition:renewed:attempt:2")
 	unbound := makeCert("unbound")
 	delivered := makeCert("delivered")
 	legacy := makeCert("issue:legacy")
@@ -52,9 +53,14 @@ func TestCertificateIdentityBindingsRequireExactTenantEvidence(t *testing.T) {
 		if _, err := tx.Exec(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key) VALUES($1,'unrelated.binary',$2,'opaque')`, tenantA, []byte{0xff, 0x00}); err != nil {
 			return err
 		}
-		for n, key := range []string{"first", "renewed"} {
+		// A malformed job in the right lane belongs to a different request.
+		// It must never be decoded to answer a binding for this page.
+		if _, err := tx.Exec(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key) VALUES($1,'ca.issue',$2,'unmatched')`, tenantA, []byte{0xff}); err != nil {
+			return err
+		}
+		for n, key := range []string{"first", "renewed", "renewed:attempt:2"} {
 			event := "identity.issued"
-			if n == 1 {
+			if n > 0 {
 				event = "identity.renewing"
 			}
 			if err := s.AppendIdentityTransitionTx(ctx, tx, tenantA, store.IdentityTransition{IdentityID: firstID, Seq: uint64(n + 1), FromState: "requested", ToState: "issued", EventType: event, IdempotencyKey: key, OccurredAt: time.Now()}); err != nil {
@@ -82,12 +88,12 @@ func TestCertificateIdentityBindingsRequireExactTenantEvidence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{first.ID, renewed.ID, unbound.ID, delivered.ID, legacy.ID, host.ID}
+	ids := []string{first.ID, renewed.ID, retried.ID, unbound.ID, delivered.ID, legacy.ID, host.ID}
 	got, err := s.CertificateIdentityBindings(ctx, tenantA, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{first.ID: {firstID}, renewed.ID: {firstID}, delivered.ID: {firstID}, legacy.ID: {secondID}, host.ID: {secondID}}
+	want := map[string][]string{first.ID: {firstID}, renewed.ID: {firstID}, retried.ID: {firstID}, delivered.ID: {firstID}, legacy.ID: {secondID}, host.ID: {secondID}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("bindings=%v, want %v", got, want)
 	}
@@ -127,6 +133,16 @@ func assertCertificateImpactBindings(t *testing.T, s *store.Store, tenant string
 	g, err := graph.Build(t.Context(), s, tenant)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var previousCertificate, previousIdentity string
+	for _, edge := range g.Edges() {
+		if edge.Type != graph.EdgeBoundToIdentity {
+			continue
+		}
+		if edge.From < previousCertificate || (edge.From == previousCertificate && edge.To <= previousIdentity) {
+			t.Fatalf("binding edges out of inventory order: %s -> %s after %s -> %s", edge.From, edge.To, previousCertificate, previousIdentity)
+		}
+		previousCertificate, previousIdentity = edge.From, edge.To
 	}
 	for certificate, identities := range bindings {
 		got := map[string]bool{}
