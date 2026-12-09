@@ -837,6 +837,57 @@ docker compose -f deploy/docker/docker-compose.yml exec -T trstctl \
 Running an unconfigured host binary can bootstrap a different local datastore;
 it does not recover the Compose deployment.
 
+### Back up and verify the deployment encryption key
+
+Run `trstctl admin key-backup` as the control-plane service account from the
+service's working directory, with its configuration. The command opens the
+existing 32-byte key at `secrets.kek_file` (`TRSTCTL_SECRETS_KEK_FILE`).
+The default is `data/secrets/kek.bin`. Choose a new kit filename in an
+owner-only directory and enter a separate recovery passphrase at the prompt.
+
+```sh
+trstctl admin key-backup create --kit ./trstctl-deployment-key.jwe
+trstctl admin key-backup verify --kit ./trstctl-deployment-key.jwe
+```
+
+Verification opens the encrypted kit, compares the recovered key with the
+active deployment key, and prints the SHA-256 digest of the encrypted file.
+Save that digest. Copy the kit to separate recovery storage, read it back,
+and compare its SHA-256 digest with the one the command printed. Keep the
+passphrase in separate recovery storage. For automation, the command also
+accepts `--passphrase-file` pointing to an owner-only file containing one
+line of 16 to 1,024 bytes. Creating or restoring a kit requires a new output
+filename so a retry preserves the previous file.
+
+For the evaluation Compose installation, run from the checkout and use the
+same project and Compose files that started the control plane. The example
+uses the default project. Inside the container the key is at
+`/data/secrets/kek.bin`. The last command below copies only the encrypted kit.
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml exec trstctl /usr/local/bin/trstctl admin key-backup create --kit /data/trstctl-deployment-key.jwe
+docker compose -f deploy/docker/docker-compose.yml exec trstctl /usr/local/bin/trstctl admin key-backup verify --kit /data/trstctl-deployment-key.jwe
+docker compose -f deploy/docker/docker-compose.yml cp trstctl:/data/trstctl-deployment-key.jwe ./trstctl-deployment-key.jwe
+```
+
+After copying the kit to recovery storage, use `sha256sum` on Linux or
+`shasum -a 256` on macOS to check the saved copy against the verification
+digest. Then select **I stored and verified the backup** in setup. The browser
+sends the administrator's confirmation. The host handles all key material.
+
+During recovery, restore into a new file inside a private directory on the
+replacement host. This step works offline with the kit and its passphrase.
+
+```sh
+trstctl admin key-backup restore --kit ./trstctl-deployment-key.jwe --out ./recovered-kek.bin
+```
+
+Give the service account custody of the recovered file and configure
+`secrets.kek_file` to use it before starting the recovered installation.
+The kit recovers the file-backed deployment key. Restore PostgreSQL, the event
+log, signer keystore, and any separate signer or tenant wrapping keys from
+their corresponding backups.
+
 ### Recover the built-in administrator sign-in
 
 If the first administrator is locked out or forgot the passphrase, run this on

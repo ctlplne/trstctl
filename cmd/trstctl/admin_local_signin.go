@@ -17,8 +17,10 @@ import (
 const adminLocalSigninUsage = "usage: trstctl admin local-signin reset <username>"
 
 // runAdmin serves `trstctl admin ...`, the host-side administration commands.
-// Today: `admin local-signin reset <username>`.
 func runAdmin(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "key-backup" {
+		return runKeyBackup(args[1:], getenv, stdout, stderr)
+	}
 	if len(args) < 2 || args[0] != "local-signin" || args[1] != "reset" || len(args) != 3 {
 		return errors.New(adminLocalSigninUsage)
 	}
