@@ -17,7 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
@@ -33,9 +32,11 @@ import (
 	"trstctl.com/trstctl/internal/agentid/verify"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	coreorch "trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/signing"
 	corestore "trstctl.com/trstctl/internal/store"
@@ -502,11 +503,16 @@ func newHarness(t *testing.T, tenant string) *harness {
 		t.Fatalf("migrate store: %v", err)
 	}
 
-	log, err := eventstest.OpenFixture(ctx, config.NATS{
+	deployment, err := kek.LoadOrCreate(filepath.Join(t.TempDir(), "deployment.kek"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(deployment.Destroy)
+	log, err := serving.Open(ctx, config.NATS{
 		Mode:       config.NATSEmbedded,
 		StoreDir:   filepath.Join(t.TempDir(), "nats"),
 		SyncAlways: true,
-	})
+	}, st, deployment)
 	if err != nil {
 		t.Fatalf("events.Open embedded NATS: %v", err)
 	}

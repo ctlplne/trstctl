@@ -20,7 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
@@ -31,6 +30,8 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/kek"
+	"trstctl.com/trstctl/internal/crypto/seal"
 	eedecommission "trstctl.com/trstctl/internal/decommission"
 	"trstctl.com/trstctl/internal/decommission/aggregate"
 	"trstctl.com/trstctl/internal/decommission/depstate"
@@ -45,6 +46,7 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/signing"
@@ -622,7 +624,8 @@ func TestVDEC_Restart_ReprotectResumesIdempotent(t *testing.T) {
 }
 
 type harness struct {
-	ctx context.Context
+	deployment *seal.LocalKEK
+	ctx        context.Context
 
 	tenant         string
 	keyID          string
@@ -695,6 +698,11 @@ func newHarness(t *testing.T) *harness {
 		kekFile:        filepath.Join(t.TempDir(), "signer.kek"),
 		authFile:       filepath.Join(t.TempDir(), "signer-auth.bin"),
 	}
+	h.deployment, err = kek.LoadOrCreate(filepath.Join(t.TempDir(), "deployment.kek"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.deployment.Destroy)
 	h.approval, err = signing.LoadOrCreateAuthorizer(h.authFile)
 	if err != nil {
 		t.Fatalf("load signer approval authority: %v", err)
@@ -1068,11 +1076,11 @@ func assertOfflineVerdict(t *testing.T, flow retireFlow) {
 
 func (h *harness) openEventLog(t *testing.T) {
 	t.Helper()
-	log, err := eventstest.OpenFixture(h.ctx, config.NATS{
+	log, err := serving.Open(h.ctx, config.NATS{
 		Mode:       config.NATSEmbedded,
 		StoreDir:   h.natsDir,
 		SyncAlways: true,
-	})
+	}, h.store, h.deployment)
 	if err != nil {
 		t.Fatalf("events.Open embedded NATS: %v", err)
 	}
