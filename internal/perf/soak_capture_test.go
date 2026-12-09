@@ -4,6 +4,7 @@ package perf
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,7 @@ func (fixedSoakSampler) NormalizeSoakSample(sample SoakSample) SoakSample {
 	sample.OpenFDs = 64
 	sample.P95MS = 40
 	sample.P99MS = 80
+	sample.P95HotPath, sample.P99HotPath = "", "" // The test sampler supplies these latency values.
 	return sample
 }
 
@@ -117,6 +119,30 @@ func TestSoakWindowCountsWorkTowardItsInterval(t *testing.T) {
 		if got := soakWindowDelay(step, c.work); got != c.idle {
 			t.Errorf("after %s of work: idle %s, want %s", c.work, got, c.idle)
 		}
+	}
+}
+
+func TestInterruptedSoakRetainsOnlyCompletedPairedWindows(t *testing.T) {
+	stop := errors.New("cannot record more windows")
+	var windows []SoakWindow
+	probe := fixedSoakSampler{snapshot: SoakMetricSnapshot{StorageBytes: 64 << 20, DBPoolSize: 16, OutboxLagItems: 4}}
+	series, err := CaptureSoakSeries(SoakCaptureOptions{
+		Samples: 3, LoadSamples: 1, BacklogProbe: probe,
+		OnSample: func(w SoakWindow) error {
+			if w.Completed == 2 {
+				return stop
+			}
+			windows = append(windows, w)
+			return nil
+		},
+	})
+	if !errors.Is(err, stop) || !strings.Contains(err.Error(), "window 2/3") || len(series.Samples) != 0 || len(windows) != 1 {
+		t.Fatalf("unexpected completion: err=%v, samples=%d, recorded=%d", err, len(series.Samples), len(windows))
+	}
+	w := windows[0]
+	if w.Completed != 1 || w.Total != 3 || w.Controlled == nil || w.Controlled.T != w.Serving.T || w.Controlled.OutboxLagItems != 4 ||
+		w.Serving.IssuanceRequests != 1 || w.Serving.P95HotPath == "" || w.Serving.P99HotPath == "" {
+		t.Fatalf("incomplete or unpaired diagnostic: %+v", w)
 	}
 }
 

@@ -204,3 +204,30 @@ func TestControlledBacklogAndServingWindowsEachEnforceTheThresholds(t *testing.T
 		t.Fatal("accepted mismatched control window")
 	}
 }
+
+func TestServingCaptureMatchesRequestedWorkload(t *testing.T) {
+	serving := perf.SyntheticHealthySeries(3, time.Minute)
+	for i := range serving {
+		serving[i].IssuanceRequests = 8
+	}
+	sf := seriesFile{Source: perf.ServingSoakSource, Samples: serving, ControlledBacklog: append([]perf.SoakSample(nil), serving...)}
+	if err := sf.checkServingCapture(3, 8); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		windows, load int
+	}{
+		{"two missing windows", 5, 8}, {"wrong request count", 3, 160}, {"missing expected windows", 0, 8}, {"missing expected load", 3, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := sf.checkServingCapture(tc.windows, tc.load); err == nil {
+				t.Fatal("accepted a different workload")
+			}
+		})
+	}
+	sf.ControlledBacklog[1].IssuanceRequests--
+	if err := sf.checkServingCapture(3, 8); err == nil {
+		t.Fatal("accepted mismatched control workload")
+	}
+}

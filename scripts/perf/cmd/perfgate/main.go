@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"trstctl.com/trstctl/internal/perf"
 )
@@ -57,8 +58,24 @@ func main() {
 		}
 	}
 	if !report.Summary.OK {
-		fail("perf gate failed: %d of %d hot paths missed SLO", report.Summary.Failed, report.Summary.HotPaths)
+		fail("%s", failureSummary(report))
 	}
+}
+
+func failureSummary(report perf.Report) string {
+	var msg strings.Builder
+	measured := report.Summary.Measurements
+	if measured == 0 {
+		measured = len(report.Results)
+	} // A smoke run measures each route once.
+	fmt.Fprintf(&msg, "perf gate failed: %d of %d measurements missed SLO across %d hot paths", report.Summary.Failed, measured, report.Summary.HotPaths)
+	for _, result := range report.Results {
+		if result.Met {
+			continue
+		}
+		fmt.Fprintf(&msg, "\n  %s: %s", strings.TrimSpace(result.Phase+" "+result.HotPath), strings.Join(result.Failures, ", "))
+	}
+	return msg.String()
 }
 
 func runProfile(profile string, samples int, observations map[string]perf.Observation) (perf.Report, error) {

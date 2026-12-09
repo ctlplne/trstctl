@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3996 annotated sites across 35 rules. Each row is
+3995 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1845,9 +1845,9 @@ not this file.
 | `internal/tsa/fuzz_test.go:137` | crafted DER length bytes for fuzz corpus (CWE-190) |
 | `internal/uncertain/uncertain.go:88` | bounded above (CWE-190) |
 | `internal/uncertain/uncertain.go:97` | a row ID is positive (CWE-190) |
-| `scripts/perf/cmd/soakcapture/main.go:260` | bounded value packing in a developer tool, not a served binary (CWE-190) |
-| `scripts/perf/cmd/soakcapture/main.go:261` | bounded value packing in a developer tool, not a served binary (CWE-190) |
-| `scripts/perf/cmd/soakcapture/main.go:431` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/soakcapture/main.go:276` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/soakcapture/main.go:277` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/soakcapture/main.go:448` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `scripts/perf/cmd/spineburst/main.go:668` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `scripts/perf/cmd/spineburst/main.go:669` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `scripts/perf/cmd/spineburst/main.go:693` | bounded value packing in a developer tool, not a served binary (CWE-190) |
@@ -2545,7 +2545,7 @@ not this file.
 | `internal/tsa/http_test.go:75` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/tsa/tsa_rfc3161_test.go:128` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `scripts/perf/cmd/perfgate/main_test.go:28` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `scripts/perf/cmd/soakcapture/main_test.go:66` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `scripts/perf/cmd/soakcapture/main_test.go:69` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `scripts/perf/cmd/soakgate/main_test.go:133` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/connector_substrate_test.go:114` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/external_ca_substrate_test.go:168` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2569,7 +2569,7 @@ not this file.
 | `tools/trstctllint/repo_selftest_test.go:111` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/trstctllint/repo_selftest_test.go:177` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 
-### G301 — CWE-276 Incorrect default permissions (directory) (67 sites)
+### G301 — CWE-276 Incorrect default permissions (directory) (66 sites)
 
 | Location | Reason |
 |---|---|
@@ -2631,10 +2631,9 @@ not this file.
 | `internal/trustbundlecmd/trustbundlecmd.go:98` | build-time output path named by the image build (CWE-22) |
 | `internal/tsa/http_test.go:103` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `scripts/perf/cmd/capacitycalibrate/main.go:137` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
-| `scripts/perf/cmd/perfgate/main.go:52` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `scripts/perf/cmd/perfgate/main.go:53` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/scalegate/main.go:52` | developer tool writing a run receipt; the mode is intentional (CWE-276) |
-| `scripts/perf/cmd/soakcapture/main.go:83` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
-| `scripts/perf/cmd/soakgate/main.go:160` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `scripts/perf/cmd/soakgate/main.go:188` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/spineburst/main.go:171` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/dodcensus/main.go:1343` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/pqclab/main.go:455` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
@@ -3575,8 +3574,8 @@ not this file.
 | `internal/webui/source_digest_test.go:63` | console build inputs inside the repository (CWE-22) |
 | `internal/webui/source_digest_test.go:70` | fixed repository path (CWE-22) |
 | `scripts/perf/cmd/capacitycalibrate/main.go:343` | developer tool reading the repo paths it is pointed at (CWE-22) |
-| `scripts/perf/cmd/soakcapture/main_test.go:77` | test reads its own fixture/tempdir path (CWE-22) |
-| `scripts/perf/cmd/soakgate/main.go:170` | developer tool reading the repo paths it is pointed at (CWE-22) |
+| `scripts/perf/cmd/soakcapture/main_test.go:80` | test reads its own fixture/tempdir path (CWE-22) |
+| `scripts/perf/cmd/soakgate/main.go:198` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `scripts/perf/cmd/soakgate/main_test.go:56` | test reads its own fixture/tempdir path (CWE-22) |
 | `scripts/perf/cmd/soakgate/main_test.go:139` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/cbomcoveragedoc/main.go:66` | operator/CI-supplied path to this repo's own generated page (CWE-22) |
@@ -3830,10 +3829,10 @@ not this file.
 | `scripts/gen-terraform-provider-routes/main.go:92` | generated Go source committed to the repo; world-readable by design (CWE-276) |
 | `scripts/perf/cmd/capacitycalibrate/main.go:140` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/capacitycalibrate/main_test.go:183` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `scripts/perf/cmd/perfgate/main.go:55` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `scripts/perf/cmd/perfgate/main.go:56` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/scalegate/main.go:55` | developer tool writing a run receipt; the mode is intentional (CWE-276) |
-| `scripts/perf/cmd/soakcapture/main.go:86` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
-| `scripts/perf/cmd/soakgate/main.go:163` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `scripts/perf/cmd/soakcapture/main.go:102` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `scripts/perf/cmd/soakgate/main.go:191` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/spineburst/main.go:174` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/dodcensus/proof/artifact_watch_linux_test.go:65` | private test fixture (CWE-276) |
 | `tools/dodcensus/proof/artifact_watch_linux_test.go:91` | private test fixture (CWE-276) |

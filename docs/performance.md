@@ -119,6 +119,12 @@ consumer checkpoint. Outbox lag counts this tenant’s pending and processing jo
 Storage includes PostgreSQL database bytes and JetStream bytes. Signer restarts
 come from the supervisor of the child that signs the certificates. RSS is the
 operating system’s resident memory reading for the control process.
+Each window names the served routes that supplied its p95 and p99. When
+capture writes a series file, it also writes each completed window to
+`<series-file>.windows.jsonl`. A failed or interrupted job retains those
+measurements for diagnosis. CI checks the completed series against its
+requested window count and measured issuances per window before grading
+the trends.
 
 A separate database and stream keep a controlled backlog for the same workload
 windows. Its readings are in `controlled_backlog`. Both series include the

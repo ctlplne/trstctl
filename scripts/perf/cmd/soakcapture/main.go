@@ -51,15 +51,34 @@ func main() {
 		Step:        time.Duration(*stepSec) * time.Second,
 		LoadSamples: *loadSamples,
 		Sleep:       !*noSleep,
-		OnSample: func(completed, total int, sample perf.SoakSample) {
-			if completed == 1 || completed%10 == 0 || completed == total {
-				fmt.Fprintf(os.Stderr, "soak window %d/%d at %s: %d issuances, %.3f/s, p95 %.3f ms, p99 %.3f ms, projection lag %.0f, outbox lag %.0f\n",
-					completed, total, sample.T.UTC().Format(time.RFC3339), sample.IssuanceRequests,
-					sample.IssuanceRatePerSecond, sample.P95MS, sample.P99MS, sample.ProjectionLagEvents, sample.OutboxLagItems)
-			}
-		},
+	}
+	var windowLog *os.File
+	if *out != "" {
+		if err := os.MkdirAll(filepath.Dir(*out), 0o750); err != nil {
+			fail("create output dir: %v", err)
+		}
+		var err error
+		windowLog, err = os.OpenFile(*out+".windows.jsonl", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			fail("open soak window log: %v", err)
+		}
+	}
+	options.OnSample = func(window perf.SoakWindow) error {
+		sample := window.Serving
+		fmt.Fprintf(os.Stderr, "soak window %d/%d at %s: %d issuances, %.3f/s, p95 %.3f ms (%s), p99 %.3f ms (%s), projection lag %.0f, outbox lag %.0f\n",
+			window.Completed, window.Total, sample.T.UTC().Format(time.RFC3339), sample.IssuanceRequests,
+			sample.IssuanceRatePerSecond, sample.P95MS, sample.P95HotPath, sample.P99MS, sample.P99HotPath, sample.ProjectionLagEvents, sample.OutboxLagItems)
+		if windowLog == nil {
+			return nil
+		}
+		return json.NewEncoder(windowLog).Encode(window)
 	}
 	series, err := captureConfiguredSeries(options)
+	if windowLog != nil {
+		if closeErr := windowLog.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}
 	if err != nil {
 		fail("capture soak series: %v", err)
 	}
@@ -79,9 +98,6 @@ func main() {
 			fail("write stdout: %v", err)
 		}
 		return
-	}
-	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil { // #nosec G301 -- developer tool writing repo/dist artifacts; the mode is intentional (CWE-276)
-		fail("create output dir: %v", err)
 	}
 	if err := os.WriteFile(*out, data, 0o644); err != nil { // #nosec G306 -- developer tool writing repo/dist artifacts; the mode is intentional (CWE-276)
 		fail("write %s: %v", *out, err)
@@ -338,6 +354,7 @@ func (s *testSoakSampler) NormalizeSoakSample(sample perf.SoakSample) perf.SoakS
 	sample.OpenFDs = 64
 	sample.P95MS = 40
 	sample.P99MS = 80
+	sample.P95HotPath, sample.P99HotPath = "", "" // The test sampler supplies these latency values.
 	return sample
 }
 

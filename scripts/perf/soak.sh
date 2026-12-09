@@ -19,6 +19,7 @@ set -euo pipefail
 mode=""          # selftest-ok | selftest-fail | in
 in_path=""
 require_serving=false
+expect_shape=()
 out=""
 profile="soak"
 samples="${SOAK_SAMPLES:-120}"
@@ -29,12 +30,14 @@ usage() {
 usage: scripts/perf/soak.sh [--selftest-ok | --selftest-fail | --in <series.json>]
                             [--out <report.json>] [--profile NAME]
                             [--samples N] [--step-seconds S] [--require-serving-stack]
+                            [--expect-windows N --expect-load-samples N]
 EOF
 	exit 2
 }
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
+		--expect-windows|--expect-load-samples) expect_shape+=("$1" "${2:?expected a count}"); shift 2 ;;
 		--require-serving-stack) require_serving=true; shift ;;
 		--selftest-ok)   mode="selftest-ok"; shift ;;
 		--selftest-fail) mode="selftest-fail"; shift ;;
@@ -56,6 +59,9 @@ fi
 args=(./scripts/perf/cmd/soakgate --profile "$profile" --samples "$samples" --step-seconds "$step_seconds")
 if "$require_serving"; then
 	args+=(--require-serving-stack)
+fi
+if ((${#expect_shape[@]})); then
+	args+=("${expect_shape[@]}")
 fi
 case "$mode" in
 	selftest-ok)   args+=(--selftest-ok) ;;

@@ -45,6 +45,8 @@ type SoakSample struct {
 	StorageBytes        float64   `json:"storage_bytes"`         // gauge (monotonic growth expected)
 	P95MS               float64   `json:"p95_ms"`
 	P99MS               float64   `json:"p99_ms"`
+	P95HotPath          string    `json:"p95_hot_path,omitempty"`
+	P99HotPath          string    `json:"p99_hot_path,omitempty"`
 	// IssuanceRequests and IssuanceRatePerSecond are api.issuance's measured
 	// requests and throughput in this sample. They are recorded, never judged
 	// (owner note 2026-11-03, CI-L37): no threshold reads them.

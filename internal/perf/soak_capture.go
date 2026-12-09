@@ -5,7 +5,6 @@ package perf
 import (
 	"context"
 	"fmt"
-	"math"
 	"os"
 	"time"
 
@@ -27,7 +26,16 @@ type SoakCaptureOptions struct {
 	BacklogProbe SoakMetricSampler
 	// OnSample observes completed workload windows, including the last, before
 	// returning the complete series. No incomplete window reaches it.
-	OnSample func(completed, total int, sample SoakSample)
+	OnSample func(SoakWindow) error
+}
+
+// SoakWindow is a diagnostic record emitted as soon as both measurements
+// finish. A capture interrupted later retains the preceding windows.
+type SoakWindow struct {
+	Completed  int         `json:"completed_windows"`
+	Total      int         `json:"expected_windows"`
+	Serving    SoakSample  `json:"serving"`
+	Controlled *SoakSample `json:"controlled_backlog,omitempty"`
 }
 
 const ServingSoakSource = "served-routes+embedded-postgres+embedded-jetstream+outbox+metrics+signer-rpc/same-serving-stack"
@@ -137,20 +145,22 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 		}
 		sample, queueRejects, err := captureOneSoakSample(sampleTime, ops, opts.LoadSamples, sampler, opts.BacklogProbe)
 		if err != nil {
-			return SoakSeries{}, err
+			return SoakSeries{}, fmt.Errorf("window %d/%d: %w", i+1, opts.Samples, err)
 		}
 		queueRejectsTotal += queueRejects
 		if sample.QueueRejects < queueRejectsTotal {
 			sample.QueueRejects = queueRejectsTotal
 		}
+		var controlledWindow *SoakSample
 		if opts.BacklogProbe != nil {
 			probe, err := opts.BacklogProbe.CaptureSoakMetrics(0)
 			if err != nil {
-				return SoakSeries{}, fmt.Errorf("capture controlled backlog: %w", err)
+				return SoakSeries{}, fmt.Errorf("window %d/%d: capture controlled backlog: %w", i+1, opts.Samples, err)
 			}
 			controlled := sample.withSpineMetrics(probe)
 			controlled.QueueRejects = max(controlled.QueueRejects, queueRejectsTotal)
 			series.ControlledBacklog = append(series.ControlledBacklog, controlled)
+			controlledWindow = &controlled
 		}
 		if opts.Sampler == nil {
 			for _, pool := range pools.Stats() {
@@ -159,7 +169,10 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 		}
 		series.Samples = append(series.Samples, sample)
 		if opts.OnSample != nil {
-			opts.OnSample(len(series.Samples), opts.Samples, sample)
+			window := SoakWindow{Completed: i + 1, Total: opts.Samples, Serving: sample, Controlled: controlledWindow}
+			if err := opts.OnSample(window); err != nil {
+				return SoakSeries{}, fmt.Errorf("record window %d/%d: %w", i+1, opts.Samples, err)
+			}
 		}
 	}
 	return series, nil
@@ -180,6 +193,7 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 	defer phase.Close()
 
 	var p95, p99 float64
+	var p95Path, p99Path string
 	var projectionLag, issuanceRequests int
 	var issuanceRate float64
 	for _, slo := range HotPaths() {
@@ -191,8 +205,12 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 		if result.Errors > 0 {
 			return SoakSample{}, 0, fmt.Errorf("perf soak capture: %s produced %d errors: %v", slo.HotPath, result.Errors, result.Failures)
 		}
-		p95 = math.Max(p95, result.P95MS)
-		p99 = math.Max(p99, result.P99MS)
+		if result.P95MS > p95 || p95Path == "" {
+			p95, p95Path = result.P95MS, slo.HotPath
+		}
+		if result.P99MS > p99 || p99Path == "" {
+			p99, p99Path = result.P99MS, slo.HotPath
+		}
 		if slo.HotPath == "api.issuance" {
 			issuanceRequests, issuanceRate = result.Samples, result.ThroughputPerSecond
 		}
@@ -233,6 +251,8 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 		OpenFDs:    float64(rm.OpenFDs),
 		P95MS:      p95,
 		P99MS:      p99,
+		P95HotPath: p95Path,
+		P99HotPath: p99Path,
 		// Recorded only; no soak threshold reads them.
 		IssuanceRequests:      issuanceRequests,
 		IssuanceRatePerSecond: issuanceRate,

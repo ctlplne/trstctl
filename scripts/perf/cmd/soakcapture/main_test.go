@@ -3,7 +3,10 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,7 +72,7 @@ func TestSoakCaptureCommandWritesAnalyzerInput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("soakcapture failed: %v\n%s", err, out)
 	}
-	for _, progress := range []string{"soak window 1/3 at ", "soak window 3/3 at "} {
+	for _, progress := range []string{"soak window 1/3 at ", "soak window 2/3 at ", "soak window 3/3 at "} {
 		if !strings.Contains(string(out), progress) {
 			t.Fatalf("capture did not report completed workload: missing %q", progress)
 		}
@@ -84,6 +87,26 @@ func TestSoakCaptureCommandWritesAnalyzerInput(t *testing.T) {
 	}
 	if len(series.Samples) != 3 || series.Source == "" {
 		t.Fatalf("bad captured series: %+v", series)
+	}
+	log, err := fs.ReadFile(os.DirFS(dir), "series.json.windows.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := bufio.NewScanner(bytes.NewReader(log))
+	for i, sample := range series.Samples {
+		var window perf.SoakWindow
+		if !rows.Scan() {
+			t.Fatalf("missing log record %d: %v", i+1, rows.Err())
+		}
+		if err := json.Unmarshal(rows.Bytes(), &window); err != nil {
+			t.Fatal(err)
+		}
+		if window.Completed != i+1 || window.Total != 3 || window.Serving != sample {
+			t.Fatalf("log record %d differs from the completed measurement: %+v", i+1, window)
+		}
+	}
+	if rows.Scan() || rows.Err() != nil {
+		t.Fatalf("unexpected trailing window or read error: %v", rows.Err())
 	}
 	for _, want := range []string{"served-routes", "embedded-postgres", "embedded-jetstream", "outbox", "metrics", "signer-rpc"} {
 		if !strings.Contains(series.Source, want) {

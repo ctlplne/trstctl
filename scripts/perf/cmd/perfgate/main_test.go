@@ -113,7 +113,7 @@ func TestPerfGateRunsLiveProfile(t *testing.T) {
 
 func TestLiveProfileFailurePreservesFailedReceipt(t *testing.T) {
 	err := liveProfileFailure(perf.Report{
-		Summary: perf.Summary{HotPaths: 8, Failed: 1},
+		Summary: perf.Summary{HotPaths: 8, Measurements: 16, Failed: 1},
 		Results: []perf.Result{{
 			HotPath: "api.issuance",
 			Phase:   "peak",
@@ -125,7 +125,7 @@ func TestLiveProfileFailurePreservesFailedReceipt(t *testing.T) {
 	if err == nil {
 		t.Fatal("failed live profile returned no error")
 	}
-	for _, want := range []string{"1 of 8", "api.issuance", "peak", "51.00ms exceeds 50.00ms"} {
+	for _, want := range []string{"1 of 16 measurements missed SLO across 8 hot paths", "peak api.issuance: p50 51.00ms exceeds 50.00ms", "failure receipt:"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("failed live profile evidence missing %q:\n%s", want, err)
 		}
@@ -140,7 +140,7 @@ func liveProfileFailure(report perf.Report) error {
 	if err != nil {
 		return fmt.Errorf("encode failed live profile receipt: %w", err)
 	}
-	return fmt.Errorf("perfgate live failed: %d of %d hot paths missed SLO\nfailure receipt:\n%s", report.Summary.Failed, report.Summary.HotPaths, data)
+	return fmt.Errorf("%s\nfailure receipt:\n%s", failureSummary(report), data)
 }
 
 func TestRunProfileUsesSmokeLiveAndRejectsUnknownProfiles(t *testing.T) {

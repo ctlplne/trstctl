@@ -54,12 +54,17 @@ func main() {
 		samples        = flag.Int("samples", 120, "synthetic sample count for self-test modes")
 		stepSec        = flag.Int("step-seconds", 60, "synthetic inter-sample step for self-test modes")
 		requireServing = flag.Bool("require-serving-stack", false, "require paired serving-stack and controlled-backlog measurements")
+		expectWindows  = flag.Int("expect-windows", 0, "require this many completed workload windows")
+		expectLoad     = flag.Int("expect-load-samples", 0, "require this many measured issuances in each window")
 		printPretty    = flag.Bool("pretty", true, "pretty-print JSON")
 	)
 	flag.Parse()
 
 	if *requireServing && (*in == "" || *selftestOK || *selftestFail) {
 		fail("--require-serving-stack needs a captured input")
+	}
+	if (*expectWindows != 0 || *expectLoad != 0) && !*requireServing {
+		fail("workload expectations require --require-serving-stack")
 	}
 	if *selftestOK && *selftestFail {
 		fail("choose at most one of --selftest-ok / --selftest-fail")
@@ -86,8 +91,10 @@ func main() {
 		if err != nil {
 			fail("load series %s: %v", *in, err)
 		}
-		if *requireServing && (sf.Source != perf.ServingSoakSource || len(sf.ControlledBacklog) == 0) {
-			fail("capture lacks paired serving-stack and controlled-backlog measurements")
+		if *requireServing {
+			if err := sf.checkServingCapture(*expectWindows, *expectLoad); err != nil {
+				fail("%v", err)
+			}
 		}
 		controlled = sf.ControlledBacklog
 		series = sf.Samples
@@ -108,6 +115,27 @@ func main() {
 	if !report.Summary.OK {
 		fail("soak gate failed: %d of %d metrics breached (leak slope or SLO breach)", report.Summary.Breached, report.Summary.Metrics)
 	}
+}
+
+func (sf seriesFile) checkServingCapture(windows, load int) error {
+	if sf.Source != perf.ServingSoakSource || len(sf.ControlledBacklog) == 0 {
+		return fmt.Errorf("capture lacks paired serving-stack and controlled-backlog measurements")
+	}
+	if windows == 0 && load == 0 {
+		return nil
+	} // Historical paired captures can be read without a requested profile.
+	if windows < 2 || load < 1 {
+		return fmt.Errorf("expected workload needs at least two windows and one load sample per window")
+	}
+	if len(sf.Samples) != windows || len(sf.ControlledBacklog) != windows {
+		return fmt.Errorf("expected %d workload windows, got %d serving and %d controlled", windows, len(sf.Samples), len(sf.ControlledBacklog))
+	}
+	for i, sample := range sf.Samples {
+		if sample.IssuanceRequests != load || sf.ControlledBacklog[i].IssuanceRequests != load {
+			return fmt.Errorf("window %d: expected %d measured issuances, got %d serving and %d controlled", i+1, load, sample.IssuanceRequests, sf.ControlledBacklog[i].IssuanceRequests)
+		}
+	}
+	return nil
 }
 
 // Each row in the controlled series shares a workload window with one serving
