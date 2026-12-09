@@ -18,15 +18,17 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/kek"
+	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/reconcile/canon"
 	"trstctl.com/trstctl/internal/reconcile/digest"
@@ -219,9 +221,10 @@ type harness struct {
 	store  *corestore.Store
 	log    *events.Log
 
-	natsDir  string
-	outbox   *orchestrator.Outbox
-	recorder *witness.Recorder
+	deployment *seal.LocalKEK
+	natsDir    string
+	outbox     *orchestrator.Outbox
+	recorder   *witness.Recorder
 
 	quarantineState *quarantine.MemoryState
 	quarantineMgr   *quarantine.Manager
@@ -320,6 +323,12 @@ func newHarness(t *testing.T, tenant string) *harness {
 	}); err != nil {
 		t.Fatalf("WriteTrustBundle: %v", err)
 	}
+	deployment, err := kek.LoadOrCreate(filepath.Join(t.TempDir(), "deployment.kek"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(deployment.Destroy)
+	h.deployment = deployment
 	h.openEventLog(t)
 	h.startSigner(t)
 	h.restartControlPlane(t)
@@ -540,11 +549,11 @@ func (h *harness) completionRecords(t *testing.T, planes []planeState) []quarant
 
 func (h *harness) openEventLog(t *testing.T) {
 	t.Helper()
-	log, err := eventstest.OpenFixture(h.ctx, config.NATS{
+	log, err := serving.Open(h.ctx, config.NATS{
 		Mode:       config.NATSEmbedded,
 		StoreDir:   h.natsDir,
 		SyncAlways: true,
-	})
+	}, h.store, h.deployment)
 	if err != nil {
 		t.Fatalf("events.Open embedded NATS: %v", err)
 	}

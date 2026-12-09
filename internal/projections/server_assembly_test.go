@@ -136,7 +136,7 @@ func TestAssembledControlPlaneServesAndIssues(t *testing.T) {
 		t.Skip("assembles the control plane with a real signer child; skipped in -short")
 	}
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, _ := openRegisteredTenantLog(t, st)
 	prov, stop := startSignerChild(t)
 	defer stop()
 
@@ -222,7 +222,7 @@ func TestAssembledFailsClosedWhenSignerStops(t *testing.T) {
 		t.Skip("uses a real signer child; skipped in -short")
 	}
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, _ := openRegisteredTenantLog(t, st)
 	prov, stop := startSignerChild(t)
 
 	asm, err := server.Build(context.Background(), server.Deps{Store: st, Log: log, Signer: prov})
@@ -276,7 +276,7 @@ func TestAssembledPlatformCARefusesAnUnregisteredTenantCR042(t *testing.T) {
 // no enqueued external effect is lost (AN-6).
 func TestAssembledShutdownDrainsOutbox(t *testing.T) {
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, _ := openRegisteredTenantLog(t, st)
 	var delivered int64
 	asm, err := server.Build(context.Background(), server.Deps{
 		Store: st, Log: log,

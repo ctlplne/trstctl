@@ -48,12 +48,12 @@ func TestGeneratedSubjectIssuanceRequiresCredentialSealing(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			st := newStore(t)
-			log := openRegisteredTenantLog(t)
+			log, deployment := openRegisteredTenantLog(t, st)
 			prov, stop := startSignerChild(t)
 			defer stop()
 			deps := server.Deps{Store: st, Log: log, Signer: prov}
 			if configured {
-				deps.KEK = issuanceTestKEK(t)
+				deps.KEK = deployment
 			}
 			asm, err := server.Build(context.Background(), deps)
 			if err != nil {

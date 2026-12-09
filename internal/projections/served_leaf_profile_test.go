@@ -52,7 +52,7 @@ func TestServedLeafCarriesRevocationPointersAndSKI(t *testing.T) {
 		t.Skip("assembles the control plane with a real signer child; skipped in -short")
 	}
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, _ := openRegisteredTenantLog(t, st)
 	prov, stop := startSignerChild(t)
 	defer stop()
 
@@ -130,7 +130,7 @@ func TestServedLeafAlwaysHasSKIWithoutConfiguredPointers(t *testing.T) {
 		t.Skip("assembles the control plane with a real signer child; skipped in -short")
 	}
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, _ := openRegisteredTenantLog(t, st)
 	prov, stop := startSignerChild(t)
 	defer stop()
 
@@ -175,7 +175,7 @@ func TestServedMintRejectsOutOfProfileRequest(t *testing.T) {
 	// --- Deny case: a profile whose RSA-only key policy the ECDSA mint violates. ---
 	t.Run("out-of-profile is rejected with a deny event", func(t *testing.T) {
 		st := newStore(t)
-		log := openRegisteredTenantLog(t)
+		log, deployment := openRegisteredTenantLog(t, st)
 		prov, stop := startSignerChild(t)
 		defer stop()
 
@@ -189,7 +189,7 @@ func TestServedMintRejectsOutOfProfileRequest(t *testing.T) {
 		})
 
 		asm, err := server.Build(context.Background(), server.Deps{
-			Store: st, Log: log, Signer: prov, KEK: issuanceTestKEK(t),
+			Store: st, Log: log, Signer: prov, KEK: deployment,
 			LeafProfile: servedLeafProfile, DefaultProfile: "served-default",
 		})
 		if err != nil {
@@ -225,7 +225,7 @@ func TestServedMintRejectsOutOfProfileRequest(t *testing.T) {
 	// --- Allow case: a permissive profile lets the served mint through. ---
 	t.Run("in-profile mint succeeds with an allow event", func(t *testing.T) {
 		st := newStore(t)
-		log := openRegisteredTenantLog(t)
+		log, deployment := openRegisteredTenantLog(t, st)
 		prov, stop := startSignerChild(t)
 		defer stop()
 
@@ -237,7 +237,7 @@ func TestServedMintRejectsOutOfProfileRequest(t *testing.T) {
 		})
 
 		asm, err := server.Build(context.Background(), server.Deps{
-			Store: st, Log: log, Signer: prov, KEK: issuanceTestKEK(t),
+			Store: st, Log: log, Signer: prov, KEK: deployment,
 			LeafProfile: servedLeafProfile, DefaultProfile: "served-default",
 		})
 		if err != nil {

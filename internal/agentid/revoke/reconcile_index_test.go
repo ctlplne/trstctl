@@ -4,12 +4,12 @@ package revoke_test
 
 import (
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/agentid/revoke"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 )
 
 func TestRevoke_ReconcileIndexedDirectiveHealsColdAppendGap(t *testing.T) {
@@ -36,7 +36,7 @@ func TestRevoke_ReconcileIndexedDirectiveHealsColdAppendGap(t *testing.T) {
 	if err := h.log.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: h.eventDir})
+	reopened, err := serving.Open(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: h.eventDir}, h.core, h.deployment)
 	if err != nil {
 		t.Fatal(err)
 	}

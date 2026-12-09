@@ -43,11 +43,11 @@ func TestDocsFirstCertFlowReallyIssues(t *testing.T) {
 	// Now prove the documented flow behaviorally: create identity -> transition to
 	// issued -> the real outbox handler mints a leaf and records it in inventory.
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, deployment := openRegisteredTenantLog(t, st)
 	prov, stop := startSignerChild(t)
 	defer stop()
 
-	asm, err := server.Build(context.Background(), server.Deps{Store: st, Log: log, Signer: prov, KEK: issuanceTestKEK(t)})
+	asm, err := server.Build(context.Background(), server.Deps{Store: st, Log: log, Signer: prov, KEK: deployment})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

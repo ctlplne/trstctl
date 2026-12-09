@@ -7,14 +7,18 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -22,7 +26,7 @@ import (
 
 // These are real-PG, real-NATS tests when executed. Independent Store pools
 // represent two database sessions; no process mutex or mocked transport decides
-// the result. This source preparation has not executed them.
+// the result. The single-store recovery cases use the binary's append admission.
 func recordingCertificates(t *testing.T) (store.Certificate, []byte) {
 	t.Helper()
 	ca, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
@@ -67,9 +71,28 @@ func recordingCertificates(t *testing.T) (store.Certificate, []byte) {
 
 func recordingSpine(t *testing.T) (*store.Store, *events.Log, *projections.Projector) {
 	t.Helper()
+	return registerRecordingTenant(t, newStore(t), openLog(t))
+}
+
+func servedRecordingSpine(t *testing.T) (*store.Store, *events.Log, *projections.Projector) {
+	t.Helper()
 	s := newStore(t)
-	log := openLog(t)
-	p := projections.New(s)
+	deployment, err := kek.LoadOrCreate(filepath.Join(t.TempDir(), "deployment.kek"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(deployment.Destroy)
+	log, err := serving.Open(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, s, deployment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	return registerRecordingTenant(t, s, log)
+}
+
+func registerRecordingTenant(t *testing.T, s *store.Store, log *events.Log) (*store.Store, *events.Log, *projections.Projector) {
+	t.Helper()
+	p := projections.New(s, projections.WithCanonicalEventSource(log))
 	e, err := log.Append(t.Context(), events.Event{Type: projections.EventTenantRegistered, TenantID: tenantA, Data: tenantRegisteredJSON("recording-recovery")})
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +104,7 @@ func recordingSpine(t *testing.T) (*store.Store, *events.Log, *projections.Proje
 }
 
 func TestCertificateRecordingChecksExactDERBeforeAppend(t *testing.T) {
-	s, log, _ := recordingSpine(t)
+	s, log, _ := servedRecordingSpine(t)
 	o := orchestrator.NewOrchestrator(log, s, nil)
 	valid, _ := recordingCertificates(t)
 	before, err := log.LastSequence(t.Context())
@@ -248,7 +271,7 @@ func TestCertificateRecordingTwoSessionsFenceFirstAppendAndReplay(t *testing.T) 
 }
 
 func TestCertificateRecordingAppendWonSQLRollbackCannotPoisonNextAppend(t *testing.T) {
-	s, log, p := recordingSpine(t)
+	s, log, p := servedRecordingSpine(t)
 	in, alternate := recordingCertificates(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -256,7 +279,7 @@ func TestCertificateRecordingAppendWonSQLRollbackCannotPoisonNextAppend(t *testi
 	// A real PostgreSQL trigger fails projection after the genuine NATS append.
 	// The isolated fixture's own table is restored before any retry.
 	_, err := s.SystemPool().Exec(ctx, `CREATE FUNCTION first_leaf_recording_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.tenant_id='11111111-1111-1111-1111-111111111111'::uuid THEN RAISE EXCEPTION 'owned recording rollback control'; END IF; RETURN NEW; END $$;
-        CREATE TRIGGER first_leaf_recording_fail BEFORE INSERT ON certificates FOR EACH ROW EXECUTE FUNCTION first_leaf_recording_fail()`)
+        CREATE CONSTRAINT TRIGGER first_leaf_recording_fail AFTER INSERT ON certificates DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION first_leaf_recording_fail()`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +334,7 @@ func TestCertificateRecordingAppendWonSQLRollbackCannotPoisonNextAppend(t *testi
 }
 
 func TestCertificateRecordingLegacyCursorRequiresOrderedRebuild(t *testing.T) {
-	s, log, p := recordingSpine(t)
+	s, log, p := servedRecordingSpine(t)
 	in, _ := recordingCertificates(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -362,7 +385,7 @@ func TestCertificateRecordingLegacyCursorRequiresOrderedRebuild(t *testing.T) {
 }
 
 func TestCertificateRecordingSnapshotRetainsImportProvenance(t *testing.T) {
-	s, log, p := recordingSpine(t)
+	s, log, p := servedRecordingSpine(t)
 	in, _ := recordingCertificates(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()

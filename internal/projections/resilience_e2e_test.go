@@ -69,7 +69,7 @@ func TestAssembledServerRateLimiterSheds(t *testing.T) {
 		t.Skip("assembles the control plane with a real signer child; skipped in -short")
 	}
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, _ := openRegisteredTenantLog(t, st)
 	prov, stop := startSignerChild(t)
 	defer stop()
 

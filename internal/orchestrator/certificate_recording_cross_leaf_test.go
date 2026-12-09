@@ -16,7 +16,7 @@ import (
 // failed. An unrelated ACME leaf then advanced the tenant metadata watermark,
 // making the missing older certificate impossible to project at the next boot.
 func TestCertificateRecordingRecoversDifferentLeafBeforeNewAppend(t *testing.T) {
-	s, log, p := recordingSpine(t)
+	s, log, p := servedRecordingSpine(t)
 	first, _ := recordingCertificates(t)
 	next, _ := recordingCertificates(t)
 	next.IssuanceIdempotencyKey += "-different-leaf"
@@ -30,7 +30,7 @@ func TestCertificateRecordingRecoversDifferentLeafBeforeNewAppend(t *testing.T) 
   IF NEW.tenant_id='11111111-1111-1111-1111-111111111111'::uuid THEN
    RAISE EXCEPTION 'owned cross-leaf projection rollback';
   END IF; RETURN NEW; END $$;
-  CREATE TRIGGER cross_leaf_recording_fail BEFORE INSERT ON certificates FOR EACH ROW EXECUTE FUNCTION cross_leaf_recording_fail()`)
+  CREATE CONSTRAINT TRIGGER cross_leaf_recording_fail AFTER INSERT ON certificates DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cross_leaf_recording_fail()`)
 	if err != nil {
 		t.Fatal(err)
 	}

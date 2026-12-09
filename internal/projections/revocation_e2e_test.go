@@ -78,11 +78,11 @@ func TestServedRevokeInvalidatesCert(t *testing.T) {
 		t.Skip("assembles the control plane with a real signer child; skipped in -short")
 	}
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, deployment := openRegisteredTenantLog(t, st)
 	prov, stop := startSignerChild(t)
 	defer stop()
 
-	asm, err := server.Build(context.Background(), server.Deps{Store: st, Log: log, Signer: prov, KEK: issuanceTestKEK(t)})
+	asm, err := server.Build(context.Background(), server.Deps{Store: st, Log: log, Signer: prov, KEK: deployment})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -169,11 +169,11 @@ func TestServedRevokeIsIdempotent(t *testing.T) {
 		t.Skip("assembles the control plane with a real signer child; skipped in -short")
 	}
 	st := newStore(t)
-	log := openRegisteredTenantLog(t)
+	log, deployment := openRegisteredTenantLog(t, st)
 	prov, stop := startSignerChild(t)
 	defer stop()
 
-	asm, err := server.Build(context.Background(), server.Deps{Store: st, Log: log, Signer: prov, KEK: issuanceTestKEK(t)})
+	asm, err := server.Build(context.Background(), server.Deps{Store: st, Log: log, Signer: prov, KEK: deployment})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

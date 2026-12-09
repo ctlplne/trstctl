@@ -62,7 +62,7 @@ func receiptOf(t *testing.T, s *store.Store, i int) (sequence uint64, digest str
 // transaction left past the checkpoint is still recovered before the next
 // append, and a rebuild resets the state with the read model.
 func TestCertificateRecordingReadsHistoryOnlyPastTheTenantCheckpoint(t *testing.T) {
-	s, log, p := recordingSpine(t)
+	s, log, p := servedRecordingSpine(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	o := orchestrator.NewOrchestrator(log, s, nil)
@@ -193,7 +193,7 @@ func TestCertificateRecordingReadsHistoryOnlyPastTheTenantCheckpoint(t *testing.
 	if _, err := s.SystemPool().Exec(ctx, `CREATE FUNCTION checkpoint_recording_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF NEW.fingerprint=$fp$`+orphan.Fingerprint+`$fp$ THEN RAISE EXCEPTION 'owned checkpoint projection rollback'; END IF;
   RETURN NEW; END $$;
-  CREATE TRIGGER checkpoint_recording_fail BEFORE INSERT ON certificates FOR EACH ROW EXECUTE FUNCTION checkpoint_recording_fail()`); err != nil {
+  CREATE CONSTRAINT TRIGGER checkpoint_recording_fail AFTER INSERT ON certificates DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION checkpoint_recording_fail()`); err != nil {
 		t.Fatal(err)
 	}
 	dropped := false
