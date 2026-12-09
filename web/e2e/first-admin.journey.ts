@@ -11,6 +11,48 @@ async function downloadPublicPEM(page: Page, label: string, destination: string)
   await download.saveAs(destination);
 }
 
+async function openConsolePage(page: Page, label: string) {
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog");
+  await palette.getByRole("searchbox").fill(label);
+  await palette
+    .getByRole("button")
+    .filter({ has: page.getByText(label, { exact: true }) })
+    .first()
+    .click();
+}
+
+async function verifyFirstCertificateHistory(page: Page, name: string, leaf: X509Certificate) {
+  const fingerprint = leaf.fingerprint256.replaceAll(":", "").toLowerCase();
+  await openConsolePage(page, "Certificates");
+  await page.getByPlaceholder("Subject, issuer, serial, fingerprint...").fill(name);
+  const inventory = page.getByRole("table", { name: "Inventoried certificates", exact: true });
+  const certificateRow = inventory.getByRole("row").filter({ hasText: name });
+  await expect(certificateRow).toHaveCount(1);
+  await certificateRow.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.getByRole("dialog").getByTitle(fingerprint, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await openConsolePage(page, "Change history");
+  const audit = page.getByRole("table", { name: "Tenant audit events", exact: true });
+  if (!(await audit.isVisible())) await page.getByText("Search and inspect activity", { exact: true }).click();
+  const recorded = audit.getByRole("row").filter({ has: page.getByText("certificate.recorded", { exact: true }) });
+  await expect(recorded.first()).toBeVisible();
+  const detail = page.getByRole("region", { name: "Event detail", exact: true });
+  for (const row of await recorded.all()) {
+    await row.getByRole("button", { name: /^View event / }).click();
+    const data = detail.locator("pre").last();
+    await expect(data).toBeVisible();
+    const event = JSON.parse(await data.innerText());
+    if (event.fingerprint === fingerprint) {
+      expect(event.serial.toLowerCase()).toBe(leaf.serialNumber.toLowerCase());
+      expect(event.sans).toContain(name);
+      return;
+    }
+  }
+  throw new Error("No certificate recording in Change history matched the downloaded leaf.");
+}
+
 test("a new administrator claims the installation, issues a CSR-backed certificate and finishes setup", async ({ browser }) => {
   const { origin, code } = await localSetupLink();
   const issuerFile = process.env.TRSTCTL_E2E_ISSUER_CA_FILE;
@@ -126,6 +168,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
       agent_seen: false,
       setup_issuer_source: "deferred",
     });
+    await verifyFirstCertificateHistory(page, name, certificate);
   } finally {
     await context.close();
     await rm(work, { recursive: true, force: true });

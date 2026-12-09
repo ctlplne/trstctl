@@ -530,7 +530,11 @@ is not yet proof that a certificate exists.
 Download the public leaf and, if needed, the returned public chain. The private
 key remains `payments.key`; downloading a chain does not install trust or deploy
 the certificate. Use **Open certificate inventory** to confirm the subject, owner,
-and expiry, then **Operations → Change history** to inspect the recorded changes.
+and expiry. In the **Inventoried certificates** table, select **Review** and
+compare the SHA-256 fingerprint with the downloaded leaf. Under **Operations →
+Change history**, expand **Search and inspect activity** and select **View event**
+on the matching `certificate.recorded` row. Its fingerprint, serial number and
+DNS names identify the same leaf.
 From here trstctl tracks the certificate. Configuring alert delivery, deployment,
 and renewal is separate work; the wizard does not prove those paths.
 
