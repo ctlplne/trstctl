@@ -337,10 +337,11 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	}
 	job := wf.Jobs["windows"]
 	phases := []string{"prepare-state", "01-install-prior", "02-scm-stop-start", "03-repair-prior",
-		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current"}
+		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current", "07-verify-removal"}
 	var seen []string
 	verified := false
 	priorEvidence := false
+	upgradedEvidence := false
 	for i, step := range job.Steps {
 		run := strings.TrimSpace(step.Run)
 		if step.With.Name == "windows-msi-before-upgrade" {
@@ -348,6 +349,13 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 			priorEvidence = slices.Equal(seen, phases[:4]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
 				slices.Equal(strings.Split(strings.TrimSpace(step.With.Path), "\n"), []string{
 					dir + "01-installed-prior.json", dir + "02-scm-stop-start.json", dir + "03-repaired-prior.json",
+				})
+		}
+		if step.With.Name == "windows-msi-before-uninstall" {
+			const dir = "${{ runner.temp }}/windows-msi-lifecycle/"
+			upgradedEvidence = slices.Equal(seen, phases[:8]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
+				slices.Equal(strings.Split(strings.TrimSpace(step.With.Path), "\n"), []string{
+					dir + "04-upgraded-current.json", dir + "05-current-preserved-after-downgrade.json", dir + "06-resume-simulation.json",
 				})
 		}
 		if strings.Contains(run, "windows-msi-phase.ps1") {
@@ -368,6 +376,9 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	}
 	if !verified {
 		t.Fatal("missing terminal installer proof")
+	}
+	if !upgradedEvidence {
+		t.Fatal("the upgraded executable and resumed service receipts must survive a runner loss during removal")
 	}
 	if !priorEvidence {
 		t.Fatal("the three service receipts must be retained before granting the native upgrade")

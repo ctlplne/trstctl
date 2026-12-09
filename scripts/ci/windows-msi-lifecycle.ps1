@@ -284,6 +284,7 @@ try {
 
     Start-LifecyclePhase '07-uninstall-current'
     Invoke-Msi -Arguments "/x `"$CurrentMsi`" /qn /norestart" -ReceiptName '07-uninstall-current' | Out-Null
+    Start-LifecyclePhase '07-verify-removal'
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
         throw "uninstall left Windows service $serviceName registered"
     }
