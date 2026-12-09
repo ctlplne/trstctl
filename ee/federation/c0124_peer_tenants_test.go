@@ -19,8 +19,8 @@ const federationTenantB = "22222222-2222-2222-2222-222222222222"
 func TestC0124PeerEventOutsideItsTenantListIsNotImported(t *testing.T) {
 	ctx := context.Background()
 	targetStore := newIsolatedFederationTestStore(t, "fed_c0124_dst")
-	source := openFederationTestLog(t)
-	targetLog := openFederationTestLog(t)
+	source := openProtectedFederationLog(t, newIsolatedFederationTestStore(t, "fed_c0124_src"))
+	targetLog := openProtectedFederationLog(t, targetStore)
 	register := func(tenantID, name string) {
 		t.Helper()
 		if _, err := source.Append(ctx, events.Event{
@@ -34,7 +34,7 @@ func TestC0124PeerEventOutsideItsTenantListIsNotImported(t *testing.T) {
 	}
 	register(federationTenantB, "Outside The Peer's List")
 	register(federationTenantA, "Inside The Peer's List")
-	worker, err := New(ctx, targetLog, projections.New(targetStore), targetStore, Config{
+	worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), targetStore, Config{
 		Enabled: true, ClusterID: "c0124-target", RPO: time.Hour,
 		Peers: []Peer{{ID: "c0124-peer", SourceLog: source, Tenants: []string{federationTenantA}}},
 	})

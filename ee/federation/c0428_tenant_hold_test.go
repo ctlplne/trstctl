@@ -10,6 +10,7 @@ import (
 
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // sealingSource reads a real source log but reports the named tenant's events
@@ -39,10 +40,10 @@ func (s *sealingSource) ReplayPassingSealed(ctx context.Context, from, through u
 	}, sealed)
 }
 
-func registerFederationTenant(t *testing.T, log *events.Log, tenantID, name string) events.Event {
+func appendFederationTenantChange(t *testing.T, log *events.Log, eventType, tenantID, name string) events.Event {
 	t.Helper()
 	e, err := log.Append(context.Background(), events.Event{
-		Type: projections.EventTenantRegistered, TenantID: tenantID,
+		Type: eventType, TenantID: tenantID,
 		Data: mustJSON(t, struct {
 			Name string `json:"name"`
 		}{Name: name}),
@@ -58,18 +59,28 @@ func registerFederationTenant(t *testing.T, log *events.Log, tenantID, name stri
 // survives a new worker, and once the events can be read the tenant catches
 // up in order and the hold is released.
 func TestC0428SealedTenantIsHeldAndOthersKeepImporting(t *testing.T) {
+	t.Run("retained repeated registrations", func(t *testing.T) {
+		targetStore := newIsolatedFederationTestStore(t, "fed_c0428_legacy")
+		checkFederationTenantHold(t, targetStore, openHistoricalFederationLog(t), openHistoricalFederationLog(t), projections.EventTenantRegistered)
+	})
+	t.Run("protected registration and rename", func(t *testing.T) {
+		targetStore := newIsolatedFederationTestStore(t, "fed_c0428_hold")
+		sourceStore := newIsolatedFederationTestStore(t, "fed_c0428_src")
+		checkFederationTenantHold(t, targetStore, openProtectedFederationLog(t, sourceStore), openProtectedFederationLog(t, targetStore), projections.EventTenantRenamed)
+	})
+}
+
+func checkFederationTenantHold(t *testing.T, targetStore *store.Store, sourceLog, targetLog *events.Log, renameEvent string) {
+	t.Helper()
 	ctx := context.Background()
-	targetStore := newIsolatedFederationTestStore(t, "fed_c0428_hold")
-	sourceLog := openFederationTestLog(t)
-	targetLog := openFederationTestLog(t)
 	source := &sealingSource{log: sourceLog, sealed: map[string]bool{federationTenantB: true}}
 
-	first := registerFederationTenant(t, sourceLog, federationTenantA, "Open Tenant")
-	sealedFirst := registerFederationTenant(t, sourceLog, federationTenantB, "Sealed Tenant")
-	registerFederationTenant(t, sourceLog, federationTenantA, "Open Tenant Renamed")
+	first := appendFederationTenantChange(t, sourceLog, projections.EventTenantRegistered, federationTenantA, "Open Tenant")
+	sealedFirst := appendFederationTenantChange(t, sourceLog, projections.EventTenantRegistered, federationTenantB, "Sealed Tenant")
+	appendFederationTenantChange(t, sourceLog, renameEvent, federationTenantA, "Open Tenant Renamed")
 
 	newWorker := func() *Worker {
-		worker, err := New(ctx, targetLog, projections.New(targetStore), targetStore, Config{
+		worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), targetStore, Config{
 			Enabled: true, ClusterID: "c0428-hold-target", RPO: time.Hour, HoldRetry: time.Nanosecond,
 			Peers: []Peer{{ID: "c0428-hold-peer", source: source}},
 		})
@@ -82,9 +93,7 @@ func TestC0428SealedTenantIsHeldAndOthersKeepImporting(t *testing.T) {
 	if err := worker.RunOnce(ctx); err != nil {
 		t.Fatalf("a sealed tenant failed the pass: %v", err)
 	}
-	if tenant, err := targetStore.GetTenant(ctx, federationTenantA); err != nil || tenant.Name != "Open Tenant Renamed" {
-		t.Fatalf("the open tenant did not import past the sealed one: %+v %v", tenant, err)
-	}
+	checkFederatedTenantRename(t, targetStore, federationTenantA, "Open Tenant", renameEvent)
 	if _, err := targetStore.GetTenant(ctx, federationTenantB); err == nil {
 		t.Fatal("the sealed tenant was imported")
 	}
@@ -105,7 +114,7 @@ func TestC0428SealedTenantIsHeldAndOthersKeepImporting(t *testing.T) {
 
 	// A later event of the held tenant arrives and the worker is replaced: the
 	// hold is on disk, so the new worker must not apply it over the gap.
-	renamed := registerFederationTenant(t, sourceLog, federationTenantB, "Sealed Tenant Renamed")
+	renamed := appendFederationTenantChange(t, sourceLog, renameEvent, federationTenantB, "Sealed Tenant Renamed")
 	worker = newWorker()
 	if err := worker.RunOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -121,14 +130,30 @@ func TestC0428SealedTenantIsHeldAndOthersKeepImporting(t *testing.T) {
 	if err := worker.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	tenant, err := targetStore.GetTenant(ctx, federationTenantB)
-	if err != nil || tenant.Name != "Sealed Tenant Renamed" {
-		t.Fatalf("the released tenant did not catch up in order: %+v %v", tenant, err)
-	}
+	checkFederatedTenantRename(t, targetStore, federationTenantB, "Sealed Tenant", renameEvent)
 	if holds := worker.HeldTenants(); len(holds) != 0 {
 		t.Fatalf("the hold was not released: %+v", holds)
 	}
 	if at, err := targetStore.FederationCheckpoint(ctx, "c0428-hold-peer"); err != nil || at != renamed.Sequence {
 		t.Fatalf("peer cursor = %d %v, want %d", at, err, renamed.Sequence)
+	}
+}
+
+// The old producer repeated registration, replacing the tenant row's name.
+// Current renames change the operator-visible label and preserve that receipt.
+func checkFederatedTenantRename(t *testing.T, st *store.Store, tenantID, original, eventType string) {
+	t.Helper()
+	displayName := original + " Renamed"
+	registeredName := original
+	if eventType == projections.EventTenantRegistered {
+		registeredName = displayName
+	}
+	tenant, err := st.GetTenant(t.Context(), tenantID)
+	if err != nil || tenant.Name != registeredName {
+		t.Fatalf("imported registration = %+v, %v; want %q", tenant, err, registeredName)
+	}
+	checklist, err := st.TenantSetupChecklistFor(t.Context(), tenantID)
+	if err != nil || checklist.OrganizationName != displayName || checklist.OrganizationNamed != (eventType == projections.EventTenantRenamed) {
+		t.Fatalf("imported organization label = %q, named=%t, err=%v; want %q", checklist.OrganizationName, checklist.OrganizationNamed, err, displayName)
 	}
 }

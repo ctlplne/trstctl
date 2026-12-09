@@ -14,7 +14,6 @@ import (
 	"os"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,6 +21,8 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
@@ -86,11 +87,13 @@ func TestFederationReplicatesTrustAndReadStateForFailover(t *testing.T) {
 	ctx := context.Background()
 	sourceStore := newIsolatedFederationTestStore(t, "fed_src")
 	targetStore := newIsolatedFederationTestStore(t, "fed_dst")
-	sourceLog := openFederationTestLog(t)
-	targetLog := openFederationTestLog(t)
+	sourceLog, _ := serving.NewLocalSource(t, sourceStore, federationNATS(t)).Open(t)
+	targetDeps := server.Deps{Store: targetStore}
+	serving.NewLocalSource(t, targetStore, federationNATS(t)).OpenForServer(t, &targetDeps)
+	targetLog := targetDeps.Log
 
-	sourceProjector := projections.New(sourceStore)
-	targetProjector := projections.New(targetStore)
+	sourceProjector := projections.New(sourceStore, projections.WithCanonicalEventSource(sourceLog))
+	targetProjector := projections.New(targetStore, projections.WithCanonicalEventSource(targetLog))
 	tenantEvent := mustJSON(t, struct {
 		Name string `json:"name"`
 	}{Name: "Acme East"})
@@ -116,23 +119,20 @@ func TestFederationReplicatesTrustAndReadStateForFailover(t *testing.T) {
 		rpo = 2 * time.Second
 		rto = 2 * time.Second
 	)
-	target, err := server.Build(ctx, server.Deps{
-		Store: targetStore,
-		Log:   targetLog,
-		FederationFactory: NewFactory(Config{
-			Enabled:   true,
-			ClusterID: "us-west-passive",
-			Region:    "us-west-2",
-			Interval:  25 * time.Millisecond,
-			RPO:       rpo,
-			RTO:       rto,
-			Peers: []Peer{{
-				ID:        "us-east-primary",
-				Region:    "us-east-1",
-				SourceLog: sourceLog,
-			}},
-		}),
+	targetDeps.FederationFactory = NewFactory(Config{
+		Enabled:   true,
+		ClusterID: "us-west-passive",
+		Region:    "us-west-2",
+		Interval:  25 * time.Millisecond,
+		RPO:       rpo,
+		RTO:       rto,
+		Peers: []Peer{{
+			ID:        "us-east-primary",
+			Region:    "us-east-1",
+			SourceLog: sourceLog,
+		}},
 	})
+	target, err := server.Build(ctx, targetDeps)
 	if err != nil {
 		t.Fatalf("build target cluster: %v", err)
 	}
@@ -170,8 +170,9 @@ func TestFederationReplicatesTrustAndReadStateForFailover(t *testing.T) {
 func TestFederationDoesNotLeapOrderedProjectionCheckpointPastPoison(t *testing.T) {
 	ctx := context.Background()
 	targetStore := newIsolatedFederationTestStore(t, "fed_poison_dst")
-	sourceLog := openFederationTestLog(t)
-	targetLog := openFederationTestLog(t)
+	sourceStore := newIsolatedFederationTestStore(t, "fed_poison_src")
+	sourceLog, _ := serving.NewLocalSource(t, sourceStore, federationNATS(t)).Open(t)
+	targetLog := openHistoricalFederationLog(t)
 
 	poison, err := targetLog.Append(ctx, events.Event{
 		Type:     "aud103.local.projection.poison",
@@ -269,7 +270,19 @@ func waitForFederatedReadState(t *testing.T, st *store.Store, timeout time.Durat
 	t.Fatalf("target cluster did not replicate trust/read state in time; tenants=%v issuers=%v", tenants, issuers)
 }
 
-func openFederationTestLog(t *testing.T) *events.Log {
+func federationNATS(t *testing.T) config.NATS {
+	t.Helper()
+	return config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
+}
+
+func openProtectedFederationLog(t *testing.T, st *store.Store) *events.Log {
+	t.Helper()
+	log, _ := serving.NewLocalSource(t, st, federationNATS(t)).Open(t)
+	return log
+}
+
+// Retained poison and legacy repeated registrations predate current admission.
+func openHistoricalFederationLog(t *testing.T) *events.Log {
 	t.Helper()
 	log, err := eventstest.OpenFixture(context.Background(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
 	if err != nil {

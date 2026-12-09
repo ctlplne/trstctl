@@ -17,9 +17,9 @@ import (
 func TestC0428OneStalledPeerDoesNotStarveTheNext(t *testing.T) {
 	ctx := context.Background()
 	targetStore := newIsolatedFederationTestStore(t, "fed_c0428_dst")
-	brokenSource := openFederationTestLog(t)
-	goodSource := openFederationTestLog(t)
-	targetLog := openFederationTestLog(t)
+	brokenSource := openProtectedFederationLog(t, newIsolatedFederationTestStore(t, "fed_c0428_unreadable"))
+	goodSource := openProtectedFederationLog(t, newIsolatedFederationTestStore(t, "fed_c0428_healthy"))
+	targetLog := openProtectedFederationLog(t, targetStore)
 	if _, err := goodSource.Append(ctx, events.Event{
 		Type: projections.EventTenantRegistered, TenantID: federationTenantA,
 		Data: mustJSON(t, struct {
@@ -31,7 +31,7 @@ func TestC0428OneStalledPeerDoesNotStarveTheNext(t *testing.T) {
 	if err := brokenSource.Close(); err != nil {
 		t.Fatal(err)
 	}
-	worker, err := New(ctx, targetLog, projections.New(targetStore), targetStore, Config{
+	worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), targetStore, Config{
 		Enabled: true, ClusterID: "c0428-target", RPO: time.Hour,
 		Peers: []Peer{{ID: "c0428-broken", SourceLog: brokenSource}, {ID: "c0428-good", SourceLog: goodSource}},
 	})
