@@ -64,7 +64,7 @@ func nhiReviewAutoRetryDue(item store.NHIReviewItem, now time.Time) bool {
 func (a *API) autoRetryNHIReviewRevocation(ctx context.Context, tenantID string, item store.NHIReviewItem) (string, error) {
 	key := nhiReviewRetryKey(item.CampaignID, item.ItemID, "auto:"+item.UpdatedAt.UTC().Format(time.RFC3339Nano))
 	status, detail := a.revokeReviewedCredentialWithKey(ctx, tenantID, item.CampaignID, item, key)
-	if _, err := a.orch.RecordNHIReviewRevocation(ctx, tenantID, item.CampaignID, item.ItemID, status,
+	if err := a.orch.RecordNHIReviewRevocation(ctx, tenantID, item.CampaignID, item.ItemID, status,
 		"automatic retry after a failed revocation: "+detail); err != nil {
 		return "", err
 	}
@@ -120,7 +120,7 @@ func (a *API) retryNHIReviewRevocation(w http.ResponseWriter, r *http.Request) {
 		}
 		key := nhiReviewRetryKey(campaignID, itemID, "operator:"+crypto.SHA256Hex([]byte(tenantID + "\x00" + idempotencyKey))[:32])
 		status, detail := a.revokeReviewedCredentialWithKey(ctx, tenantID, campaignID, *item, key)
-		campaign, err = a.orch.RecordNHIReviewRevocation(ctx, tenantID, campaignID, itemID, status,
+		campaign, err = a.recordNHIReviewAndReadCampaign(ctx, tenantID, campaignID, itemID, status,
 			"retried by "+subject+" ("+reason+"): "+detail)
 		if err != nil {
 			return 0, nil, err

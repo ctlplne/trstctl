@@ -314,7 +314,7 @@ func (a *API) actOnNHIReviewDecision(ctx context.Context, tenantID string, campa
 		switch item.Status {
 		case "revoked":
 			status, detail := a.RevokeReviewedCredential(ctx, tenantID, campaign.ID, item)
-			return a.orch.RecordNHIReviewRevocation(ctx, tenantID, campaign.ID, item.ItemID, status, detail)
+			return a.recordNHIReviewAndReadCampaign(ctx, tenantID, campaign.ID, item.ItemID, status, detail)
 		case "certified":
 			if ownerID, ok := strings.CutPrefix(item.OwnerRef, "wl:"); ok && ownerID != "" {
 				// Q1-L6: one campaign attests an owner once. A keep on the
@@ -334,6 +334,15 @@ func (a *API) actOnNHIReviewDecision(ctx context.Context, tenantID string, campa
 		}
 	}
 	return campaign, nil
+}
+
+// A decision or retry returns the updated campaign to its caller. The background
+// worker only needs the commit result for the single item it just visited.
+func (a *API) recordNHIReviewAndReadCampaign(ctx context.Context, tenantID, campaignID, itemID, status, detail string) (store.NHIReviewCampaign, error) {
+	if err := a.orch.RecordNHIReviewRevocation(ctx, tenantID, campaignID, itemID, status, detail); err != nil {
+		return store.NHIReviewCampaign{}, err
+	}
+	return a.store.GetNHIReviewCampaign(ctx, tenantID, campaignID)
 }
 
 // ownerAttestedByCampaign reports whether another item of the campaign kept
@@ -564,7 +573,7 @@ func (a *API) reconcileNHIReviewItem(ctx context.Context, tenantID string, item 
 			}
 			if current.RevocationStatus == "" {
 				status, detail := a.RevokeReviewedCredential(ctx, tenantID, current.CampaignID, current)
-				if _, err := a.orch.RecordNHIReviewRevocation(ctx, tenantID, current.CampaignID, current.ItemID, status, detail); err != nil {
+				if err := a.orch.RecordNHIReviewRevocation(ctx, tenantID, current.CampaignID, current.ItemID, status, detail); err != nil {
 					return err
 				}
 				current.RevocationStatus = status
@@ -587,13 +596,13 @@ func (a *API) reconcileNHIReviewItem(ctx context.Context, tenantID string, item 
 	}
 	switch {
 	case state == nhiReviewTargetRevoked || state == nhiReviewTargetGone:
-		if _, err := a.orch.CloseNHIReviewItem(ctx, tenantID, item.CampaignID, item.ItemID, detail); err != nil {
+		if err := a.orch.CloseNHIReviewItem(ctx, tenantID, item.CampaignID, item.ItemID, detail); err != nil {
 			note(err)
 			return 0
 		}
 		return 1
 	case state == nhiReviewTargetFailed && item.RevocationStatus != store.NHIReviewRevocationFailed:
-		if _, err := a.orch.RecordNHIReviewRevocation(ctx, tenantID, item.CampaignID, item.ItemID, store.NHIReviewRevocationFailed, detail); err != nil {
+		if err := a.orch.RecordNHIReviewRevocation(ctx, tenantID, item.CampaignID, item.ItemID, store.NHIReviewRevocationFailed, detail); err != nil {
 			note(err)
 		}
 	case nhiReviewAutoRetryDue(item, now):
