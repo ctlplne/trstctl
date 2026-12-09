@@ -7,7 +7,27 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"trstctl.com/trstctl/internal/store"
 )
+
+func TestServerFixtureResetClearsLeaseAccess(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	const leaseID = "repeatable-lease"
+	if err := st.WithTenant(ctx, servedTestTenant, func(tx pgx.Tx) error {
+		return st.ApplyDynamicSecretLeaseAccessTx(ctx, tx, store.DynamicSecretLeaseAccess{
+			TenantID: servedTestTenant, LeaseID: leaseID, Provider: "pg", Status: store.DynamicSecretAccessResolved,
+			TargetKind: "postgresql_database", TargetRef: "postgresql://first/db", CheckedAt: time.Now(),
+		}, 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resetServerTestStore(t, st)
+	observations, err := st.DynamicSecretLeaseAccessFor(ctx, servedTestTenant, []string{leaseID})
+	if err != nil || len(observations) != 0 {
+		t.Fatalf("fresh lease fixture has %d previous observations, error=%v", len(observations), err)
+	}
+}
 
 // A foreign key may be NULL. Its table can hold rows even when the referenced
 // tenant table is empty. An empty table can also own an advanced sequence.

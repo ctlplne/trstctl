@@ -446,7 +446,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          transit_keyrings, transit_key_facts, tenant_key_domains,
 		          secret_projects, secret_project_environments, secret_project_members,
 		          secret_shares, vault_cubbyhole, secret_store, secret_deliveries, secret_rotation_schedule_ticks, secret_rotation_schedule_scan_cursors, secret_rotation_schedule_commands, secret_static_rotation_commands, secret_rotation_schedules, approved_target_event_fences, application_secret_mutation_fences, application_secret_tenant_epochs, application_secret_mutation_receipts, application_secret_rewrap_gates,
-		          dynamic_secret_operations, dynamic_secret_leases, secret_sync_jobs, read_model_snapshots,
+		          dynamic_secret_operations, dynamic_secret_leases, dynamic_secret_lease_access, secret_sync_jobs, read_model_snapshots,
 		          managed_key_operations, managed_keys, code_signing_operations,
 		          operation_approval_decisions, operation_approval_requests,
 		          issuance_approval_requests, issuance_approvals,
