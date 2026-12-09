@@ -149,9 +149,12 @@ func TestEventProtectionRuntimeExecutesPreparationAndDestructionOnBoundedWorkers
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.orch.OffboardTenant(t.Context(), orchestrator.TenantOffboardCommand{TenantID: tenant, RegistrationIdentity: registration.ID}); err != nil {
-		t.Fatal(err)
-	}
+	// Observe the actual file while offboarding runs. Projecting the deletion of
+	// every tenant row can outlast the retention window on a busy database.
+	samples := observeKeyDuringOffboard(t, keyFile, func() error {
+		_, err := srv.orch.OffboardTenant(t.Context(), orchestrator.TenantOffboardCommand{TenantID: tenant, RegistrationIdentity: registration.ID})
+		return err
+	})
 	if _, err := st.GetTenant(t.Context(), tenant); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("offboarding did not delete actual tenant read state")
 	}
@@ -163,11 +166,20 @@ func TestEventProtectionRuntimeExecutesPreparationAndDestructionOnBoundedWorkers
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !time.Now().UTC().Before(destruction.NotBefore) {
-		t.Fatal("fixture failed to observe the real pre-deadline state")
+	observedWithinRetention := false
+	for _, sample := range samples {
+		if !sample.end.Before(destruction.NotBefore) {
+			continue
+		}
+		if sample.err != nil {
+			t.Fatalf("key unavailable before original retention deadline at %s: %v", sample.end, sample.err)
+		}
+		if !sample.start.Before(destruction.OffboardedAt) {
+			observedWithinRetention = true
+		}
 	}
-	if _, err := os.Stat(keyFile); err != nil {
-		t.Fatalf("key removed before original retention deadline: %v", err)
+	if !observedWithinRetention {
+		t.Fatal("fixture failed to observe the real pre-deadline state")
 	}
 	wait("signed key destruction and intent cleanup", func() bool {
 		life, err := custody.policy.LatestLifetime(t.Context(), tenant)
@@ -209,6 +221,37 @@ func TestEventProtectionRuntimeExecutesPreparationAndDestructionOnBoundedWorkers
 		t.Fatal("completion recreated the removed tenant")
 	}
 	eventKeyAssertNoTenantSQLResidue(t, st, tenant)
+}
+
+type keyFileObservation struct {
+	start, end time.Time
+	err        error
+}
+
+func observeKeyDuringOffboard(t *testing.T, keyFile string, offboard func() error) []keyFileObservation {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- offboard() }()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	var samples []keyFileObservation
+	observe := func() {
+		start := time.Now()
+		_, err := os.Stat(keyFile)
+		samples = append(samples, keyFileObservation{start: start, end: time.Now(), err: err})
+	}
+	for {
+		select {
+		case <-tick.C:
+			observe()
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			observe()
+			return samples
+		}
+	}
 }
 
 // The same selected boxes also execute through the bounded shutdown drain;
