@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from go_coverage import merge_profiles, valid_profile
+
 TEST_NAME = re.compile(r"^(Test|Example|Fuzz)\w*$")
 
 
@@ -62,7 +64,7 @@ def main():
         finished = []  # (label, exit code, profile, log path or None)
         if plain:
             profile = scratch / "plain.cover"
-            print(f">> go test {len(plain)} packages (race + merged first-party coverage)", flush=True)
+            print(f">> go test {len(plain)} packages (race + merged first-party coverage, -p={args.parallelism})", flush=True)
             code = subprocess.call(base + [f"-p={args.parallelism}", f"-coverprofile={profile}"] + plain)
             finished.append(("packages", code, profile, None))
         listed, queued = {}, []
@@ -96,10 +98,9 @@ def main():
             finished.append((label, code, profile, log))
         failed = [label for label, code, _, _ in finished if code != 0]
         profiles = [profile for _, _, profile, _ in finished]
-        bad = [str(p) for p in profiles if not p.exists() or not p.read_text().startswith("mode: atomic\n")]
+        bad = [str(p) for p in profiles if not valid_profile(p)]
         if not failed and not bad:
-            body = "".join("".join(p.read_text().splitlines(keepends=True)[1:]) for p in profiles)
-            output.write_text("mode: atomic\n" + body)
+            merge_profiles(profiles, output)
         if failed or bad:
             print(f"FAIL: package lane: failed {failed}; missing or non-atomic coverage {bad}", flush=True)
             return 1

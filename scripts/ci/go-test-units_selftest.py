@@ -9,7 +9,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
+
+from go_coverage import merge_profiles, valid_profile
 
 HERE = Path(__file__).parent
 
@@ -53,6 +56,42 @@ sys.exit(1 if failing and any(r.endswith("." + failing) for r in ran) else 0)
 
 
 class UnitsTests(unittest.TestCase):
+    def test_large_profiles_preserve_counts_with_bounded_memory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second, output = (root / name for name in ("first", "second", "merged"))
+            row = b"example/one.go:1.1,2.2 1 17\n"
+            with first.open("wb") as src:
+                src.write(b"mode: atomic\n")
+                block = row * 8192
+                for _ in range(64):
+                    src.write(block)
+            second.write_bytes(b"mode: atomic\r\nexample/two.go:1.1,2.2 1 42\r\n")
+            tracemalloc.start()
+            try:
+                merge_profiles([first, second], output, require_rows=True)
+                self.assertLess(tracemalloc.get_traced_memory()[1], 4 << 20)
+            finally:
+                tracemalloc.stop()
+            with first.open("r") as original, output.open("r") as merged:
+                for chunk in iter(lambda: original.read(256 * 1024), ""):
+                    self.assertEqual(merged.read(len(chunk)), chunk)
+                self.assertEqual(merged.read(), "example/two.go:1.1,2.2 1 42\n")
+
+    def test_invalid_last_profile_never_replaces_the_last_complete_merge(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, last, output = (root / name for name in ("first", "last", "merged"))
+            first.write_text("mode: atomic\na.go:1.1,2.2 1 1\n")
+            output.write_text("previous complete profile")
+            for body in ("mode: set\na.go:1.1,2.2 1 2\n", "mode: atomic\n"):
+                last.write_text(body)
+                self.assertFalse(valid_profile(last, require_rows=True))
+                with self.assertRaises(ValueError):
+                    merge_profiles([first, last], output, require_rows=True)
+                self.assertEqual(output.read_text(), "previous complete profile")
+                self.assertEqual(set(root.iterdir()), {first, last, output})
+
     def run_lane(self, unit_args, env=None):
         with tempfile.TemporaryDirectory(prefix="units-selftest-") as directory:
             root = Path(directory)

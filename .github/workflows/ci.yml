@@ -157,7 +157,14 @@ jobs:
         # verify with the reference toolchain) cannot silently regress via a skip.
         env:
           TRSTCTL_REQUIRE_OPENSSH: "1"
-        run: make test-packages TEST_SHARD=${{ matrix.shard }} TEST_SHARDS=10
+        # A lost runner cannot upload a final artifact. Leave memory, swap, I/O
+        # and CPU samples in its live log while the race linker and tests run.
+        run: |
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+          vmstat -w -t 30 &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
+          /usr/bin/time -v make test-packages TEST_SHARD=${{ matrix.shard }} TEST_SHARDS=10
 
       - name: Upload package shard coverage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

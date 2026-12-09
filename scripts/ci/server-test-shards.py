@@ -27,6 +27,8 @@ import subprocess
 import tempfile
 import time
 
+from go_coverage import merge_profiles, valid_profile
+
 
 def read_events(path):
     for line in Path(path).read_text().splitlines():
@@ -363,8 +365,7 @@ def run(args):
             log.close()
             part = complete_run(read_events(logpath), expected)
             part.update(exit=child.returncode, log=str(logpath), log_sha256=hashlib.sha256(logpath.read_bytes()).hexdigest())
-            body = profile.read_text() if profile.exists() else ""
-            part["coverage_valid"] = body.startswith("mode: atomic\n") and len(body.splitlines()) > 1
+            part["coverage_valid"] = valid_profile(profile, require_rows=True)
             record["parts"].append(part)
             print(f">> server part: exit={child.returncode}, completed={part['terminal']}/{part['expected']}, failures={part['failed']}, log={logpath}", flush=True)
             # A CI log is often all there is of a failure: print each failed test's own output.
@@ -377,11 +378,9 @@ def run(args):
         if success:
             # Existing make-test normalization merges repeated coverage blocks
             # across all its lanes; retain both complete first-party profiles.
-            merged = "mode: atomic\n" + "".join("".join(profile.read_text().splitlines(keepends=True)[1:]) for _, _, _, profile, _ in commands)
-            temporary = output.with_name(output.name + ".tmp")
-            temporary.write_text(merged)
-            temporary.replace(output)
+            merge_profiles((profile for _, _, _, profile, _ in commands), output, require_rows=True)
     except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as error:
+        success = False
         record["error"] = str(error)
         print("FAIL: server test parts: " + str(error), flush=True)
     finally:
