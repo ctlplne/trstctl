@@ -5,7 +5,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,19 +12,14 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/projections"
 )
 
 func TestDirectCertificateMetadataProducerWaitsForOrderBeforeAppend(t *testing.T) {
-	st := newServerTestStore(t)
+	h := newOperatingServedHarness(t, config.Protocols{})
+	st, log := h.store, h.log
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
 
 	held := make(chan struct{})
 	release := make(chan struct{})
