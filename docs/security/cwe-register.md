@@ -242,8 +242,8 @@ not this file.
 | `internal/api/secrets_scanning.go:896` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/secrets_scanning.go:906` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/secrets_scanning.go:916` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/audit/audit_test.go:250` | deliberately toxic non-routable fixture proves redaction (CWE-798). |
-| `internal/audit/audit_test.go:282` | deliberately toxic fixture proves retained-prefix redaction (CWE-798). |
+| `internal/audit/audit_test.go:275` | deliberately toxic non-routable fixture proves redaction (CWE-798). |
+| `internal/audit/audit_test.go:307` | deliberately toxic fixture proves retained-prefix redaction (CWE-798). |
 | `internal/audit/secret_value_view.go:65` | an event type name, not a credential (CWE-798) |
 | `internal/auth/oidc_client_secret.go:15` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/authmethod/aws_iam_http_test.go:17` | fabricated signed-request fixture (CWE-798) |
