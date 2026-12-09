@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS trstctl_recovery.restore_activity_tokens (
         ((phase = 'started' AND terminal_at IS NULL) OR
          (phase = 'terminal' AND terminal_at IS NOT NULL))
 );
+-- This bootstrap transaction runs only on a new destination. Its local table
+-- is empty. Existing installations build the same index online in 0592.
+CREATE INDEX IF NOT EXISTS restore_activity_started_event_idx
+    ON trstctl_recovery.restore_activity_tokens (tenant_id, event_id)
+    WHERE phase = 'started';
 ALTER TABLE trstctl_recovery.restore_activity_tokens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE trstctl_recovery.restore_activity_tokens FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS restore_activity_tenant_isolation ON trstctl_recovery.restore_activity_tokens;

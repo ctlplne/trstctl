@@ -2066,7 +2066,7 @@ not this file.
 | Location | Reason |
 |---|---|
 | `internal/dynsecret/discover_accounts.go:128` | fixed column names, no input (CWE-89) |
-| `internal/store/migrate.go:678` | a quoted identifier from the migration file, never input (CWE-89) |
+| `internal/store/migrate.go:675` | a quoted identifier from the migration file, never input (CWE-89) |
 
 ### G203 — CWE-? (unmapped rule) (3 sites)
 

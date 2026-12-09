@@ -1046,6 +1046,14 @@ func TestRestoreAdmissionBootstrapsBeforeOrdinaryMigrations(t *testing.T) {
 	if err := s.BootstrapRestoreAdmission(ctx); err != nil {
 		t.Fatalf("bootstrap target-local admission without application schema: %v", err)
 	}
+	// A restored backup can already carry the migration ledger while its
+	// destination-owned recovery schema starts empty.
+	var ready bool
+	if err := s.SystemPool().QueryRow(ctx, `SELECT indisready AND indisvalid
+		FROM pg_index WHERE indexrelid=to_regclass('trstctl_recovery.restore_activity_started_event_idx')
+		AND indrelid='trstctl_recovery.restore_activity_tokens'::regclass`).Scan(&ready); err != nil || !ready {
+		t.Fatalf("target-local activity index before ordinary migrations: ready=%t err=%v", ready, err)
+	}
 	marker := store.RestoreMarker{
 		OperationID:    "49900000-0000-4000-8000-000000000041",
 		ArtifactSHA256: strings.Repeat("e", 64), EventCut: 12, DeploymentID: "restore-target-d",

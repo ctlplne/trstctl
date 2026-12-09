@@ -186,6 +186,67 @@ func TestApplicationSecretRequesterRefIndexMigrationRepairsInterruptedInvalidInd
 	}
 }
 
+// Even with an identically named public index, retry must rebuild the invalid
+// index on the recovery table before the migration can enter the ledger.
+func TestRestoreActivityIndexRepairsInterruptedQualifiedBuild(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db := st.SystemPool()
+	const name = "restore_activity_started_event_idx"
+	for _, stmt := range []string{
+		`DELETE FROM schema_migrations WHERE version=592`,
+		`DROP INDEX trstctl_recovery.restore_activity_started_event_idx`,
+		`CREATE TABLE public.restore_index_test_sibling (tenant_id uuid)`,
+		`CREATE INDEX restore_activity_started_event_idx ON public.restore_index_test_sibling (tenant_id)`,
+		`INSERT INTO trstctl_recovery.restore_activity_tokens
+			(tenant_id, operation_id, activity_kind, lane, event_id, phase, terminal_at)
+			SELECT '11111111-1111-1111-1111-111111111111', gen_random_uuid(),
+			       'projection', 'command-apply', 'one-event', phase,
+			       CASE WHEN phase='terminal' THEN now() END
+			FROM (VALUES ('started'),('started'),('terminal')) AS seed(phase)`,
+	} {
+		if _, err := db.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A duplicate makes PostgreSQL leave exactly the catalog state of a
+	// canceled concurrent build. Other schemas are outside this migration.
+	if _, err := db.Exec(ctx, `CREATE UNIQUE INDEX CONCURRENTLY restore_activity_started_event_idx
+		ON trstctl_recovery.restore_activity_tokens (tenant_id, event_id) WHERE phase='started'`); err == nil {
+		t.Fatal("the failed fixture build unexpectedly succeeded")
+	}
+	var sibling uint32
+	if err := db.QueryRow(ctx, `SELECT to_regclass('public.restore_activity_started_event_idx')::oid`).Scan(&sibling); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("repair the recovery index while the public index is present: %v", err)
+	}
+	var valid, applied, sameSibling bool
+	var started, terminal int
+	err = db.QueryRow(ctx, `SELECT i.indisvalid AND i.indisready AND NOT i.indisunique,
+		EXISTS (SELECT 1 FROM schema_migrations WHERE version=592),
+		to_regclass('public.restore_activity_started_event_idx')::oid=$2,
+		(SELECT count(*) FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$3 AND phase='started'),
+		(SELECT count(*) FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$3 AND phase='terminal')
+		FROM pg_index i WHERE i.indexrelid=to_regclass($1)
+		AND i.indrelid='trstctl_recovery.restore_activity_tokens'::regclass
+		AND pg_get_indexdef(i.indexrelid, 1, true)='tenant_id'
+		AND pg_get_indexdef(i.indexrelid, 2, true)='event_id'
+		AND pg_get_expr(i.indpred, i.indrelid)='(phase = ''started''::text)'`,
+		"trstctl_recovery."+name, sibling, tenantA).Scan(&valid, &applied, &sameSibling, &started, &terminal)
+	if err != nil || !valid || !applied || !sameSibling || started != 2 || terminal != 1 {
+		t.Fatalf("after repair: valid=%t ledger=%t same public index=%t started=%d terminal=%d err=%v", valid, applied, sameSibling, started, terminal, err)
+	}
+}
+
 func noTransactionConcurrentIndexMigrations(t *testing.T) ([]string, []string) {
 	t.Helper()
 	entries, err := os.ReadDir("migrations")

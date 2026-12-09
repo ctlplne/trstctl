@@ -573,7 +573,7 @@ func acquireMigrationLock(ctx context.Context, conn *pgxpool.Conn, key int64) er
 // createIndexConcurrentlyNames extracts the index names a migration builds with
 // CREATE [UNIQUE] INDEX CONCURRENTLY.
 var createIndexConcurrentlyNames = regexp.MustCompile(
-	`(?i)\bcreate\s+(?:unique\s+)?index\s+concurrently\s+(?:if\s+not\s+exists\s+)?"?([a-z0-9_]+)"?`)
+	`(?i)\bcreate\s+(?:unique\s+)?index\s+concurrently\s+(?:if\s+not\s+exists\s+)?"?([a-z0-9_]+)"?\s+on\s+(?:only\s+)?("?[a-z0-9_]+"?(?:\s*\.\s*"?[a-z0-9_]+"?)?)`)
 
 // assertConcurrentIndexesValid refuses to record a no-transaction migration as
 // applied when one of its CONCURRENTLY-built indexes came out invalid.
@@ -592,14 +592,16 @@ var createIndexConcurrentlyNames = regexp.MustCompile(
 // provider_operator_delegations (tenant_id, operator_id, customer_tenant_id,
 // operation) means duplicate delegation rows stop being rejected — an
 // authorization fact quietly stops being enforced, with nothing in the logs.
-// indexValidityQuery reads pg_index/pg_class to confirm a CONCURRENTLY-built
-// index came out valid.
+// indexValidityQuery looks up the index on the table named in CREATE INDEX.
+// PostgreSQL places the index in that table's schema, which can be outside
+// search_path. A different table's same-name index cannot certify the build.
 //
-//trstctl:system-query — cross-tenant system migration check reads only PostgreSQL catalog rows (pg_index/pg_class) for one index name; catalog rows carry no tenant_id and no tenant data, and only two booleans leave PostgreSQL (AN-1 exemption).
-const indexValidityQuery = `SELECT i.indisvalid, i.indisready
+//trstctl:system-query — this cross-tenant migration reads system catalog metadata only. It checks validity and owning schema for one index on the named table without reading tenant rows (AN-1).
+const indexValidityQuery = `SELECT i.indisvalid, i.indisready, n.nspname
    FROM pg_index i
    JOIN pg_class c ON c.oid = i.indexrelid
-  WHERE c.relname = $1`
+   JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE i.indrelid = to_regclass($2) AND c.relname = $1`
 
 func assertConcurrentIndexesValid(ctx context.Context, conn *pgxpool.Conn, name string, body []byte) error {
 	// Match against SQL only. These migrations explain themselves in comments,
@@ -608,10 +610,10 @@ func assertConcurrentIndexesValid(ctx context.Context, conn *pgxpool.Conn, name 
 	// this hunting for an index named "cannot".
 	matches := createIndexConcurrentlyNames.FindAllStringSubmatch(stripSQLLineComments(string(body)), -1)
 	for _, m := range matches {
-		index := m[1]
+		index, table := m[1], m[2]
 		var valid, ready bool
-		err := conn.QueryRow(ctx,
-			indexValidityQuery, index).Scan(&valid, &ready)
+		var schema string
+		err := conn.QueryRow(ctx, indexValidityQuery, index, table).Scan(&valid, &ready, &schema)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("store: no-transaction migration %s claims to build index %q but it does not exist",
 				name, index)
@@ -654,28 +656,23 @@ func applyNoTransactionMigration(ctx context.Context, conn *pgxpool.Conn, name s
 	return err
 }
 
-// concurrentIndexHealthQuery reads whether the index a name resolves to on the
-// search path, as an unqualified DROP INDEX resolves it, is valid and ready.
-//
-//trstctl:system-query — cross-tenant system migration step reads only PostgreSQL catalog rows (pg_index) for one index the migration builds; catalog rows carry no tenant_id and no tenant data, and only one boolean leaves PostgreSQL (AN-1 exemption).
-const concurrentIndexHealthQuery = `SELECT i.indisvalid AND i.indisready FROM pg_index i WHERE i.indexrelid = to_regclass($1)`
-
 // dropInvalidConcurrentIndexes drops each index the migration builds
 // concurrently that exists and is invalid. A valid index, or one that does not
 // exist, is left alone.
 func dropInvalidConcurrentIndexes(ctx context.Context, conn *pgxpool.Conn, body []byte) error {
 	for _, m := range createIndexConcurrentlyNames.FindAllStringSubmatch(stripSQLLineComments(string(body)), -1) {
-		index := m[1]
-		var healthy bool
-		err := conn.QueryRow(ctx, concurrentIndexHealthQuery, index).Scan(&healthy)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && healthy) {
+		index, table := m[1], m[2]
+		var valid, ready bool
+		var schema string
+		err := conn.QueryRow(ctx, indexValidityQuery, index, table).Scan(&valid, &ready, &schema)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && valid && ready) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("read index %q: %w", index, err)
 		}
-		// The name is the migration's own, matched by [a-z0-9_]+ and quoted.
-		if _, err := conn.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+pgx.Identifier{index}.Sanitize()); err != nil { // #nosec G202 -- a quoted identifier from the migration file, never input (CWE-89)
+		// Qualify the DROP with the schema that owns this table and index.
+		if _, err := conn.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+pgx.Identifier{schema, index}.Sanitize()); err != nil { // #nosec G202 -- a quoted identifier from the migration file, never input (CWE-89)
 			return fmt.Errorf("drop invalid index %q: %w", index, err)
 		}
 	}
