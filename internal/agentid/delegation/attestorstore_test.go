@@ -8,7 +8,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
@@ -222,8 +224,14 @@ func TestC0280TenantSpentMarkerIsTenantScoped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Each signature must cover identical evidence, including the issued-at
+	// second. Verification can cross a second boundary without changing it.
+	issued := time.Unix(1_800_000_000, 0)
+	verifiedAt := issued
+	store.now = func() time.Time { return verifiedAt }
+	claims := map[string]string{AttestationIssuedAtClaim: strconv.FormatInt(issued.Unix(), 10)}
 	sign := func(key crypto.Signer) []byte {
-		p, err := SignAttestation(key, "att-1", "tpm", "agent-1", nil, []byte("shared-nonce"))
+		p, err := SignAttestation(key, "att-1", "tpm", "agent-1", claims, []byte("shared-nonce"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -235,6 +243,7 @@ func TestC0280TenantSpentMarkerIsTenantScoped(t *testing.T) {
 	if _, err := store.VerifyTenantEvidence(tenantA, "tpm", sign(keyA)); err != nil {
 		t.Fatalf("tenant A evidence was pre-burned by tenant B: %v", err)
 	}
+	verifiedAt = issued.Add(2 * time.Second)
 	if _, err := store.VerifyTenantEvidence(tenantA, "tpm", sign(keyA)); !errors.Is(err, ErrAttestationReplay) {
 		t.Fatalf("tenant A replay = %v, want ErrAttestationReplay", err)
 	}
