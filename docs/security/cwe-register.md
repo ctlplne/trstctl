@@ -3638,8 +3638,8 @@ not this file.
 | `tools/dodcensus/runtime_runner_test.go:597` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/secret_integrations_manifest_test.go:115` | test reads the exact committed substrate source (CWE-22) |
 | `tools/dodcensus/secret_integrations_manifest_test.go:147` | test reads the exact committed runtime proof source (CWE-22) |
-| `tools/dodcensus/shard.go:44` | developer tool reading the repo paths it is pointed at (CWE-22) |
-| `tools/dodcensus/shard.go:212` | developer tool reading the shard receipts it is pointed at (CWE-22) |
+| `tools/dodcensus/shard.go:53` | developer tool reading the repo paths it is pointed at (CWE-22) |
+| `tools/dodcensus/shard.go:239` | developer tool reading the shard receipts it is pointed at (CWE-22) |
 | `tools/editionledger/main.go:43` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/editionledger/main.go:56` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/featureparityreport/main.go:49` | explicit operator-selected local report output |

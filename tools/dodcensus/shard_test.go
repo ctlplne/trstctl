@@ -297,6 +297,56 @@ func TestManagedKeyShardBuildsOneRuntimeProfile(t *testing.T) {
 	}
 }
 
+func TestHostedCensusSeparatesColdProofPackages(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	manifest, err := loadManifest(filepath.Join(repo, shippedManifestPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	weights, err := loadShardWeights(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, loads, err := shardOwners(manifest, weights, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type build struct{ profile, pkg string }
+	builds := map[int]build{}
+	for _, entry := range manifest.Entries {
+		if !runtimeConfigured(entry.Runtime) {
+			continue
+		}
+		profile, _ := resolvedProfile(manifest, entry)
+		current := build{profile, entry.Runtime.Package}
+		shard, ok := owners[entry.ID]
+		if !ok {
+			t.Fatalf("runtime entry %s has no shard", entry.ID)
+		}
+		if previous, ok := builds[shard]; ok && previous != current {
+			t.Fatalf("shard %d builds %v and %v", shard, previous, current)
+		}
+		builds[shard] = current
+	}
+	counts := map[build]int{}
+	for _, owner := range builds {
+		counts[owner]++
+	}
+	want := map[build]int{
+		{"static", "./internal/server"}:     5,
+		{"static", "./cmd/trstctl"}:         1,
+		{"pkcs11_cgo", "./internal/server"}: 1,
+	}
+	if !reflect.DeepEqual(counts, want) {
+		t.Fatalf("proof runners per build = %v, want %v", counts, want)
+	}
+	for shard, seconds := range loads {
+		if seconds > 900 {
+			t.Errorf("shard %d plans %.0fs of runtime work before setup", shard, seconds)
+		}
+	}
+}
+
 // Two shards each run only their own runtime group and mark the other row not
 // evaluated; merging their receipts gives the receipt a whole run writes.
 func TestShardedCensusMergesToTheWholeRunReceipt(t *testing.T) {

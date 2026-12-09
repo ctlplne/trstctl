@@ -29,7 +29,16 @@ const shardWeightsPath = "tools/dodcensus/shard-weights.json"
 type shardWeights struct {
 	Source          string             `json:"source"`
 	IsolatedProfile string             `json:"isolated_profile,omitempty"`
+	PackageLane     *packageLane       `json:"package_lane,omitempty"`
 	Seconds         map[string]float64 `json:"seconds"`
+}
+
+// A dedicated package lane reuses one cold compilation for its runtime proofs
+// when the other packages still have the requested number of shared runners.
+type packageLane struct {
+	Profile       string `json:"profile"`
+	Package       string `json:"package"`
+	MinimumShared int    `json:"minimum_shared"`
 }
 
 // reportShard is a shard receipt's own part; a full or merged receipt has none.
@@ -48,6 +57,9 @@ func loadShardWeights(repo string) (shardWeights, error) {
 	var weights shardWeights
 	if err := json.Unmarshal(raw, &weights); err != nil {
 		return shardWeights{}, fmt.Errorf("parse shard weights: %w", err)
+	}
+	if lane := weights.PackageLane; lane != nil && (lane.Profile == "" || lane.Package == "" || lane.MinimumShared < 1) {
+		return shardWeights{}, errors.New("package lane needs a profile, a package and a positive minimum shared runner count")
 	}
 	for key, seconds := range weights.Seconds {
 		if seconds <= 0 {
@@ -76,11 +88,18 @@ func shardOwners(manifest Manifest, weights shardWeights, shards int) (map[strin
 	}
 	members := map[string][]string{}
 	isolated := map[string]bool{}
+	packageGroups := map[string]bool{}
 	for _, entry := range manifest.Entries {
 		key := shardGroupKey(manifest, entry)
 		members[key] = append(members[key], entry.ID)
-		if profile, _ := resolvedProfile(manifest, entry); weights.IsolatedProfile != "" && profile == weights.IsolatedProfile && runtimeConfigured(entry.Runtime) {
+		if !runtimeConfigured(entry.Runtime) {
+			continue
+		}
+		profile, _ := resolvedProfile(manifest, entry)
+		if weights.IsolatedProfile != "" && profile == weights.IsolatedProfile {
 			isolated[key] = true
+		} else if lane := weights.PackageLane; lane != nil && profile == lane.Profile && entry.Runtime.Package == lane.Package {
+			packageGroups[key] = true
 		}
 	}
 	keys := make([]string, 0, len(members))
@@ -117,6 +136,12 @@ func shardOwners(manifest Manifest, weights shardWeights, shards int) (map[strin
 	if shards > 1 && len(isolated) > 0 && len(isolated) < len(members) {
 		sharedShards--
 	}
+	profileShard := sharedShards
+	packageShard := -1
+	if len(packageGroups) > 0 && len(packageGroups)+len(isolated) < len(members) && sharedShards > weights.PackageLane.MinimumShared {
+		sharedShards--
+		packageShard = sharedShards
+	}
 	loads := make([]float64, shards)
 	owners := map[string]int{}
 	for _, key := range keys {
@@ -126,8 +151,10 @@ func shardOwners(manifest Manifest, weights shardWeights, shards int) (map[strin
 				target = i
 			}
 		}
-		if sharedShards < shards && isolated[key] {
-			target = sharedShards
+		if profileShard < shards && isolated[key] {
+			target = profileShard
+		} else if packageShard >= 0 && packageGroups[key] {
+			target = packageShard
 		}
 		loads[target] += weight(key)
 		for _, id := range members[key] {
