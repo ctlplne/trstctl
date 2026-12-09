@@ -235,7 +235,17 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 		var once sync.Once
 		stop := func() { once.Do(func() { cancel(); <-done }) }
 		t.Cleanup(stop)
-		return stop
+		return func() {
+			// Pause between operations. The provider can have applied its effect
+			// before the worker records its outcome. Cancelling in that window
+			// creates an uncertain delivery and changes the next lane's input.
+			drain, finish := context.WithTimeout(ctx, 20*time.Second)
+			defer finish()
+			if err := h.srv.Drain(drain); err != nil {
+				t.Fatalf("settle deliveries before pausing the dispatcher: %v", err)
+			}
+			stop()
+		}
 	}
 	resourceClient := netsec.InsecureLoopbackClient(5 * time.Second)
 	resource := func(token string) int {
@@ -337,7 +347,7 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 
 	// Tenant A: give the worker the same budget plus its first retries.
 	for time.Now().Before(deadline) {
-		if revoked, _ := lab.state(tokenA); revoked {
+		if revoked, _ := lab.state(tokenA); revoked && readLease(tokA, leaseA).RevocationStatus == "completed" {
 			break
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -369,7 +379,7 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 		}
 		t.Logf("worker log: %s", line)
 	}
-	if !revokedA || resource(tokenA) != http.StatusUnauthorized {
+	if !revokedA || viewA.RevocationStatus != "completed" || resource(tokenA) != http.StatusUnauthorized {
 		t.Errorf("LI-4-L3 (migrate): tenant A revoked its OAuth lease before migrating its key domain; after the migration the revocation worker made %d call(s) to the revocation endpoint (%d delivery attempt(s), %d logged open failure(s)) and the token is still accepted by the resource server (status %d), while the lease reads state=%s revocation=%s",
 			callsA, attempts, len(openFailures), resource(tokenA), viewA.State, viewA.RevocationStatus)
 	}
@@ -420,7 +430,7 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 	startDispatcher()
 	rotDeadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(rotDeadline) {
-		if revoked, _ := lab.state(tokenR); revoked {
+		if revoked, _ := lab.state(tokenR); revoked && readLease(tokA, leaseR).RevocationStatus == "completed" {
 			break
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -438,7 +448,7 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 	if len(rotFailures) > 0 {
 		t.Logf("worker log: %s", rotFailures[0])
 	}
-	if !revokedR || resource(tokenR) != http.StatusUnauthorized {
+	if !revokedR || viewR.RevocationStatus != "completed" || resource(tokenR) != http.StatusUnauthorized {
 		t.Errorf("LI-4-L3 (rotate): tenant A revoked an OAuth lease before rotating its key domain; after the rotation the revocation worker made %d call(s) to the revocation endpoint and the token is still accepted (status %d), lease state=%s revocation=%s",
 			callsR, resource(tokenR), viewR.State, viewR.RevocationStatus)
 	}
