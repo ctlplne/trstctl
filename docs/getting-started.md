@@ -232,7 +232,7 @@ multi-organization deployment: nothing is registered and no link is issued.
 
 On the host, run `trstctl admin local-signin reset <username>`. It prints a
 single-use link (valid 60 minutes) that sets a new passphrase and ends the account's
-sessions. Run it as the installation owner. A running control plane handles the
+sessions. Submitting the same completed request again within the link’s lifetime preserves sessions opened after recovery. Run it as the installation owner. A running control plane handles the
 command over its local socket. A stopped installation uses its local store. This is also the way back in when an
 attacker has used up the sign-in budget for browsers that have never signed in
 (a browser that signed in before is not affected); waiting out the hour works too.

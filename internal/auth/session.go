@@ -82,11 +82,12 @@ type SignIn struct {
 	// say; such a session never counts as a fresh sign-in.
 	AuthTime time.Time
 	// Source is LoginSource of the method that verified the sign-in (C0065).
-	Source         string
-	LocalPolicyID  string
-	LocalPasskeyID string
-	OIDC           *OIDCSessionBinding
-	SAML           *SAMLSessionBinding
+	Source                  string
+	LocalPolicyID           string
+	LocalPasskeyID          string
+	LocalCredentialRevision string
+	OIDC                    *OIDCSessionBinding
+	SAML                    *SAMLSessionBinding
 }
 
 // SAMLSessionBinding is the IdP-side identity of a SAML login (A78).
@@ -126,9 +127,10 @@ type sessionCookie struct {
 
 type SessionRecord struct {
 	Session
-	CreatedAt  time.Time
-	LastSeenAt time.Time
-	RevokedAt  *time.Time
+	LocalCredentialRevision string
+	CreatedAt               time.Time
+	LastSeenAt              time.Time
+	RevokedAt               *time.Time
 	// OIDC is present only for a browser session established from a verified
 	// OIDC ID token. SAML and LDAP sessions must never match an IdP logout.
 	OIDC *OIDCSessionBinding
@@ -388,7 +390,7 @@ func (s *SessionIssuer) IssueSignIn(ctx context.Context, in SignIn) (string, err
 	case in.SAML != nil && (in.SAML.NameID == "" || in.Subject == ""):
 		return "", ErrSessionInvalid
 	}
-	return s.issueContextFull(ctx, in.Subject, in.TenantID, in.Email, in.Roles, in.OIDC, in.SAML, in.AuthTime, in.Source, in.LocalPolicyID, in.LocalPasskeyID)
+	return s.issueContextFull(ctx, in)
 }
 
 // IssueSAMLContext mints a session that remembers the IdP's NameID and
@@ -401,14 +403,14 @@ func (s *SessionIssuer) IssueSAMLContext(ctx context.Context, subject, tenantID,
 }
 
 func (s *SessionIssuer) issueContext(ctx context.Context, subject, tenantID, email string, roles []string, binding *OIDCSessionBinding) (string, error) {
-	return s.issueContextFull(ctx, subject, tenantID, email, roles, binding, nil, time.Time{}, "", "", "")
+	return s.issueContextFull(ctx, SignIn{Subject: subject, TenantID: tenantID, Email: email, Roles: roles, OIDC: binding})
 }
 
 func (s *SessionIssuer) issueContextWithSAML(ctx context.Context, subject, tenantID, email string, roles []string, saml *SAMLSessionBinding) (string, error) {
-	return s.issueContextFull(ctx, subject, tenantID, email, roles, nil, saml, time.Time{}, "", "", "")
+	return s.issueContextFull(ctx, SignIn{Subject: subject, TenantID: tenantID, Email: email, Roles: roles, SAML: saml})
 }
 
-func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID, email string, roles []string, binding *OIDCSessionBinding, saml *SAMLSessionBinding, authTime time.Time, source, localPolicyID, localPasskeyID string) (string, error) {
+func (s *SessionIssuer) issueContextFull(ctx context.Context, in SignIn) (string, error) {
 	now := s.now()
 	id, err := randomSessionID()
 	if err != nil {
@@ -417,26 +419,23 @@ func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID,
 	expiresAt := now.Add(s.ttl)
 	storedID := crypto.SHA256Hex([]byte(id))
 	session := Session{
-		ID: id, Subject: subject, TenantID: tenantID, Email: email, Roles: append([]string(nil), roles...),
-		ExpiresAt: expiresAt.Unix(), Source: source, LocalPolicyID: localPolicyID, LocalPasskeyID: localPasskeyID,
+		ID: id, Subject: in.Subject, TenantID: in.TenantID, Email: in.Email, Roles: append([]string(nil), in.Roles...),
+		ExpiresAt: expiresAt.Unix(), Source: in.Source, LocalPolicyID: in.LocalPolicyID, LocalPasskeyID: in.LocalPasskeyID,
 	}
-	if saml != nil {
-		session.SAMLNameID, session.SAMLSessionIndex = saml.NameID, saml.SessionIndex
+	if in.SAML != nil {
+		session.SAMLNameID, session.SAMLSessionIndex = in.SAML.NameID, in.SAML.SessionIndex
 	}
-	if !authTime.IsZero() {
+	if !in.AuthTime.IsZero() {
 		// A provider's clock may run a little ahead (the verifier allows its
 		// leeway); a session never claims a sign-in later than its own birth.
-		session.AuthTime = min(authTime.Unix(), now.Unix())
+		session.AuthTime = min(in.AuthTime.Unix(), now.Unix())
 	}
 	stored := session
 	stored.ID = storedID
 	if err := s.store.Create(ctx, SessionRecord{
-		Session: Session{
-			ID: stored.ID, Subject: subject, TenantID: tenantID, Email: email, Roles: append([]string(nil), roles...),
-			ExpiresAt: expiresAt.Unix(),
-		},
-		CreatedAt: now, LastSeenAt: now, OIDC: binding, SAMLSessionIndex: session.SAMLSessionIndex,
-		SAMLIssuer: samlIssuer(saml), SAMLNameID: session.SAMLNameID,
+		Session: stored, LocalCredentialRevision: in.LocalCredentialRevision,
+		CreatedAt: now, LastSeenAt: now, OIDC: in.OIDC, SAMLSessionIndex: session.SAMLSessionIndex,
+		SAMLIssuer: samlIssuer(in.SAML), SAMLNameID: session.SAMLNameID,
 	}); err != nil {
 		return "", err
 	}

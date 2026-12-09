@@ -2041,17 +2041,17 @@ not this file.
 | `internal/api/csrf_test.go:53` | test cookie against the test's own local server (CWE-1004) |
 | `internal/api/csrf_test.go:70` | test cookie against the test's own local server (CWE-1004) |
 | `internal/api/csrf_test.go:71` | test cookie against the test's own local server (CWE-1004) |
-| `internal/api/local_device.go:154` | HttpOnly, SameSite=Strict and (under TLS) Secure with the __Host- prefix are set; the cookie only selects which counter judges a passphrase (CWE-1004) |
-| `internal/api/local_device_test.go:24` | a request cookie built by a test; attributes apply only to Set-Cookie responses (CWE-1004) |
+| `internal/api/local_device.go:148` | HttpOnly, SameSite=Strict and (under TLS) Secure with the __Host- prefix are set; the cookie only selects which counter judges a passphrase (CWE-1004) |
+| `internal/api/local_device_test.go:26` | a request cookie built by a test; attributes apply only to Set-Cookie responses (CWE-1004) |
 | `internal/api/rate_limit_guard_test.go:50` | test cookie against the test's own local server (CWE-1004) |
 | `internal/connector/netscaler/netscaler.go:354` | cookie on an outbound API request; response-cookie attributes do not apply (CWE-1004) |
 | `internal/crypto/infratest/webconsole.go:284` | a double-submit CSRF token the page's scripts must read (CWE-1004) |
 | `internal/projections/auth_resolver_test.go:170` | test cookie against the test's own local server (CWE-1004) |
 | `internal/projections/auth_resolver_test.go:179` | test cookie against the test's own local server (CWE-1004) |
 | `internal/server/c0065_login_source_served_test.go:125` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
-| `internal/server/local_signin_served_test.go:651` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
-| `internal/server/local_signin_served_test.go:652` | test client cookie, same server (CWE-614) |
-| `internal/server/local_signin_served_test.go:714` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
+| `internal/server/local_signin_served_test.go:673` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
+| `internal/server/local_signin_served_test.go:674` | test client cookie, same server (CWE-614) |
+| `internal/server/local_signin_served_test.go:736` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
 
 ### G201 — CWE-? (unmapped rule) (1 sites)
 
@@ -4003,7 +4003,7 @@ not this file.
 | `internal/crypto/quicinitial/quicinitial.go:156` | i < pnLen <= 4, and the mask is one 16-byte AES block (CWE-129) |
 | `internal/projections/graph_api_test.go:268` | fixed-shape test data; the index is in range by construction (CWE-118) |
 | `internal/server/issuance_dispatcher_test.go:1482` | fixed-shape test data; the index is in range by construction (CWE-118) |
-| `internal/server/local_signin_served_test.go:536` | i-1 is in range inside the i > 0 guard |
+| `internal/server/local_signin_served_test.go:558` | i-1 is in range inside the i > 0 guard |
 | `tools/dodcensus/managed_key_closure.go:741` | fixed-shape data inside a developer tool (CWE-118) |
 
 ### G702 — CWE-78 OS command injection (taint) (63 sites)

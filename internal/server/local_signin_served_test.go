@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/jackc/pgx/v5"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -20,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
@@ -122,6 +123,27 @@ func newClaimLabWith(t *testing.T, o claimLabOptions) *claimLab {
 		t.Fatal(err)
 	}
 	return cl
+}
+
+// stageLegacyCredential reproduces a stored row written by the older release,
+// which committed this projection before it revoked any browser sessions.
+func (c *claimLab) stageLegacyCredential(t *testing.T, tenant, subject, pass, digest string, at time.Time) {
+	t.Helper()
+	sealed := c.sealedHash(t, tenant, subject, pass)
+	if err := c.h.store.WithTenant(t.Context(), tenant, func(tx pgx.Tx) error {
+		return c.h.store.ApplyLocalCredentialSetTx(t.Context(), tx, tenant, subject, store.LocalCredential{SourceSchema: projections.LocalCredentialSetEventBoundSchemaVersion, SourceEventID: sealed.EventID, SealedHash: sealed.SealedHash, SetAt: at, ChangeDigest: digest})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c *claimLab) credentialRevision(t *testing.T, tenant, subject string) string {
+	t.Helper()
+	cred, found, err := c.h.store.LocalCredentialFor(t.Context(), tenant, subject)
+	if err != nil || !found {
+		t.Fatalf("read credential revision: found=%v err=%v", found, err)
+	}
+	return cred.Revision()
 }
 
 func (c *claimLab) advance(d time.Duration) {
@@ -641,7 +663,7 @@ func TestServedPassphraseChangeNeedsStepUpRevokesOtherSessionsAndBindsSource(t *
 	}
 	issuer := newBrowserSessionIssuer(secret, time.Hour, c.h.store)
 	staleTok, err := issuer.IssueSignIn(t.Context(), auth.SignIn{Subject: claimUser, TenantID: tenant, Roles: []string{"admin"},
-		AuthTime: time.Now().Add(-20 * time.Minute), Source: "local"})
+		AuthTime: time.Now().Add(-20 * time.Minute), Source: "local", LocalCredentialRevision: c.credentialRevision(t, tenant, claimUser)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -729,10 +751,7 @@ func TestServedLoginSourceBindingHoldsBothWays(t *testing.T) {
 	if err := c.h.srv.orch.BindMemberLoginSource(ctx, tenant, "idp-user", "oidc", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.h.srv.orch.SetLocalCredential(events.ContextWithActor(ctx, events.Actor{Subject: claimUser}), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: "idp-user", Credential: c.sealedHash(t, tenant, "idp-user", claimPass), ChangeDigest: strings.Repeat("a", 64), Now: c.clock()}); err != nil {
-		t.Fatalf("plant credential: %v", err)
-	}
+	c.stageLegacyCredential(t, tenant, "idp-user", claimPass, strings.Repeat("a", 64), c.clock())
 	if st, body, _ := c.login(t, "idp-user", claimPass, postOpts{}); st != http.StatusUnauthorized {
 		t.Fatalf("an IdP-bound member signed in locally: %d %s", st, body)
 	}

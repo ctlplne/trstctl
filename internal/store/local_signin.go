@@ -5,11 +5,14 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/tenancy"
 )
 
 // LocalCredential is one local sign-in credential: the Argon2id hash as the
@@ -24,6 +27,31 @@ type LocalCredential struct {
 	SealedHash    []byte
 	SetAt         time.Time
 	ChangeDigest  string
+}
+
+// Revision identifies the verifier used for one successful proof. Migrated rows
+// can predate event IDs. Their first replacement always has its own event ID.
+func (c LocalCredential) Revision() string {
+	if c.SourceEventID != "" {
+		return c.SourceEventID
+	}
+	if c.SetAt.IsZero() {
+		return ""
+	}
+	return fmt.Sprintf("legacy/%d/%d", c.SourceSchema, c.SetAt.UnixMicro())
+}
+
+var ErrLocalCredentialChanged = errors.New("the local sign-in credential changed")
+
+// LocalCredentialRevisionTx reads only public source metadata, never verifier bytes.
+func (s *Store) LocalCredentialRevisionTx(ctx context.Context, tx pgx.Tx, tenant, ref string) (string, error) {
+	var c LocalCredential
+	err := tx.QueryRow(ctx, `SELECT source_event_id,source_schema,set_at FROM local_credentials
+ WHERE tenant_id=$1 AND subject_ref=$2`, tenant, ref).Scan(&c.SourceEventID, &c.SourceSchema, &c.SetAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return c.Revision(), err
 }
 
 // ValidSource checks that the recorded event format agrees with its verifier.
@@ -112,7 +140,7 @@ func (s *Store) ApplyLocalCredentialSetTx(ctx context.Context, tx pgx.Tx, tenant
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (tenant_id, subject_ref) DO UPDATE SET hash = EXCLUDED.hash, sealed_hash = EXCLUDED.sealed_hash,
 		  set_at = EXCLUDED.set_at, change_digest = EXCLUDED.change_digest,
-		  source_schema = EXCLUDED.source_schema, source_event_id = EXCLUDED.source_event_id`,
+      source_schema = EXCLUDED.source_schema, source_event_id = EXCLUDED.source_event_id`,
 		tenantID, ref, c.Hash, c.SealedHash, c.SetAt.UTC(), c.ChangeDigest, c.SourceSchema, c.SourceEventID)
 	return err
 }
@@ -145,54 +173,61 @@ func (s *Store) LocalCredentialFor(ctx context.Context, tenantID, subject string
 	return out, found, err
 }
 
-// localSignInTenantCandidates bounds how many registered tenants are asked
-// whether they own the install claim. First run needs exactly one tenant, so the
-// claimed one is found at the first or second look; the bound only protects a
-// provider install with a very large registry.
-const localSignInTenantCandidates = 256
-
-// LocalSignInTenant returns the tenant that owns the install's local sign-in:
-// the tenant whose first-run install claim is recorded (install_state claimed),
-// when it holds at least one local credential. The claim requires that tenant to
-// be the install's only one, and it is where the administrator's credential
-// lives. The choice does not depend on event times: a tenant registered later
-// (an import, another replica's clock, adopting a provider plane) never changes
-// the answer, and local sign-in never crosses tenants. ok=false means no claimed
-// tenant, or no local credential in it.
+// LocalSignInTenant locates the installation claim, then reads the credential
+// presence under that tenant's RLS policy. A large registry or an imported
+// tenant's earlier creation time cannot displace the first administrator.
 func (s *Store) LocalSignInTenant(ctx context.Context) (string, bool, error) {
-	rows, err := s.pool.Query(ctx,
-		//trstctl:system-query — cross-tenant by design: local sign-in looks for the tenant that owns the install claim; it reads tenant_id only and stops at a bounded count (AN-1 exemption).
-		`SELECT tenant_id::text FROM tenants ORDER BY created_at, tenant_id LIMIT $1`, localSignInTenantCandidates)
-	if err != nil {
-		return "", false, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return "", false, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return "", false, err
-	}
-	for _, id := range ids {
-		var claimed, present bool
-		err := s.tenantQueryRow(ctx, id, `SELECT
-			EXISTS (SELECT 1 FROM install_state WHERE tenant_id = $1 AND state = 'claimed'),
-			EXISTS (SELECT 1 FROM local_credentials WHERE tenant_id = $1)`,
-			[]any{id}, func(row pgx.Row) error { return row.Scan(&claimed, &present) })
+	if _, pooled := tenancy.CurrentRouter().(tenancy.PooledRouter); pooled {
+		rows, err := s.pool.Query(ctx,
+			//trstctl:system-query — the public login has no tenant yet. Read only the IDs of registered claim owners, capped at two so ambiguous ownership fails closed.
+			`SELECT t.tenant_id::text FROM install_state i JOIN tenants t ON t.tenant_id=i.tenant_id WHERE i.state='claimed' LIMIT 2`)
 		if err != nil {
 			return "", false, err
 		}
-		if claimed {
-			return id, present, nil
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(ids) != 1 {
+			return "", false, err
 		}
+		claimed, present, err := s.localClaimAuthority(ctx, ids[0])
+		return ids[0], claimed && present, err
 	}
-	return "", false, nil
+
+	// Routed tenants can keep install_state in a dedicated PostgreSQL schema.
+	// Walk registry pages by primary key. Each authority read uses its route.
+	const pageSize = 256
+	var after *string
+	for {
+		rows, err := s.pool.Query(ctx,
+			//trstctl:system-query — only the registered tenant IDs are global. The claim and credential reads run under the individual tenant's RLS scope.
+			`SELECT tenant_id::text FROM tenants WHERE ($1::uuid IS NULL OR tenant_id>$1) ORDER BY tenant_id LIMIT $2`, after, pageSize)
+		if err != nil {
+			return "", false, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return "", false, err
+		}
+		for _, id := range ids {
+			claimed, present, err := s.localClaimAuthority(ctx, id)
+			if err != nil {
+				return "", false, err
+			}
+			if claimed {
+				return id, present, nil
+			}
+		}
+		if len(ids) < pageSize {
+			return "", false, nil
+		}
+		after = &ids[len(ids)-1]
+	}
+}
+
+func (s *Store) localClaimAuthority(ctx context.Context, id string) (claimed, present bool, err error) {
+	err = s.tenantQueryRow(ctx, id, `SELECT
+ EXISTS (SELECT 1 FROM install_state WHERE tenant_id=$1 AND state='claimed'),
+ EXISTS (SELECT 1 FROM local_credentials WHERE tenant_id=$1)`, []any{id}, func(row pgx.Row) error { return row.Scan(&claimed, &present) })
+	return
 }
 
 // LockInstallClaimTx takes the transaction-scoped advisory lock that every
@@ -502,12 +537,54 @@ func (s *Store) FinishLocalVerification(ctx context.Context, tenantID, accountKe
 // the account's to clear. It is the host-side recovery's reset and the reset
 // link's clean-up.
 func (s *Store) ClearLocalAccountState(ctx context.Context, tenantID, accountKey string) error {
-	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM local_signin_attempts WHERE tenant_id = $1 AND (
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error { return clearLocalAccountStateTx(ctx, tx, tenantID, accountKey) })
+}
+
+func clearLocalAccountStateTx(ctx context.Context, tx pgx.Tx, tenantID, accountKey string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM local_signin_attempts WHERE tenant_id = $1 AND (
 			(scope IN ('account', 'account_global') AND key = $2)
 			OR (scope = 'account_pair' AND starts_with(key, $2 || '|')))`, tenantID, accountKey)
-		return err
+	return err
+}
+
+// FinishLocalCredentialRecovery handles a retry from a client or an older
+// server which committed the verifier before it could finish session cleanup.
+func (s *Store) FinishLocalCredentialRecovery(ctx context.Context, tenant, subject, revision string, reset bool, now time.Time) error {
+	return s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		if err := s.LockInstallClaimTx(ctx, tx, tenant); err != nil {
+			return err
+		}
+		ref := privacy.SubjectRef(tenant, subject)
+		current, err := s.LocalCredentialRevisionTx(ctx, tx, tenant, ref)
+		if err != nil {
+			return err
+		}
+		if current == "" || current != revision {
+			return ErrLocalCredentialChanged
+		}
+		return s.FinishLocalCredentialRecoveryTx(ctx, tx, tenant, ref, revision, reset, now)
 	})
+}
+
+// FinishLocalCredentialRecoveryTx runs with the install lock held. The receipt,
+// counter cleanup and session revocation commit together for this revision.
+func (s *Store) FinishLocalCredentialRecoveryTx(ctx context.Context, tx pgx.Tx, tenant, ref, revision string, reset bool, now time.Time) error {
+	receipt := crypto.SHA256Hex([]byte("trstctl/local-recovery/v1\x00" + ref + "\x00" + revision))
+	updated, err := tx.Exec(ctx, `INSERT INTO local_credential_recovery_receipts (tenant_id,recovery_hash)
+ SELECT tenant_id,$3 FROM local_credentials WHERE tenant_id=$1 AND subject_ref=$2 AND change_digest<>''
+ ON CONFLICT DO NOTHING`, tenant, ref, receipt)
+	if err != nil || updated.RowsAffected() == 0 {
+		return err
+	}
+	if reset {
+		err = clearLocalAccountStateTx(ctx, tx, tenant, ref)
+	} else {
+		_, err = tx.Exec(ctx, `DELETE FROM local_signin_attempts WHERE tenant_id=$1 AND scope='account' AND key=$2`, tenant, ref)
+	}
+	if err != nil {
+		return err
+	}
+	return s.RevokeBrowserSessionsBySubjectTx(ctx, tx, tenant, ref, now)
 }
 
 // ApplyLocalResetIssuedTx projects auth.local.reset_link.issued: a one-time

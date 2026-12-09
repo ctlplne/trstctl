@@ -92,7 +92,7 @@ type LocalSignInConfig struct {
 	PublicOrigin string
 	// ClaimLoopbackOnly is setup.claim_loopback_only: the claim is accepted only
 	// when the TCP peer is a loopback address and the request carries no
-	// forwarding header (a request through a reverse proxy is refused).
+	// forwarding header. The proxy must exclude this route if it strips forwarding headers.
 	ClaimLoopbackOnly bool
 	// DeviceKey is the MAC key of the device cookie (DeriveLocalDeviceKey of the
 	// session secret). Empty turns device cookies off: every sign-in then shares
@@ -458,9 +458,8 @@ func accountingContext(ctx context.Context) (context.Context, context.CancelFunc
 
 // claimPeerIsLoopback is the judge of setup.claim_loopback_only: the TCP peer
 // is a loopback address and the request carries no forwarding header. A header
-// is never believed, and a request that came through any proxy (one that is
-// trusted or not) is refused, because behind a same-host reverse proxy every
-// remote client has a loopback peer.
+// is never trusted as the peer address. A local proxy that strips every such
+// header must exclude this route because its TCP peer also appears local.
 func claimPeerIsLoopback(r *http.Request) bool {
 	for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Host", "X-Forwarded-Proto"} {
 		if len(r.Header.Values(h)) > 0 {
@@ -573,7 +572,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	defer secret.Wipe(sealed.SealedHash)
 	err = a.orch.ClaimInstall(ctx, orchestrator.ClaimInstallInput{
 		TenantID: tenantID, Username: username, Presented: req.Code,
-		Credential: sealed, ClaimDigest: digest, Now: now,
+		Credential: sealed, ClaimDigest: digest, Now: l.now,
 	})
 	switch {
 	case errors.Is(err, orchestrator.ErrClaimRefused):
@@ -592,11 +591,10 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	if l.cfg.LinkFile != "" {
 		_ = firstrun.MarkClaimed(l.cfg.LinkFile)
 	}
-	if err := a.issueLocalSession(w, r, tenantID, username, []string{"admin"}, now, ""); err != nil {
+	if err := a.issueLocalSession(w, r, tenantID, username, []string{"admin"}, now, "", sealed.EventID); err != nil {
 		a.writeError(w, err)
 		return
 	}
-	a.setDeviceCookie(ctx, w, r, tenantID, username, now)
 	a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "claimed"})
 }
 
@@ -655,31 +653,31 @@ func (a *API) claimOnClaimedInstall(ctx context.Context, w http.ResponseWriter, 
 
 // issueLocalSession mints the browser session of a verified local sign-in
 // through the shared session issuer, and sets the session and CSRF cookies.
-func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID, subject string, roles []string, now time.Time, policyID string) error {
-	return a.issueLocalSessionForCredential(w, r, tenantID, subject, roles, now, policyID, "")
+func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID, subject string, roles []string, now time.Time, policyID, revision string) error {
+	return a.issueLocalSessionForCredential(w, r, auth.SignIn{Subject: subject, TenantID: tenantID, Roles: roles, AuthTime: now, Source: "local", LocalPolicyID: policyID, LocalCredentialRevision: revision}, false)
 }
 
-func (a *API) issueLocalSessionForCredential(w http.ResponseWriter, r *http.Request, tenantID, subject string, roles []string, now time.Time, policyID, registration string) error {
-	policy, err := a.store.LocalSigninPolicyFor(r.Context(), tenantID)
-	if err != nil {
-		return err
-	}
-	if !policy.Enabled || policy.LastDisabledID != policyID {
-		return store.ErrLocalSigninDisabled
-	}
-	token, err := a.auth.Sessions.IssueSignIn(r.Context(), auth.SignIn{
-		Subject: subject, TenantID: tenantID, Roles: roles, AuthTime: now, Source: auth.LoginSource("local"), LocalPolicyID: policyID, LocalPasskeyID: registration,
-	})
-	if err != nil {
-		return err
-	}
-	a.setSessionCookie(w, token)
+func (a *API) issueLocalSessionForCredential(w http.ResponseWriter, r *http.Request, signIn auth.SignIn, recordLogin bool) error {
 	csrf, err := auth.RandomState()
 	if err != nil {
 		return err
 	}
+	token, err := a.auth.Sessions.IssueSignIn(r.Context(), signIn)
+	if errors.Is(err, store.ErrLocalCredentialChanged) || errors.Is(err, store.ErrLocalSigninDisabled) {
+		return errStatus(http.StatusUnauthorized, localLoginFailureDetail)
+	}
+	if err != nil {
+		return err
+	}
+	if recordLogin {
+		if err := a.orch.RecordLocalSignIn(r.Context(), signIn.TenantID, signIn.Subject, signIn.AuthTime); err != nil {
+			return err
+		}
+	}
+	a.setSessionCookie(w, token)
 	a.setCSRFCookie(w, csrf)
-	a.noteBrowserSignIn(r, tenantID, subject)
+	a.setDeviceCookie(w, r, signIn.TenantID, signIn.Subject, signIn.LocalCredentialRevision, signIn.AuthTime)
+	a.noteBrowserSignIn(r, signIn.TenantID, signIn.Subject)
 	return nil
 }
 
@@ -790,7 +788,7 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
 		return
 	}
-	device := nameOK && haveCred && dev.fits(accountKey, cred.SetAt)
+	device := nameOK && haveCred && dev.fits(accountKey, cred.Revision())
 	pairKey := networkPairKey(accountKey, source)
 	if device {
 		pairKey = devicePairKey(accountKey, dev.ID)
@@ -895,15 +893,12 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}
-	if err := a.orch.RecordLocalSignIn(ctx, tenantID, username, now); err != nil {
-		unavailable()
-		return
-	}
-	if err := a.issueLocalSession(w, r, tenantID, username, roles, now, policy.LastDisabledID); err != nil {
+	signIn := auth.SignIn{Subject: username, TenantID: tenantID, Roles: roles, AuthTime: now, Source: "local",
+		LocalPolicyID: policy.LastDisabledID, LocalCredentialRevision: cred.Revision()}
+	if err := a.issueLocalSessionForCredential(w, r, signIn, true); err != nil {
 		a.writeError(w, err)
 		return
 	}
-	a.setDeviceCookie(ctx, w, r, tenantID, username, now)
 	a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "ok"})
 }
 

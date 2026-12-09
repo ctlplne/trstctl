@@ -396,6 +396,7 @@ var TenantScopedTables = []string{
 	"local_passkey_accounts",
 	"local_credentials",
 	"local_signin_attempts",
+	"local_credential_recovery_receipts",
 	"webauthn_challenges",
 	// The tenant's provider permissions.
 	"tenant_provider_permissions",

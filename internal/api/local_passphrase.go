@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -106,11 +107,10 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 		}
 		digest := changeDigest(idempotencyKey, subject)
 		accountKey := privacy.SubjectRef(tenantID, subject)
-		if cred.ChangeDigest == digest {
-			// This very change is already in place. A retry still ends the other
-			// sessions and issues this browser's: the first attempt may have
-			// committed the credential and then failed to revoke.
-			return a.finishLocalPassphraseChange(ctx, w, r, tenantID, subject, accountKey, now, sess.LocalPolicyID)
+		retry := cred.ChangeDigest == digest
+		presented := body.CurrentPassphrase
+		if retry {
+			presented = body.NewPassphrase
 		}
 		if until, err := a.localBlockedUntil(ctx, tenantID, now, [2]string{store.LocalScopeAccount, accountKey}); err != nil {
 			return 0, nil, err
@@ -118,7 +118,7 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 			a.localPassphraseBackoff(w, until, now)
 			return 0, nil, errStatus(http.StatusTooManyRequests, "too many failed attempts; try again later")
 		}
-		if string(body.CurrentPassphrase) == string(body.NewPassphrase) {
+		if crypto.ConstantTimeEqual(body.CurrentPassphrase, body.NewPassphrase) {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, "the new passphrase must differ from the current one")
 		}
 		stored, err := a.credentialHash(ctx, tenantID, subject, cred)
@@ -127,13 +127,19 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 		}
 		defer secret.Wipe(stored)
 		var matches bool
-		if !a.localSignIn.withSlot(func() { matches, _ = crypto.VerifyArgon2id(stored, body.CurrentPassphrase) }) {
+		if !a.localSignIn.withSlot(func() { matches, _ = crypto.VerifyArgon2id(stored, presented) }) {
 			w.Header().Set("Retry-After", "1")
 			return 0, nil, errStatus(http.StatusTooManyRequests, "too many sign-ins are being checked right now; try again in a moment")
 		}
 		if !matches {
 			_, _ = a.store.NoteLocalAccountFailure(ctx, tenantID, accountKey, now)
 			return 0, nil, errStatus(http.StatusForbidden, "the current passphrase is not correct")
+		}
+		if retry {
+			if err := a.store.FinishLocalCredentialRecovery(ctx, tenantID, subject, cred.Revision(), false, now); err != nil {
+				return 0, nil, err
+			}
+			return a.finishLocalPassphraseChange(ctx, w, r, tenantID, subject, now, sess.LocalPolicyID, cred.Revision())
 		}
 		sealed, busy, err := a.hashAndSealPassphrase(ctx, tenantID, subject, body.NewPassphrase)
 		if err != nil {
@@ -145,32 +151,30 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 		}
 		defer secret.Wipe(sealed.SealedHash)
 		if err := a.orch.SetLocalCredential(ctx, orchestrator.ChangeLocalCredentialInput{
-			TenantID: tenantID, Subject: subject, Credential: sealed, ChangeDigest: digest, Now: now,
+			TenantID: tenantID, Subject: subject, Credential: sealed, ExpectedRevision: cred.Revision(),
+			SessionHash: crypto.SHA256Hex([]byte(sess.ID)), PolicyID: sess.LocalPolicyID,
+			RegistrationID: sess.LocalPasskeyID, FreshUntil: time.Unix(sess.AuthTime, 0).Add(localStepUpWindow),
+			ChangeDigest: digest, Now: now,
 		}); err != nil {
+			if errors.Is(err, store.ErrLocalCredentialChanged) {
+				return 0, nil, errStatus(http.StatusConflict, "the passphrase changed during this request; sign in again")
+			}
 			return 0, nil, err
 		}
-		return a.finishLocalPassphraseChange(ctx, w, r, tenantID, subject, accountKey, now, sess.LocalPolicyID)
+		return a.finishLocalPassphraseChange(ctx, w, r, tenantID, subject, now, sess.LocalPolicyID, sealed.EventID)
 	})
 }
 
 // finishLocalPassphraseChange runs what follows a committed credential change,
-// and is safe to run again: it forgets the failure counters, ends every session
-// of the account, and gives this browser a new one.
-func (a *API) finishLocalPassphraseChange(ctx context.Context, w http.ResponseWriter, r *http.Request, tenantID, subject, accountKey string, now time.Time, policyID string) (int, any, error) {
-	_ = a.store.ClearLocalSigninFailures(ctx, tenantID, store.LocalScopeAccount, accountKey)
-	if err := a.auth.Sessions.RevokeSubjectContext(ctx, tenantID, subject); err != nil {
-		return 0, nil, errStatus(http.StatusServiceUnavailable, "the passphrase changed but the other sessions could not be ended; retry the same request")
-	}
+// after its projection has completed session and counter cleanup.
+func (a *API) finishLocalPassphraseChange(ctx context.Context, w http.ResponseWriter, r *http.Request, tenantID, subject string, now time.Time, policyID, revision string) (int, any, error) {
 	roles, ok := a.localMemberRoles(ctx, tenantID, subject)
 	if !ok {
 		return 0, nil, errStatus(http.StatusForbidden, "this account cannot sign in locally")
 	}
-	if err := a.issueLocalSession(w, r, tenantID, subject, roles, now, policyID); err != nil {
+	if err := a.issueLocalSession(w, r, tenantID, subject, roles, now, policyID, revision); err != nil {
 		return 0, nil, err
 	}
-	// The change retired every device cookie of the account; this browser gets one
-	// for the new credential.
-	a.setDeviceCookie(ctx, w, r, tenantID, subject, now)
 	return http.StatusOK, localPassphraseChangedResponse{Changed: true}, nil
 }
 

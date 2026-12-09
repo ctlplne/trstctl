@@ -14,7 +14,13 @@ import (
 // BrowserSession is the pseudonymous operational record shared by browser-auth
 // replicas. SessionHash and SubjectHash are one-way SHA-256 digests; raw session
 // IDs, names, email addresses, and role claims are never stored in this table.
+type LocalBrowserProof struct {
+	Subject, Revision, PolicyID, RegistrationID string
+}
+
 type BrowserSession struct {
+	// LocalProof is checked only at creation, under the same lock as recovery.
+	LocalProof            *LocalBrowserProof
 	TenantID              string
 	SessionHash           string
 	SubjectHash           string
@@ -49,6 +55,11 @@ func (s *Store) CreateBrowserSession(ctx context.Context, session BrowserSession
 		session.AuthMethod = "other"
 	}
 	return s.WithTenant(ctx, session.TenantID, func(tx pgx.Tx) error {
+		if p := session.LocalProof; p != nil {
+			if err := s.requireLocalBrowserProofTx(ctx, tx, session.TenantID, session.SubjectHash, *p, session.CreatedAt); err != nil {
+				return err
+			}
+		}
 		if session.AuthMethod == "oidc" {
 			if err := s.prepareOIDCBrowserCreateTx(ctx, tx, session); err != nil {
 				return err
@@ -98,6 +109,41 @@ func (s *Store) CreateBrowserSession(ctx context.Context, session BrowserSession
 		}
 		return nil
 	})
+}
+
+// requireLocalBrowserProofTx orders the durable session insert against reset
+// and passphrase replacement. Recovery either revokes this row or its newer
+// revision makes this transaction refuse the old proof.
+func (s *Store) requireLocalBrowserProofTx(ctx context.Context, tx pgx.Tx, tenant, ref string, p LocalBrowserProof, now time.Time) error {
+	policy, err := s.LockLocalSigninPolicyTx(ctx, tx, tenant)
+	if err != nil {
+		return err
+	}
+	if !policy.Enabled || policy.LastDisabledID != p.PolicyID {
+		return ErrLocalSigninDisabled
+	}
+	if err := s.LockInstallClaimTx(ctx, tx, tenant); err != nil {
+		return err
+	}
+	current, err := s.LocalCredentialRevisionTx(ctx, tx, tenant, ref)
+	if err != nil {
+		return err
+	}
+	if current == "" || current != p.Revision {
+		return ErrLocalCredentialChanged
+	}
+	if p.RegistrationID != "" {
+		active, err := s.LocalPasskeyRegistrationActiveTx(ctx, tx, tenant, p.Subject, p.RegistrationID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return ErrLocalCredentialChanged
+		}
+	}
+	// An older binary may have stopped after committing the change. Finish its
+	// pending cleanup before a new session can belong to the recovered account.
+	return s.FinishLocalCredentialRecoveryTx(ctx, tx, tenant, ref, current, true, now)
 }
 
 // insertSAMLBrowserLocatorTx records where a SAML-born session is, keyed by

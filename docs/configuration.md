@@ -2448,7 +2448,7 @@ The routes and what they answer:
   never signed in can be delayed by an attacker who spends that budget; the escape
   is `trstctl admin local-signin reset <username>` on the host (or waiting out the
   hour). A passphrase change, a reset and rotating the session secret retire every
-  device cookie. The wait is a delay,
+  device cookie. Each cookie is bound to the credential event. An upgrade from timestamp-bound device cookies requires one successful passphrase sign-in to recognize that browser again. The wait is a delay,
   never a lock, and a correct passphrase after it signs in. On an install with no
   local credential the route answers `401` at once and does no hashing.
 - `POST /auth/local/reset` takes `{"code","username","passphrase"}` and an
@@ -2458,7 +2458,7 @@ The routes and what they answer:
   in. A wrong, expired, used or replaced link answers the same `401`, and the code
   is checked first on every request, so a wrong code has no effect whatever
   `Idempotency-Key` it carries. A reset's own retry (same key, same code) is
-  answered again; a passphrase change ends an outstanding link.
+  acknowledged within its lifetime. A repeat preserves later sessions and failures. A passphrase change ends an outstanding link.
 - `POST /api/v1/auth/local/passphrase` (a signed-in local administrator) changes the
   passphrase. It needs the current passphrase, a sign-in no older than 15
   minutes, and an `Idempotency-Key`; it ends the account's other sessions.
@@ -2477,7 +2477,7 @@ The routes and what they answer:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY` | `false` | `true`: `POST /setup/claim` accepts only a request whose TCP peer is a loopback address and that carries no `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header, and refuses others with `403`. A forwarded header is never believed, and a request through any reverse proxy, trusted or not, is refused, because behind a proxy on the same host every remote client has a loopback peer. Open the setup link on the host itself. |
+| `TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY` | `false` | `true`: `POST /setup/claim` accepts only a request whose TCP peer is a loopback address and that carries no `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header, or the headers `X-Forwarded-Host` and `X-Forwarded-Proto`, and refuses others with `403`. A forwarded header is never believed, and the server rejects proxy requests carrying any of those headers. A same-host proxy that strips all forwarding headers has the same TCP peer as a browser on the host. Exclude `/setup/claim` from that proxy and open the setup link directly on the host. |
 | `TRSTCTL_SERVER_PUBLIC_ORIGIN` | empty | `server.public_origin`: the one origin browsers use, `scheme://host[:port]` with no path. When set, the claim, the sign-in and the reset accept only requests whose `Origin` and `Host` are exactly it, and the setup link names it. When empty over plain HTTP, those routes accept only a loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`), which defeats DNS rebinding. Plain HTTP is itself a loopback-only development mode (`TRSTCTL_DEV_ALLOW_PLAINTEXT`). |
 
 **Tenant local sign-in policy.** Read the current setting with `trstctl-cli tenant local-signin show`. After claiming the installation, the local

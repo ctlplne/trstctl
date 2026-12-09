@@ -3,7 +3,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"net/http"
 
@@ -50,7 +49,7 @@ type localResetRequest struct {
 // name and a new passphrase. It sets the passphrase, forgets the account's
 // failure counters and ends every session of the account. It does not sign
 // anyone in: the person signs in with the new passphrase. Like the claim, the
-// code is checked first, a correct code is never refused by a throttle, and a
+// source-limited request checks the code before the shared failure budget, and a
 // failure answers one generic 401 (429 for a network over its failure budget).
 func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -117,15 +116,23 @@ func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 		// A reset's own retry is recognized only by the code: the presented code must
 		// be the one most recently consumed for this account, and the digest (route,
 		// tenant, account, code hash and Idempotency-Key) must be the one the reset
-		// recorded. Only then is the idempotent clean-up repeated; anything else,
+		// recorded. Only then acknowledge the recorded result. Anything else,
 		// a wrong code with a known key included, is the generic refusal and has no
 		// effect.
 		consumed, haveConsumed, cerr := a.store.LastConsumedLocalResetSecret(ctx, tenantID, username)
 		cred, haveCred, kerr := a.store.LocalCredentialFor(ctx, tenantID, username)
-		if cerr == nil && kerr == nil && haveConsumed && haveCred &&
+		if cerr == nil && kerr == nil && haveConsumed && haveCred && now.Before(consumed.ExpiresAt) &&
 			firstrun.Matches(consumed.Hash, req.Code) &&
 			crypto.ConstantTimeEqual([]byte(cred.ChangeDigest), []byte(digest)) {
-			a.finishLocalReset(ctx, w, tenantID, username, accountKey)
+			if err := a.store.FinishLocalCredentialRecovery(ctx, tenantID, username, cred.Revision(), true, now); err != nil {
+				if errors.Is(err, store.ErrLocalCredentialChanged) {
+					failed()
+					return
+				}
+				a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+				return
+			}
+			a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "reset"})
 			return
 		}
 		failed()
@@ -143,7 +150,7 @@ func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 	defer secret.Wipe(sealed.SealedHash)
 	err = a.orch.ConsumeLocalReset(ctx, orchestrator.ConsumeLocalResetInput{
 		TenantID: tenantID, Username: username, Presented: req.Code,
-		Credential: sealed, ChangeDigest: digest, Now: now,
+		Credential: sealed, ChangeDigest: digest, Now: l.now,
 	})
 	switch {
 	case errors.Is(err, orchestrator.ErrClaimRefused):
@@ -151,17 +158,6 @@ func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		a.writeError(w, err)
-		return
-	}
-	a.finishLocalReset(ctx, w, tenantID, username, accountKey)
-}
-
-// finishLocalReset forgets the account's counters and ends its sessions; it is
-// idempotent, so a retry after a failed revocation completes it.
-func (a *API) finishLocalReset(ctx context.Context, w http.ResponseWriter, tenantID, username, accountKey string) {
-	_ = a.store.ClearLocalAccountState(ctx, tenantID, accountKey)
-	if err := a.auth.Sessions.RevokeSubjectContext(ctx, tenantID, username); err != nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "the passphrase was reset but the account's sessions could not be ended; submit the same request again"))
 		return
 	}
 	a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "reset"})

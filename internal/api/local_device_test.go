@@ -9,13 +9,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/crypto"
 )
 
 // mintDeviceCookie builds a device cookie value the way the server does, from
 // chosen fields, so a test can present forged, expired and foreign cookies.
-func mintDeviceCookie(a *API, id, accountKey string, epoch, exp int64) string {
+func mintDeviceCookie(a *API, id, accountKey, epoch string, exp int64) string {
 	tag := deviceAccountTag(accountKey)
-	return strings.Join([]string{deviceCookieVersion, id, tag, strconv.FormatInt(epoch, 10),
+	return strings.Join([]string{deviceCookieVersion, id, tag, epoch,
 		strconv.FormatInt(exp, 10), a.deviceMAC(id, tag, epoch, exp)}, ".")
 }
 
@@ -33,12 +35,12 @@ func TestDeviceCookieForgedExpiredForeignAndStaleAreTreatedAsNone(t *testing.T) 
 	a := &API{auth: &AuthConfig{}, localSignIn: &localSignIn{cfg: LocalSignInConfig{DeviceKey: key}}}
 	other := &API{auth: &AuthConfig{}, localSignIn: &localSignIn{cfg: LocalSignInConfig{DeviceKey: DeriveLocalDeviceKey([]byte("another secret another secret 32"))}}}
 	const id, account, foreign = "AAAAAAAAAAAAAAAAAAAAAA", "acct-ref-admin", "acct-ref-someone-else"
-	setAt := now.Add(-time.Hour)
-	epoch := setAt.UnixNano()
+	revision := "first-set-event"
+	epoch := crypto.SHA256Hex([]byte(revision))
 	exp := now.Add(24 * time.Hour).Unix()
 	good := mintDeviceCookie(a, id, account, epoch, exp)
 
-	if d := a.presentedDeviceCookie(deviceRequest(a, good), now); d == nil || !d.fits(account, setAt) {
+	if d := a.presentedDeviceCookie(deviceRequest(a, good), now); d == nil || !d.fits(account, revision) {
 		t.Fatal("a valid device cookie was not accepted")
 	}
 	cases := map[string]string{
@@ -47,12 +49,12 @@ func TestDeviceCookieForgedExpiredForeignAndStaleAreTreatedAsNone(t *testing.T) 
 		"another key":       mintDeviceCookie(other, id, account, epoch, exp),
 		"expired":           mintDeviceCookie(a, id, account, epoch, now.Add(-time.Second).Unix()),
 		"garbage":           "not-a-cookie",
-		"wrong version":     strings.Replace(good, "v1.", "v2.", 1),
+		"wrong version":     strings.Replace(good, "v2.", "v1.", 1),
 		"extra field":       good + ".x",
 		"empty":             "",
 		"oversized":         strings.Repeat("a", 300),
 		"expiry edited":     strings.Replace(good, strconv.FormatInt(exp, 10), strconv.FormatInt(exp+86400*365, 10), 1),
-		"epoch edited down": strings.Replace(good, strconv.FormatInt(epoch, 10), strconv.FormatInt(epoch-1, 10), 1),
+		"epoch edited down": strings.Replace(good, epoch, strings.Repeat("0", 64), 1),
 	}
 	for name, v := range cases {
 		if d := a.presentedDeviceCookie(deviceRequest(a, v), now); d != nil {
@@ -61,10 +63,10 @@ func TestDeviceCookieForgedExpiredForeignAndStaleAreTreatedAsNone(t *testing.T) 
 	}
 	// A real cookie of another account, or one issued before the credential changed.
 	d := a.presentedDeviceCookie(deviceRequest(a, good), now)
-	if d.fits(foreign, setAt) {
+	if d.fits(foreign, revision) {
 		t.Error("a cookie issued for one account fit another account")
 	}
-	if d.fits(account, setAt.Add(time.Microsecond)) {
+	if d.fits(account, "later-set-event-at-identical-time") {
 		t.Error("a cookie survived a credential change (passphrase change or reset)")
 	}
 	// With no key configured device cookies are off.

@@ -21,7 +21,6 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/firstrun"
-	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
 )
 
@@ -332,12 +331,7 @@ func TestServedResetWrongCodeWithAKnownKeyRevokesAndClearsNothing(t *testing.T) 
 	}
 	// The administrator's last passphrase change used this key.
 	const key = "change-key-known-to-attacker"
-	if err := c.h.srv.orch.SetLocalCredential(t.Context(), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: claimUser, Credential: c.sealedHash(t, tenant, claimUser, claimPass),
-		ChangeDigest: api.LocalChangeDigest(key, claimUser), Now: c.clock().Add(time.Second),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	c.stageLegacyCredential(t, tenant, claimUser, claimPass, api.LocalChangeDigest(key, claimUser), c.clock().Add(time.Second))
 	c.issueResetLink(t, tenant, claimUser) // a live link exists, as after the host command
 	// An attacker network over its sign-in budget.
 	for i := 0; i < 31; i++ {
@@ -392,12 +386,7 @@ func TestServedResetWrongCodeWithAKnownKeyRevokesAndClearsNothing(t *testing.T) 
 func TestServedResetLinkIsForOneAccountAndWorksOnceUnderConcurrency(t *testing.T) {
 	c, tenant := claimedLabWith(t, claimLabOptions{maxHashes: 16})
 	const second = "second.user"
-	if err := c.h.srv.orch.SetLocalCredential(t.Context(), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: second, Credential: c.sealedHash(t, tenant, second, claimPass),
-		ChangeDigest: "second-digest", Now: c.clock(),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	c.stageLegacyCredential(t, tenant, second, claimPass, "second-digest", c.clock())
 	before, found, err := c.h.store.LocalCredentialFor(t.Context(), tenant, second)
 	if err != nil || !found {
 		t.Fatalf("second credential: %v %v", found, err)
@@ -463,14 +452,28 @@ func TestServedResetRetiresDeviceCookiesAndAChangeRetiresResetLinks(t *testing.T
 	if st, _, _ := c.login(t, claimUser, resetPass, postOpts{headers: map[string]string{"Cookie": old.Name + "=" + old.Value, "X-Forwarded-For": "198.51.100.50"}}); st != http.StatusUnauthorized || c.dummies.Load() != pre+1 {
 		t.Fatalf("a device cookie issued before the reset still opened the device path (status %d)", st)
 	}
+	// Host recovery restores access after the preceding check exhausted the budget.
+	recovery := c.issueResetLink(t, tenant, claimUser)
+	if st, b := c.reset(t, recovery, claimUser, resetPass, "restore-before-change", "198.51.100.3"); st != http.StatusOK {
+		t.Fatalf("recover from exhausted budget = %d %s", st, b)
+	}
+	fresh := newJar()
+	if st, body, _ := c.login(t, claimUser, resetPass, postOpts{jar: fresh}); st != http.StatusOK {
+		t.Fatalf("new browser sign-in = %d %s", st, body)
+	}
+	site, _ := url.Parse(c.h.ts.URL)
+	var csrf string
+	for _, cookie := range fresh.Cookies(site) {
+		if cookie.Name == "trstctl_csrf" {
+			csrf = cookie.Value
+		}
+	}
 	// A credential change supersedes an outstanding reset link.
 	link := c.issueResetLink(t, tenant, claimUser)
 	c.advance(time.Second)
-	if err := c.h.srv.orch.SetLocalCredential(t.Context(), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: claimUser, Credential: c.sealedHash(t, tenant, claimUser, claimPass),
-		ChangeDigest: "changed-after-reset", Now: c.clock(),
-	}); err != nil {
-		t.Fatal(err)
+	st, body, _ := c.post(t, "/api/v1/auth/local/passphrase", map[string]string{"current_passphrase": resetPass, "new_passphrase": claimPass}, postOpts{jar: fresh, headers: map[string]string{"X-CSRF-Token": csrf, "Idempotency-Key": "changed-after-reset"}})
+	if st != http.StatusOK {
+		t.Fatalf("change = %d %s", st, body)
 	}
 	if st, _ := c.reset(t, link, claimUser, "yet another long passphrase", "", "198.51.100.51"); st != http.StatusUnauthorized {
 		t.Fatalf("a reset link issued before a passphrase change still worked: %d", st)

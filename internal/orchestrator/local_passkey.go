@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/passkey"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -42,8 +43,8 @@ type PasskeyLogin struct {
 }
 
 type PasskeyIdentity struct {
-	Subject, RegistrationID string
-	Roles                   []string
+	Subject, RegistrationID, CredentialRevision string
+	Roles                                       []string
 }
 
 // The origin is retained inside the authenticated registration. The current
@@ -216,7 +217,14 @@ func (o *Orchestrator) SignInWithLocalPasskey(ctx context.Context, in PasskeyLog
 		if err := o.emitLocalAccountEventTx(ctx, tx, in.TenantID, subject, ch.ID, projections.EventLocalWebAuthnUsed, used); err != nil {
 			return err
 		}
-		identity = PasskeyIdentity{Subject: subject, RegistrationID: key.SourceEventID, Roles: roles}
+		revision, err := o.store.LocalCredentialRevisionTx(ctx, tx, in.TenantID, privacy.SubjectRef(in.TenantID, subject))
+		if err != nil {
+			return err
+		}
+		if revision == "" {
+			return passkey.ErrVerification
+		}
+		identity = PasskeyIdentity{Subject: subject, CredentialRevision: revision, RegistrationID: key.SourceEventID, Roles: roles}
 		return nil
 	})
 	if err != nil {

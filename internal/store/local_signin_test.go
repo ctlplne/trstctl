@@ -416,6 +416,12 @@ func TestLocalSignInTenantIsTheClaimedTenantNotTheEarliestRegistered(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Imported historical tenants can all sort before the claimed tenant.
+	if _, err := s.SystemPool().Exec(ctx, `INSERT INTO tenants(tenant_id,name,created_at)
+ SELECT ('a0000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'imported',timestamptz '2000-01-01'
+ FROM generate_series(1,257) i`); err != nil {
+		t.Fatal(err)
+	}
 	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || !ok || id != tenantB {
 		t.Fatalf("LocalSignInTenant = %q %v %v, want the tenant that owns the claim (B), though A registered first", id, ok, err)
 	}

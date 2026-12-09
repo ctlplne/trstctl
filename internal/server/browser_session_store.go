@@ -42,7 +42,12 @@ func (s postgresBrowserSessionStore) Create(ctx context.Context, rec auth.Sessio
 		}
 		issuedAt = rec.OIDC.IssuedAt
 	}
+	var local *store.LocalBrowserProof
+	if rec.Source == "local" {
+		local = &store.LocalBrowserProof{Subject: rec.Subject, Revision: rec.LocalCredentialRevision, PolicyID: rec.LocalPolicyID, RegistrationID: rec.LocalPasskeyID}
+	}
 	err := s.store.CreateBrowserSession(ctx, store.BrowserSession{
+		LocalProof:  local,
 		TenantID:    rec.TenantID,
 		SessionHash: rec.ID,
 		SubjectHash: browserSessionSubjectHash(rec.TenantID, rec.Subject),

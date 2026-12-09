@@ -3,7 +3,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -27,7 +26,7 @@ import (
 // them. Presenting it only changes which counter judges the passphrase. The MAC
 // key is derived from the deployment's session secret, so rotating that secret
 // retires every device cookie at once. The epoch is the credential's own
-// set-time, so a passphrase change or a reset retires the account's cookies too.
+// event revision, so simultaneous changes with the same clock time still retire old cookies.
 
 const (
 	// localDeviceCookieTTL is how long a device cookie lasts (renewed at each
@@ -36,9 +35,7 @@ const (
 
 	// LocalCookielessWindow and LocalCookielessLimit are the account's budget of
 	// real verifications for sign-ins without a device cookie, across all
-	// networks: at most LocalCookielessLimit in each window, so at most 240 real
-	// guesses a day (24 windows of 10), against the 100 a day NIST SP 800-63B
-	// section 5.2.2 sets as the ceiling for consecutive failures. The ten cover
+	// networks. Each window admits at most ten real checks. They cover
 	// the administrator's own typos on a new browser (two are free per device and
 	// a third attempt succeeds); an attacker who spends them delays a new browser
 	// until the window ends or the host runs `trstctl admin local-signin reset`,
@@ -51,9 +48,9 @@ const (
 	// disconnects while the hash is being checked still has its failure counted.
 	localAccountingTimeout = 10 * time.Second
 
-	deviceCookieDomain    = "trstctl/local/device-cookie/v1\x00"
+	deviceCookieDomain    = "trstctl/local/device-cookie/v2\x00"
 	deviceCookieKeyDomain = "trstctl/local/device-cookie-key/v1"
-	deviceCookieVersion   = "v1"
+	deviceCookieVersion   = "v2"
 	deviceCookieName      = "trstctl_device"
 )
 
@@ -68,7 +65,7 @@ func DeriveLocalDeviceKey(sessionSecret []byte) []byte {
 type deviceCookie struct {
 	ID      string
 	Tag     string
-	Epoch   int64
+	Epoch   string
 	Expires int64
 }
 
@@ -81,8 +78,8 @@ func (a *API) deviceCookieName() string {
 	return deviceCookieName
 }
 
-func (a *API) deviceMAC(id, tag string, epoch, exp int64) string {
-	data := deviceCookieDomain + id + "\x00" + tag + "\x00" + strconv.FormatInt(epoch, 10) + "\x00" + strconv.FormatInt(exp, 10)
+func (a *API) deviceMAC(id, tag, epoch string, exp int64) string {
+	data := deviceCookieDomain + id + "\x00" + tag + "\x00" + epoch + "\x00" + strconv.FormatInt(exp, 10)
 	return crypto.SHA256Base64URL(crypto.HMACSHA256(a.localSignIn.cfg.DeviceKey, []byte(data)))
 }
 
@@ -102,9 +99,9 @@ func (a *API) presentedDeviceCookie(r *http.Request, now time.Time) *deviceCooki
 	if len(parts) != 6 || parts[0] != deviceCookieVersion {
 		return nil
 	}
-	epoch, err1 := strconv.ParseInt(parts[3], 10, 64)
+	epoch := parts[3]
 	exp, err2 := strconv.ParseInt(parts[4], 10, 64)
-	if err1 != nil || err2 != nil || len(parts[1]) != 22 || len(parts[2]) != 32 {
+	if len(epoch) != 64 || err2 != nil || len(parts[1]) != 22 || len(parts[2]) != 32 {
 		return nil
 	}
 	if !crypto.ConstantTimeEqual([]byte(a.deviceMAC(parts[1], parts[2], epoch, exp)), []byte(parts[5])) {
@@ -118,27 +115,24 @@ func (a *API) presentedDeviceCookie(r *http.Request, now time.Time) *deviceCooki
 
 // fits reports whether the cookie was issued for this account at this
 // credential. An old credential (changed or reset since) does not fit.
-func (d *deviceCookie) fits(accountKey string, credentialSetAt time.Time) bool {
+func (d *deviceCookie) fits(accountKey, revision string) bool {
 	return d != nil &&
 		crypto.ConstantTimeEqual([]byte(d.Tag), []byte(deviceAccountTag(accountKey))) &&
-		d.Epoch == credentialSetAt.UTC().UnixNano()
+		d.Epoch == crypto.SHA256Hex([]byte(revision))
 }
 
 // setDeviceCookie issues (or renews) the device cookie of a signed-in account.
 // It reuses the presented device id when that cookie fits, so the device's
 // history stays one device. A failure to set it never fails the sign-in.
-func (a *API) setDeviceCookie(ctx context.Context, w http.ResponseWriter, r *http.Request, tenantID, subject string, now time.Time) {
+func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, tenantID, subject, revision string, now time.Time) {
 	l := a.localSignIn
 	if l == nil || len(l.cfg.DeviceKey) == 0 {
 		return
 	}
-	cred, found, err := a.store.LocalCredentialFor(ctx, tenantID, subject)
-	if err != nil || !found {
-		return
-	}
+	var err error
 	accountKey := privacy.SubjectRef(tenantID, subject)
 	id := ""
-	if prior := a.presentedDeviceCookie(r, now); prior.fits(accountKey, cred.SetAt) {
+	if prior := a.presentedDeviceCookie(r, now); prior.fits(accountKey, revision) {
 		id = prior.ID
 	}
 	if id == "" {
@@ -147,9 +141,9 @@ func (a *API) setDeviceCookie(ctx context.Context, w http.ResponseWriter, r *htt
 		}
 	}
 	exp := now.Add(localDeviceCookieTTL)
-	epoch := cred.SetAt.UTC().UnixNano()
+	epoch := crypto.SHA256Hex([]byte(revision))
 	tag := deviceAccountTag(accountKey)
-	value := strings.Join([]string{deviceCookieVersion, id, tag, strconv.FormatInt(epoch, 10),
+	value := strings.Join([]string{deviceCookieVersion, id, tag, epoch,
 		strconv.FormatInt(exp.Unix(), 10), a.deviceMAC(id, tag, epoch, exp.Unix())}, ".")
 	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- HttpOnly, SameSite=Strict and (under TLS) Secure with the __Host- prefix are set; the cookie only selects which counter judges a passphrase (CWE-1004)
 		Name: a.deviceCookieName(), Value: value, Path: "/", HttpOnly: true,

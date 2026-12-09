@@ -29,7 +29,6 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/firstrun"
-	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -497,12 +496,7 @@ func TestServedPassphraseChangeRetryStillRevokesSessions(t *testing.T) {
 	const key = "change-retry-key"
 	// The first attempt committed the new credential and then died before it
 	// revoked anything: stage exactly that state.
-	if err := c.h.srv.orch.SetLocalCredential(t.Context(), orchestrator.ChangeLocalCredentialInput{
-		TenantID: tenant, Subject: claimUser, Credential: c.sealedHash(t, tenant, claimUser, otherPass),
-		ChangeDigest: api.LocalChangeDigest(key, claimUser), Now: c.clock(),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	c.stageLegacyCredential(t, tenant, claimUser, otherPass, api.LocalChangeDigest(key, claimUser), c.clock())
 	if st, _ := c.me(t, other); st != http.StatusOK {
 		t.Fatalf("the other session should still be live before the retry: %d", st)
 	}

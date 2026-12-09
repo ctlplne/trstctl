@@ -195,11 +195,12 @@ func (a *API) finishLocalPasskey(purpose string) http.HandlerFunc {
 				return
 			}
 			now := a.localSignIn.now()
-			if err := a.issueLocalSessionForCredential(w, r, in.TenantID, identity.Subject, identity.Roles, now, in.PolicyID, identity.RegistrationID); err != nil {
-				a.writePasskeyError(w, err)
+			signIn := auth.SignIn{Subject: identity.Subject, TenantID: in.TenantID, Roles: identity.Roles, AuthTime: now,
+				Source: "local", LocalPolicyID: in.PolicyID, LocalCredentialRevision: identity.CredentialRevision, LocalPasskeyID: identity.RegistrationID}
+			if err := a.issueLocalSessionForCredential(w, r, signIn, false); err != nil {
+				a.writeError(w, err)
 				return
 			}
-			a.setDeviceCookie(r.Context(), w, r, in.TenantID, identity.Subject, now)
 		}
 		a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "ok"})
 	}

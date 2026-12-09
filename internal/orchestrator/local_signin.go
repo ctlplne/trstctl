@@ -49,7 +49,7 @@ type ClaimInstallInput struct {
 	Credential PreparedLocalCredential
 	// ClaimDigest recognizes this claim's own retry (see projections.InstallClaimed).
 	ClaimDigest string
-	Now         time.Time
+	Now         func() time.Time
 }
 
 // ClaimInstall makes the first administrator, atomically. In one tenant
@@ -60,7 +60,7 @@ type ClaimInstallInput struct {
 // same transaction. Any failure rolls all of it back and leaves the secret live:
 // a failed claim never consumes it.
 func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) error {
-	if in.TenantID == "" || in.Username == "" || (in.Credential.EventID == "" || len(in.Credential.SealedHash) == 0) || in.ClaimDigest == "" || in.Now.IsZero() {
+	if in.TenantID == "" || in.Username == "" || (in.Credential.EventID == "" || len(in.Credential.SealedHash) == 0) || in.ClaimDigest == "" || in.Now == nil {
 		return errors.New("orchestrator: a claim needs a tenant, a user name, a credential hash, a digest and a time")
 	}
 	if auth.ReservedSubject(in.Username) {
@@ -85,7 +85,8 @@ func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) e
 		if err != nil {
 			return err
 		}
-		matched, ok := store.CheckSetupSecret(active, hasActive, in.Presented, in.Now)
+		now := in.Now().UTC()
+		matched, ok := store.CheckSetupSecret(active, hasActive, in.Presented, now)
 		if !ok {
 			return ErrClaimRefused
 		}
@@ -108,10 +109,10 @@ func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) e
 			{"", projections.EventTenantMemberLoginSourceBound, 1, projections.TenantMemberLoginSourceBound{
 				Subject: in.Username, Source: "local"}},
 			{in.Credential.EventID, projections.EventLocalCredentialSet, projections.LocalCredentialSetEventBoundSchemaVersion, projections.LocalCredentialSet{
-				Subject: in.Username, SealedHash: in.Credential.SealedHash, SetAt: in.Now.UTC(),
+				Subject: in.Username, SealedHash: in.Credential.SealedHash, SetAt: now,
 				Reason: projections.LocalCredentialReasonClaim}},
 			{"", projections.EventInstallClaimed, 1, projections.InstallClaimed{
-				SecretID: matched.SecretID, ClaimedBy: in.Username, ClaimedAt: in.Now.UTC(), ClaimDigest: in.ClaimDigest}},
+				SecretID: matched.SecretID, ClaimedBy: in.Username, ClaimedAt: now, ClaimDigest: in.ClaimDigest}},
 		}
 		for _, step := range steps {
 			raw, err := json.Marshal(step.payload)
@@ -142,8 +143,12 @@ func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) e
 
 // ChangeLocalCredentialInput is one passphrase change.
 type ChangeLocalCredentialInput struct {
-	TenantID string
-	Subject  string
+	// The session and verifier that authorized this replacement.
+	SessionHash, PolicyID, RegistrationID string
+	FreshUntil                            time.Time
+	ExpectedRevision                      string
+	TenantID                              string
+	Subject                               string
 	// Credential holds the encoded Argon2id hash of the new passphrase, sealed under
 	// the tenant's key (projections.LocalCredentialSealAAD).
 	Credential PreparedLocalCredential
@@ -155,7 +160,7 @@ type ChangeLocalCredentialInput struct {
 // SetLocalCredential records a subject's new local credential. It is the only
 // writer besides ClaimInstall. The event carries the sealed hash, never the passphrase.
 func (o *Orchestrator) SetLocalCredential(ctx context.Context, in ChangeLocalCredentialInput) error {
-	if in.TenantID == "" || in.Subject == "" || (in.Credential.EventID == "" || len(in.Credential.SealedHash) == 0) || in.ChangeDigest == "" || in.Now.IsZero() {
+	if in.ExpectedRevision == "" || in.SessionHash == "" || in.FreshUntil.IsZero() || in.TenantID == "" || in.Subject == "" || (in.Credential.EventID == "" || len(in.Credential.SealedHash) == 0) || in.ChangeDigest == "" || in.Now.IsZero() {
 		return errors.New("orchestrator: a credential change needs a tenant, a subject, a sealed hash, a digest and a time")
 	}
 	raw, err := json.Marshal(projections.LocalCredentialSet{
@@ -166,8 +171,42 @@ func (o *Orchestrator) SetLocalCredential(ctx context.Context, in ChangeLocalCre
 		return err
 	}
 	ctx = events.ContextWithActor(ctx, events.Actor{Subject: in.Subject})
-	_, err = o.emitPrepared(ctx, events.Event{ID: in.Credential.EventID, Type: projections.EventLocalCredentialSet, TenantID: in.TenantID, SchemaVersion: projections.LocalCredentialSetEventBoundSchemaVersion, Data: raw})
-	return err
+	return o.withTenantCommand(ctx, in.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+		policy, err := o.store.LockLocalSigninPolicyTx(ctx, tx, in.TenantID)
+		if err != nil {
+			return err
+		}
+		if !policy.Enabled || policy.LastDisabledID != in.PolicyID {
+			return store.ErrLocalCredentialChanged
+		}
+		if err := o.store.LockInstallClaimTx(ctx, tx, in.TenantID); err != nil {
+			return err
+		}
+		if _, err := o.passkeyMember(ctx, tx, in.TenantID, in.Subject); err != nil {
+			return err
+		}
+		current, err := o.store.LocalCredentialRevisionTx(ctx, tx, in.TenantID, privacy.SubjectRef(in.TenantID, in.Subject))
+		if err != nil {
+			return err
+		}
+		if err := o.store.RequirePasskeySessionTx(ctx, tx, in.TenantID, in.Subject, in.SessionHash, in.FreshUntil); err != nil {
+			return err
+		}
+		if in.RegistrationID != "" {
+			active, err := o.store.LocalPasskeyRegistrationActiveTx(ctx, tx, in.TenantID, in.Subject, in.RegistrationID)
+			if err != nil {
+				return err
+			}
+			if !active {
+				return store.ErrLocalCredentialChanged
+			}
+		}
+		if current != in.ExpectedRevision {
+			return store.ErrLocalCredentialChanged
+		}
+		var recorded events.Event
+		return o.emitPreparedTx(ctx, tx, events.Event{ID: in.Credential.EventID, Type: projections.EventLocalCredentialSet, TenantID: in.TenantID, SchemaVersion: projections.LocalCredentialSetEventBoundSchemaVersion, Data: raw}, false, &recorded)
+	})
 }
 
 // IssueLocalReset records a host-issued passphrase reset secret for one
@@ -200,7 +239,7 @@ type ConsumeLocalResetInput struct {
 	Credential PreparedLocalCredential
 	// ChangeDigest recognizes this credential in the read model.
 	ChangeDigest string
-	Now          time.Time
+	Now          func() time.Time
 }
 
 // ConsumeLocalReset sets a new passphrase with a reset link, atomically: in one
@@ -210,7 +249,7 @@ type ConsumeLocalResetInput struct {
 // auth.local.reset_link.consumed. Every failure is ErrClaimRefused; a failure
 // never consumes the secret, and a used link never works twice.
 func (o *Orchestrator) ConsumeLocalReset(ctx context.Context, in ConsumeLocalResetInput) error {
-	if in.TenantID == "" || in.Username == "" || (in.Credential.EventID == "" || len(in.Credential.SealedHash) == 0) || in.ChangeDigest == "" || in.Now.IsZero() {
+	if in.TenantID == "" || in.Username == "" || (in.Credential.EventID == "" || len(in.Credential.SealedHash) == 0) || in.ChangeDigest == "" || in.Now == nil {
 		return errors.New("orchestrator: a reset needs a tenant, a user name, a sealed hash, a digest and a time")
 	}
 	ctx = events.ContextWithActor(ctx, events.Actor{Subject: in.Username})
@@ -222,7 +261,8 @@ func (o *Orchestrator) ConsumeLocalReset(ctx context.Context, in ConsumeLocalRes
 		if err != nil {
 			return err
 		}
-		matched, ok := store.CheckSetupSecret(active.SetupSecret, found, in.Presented, in.Now)
+		now := in.Now().UTC()
+		matched, ok := store.CheckSetupSecret(active.SetupSecret, found, in.Presented, now)
 		if !ok || active.SubjectRef != privacy.SubjectRef(in.TenantID, in.Username) {
 			return ErrClaimRefused
 		}
@@ -235,9 +275,9 @@ func (o *Orchestrator) ConsumeLocalReset(ctx context.Context, in ConsumeLocalRes
 			// The link is consumed first: the credential change that follows supersedes
 			// every live reset link of the account, and this one must end as consumed.
 			{"", projections.EventLocalResetConsumed, 1, projections.LocalResetConsumed{
-				SecretID: matched.SecretID, Subject: in.Username, ConsumedAt: in.Now.UTC()}},
+				SecretID: matched.SecretID, Subject: in.Username, ConsumedAt: now}},
 			{in.Credential.EventID, projections.EventLocalCredentialSet, projections.LocalCredentialSetEventBoundSchemaVersion, projections.LocalCredentialSet{
-				Subject: in.Username, SealedHash: in.Credential.SealedHash, SetAt: in.Now.UTC(),
+				Subject: in.Username, SealedHash: in.Credential.SealedHash, SetAt: now,
 				Reason: projections.LocalCredentialReasonReset, ChangeDigest: in.ChangeDigest}},
 		}
 		for _, step := range steps {

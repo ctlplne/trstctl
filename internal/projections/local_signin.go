@@ -204,7 +204,12 @@ func (p *Projector) applyLocalCredentialAndRecoveryTx(ctx context.Context, tx pg
 		return err
 	}
 	if reason == LocalCredentialReasonReset {
-		return p.store.RevokeLocalPasskeysTx(ctx, tx, e.TenantID, privacy.SubjectRef(e.TenantID, subject), e.Sequence)
+		if err := p.store.RevokeLocalPasskeysTx(ctx, tx, e.TenantID, privacy.SubjectRef(e.TenantID, subject), e.Sequence); err != nil {
+			return err
+		}
+	}
+	if reason == LocalCredentialReasonReset || reason == LocalCredentialReasonChange {
+		return p.store.FinishLocalCredentialRecoveryTx(ctx, tx, e.TenantID, privacy.SubjectRef(e.TenantID, subject), c.Revision(), reason == LocalCredentialReasonReset, c.SetAt)
 	}
 	return nil
 }
