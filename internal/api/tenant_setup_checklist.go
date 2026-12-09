@@ -14,6 +14,8 @@ import (
 
 func (a *API) tenantSetupRoutes() []route {
 	return []route{
+		{method: "GET", path: "/api/v1/tenant/local-signin", opID: "getTenantLocalSignin", summary: "Read the tenant policy for local administrator sign-in", handler: a.getLocalSigninPolicy, resSchema: "TenantLocalSigninPolicy", successCode: "200", perm: authz.AccessRead},
+		{method: "PUT", path: "/api/v1/tenant/local-signin", opID: "setTenantLocalSignin", consoleOnly: "a verified tenant administrator browser session is required; disabling also requires a configured identity-provider session", summary: "Enable or disable local sign-in for the tenant", handler: a.putLocalSigninPolicy, reqSchema: "TenantLocalSigninPolicyInput", resSchema: "TenantLocalSigninPolicy", successCode: "200", mutation: true, perm: authz.Wildcard},
 		{method: "GET", path: "/api/v1/setup/checklist", opID: "getTenantSetupChecklist", summary: "Read this tenant's first-run progress", handler: a.getTenantSetupChecklist, resSchema: "TenantSetupChecklist", successCode: "200", perm: authz.AccessRead},
 		{method: "PUT", path: "/api/v1/tenant/name", opID: "renameTenant", summary: "Set the organization name shown to operators", handler: a.renameTenant, reqSchema: "TenantOrganizationName", resSchema: "TenantSetupChecklist", successCode: "200", mutation: true, perm: authz.Wildcard},
 		{method: "PUT", path: "/api/v1/setup/checklist/completion", opID: "setSetupGuideCompletion", summary: "Finish or reopen the first-run guide for this tenant", handler: a.setSetupGuideCompletion, reqSchema: "SetupGuideCompletion", resSchema: "TenantSetupChecklist", successCode: "200", mutation: true, perm: authz.Wildcard},

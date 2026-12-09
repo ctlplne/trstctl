@@ -110,7 +110,7 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 			// This very change is already in place. A retry still ends the other
 			// sessions and issues this browser's: the first attempt may have
 			// committed the credential and then failed to revoke.
-			return a.finishLocalPassphraseChange(ctx, w, r, tenantID, subject, accountKey, now)
+			return a.finishLocalPassphraseChange(ctx, w, r, tenantID, subject, accountKey, now, sess.LocalPolicyID)
 		}
 		if until, err := a.localBlockedUntil(ctx, tenantID, now, [2]string{store.LocalScopeAccount, accountKey}); err != nil {
 			return 0, nil, err
@@ -149,14 +149,14 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 		}); err != nil {
 			return 0, nil, err
 		}
-		return a.finishLocalPassphraseChange(ctx, w, r, tenantID, subject, accountKey, now)
+		return a.finishLocalPassphraseChange(ctx, w, r, tenantID, subject, accountKey, now, sess.LocalPolicyID)
 	})
 }
 
 // finishLocalPassphraseChange runs what follows a committed credential change,
 // and is safe to run again: it forgets the failure counters, ends every session
 // of the account, and gives this browser a new one.
-func (a *API) finishLocalPassphraseChange(ctx context.Context, w http.ResponseWriter, r *http.Request, tenantID, subject, accountKey string, now time.Time) (int, any, error) {
+func (a *API) finishLocalPassphraseChange(ctx context.Context, w http.ResponseWriter, r *http.Request, tenantID, subject, accountKey string, now time.Time, policyID string) (int, any, error) {
 	_ = a.store.ClearLocalSigninFailures(ctx, tenantID, store.LocalScopeAccount, accountKey)
 	if err := a.auth.Sessions.RevokeSubjectContext(ctx, tenantID, subject); err != nil {
 		return 0, nil, errStatus(http.StatusServiceUnavailable, "the passphrase changed but the other sessions could not be ended; retry the same request")
@@ -165,7 +165,7 @@ func (a *API) finishLocalPassphraseChange(ctx context.Context, w http.ResponseWr
 	if !ok {
 		return 0, nil, errStatus(http.StatusForbidden, "this account cannot sign in locally")
 	}
-	if err := a.issueLocalSession(w, r, tenantID, subject, roles, now); err != nil {
+	if err := a.issueLocalSession(w, r, tenantID, subject, roles, now, policyID); err != nil {
 		return 0, nil, err
 	}
 	// The change retired every device cookie of the account; this browser gets one

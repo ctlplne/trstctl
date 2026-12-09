@@ -6367,6 +6367,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventTenantRenamed:                            {1: true},
 	EventSetupGuideCompletionSet:                  {1: true},
 	EventSetupIssuerSelected:                      {1: true},
+	EventLocalSigninPolicySet:                     {1: true},
 	EventKeyBackupConfirmed:                       {1: true},
 	EventKeyBackupReminder:                        {1: true},
 	EventProviderPermissionsSet:                   {1: true},
@@ -7185,6 +7186,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyTenantRenamedTx(ctx, tx, e.TenantID, pl.Name)
+	case EventLocalSigninPolicySet:
+		var pl LocalSigninPolicySet
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.Enabled == nil {
+			return errors.New("local sign-in policy needs an explicit enabled setting")
+		}
+		return p.store.ApplyLocalSigninPolicyTx(ctx, tx, e.TenantID, e.ID, e.Sequence, *pl.Enabled)
 	case EventSetupIssuerSelected:
 		var pl SetupIssuerSelected
 		if err := decode(e, &pl); err != nil {

@@ -426,8 +426,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// The governed release of uncertain deliveries adds listUncertainDeliveries and releaseUncertainDelivery (861).
 	// The local sign-in passphrase change adds changeLocalPassphrase (862).
 	// The tenant setup checklist, organization name, completion and key backup receipt add four operations.
-	if len(out) != 867 {
-		t.Fatalf("OpenAPI operationIds = %d, want 867", len(out))
+	// The tenant local sign-in policy adds its read and update operations.
+	if len(out) != 869 {
+		t.Fatalf("OpenAPI operationIds = %d, want 869", len(out))
 	}
 	return out
 }

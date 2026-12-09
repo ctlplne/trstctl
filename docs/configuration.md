@@ -2480,6 +2480,27 @@ The routes and what they answer:
 | `TRSTCTL_SETUP_CLAIM_LOOPBACK_ONLY` | `false` | `true`: `POST /setup/claim` accepts only a request whose TCP peer is a loopback address and that carries no `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header, and refuses others with `403`. A forwarded header is never believed, and a request through any reverse proxy, trusted or not, is refused, because behind a proxy on the same host every remote client has a loopback peer. Open the setup link on the host itself. |
 | `TRSTCTL_SERVER_PUBLIC_ORIGIN` | empty | `server.public_origin`: the one origin browsers use, `scheme://host[:port]` with no path. When set, the claim, the sign-in and the reset accept only requests whose `Origin` and `Host` are exactly it, and the setup link names it. When empty over plain HTTP, those routes accept only a loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`), which defeats DNS rebinding. Plain HTTP is itself a loopback-only development mode (`TRSTCTL_DEV_ALLOW_PLAINTEXT`). |
 
+**Tenant local sign-in policy.** Read the current setting with `trstctl-cli tenant local-signin show`. After claiming the installation, the local
+passphrase keeps working when you configure an identity provider. To turn local
+sign-in off, sign in through that provider as a tenant administrator. Have a
+second, active tenant administrator sign in through a configured provider too.
+Open the local administrator sign-in setting on the platform system page, review
+the effect on existing local sessions and confirm. The service checks both
+administrator identities and refuses the change if recovery access is missing.
+
+The setting is available at `GET /api/v1/tenant/local-signin`. A tenant
+administrator can use an authenticated browser session and an
+`Idempotency-Key` with `PUT /api/v1/tenant/local-signin` and
+`{"enabled":false}` or `{"enabled":true}`. Turning sign-in back on requires
+a new local login. You can verify who changed the policy in the
+`tenant.local_signin.set` audit event.
+
+If the provider is unavailable and local sign-in is off, stop the service when
+using the bundled event store. Run `trstctl admin local-signin enable` on the
+service host with the installation's configuration, data and signer custody.
+Restart the service and sign in again. Repeating the enable command preserves
+the original change. The audit identifies the host as `trstctl:local-recovery`.
+
 **Recovering a locked-out administrator.** Run `trstctl admin local-signin reset
 <username>` on the host, using the installation's configuration and working
 directory. Recovery needs the existing deployment key at

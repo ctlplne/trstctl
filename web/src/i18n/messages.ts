@@ -10024,6 +10024,46 @@ export const messages = {
     defaultMessage: "This ceremony needs its required approvals before it can create a root CA.",
     description: "Certificate authority selection and approval during tenant setup.",
   },
+  "platform.localSignin.title": { defaultMessage: "Local administrator sign-in", description: "Tenant local administrator sign-in settings." },
+  "platform.localSignin.reading": {
+    defaultMessage: "Reading local administrator sign-in policy…",
+    description: "Tenant local administrator sign-in settings.",
+  },
+  "platform.localSignin.enabled": {
+    defaultMessage: "Local passphrase sign-in is enabled for this tenant.",
+    description: "Tenant local administrator sign-in settings.",
+  },
+  "platform.localSignin.disabled": {
+    defaultMessage: "Local passphrase sign-in is turned off for this tenant.",
+    description: "Tenant local administrator sign-in settings.",
+  },
+  "platform.localSignin.unavailable": {
+    defaultMessage: "This tenant has no local administrator able to sign in on this installation.",
+    description: "Tenant local administrator sign-in settings.",
+  },
+  "platform.localSignin.idpNeeded": {
+    defaultMessage: "Configure an identity provider and restart the service before turning off local sign-in.",
+    description: "Tenant local administrator sign-in settings.",
+  },
+  "platform.localSignin.sessionNeeded": {
+    defaultMessage: "Sign in through the configured identity provider before turning off local sign-in.",
+    description: "Tenant local administrator sign-in settings.",
+  },
+  "platform.localSignin.backupNeeded": {
+    defaultMessage: "Another active administrator must also have signed in through a configured identity provider.",
+    description: "Tenant local administrator sign-in settings.",
+  },
+  "platform.localSignin.disable": { defaultMessage: "Turn off local sign-in", description: "Tenant local administrator sign-in settings." },
+  "platform.localSignin.enable": { defaultMessage: "Turn on local sign-in", description: "Tenant local administrator sign-in settings." },
+  "platform.localSignin.confirm": {
+    defaultMessage: "End local sessions and turn off local sign-in",
+    description: "Tenant local administrator sign-in settings.",
+  },
+  "platform.localSignin.cancel": { defaultMessage: "Keep local sign-in on", description: "Tenant local administrator sign-in settings." },
+  "platform.localSignin.impact": {
+    defaultMessage: "Turning this off ends existing local sessions. If the identity provider becomes unavailable, the service host can restore local sign-in.",
+    description: "Tenant local administrator sign-in settings.",
+  },
   "wizard.authority.unreadable": {
     defaultMessage: "This ceremony is complete. Refresh to look for its active root certificate, or open CA custody to check its status.",
     description: "Certificate authority selection and approval during tenant setup.",

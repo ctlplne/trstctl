@@ -392,17 +392,29 @@ func (s *Store) MemberSessionAuthority(ctx context.Context, tenantID, subject st
 // member record is bound to, or "" while it is unbound (C0065).
 func (s *Store) MemberSessionAuthorityWithSource(ctx context.Context, tenantID, subject string) ([]string, string, string, bool, bool, error) {
 	var roles []string
+	var status, source string
+	var found, pending bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		roles, status, source, found, pending, err = s.MemberSessionAuthorityWithSourceTx(ctx, tx, tenantID, subject)
+		return err
+	})
+	return roles, status, source, found, pending, err
+}
+
+// MemberSessionAuthorityWithSourceTx reads the same session authority while a
+// sensitive command holds the subject's membership lock.
+func (s *Store) MemberSessionAuthorityWithSourceTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) ([]string, string, string, bool, bool, error) {
+	var roles []string
 	var status, source *string
 	var pending bool
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT m.roles, m.status, m.login_source,
+	err := tx.QueryRow(ctx, `SELECT m.roles, m.status, m.login_source,
 		 EXISTS (SELECT 1 FROM tenant_member_upsert_commands AS c
 		         WHERE c.tenant_id = $1 AND c.subject_ref = $3 AND c.status = 'pending')
 		 FROM (SELECT 1) AS seed
 		 LEFT JOIN LATERAL (SELECT roles, status, login_source FROM tenant_members
 		                    WHERE tenant_id = $1 AND subject = $2) AS m ON true`,
-			tenantID, subject, privacy.SubjectRef(tenantID, subject)).Scan(&roles, &status, &source, &pending)
-	})
+		tenantID, subject, privacy.SubjectRef(tenantID, subject)).Scan(&roles, &status, &source, &pending)
 	if err != nil {
 		return nil, "", "", false, false, err
 	}

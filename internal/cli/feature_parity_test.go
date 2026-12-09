@@ -465,8 +465,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// Tenant-held provider permissions add `tenant provider-permissions get` and `set` (930).
 	// The governed release of uncertain deliveries adds `uncertain-deliveries list` and `release` (932).
 	// First-run administration adds five tenant and checklist commands.
-	if len(out) != 937 {
-		t.Fatalf("CLI commands = %d, want 937", len(out))
+	// The tenant local sign-in policy adds one authenticated read command.
+	if len(out) != 938 {
+		t.Fatalf("CLI commands = %d, want 938", len(out))
 	}
 	return out
 }

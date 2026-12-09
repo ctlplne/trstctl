@@ -9814,6 +9814,8 @@ func componentSchemas() map[string]*Schema {
 		"ACMECAAPolicy":                      acmeCAAPolicy,
 		"ACMECAAPolicyInput":                 acmeCAAPolicyInput,
 		"SingleOperator":                     singleOperator,
+		"TenantLocalSigninPolicyInput":       object(map[string]*Schema{"enabled": {Type: "boolean"}}, "enabled"),
+		"TenantLocalSigninPolicy":            object(map[string]*Schema{"enabled": {Type: "boolean"}, "local_account_available": {Type: "boolean"}, "identity_provider_configured": {Type: "boolean"}, "identity_provider_session": {Type: "boolean"}}, "enabled", "local_account_available", "identity_provider_configured", "identity_provider_session"),
 		"TenantSetupChecklist":               tenantSetupChecklist,
 		"TenantOrganizationName":             object(map[string]*Schema{"name": {Type: "string", MinLength: 1, MaxLength: 128}}, "name"),
 		"SetupGuideCompletion":               object(map[string]*Schema{"completed": {Type: "boolean"}}, "completed"),

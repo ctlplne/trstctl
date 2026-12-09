@@ -23,6 +23,7 @@ const (
 	// install. After it no setup secret is ever issued again. POST /setup/claim
 	// writes it in one step with the administrator's member record and credential.
 	EventInstallClaimed          = "install.claimed"
+	EventLocalSigninPolicySet    = "tenant.local_signin.set"
 	EventTenantRenamed           = "tenant.renamed"
 	EventSetupGuideCompletionSet = "setup.guide.completion_set"
 	EventSetupIssuerSelected     = "setup.issuer.selected"
@@ -33,6 +34,10 @@ const (
 // TenantRenamed changes the operator-visible label, preserving the registration receipt.
 type TenantRenamed struct {
 	Name string `json:"name"`
+}
+
+type LocalSigninPolicySet struct {
+	Enabled *bool `json:"enabled"`
 }
 
 type SetupGuideCompletionSet struct {
@@ -106,6 +111,7 @@ func installSetupPrivacyPolicies() map[string]events.PrivacyEventPolicy {
 		opaque = events.PrivacyFieldOpaqueExact
 	)
 	return map[string]events.PrivacyEventPolicy{
+		EventLocalSigninPolicySet:    privacyRules(privacyRule("/enabled", opaque)),
 		EventTenantRenamed:           privacyRules(privacyRule("/name", events.PrivacyFieldFreeTextClear)),
 		EventSetupGuideCompletionSet: privacyRules(privacyRule("/completed", opaque)),
 		EventSetupIssuerSelected:     privacyRules(privacyRule("/source", opaque), privacyRule("/id", opaque)),
@@ -131,6 +137,7 @@ func addInstallSetupPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pr
 func addInstallSetupPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
 	shapes[privacyEventPolicyKey{EventSetupSecretIssued, 1}] = privacyPayloadShape[SetupSecretIssued]()
 	shapes[privacyEventPolicyKey{EventSetupSecretRevoked, 1}] = privacyPayloadShape[SetupSecretRevoked]()
+	shapes[privacyEventPolicyKey{EventLocalSigninPolicySet, 1}] = privacyPayloadShape[LocalSigninPolicySet]()
 	shapes[privacyEventPolicyKey{EventTenantRenamed, 1}] = privacyPayloadShape[TenantRenamed]()
 	shapes[privacyEventPolicyKey{EventSetupGuideCompletionSet, 1}] = privacyPayloadShape[SetupGuideCompletionSet]()
 	shapes[privacyEventPolicyKey{EventSetupIssuerSelected, 1}] = privacyPayloadShape[SetupIssuerSelected]()

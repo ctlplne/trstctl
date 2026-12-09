@@ -1321,6 +1321,8 @@ public final class OpenApiSchemas {
       "TenantKeyDomainRotateRequest",
       "TenantKeyDomainSealReceipt",
       "TenantKeyDomainStatus",
+      "TenantLocalSigninPolicy",
+      "TenantLocalSigninPolicyInput",
       "TenantOrganizationName",
       "TenantSetupChecklist",
       "TenantWriteFence",

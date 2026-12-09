@@ -1454,7 +1454,7 @@ func (a *API) enforceCSRF(w http.ResponseWriter, r *http.Request) bool {
 // dynamic-credential lease open) calls it directly (C0290).
 func (a *API) enforceCSRFAnyMethod(w http.ResponseWriter, r *http.Request) bool {
 	// Bearer-token callers are not cookie-driven and cannot be CSRF'd.
-	if r.Header.Get("Authorization") != "" || strings.TrimSpace(r.Header.Get("X-Vault-Token")) != "" {
+	if hasTokenAuthHeader(r) {
 		return true
 	}
 	// Only the cookie-session path needs the check; if there is no session cookie the
@@ -1472,6 +1472,11 @@ func (a *API) enforceCSRFAnyMethod(w http.ResponseWriter, r *http.Request) bool 
 	return true
 }
 
+// Both token transports take precedence over browser session credentials.
+func hasTokenAuthHeader(r *http.Request) bool {
+	return r.Header.Get("Authorization") != "" || strings.TrimSpace(r.Header.Get("X-Vault-Token")) != ""
+}
+
 func (a *API) sessionFrom(r *http.Request) (auth.Session, bool) {
 	c, err := r.Cookie(a.browserSessionCookieName())
 	if err != nil {
@@ -1480,6 +1485,15 @@ func (a *API) sessionFrom(r *http.Request) (auth.Session, bool) {
 	sess, err := a.auth.Sessions.VerifyContext(r.Context(), c.Value)
 	if err != nil {
 		return auth.Session{}, false
+	}
+	if sess.Source == "local" {
+		if a.localSignIn == nil || a.store == nil {
+			return auth.Session{}, false
+		}
+		policy, err := a.store.LocalSigninPolicyFor(r.Context(), sess.TenantID)
+		if err != nil || !policy.Enabled || sess.LocalPolicyID != policy.LastDisabledID {
+			return auth.Session{}, false
+		}
 	}
 	if a.store != nil && sess.TenantID != "" && sess.Subject != "" {
 		denied, err := a.store.MemberOffboardStatus(r.Context(), sess.TenantID, sess.Subject)

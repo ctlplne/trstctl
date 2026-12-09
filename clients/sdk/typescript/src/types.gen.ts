@@ -12245,6 +12245,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/local-signin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the tenant policy for local administrator sign-in */
+        get: operations["getTenantLocalSignin"];
+        /** Enable or disable local sign-in for the tenant */
+        put: operations["setTenantLocalSignin"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenant/name": {
         parameters: {
             query?: never;
@@ -30147,6 +30165,15 @@ export interface components {
             state: string;
             wrapper_id?: string;
             wrapper_kind?: string;
+        };
+        TenantLocalSigninPolicy: {
+            enabled: boolean;
+            identity_provider_configured: boolean;
+            identity_provider_session: boolean;
+            local_account_available: boolean;
+        };
+        TenantLocalSigninPolicyInput: {
+            enabled: boolean;
         };
         TenantOrganizationName: {
             name: string;
@@ -67028,6 +67055,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlPlaneKeygen"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTenantLocalSignin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantLocalSigninPolicy"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setTenantLocalSignin: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantLocalSigninPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantLocalSigninPolicy"];
                 };
             };
             /** @description client error */

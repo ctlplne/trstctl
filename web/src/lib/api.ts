@@ -826,6 +826,7 @@ import type {
   EdgeReconcileResult,
   ControlPlaneKeygen,
   ControlPlaneKeygenInput,
+  TenantLocalSigninPolicy,
   SingleOperator,
   SingleOperatorInput,
   TenantSetupChecklist,
@@ -1067,7 +1068,7 @@ export type {
 export type { OwnershipConflictList, OwnershipConflict, OwnershipImportResult } from "./api-types.gen";
 export type { CMDBReconcileRunNow, CMDBReconcileSchedule, CMDBReconcileScheduleInput } from "./api-types.gen";
 export type { ControlPlaneKeygen, ControlPlaneKeygenInput } from "./api-types.gen";
-export type { SingleOperator, SingleOperatorInput, TenantSetupChecklist, SetupIssuerSelection } from "./api-types.gen";
+export type { TenantLocalSigninPolicy, SingleOperator, SingleOperatorInput, TenantSetupChecklist, SetupIssuerSelection } from "./api-types.gen";
 export type { UncertainDelivery, UncertainDeliveryList, UncertainDeliveryRelease, UncertainDeliveryReleaseInput } from "./api-types.gen";
 
 /** Marks an approval as the tenant's only operator approving their own request; sent only from the distinct console action. */
@@ -2413,6 +2414,8 @@ export interface Api {
   setSetupGuideCompletion(completed: boolean, idempotencyKey?: string): Promise<TenantSetupChecklist>;
   selectSetupIssuer(input: SetupIssuerSelection, idempotencyKey?: string): Promise<TenantSetupChecklist>;
   confirmSetupKeyBackup(idempotencyKey?: string): Promise<TenantSetupChecklist>;
+  tenantLocalSignin(): Promise<TenantLocalSigninPolicy>;
+  setTenantLocalSignin(enabled: boolean, idempotencyKey: string): Promise<TenantLocalSigninPolicy>;
   singleOperator(): Promise<SingleOperator>;
   putSingleOperator(input: SingleOperatorInput, idempotencyKey?: string): Promise<SingleOperator>;
   uncertainDeliveries(): Promise<UncertainDeliveryList>;
@@ -3379,6 +3382,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/completion", { completed }, idempotencyKey),
   selectSetupIssuer: (input, idempotencyKey) => mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/issuer", input, idempotencyKey),
   confirmSetupKeyBackup: (idempotencyKey) => mutate<TenantSetupChecklist>("POST", "/api/v1/setup/key-backup/confirm", { confirmed: true }, idempotencyKey),
+  tenantLocalSignin: () => req<TenantLocalSigninPolicy>("/api/v1/tenant/local-signin"),
+  setTenantLocalSignin: (enabled, idempotencyKey) => mutate<TenantLocalSigninPolicy>("PUT", "/api/v1/tenant/local-signin", { enabled }, idempotencyKey),
   singleOperator: () => req<SingleOperator>("/api/v1/tenant/single-operator"),
   putSingleOperator: (input, idempotencyKey) => mutate<SingleOperator>("PUT", "/api/v1/tenant/single-operator", input, idempotencyKey),
   uncertainDeliveries: () => req<UncertainDeliveryList>("/api/v1/uncertain-deliveries?limit=100"),

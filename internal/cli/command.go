@@ -242,6 +242,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"setup", "checklist", "completion"}, Method: "PUT", Path: "/api/v1/setup/checklist/completion", Body: bodyFile, Summary: "Finish or reopen the tenant setup guide with a JSON completed boolean"},
 	{Name: []string{"setup", "issuer", "set"}, Method: "PUT", Path: "/api/v1/setup/checklist/issuer", Body: bodyFile, Summary: "Choose an exact private or external issuer by ID, or defer the first-run choice"},
 	{Name: []string{"setup", "key-backup", "confirm"}, Method: "POST", Path: "/api/v1/setup/key-backup/confirm", Body: bodyFile, Summary: "Confirm that the administrator stored the installation's deployment-key backup"},
+	{Name: []string{"tenant", "local-signin", "show"}, Method: "GET", Path: "/api/v1/tenant/local-signin", Summary: "Read this tenant's local sign-in setting and identity-provider configuration"},
 	{Name: []string{"tenant", "name", "set"}, Method: "PUT", Path: "/api/v1/tenant/name", Body: bodyFile, Summary: "Set the organization name displayed to this tenant's operators"},
 	{Name: []string{"setup", "protocols", "status"}, Method: "GET", Path: "/api/v1/setup/protocols", Summary: "Show the tenant-bound eval protocol profile status"},
 	{Name: []string{"setup", "protocols", "activate"}, Method: "POST", Path: "/api/v1/setup/protocols/activate", Body: bodyNone, Summary: "Activate the tenant-bound eval protocol profile"},

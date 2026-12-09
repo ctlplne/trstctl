@@ -607,7 +607,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	if l.cfg.LinkFile != "" {
 		_ = firstrun.MarkClaimed(l.cfg.LinkFile)
 	}
-	if err := a.issueLocalSession(w, r, tenantID, username, []string{"admin"}, now); err != nil {
+	if err := a.issueLocalSession(w, r, tenantID, username, []string{"admin"}, now, ""); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -670,9 +670,16 @@ func (a *API) claimOnClaimedInstall(ctx context.Context, w http.ResponseWriter, 
 
 // issueLocalSession mints the browser session of a verified local sign-in
 // through the shared session issuer, and sets the session and CSRF cookies.
-func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID, subject string, roles []string, now time.Time) error {
+func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID, subject string, roles []string, now time.Time, policyID string) error {
+	policy, err := a.store.LocalSigninPolicyFor(r.Context(), tenantID)
+	if err != nil {
+		return err
+	}
+	if !policy.Enabled || policy.LastDisabledID != policyID {
+		return store.ErrLocalSigninDisabled
+	}
 	token, err := a.auth.Sessions.IssueSignIn(r.Context(), auth.SignIn{
-		Subject: subject, TenantID: tenantID, Roles: roles, AuthTime: now, Source: auth.LoginSource("local"),
+		Subject: subject, TenantID: tenantID, Roles: roles, AuthTime: now, Source: auth.LoginSource("local"), LocalPolicyID: policyID,
 	})
 	if err != nil {
 		return err
@@ -771,6 +778,15 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !tenantOK {
+		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
+		return
+	}
+	policy, err := a.store.LocalSigninPolicyFor(ctx, tenantID)
+	if err != nil {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
+		return
+	}
+	if !policy.Enabled {
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}
@@ -894,7 +910,7 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		unavailable()
 		return
 	}
-	if err := a.issueLocalSession(w, r, tenantID, username, roles, now); err != nil {
+	if err := a.issueLocalSession(w, r, tenantID, username, roles, now, policy.LastDisabledID); err != nil {
 		a.writeError(w, err)
 		return
 	}

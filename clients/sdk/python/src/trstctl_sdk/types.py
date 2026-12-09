@@ -18534,6 +18534,25 @@ TenantKeyDomainStatus = TypedDict(
     total=False,
 )
 
+TenantLocalSigninPolicy = TypedDict(
+    'TenantLocalSigninPolicy',
+    {
+        'enabled': bool,
+        'identity_provider_configured': bool,
+        'identity_provider_session': bool,
+        'local_account_available': bool,
+    },
+    total=False,
+)
+
+TenantLocalSigninPolicyInput = TypedDict(
+    'TenantLocalSigninPolicyInput',
+    {
+        'enabled': bool,
+    },
+    total=False,
+)
+
 TenantOrganizationName = TypedDict(
     'TenantOrganizationName',
     {

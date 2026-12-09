@@ -13312,6 +13312,17 @@ export interface TenantKeyDomainStatus {
   wrapper_kind?: string;
 }
 
+export interface TenantLocalSigninPolicy {
+  enabled: boolean;
+  identity_provider_configured: boolean;
+  identity_provider_session: boolean;
+  local_account_available: boolean;
+}
+
+export interface TenantLocalSigninPolicyInput {
+  enabled: boolean;
+}
+
 export interface TenantOrganizationName {
   name: string;
 }

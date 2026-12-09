@@ -63531,6 +63531,40 @@
         ],
         "type": "object"
       },
+      "TenantLocalSigninPolicy": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "identity_provider_configured": {
+            "type": "boolean"
+          },
+          "identity_provider_session": {
+            "type": "boolean"
+          },
+          "local_account_available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "local_account_available",
+          "identity_provider_configured",
+          "identity_provider_session"
+        ],
+        "type": "object"
+      },
+      "TenantLocalSigninPolicyInput": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
       "TenantOrganizationName": {
         "properties": {
           "name": {
@@ -120061,6 +120095,119 @@
         ],
         "summary": "Turn control-plane key generation on or off for this tenant, with a reason",
         "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/tenant/local-signin": {
+      "get": {
+        "operationId": "getTenantLocalSignin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantLocalSigninPolicy"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read the tenant policy for local administrator sign-in",
+        "x-trstctl-permission": "access:read"
+      },
+      "put": {
+        "operationId": "setTenantLocalSignin",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantLocalSigninPolicyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantLocalSigninPolicy"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Enable or disable local sign-in for the tenant",
+        "x-trstctl-permission": "*"
       }
     },
     "/api/v1/tenant/name": {

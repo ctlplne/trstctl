@@ -54,6 +54,10 @@ func (a *API) localSignInAvailable(ctx context.Context) bool {
 	if a.localSignIn == nil || a.auth == nil || a.auth.Sessions == nil || a.store == nil || a.orch == nil {
 		return false
 	}
-	_, ok, err := a.store.LocalSignInTenant(ctx)
-	return err == nil && ok
+	tenantID, ok, err := a.store.LocalSignInTenant(ctx)
+	if err != nil || !ok {
+		return false
+	}
+	p, err := a.store.LocalSigninPolicyFor(ctx, tenantID)
+	return err == nil && p.Enabled
 }

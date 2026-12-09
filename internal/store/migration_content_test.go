@@ -1181,6 +1181,7 @@ const contentPrefixVersion = 31
 var valueChangingMigrationContentHarnesses = map[int]bool{
 	593: true, // TestMigrationDataContentBackfills/0593_local_credential_sources
 	595: true, // TestMigrationDataContentBackfills/0595_setup_issuer_selection
+	596: true, // TestMigrationDataContentBackfills/0596_tenant_local_signin_policy
 	590: true, // TestMigrationDataContentBackfills/0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup
 	548: true, // TestMigrationDataContentBackfills/0548_discovery_sources_start_without_a_configurer
 	547: true, // TestMigrationDataContentBackfills/0547_mdm_poll_schedules_start_without_a_configurer
@@ -2646,6 +2647,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0593_local_credential_sources", testMigration0593LocalCredentialSources)
 	t.Run("0595_setup_issuer_selection", testMigration0595SetupIssuerSelection)
+	t.Run("0596_tenant_local_signin_policy", testMigration0596LocalSigninPolicy)
 	t.Run("0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup", testMigration0590LocalCredentialsKeepTheirHash)
 	t.Run("0548_discovery_sources_start_without_a_configurer", testMigration0548DiscoverySourcesStartWithoutAConfigurer)
 	t.Run("0547_mdm_poll_schedules_start_without_a_configurer", testMigration0547MDMPollSchedulesStartWithoutAConfigurer)
@@ -7518,4 +7520,49 @@ func testMigration0595SetupIssuerSelection(t *testing.T) {
 		}
 		check(previous[1], "", "")
 	}
+}
+
+// Existing administrators must retain access after an upgrade. A policy row
+// appears only when the tenant actually records a setting change.
+func testMigration0596LocalSigninPolicy(t *testing.T) {
+	ctx := t.Context()
+	prefix, target := splitMigrationsAtVersion(t, 596)
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	for _, tenant := range []string{tenantA, tenantB} {
+		if _, err := pool.Exec(ctx, `INSERT INTO local_credentials (tenant_id,subject_ref,hash,sealed_hash,set_at,source_schema,source_event_id)
+			VALUES ($1,'existing-administrator','',$2,now(),3,$3)`, tenant, []byte("opaque-verifier-fixture"), "claim-"+tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	check := func(tenant string, want bool) {
+		t.Helper()
+		var enabled, original bool
+		if err := pool.QueryRow(ctx, `SELECT COALESCE((SELECT enabled FROM tenant_local_signin_policy WHERE tenant_id=$1),true),
+			EXISTS(SELECT 1 FROM local_credentials WHERE tenant_id=$1 AND subject_ref='existing-administrator'
+			AND source_schema=3 AND source_event_id=$2 AND sealed_hash=$3)`, tenant, "claim-"+tenant, []byte("opaque-verifier-fixture")).Scan(&enabled, &original); err != nil || enabled != want || !original {
+			t.Fatalf("tenant policy enabled=%t want=%t, original credential retained=%t, error=%v", enabled, want, original, err)
+		}
+	}
+	check(tenantA, true)
+	check(tenantB, true)
+	stmt := `INSERT INTO tenant_local_signin_policy(tenant_id,enabled,last_disabled_id,event_sequence,last_disabled_sequence) VALUES($1,false,$2,20,$3)`
+	for _, bad := range []struct {
+		id  string
+		seq int
+	}{{"", 20}, {"disable", 21}, {"disable", -1}} {
+		if _, err := pool.Exec(ctx, stmt, tenantA, bad.id, bad.seq); err == nil {
+			t.Fatal("accepted invalid disable receipt", bad)
+		}
+	}
+	if _, err := pool.Exec(ctx, stmt, tenantA, "disable", 20); err != nil {
+		t.Fatal(err)
+	}
+	check(tenantA, false)
+	check(tenantB, true)
 }

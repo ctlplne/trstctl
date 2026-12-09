@@ -2156,34 +2156,30 @@ func (a *API) sessionPrincipal(ctx context.Context, sess auth.Session) (authz.Pr
 }
 
 func (a *API) sessionRoleNames(ctx context.Context, sess auth.Session) ([]string, error) {
-	roleNames := append([]string(nil), sess.Roles...)
-	if a.store != nil && sess.TenantID != "" && sess.Subject != "" {
-		roles, status, bound, found, pending, err := a.store.MemberSessionAuthorityWithSource(ctx, sess.TenantID, sess.Subject)
-		if err != nil {
-			return nil, err
-		}
-		if pending || status == "offboarded" {
-			return nil, nil
-		}
-		if found && bound != "" && sess.Source != "" && sess.Source != bound {
-			// C0065: the member record belongs to another login source's
-			// identity. This session holds no access under its name.
-			return nil, nil
-		}
-		if found {
-			// A member record that names roles decides the session's roles, so
-			// People and roles, the access API and SCIM can narrow access as well
-			// as widen it. Sign-in roles (a tenant mapping or default_roles) apply
-			// only while the member record names none.
-			if namesRole(roles) || sess.Source == "local" {
-				// A local session's roles are only ever the member record's, so
-				// emptying the record takes the access away at once.
-				roleNames = nil
-			}
-			roleNames = mergeRoleNames(roleNames, roles)
-		}
+	if a.store == nil || sess.TenantID == "" || sess.Subject == "" {
+		return append([]string(nil), sess.Roles...), nil
 	}
-	return roleNames, nil
+	roles, status, bound, found, pending, err := a.store.MemberSessionAuthorityWithSource(ctx, sess.TenantID, sess.Subject)
+	if err != nil {
+		return nil, err
+	}
+	return effectiveBrowserRoles(sess, roles, status, bound, found, pending), nil
+}
+
+func effectiveBrowserRoles(sess auth.Session, roles []string, status, bound string, found, pending bool) []string {
+	if pending || status == "offboarded" || (found && bound != "" && sess.Source != "" && bound != sess.Source) {
+		return nil
+	}
+	if !found {
+		return append([]string(nil), sess.Roles...)
+	}
+	// A local session gets its roles only from membership. For IdP sessions,
+	// configured sign-in roles apply while the member record names none.
+	roleNames := sess.Roles
+	if namesRole(roles) || sess.Source == "local" {
+		roleNames = nil
+	}
+	return mergeRoleNames(roleNames, roles)
 }
 
 func namesRole(roles []string) bool {

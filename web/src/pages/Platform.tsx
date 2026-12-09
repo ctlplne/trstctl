@@ -28,6 +28,7 @@ import {
 import { optionalApiCall } from "@/lib/optionalApi";
 import { ManagedTenantProvisioning } from "@/pages/platform/ManagedTenantProvisioning";
 import { ProviderAccessConsentPanel } from "@/components/ProviderAccessConsentPanel";
+import { LocalSigninPolicyPanel } from "@/components/LocalSigninPolicyPanel";
 import { SingleOperatorPanel } from "@/components/SingleOperatorPanel";
 import { ControlPlaneKeygenPanel } from "@/components/ControlPlaneKeygenPanel";
 
@@ -371,6 +372,7 @@ export function AdminSystem() {
             <UsageEvidencePanel />
             <ProviderAccessConsentPanel />
             <SingleOperatorPanel />
+            {user && <LocalSigninPolicyPanel key={JSON.stringify([user.tenant_id, user.subject])} tenant={user.tenant_id} subject={user.subject} />}
             <ControlPlaneKeygenPanel />
           </div>
         </SystemDisclosure>
