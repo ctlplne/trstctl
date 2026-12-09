@@ -70,3 +70,17 @@ TRSTCTL_E2E_SETUP_LINK_FILE=/path/to/private/setup-link \
 TRSTCTL_E2E_SERVER_CERT_FILE=/path/to/data/tls/internal-server.crt \
   npx playwright test --config e2e/first-passkey.config.ts
 ```
+
+To exercise independent local approval, use another blank installation and two
+isolated Chromium sessions. The test creates a private CA, submits a workload CSR,
+switches to independent approvals and invites the second administrator. It checks
+the requester and approver identities and verifies the issued leaf against the
+selected CA using OpenSSL.
+
+```sh
+cd web
+TRSTCTL_E2E_SETUP_LINK_FILE=/path/to/private/setup-link \
+TRSTCTL_E2E_SERVER_CERT_FILE=/path/to/data/tls/internal-server.crt \
+TRSTCTL_E2E_ISSUER_CA_FILE=/path/to/data/ca/issuing-ca.crt \
+  npx playwright test --config e2e/first-invitation.config.ts
+```

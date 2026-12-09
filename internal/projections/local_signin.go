@@ -90,6 +90,10 @@ func LocalCredentialSealAAD(tenantID, subject string, schema int, eventID string
 	switch schema {
 	case LocalCredentialSetSealedSchemaVersion:
 		return LocalCredentialAAD(tenantID, subject), nil
+	case InvitationCredentialFormat:
+		if eventID != "" {
+			return []byte("trstctl/invited-administrator/v1\x00" + tenantID + "\x00" + subject + "\x00" + eventID), nil
+		}
 	case LocalCredentialSetEventBoundSchemaVersion:
 		if eventID != "" {
 			return []byte("trstctl/local-credential/v3\x00" + tenantID + "\x00" + subject + "\x00" + eventID), nil
@@ -137,7 +141,7 @@ type LocalResetConsumed struct {
 }
 
 func init() {
-	for _, t := range []string{EventLocalWebAuthnRegistered, EventLocalWebAuthnUsed, EventLocalWebAuthnCounterWarning, EventLocalResetIssued, EventLocalResetConsumed, EventLocalCredentialSet, EventLocalCredentialRemoved, EventLocalSignInSucceeded, EventLocalSignInFailuresSummary} {
+	for _, t := range []string{EventAdministratorInvitationIssued, EventAdministratorInvitationAccepted, EventLocalWebAuthnRegistered, EventLocalWebAuthnUsed, EventLocalWebAuthnCounterWarning, EventLocalResetIssued, EventLocalResetConsumed, EventLocalCredentialSet, EventLocalCredentialRemoved, EventLocalSignInSucceeded, EventLocalSignInFailuresSummary} {
 		knownSchemaVersions[t] = map[int]bool{1: true}
 	}
 	knownSchemaVersions[EventLocalCredentialSet][LocalCredentialSetSealedSchemaVersion] = true
@@ -189,6 +193,9 @@ func (p *Projector) applyLocalSignInTx(ctx context.Context, tx pgx.Tx, e events.
 		var pl LocalSignInFailuresSummary
 		return true, decode(e, &pl)
 	}
+	if handled, err := p.applyAdministratorInvitationTx(ctx, tx, e); handled {
+		return true, err
+	}
 	return p.applyLocalPasskeyTx(ctx, tx, e)
 }
 
@@ -219,6 +226,11 @@ func localSignInPrivacyPoliciesFor(version int) map[string]events.PrivacyEventPo
 		credField = "/sealed_hash"
 	}
 	return map[string]events.PrivacyEventPolicy{
+		EventAdministratorInvitationIssued: privacyRules(
+			privacyRule("/id", opaque), privacyRule("/issuer_ref", opaque), privacyRule("/subject_ref", opaque),
+			privacyRule("/issuer_member_sequence", opaque), privacyRule("/issuer_credential_id", opaque), privacyRule("/policy_disable_id", opaque),
+			privacyRule("/command_digest", opaque), privacyRule("/code_hash", opaque), privacyRule("/issued_at", opaque), privacyRule("/expires_at", opaque)),
+		EventAdministratorInvitationAccepted: privacyRules(privacyRule("/subject", exact), privacyRule("/sealed_hash", opaque), privacyRule("/acceptance_digest", opaque), privacyRule("/accepted_at", opaque)),
 		EventLocalWebAuthnRegistered: privacyRules(
 			privacyRule("/subject", exact), privacyRule("/rp_id", opaque), privacyRule("/credential_id", opaque), privacyRule("/user_handle", opaque),
 			privacyRule("/sealed_verifier", opaque), privacyRule("/counter", opaque), privacyRule("/registered_at", opaque)),
@@ -255,6 +267,8 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 }
 
 func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
+	shapes[privacyEventPolicyKey{EventAdministratorInvitationIssued, 1}] = privacyPayloadShape[AdministratorInvitationIssued]()
+	shapes[privacyEventPolicyKey{EventAdministratorInvitationAccepted, 1}] = privacyPayloadShape[AdministratorInvitationAccepted]()
 	shapes[privacyEventPolicyKey{EventLocalWebAuthnRegistered, 1}] = privacyPayloadShape[LocalPasskeyRegistered]()
 	shapes[privacyEventPolicyKey{EventLocalWebAuthnUsed, 1}] = privacyPayloadShape[LocalPasskeyUsed]()
 	shapes[privacyEventPolicyKey{EventLocalWebAuthnCounterWarning, 1}] = privacyPayloadShape[LocalPasskeyCounterWarning]()

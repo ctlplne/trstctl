@@ -78,6 +78,14 @@ func (s *Store) DatabaseTime(ctx context.Context) (time.Time, error) {
 	return now.UTC(), err
 }
 
+// TenantDatabaseTimeTx reads the shared authority clock after the command has
+// acquired its locks. All replicas use the same clock for link lifetimes.
+func (s *Store) TenantDatabaseTimeTx(ctx context.Context, tx pgx.Tx, tenant string) (time.Time, error) {
+	var now time.Time
+	err := tx.QueryRow(ctx, `SELECT clock_timestamp() FROM tenants WHERE tenant_id=$1`, tenant).Scan(&now)
+	return now.UTC(), err
+}
+
 // ApplyRevocationEndpointHealthObservedTx is the projector-only writer for a
 // verified immutable observation. There is deliberately no direct wrapper.
 func (s *Store) ApplyRevocationEndpointHealthObservedTx(ctx context.Context, tx pgx.Tx, rows []RevocationEndpointHealth) error {

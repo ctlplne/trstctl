@@ -33,7 +33,7 @@ func (c LocalCredential) ValidSource() bool {
 		return c.Hash != "" && len(c.SealedHash) == 0
 	case 2:
 		return c.Hash == "" && len(c.SealedHash) != 0
-	case 3:
+	case 3, 4:
 		return c.Hash == "" && len(c.SealedHash) != 0 && c.SourceEventID != ""
 	default:
 		return false

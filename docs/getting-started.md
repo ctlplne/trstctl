@@ -380,6 +380,20 @@ allows the sole eligible operator to explicitly approve their own requests.
 the second option. **Skip for now** keeps the current settings. **Save and
 continue** records the decisions in the tenant's audit history.
 
+### Invite a second local administrator
+
+Sign in to the console with your local administrator account. Open **Admin access**
+at `/admin/access`, choose **Invite an administrator**, and enter the other
+person’s new user name. Select **Create invitation link** and send the link to
+that person through a private channel. It expires after one hour. Issuing a new
+link for that user name replaces the previous one.
+
+The recipient opens the link on the same installation, sets their own passphrase,
+and selects **Go to sign-in**. Once signed in, they can review another person's
+pending certificate request under **Approvals**. In the setup wizard, choose
+**Me and others** under **Who approves requests?** to require a
+different person to approve requests.
+
 ## 3. Run the wizard (about 10 minutes)
 
 ### Check signing health

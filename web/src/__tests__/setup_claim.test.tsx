@@ -204,3 +204,27 @@ describe("reset a passphrase", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 });
+
+it("accepts an invitation for the fixed account and gives the recipient a separate sign-in", async () => {
+  fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: "accepted" })));
+  mount("#invite=invitation-id&code=" + CODE + "&user=second.admin");
+  const account = await screen.findByLabelText(/Administrator user name/);
+  expect(account).toHaveValue("second.admin");
+  expect(account).toHaveAttribute("readonly");
+  expect(window.history.replaceState).toHaveBeenCalledWith(null, "", "/setup");
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText(/^Passphrase/), "the second local account");
+  await user.type(screen.getByLabelText(/Confirm passphrase/), "the second local account");
+  await user.click(screen.getByRole("button", { name: "Create my administrator account" }));
+  expect(await screen.findByRole("link", { name: "Go to sign-in" })).toHaveAttribute("href", "/login");
+  const [url, options] = fetchMock.mock.calls[0];
+  expect(url).toBe("/auth/local/invitations/accept");
+  expect(JSON.parse(String(options?.body))).toEqual({
+    invitation_id: "invitation-id",
+    code: CODE,
+    username: "second.admin",
+    passphrase: "the second local account",
+  });
+  expect(assign).not.toHaveBeenCalled();
+  expect(meMock).not.toHaveBeenCalled();
+});

@@ -60,8 +60,6 @@ const (
 
 	minPassphraseRunes = 12
 	maxPassphraseBytes = 512
-	minUsernameRunes   = 3
-	maxUsernameRunes   = 64
 	maxIdempotencyKey  = 200
 
 	// claimDigestDomain separates the claim retry digest from every other SHA-256 use.
@@ -305,24 +303,7 @@ func (a *API) sameOrigin(r *http.Request) bool {
 	return strings.EqualFold(u.Scheme, scheme) && strings.EqualFold(u.Host, r.Host)
 }
 
-// localUsername normalizes a user name to the member subject it names: lower
-// case, 3 to 64 characters of letters, digits and . _ @ -, never in the
-// control plane's reserved namespace.
-func localUsername(raw string) (string, bool) {
-	name := strings.ToLower(strings.TrimSpace(raw))
-	n := utf8.RuneCountInString(name)
-	if n < minUsernameRunes || n > maxUsernameRunes || auth.ReservedSubject(name) {
-		return "", false
-	}
-	for _, c := range name {
-		switch {
-		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '.', c == '_', c == '@', c == '-':
-		default:
-			return "", false
-		}
-	}
-	return name, true
-}
+func localUsername(raw string) (string, bool) { return auth.NormalizeLocalUsername(raw) }
 
 // checkPassphrase applies the passphrase policy: valid UTF-8, at least 12
 // characters, not blank, not the user name. There is no breached-password list
@@ -377,6 +358,10 @@ func changeDigest(key, subject string) string {
 // none is free) and seals the encoded hash under the tenant's key, bound to the
 // tenant and subject. Only the sealed bytes leave this function.
 func (a *API) hashAndSealPassphrase(ctx context.Context, tenantID, subject string, pass []byte) (prepared orchestrator.PreparedLocalCredential, busy bool, err error) {
+	return a.hashAndSealPassphraseForEvent(ctx, tenantID, subject, pass, projections.LocalCredentialSetEventBoundSchemaVersion, events.NewID())
+}
+
+func (a *API) hashAndSealPassphraseForEvent(ctx context.Context, tenantID, subject string, pass []byte, format int, eventID string) (prepared orchestrator.PreparedLocalCredential, busy bool, err error) {
 	l := a.localSignIn
 	if l.cfg.Seal == nil {
 		return prepared, false, errors.New("api: local sign-in has no key custody to seal the credential")
@@ -390,8 +375,8 @@ func (a *API) hashAndSealPassphrase(ctx context.Context, tenantID, subject strin
 	if hashErr != nil {
 		return prepared, false, hashErr
 	}
-	prepared.EventID = events.NewID()
-	aad, err := projections.LocalCredentialSealAAD(tenantID, subject, projections.LocalCredentialSetEventBoundSchemaVersion, prepared.EventID)
+	prepared.EventID = eventID
+	aad, err := projections.LocalCredentialSealAAD(tenantID, subject, format, prepared.EventID)
 	if err != nil {
 		return prepared, false, err
 	}

@@ -2954,6 +2954,35 @@ export const messages = {
   },
   "auth.ldap.rateLimited": { defaultMessage: "Too many sign-in attempts. Wait a moment and try again.", description: "LDAP rate limit recovery." },
   "auth.ldap.failed": { defaultMessage: "Sign-in failed", description: "LDAP submission error heading." },
+  "auth.invite.title": { defaultMessage: "Invite an administrator", description: "Administrator invitation workflow." },
+  "auth.invite.fresh": { defaultMessage: "Sign in again before inviting an administrator.", description: "Administrator invitation workflow." },
+  "auth.invite.issueFailed": {
+    defaultMessage: "The invitation could not be issued. Check that the user name is unused and that you are signed in as a local administrator.",
+    description: "Administrator invitation workflow.",
+  },
+  "auth.invite.retry": { defaultMessage: "The server could not be reached. Try the same request again.", description: "Administrator invitation workflow." },
+  "auth.invite.privateLink": { defaultMessage: "Private invitation link", description: "Administrator invitation workflow." },
+  "auth.invite.share": {
+    defaultMessage: "Send this link privately to the intended person. It expires in one hour and can create one administrator account.",
+    description: "Administrator invitation workflow.",
+  },
+  "auth.invite.account": { defaultMessage: "New administrator user name", description: "Administrator invitation workflow." },
+  "auth.invite.create": { defaultMessage: "Create invitation link", description: "Administrator invitation workflow." },
+  "auth.invite.close": { defaultMessage: "Close", description: "Administrator invitation workflow." },
+  "auth.invite.acceptTitle": { defaultMessage: "Accept administrator invitation", description: "Administrator invitation workflow." },
+  "auth.invite.acceptBody": {
+    defaultMessage: "Choose a passphrase for the local administrator account named in this invitation.",
+    description: "Administrator invitation workflow.",
+  },
+  "auth.invite.accept": { defaultMessage: "Create my administrator account", description: "Administrator invitation workflow." },
+  "auth.invite.done": {
+    defaultMessage: "Your administrator account is ready. Sign in with your new passphrase.",
+    description: "Administrator invitation workflow.",
+  },
+  "auth.invite.rejected": {
+    defaultMessage: "This invitation is unavailable. Ask the administrator who invited you for a new link.",
+    description: "Administrator invitation workflow.",
+  },
   "auth.passkey.add": { defaultMessage: "Add a passkey", description: "Register an authenticator for the current local account." },
   "auth.passkey.login": { defaultMessage: "Sign in with a passkey", description: "Open the browser passkey chooser." },
   "auth.passkey.added": {

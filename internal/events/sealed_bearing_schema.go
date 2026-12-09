@@ -31,7 +31,7 @@ func sealedBearingEventType(eventType string) bool {
 		"licensed_crypto.migration.tls_posture.rollback_requested",
 		"kmip.state.object.created", "kmip.state.object.registered", "kmip.state.object.rekeyed",
 		"secret.batch_versioned", "secret.static_rotation.advanced",
-		"slack.app.installed", "codesign.commanded", "auth.local.credential.set", "auth.local.passkey.registered",
+		"slack.app.installed", "codesign.commanded", "auth.local.credential.set", "auth.local.passkey.registered", "auth.local.administrator_invitation.accepted",
 		"dynsecret.lease.pending", "dynsecret.lease.prepared", "dynsecret.lease.issued",
 		"secret.version.written", "secret.sync.queued",
 		"secret.created", "secret.rotated", "secret.recovered", "secret.deleted", "secret.undeleted",

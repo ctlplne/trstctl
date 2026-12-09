@@ -146,7 +146,7 @@ func (o *Orchestrator) RegisterLocalPasskey(ctx context.Context, in PasskeyEnrol
 			return err
 		}
 		payload := projections.LocalPasskeyRegistered{Subject: subject, RPID: key.RPID, CredentialID: key.ID, UserHandle: ch.UserHandle, SealedVerifier: sealed, Counter: key.Counter, RegisteredAt: time.Now().UTC()}
-		return o.emitPasskeyTx(ctx, tx, in.TenantID, subject, ch.ID, projections.EventLocalWebAuthnRegistered, payload)
+		return o.emitLocalAccountEventTx(ctx, tx, in.TenantID, subject, ch.ID, projections.EventLocalWebAuthnRegistered, payload)
 	})
 }
 
@@ -208,12 +208,12 @@ func (o *Orchestrator) SignInWithLocalPasskey(ctx context.Context, in PasskeyLog
 		if warn {
 			warning := projections.LocalPasskeyCounterWarning{Subject: subject, RegistrationID: key.SourceEventID, Previous: key.Counter, Observed: assertion.Counter, At: now}
 			warningID := crypto.UUIDv5OID([]byte("trstctl/passkey-counter-warning/" + in.TenantID + "/" + ch.ID))
-			if err := o.emitPasskeyTx(ctx, tx, in.TenantID, subject, warningID, projections.EventLocalWebAuthnCounterWarning, warning); err != nil {
+			if err := o.emitLocalAccountEventTx(ctx, tx, in.TenantID, subject, warningID, projections.EventLocalWebAuthnCounterWarning, warning); err != nil {
 				return err
 			}
 		}
 		used := projections.LocalPasskeyUsed{Subject: subject, RPID: key.RPID, CredentialID: id, RegistrationID: key.SourceEventID, Counter: high, UsedAt: now}
-		if err := o.emitPasskeyTx(ctx, tx, in.TenantID, subject, ch.ID, projections.EventLocalWebAuthnUsed, used); err != nil {
+		if err := o.emitLocalAccountEventTx(ctx, tx, in.TenantID, subject, ch.ID, projections.EventLocalWebAuthnUsed, used); err != nil {
 			return err
 		}
 		identity = PasskeyIdentity{Subject: subject, RegistrationID: key.SourceEventID, Roles: roles}
@@ -225,7 +225,7 @@ func (o *Orchestrator) SignInWithLocalPasskey(ctx context.Context, in PasskeyLog
 	return identity, nil
 }
 
-func (o *Orchestrator) emitPasskeyTx(ctx context.Context, tx pgx.Tx, tenant, subject, id, kind string, payload any) error {
+func (o *Orchestrator) emitLocalAccountEventTx(ctx context.Context, tx pgx.Tx, tenant, subject, id, kind string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err

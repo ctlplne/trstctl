@@ -67,3 +67,25 @@ func TestPasskeyAuditRecordRetainsAccountAndDropsVerifierIdentifiers(t *testing.
 		}
 	}
 }
+
+func TestAdministratorInvitationAuditOmitsGrantAndCredentialMaterial(t *testing.T) {
+	for _, tc := range []struct {
+		kind    string
+		data    string
+		visible string
+	}{
+		{"auth.local.administrator_invitation.issued", `{"id":"grant-id","command_digest":"command","code_hash":"digest"}`, "id"},
+		{"auth.local.administrator_invitation.accepted", `{"subject":"member","acceptance_digest":"receipt","sealed_hash":"sealed"}`, "subject"},
+	} {
+		row, view, err := redactedRecord(events.Event{Type: tc.kind, Data: []byte(tc.data)}, privacy.Redactor{}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range [][]byte{row.Data, view.Data} {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 1 || fields[tc.visible] == nil {
+				t.Fatalf("unexpected public evidence for %s", tc.kind)
+			}
+		}
+	}
+}

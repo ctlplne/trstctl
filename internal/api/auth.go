@@ -188,14 +188,15 @@ type AuthConfig struct {
 }
 
 type meResponse struct {
-	PasskeyEnrollment string   `json:"passkey_enrollment,omitempty"`
-	Subject           string   `json:"subject"`
-	TenantID          string   `json:"tenant_id"`
-	Email             string   `json:"email,omitempty"`
-	Roles             []string `json:"roles,omitempty"`
-	Permissions       []string `json:"permissions,omitempty"`
-	Locale            string   `json:"locale,omitempty"`
-	TimeZone          string   `json:"time_zone,omitempty"`
+	CanInviteAdministrator bool     `json:"can_invite_administrator,omitempty"`
+	PasskeyEnrollment      string   `json:"passkey_enrollment,omitempty"`
+	Subject                string   `json:"subject"`
+	TenantID               string   `json:"tenant_id"`
+	Email                  string   `json:"email,omitempty"`
+	Roles                  []string `json:"roles,omitempty"`
+	Permissions            []string `json:"permissions,omitempty"`
+	Locale                 string   `json:"locale,omitempty"`
+	TimeZone               string   `json:"time_zone,omitempty"`
 	// SignedInAt (A277-O1) is when the person last authenticated, as the
 	// sign-in proved it; absent when the sign-in path cannot say.
 	SignedInAt *time.Time `json:"signed_in_at,omitempty"`
@@ -1076,6 +1077,7 @@ func (a *API) authMe(w http.ResponseWriter, r *http.Request) {
 		Locale:      preferredWebLocale(r.Header.Get("Accept-Language")),
 	}
 	if sess.Source == "local" {
+		me.CanInviteAdministrator = slices.Contains(roles, "admin")
 		me.PasskeyEnrollment = "available"
 		if _, err := a.passkeyParty(r); err != nil {
 			me.PasskeyEnrollment = "server_name_required"

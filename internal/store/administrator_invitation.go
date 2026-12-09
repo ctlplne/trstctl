@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto"
+)
+
+// AdministratorInvitation records the authority actually used when the grant
+// was made. The command checks the same member, credential and policy again
+// before accepting the link. Only a digest of the link enters durable state.
+type AdministratorInvitation struct {
+	ID, IssuerRef, SubjectRef           string
+	IssuerMemberSequence                uint64
+	IssuerCredentialID, PolicyDisableID string
+	CommandDigest, CodeHash             []byte
+	IssuedSequence                      uint64
+	IssuedAt, ExpiresAt                 time.Time
+	AcceptedAt                          *time.Time
+	AcceptanceDigest                    []byte
+}
+
+var ErrInvitationUnavailable = errors.New("this administrator invitation is unavailable")
+
+// ApplyAdministratorInvitationIssuedTx projects an immutable grant. Exact
+// retries of a source event succeed. A different grant cannot take its receipt.
+func (s *Store) ApplyAdministratorInvitationIssuedTx(ctx context.Context, tx pgx.Tx, tenant string, grant AdministratorInvitation) error {
+	args := []any{tenant, grant.ID, grant.IssuerRef, grant.SubjectRef, grant.IssuerMemberSequence,
+		grant.IssuerCredentialID, grant.PolicyDisableID, grant.CommandDigest, grant.CodeHash,
+		grant.IssuedSequence, grant.IssuedAt.UTC(), grant.ExpiresAt.UTC()}
+	tag, err := tx.Exec(ctx, `INSERT INTO administrator_invitations
+		(tenant_id,invitation_id,issuer_ref,subject_ref,issuer_member_sequence,issuer_credential_id,
+		 policy_disable_id,command_digest,code_hash,issued_sequence,issued_at,expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`, args...)
+	if err != nil || tag.RowsAffected() == 1 {
+		return err
+	}
+	// Both the UUID and the issuer's original command are unique. After a
+	// conflict, only an identical source event may reuse the existing receipt.
+	var identical bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM administrator_invitations
+		WHERE tenant_id=$1 AND invitation_id=$2 AND issuer_ref=$3 AND subject_ref=$4
+		AND issuer_member_sequence=$5 AND issuer_credential_id=$6 AND policy_disable_id=$7
+		AND command_digest=$8 AND code_hash=$9 AND issued_sequence=$10
+		AND issued_at=$11 AND expires_at=$12)`, args...).Scan(&identical)
+	if err == nil && !identical {
+		return ErrInvitationUnavailable
+	}
+	return err
+}
+
+// CurrentAdministratorInvitationTx reads only the newest grant for a subject,
+// including an expired or consumed grant. An older link never becomes current.
+func (s *Store) CurrentAdministratorInvitationTx(ctx context.Context, tx pgx.Tx, tenant, subjectRef string) (AdministratorInvitation, error) {
+	var grant AdministratorInvitation
+	err := tx.QueryRow(ctx, `SELECT invitation_id::text,issuer_ref,subject_ref,issuer_member_sequence,issuer_credential_id,
+		policy_disable_id,command_digest,code_hash,issued_sequence,issued_at,expires_at,accepted_at,acceptance_digest
+		FROM administrator_invitations WHERE tenant_id=$1 AND subject_ref=$2
+		ORDER BY issued_sequence DESC LIMIT 1 FOR UPDATE`, tenant, subjectRef).
+		Scan(&grant.ID, &grant.IssuerRef, &grant.SubjectRef, &grant.IssuerMemberSequence, &grant.IssuerCredentialID,
+			&grant.PolicyDisableID, &grant.CommandDigest, &grant.CodeHash, &grant.IssuedSequence, &grant.IssuedAt, &grant.ExpiresAt, &grant.AcceptedAt, &grant.AcceptanceDigest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AdministratorInvitation{}, ErrInvitationUnavailable
+	}
+	return grant, err
+}
+
+// ApplyAdministratorInvitationAcceptedTx records the source event in the same
+// transaction as the member and credential. Expiry uses the decision time
+// carried by the source so a later restore makes the same decision.
+func (s *Store) ApplyAdministratorInvitationAcceptedTx(ctx context.Context, tx pgx.Tx, tenant, id, subjectRef string, sequence uint64, at time.Time, digest []byte) error {
+	tag, err := tx.Exec(ctx, `UPDATE administrator_invitations AS issued SET accepted_at=$4,accepted_sequence=$5,acceptance_digest=$6
+		WHERE tenant_id=$1 AND invitation_id=$2 AND subject_ref=$3 AND issued_at <= $4 AND $4 < expires_at
+		AND NOT EXISTS (SELECT 1 FROM administrator_invitations later
+		            WHERE later.tenant_id=issued.tenant_id AND later.subject_ref=issued.subject_ref
+		              AND later.issued_sequence > issued.issued_sequence AND later.issued_sequence <= $5)
+		AND (accepted_sequence IS NULL OR (accepted_sequence=$5 AND accepted_at=$4 AND acceptance_digest=$6))`,
+		tenant, id, subjectRef, at.UTC(), sequence, digest)
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrInvitationUnavailable
+	}
+	return err
+}
+
+// RequireNewInvitationSubjectTx checks the pseudonym too, so an erased
+// member's tombstone and an existing directory account both reserve the name.
+func (s *Store) RequireNewInvitationSubjectTx(ctx context.Context, tx pgx.Tx, tenant, ref string) error {
+	var occupied bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id=$1 AND subject_ref=$2)
+	    OR EXISTS (SELECT 1 FROM local_credentials WHERE tenant_id=$1 AND subject_ref=$2)
+	    OR EXISTS (SELECT 1 FROM tenant_member_upsert_commands WHERE tenant_id=$1 AND subject_ref=$2 AND status='pending')
+	    OR EXISTS (SELECT 1 FROM tenant_member_offboard_commands WHERE tenant_id=$1 AND subject_ref=$2 AND status='pending')`, tenant, ref).Scan(&occupied)
+	if err == nil && occupied {
+		return ErrInvitationUnavailable
+	}
+	return err
+}
+
+// InvitationIssuerTx reads current authority with the two membership command
+// locks held. An old local credential can predate event IDs; its set time
+// distinguishes it until its next passphrase change writes an event-bound ID.
+func (s *Store) InvitationIssuerTx(ctx context.Context, tx pgx.Tx, tenant, ref string) (sequence uint64, credential string, err error) {
+	err = tx.QueryRow(ctx, `SELECT m.last_event_sequence,COALESCE(NULLIF(c.source_event_id,''),'legacy/'||c.source_schema::text||'/'||extract(epoch FROM c.set_at)::text)
+		FROM tenant_members m JOIN local_credentials c ON c.tenant_id=m.tenant_id AND c.subject_ref=m.subject_ref
+		WHERE m.tenant_id=$1 AND m.subject_ref=$2 AND m.status='active' AND m.login_source='local' AND 'admin'=ANY(m.roles)
+		  AND NOT EXISTS (SELECT 1 FROM tenant_member_upsert_commands u WHERE u.tenant_id=m.tenant_id AND u.subject_ref=m.subject_ref AND u.status='pending')
+		  AND NOT EXISTS (SELECT 1 FROM tenant_member_offboard_commands d WHERE d.tenant_id=m.tenant_id AND d.subject_ref=m.subject_ref AND d.status='pending')
+		FOR SHARE OF m,c`, tenant, ref).Scan(&sequence, &credential)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, "", ErrInvitationUnavailable
+	}
+	return sequence, credential, err
+}
+
+// CheckAdministratorInvitation is the inexpensive first check before a public
+// request may take an Argon2 worker. The command repeats it under its locks.
+func (s *Store) CheckAdministratorInvitation(ctx context.Context, tenant, subjectRef, id string, codeHash, digest []byte) (bool, error) {
+	var retry bool
+	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		grant, err := s.CurrentAdministratorInvitationTx(ctx, tx, tenant, subjectRef)
+		if err != nil {
+			return err
+		}
+		if grant.ID != id || !crypto.ConstantTimeEqual(codeHash, grant.CodeHash) {
+			return ErrInvitationUnavailable
+		}
+		if grant.AcceptedAt != nil {
+			if !crypto.ConstantTimeEqual(grant.AcceptanceDigest, digest) {
+				return ErrInvitationUnavailable
+			}
+			retry = true
+			return nil
+		}
+		now, err := s.TenantDatabaseTimeTx(ctx, tx, tenant)
+		if err != nil {
+			return err
+		}
+		if now.Before(grant.IssuedAt) || !now.Before(grant.ExpiresAt) {
+			return ErrInvitationUnavailable
+		}
+		return nil
+	})
+	return retry, err
+}

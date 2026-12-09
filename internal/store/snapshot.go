@@ -427,7 +427,8 @@ import (
 // Version 154 preserves an explicit setup issuer when the tenant has selected one.
 // Version 155 preserves the local sign-in policy and the last disable receipt.
 // Version 156 preserves passkey accounts and registered authenticators.
-const SnapshotFormatVersion = 156
+// Version 157 retains consumed and superseded administrator invitations.
+const SnapshotFormatVersion = 157
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -611,7 +612,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	"install_state", "setup_secrets",
 	// Format 151: the local sign-in credentials; same pairing with ReadModelTables.
 	"local_credentials", "tenant_setup_preferences", "tenant_local_signin_policy",
-	"local_passkey_accounts", "local_passkeys", "local_passkey_revocations"}
+	"local_passkey_accounts", "local_passkeys", "local_passkey_revocations", "administrator_invitations"}
 
 // joinReadModel renders the read-model table list for a TRUNCATE, matching the set
 // the rebuild path empties so a snapshot restore starts from the same clean slate.
@@ -1015,6 +1016,7 @@ SELECT jsonb_build_object(
   'tenant_local_signin_policy', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_local_signin_policy t),
   'local_passkey_accounts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_passkey_accounts t),
   'local_passkeys', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_passkeys t),
+  'administrator_invitations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM administrator_invitations t),
   'local_passkey_revocations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_passkey_revocations t),
   'tenant_setup_preferences', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_setup_preferences t)
 )`

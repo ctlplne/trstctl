@@ -67,7 +67,15 @@ const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
  * secret is kept in browser storage, the URL or the query string. */
 export function Setup() {
   const [resetLink] = useState(() => resetFromFragment(window.location.hash));
-  const isReset = resetLink.code !== "";
+  const [invitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("invite"));
+  const isInvite = invitation !== null;
+  const isReset = !isInvite && resetLink.code !== "";
+  const mode = isInvite ? "invite" : isReset ? "reset" : "claim";
+  const screen = {
+    invite: { titleKey: "auth.invite.acceptTitle", body: "auth.invite.acceptBody", action: "auth.invite.accept", url: "/auth/local/invitations/accept" },
+    reset: { titleKey: "auth.setup.resetTitle", body: "auth.setup.resetBody", action: "auth.setup.resetAction", url: "/auth/local/reset" },
+    claim: { titleKey: "auth.setup.title", body: "auth.setup.body", action: "auth.setup.action", url: "/setup/claim" },
+  } as const;
   const [initialCode] = useState(() => (isReset ? resetLink.code : codeFromFragment(window.location.hash)));
   // After a failed submit the code field is shown, so the person can retype or
   // correct it: the fragment is already gone from the address bar.
@@ -114,16 +122,21 @@ export function Setup() {
     let lastStatus = 0;
     let finished = false;
     try {
-      const response = await fetch(isReset ? "/auth/local/reset" : "/setup/claim", {
+      const response = await fetch(screen[mode].url, {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
         referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": idempotencyKey },
-        body: JSON.stringify({ code: values.code, username: values.username, passphrase: values.passphrase }),
+        body: JSON.stringify({
+          ...(isInvite ? { invitation_id: invitation } : {}),
+          code: values.code,
+          username: values.username,
+          passphrase: values.passphrase,
+        }),
       });
       lastStatus = response.status;
-      if (response.ok && isReset) {
+      if (response.ok && (isReset || isInvite)) {
         setResetDone(true);
         finished = true;
         return;
@@ -144,7 +157,9 @@ export function Setup() {
         setSubmitError(
           translateNow(
             response.status === 401
-              ? "auth.setup.rejected"
+              ? isInvite
+                ? "auth.invite.rejected"
+                : "auth.setup.rejected"
               : response.status === 429
                 ? "auth.setup.rateLimited"
                 : response.status === 409
@@ -178,17 +193,17 @@ export function Setup() {
           <BrandMark size="md" />
           <div>
             <Eyebrow as="p">{translateNow("auth.login.eyebrow")}</Eyebrow>
-            <h1 className="text-heading font-semibold tracking-tight">{translateNow(isReset ? "auth.setup.resetTitle" : "auth.setup.title")}</h1>
+            <h1 className="text-heading font-semibold tracking-tight">{translateNow(screen[mode].titleKey)}</h1>
           </div>
         </div>
         <Card className="border-border/90 shadow-elevation1">
           <CardHeader>
-            <CardTitle>{translateNow(isReset ? "auth.setup.resetTitle" : "auth.setup.title")}</CardTitle>
+            <CardTitle>{translateNow(screen[mode].titleKey)}</CardTitle>
           </CardHeader>
           <CardContent>
             {resetDone ? (
               <div className="space-y-4" role="status">
-                <p className="text-body">{translateNow("auth.setup.resetDone")}</p>
+                <p className="text-body">{translateNow(isInvite ? "auth.invite.done" : "auth.setup.resetDone")}</p>
                 <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
                   {translateNow("auth.setup.toSignIn")}
                 </Link>
@@ -202,7 +217,7 @@ export function Setup() {
               </div>
             ) : (
               <form className="space-y-4" onSubmit={submit} noValidate>
-                <p className="text-body text-muted-foreground">{translateNow(isReset ? "auth.setup.resetBody" : "auth.setup.body")}</p>
+                <p className="text-body text-muted-foreground">{translateNow(screen[mode].body)}</p>
                 <fieldset disabled={isSubmitting} className="space-y-4">
                   {(!initialCode || codeFailed) && (
                     <Field label={translateNow("auth.setup.code")} description={translateNow("auth.setup.codeHelp")} error={errors.code?.message} required>
@@ -215,7 +230,9 @@ export function Setup() {
                     error={errors.username?.message}
                     required
                   >
-                    {(control) => <Input {...control} {...register("username")} autoComplete="username" autoCapitalize="none" spellCheck={false} />}
+                    {(control) => (
+                      <Input {...control} {...register("username")} readOnly={isInvite} autoComplete="username" autoCapitalize="none" spellCheck={false} />
+                    )}
                   </Field>
                   <Field
                     label={translateNow("auth.setup.passphrase")}
@@ -230,7 +247,7 @@ export function Setup() {
                   </Field>
                   {submitError && <ErrorState title={translateNow("auth.setup.failed")}>{submitError}</ErrorState>}
                   <Button type="submit" className="min-h-11 w-full" loading={isSubmitting}>
-                    {translateNow(isReset ? "auth.setup.resetAction" : "auth.setup.action")}
+                    {translateNow(screen[mode].action)}
                   </Button>
                 </fieldset>
               </form>

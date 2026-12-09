@@ -6,6 +6,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ChevronDown, History, KeyRound, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, UserMinus, Users } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { AdministratorInvitation } from "@/components/AdministratorInvitation";
 import { useAuth } from "@/auth/AuthProvider";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
@@ -701,6 +702,7 @@ export function AdminAccess() {
       </section>
 
       <div className="grid gap-3">
+        {user?.can_invite_administrator && <AdministratorInvitation />}
         <AccessDisclosure title={t("admin.access.ssoSummary")} description={t("admin.access.ssoBody")} onToggle={loadSSOWhenOpened}>
           {user?.subject ? (
             <div className="rounded-control border border-border bg-background p-3 text-sm">

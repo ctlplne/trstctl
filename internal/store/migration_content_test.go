@@ -1181,6 +1181,7 @@ const contentPrefixVersion = 31
 var valueChangingMigrationContentHarnesses = map[int]bool{
 	593: true, // TestMigrationDataContentBackfills/0593_local_credential_sources
 	595: true, // TestMigrationDataContentBackfills/0595_setup_issuer_selection
+	599: true, // TestMigrationDataContentBackfills/0599_administrator_invitations
 	598: true, // TestMigrationDataContentBackfills/0598_local_passkey_accounts
 	597: true, // TestMigrationDataContentBackfills/0597_passkey_challenges
 	596: true, // TestMigrationDataContentBackfills/0596_tenant_local_signin_policy
@@ -2649,6 +2650,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0593_local_credential_sources", testMigration0593LocalCredentialSources)
 	t.Run("0595_setup_issuer_selection", testMigration0595SetupIssuerSelection)
+	t.Run("0599_administrator_invitations", testMigration0599AdministratorInvitations)
 	t.Run("0598_local_passkey_accounts", testMigration0598LocalPasskeyAccounts)
 	t.Run("0597_passkey_challenges", testMigration0597PasskeyChallenges)
 	t.Run("0596_tenant_local_signin_policy", testMigration0596LocalSigninPolicy)
@@ -7684,6 +7686,44 @@ func testMigration0598LocalPasskeyAccounts(t *testing.T) {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM local_passkeys WHERE tenant_id=$1`, tenant).Scan(&n); err != nil || n != want {
 			t.Fatalf("remaining credentials: %d want %d error %v", n, want, err)
+		}
+	}
+}
+
+func testMigration0599AdministratorInvitations(t *testing.T) {
+	ctx := t.Context()
+	prefix, target := splitMigrationsAtVersion(t, 599)
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	insert := func(tenant, ref string, schema int, id string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO local_credentials(tenant_id,subject_ref,hash,sealed_hash,set_at,source_schema,source_event_id)
+		    VALUES($1,$2,'',$3,now(),$4,$5)`, tenant, ref, []byte("sealed fixture"), schema, id)
+		return err
+	}
+	for _, tenant := range []string{tenantA, tenantB} {
+		if err := insert(tenant, "original", 3, "original-source"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	for _, tenant := range []string{tenantA, tenantB} {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM local_credentials WHERE tenant_id=$1 AND subject_ref='original'
+		    AND source_schema=3 AND source_event_id='original-source' AND sealed_hash=$2`, tenant, []byte("sealed fixture")).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("preserved credentials=%d err=%v", n, err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM administrator_invitations WHERE tenant_id=$1`, tenant).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("upgrade invitations=%d err=%v", n, err)
+		}
+		if err := insert(tenant, "invited", 4, "invitation-event"); err != nil {
+			t.Fatal(err)
+		}
+		if err := insert(tenant, "missing-source", 4, ""); err == nil {
+			t.Fatal("accepted an unbound invitation credential")
 		}
 	}
 }

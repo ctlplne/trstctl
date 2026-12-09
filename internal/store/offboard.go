@@ -390,6 +390,7 @@ var TenantScopedTables = []string{
 	"install_state",
 	"setup_secrets",
 	// Local sign-in: the credential projection and the ephemeral failure counters.
+	"administrator_invitations",
 	"local_passkey_revocations",
 	"local_passkeys",
 	"local_passkey_accounts",

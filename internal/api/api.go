@@ -913,6 +913,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	if a.localSignIn != nil && a.auth != nil && a.auth.Sessions != nil && a.store != nil && a.orch != nil {
 		mux.HandleFunc("POST /auth/local/login", a.authLocalLogin)
 		mux.HandleFunc("POST /auth/local/reset", a.authLocalReset)
+		mux.HandleFunc("POST /auth/local/invitations", a.issueAdministratorInvitation)
+		mux.HandleFunc("POST /auth/local/invitations/accept", a.acceptAdministratorInvitation)
 		mux.HandleFunc("POST /auth/local/passkey/register/begin", a.beginLocalPasskey("register"))
 		mux.HandleFunc("POST /auth/local/passkey/register/finish", a.finishLocalPasskey("register"))
 		mux.HandleFunc("POST /auth/local/passkey/login/begin", a.beginLocalPasskey("login"))

@@ -281,6 +281,19 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 			return err
 		}
 		return check(registration.SealedVerifier, aad)
+	case projections.EventAdministratorInvitationAccepted:
+		if event.SchemaVersion != 1 {
+			return fmt.Errorf("server: unsupported administrator invitation format")
+		}
+		var acceptance projections.AdministratorInvitationAccepted
+		if err := decodeSealedIngressPayload(event.Data, &acceptance); err != nil {
+			return err
+		}
+		aad, err := projections.LocalCredentialSealAAD(event.TenantID, acceptance.Subject, projections.InvitationCredentialFormat, event.ID)
+		if err != nil {
+			return err
+		}
+		return check(acceptance.SealedHash, aad)
 	case projections.EventLocalCredentialSet:
 		if event.SchemaVersion != projections.LocalCredentialSetSealedSchemaVersion && event.SchemaVersion != projections.LocalCredentialSetEventBoundSchemaVersion {
 			return fmt.Errorf("server: local credential ingress schema is unsupported")
