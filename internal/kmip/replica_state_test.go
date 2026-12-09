@@ -58,6 +58,54 @@ func (w *appendDuringKMIPSeal) WrapDEK(dek []byte) ([]byte, error) {
 	return w.KeyWrapper.WrapDEK(dek)
 }
 
+// Each seal crosses an audit append for another operation by the same tenant.
+// The audit changes the broker position, but no managed object has changed.
+type kmipSealWithConcurrentAudit struct {
+	seal.KeyWrapper
+	record func() error
+}
+
+func (w kmipSealWithConcurrentAudit) WrapDEK(dek []byte) ([]byte, error) {
+	if err := w.record(); err != nil {
+		return nil, err
+	}
+	return w.KeyWrapper.WrapDEK(dek)
+}
+
+func TestKMIPRegisterDuringSameTenantAudit(t *testing.T) {
+	ctx := t.Context()
+	log, wrapper := kmipReplicaFixture(t)
+	const tenant = "kmip-register-with-audit"
+	audited := kmipSealWithConcurrentAudit{KeyWrapper: wrapper, record: func() error {
+		_, err := log.Append(ctx, events.Event{TenantID: tenant, Type: "kmip.object.get",
+			Data: []byte(`{"id":"earlier","alg":"AES","version":1,"type":"symmetric_key","client":"earlier-client"}`)})
+		return err
+	}}
+	s, err := NewDurable(ctx, tenant, certAuth{}, &auditsink.Recorder{}, log, audited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	key := bytes.Repeat([]byte{0x42}, 32)
+	defer secret.Wipe(key)
+	client := []byte("good-client")
+	id, err := s.Register(ctx, client, "AES", key)
+	if err != nil {
+		t.Fatalf("register while other calls are audited: %v", err)
+	}
+	got, err := s.Get(ctx, client, id)
+	defer secret.Wipe(got)
+	if err != nil || !bytes.Equal(key, got) {
+		t.Fatalf("registered key readback failed: %v", err)
+	}
+	if n := countKMIPEvents(t, log, tenant, kmipStateRegisteredEventType); n != 1 {
+		t.Fatalf("registered events = %d, want one", n)
+	}
+	if n := countKMIPEvents(t, log, tenant, "kmip.object.get"); n != 1 {
+		t.Fatalf("seal attempts crossing the audit append = %d, want one", n)
+	}
+}
+
 func TestKMIPRegisterRefreshesSharedPositionBeforeRecordingKey(t *testing.T) {
 	ctx := t.Context()
 	log, wrapper := kmipReplicaFixture(t)

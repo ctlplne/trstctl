@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,34 +152,34 @@ func TestDODKMIPProductionAssembly(t *testing.T) {
 	query := dodKMIPExchange(t, conn, dodOperationQuery, dodKMIPStructure(dodTagRequestPayload,
 		dodKMIPEnum(dodTagQueryFunction, 1), dodKMIPEnum(dodTagQueryFunction, 10),
 	))
-	dodKMIPRequireSuccess(t, query, dodOperationQuery)
+	dodKMIPRequireSuccess(t, first, query, dodOperationQuery)
 	discover := dodKMIPExchange(t, conn, dodOperationDiscoverVersions, dodKMIPStructure(dodTagRequestPayload,
 		dodKMIPProtocolVersion(1, 4), dodKMIPProtocolVersion(1, 3),
 	))
-	dodKMIPRequireSuccess(t, discover, dodOperationDiscoverVersions)
+	dodKMIPRequireSuccess(t, first, discover, dodOperationDiscoverVersions)
 	wrappingResponse := dodKMIPExchange(t, conn, dodOperationCreate, dodKMIPCreateAES256Payload())
-	wrappingNode := dodKMIPRequireSuccess(t, wrappingResponse, dodOperationCreate)
+	wrappingNode := dodKMIPRequireSuccess(t, first, wrappingResponse, dodOperationCreate)
 	wrappingID := string(dodKMIPRequireNode(t, wrappingNode, dodTagUniqueIdentifier).value)
 	keyMaterial := []byte("0123456789abcdef0123456789abcdef")
 	defer secret.Wipe(keyMaterial)
 	register := dodKMIPExchange(t, conn, dodOperationRegister, dodKMIPRegisterRawPayload(keyMaterial))
-	registerNode := dodKMIPRequireSuccess(t, register, dodOperationRegister)
+	registerNode := dodKMIPRequireSuccess(t, first, register, dodOperationRegister)
 	registeredID := string(dodKMIPRequireNode(t, registerNode, dodTagUniqueIdentifier).value)
 	wrappedGet := dodKMIPExchange(t, conn, dodOperationGet, dodKMIPGetWrappedPayload(registeredID, wrappingID))
-	wrappedNode := dodKMIPRequireSuccess(t, wrappedGet, dodOperationGet)
+	wrappedNode := dodKMIPRequireSuccess(t, first, wrappedGet, dodOperationGet)
 	wrappedObject := dodKMIPRequireNode(t, wrappedNode, dodTagSymmetricKey)
 	cloneRegister := dodKMIPExchange(t, conn, dodOperationRegister, dodKMIPStructure(dodTagRequestPayload,
 		dodKMIPEnum(dodTagObjectType, 2), dodKMIPStructure(dodTagTemplateAttribute), dodKMIPEncodeNode(wrappedObject),
 	))
-	cloneNode := dodKMIPRequireSuccess(t, cloneRegister, dodOperationRegister)
+	cloneNode := dodKMIPRequireSuccess(t, first, cloneRegister, dodOperationRegister)
 	cloneID := string(dodKMIPRequireNode(t, cloneNode, dodTagUniqueIdentifier).value)
 	cloneGet := dodKMIPExchange(t, conn, dodOperationGet, dodKMIPUniqueIDPayload(cloneID))
-	cloneGetNode := dodKMIPRequireSuccess(t, cloneGet, dodOperationGet)
+	cloneGetNode := dodKMIPRequireSuccess(t, first, cloneGet, dodOperationGet)
 	if !bytes.Equal(dodKMIPRequireNode(t, cloneGetNode, dodTagKeyMaterial).value, keyMaterial) {
 		t.Fatal("wrapped Register clone differs from supplied key")
 	}
-	dodKMIPRequireSuccess(t, dodKMIPExchange(t, conn, dodOperationRevoke, dodKMIPUniqueIDPayload(registeredID)), dodOperationRevoke)
-	dodKMIPRequireSuccess(t, dodKMIPExchange(t, conn, dodOperationDestroy, dodKMIPUniqueIDPayload(cloneID)), dodOperationDestroy)
+	dodKMIPRequireSuccess(t, first, dodKMIPExchange(t, conn, dodOperationRevoke, dodKMIPUniqueIDPayload(registeredID)), dodOperationRevoke)
+	dodKMIPRequireSuccess(t, first, dodKMIPExchange(t, conn, dodOperationDestroy, dodKMIPUniqueIDPayload(cloneID)), dodOperationDestroy)
 	_ = conn.Close()
 	first.Stop()
 
@@ -273,7 +274,7 @@ func dodKMIPExchange(t *testing.T, conn net.Conn, operation int32, payload []byt
 	return response
 }
 
-func dodKMIPRequireSuccess(t *testing.T, frame []byte, operation int32) dodKMIPNode {
+func dodKMIPRequireSuccess(t *testing.T, control *proof.ShippedProcess, frame []byte, operation int32) dodKMIPNode {
 	t.Helper()
 	root := dodKMIPParse(t, frame)
 	if root.tag != dodTagResponseMessage {
@@ -297,9 +298,54 @@ func dodKMIPRequireSuccess(t *testing.T, frame []byte, operation int32) dodKMIPN
 			}
 			break
 		}
-		t.Fatalf("KMIP operation %#x failed: status=%#x reason=%#x message=%q", operation, status, reason, message)
+		cause := dodKMIPFailureCause(control.Logs(), message)
+		t.Fatalf("KMIP operation %#x failed: status=%#x reason=%#x message=%q cause=%q", operation, status, reason, message, cause)
 	}
 	return root
+}
+
+// The production wire response hides infrastructure detail. Correlate its
+// reference with the private process log and retain only fixed cause labels.
+func dodKMIPFailureCause(logs, message string) string {
+	ref, ok := strings.CutPrefix(message, "the operation could not be completed; reference ")
+	if !ok || ref == "" {
+		return "protocol refusal"
+	}
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record struct {
+			Message   string `json:"msg"`
+			Reference string `json:"reference"`
+			Error     string `json:"error"`
+		}
+		if json.Unmarshal([]byte(line), &record) != nil || record.Message != "KMIP operation failed" || record.Reference != ref {
+			continue
+		}
+		for _, cause := range []string{
+			"conditional append position changed", "context deadline exceeded", "datastore busy",
+			"key-state admission is unavailable", "restore admission session was lost",
+			"shared state replay failed closed", "observe shared state head", "append state event", "persist state key",
+		} {
+			if strings.Contains(record.Error, cause) {
+				return cause
+			}
+		}
+		return "unclassified server error"
+	}
+	return "server reference missing"
+}
+
+func TestDODKMIPFailureCauseMatchesOnlyTheReferencedServerRecord(t *testing.T) {
+	logs := `{"msg":"KMIP operation failed","reference":"earlier","error":"context deadline exceeded"}
+{"msg":"KMIP operation failed","reference":"current","error":"kmip: persist state key: events: conditional append position changed: private fixture detail"}
+{"msg":"KMIP operation failed","reference":"another","error":"private fixture detail"}`
+	for ref, want := range map[string]string{
+		"current": "conditional append position changed", "another": "unclassified server error", "absent": "server reference missing",
+	} {
+		got := dodKMIPFailureCause(logs, "the operation could not be completed; reference "+ref)
+		if got != want {
+			t.Errorf("reference %q: cause %q, want %q", ref, got, want)
+		}
+	}
 }
 
 func dodKMIPStatus(t *testing.T, frame []byte, operation int32) int32 {

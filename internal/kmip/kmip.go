@@ -160,7 +160,7 @@ type Server struct {
 	n             int
 	through       uint64
 	catchUpErr    error
-	// applied counts this tenant's events the server replayed from the shared
+	// applied counts this tenant's object-state events replayed from the shared
 	// stream (not its own appends). persistState uses it to tell an unrelated
 	// event on the shared stream (safe to retry past) from a change to this
 	// tenant's KMIP state (the caller's decision is stale) (C0429).
@@ -750,7 +750,7 @@ func (s *Server) replay(ctx context.Context, from uint64) error {
 			}
 			return nil
 		}
-		s.applied++
+		objectChanged := true
 		switch ev.Type {
 		case kmipStateCreatedEventType, kmipStateRegisteredEventType, kmipStateRekeyedEventType:
 			var payload kmipStateEvent
@@ -800,6 +800,13 @@ func (s *Server) replay(ctx context.Context, from uint64) error {
 			}
 			applyAttributes(obj, payload)
 			obj.LastChange = ev.Time.UTC()
+		default:
+			// Audit and other subsystem events advance the stream without
+			// changing the object on which a pending write was decided.
+			objectChanged = false
+		}
+		if objectChanged {
+			s.applied++
 		}
 		if ev.Sequence > s.through {
 			s.through = ev.Sequence
