@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
 )
@@ -54,7 +54,7 @@ func newLaneDrillHarness(t *testing.T) *laneDrillHarness {
 		Logger(io.Discard).StartTimeout(60 * time.Second))
 	if err := pg.Start(); err != nil {
 		_ = os.RemoveAll(pgDir)
-		t.Skipf("embedded postgres unavailable: %v", err)
+		t.Fatalf("embedded postgres unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = pg.Stop(); _ = os.RemoveAll(pgDir) })
 
@@ -68,11 +68,9 @@ func newLaneDrillHarness(t *testing.T) *laneDrillHarness {
 		t.Fatalf("migrate: %v", err)
 	}
 
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(dir, "nats")})
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log, _ := serving.NewLocalSource(t, cs, config.NATS{
+		Mode: config.NATSEmbedded, StoreDir: filepath.Join(dir, "nats"), SyncAlways: true,
+	}).Open(t)
 
 	registry := NewPGRegistry(cs)
 	router := NewRouter(registry, time.Minute)
