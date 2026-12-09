@@ -92,17 +92,23 @@ func (s *Store) WalkInventoryCertificateBindings(ctx context.Context, tenantID s
 
 // Both selections are fixed SQL predicates. The tenant, requested IDs and
 // range endpoints are bound parameters. Every caller uses the same evidence
-// and canonical identity-text joins.
+// and canonical identity-text joins. Compute the receiver lane and key once per
+// selected certificate so PostgreSQL can seek each matching job and transition
+// by its indexed key, even before a new installation has table statistics.
 func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, visit func(string, string) error, args ...any) error {
 	rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
-            SELECT id, fingerprint, issuance_idempotency_key FROM certificates
+            SELECT id, fingerprint, issuance_idempotency_key,
+                   CASE WHEN starts_with(issuance_idempotency_key,'issue:') THEN 'ca.issue'
+                        WHEN starts_with(issuance_idempotency_key,'renew:') THEN 'ca.renew' END AS ca_destination,
+                   substr(issuance_idempotency_key, length('issue:')+1) AS ca_key,
+                   CASE WHEN starts_with(issuance_idempotency_key,'issue:transition:') THEN 'identity.issued'
+                        WHEN starts_with(issuance_idempotency_key,'renew:transition:') THEN 'identity.renewing' END AS transition_type,
+                   substr(issuance_idempotency_key, length('issue:transition:')+1) AS transition_key
+            FROM certificates
             WHERE tenant_id=$1 AND `+selection+`), matching_jobs AS MATERIALIZED (
 			SELECT c.id AS certificate_id, j.payload FROM selected c
 			JOIN outbox j ON j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew')
-			 AND j.destination = CASE
-			      WHEN starts_with(c.issuance_idempotency_key,'issue:') THEN 'ca.issue'
-			      WHEN starts_with(c.issuance_idempotency_key,'renew:') THEN 'ca.renew' END
-			 AND j.idempotency_key = substr(c.issuance_idempotency_key, length('issue:')+1)
+			 AND j.destination=c.ca_destination AND j.idempotency_key=c.ca_key
 			UNION ALL
 			SELECT c.id, j.payload FROM selected c
 			JOIN outbox j ON j.tenant_id=$1 AND j.destination='endpoint.renew'
@@ -112,10 +118,7 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, 
 			SELECT c.id AS certificate_id, t.identity_id::text FROM selected c
 			JOIN identity_transitions t ON t.tenant_id=$1 AND t.idempotency_key <> ''
 			 AND t.event_type IN ('identity.issued','identity.renewing')
-			 AND t.event_type = CASE
-			      WHEN starts_with(c.issuance_idempotency_key,'issue:transition:') THEN 'identity.issued'
-			      WHEN starts_with(c.issuance_idempotency_key,'renew:transition:') THEN 'identity.renewing' END
-			 AND t.idempotency_key = substr(c.issuance_idempotency_key, length('issue:transition:')+1)
+			 AND t.event_type=c.transition_type AND t.idempotency_key=c.transition_key
 			UNION ALL
 			SELECT c.id, r.identity_id::text FROM selected c
 			JOIN connector_delivery_receipts r ON r.tenant_id=$1 AND r.fingerprint=c.fingerprint
