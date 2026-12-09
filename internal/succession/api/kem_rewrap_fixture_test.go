@@ -7,9 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
@@ -61,12 +59,7 @@ func seedKEMIdentity(t *testing.T, cs *corestore.Store, identityID string, head 
 // current epoch.
 func TestKEMRewrapNeedsAGenesisAndTheCurrentEpoch(t *testing.T) {
 	ctx := context.Background()
-	cs := openStorePCAS(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	cs, log := openProtectedPCASSource(t)
 	svc := succapi.NewService(cs, log, orchestrator.NewOutbox(cs))
 	request := func(identity string, epoch uint64, key string) error {
 		_, err := svc.RequestKEMRewrap(ctx, tenantA, succapi.KEMRewrapRequest{

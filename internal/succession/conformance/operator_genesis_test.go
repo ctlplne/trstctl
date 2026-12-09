@@ -73,7 +73,7 @@ func TestOperatorGenesisThenSuccessionThroughOutbox(t *testing.T) {
 // A retry outside JetStream's finite duplicate window must retain exactly one
 // logical genesis meaning, with the original queued timestamp and signature.
 func TestOperatorGenesisRepairsProjectionAfterAppendCrash(t *testing.T) {
-	st := startINT20Stack(t, events.WithDuplicateWindowForTesting(100*time.Millisecond))
+	st := startINT20StackWithDuplicateWindow(t, 100*time.Millisecond)
 	const id = "spiffe://operator.example/workload/crash"
 	accepted, err := st.svc.RegisterGenesis(st.ctx, st.tenantID, succapi.GenesisRegistrationRequest{
 		IdentityID: id, Algorithm: string(crypto.ECDSAP256), DeploymentScope: "spiffe://operator.example",

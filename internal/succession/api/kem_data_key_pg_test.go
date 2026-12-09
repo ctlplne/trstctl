@@ -10,12 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pqc"
@@ -31,12 +29,7 @@ import (
 // refused once a re-wrap request has fenced the epoch's inventory.
 func TestKEMDataKeyRegistrationFenceAndReadback(t *testing.T) {
 	ctx := context.Background()
-	cs := openStorePCAS(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	cs, log := openProtectedPCASSource(t)
 	svc := succapi.NewService(cs, log, orchestrator.NewOutbox(cs))
 	const identity = "spiffe://qa.local/kem-data-keys"
 

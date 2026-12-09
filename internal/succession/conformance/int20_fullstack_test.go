@@ -19,7 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
@@ -30,6 +29,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/license/licensetest"
 	coreorch "trstctl.com/trstctl/internal/orchestrator"
@@ -229,9 +229,7 @@ func TestINT20_DelegationScopeCrossesIsolatedSignerBoundary(t *testing.T) {
 		t.Fatalf("isolated signer did not enforce configured delegation: %v", err)
 	}
 	const otherTenant = "22222222-2222-2222-2222-222222222222"
-	if err := st.store.UpsertTenant(st.ctx, corestore.Tenant{TenantID: otherTenant, Name: "INT20 Other Tenant", EventSeq: 1}); err != nil {
-		t.Fatal(err)
-	}
+	registerStackTenant(t, st.store, st.log, otherTenant, "INT20 Other Tenant")
 	otherView, err := svc.ListDelegationScopes(st.ctx, otherTenant)
 	if err != nil || otherView.Count != 0 {
 		t.Fatalf("other tenant saw delegation scope: %+v err=%v", otherView, err)
@@ -304,32 +302,30 @@ func TestINT20_DelegationScopeCrossesIsolatedSignerBoundary(t *testing.T) {
 	}
 }
 
-func startINT20Stack(t *testing.T, logOptions ...events.OpenOption) *int20Stack {
+func startINT20Stack(t *testing.T) *int20Stack {
+	t.Helper()
+	return startINT20StackWithDuplicateWindow(t, 0)
+}
+
+func startINT20StackWithDuplicateWindow(t *testing.T, duplicateWindow time.Duration) *int20Stack {
 	t.Helper()
 	ctx := context.Background()
 	dsn, stopPG := startEmbeddedPostgres(t)
+	t.Cleanup(stopPG)
 
 	cs, err := corestore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatalf("open core store: %v", err)
 	}
+	t.Cleanup(cs.Close)
 	cs.WithExtraMigrations(pcasstore.MigrationsFS())
 	if err := cs.Migrate(ctx); err != nil {
 		t.Fatalf("migrate core+PCAS: %v", err)
 	}
-	if err := cs.UpsertTenant(ctx, corestore.Tenant{TenantID: int20Tenant, Name: "INT-20 Tenant", EventSeq: 1}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
-	}
-
-	// The full-stack journeys append through the production append vocabulary:
-	// every PCAS event type and field must carry a registered privacy policy, as
-	// the served control plane requires (the batch-2 lab replay caught two
-	// payloads that drifted from their shapes while the unit tests stayed green).
-	logOptions = append([]events.OpenOption{events.WithRequiredPrivacyEventPolicies()}, logOptions...)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}, logOptions...)
-	if err != nil {
-		t.Fatalf("open embedded JetStream: %v", err)
-	}
+	source := serving.NewLocalSource(t, cs, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	source.DuplicateWindow = duplicateWindow
+	log, _ := source.Open(t, pcasstore.AuthorityProjectionOptions(cs)...)
+	registerStackTenant(t, cs, log, int20Tenant, "INT-20 Tenant")
 
 	signer, stopSign, keyDir, signAuthz, approvalPrivate := startLicensedSignerSubprocess(t)
 	features := &featureRecorder{}
@@ -368,12 +364,16 @@ func startINT20Stack(t *testing.T, logOptions ...events.OpenOption) *int20Stack 
 		handler: handler, svc: svc, signer: signer, signAuthz: signAuthz, approvalPrivate: approvalPrivate, keyDir: keyDir, tenantID: int20Tenant,
 		features: features, closeSign: stopSign,
 	}
-	t.Cleanup(func() {
-		st.close()
-		_ = log.Close()
-		stopPG()
-	})
+	t.Cleanup(st.close)
 	return st
+}
+
+func registerStackTenant(t *testing.T, st *corestore.Store, log *events.Log, tenantID, name string) {
+	t.Helper()
+	orch := coreorch.NewOrchestrator(log, st, nil)
+	if err := orch.RegisterTenant(t.Context(), tenantID, name, "register-"+tenantID); err != nil {
+		t.Fatalf("register tenant %s: %v", tenantID, err)
+	}
 }
 
 func (st *int20Stack) close() {

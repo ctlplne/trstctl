@@ -12,7 +12,6 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	coreorch "trstctl.com/trstctl/internal/orchestrator"
-	corestore "trstctl.com/trstctl/internal/store"
 	succapi "trstctl.com/trstctl/internal/succession/api"
 	pcasorch "trstctl.com/trstctl/internal/succession/orchestrator"
 )
@@ -27,9 +26,7 @@ const int21TenantB = "33333333-3333-3333-3333-333333333333"
 // the shipped feature metrics receive PCAS mint/publish signals.
 func TestINT21_PCASOpsSLOBackpressureAndCrash(t *testing.T) {
 	st := startINT20Stack(t)
-	if err := st.store.UpsertTenant(st.ctx, corestore.Tenant{TenantID: int21TenantB, Name: "INT-21 Tenant B", EventSeq: 2}); err != nil {
-		t.Fatalf("seed second tenant: %v", err)
-	}
+	registerStackTenant(t, st.store, st.log, int21TenantB, "INT-21 Tenant B")
 
 	tenants := []string{st.tenantID, int21TenantB}
 	const perTenant = 2

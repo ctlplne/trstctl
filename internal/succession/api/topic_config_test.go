@@ -7,21 +7,16 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/orchestrator"
-	corestore "trstctl.com/trstctl/internal/store"
 	succapi "trstctl.com/trstctl/internal/succession/api"
 	succorch "trstctl.com/trstctl/internal/succession/orchestrator"
-	pcasstore "trstctl.com/trstctl/internal/succession/store"
 )
 
 // TestKEMRewrap_ConfiguredOutboxTopicBinds is the AUD-7 regression: the
@@ -37,33 +32,8 @@ func TestKEMRewrap_ConfiguredOutboxTopicBinds(t *testing.T) {
 	const namespacedTopic = "acme.pcas.kem-rewrap"
 	ctx := context.Background()
 
-	base, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatalf("admin open: %v", err)
-	}
-	if _, err := base.SystemPool().Exec(ctx, "DROP DATABASE IF EXISTS pcas_topic_cfg"); err != nil {
-		t.Fatalf("drop db: %v", err)
-	}
-	if _, err := base.SystemPool().Exec(ctx, "CREATE DATABASE pcas_topic_cfg"); err != nil {
-		t.Fatalf("create db: %v", err)
-	}
-	base.Close()
-	cs, err := corestore.Open(ctx, strings.TrimSuffix(testDSN, "/postgres")+"/pcas_topic_cfg")
-	if err != nil {
-		t.Fatalf("store open: %v", err)
-	}
-	t.Cleanup(cs.Close)
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-
+	cs, log := openProtectedPCASSource(t)
 	outbox := orchestrator.NewOutbox(cs)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatalf("event log: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
 	factory := succapi.NewAPIOptionsFactory(succapi.WithOutboxTopics("", "", namespacedTopic))
 	licensed, err := factory(editionseam.LicensedAPIOptionsDeps{Store: cs, Log: log, Outbox: outbox})
 	if err != nil {

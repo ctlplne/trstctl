@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/projections"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/delegation"
@@ -33,6 +34,18 @@ var migrationsFS embed.FS
 // store's feature-neutral WithExtraMigrations seam. PCAS is a core family and
 // both standard and core-only builds include these migrations.
 func MigrationsFS() fs.FS { return migrationsFS }
+
+// AuthorityProjectionOptions installs the same PCAS authority projections for
+// the serving binary and for conformance runs against a protected source.
+func AuthorityProjectionOptions(st *corestore.Store) []projections.Option {
+	return []projections.Option{
+		projections.WithEventProjection(NewDelegationProjection(st)),
+		projections.WithEventProjection(NewRecoveryPolicyProjection(st)),
+		projections.WithEventProjection(NewRecoveryRecordProjection(st)),
+		projections.WithEventProjection(NewIssuerAuthorityProjection(st)),
+		projections.WithEventProjection(NewFederationBridgeProjection(st)),
+	}
+}
 
 // GenesisAnchor is public chain material projected from an immutable genesis
 // event. No private key or signer authorization token enters PostgreSQL.

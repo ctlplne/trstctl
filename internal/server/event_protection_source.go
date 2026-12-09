@@ -119,7 +119,9 @@ func openConfiguredEventSource(ctx context.Context, cfg *config.Config, st *stor
 // OpenLocalProjectionSource attaches the normal sanitized event source to a
 // local projector or Server build. They share its custodian and admission
 // projector. The caller owns the database and keys across source lifetimes.
-func (d *Deps) OpenLocalProjectionSource(ctx context.Context, cfg *config.Config, deployment *seal.LocalKEK) (func() error, error) {
+// A zero duplicate window uses the normal JetStream duration. Conformance
+// tests can shorten it to exercise recovery after broker deduplication expires.
+func (d *Deps) OpenLocalProjectionSource(ctx context.Context, cfg *config.Config, deployment *seal.LocalKEK, duplicateWindow time.Duration) (func() error, error) {
 	if cfg == nil || d.Store == nil || d.AuditSigningKey == nil || deployment == nil {
 		return nil, errors.New("local projection source requires configuration, store and custody keys")
 	}
@@ -138,7 +140,7 @@ func (d *Deps) OpenLocalProjectionSource(ctx context.Context, cfg *config.Config
 		true, nil, core, func(runtime *eventProtectionRuntime) error {
 			runtime.attachAdmissionProjector(projections.New(d.Store, append(runtime.projectionOptions(), options...)...))
 			return nil
-		})
+		}, events.WithDuplicateWindowForTesting(duplicateWindow))
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
@@ -23,6 +24,9 @@ import (
 // reopen of a package's real JetStream source. Register the package's shipped
 // event policies before opening it, just as the control-plane binary does.
 type LocalSource struct {
+	// DuplicateWindow can shorten broker deduplication for crash recovery tests.
+	DuplicateWindow time.Duration
+
 	store      *store.Store
 	config     config.Config
 	deployment *seal.LocalKEK
@@ -71,7 +75,7 @@ func (s *LocalSource) OpenForServer(t testing.TB, d *server.Deps) func() {
 		t.Fatal("local source requires its own database and audit key")
 	}
 	d.AuditSigningKey = s.audit
-	closeSource, err := d.OpenLocalProjectionSource(t.Context(), &s.config, s.deployment)
+	closeSource, err := d.OpenLocalProjectionSource(t.Context(), &s.config, s.deployment, s.DuplicateWindow)
 	if err != nil {
 		t.Fatal(err)
 	}

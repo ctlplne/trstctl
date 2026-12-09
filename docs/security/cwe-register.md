@@ -1826,8 +1826,8 @@ not this file.
 | `internal/store/workload_attester_trust.go:522` | bounded above (CWE-190) |
 | `internal/store/workload_attester_trust_commands.go:362` | bounded above (CWE-190) |
 | `internal/store/workload_jwt_keys.go:36` | bounded to int64 above (CWE-190) |
-| `internal/succession/api/kem_data_key_pg_test.go:169` | a test value far below MaxInt64 (CWE-190) |
-| `internal/succession/api/kem_data_key_pg_test.go:191` | a non-negative stream position (CWE-190) |
+| `internal/succession/api/kem_data_key_pg_test.go:162` | a test value far below MaxInt64 (CWE-190) |
+| `internal/succession/api/kem_data_key_pg_test.go:184` | a non-negative stream position (CWE-190) |
 | `internal/succession/api/service.go:1583` | bounded to MaxInt64 by min above (CWE-190) |
 | `internal/succession/background/workers_retirement_legacy_test.go:89` | TCP port was checked against [0, 65535] above. |
 | `internal/succession/conformance/int20_fullstack_test.go:560` | source sequence was checked against MaxInt64 above (CWE-190). |

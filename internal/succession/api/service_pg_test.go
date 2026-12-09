@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/orchestrator"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
@@ -27,8 +27,13 @@ import (
 
 func openStorePCAS(t *testing.T) *corestore.Store {
 	t.Helper()
+	return openStorePCASAt(t, testDSN)
+}
+
+func openStorePCASAt(t *testing.T, dsn string) *corestore.Store {
+	t.Helper()
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
+	cs, err := corestore.Open(ctx, dsn)
 	if err != nil {
 		t.Fatalf("core open: %v", err)
 	}
@@ -40,14 +45,40 @@ func openStorePCAS(t *testing.T) *corestore.Store {
 	return cs
 }
 
-func TestKEMRequestStatusResolvesConfiguredOutboxTopic(t *testing.T) {
-	ctx := context.Background()
-	cs := openStorePCAS(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+// Each protected broker owns its database. A new log cannot inherit another
+// test's admission journal, projection checkpoint or tenant registration.
+func openProtectedPCASSource(t *testing.T) (*corestore.Store, *events.Log) {
+	t.Helper()
+	admin, err := pgx.Connect(t.Context(), testDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = log.Close() })
+	name := "pcas_" + events.NewID()
+	identifier := pgx.Identifier{name}.Sanitize()
+	if _, err := admin.Exec(t.Context(), "CREATE DATABASE "+identifier); err != nil {
+		_ = admin.Close(context.Background())
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		if _, err := admin.Exec(ctx, "DROP DATABASE "+identifier); err != nil {
+			t.Error(err)
+		}
+		_ = admin.Close(ctx)
+	})
+	st := openStorePCASAt(t, strings.TrimSuffix(testDSN, "/postgres")+"/"+name)
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, _ := source.Open(t, pcasstore.AuthorityProjectionOptions(st)...)
+	orch := orchestrator.NewOrchestrator(log, st, nil)
+	if err := orch.RegisterTenant(t.Context(), tenantA, "PCAS tenant", "register-"+tenantA); err != nil {
+		t.Fatal(err)
+	}
+	return st, log
+}
+
+func TestKEMRequestStatusResolvesConfiguredOutboxTopic(t *testing.T) {
+	ctx := context.Background()
+	cs, log := openProtectedPCASSource(t)
 	svc := succapi.NewService(cs, log, orchestrator.NewOutbox(cs),
 		succapi.WithOutboxTopics("", "", "qa.pcas.kem-rewrap"))
 	seedKEMIdentity(t, cs, "spiffe://qa.local/kem-status", 0)
@@ -69,12 +100,7 @@ func TestKEMRequestStatusResolvesConfiguredOutboxTopic(t *testing.T) {
 
 func TestKEMRequestRecoversLostResponseAndProjection(t *testing.T) {
 	ctx := context.Background()
-	cs := openStorePCAS(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	cs, log := openProtectedPCASSource(t)
 	svc := succapi.NewService(cs, log, orchestrator.NewOutbox(cs))
 	seedKEMIdentity(t, cs, "spiffe://qa.local/kem-retry", 0)
 	req := succapi.KEMRewrapRequest{
@@ -119,16 +145,11 @@ func TestKEMRequestRecoversLostResponseAndProjection(t *testing.T) {
 
 func TestKEMRequestRejectsCrossTenantSignerHandleBeforeOutbox(t *testing.T) {
 	ctx := context.Background()
-	cs := openStorePCAS(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	cs, log := openProtectedPCASSource(t)
 	svc := succapi.NewService(cs, log, orchestrator.NewOutbox(cs))
 	const identityID = "spiffe://qa.local/kem-tenant-fence"
 	otherTenant := "22222222-2222-4222-8222-222222222222"
-	_, err = svc.RequestKEMRewrap(ctx, tenantA, succapi.KEMRewrapRequest{
+	_, err := svc.RequestKEMRewrap(ctx, tenantA, succapi.KEMRewrapRequest{
 		IdentityID: identityID, PredecessorEpoch: 0,
 		PredecessorHandle: succession.TenantKeyHandle(otherTenant, identityID, 0),
 		SigningAlgorithm:  string(crypto.ECDSAP384), KEMAlgorithm: "ML-KEM-768",
@@ -391,13 +412,8 @@ func TestService_RequestSuccession_RefusesMissingGenesis(t *testing.T) {
 
 func TestService_RequestRecoveryRefusesMissingOrMismatchedPolicyBeforeOutbox(t *testing.T) {
 	ctx := context.Background()
-	cs := openStorePCAS(t)
+	cs, log := openProtectedPCASSource(t)
 	outbox := orchestrator.NewOutbox(cs)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = log.Close() }()
 	svc := succapi.NewService(cs, log, outbox)
 	root, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
 	if err != nil {
@@ -474,13 +490,8 @@ func TestService_RequestRecoveryRefusesMissingOrMismatchedPolicyBeforeOutbox(t *
 // control plane must reject a foreign or unprepared handle before enqueuing.
 func TestService_RequestRecoveryRequiresPreparedTenantSuccessor(t *testing.T) {
 	ctx := context.Background()
-	cs := openStorePCAS(t)
+	cs, log := openProtectedPCASSource(t)
 	outbox := orchestrator.NewOutbox(cs)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = log.Close() }()
 	svc := succapi.NewService(cs, log, outbox)
 	backend := crypto.NewSoftwareBackend()
 	root, err := backend.GenerateKey(crypto.ECDSAP256)
@@ -554,12 +565,7 @@ func TestService_RequestRecoveryRequiresPreparedTenantSuccessor(t *testing.T) {
 
 func TestService_RecoveryPolicyAppendsPublicEventBeforeServing(t *testing.T) {
 	ctx := context.Background()
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = log.Close() }()
-	cs := openStorePCAS(t)
+	cs, log := openProtectedPCASSource(t)
 	svc := succapi.NewService(cs, log, nil)
 	root, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
 	if err != nil {
@@ -708,13 +714,8 @@ func TestService_RecoveryPolicyAppendsPublicEventBeforeServing(t *testing.T) {
 // Skipped if an embedded event log cannot start in this environment.
 func TestService_RecordAck_LedgerCountable(t *testing.T) {
 	ctx := context.Background()
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Skipf("embedded event log unavailable: %v", err)
-	}
-	defer func() { _ = log.Close() }()
+	cs, log := openProtectedPCASSource(t)
 
-	cs := openStorePCAS(t)
 	svc := succapi.NewService(cs, log, nil)
 	rpKey, _ := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
 	id := "spiffe://d/ackledger"
@@ -761,12 +762,7 @@ func TestService_RecordAck_LedgerCountable(t *testing.T) {
 
 func TestServiceRecordAckRequiresActivePolicyAndVerifiedRosterMember(t *testing.T) {
 	ctx := t.Context()
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	cs := openStorePCAS(t)
+	cs, log := openProtectedPCASSource(t)
 	svc := succapi.NewService(cs, log, nil)
 	rpKey, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
 	if err != nil {

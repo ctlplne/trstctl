@@ -7,9 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/succession"
@@ -21,12 +19,7 @@ import (
 // refused before anything is queued.
 func TestGenesisWorkloadCustodyValidation(t *testing.T) {
 	ctx := context.Background()
-	cs := openStorePCAS(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	cs, log := openProtectedPCASSource(t)
 	svc := succapi.NewService(cs, log, orchestrator.NewOutbox(cs))
 	key, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
 	if err != nil {
