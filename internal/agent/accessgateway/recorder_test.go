@@ -35,6 +35,29 @@ func (f *fakeUploader) UploadSessionRecording(_ context.Context, _ int64, _, seq
 	return nil
 }
 
+// A short session can finish before its first periodic flush. Its activity
+// must already have an independent upload receipt when the gateway sends final.
+func TestShortRecordingAcknowledgesContentBeforeClosure(t *testing.T) {
+	var chunks [][]byte
+	var finals []bool
+	rec := &sessionRecorder{done: make(chan struct{}), closing: true}
+	rec.cond = sync.NewCond(&rec.mu)
+	data := []byte("{\"event\":\"connect\"}\n")
+	rec.spool.Write(data)
+	rec.upload = func(_ context.Context, seq int, chunk []byte, final bool) error {
+		if seq != len(chunks) {
+			t.Fatalf("upload sequence %d, want %d", seq, len(chunks))
+		}
+		chunks = append(chunks, append([]byte(nil), chunk...))
+		finals = append(finals, final)
+		return nil
+	}
+	rec.run(context.Background())
+	if len(chunks) != 2 || !bytes.Equal(chunks[0], data) || finals[0] || len(chunks[1]) != 0 || !finals[1] {
+		t.Fatalf("short recording uploaded %d chunks with final flags %v", len(chunks), finals)
+	}
+}
+
 func TestRecorderUploadsMaskedFramesInOrderA255(t *testing.T) {
 	up := &fakeUploader{}
 	rec := newSessionRecorder(context.Background(), up, relay.Job{JobID: 7, Attempt: 1}, time.Now, []byte("injected-Pa55word"))

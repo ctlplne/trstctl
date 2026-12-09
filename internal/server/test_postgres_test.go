@@ -287,6 +287,26 @@ func newServerTestStore(t *testing.T, options ...store.OpenOption) *store.Store 
 	return st
 }
 
+func TestServerTestResetClearsPAMSessionApprovalLinks(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := context.Background()
+	session := uuid.NewString()
+	recordApproval := func() error {
+		return st.WithTenant(ctx, servedTestTenant, func(tx pgx.Tx) error {
+			return st.ApplyPAMSessionApprovalLinkTx(ctx, tx, servedTestTenant, session, uuid.NewString(), time.Now().UTC())
+		})
+	}
+	if err := recordApproval(); err != nil {
+		t.Fatal(err)
+	}
+	resetServerTestStore(t, st)
+	// The same scenario uses the same deterministic session ID, but its new
+	// pair of reviewers approves a distinct request in the new fixture.
+	if err := recordApproval(); err != nil {
+		t.Fatalf("approval link survived fixture reset: %v", err)
+	}
+}
+
 func TestCR016ServerTestResetClearsCertificateBindings(t *testing.T) {
 	st := newServerTestStore(t)
 	ctx := context.Background()
@@ -419,7 +439,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          notification_delivery_receipts, notification_routing_policies,
 		          endpoint_verifications, connector_delivery_receipts, lifecycle_rotation_runs, remediation_playbook_runs,
 		          outbox_reconciliation_conflicts, incident_executions, incident_fleet_reissuance_runs,
-		          pam_sessions, pam_targets, pam_gateway_pools, pam_recording_uploads, pam_session_recording_chunks, pam_session_recordings, machine_sessions, nhi_access_review_campaigns, nhi_access_review_items,
+		          pam_sessions, pam_session_approval_links, pam_targets, pam_gateway_pools, pam_recording_uploads, pam_session_recording_chunks, pam_session_recordings, machine_sessions, nhi_access_review_campaigns, nhi_access_review_items,
 		          access_change_requests, access_change_request_decisions, compliance_report_schedules,
 		          privacy_subject_erasure_preparations, privacy_subject_erasure_operations,
 		          privacy_subject_erasures, privacy_retention_runs, privacy_archive_erasure_attestations,

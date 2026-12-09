@@ -195,8 +195,11 @@ func (r *sessionRecorder) run(ctx context.Context) {
 			r.mu.Unlock()
 			return
 		}
-		final := r.closing
 		n := min(r.spool.Len(), recordingChunk)
+		// If a short session closes before its first flush, send the activity
+		// and wait for its receipt before sending the empty final marker. A
+		// lost final can then be reported against the retained recording.
+		final := r.closing && (seq > 0 || n == 0)
 		if n < r.spool.Len() {
 			// End a chunk on a line.
 			if cut := bytes.LastIndexByte(r.spool.Bytes()[:n], '\n'); cut >= 0 {
