@@ -262,6 +262,7 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_web_vitest_blobs_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/live-baseline_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/go-test-units_selftest.py
+	@bash scripts/ci/go-package-parallelism_selftest.sh
 	@set -euo pipefail; $(TEST_PACKAGE_LIST) | \
 		python3 scripts/ci/go-test-shard.py --shard 0 --shards $(TEST_SHARDS) --weights scripts/ci/go-test-weights.json --max-unit-seconds $(TEST_MAX_UNIT_SECONDS) --selftest
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/fuzz-shard_selftest.py
