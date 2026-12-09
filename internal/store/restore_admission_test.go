@@ -527,7 +527,7 @@ func TestCommandProjectionCurrentOwnerDoesNotHideOlderPendingAttemptCR045(t *tes
 				func(context.Context) error { return nil }); err != nil {
 				return err
 			}
-			olderPending, err := s.NeedsCanonicalCommandProjectionTx(owned, tx, tenant, eventID)
+			olderPending, err := s.LockAndCheckCommandProjectionTx(owned, tx, tenant, eventID)
 			if err != nil {
 				return err
 			}

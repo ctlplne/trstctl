@@ -15,20 +15,6 @@ import (
 
 var ErrProjectionStagedEventMismatch = errors.New("store: staged projection event does not match its receipt")
 
-// LockProjectionEventTx serializes a staged read-model write with replay of
-// the same event until its transaction commits or rolls back.
-func (s *Store) LockProjectionEventTx(ctx context.Context, tx pgx.Tx, tenantID, eventID string) error {
-	if tx == nil || eventID == "" {
-		return nil
-	}
-	if _, err := uuid.Parse(tenantID); err != nil {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"projection-event\x1f"+tenantID+"\x1f"+eventID)
-	return err
-}
-
 const stagedProjectionEventReceiptSQL = `SELECT event_sequence, stage_digest FROM projection_applied_event_receipts
 		 WHERE tenant_id=$1 AND event_id=$2`
 

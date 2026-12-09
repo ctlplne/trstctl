@@ -174,14 +174,11 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 	if err := p.store.RequireRestoreProjectionTx(ctx, tx, admissionTenant); err != nil {
 		return err
 	}
-	if err := p.store.LockProjectionEventTx(ctx, tx, e.TenantID, e.ID); err != nil {
-		return err
-	}
 	activityTenant := e.TenantID
 	if _, err := uuid.Parse(activityTenant); err != nil {
 		activityTenant = store.RestoreControlTenantID
 	}
-	needsCanonical, err := p.store.NeedsCanonicalCommandProjectionTx(ctx, tx, activityTenant, e.ID)
+	needsCanonical, err := p.store.LockAndCheckCommandProjectionTx(ctx, tx, e.TenantID, e.ID)
 	if err != nil {
 		return err
 	}

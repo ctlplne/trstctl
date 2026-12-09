@@ -53,7 +53,7 @@ func TestAdmissionChecksAreOneRoundTripEach(t *testing.T) {
 		}
 		tracer.take()
 		tracer.takeBatched()
-		pending, err := s.NeedsCanonicalCommandProjectionTx(ctx, tx, tenantA, eventID)
+		pending, err := s.LockAndCheckCommandProjectionTx(ctx, tx, tenantA, eventID)
 		if err != nil {
 			return err
 		}
@@ -61,7 +61,17 @@ func TestAdmissionChecksAreOneRoundTripEach(t *testing.T) {
 			t.Fatal("no command projection token exists, yet one is pending")
 		}
 		if sent := tracer.take(); !reflect.DeepEqual(sent, []string{"[batch]"}) {
-			t.Fatalf("NeedsCanonicalCommandProjectionTx sent %q; want one batch", sent)
+			t.Fatalf("LockAndCheckCommandProjectionTx sent %q; want one batch", sent)
+		}
+		batched = tracer.takeBatched()
+		want = []string{"pg_advisory_xact_lock(", "set_config", "restore_activity_tokens"}
+		if len(batched) != len(want) {
+			t.Fatalf("projection admission sent %q; want %v", batched, want)
+		}
+		for i, part := range want {
+			if !strings.Contains(batched[i], part) {
+				t.Fatalf("projection admission statement %d is %q; want %q", i, batched[i], part)
+			}
 		}
 		return nil
 	}); err != nil {

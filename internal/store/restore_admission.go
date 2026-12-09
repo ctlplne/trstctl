@@ -704,19 +704,24 @@ func (s *Store) SettleCommandProjectionTx(ctx context.Context, tx pgx.Tx, tenant
 	return nil
 }
 
-// NeedsCanonicalCommandProjectionTx reports a durable second token that this
-// exact transaction did not create. A new tail/recovery owner must compare the
-// proposed Event with the retained log before it can write a read-model row.
-// The current command owner may use its already returned broker Event.
-func (s *Store) NeedsCanonicalCommandProjectionTx(ctx context.Context, tx pgx.Tx, tenantID, eventID string) (bool, error) {
+// LockAndCheckCommandProjectionTx fences a staged write against replay, then
+// checks for a command token this transaction did not create. PostgreSQL runs
+// the statements in order, so the probe sees the preceding writer's commit.
+// Historical textual scopes have no event lock and use the restore partition.
+func (s *Store) LockAndCheckCommandProjectionTx(ctx context.Context, tx pgx.Tx, eventTenant, eventID string) (bool, error) {
 	if s == nil || tx == nil {
 		return false, ErrRestoreAdmissionLost
 	}
 	if eventID == "" {
 		return false, nil // ingress refuses an empty ID, so no matching start can exist
 	}
-	if _, err := uuid.Parse(tenantID); err != nil {
-		return false, nil
+	batch := &pgx.Batch{}
+	tenantID := eventTenant
+	if _, err := uuid.Parse(eventTenant); err == nil {
+		batch.Queue(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+			"projection-event\x1f"+eventTenant+"\x1f"+eventID)
+	} else {
+		tenantID = RestoreControlTenantID
 	}
 	currentOperationID := uuid.Nil.String()
 	if owner, ok := ctx.Value(keyStateOwnerContextKey{}).(*keyStateOwner); ok && owner != nil &&
@@ -728,15 +733,16 @@ func (s *Store) NeedsCanonicalCommandProjectionTx(ctx context.Context, tx pgx.Tx
 		owner.mu.Unlock()
 	}
 	var pending bool
-	batch := &pgx.Batch{}
 	batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
 	batch.Queue(`SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_activity_tokens
 		WHERE tenant_id=$1 AND event_id=$2 AND activity_kind='projection'
 		AND lane='command-apply' AND phase='started' AND operation_id<>$3)`,
 		tenantID, eventID, currentOperationID)
 	err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
-		if _, err := r.Exec(); err != nil {
-			return err
+		for i := 0; i < batch.Len()-1; i++ {
+			if _, err := r.Exec(); err != nil {
+				return err
+			}
 		}
 		return r.QueryRow().Scan(&pending)
 	})

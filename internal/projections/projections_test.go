@@ -107,7 +107,7 @@ func newStore(t *testing.T) *store.Store {
 		          ca_authorities, ca_key_ceremonies, ca_ceremony_approvals,
 		          ca_issued_certs, ca_crls, ca_crl_parts, ca_ocsp_responders, credentials, certificate_profiles,
 		          discovery_findings, discovery_runs, discovery_schedules, discovery_sources, discovery_segments,
-		          notification_test_operations, notification_delivery_receipts,
+		          notification_routing_policies, notification_test_operations, notification_delivery_receipts,
 		          connector_delivery_receipts, lifecycle_rotation_runs, compliance_report_schedules, read_model_snapshots
 		 RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
