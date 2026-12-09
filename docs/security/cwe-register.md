@@ -106,22 +106,22 @@ not this file.
 | `deploy/helm/helm_test.go:1791` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/helm/helm_test.go:1796` | Kubernetes Secret object and key names, not credentials (CWE-798) |
 | `deploy/n0076_signer_binding_test.go:122` | placeholder values for stub tools, no credential (CWE-798) |
-| `ee/enterpriseauth/auth_kerberos_served_test.go:35` | fabricated fixture credential; the keytab is minted in-process (CWE-798) |
-| `ee/enterpriseauth/cr1003_scim_nul_served_test.go:28` | fabricated fixture credential/identifier |
+| `ee/enterpriseauth/auth_kerberos_served_test.go:34` | fabricated fixture credential; the keytab is minted in-process (CWE-798) |
+| `ee/enterpriseauth/cr1003_scim_nul_served_test.go:27` | fabricated fixture credential/identifier |
 | `ee/enterpriseauth/cr831_scim_scope_served_test.go:25` | fabricated test credential (CWE-798) |
 | `ee/enterpriseauth/cr831_scim_scope_served_test.go:92` | fabricated test credential (CWE-798) |
 | `ee/enterpriseauth/cr831_scim_scope_served_test.go:139` | fabricated test credential (CWE-798) |
-| `ee/enterpriseauth/scim_bulk_served_test.go:35` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
-| `ee/enterpriseauth/scim_custom_roles_served_test.go:113` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
-| `ee/enterpriseauth/scim_custom_roles_served_test.go:206` | fabricated fixture credentials (CWE-798) |
+| `ee/enterpriseauth/scim_bulk_served_test.go:34` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
+| `ee/enterpriseauth/scim_custom_roles_served_test.go:109` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
+| `ee/enterpriseauth/scim_custom_roles_served_test.go:202` | fabricated fixture credentials (CWE-798) |
 | `ee/enterpriseauth/scim_group_lock_c0212_test.go:19` | fabricated fixture credential (CWE-798) |
-| `ee/enterpriseauth/scim_served_test.go:35` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `ee/enterpriseauth/scim_subject_binding_served_test.go:39` | fabricated local fixture, not a credential (CWE-798) |
+| `ee/enterpriseauth/scim_served_test.go:34` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `ee/enterpriseauth/scim_subject_binding_served_test.go:38` | fabricated local fixture, not a credential (CWE-798) |
 | `ee/enterpriseauth/scim_writeback_private_test.go:50` | fabricated fixture credential (CWE-798) |
-| `ee/enterpriseauth/scim_writeback_rotation_served_test.go:35` | fabricated fixture credential (CWE-798) |
-| `ee/enterpriseauth/scim_writeback_rotation_served_test.go:36` | fabricated fixture credentials (CWE-798) |
+| `ee/enterpriseauth/scim_writeback_rotation_served_test.go:34` | fabricated fixture credential (CWE-798) |
+| `ee/enterpriseauth/scim_writeback_rotation_served_test.go:35` | fabricated fixture credentials (CWE-798) |
+| `ee/enterpriseauth/scim_writeback_served_test.go:109` | fabricated fixture credential (CWE-798) |
 | `ee/enterpriseauth/scim_writeback_served_test.go:110` | fabricated fixture credential (CWE-798) |
-| `ee/enterpriseauth/scim_writeback_served_test.go:111` | fabricated fixture credential (CWE-798) |
 | `ee/governance/misuse/misuse.go:44` | a rule name, not a credential (CWE-798) |
 | `ee/governance/misuse/misuse.go:45` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `ee/managedkeys/signerwiring/gcp_workload_test.go:46` | a stand-in fixture value, not a credential (CWE-798) |
@@ -1343,8 +1343,8 @@ not this file.
 | `internal/agent/sessionobserve/session_test.go:148` | small test offsets (CWE-190) |
 | `internal/agent/sshkrl/revocations_test.go:167` | test fixture strings are a few bytes, far under the uint32 bound |
 | `internal/agent/workloadapi/attest_linux.go:88` | device numbers are opaque identifiers compared for equality (CWE-190) |
-| `internal/agentid/revoke/c0543_directive_watermark_test.go:55` | a test value far below MaxInt64 (CWE-190) |
-| `internal/agentid/revoke/c0543_directive_watermark_test.go:160` | test values are small positive sequence numbers chosen by the test (CWE-190) |
+| `internal/agentid/revoke/c0543_directive_watermark_test.go:58` | a test value far below MaxInt64 (CWE-190) |
+| `internal/agentid/revoke/c0543_directive_watermark_test.go:184` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/api/application_secret_approval.go:425` | ApplicationSecretApprovalBinding just proved the version is positive (CWE-190). |
 | `internal/api/c0543_response_views.go:38` | an event sequence is positive (CWE-190) |
 | `internal/api/c0543_response_views.go:61` | bounded above (CWE-190) |
@@ -1997,7 +1997,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `ee/enterpriseauth/scim_served_test.go:225` | explicit plaintext loopback fixture; the production TLS cookie remains Secure and __Host-prefixed (CWE-1004) |
+| `ee/enterpriseauth/scim_served_test.go:220` | explicit plaintext loopback fixture; the production TLS cookie remains Secure and __Host-prefixed (CWE-1004) |
 | `ee/provider/oidc_login.go:156` | credential cookie is HttpOnly, host-only, strict, and Secure follows the served TLS mode. |
 | `ee/provider/oidc_login.go:165` | non-HttpOnly by design for double-submit CSRF; it is not a credential without the HttpOnly session. |
 | `ee/provider/oidc_login.go:337` | deletion preserves the HttpOnly, strict, host-only session policy; Secure is false only in explicit loopback development mode (CWE-614). |
@@ -2152,12 +2152,12 @@ not this file.
 | `ee/auditcompliance/protected_archive_minio_fixture_test.go:42` | test runs a fixed local tool with the image the operator named (CWE-78) |
 | `ee/auditcompliance/protected_archive_minio_fixture_test.go:47` | test removes the container it started (CWE-78) |
 | `ee/auditcompliance/protected_archive_minio_fixture_test.go:48` | test inspects the container it started (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:143` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:148` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:154` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:171` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:182` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:188` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:142` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:147` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:153` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:170` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:181` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:187` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `ee/enterpriseauth/cr071_ldap_distrust_test.go:25` | this test reruns its own fixed binary with a fixed test selector, no shell or untrusted argument (CWE-78) |
 | `ee/enterpriseauth/ldap_writeback_test.go:89` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `ee/enterpriseauth/ntlm.go:116` | operator-pinned absolute helper path from deployment configuration, validated at startup (CWE-78) |
@@ -4409,8 +4409,8 @@ not this file.
 | Location | Reason |
 |---|---|
 | `clients/sdk/go/trstctl/workloads_test.go:300` | the test's own redirect to its own server; the SDK must refuse to follow it (CWE-601) |
-| `ee/enterpriseauth/auth_saml_served_test.go:294` | test IdP redirects to the SP's own SLO URL read from its metadata (CWE-601) |
-| `ee/enterpriseauth/auth_saml_served_test.go:375` | test IdP redirects to the ACS it read from the SP's own metadata (CWE-601) |
+| `ee/enterpriseauth/auth_saml_served_test.go:293` | test IdP redirects to the SP's own SLO URL read from its metadata (CWE-601) |
+| `ee/enterpriseauth/auth_saml_served_test.go:374` | test IdP redirects to the ACS it read from the SP's own metadata (CWE-601) |
 | `ee/enterpriseauth/oidc_fixture_test.go:48` | test redirect within its own local server (CWE-601) |
 | `internal/secretscan/repository_credential_test.go:59` | the test's own redirect to its second stand-in host; the clone must not carry the credential there (CWE-601) |
 | `internal/secretscan/validity/providers_test.go:311` | the stand-in redirects on purpose to prove a check never follows (CWE-601) |

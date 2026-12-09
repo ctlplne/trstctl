@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/ee/enterpriseauth/scim"
 	"trstctl.com/trstctl/internal/api"
@@ -42,16 +41,13 @@ func TestServedSCIMBulkProvisionsUsersAndGroupsInOneRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions := auth.NewSessionIssuer([]byte("scim-bulk-session-secret-0123456789012"), time.Hour)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := server.Build(ctx, server.Deps{TenantAuthFactory: Build, Store: st, Log: log,
+	deps := server.Deps{TenantAuthFactory: Build, Store: st,
 		SCIM:       config.SCIM{Enabled: true, Tokens: []config.SCIMToken{{Name: "okta", TenantID: tenantID, TokenFile: tokenFile}}},
 		APIOptions: []api.Option{api.WithAuth(api.AuthConfig{OIDCEnabled: true, Sessions: sessions})},
-	})
+	}
+	openAuthEventSource(t, &deps)
+	srv, err := server.Build(ctx, deps)
 	if err != nil {
-		_ = log.Close()
 		t.Fatal(err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()

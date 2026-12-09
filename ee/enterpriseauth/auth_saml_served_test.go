@@ -22,7 +22,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/beevik/etree"
 	"github.com/crewjam/saml"
@@ -532,19 +531,14 @@ func buildSAMLServerWithDeps(t *testing.T, ctx context.Context, dsn string, saml
 	if err != nil {
 		t.Fatalf("open served store: %v", err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		phaseStore.Close()
-		t.Fatalf("open event log: %v", err)
-	}
-	deps := server.Deps{TenantAuthFactory: Build, Store: phaseStore, Log: log, SAML: samlCfg}
+	t.Cleanup(phaseStore.Close)
+	deps := server.Deps{TenantAuthFactory: Build, Store: phaseStore, SAML: samlCfg}
 	if mutate != nil {
 		mutate(&deps)
 	}
+	openAuthEventSource(t, &deps)
 	srv, err := server.Build(ctx, deps)
 	if err != nil {
-		_ = log.Close()
-		phaseStore.Close()
 		t.Fatalf("build control plane: %v", err)
 	}
 	return srv

@@ -11,25 +11,19 @@ import (
 
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	"trstctl.com/trstctl/internal/agentid/revoke"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 func TestRevoke_CascadeRecoversIndexedEdgesAfterColdLogRestart(t *testing.T) {
 	h := newHarness(t, "revoke_indexed_cold")
 	h.seedChainCredential(t, tenantA, "cold-chain", "cold-root", "cold-child", "cold-root", "cold-credential")
-	if _, err := h.log.Append(t.Context(), events.Event{Type: "unrelated.audit.fact", TenantID: tenantA, Data: []byte(`{}`)}); err != nil {
+	if _, err := h.log.Append(t.Context(), events.Event{Type: projections.EventTenantRegistered, TenantID: tenantA, Data: []byte(`{"name":"revocation index control"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := serving.Open(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: h.eventDir}, h.core, h.deployment)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
+	h.closeSource()
+	reopened, closeSource := h.source.Open(t)
+	h.closeSource = closeSource
 	h.log = reopened
 	result, err := h.cascade(t).EnqueueDirective(t.Context(), revoke.Directive{
 		TenantID: tenantA, Subject: "cold-root", Reason: revoke.ReasonCompromise,

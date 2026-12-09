@@ -116,6 +116,34 @@ func openConfiguredEventSource(ctx context.Context, cfg *config.Config, st *stor
 	return openConfiguredEventSourceWithCustody(ctx, cfg, st, key, sanitized, backupRoots, nil, extra...)
 }
 
+// OpenLocalProjectionSource attaches the normal sanitized event source to a
+// local projector or Server build. They share its custodian and admission
+// projector. The caller owns the database and keys across source lifetimes.
+func (d *Deps) OpenLocalProjectionSource(ctx context.Context, cfg *config.Config, deployment *seal.LocalKEK) (func() error, error) {
+	if cfg == nil || d.Store == nil || d.AuditSigningKey == nil || deployment == nil {
+		return nil, errors.New("local projection source requires configuration, store and custody keys")
+	}
+	if d.Log != nil || d.eventProtection != nil {
+		return nil, errors.New("local projection source already configured")
+	}
+	core, err := newRunTenantCustodyCore(cfg, d.Store, deployment, nil)
+	if err != nil {
+		return nil, err
+	}
+	log, protection, err := openConfiguredEventSourceWithCustodyBeforeOpen(ctx, cfg, d.Store, d.AuditSigningKey,
+		true, nil, core, func(runtime *eventProtectionRuntime) error {
+			runtime.attachAdmissionProjector(projections.New(d.Store, runtime.projectionOptions()...))
+			return nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	options := append(protection.projectionOptions(), projections.WithCanonicalEventSource(log))
+	protection.attachAdmissionProjector(projections.New(d.Store, options...))
+	d.Log, d.eventProtection = log, protection
+	return func() error { return errors.Join(log.Close(), protection.Close()) }, nil
+}
+
 // Maintenance and recovery must load the deployment KEK that already belongs
 // to this target. Creating a fresh key here would make retained sealed history
 // look recoverable while disconnecting it from its actual tenant custody.

@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/agentid/revoke"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/tenantview"
 )
@@ -29,7 +32,7 @@ func TestC0543DirectiveEventNamesTheWatermarkByReference(t *testing.T) {
 	h.seedChainCredential(t, tenantA, "ref-chain", "ref-root", "ref-child", "ref-root", "ref-credential")
 	// Another tenant's activity moves the shared counter.
 	for range 3 {
-		if _, err := h.log.Append(ctx, events.Event{TenantID: tenantB, Type: "unrelated.audit.fact", Data: []byte(`{}`)}); err != nil {
+		if _, err := h.log.Append(ctx, events.Event{TenantID: tenantB, Type: projections.EventTenantRegistered, Data: []byte(`{"name":"reference control tenant"}`)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -133,7 +136,28 @@ func TestC0543ReconcileRefusesWrongShapeAndFutureVersion(t *testing.T) {
 		TenantID: tenantA, Type: delegation.TypeRevocationDirective, SchemaVersion: delegation.RevocationDirectiveSchemaV2 + 1,
 		Data: []byte(`{"tenant_id":"` + tenantA + `","subject_id":"rf-root","reason":"compromise","watermark":` + strconv.FormatUint(ref, 10) + `}`),
 	}
-	stored, err := h.log.Append(t.Context(), future)
+	if _, err := h.log.Append(t.Context(), future); err == nil || !strings.Contains(err.Error(), "no registered privacy policy") {
+		t.Fatalf("current writer accepted an unregistered directive version or returned the wrong error: %v", err)
+	}
+
+	// A newer writer could already have retained this version. Give the old
+	// reader a separate real stream containing that history.
+	newer, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = newer.Close() })
+	if err := h.log.Replay(t.Context(), 1, func(e events.Event) error {
+		_, err := newer.Append(t.Context(), e)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := newer.Append(t.Context(), future)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err = revoke.NewCascade(newer, h.core, h.repo, h.outbox)
 	if err != nil {
 		t.Fatal(err)
 	}

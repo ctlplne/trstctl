@@ -22,8 +22,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/auth"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/secrettext"
+	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 )
@@ -145,6 +148,12 @@ func startVerifiedAuthPostgres(dir string) (string, func() error, error) {
 		return "", nil, errors.Join(err, pg.Stop())
 	}
 	return fmt.Sprintf("postgres://postgres:postgres@127.0.0.1:%d", port), pg.Stop, nil
+}
+
+func openAuthEventSource(t *testing.T, deps *server.Deps) {
+	t.Helper()
+	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
+	serving.NewLocalSource(t, deps.Store, nats).OpenForServer(t, deps)
 }
 
 func newServerTestStore(t *testing.T) *store.Store {

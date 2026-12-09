@@ -11,7 +11,6 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -35,16 +34,12 @@ func TestCR1003SCIMNULUserCannotAppendUnprojectableEvent(t *testing.T) {
 	if err := writeSecretFile(tokenFile, []byte(scimToken)); err != nil {
 		t.Fatal(err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	deps := server.Deps{TenantAuthFactory: Build, Store: st, Log: log,
+	deps := server.Deps{TenantAuthFactory: Build, Store: st,
 		SCIM:       config.SCIM{Enabled: true, Tokens: []config.SCIMToken{{Name: "okta", TenantID: tenantID, TokenFile: tokenFile}}},
 		APIOptions: []api.Option{api.WithAuth(api.AuthConfig{OIDCEnabled: true})}}
+	openAuthEventSource(t, &deps)
 	srv, err := server.Build(ctx, deps)
 	if err != nil {
-		_ = log.Close()
 		t.Fatalf("build server: %v", err)
 	}
 	ts := httptest.NewServer(srv.Handler())
@@ -81,11 +76,11 @@ func TestCR1003SCIMNULUserCannotAppendUnprojectableEvent(t *testing.T) {
 		}},
 	}
 	for _, a := range attacks {
-		before, _ := log.LastSequence(ctx)
+		before, _ := deps.Log.LastSequence(ctx)
 		resp := doSCIM(t, ts, a.method, a.path, scimToken, a.key, a.body)
-		after, _ := log.LastSequence(ctx)
+		after, _ := deps.Log.LastSequence(ctx)
 		var types []string
-		_ = log.Replay(ctx, before, func(e events.Event) error {
+		_ = deps.Log.Replay(ctx, before, func(e events.Event) error {
 			if e.Sequence > before {
 				types = append(types, e.Type)
 			}

@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/ee/enterpriseauth/scim"
 	"trstctl.com/trstctl/internal/api"
@@ -62,13 +61,10 @@ func TestServedSCIMExplicitSubjectBindingControlsRealSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	deps := server.Deps{TenantAuthFactory: Build, Store: st, SCIM: provisioning, APIOptions: []api.Option{api.WithAuth(api.AuthConfig{OIDCEnabled: true, Sessions: sessions})}}
+	openAuthEventSource(t, &deps)
+	srv, err := server.Build(ctx, deps)
 	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := server.Build(ctx, server.Deps{TenantAuthFactory: Build, Store: st, Log: log, SCIM: provisioning, APIOptions: []api.Option{api.WithAuth(api.AuthConfig{OIDCEnabled: true, Sessions: sessions})}})
-	if err != nil {
-		_ = log.Close()
 		t.Fatal(err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()
@@ -198,7 +194,7 @@ func TestServedSCIMExplicitSubjectBindingControlsRealSessions(t *testing.T) {
 			t.Fatalf("inactive first=%d %s", got.Code, got.Body)
 		}
 		upserts, offboards := 0, 0
-		if err := log.Replay(ctx, 0, func(ev events.Event) error {
+		if err := deps.Log.Replay(ctx, 0, func(ev events.Event) error {
 			if ev.TenantID != tenantID || !bytes.Contains(ev.Data, []byte(`"subject":"`+inactiveSubject+`"`)) {
 				return nil
 			}
@@ -255,7 +251,7 @@ func TestServedSCIMExplicitSubjectBindingControlsRealSessions(t *testing.T) {
 			t.Fatalf("success=%d conflict=%d", success, conflict)
 		}
 		count := 0
-		if err := log.Replay(ctx, 0, func(ev events.Event) error {
+		if err := deps.Log.Replay(ctx, 0, func(ev events.Event) error {
 			if ev.TenantID == tenantID && ev.Type == projections.EventTenantMemberUpserted && bytes.Contains(ev.Data, []byte(`"subject":"collision-opaque-`)) {
 				count++
 			}

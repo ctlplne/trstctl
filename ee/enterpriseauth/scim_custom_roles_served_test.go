@@ -12,7 +12,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
@@ -55,18 +54,15 @@ func newA207Deployment(t *testing.T, scimToken string, groupRoles map[string]str
 		t.Fatalf("write scim token file: %v", err)
 	}
 	d.sessions = auth.NewSessionIssuer([]byte("a207-session-secret-012345678901234"), time.Hour)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	srv, err := server.Build(ctx, server.Deps{TenantAuthFactory: Build, Store: st, Log: log,
+	deps := server.Deps{TenantAuthFactory: Build, Store: st,
 		SCIM: config.SCIM{Enabled: true, Tokens: []config.SCIMToken{{
 			Name: "okta", TenantID: a207Tenant, TokenFile: d.tokenFile, GroupRoles: groupRoles,
 		}}},
 		APIOptions: []api.Option{api.WithAuth(api.AuthConfig{OIDCEnabled: true, Sessions: d.sessions})},
-	})
+	}
+	openAuthEventSource(t, &deps)
+	srv, err := server.Build(ctx, deps)
 	if err != nil {
-		_ = log.Close()
 		t.Fatalf("build server: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })

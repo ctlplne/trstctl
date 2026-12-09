@@ -7,16 +7,15 @@ import (
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/agentid/revoke"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 func TestRevoke_ReconcileIndexedDirectiveHealsColdAppendGap(t *testing.T) {
 	h := newHarness(t, "revoke_reconcile_indexed_cold")
 	h.seedChainCredential(t, tenantA, "crash-chain", "crash-root", "crash-child", "crash-root", "crash-credential")
 	if _, err := h.log.Append(t.Context(), events.Event{TenantID: tenantB,
-		Type: "unrelated.audit.fact", Data: []byte(`{}`)}); err != nil {
+		Type: projections.EventTenantRegistered, Data: []byte(`{"name":"revocation index control"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	watermark, err := h.log.CheckedHead(t.Context())
@@ -33,18 +32,9 @@ func TestRevoke_ReconcileIndexedDirectiveHealsColdAppendGap(t *testing.T) {
 	if h.outboxHasKey(t, tenantA, jobKey) {
 		t.Fatal("fixture did not leave the append-to-enqueue crash gap")
 	}
-	if err := h.log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := serving.Open(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: h.eventDir}, h.core, h.deployment)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := reopened.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	h.closeSource()
+	reopened, closeSource := h.source.Open(t)
+	h.closeSource = closeSource
 	h.log = reopened
 	c := h.cascade(t)
 	if healed, err := c.Reconcile(t.Context(), directive.Sequence+1); err != nil || healed != 0 {

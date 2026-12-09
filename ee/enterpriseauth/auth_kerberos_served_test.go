@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/kerberostest"
@@ -67,15 +66,11 @@ func TestServedKerberosLoginNegotiatesAgainstTheServiceKeytab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	t.Cleanup(phaseStore.Close)
+	deps := server.Deps{TenantAuthFactory: Build, Store: phaseStore, Kerberos: cfg}
+	openAuthEventSource(t, &deps)
+	srv, err := server.Build(ctx, deps)
 	if err != nil {
-		phaseStore.Close()
-		t.Fatal(err)
-	}
-	srv, err := server.Build(ctx, server.Deps{TenantAuthFactory: Build, Store: phaseStore, Log: log, Kerberos: cfg})
-	if err != nil {
-		_ = log.Close()
-		phaseStore.Close()
 		t.Fatalf("build control plane: %v", err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()

@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/server"
@@ -67,13 +66,9 @@ func TestServedMixedTenantLoginMethods(t *testing.T) {
 				}
 				d.LDAP = config.LDAP{Enabled: true, URL: endpoint, UserDNTemplate: "uid={username},ou=people,dc=example,dc=org", BindDN: "cn=admin,dc=example,dc=org", BindPasswordFile: password, GroupSearchBaseDN: "ou=groups,dc=example,dc=org", GroupFilter: "(member={user_dn})", GroupNameAttribute: "cn", EmailAttribute: "mail", SessionSecretFile: filepath.Join(t.TempDir(), "ldap-session"), SessionTTL: "1h", TenantMappings: []config.TenantMapping{{Group: "trstctl-admins", TenantID: tenant, Roles: []string{"admin"}}}}
 			}
-			d.Log, err = eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-			if err != nil {
-				t.Fatal(err)
-			}
+			openAuthEventSource(t, &d)
 			srv, err := server.Build(ctx, d)
 			if err != nil {
-				_ = d.Log.Close()
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })

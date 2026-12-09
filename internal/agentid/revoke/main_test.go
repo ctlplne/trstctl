@@ -16,7 +16,6 @@ import (
 	"math"
 	"net"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -24,12 +23,11 @@ import (
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
+	_ "trstctl.com/trstctl/internal/agentid/delegation/eventpolicy" // control-plane family registration
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	"trstctl.com/trstctl/internal/agentid/revoke"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/crypto/kek"
-	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/eventstest/serving"
@@ -92,13 +90,13 @@ func freePort() uint32 {
 
 // harness bundles the live substrates a cascade test drives.
 type harness struct {
-	core       *corestore.Store
-	repo       *agidstore.Repo
-	log        *events.Log
-	eventDir   string
-	deployment *seal.LocalKEK
-	outbox     *orchestrator.Outbox
-	signer     crypto.Signer
+	core        *corestore.Store
+	repo        *agidstore.Repo
+	log         *events.Log
+	source      *serving.LocalSource
+	closeSource func()
+	outbox      *orchestrator.Outbox
+	signer      crypto.Signer
 }
 
 // newHarness opens a core store on a fresh database with the AGID DDL applied through
@@ -129,17 +127,8 @@ func newHarness(t *testing.T, dbName string) *harness {
 	}
 	t.Cleanup(func() { cs.Close() })
 
-	eventDir := t.TempDir()
-	deployment, err := kek.LoadOrCreate(filepath.Join(t.TempDir(), "deployment.kek"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(deployment.Destroy)
-	log, err := serving.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: eventDir}, cs, deployment)
-	if err != nil {
-		t.Fatalf("events.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	source := serving.NewLocalSource(t, cs, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	log, closeSource := source.Open(t)
 
 	ob := orchestrator.NewOutbox(cs)
 
@@ -149,7 +138,7 @@ func newHarness(t *testing.T, dbName string) *harness {
 		t.Fatalf("generate evidence signer: %v", err)
 	}
 
-	return &harness{core: cs, repo: agidstore.New(cs), log: log, eventDir: eventDir, deployment: deployment, outbox: ob, signer: signer}
+	return &harness{core: cs, repo: agidstore.New(cs), log: log, source: source, closeSource: closeSource, outbox: ob, signer: signer}
 }
 
 // cascade builds a cascade over the harness substrates.

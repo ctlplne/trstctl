@@ -17,7 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
@@ -218,30 +217,22 @@ func buildLDAPServer(t *testing.T, ctx context.Context, dsn, tenantID string, ld
 	if err != nil {
 		t.Fatalf("open served store: %v", err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		phaseStore.Close()
-		t.Fatalf("open event log: %v", err)
-	}
+	t.Cleanup(phaseStore.Close)
+	deps := server.Deps{TenantAuthFactory: Build, Store: phaseStore, LDAP: ldapCfg}
+	openAuthEventSource(t, &deps)
 	// Authentication maps directory membership to an already provisioned tenant;
 	// a directory mapping alone must not create tenant service authority.
-	if _, err := log.Append(ctx, events.Event{
+	if _, err := deps.Log.Append(ctx, events.Event{
 		Type: projections.EventTenantRegistered, TenantID: tenantID,
 		Time: time.Now(), Data: []byte(`{"name":"served LDAP tenant"}`),
 	}); err != nil {
-		_ = log.Close()
-		phaseStore.Close()
 		t.Fatalf("append tenant registration: %v", err)
 	}
-	if err := projections.New(phaseStore).Project(ctx, log); err != nil {
-		_ = log.Close()
-		phaseStore.Close()
+	if err := projections.New(phaseStore).Project(ctx, deps.Log); err != nil {
 		t.Fatalf("project tenant registration: %v", err)
 	}
-	srv, err := server.Build(ctx, server.Deps{TenantAuthFactory: Build, Store: phaseStore, Log: log, LDAP: ldapCfg})
+	srv, err := server.Build(ctx, deps)
 	if err != nil {
-		_ = log.Close()
-		phaseStore.Close()
 		t.Fatalf("build control plane: %v", err)
 	}
 	return srv

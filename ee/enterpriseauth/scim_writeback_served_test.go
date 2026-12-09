@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
@@ -128,19 +127,16 @@ func TestServedSCIMWritebackPushesLocalMemberChangesToTheDirectory(t *testing.T)
 		t.Fatal(err)
 	}
 	sessions := auth.NewSessionIssuer([]byte("scim-writeback-session-secret-012345678"), time.Hour)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := server.Build(ctx, server.Deps{TenantAuthFactory: Build, Store: st, Log: log,
+	deps := server.Deps{TenantAuthFactory: Build, Store: st,
 		SCIM: config.SCIM{Enabled: true, Tokens: []config.SCIMToken{{
 			Name: "okta", TenantID: tenantID, TokenFile: dir + "/scim.token",
 			WritebackEndpoint: double.URL + "/scim/v2", WritebackTokenFile: dir + "/writeback.token",
 		}}},
 		APIOptions: []api.Option{api.WithAuth(api.AuthConfig{OIDCEnabled: true, Sessions: sessions})},
-	})
+	}
+	openAuthEventSource(t, &deps)
+	srv, err := server.Build(ctx, deps)
 	if err != nil {
-		_ = log.Close()
 		t.Fatal(err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()
@@ -208,7 +204,7 @@ func TestServedSCIMWritebackPushesLocalMemberChangesToTheDirectory(t *testing.T)
 
 	// Every writeback is audit evidence with the readback's verdict.
 	var written, offboarded int
-	if err := log.Replay(ctx, 0, func(ev events.Event) error {
+	if err := deps.Log.Replay(ctx, 0, func(ev events.Event) error {
 		if ev.TenantID != tenantID || ev.Type != projections.EventSCIMWritebackRecorded {
 			return nil
 		}
