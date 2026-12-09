@@ -24,7 +24,7 @@ const TenantOffboardReceiverKeyPrefix = "trstctl.internal.tenant-offboard.v1/"
 // caller's transaction/RLS context. Unknown receiver states also fail closed.
 func TenantOffboardReceiverExistsTx(ctx context.Context, tx pgx.Tx, tenantID string) (bool, error) {
 	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT `+tenantOffboardReceiverExistsSQL, tenantID, TenantOffboardReceiverKeyPrefix+"%").Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+tenantOffboardReceiverExistsSQL, tenantID).Scan(&exists); err != nil {
 		return false, fmt.Errorf("store: inspect tenant offboard receiver: %w", err)
 	}
 	return exists, nil
@@ -63,7 +63,7 @@ func (s *Store) RequireLiveTenantService(ctx context.Context, tenantID string) e
 			`+providerSuspendCommandActiveSQL+`,
 			`+tenantOffboardReceiverExistsSQL+`,
 			EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`,
-		[]any{tenantID, TenantOffboardReceiverKeyPrefix + "%"}, func(row pgx.Row) error {
+		[]any{tenantID}, func(row pgx.Row) error {
 			var registered, restricted, suspended, erasing, quarantined bool
 			if err := row.Scan(&registered, &restricted, &suspended, &erasing, &quarantined); err != nil {
 				return fmt.Errorf("store: inspect live tenant service: %w", err)
@@ -86,9 +86,10 @@ func (s *Store) RequireLiveTenantService(ctx context.Context, tenantID string) e
 		})
 }
 
-// tenantOffboardReceiverExistsSQL is true while a core erasure receiver for
-// the tenant ($1) is recorded ($2 is TenantOffboardReceiverKeyPrefix + "%").
-const tenantOffboardReceiverExistsSQL = `EXISTS (SELECT 1 FROM idempotency_keys WHERE tenant_id=$1 AND key LIKE $2)`
+// The reserved prefix is fixed for every request. Keeping it in the statement
+// lets a generic prepared plan use the partial index on erasure receivers.
+const tenantOffboardReceiverExistsSQL = `EXISTS (SELECT 1 FROM idempotency_keys
+	WHERE tenant_id=$1 AND key LIKE '` + TenantOffboardReceiverKeyPrefix + `%')`
 
 // TenantScopedTables is the authoritative, ordered list of every tenant-scoped
 // table OffboardTenant erases (TENANT-002). Order matters: a child that holds a
