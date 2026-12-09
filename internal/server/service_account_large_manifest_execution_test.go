@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,7 @@ func servedLargeDependentExecution(t *testing.T, h, second *roleHarness, token, 
 	if code != http.StatusAccepted || json.Unmarshal(raw, &queued) != nil || queued.Rotation.ID != sealed.Header.ID {
 		t.Fatalf("large account split or could not queue: %d %s", code, raw)
 	}
+	reportDurations := make(map[string][]time.Duration)
 	seen := map[string]bool{}
 	counts := map[string]int{}
 	ranks := map[string]int{servicedependents.Preflight: 0, servicedependents.Stop: 1, servicedependents.Update: 2, servicedependents.Start: 3, servicedependents.Probe: 4}
@@ -179,10 +181,14 @@ func servedLargeDependentExecution(t *testing.T, h, second *roleHarness, token, 
 		if err != nil {
 			t.Fatal(err)
 		}
-		receipt, err := selected.client.ReportJobResult(ctx, selected.report(t, job.JobID, job.Attempt, transport.JobOutcomeExecuted, string(raw), crypto.SHA256Hex(raw)))
+		request := selected.report(t, job.JobID, job.Attempt, transport.JobOutcomeExecuted, string(raw), crypto.SHA256Hex(raw))
+		start := time.Now()
+		receipt, err := selected.client.ReportJobResult(ctx, request)
+		elapsed := time.Since(start)
 		if err != nil || !receipt.Accepted {
 			t.Fatal("large native report rejected", err)
 		}
+		reportDurations[step.Action] = append(reportDurations[step.Action], elapsed)
 		seen[step.ID] = true
 		counts[step.Action]++
 		if len(seen)%256 == 0 {
@@ -208,5 +214,23 @@ func servedLargeDependentExecution(t *testing.T, h, second *roleHarness, token, 
 	}); err != nil || roots != 1 {
 		t.Fatal("large account was split across independent rotations", err)
 	}
+	// Measure the served RPC after the client has prepared its signed request.
+	// The runner's log delivery can buffer many progress lines at once.
+	var all []time.Duration
+	for _, action := range []string{servicedependents.Preflight, servicedependents.Stop, servicedependents.Update, servicedependents.Start, servicedependents.Probe} {
+		samples := reportDurations[action]
+		all = append(all, samples...)
+		logLargeReportLatency(t, action, samples)
+	}
+	logLargeReportLatency(t, "all", all)
 	t.Logf("A267_LARGE_EXECUTION_OK refs=%d native_effects=%d one_root=%s one_directory_reset=1; signed host fixtures, not native Windows execution", len(entries), len(seen), queued.Rotation.ID)
+}
+
+func logLargeReportLatency(t *testing.T, action string, samples []time.Duration) {
+	t.Helper()
+	slices.Sort(samples)
+	n := len(samples)
+	// Nearest-rank percentiles. The exact action counts are checked above.
+	t.Logf("A267_REPORT_RPC action=%s count=%d p50=%s p95=%s max=%s",
+		action, n, samples[(50*n-1)/100], samples[(95*n-1)/100], samples[n-1])
 }
