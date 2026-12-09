@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
@@ -23,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/signing"
@@ -130,6 +130,19 @@ func (refuseDestructive) AuthorizeApproval(context.Context, api.ApprovalIntent) 
 	return api.ApprovalAuthority{}, false, "no destructive command in this test"
 }
 
+func managedKeyTestSource(t *testing.T, st *store.Store, tenants ...string) *events.Log {
+	t.Helper()
+	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
+	log, _ := serving.NewLocalSource(t, st, nats).Open(t)
+	orch := orchestrator.NewOrchestrator(log, st, nil)
+	for _, id := range tenants {
+		if err := orch.RegisterTenant(t.Context(), id, "Managed key tenant "+id, "register-"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return log
+}
+
 // A168-L3 Done-when (end to end through the licensed executor): a key generated
 // through the durable managed-key service, executed by the outbox handler
 // through a real isolated signer over its socket, lands in the managed-key
@@ -140,14 +153,7 @@ func TestManagedKeyRecordsTheProvidersOwnDatesEndToEndA168L3(t *testing.T) {
 	ctx := context.Background()
 	st := openDatesStore(t)
 	const tenant = "11111111-2222-4333-8444-a168a1683333"
-	if _, err := st.SystemPool().Exec(ctx, `INSERT INTO tenants (tenant_id, name) VALUES ($1, 'a168l3 tenant') ON CONFLICT DO NOTHING`, tenant); err != nil {
-		t.Fatalf("register tenant: %v", err)
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := managedKeyTestSource(t, st, tenant)
 	kms := newDatedKMS()
 	t.Cleanup(kms.destroy)
 	client := serveDatedSigner(t, kms)

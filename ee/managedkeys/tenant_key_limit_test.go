@@ -13,8 +13,6 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/server"
 )
@@ -31,16 +29,7 @@ func TestDurableGenerateStopsAtTheTenantKeyLimitC0080(t *testing.T) {
 		other   = "11111111-2222-4333-8444-c0080c008002"
 		binding = "7de7890fd3d4a5d98398c6c3c5af8c08e07fc174e7e1f071f9f5496c097e47d0"
 	)
-	for _, id := range []string{tenant, other} {
-		if _, err := st.SystemPool().Exec(ctx, `INSERT INTO tenants (tenant_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, "c0080 "+id); err != nil {
-			t.Fatalf("register tenant: %v", err)
-		}
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := managedKeyTestSource(t, st, tenant, other)
 	selection := SelectionFromConfig(config.ManagedKeys{Enabled: true, Provider: "tpm2", TenantKeyLimits: map[string]int{"tpm2": 2}})
 	built, err := NewDurableFactory(selection)(server.ManagedKeyServiceDeps{
 		Store: st, Log: log, Idempotency: orchestrator.NewIdempotency(st), ApprovalChecker: refuseDestructive{}})
