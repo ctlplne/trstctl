@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -32,15 +33,14 @@ func sequence(from byte) []byte {
 	return b
 }
 
-func readTranscript(t testing.TB, name string) publicTranscript {
-	t.Helper()
+func loadTranscript(name string) (publicTranscript, error) {
 	data, err := transcripts.ReadFile("testdata/" + name)
 	if err != nil {
-		t.Fatal(err)
+		return publicTranscript{}, err
 	}
 	var v publicTranscript
 	if err := json.Unmarshal(data, &v); err != nil {
-		t.Fatal(err)
+		return publicTranscript{}, err
 	}
 	if len(v.Assertion) > 0 {
 		// Chromium signs the SHA-256 of the relying party name, one flag byte
@@ -52,17 +52,26 @@ func readTranscript(t testing.TB, name string) publicTranscript {
 		wire = binary.BigEndian.AppendUint32(wire, fields.SignCount)
 		var assertion map[string]any
 		if err := json.Unmarshal(v.Assertion, &assertion); err != nil {
-			t.Fatal(err)
+			return publicTranscript{}, err
 		}
 		response, ok := assertion["response"].(map[string]any)
 		if !ok || fields.RPID == "" {
-			t.Fatal("missing public authenticator fields in captured assertion")
+			return publicTranscript{}, errors.New("missing public authenticator fields in captured assertion")
 		}
 		response["authenticatorData"] = base64.RawURLEncoding.EncodeToString(wire)
 		v.Assertion, err = json.Marshal(assertion)
 		if err != nil {
-			t.Fatal(err)
+			return publicTranscript{}, err
 		}
+	}
+	return v, nil
+}
+
+func readTranscript(t *testing.T, name string) publicTranscript {
+	t.Helper()
+	v, err := loadTranscript(name)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return v
 }
@@ -178,9 +187,16 @@ func TestCounterHighWater(t *testing.T) {
 }
 
 func FuzzWebAuthnCeremonies(f *testing.F) {
-	v := readTranscript(f, "chromium-es256.json")
+	var registration json.RawMessage
 	for _, name := range []string{"chromium-es256.json", "rs256.json", "chromium-presence-only.json"} {
-		seed := readTranscript(f, name)
+		seed, err := loadTranscript(name)
+		if err != nil {
+			f.Fatal(err)
+			return
+		}
+		if name == "chromium-es256.json" {
+			registration = seed.Registration
+		}
 		f.Add([]byte(seed.Registration))
 		if len(seed.Assertion) > 0 {
 			f.Add([]byte(seed.Assertion))
@@ -189,10 +205,12 @@ func FuzzWebAuthnCeremonies(f *testing.F) {
 	party, err := PartyForOrigin("http://localhost:18765")
 	if err != nil {
 		f.Fatal(err)
+		return
 	}
-	key, err := party.VerifyRegistration(sequence(1), v.Registration)
+	key, err := party.VerifyRegistration(sequence(1), registration)
 	if err != nil {
 		f.Fatal(err)
+		return
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		_, _ = party.VerifyRegistration(sequence(1), raw)
