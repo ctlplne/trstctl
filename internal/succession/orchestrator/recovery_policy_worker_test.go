@@ -7,36 +7,18 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/events"
 	coreorch "trstctl.com/trstctl/internal/orchestrator"
-	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
 	succapi "trstctl.com/trstctl/internal/succession/api"
 	"trstctl.com/trstctl/internal/succession/orchestrator"
 	"trstctl.com/trstctl/internal/succession/recovery"
-	pcasstore "trstctl.com/trstctl/internal/succession/store"
 )
 
 func TestRecoveryWorkerRefusesMissingOrChangedPolicyBeforeSigner(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cs.Close)
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = log.Close() }()
+	cs, log := openWorkerSource(t)
 	svc := succapi.NewService(cs, log, nil)
 	worker := orchestrator.NewBreadthWorker(cs, nil, log)
 	const id = "spiffe://d/worker-policy-fence"

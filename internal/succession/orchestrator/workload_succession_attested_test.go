@@ -21,7 +21,6 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
-	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/agent"
 	"trstctl.com/trstctl/internal/succession/minter"
@@ -98,15 +97,7 @@ func (c substitutingCustody) SignWorkloadHeldSuccessor(ctx context.Context, fiel
 // signer's attestation of its own successor key carries the genuine co-sign.
 func TestN0071WorkloadHeldSuccessionNeedsTheSignersAttestation(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cs.Close)
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	cs := workerDB.Open(t)
 	repo := pcasstore.New(cs)
 	const identity = "spiffe://qa.local/workload/attested"
 	const scope = "spiffe://qa.local"

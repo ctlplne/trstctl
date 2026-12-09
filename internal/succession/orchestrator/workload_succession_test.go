@@ -11,17 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/signing"
-	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/agent"
 	"trstctl.com/trstctl/internal/succession/minter"
@@ -120,20 +116,7 @@ func (c *softwareCustody) GenerateKeyHandle(_ context.Context, algorithm crypto.
 // nothing more.
 func TestWorkloadHeldSuccessionCoSignsThroughAgent(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cs.Close)
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = log.Close() }()
+	cs, log := openWorkerSource(t)
 	repo := pcasstore.New(cs)
 	const identity = "spiffe://qa.local/workload/cosign"
 	const scope = "spiffe://qa.local"
@@ -196,9 +179,26 @@ func TestWorkloadHeldSuccessionCoSignsThroughAgent(t *testing.T) {
 	if err := succession.VerifyGenesis(root.Public().DER, genesis); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.PutGenesis(ctx, tenantA, pcasstore.GenesisAnchor{Genesis: genesis, TrustRootPublicDER: root.Public().DER, EventID: "genesis-ev", RequestID: "genesis-req"}); err != nil {
-		t.Fatal(err)
+	publishGenesis := func(g succession.GenesisRecord, request string) {
+		t.Helper()
+		event, err := succession.Encode(succession.GenesisV1{
+			RequestID: request, IdentityID: g.IdentityID, TenantID: tenantA,
+			DeploymentScope: g.DeploymentScope, Algorithm: string(g.Algorithm), PublicKeyDER: g.PublicKey,
+			Epoch: g.Epoch, TrustRootAtt: g.TrustRootAtt, TrustRootPublicDER: root.Public().DER, PredecessorCustody: g.PredecessorCustody,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		event.ID = "pcas-genesis-v1-" + succession.TenantIdentityKey(tenantA, g.IdentityID)
+		recorded, err := log.Append(ctx, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.PutGenesis(ctx, tenantA, pcasstore.GenesisAnchor{Genesis: g, TrustRootPublicDER: root.Public().DER, EventID: recorded.ID, RequestID: request}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	publishGenesis(genesis, "genesis-req")
 
 	dialer := orchestrator.NewConfiguredWorkloadCoSigners([]orchestrator.WorkloadCoSignerEndpoint{{TenantID: tenantA, IdentityID: identity, Address: "unix:" + sock}})
 	worker := orchestrator.NewSuccessionRequestWorker(orchestrator.New(cs, nil)).WithWorkloadCoSign(custody, dialer)
@@ -281,9 +281,7 @@ func TestWorkloadHeldSuccessionCoSignsThroughAgent(t *testing.T) {
 	otherGenesis.IdentityID = "spiffe://qa.local/workload/other"
 	otherDigest, _ := succession.GenesisDigest(otherGenesis)
 	otherGenesis.TrustRootAtt, _ = root.Sign(otherDigest, crypto.SignOptions{Hash: crypto.SHA256})
-	if err := repo.PutGenesis(ctx, tenantA, pcasstore.GenesisAnchor{Genesis: otherGenesis, TrustRootPublicDER: root.Public().DER, EventID: "genesis-ev-2", RequestID: "genesis-req-2"}); err != nil {
-		t.Fatal(err)
-	}
+	publishGenesis(otherGenesis, "genesis-req-2")
 	otherWorker := orchestrator.NewSuccessionRequestWorker(orchestrator.New(cs, nil)).WithWorkloadCoSign(custody, otherDialer)
 	otherPayload, _ := json.Marshal(map[string]any{
 		"request_id": "workload-succession-other", "identity_id": "spiffe://qa.local/workload/other", "credential_type": "x509",

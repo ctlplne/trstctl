@@ -6,35 +6,38 @@ import (
 	"bytes"
 	"context"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/editionseam"
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/pqc"
 	"trstctl.com/trstctl/internal/signing"
-	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
-	"trstctl.com/trstctl/internal/succession/kemcustody"
+	"trstctl.com/trstctl/internal/succession/minter"
 	"trstctl.com/trstctl/internal/succession/orchestrator"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
 )
 
-// custodyDouble is the control plane's view of a signer that holds the KEM
-// keys in an in-memory kemcustody store. Only the data-key operations are
-// reachable; the signing-handle operations are never needed by the data half.
-type custodyDouble struct {
-	editionseam.KEMCustody
-	store *kemcustody.Store
-}
+// Empty stages must never invoke a custody operation.
+type emptyStageCustody struct{ editionseam.KEMCustody }
 
-func (c custodyDouble) RewrapDataKey(ctx context.Context, pred, succ string, ct, wrapped, predAAD, succAAD []byte) ([]byte, []byte, []byte, error) {
-	return c.store.RewrapDataKey(ctx, pred, succ, ct, wrapped, predAAD, succAAD)
-}
-
-func (c custodyDouble) VerifyDataKey(ctx context.Context, handle string, ct, wrapped, aad []byte) ([]byte, error) {
-	return c.store.VerifyDataKey(ctx, handle, ct, wrapped, aad)
+// mintWorkerPair produces the signed record checked by the admission projector.
+// The same child holds the signing key and the KEM key used for readback.
+func mintWorkerPair(t *testing.T, signer *signing.Client, approval []byte, identity, requestID string, predecessor uint64) []byte {
+	t.Helper()
+	if predecessor == 0 {
+		if _, err := signer.GenerateKeyHandle(t.Context(), crypto.ECDSAP256, succession.TenantKeyHandle(tenantA, identity, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := signing.PairedKEMMintRequest{TenantID: tenantA, IdentityID: identity, RequestID: requestID,
+		PredecessorEpoch: predecessor, SigningAlgorithm: crypto.ECDSAP256, KEMAlgorithm: pqc.KEMAlgorithmToProto(pqc.MLKEM768)}
+	gate := minter.PairedKEMGateRequest(tenantA, identity, requestID, predecessor, req.SigningAlgorithm, string(pqc.MLKEM768))
+	req.Authorization = approveWorkerMint(t, approval, gate, requestID)
+	record, err := signer.MintPairedKEM(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
 }
 
 // The data half of a KEM re-wrap moves every envelope of the fenced
@@ -44,37 +47,22 @@ func (c custodyDouble) VerifyDataKey(ctx context.Context, handle string, ct, wra
 // completion appends nothing and changes nothing.
 func TestKEMRewrapMovesRegisteredDataKeysWithReceipts(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cs.Close)
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = log.Close() }()
+	cs, log := openWorkerSource(t)
 	repo := pcasstore.New(cs)
-	custody, err := kemcustody.NewStore("", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	custody, approval := serveProductionSigner(t)
 	const identity = "spiffe://qa.local/kem-data-rewrap"
+	mintWorkerPair(t, custody, approval, identity, "bootstrap-custody", 0)
 	predHandle := succession.TenantKEMKeyHandle(tenantA, identity, 1)
 	succHandle := succession.TenantKEMKeyHandle(tenantA, identity, 2)
 	protoAlg := pqc.KEMAlgorithmToProto(crypto.Algorithm("ML-KEM-768"))
 	if protoAlg == signing.KEMAlgorithm(0) {
 		t.Fatal("ML-KEM-768 has no proto algorithm")
 	}
-	_, predPub, err := custody.GenerateSuccessorKEM(ctx, predHandle, protoAlg)
+	predKey, err := custody.GenerateSuccessorKEM(ctx, predHandle, protoAlg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := custody.GenerateSuccessorKEM(ctx, succHandle, protoAlg); err != nil {
+	if _, err := custody.GenerateSuccessorKEM(ctx, succHandle, protoAlg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -82,7 +70,7 @@ func TestKEMRewrapMovesRegisteredDataKeysWithReceipts(t *testing.T) {
 	deks := map[string][]byte{"backup:a": []byte("data-key-for-backup-a-32-bytes!!"), "backup:b": []byte("data-key-for-backup-b-32-bytes!!")}
 	register := func(ref string, dek []byte) {
 		t.Helper()
-		ct, ss, err := pqc.Encapsulate(crypto.PublicKey{Algorithm: crypto.Algorithm("ML-KEM-768"), DER: predPub})
+		ct, ss, err := pqc.Encapsulate(crypto.PublicKey{Algorithm: crypto.Algorithm("ML-KEM-768"), DER: predKey.PublicDER})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +124,7 @@ func TestKEMRewrapMovesRegisteredDataKeysWithReceipts(t *testing.T) {
 	}
 	keyReady, err := succession.Encode(succession.KEMRewrapRecordedV1{
 		TenantID: tenantA, IdentityID: identity, Epoch: 2, RequestID: requestID, RequestDigest: requestDigest,
-		RecordJSON: []byte(`{}`), Stages: stages,
+		RecordJSON: mintWorkerPair(t, custody, approval, identity, requestID, 1), Stages: stages,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +134,7 @@ func TestKEMRewrapMovesRegisteredDataKeysWithReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.ApplyKEMPairedKeyReady(ctx, recordedKeyReady); err != nil {
+	if err := repo.ApplyKEMRewrapRecordEvent(ctx, recordedKeyReady); err != nil {
 		t.Fatal(err)
 	}
 	if complete, err := repo.RewrapComplete(ctx, tenantA, identity, 1); err != nil || complete {
@@ -156,7 +144,7 @@ func TestKEMRewrapMovesRegisteredDataKeysWithReceipts(t *testing.T) {
 	// N0277: one envelope per page, so the stage crosses page boundaries and
 	// still moves every envelope and counts them all in its receipt.
 	t.Cleanup(orchestrator.SetKEMRewrapPageSizeForTest(1))
-	worker := orchestrator.NewBreadthWorker(cs, custodyDouble{store: custody}, log)
+	worker := orchestrator.NewBreadthWorker(cs, custody, log)
 	if err := worker.RewrapDataKeysForTest(ctx, tenantA, identity, 1, stages, requestID, requestDigest, inventory, false); err != nil {
 		t.Fatalf("rewrap data keys: %v", err)
 	}
@@ -223,20 +211,8 @@ func TestKEMRewrapMovesRegisteredDataKeysWithReceipts(t *testing.T) {
 // attested that the predecessor epoch holds no data keys.
 func TestKEMRewrapEmptyStageNeedsAttestation(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cs.Close)
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = log.Close() }()
+	cs, log := openWorkerSource(t)
+	custody, approval := serveProductionSigner(t)
 	repo := pcasstore.New(cs)
 	const requestID = "kem-empty-stage-request"
 	requestDigest := crypto.SHA256Sum([]byte("empty"))
@@ -263,7 +239,7 @@ func TestKEMRewrapEmptyStageNeedsAttestation(t *testing.T) {
 		}
 		keyReady, err := succession.Encode(succession.KEMRewrapRecordedV1{
 			TenantID: tenantA, IdentityID: identity, Epoch: 1, RequestID: requestID + stage, RequestDigest: requestDigest,
-			RecordJSON: []byte(`{}`), Stages: []string{stage},
+			RecordJSON: mintWorkerPair(t, custody, approval, identity, requestID+stage, 0), Stages: []string{stage},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -273,10 +249,10 @@ func TestKEMRewrapEmptyStageNeedsAttestation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.ApplyKEMPairedKeyReady(ctx, recordedReady); err != nil {
+		if err := repo.ApplyKEMRewrapRecordEvent(ctx, recordedReady); err != nil {
 			t.Fatal(err)
 		}
-		worker := orchestrator.NewBreadthWorker(cs, custodyDouble{}, log)
+		worker := orchestrator.NewBreadthWorker(cs, emptyStageCustody{}, log)
 		if err := worker.RewrapDataKeysForTest(ctx, tenantA, identity, 0, []string{stage}, requestID+stage, requestDigest, 0, attested); err != nil {
 			t.Fatalf("stage %s: %v", stage, err)
 		}

@@ -10,7 +10,8 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	coreorch "trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
@@ -18,6 +19,17 @@ import (
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
 	"trstctl.com/trstctl/internal/tenantview"
 )
+
+func openWorkerSource(t *testing.T) (*corestore.Store, *events.Log) {
+	t.Helper()
+	st := workerDB.Open(t)
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, _ := source.Open(t, pcasstore.AuthorityProjectionOptions(st)...)
+	if err := coreorch.NewOrchestrator(log, st, nil).RegisterTenant(t.Context(), tenantA, "Succession customer", "register"); err != nil {
+		t.Fatal(err)
+	}
+	return st, log
+}
 
 // C0543 (M0067): a queued KEM re-wrap request names its inventory snapshot by
 // the tenant's keyed reference. The worker resolves it to the raw position only
@@ -27,20 +39,7 @@ import (
 // in its version 1 form and digest).
 func TestKEMRewrapRequestBindsTheInventoryByReference(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cs.Close)
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = log.Close() }()
+	cs, log := openWorkerSource(t)
 	worker := orchestrator.NewBreadthWorker(cs, nil, log)
 	stages := []string{"default"}
 	const raw = uint64(7_654_321)

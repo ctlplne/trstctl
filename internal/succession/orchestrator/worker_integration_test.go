@@ -6,14 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/signing"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
@@ -33,14 +34,7 @@ func TestINT03_RequestWorker_EndToEnd(t *testing.T) {
 
 	// Real core store + PCAS migrations (succession_records, identity_algorithm_epoch,
 	// outbox).
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatalf("core open: %v", err)
-	}
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	cs := workerDB.Open(t)
 
 	// Real isolated signer with the production minter attached, over UDS. Its custody
 	// resolves predecessors and PERSISTS successors under their per-epoch handles.
@@ -114,7 +108,33 @@ func registerWorkerFixtureGenesis(t *testing.T, cs *corestore.Store, id string, 
 	}
 }
 
-func reqPayload(t *testing.T, authority crypto.Signer, requestID, identityID string, alg crypto.Algorithm, predecessorEpoch uint64) []byte {
+func approveWorkerMint(t *testing.T, authority []byte, req signing.MintRequest, nonce string) []byte {
+	t.Helper()
+	payload, err := json.Marshal(minter.AuthorizationToken{
+		IdentityID: req.IdentityID, TenantID: req.TenantID,
+		PredecessorCustody:       "signer",
+		AssertedPredecessorEpoch: req.AssertedPredecessorEpoch,
+		TargetAlgorithm:          req.TargetAlgorithm, ParamsDigest: minter.RequestParamsDigest(req),
+		Nonce: nonce,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, err := crypto.SignEd25519(authority, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := json.Marshal(struct {
+		Payload json.RawMessage `json:"payload"`
+		Sig     []byte          `json:"sig"`
+	}{payload, signature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return approval
+}
+
+func reqPayload(t *testing.T, authority []byte, requestID, identityID string, alg crypto.Algorithm, predecessorEpoch uint64) []byte {
 	t.Helper()
 	var approval []byte
 	if authority != nil {
@@ -123,20 +143,7 @@ func reqPayload(t *testing.T, authority crypto.Signer, requestID, identityID str
 			PredecessorHandle:        succession.TenantKeyHandle(tenantA, identityID, predecessorEpoch),
 			AssertedPredecessorEpoch: predecessorEpoch, TargetAlgorithm: alg, PolicyRef: "policy:1",
 		}
-		payload, err := json.Marshal(minter.AuthorizationToken{
-			IdentityID: req.IdentityID, TenantID: req.TenantID,
-			PredecessorCustody:       "signer",
-			AssertedPredecessorEpoch: req.AssertedPredecessorEpoch,
-			TargetAlgorithm:          req.TargetAlgorithm, ParamsDigest: minter.RequestParamsDigest(req),
-			Nonce: requestID,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		approval, err = minter.SignEnvelope(authority, payload)
-		if err != nil {
-			t.Fatal(err)
-		}
+		approval = approveWorkerMint(t, authority, req, requestID)
 	}
 	b, _ := json.Marshal(struct {
 		RequestID       string          `json:"request_id"`
@@ -198,49 +205,43 @@ func assertChainLen(t *testing.T, cs *corestore.Store, id string, want int) {
 	}
 }
 
-// serveProductionSigner runs an isolated signer with the production minter attached
-// over UDS and returns a connected control-plane client.
-func serveProductionSigner(t *testing.T) (*signing.Client, crypto.Signer) {
+// serveProductionSigner starts the shipped signer child with durable key custody
+// and the operator's public approval authority. Only the test operator signs
+// approvals. All succession and KEM private key operations go over its socket.
+func serveProductionSigner(t *testing.T) (*signing.Client, []byte) {
 	t.Helper()
-	authority, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "trstctl-signer")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "trstctl.com/trstctl/cmd/trstctl-signer")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build signer: %v\n%s", err, output)
+	}
+	private, public, err := crypto.GenerateEd25519KeyPEM()
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := signerwiring.NewProductionMinter(signerwiring.Config{SignerID: "trstctl-signer-test", DualControlAuthorityPubDER: authority.Public().DER})
+	t.Cleanup(func() { secret.Wipe(private) })
+	keys := filepath.Join(dir, "keys")
+	if err := os.Mkdir(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keys, signerwiring.DualControlAuthorityFile), public, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The platform UDS path bound can be shorter than t.TempDir plus a test name.
+	socketDir, err := os.MkdirTemp("", "pcas-sgn")
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := signing.NewServer(signing.WithSuccessionMinter(m))
-
-	dir, err := os.MkdirTemp("", "pcas-sgn")
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	args := []string{"--keystore", keys, "--kek", filepath.Join(dir, "kek"), "--auth-secret", filepath.Join(dir, "sign-auth")}
+	if runtime.GOOS != "linux" {
+		args = append(args, "--allow-insecure-dev-nonlinux")
+	}
+	client, stop, err := signing.StartChild(t.Context(), binary, filepath.Join(socketDir, "s.sock"), args...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "s.sock")
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	// The signer warms its weak-key tables when it starts serving, and its
-	// first EC key check waits for them: about 3 s a curve under the race
-	// detector (0.4 s without), more on a loaded CI runner, which ran out the
-	// client's 10 s per-call deadline (CI-L12). Build them before the signer
-	// serves, outside any call's deadline.
-	crypto.WarmWeakKeyChecks()
-	go func() {
-		_ = signing.ServeServerWithOptions(ctx, sock, svc, signing.ServeOptions{AllowInsecureDevNonLinux: runtime.GOOS != "linux"})
-	}()
-
-	client, err := signing.Dial(sock)
-	if err != nil {
-		t.Fatalf("dial signer: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	deadline := time.Now().Add(8 * time.Second)
-	for !client.Healthy(context.Background()) {
-		if time.Now().After(deadline) {
-			t.Fatal("signer did not become healthy in time")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return client, authority
+	t.Cleanup(stop)
+	return client, private
 }

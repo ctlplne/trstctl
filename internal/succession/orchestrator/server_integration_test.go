@@ -6,12 +6,9 @@ import (
 	"context"
 	"testing"
 
-	pcasstore "trstctl.com/trstctl/internal/succession/store"
-
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/editionseam"
 	coreorch "trstctl.com/trstctl/internal/orchestrator"
-	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/orchestrator"
 )
@@ -24,14 +21,7 @@ import (
 // INT-03 worker (the same path the running server drives on a queued request).
 func TestINT04_LicensedOutboxFactory_DrivesMint(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatalf("core open: %v", err)
-	}
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	cs := workerDB.Open(t)
 
 	client, authority := serveProductionSigner(t)
 	const id = "spiffe://d/int04"
@@ -79,14 +69,7 @@ func TestINT04_LicensedOutboxFactory_DrivesMint(t *testing.T) {
 // silently succeeding.
 func TestINT04_FailsClosedWithoutSigner(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatalf("core open: %v", err)
-	}
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	cs := workerDB.Open(t)
 	fixtureKey, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)

@@ -6,10 +6,7 @@ import (
 	"context"
 	"testing"
 
-	pcasstore "trstctl.com/trstctl/internal/succession/store"
-
 	"trstctl.com/trstctl/internal/crypto"
-	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession/minter"
 	"trstctl.com/trstctl/internal/succession/orchestrator"
 )
@@ -20,14 +17,7 @@ import (
 // outbox row exist (PCAS-claim-6 / INV-4, the crash-recovery limb, PCAS-12).
 func TestCrashRecovery_ExactlyOnce(t *testing.T) {
 	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatalf("core open: %v", err)
-	}
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	cs := workerDB.Open(t)
 	be := crypto.NewSoftwareBackend()
 	pred, err := be.GenerateKey(crypto.ECDSAP256)
 	if err != nil {

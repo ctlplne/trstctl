@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"sync"
@@ -25,6 +26,9 @@ import (
 // Databases gives each test a separately migrated database. A package's TestMain
 // uses Run so fuzz-only and parser-only invocations start no database at all.
 type Databases struct {
+	// ExtraMigrations installs the projections used by the package under test.
+	ExtraMigrations []fs.FS
+
 	once  sync.Once
 	root  string
 	admin string
@@ -124,6 +128,9 @@ func (db *Databases) NewDatabase(t testing.TB) func() *store.Store {
 			t.Fatal("cannot open the isolated test database")
 		}
 		t.Cleanup(st.Close)
+		for _, migrations := range db.ExtraMigrations {
+			st.WithExtraMigrations(migrations)
+		}
 		if err := st.Migrate(t.Context()); err != nil {
 			t.Fatal(err)
 		}

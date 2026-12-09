@@ -5,17 +5,12 @@ package orchestrator_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
-	"math"
-	"net"
+	"io/fs"
 	"os"
 	"sync"
 	"testing"
-	"time"
 
-	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
-
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -27,55 +22,9 @@ import (
 
 const tenantA = "11111111-1111-1111-1111-111111111111"
 
-var testDSN string
+var workerDB = serving.Databases{ExtraMigrations: []fs.FS{pcasstore.MigrationsFS()}}
 
-func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "trstctl-pcas-orch-pg")
-	if err != nil {
-		panic(err)
-	}
-	port, err := freePort()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "embedded postgres port:", err)
-		_ = os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V16).Port(port).
-		RuntimePath(dir + "/rt").DataPath(dir + "/data").BinariesPath(dir + "/bin").
-		Logger(io.Discard).StartTimeout(60 * time.Second))
-	if err := pg.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "embedded postgres start:", err)
-		_ = os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	testDSN = fmt.Sprintf("postgres://postgres:postgres@localhost:%d/postgres", port)
-	code := m.Run()
-	_ = pg.Stop()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
-}
-
-// freePort reserves an ephemeral TCP port and returns it in the uint32 form the
-// embedded-postgres config expects, so no narrowing conversion is needed at the
-// call site. It fails closed if the kernel ever hands back a port outside the
-// 16-bit TCP port range.
-func freePort() (uint32, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, fmt.Errorf("listen on ephemeral port: %w", err)
-	}
-	defer func() { _ = l.Close() }()
-	addr, ok := l.Addr().(*net.TCPAddr)
-	if !ok {
-		return 0, fmt.Errorf("listen on ephemeral port: unexpected address type %T", l.Addr())
-	}
-	p := addr.Port
-	if p < 0 || p > math.MaxUint16 {
-		return 0, fmt.Errorf("listen on ephemeral port: port %d out of range", p)
-	}
-	return uint32(p), nil
-}
+func TestMain(m *testing.M) { os.Exit(workerDB.Run(m)) }
 
 type mapResolver map[string]crypto.Signer
 
@@ -122,15 +71,7 @@ func (c *countingMinter) MintSuccessor(ctx context.Context, req signing.MintRequ
 
 func setup(t *testing.T) (*orchestrator.Orchestrator, *countingMinter, *corestore.Store) {
 	t.Helper()
-	ctx := context.Background()
-	cs, err := corestore.Open(ctx, testDSN)
-	if err != nil {
-		t.Fatalf("core open: %v", err)
-	}
-	cs.WithExtraMigrations(pcasstore.MigrationsFS())
-	if err := cs.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	cs := workerDB.Open(t)
 	be := crypto.NewSoftwareBackend()
 	pred, err := be.GenerateKey(crypto.ECDSAP256)
 	if err != nil {
