@@ -131,4 +131,26 @@ for want in "required contexts drifted" "enforce admins" "linear history" "force
 	fi
 done
 
+# GitHub's classic protection endpoint can return 404 on a branch with a
+# ruleset. A missing policy is a failed observation, including when the
+# caller reuses a receipt path that previously held a passing result.
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/gh" <<'SH'
+#!/usr/bin/env sh
+echo 'gh: Branch not protected (HTTP 404)' >&2
+exit 1
+SH
+chmod +x "$tmp/bin/gh"
+if PATH="$tmp/bin:$PATH" TRSTCTL_BRANCH_PROTECTION_ROOT="$tmp" \
+    TRSTCTL_BRANCH_PROTECTION_REPO="example/project" \
+    TRSTCTL_BRANCH_PROTECTION_RECEIPT="$tmp/branch-protection-drift-receipt.json" \
+    "$script_dir/verify-branch-protection.sh"; then
+    echo "expected an unavailable policy to fail" >&2
+    exit 1
+fi
+jq -e '.status == "failed" and
+    .live.repository == "example/project" and .live.branch == "main" and
+    (.live.read_error | length > 0) and (.live | has("required_status_checks") | not) and
+    (.policy.required_status_checks.contexts | length == 2)' "$tmp/branch-protection-drift-receipt.json" >/dev/null
+
 echo "ok: verify-branch-protection self-test"

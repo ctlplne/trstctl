@@ -12,54 +12,6 @@ if ! command -v jq >/dev/null 2>&1; then
 	exit 2
 fi
 
-policy_json="$(jq -c . "$policy")"
-if [ -n "${TRSTCTL_BRANCH_PROTECTION_LIVE_JSON:-}" ]; then
-	live_json="$(jq -c . "$TRSTCTL_BRANCH_PROTECTION_LIVE_JSON")"
-	# A file read is offline evidence: it names a repository only when the
-	# caller says whose export it is, never the runner's GITHUB_REPOSITORY.
-	repo="${TRSTCTL_BRANCH_PROTECTION_REPO:-}"
-else
-	if [ -z "$repo" ]; then
-		echo "GITHUB_REPOSITORY or TRSTCTL_BRANCH_PROTECTION_REPO is required" >&2
-		exit 2
-	fi
-	live_json="$(gh api "repos/${repo}/branches/${branch}/protection")"
-fi
-
-policy_contexts="$(jq -r '.required_status_checks.contexts[]' <<<"$policy_json" | sort)"
-live_contexts="$(jq -r '.required_status_checks.contexts[]' <<<"$live_json" | sort)"
-
-fail=0
-if [ "$policy_contexts" != "$live_contexts" ]; then
-	echo "branch protection required contexts drifted from .github/branch-protection.json" >&2
-	diff -u <(printf '%s\n' "$policy_contexts") <(printf '%s\n' "$live_contexts") >&2 || true
-	fail=1
-fi
-
-check_bool() {
-	local label="$1"
-	local policy_expr="$2"
-	local live_expr="$3"
-	local want live
-	want="$(jq -r "$policy_expr" <<<"$policy_json")"
-	live="$(jq -r "$live_expr" <<<"$live_json")"
-	if [ "$want" != "$live" ]; then
-		echo "branch protection ${label} drifted: policy=${want} live=${live}" >&2
-		fail=1
-	fi
-}
-
-check_bool "strict status checks" '.required_status_checks.strict' '.required_status_checks.strict'
-check_bool "enforce admins" '.enforce_admins' '.enforce_admins.enabled'
-check_bool "code-owner reviews" '.required_pull_request_reviews.require_code_owner_reviews' '.required_pull_request_reviews.require_code_owner_reviews'
-check_bool "stale review dismissal" '.required_pull_request_reviews.dismiss_stale_reviews' '.required_pull_request_reviews.dismiss_stale_reviews'
-check_bool "last-push approval" '.required_pull_request_reviews.require_last_push_approval' '.required_pull_request_reviews.require_last_push_approval'
-check_bool "review count" '.required_pull_request_reviews.required_approving_review_count' '.required_pull_request_reviews.required_approving_review_count'
-check_bool "linear history" '.required_linear_history' '.required_linear_history.enabled'
-check_bool "force pushes" '.allow_force_pushes' '.allow_force_pushes.enabled'
-check_bool "branch deletion" '.allow_deletions' '.allow_deletions.enabled'
-check_bool "conversation resolution" '.required_conversation_resolution' '.required_conversation_resolution.enabled'
-
 write_receipt() {
 	local status="$1"
 	[ -n "$receipt" ] || return 0
@@ -69,6 +21,7 @@ write_receipt() {
 	jq -n \
 		--arg generated_at "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
 		--arg status "$status" \
+		--arg read_error "${2:-}" \
 		--arg verifier "scripts/ci/verify-branch-protection.sh" \
 		--arg policy_path "$policy" \
 		--arg repository "${repo:-offline}" \
@@ -132,9 +85,63 @@ write_receipt() {
 				allow_deletions: $live_allow_deletions,
 				required_conversation_resolution: $live_conversation_resolution
 			}
-		}' >"$tmp"
+		} | if $read_error != "" then .live = {repository: $repository, branch: $branch, read_error: $read_error} else . end' >"$tmp"
 	mv "$tmp" "$receipt"
 }
+
+policy_json="$(jq -c . "$policy")"
+if [ -n "${TRSTCTL_BRANCH_PROTECTION_LIVE_JSON:-}" ]; then
+	live_json="$(jq -c . "$TRSTCTL_BRANCH_PROTECTION_LIVE_JSON")"
+	# A file read is offline evidence: it names a repository only when the
+	# caller says whose export it is, never the runner's GITHUB_REPOSITORY.
+	repo="${TRSTCTL_BRANCH_PROTECTION_REPO:-}"
+else
+	if [ -z "$repo" ]; then
+		echo "GITHUB_REPOSITORY or TRSTCTL_BRANCH_PROTECTION_REPO is required" >&2
+		exit 2
+	fi
+	if ! live_json="$(gh api "repos/${repo}/branches/${branch}/protection")"; then
+		# The policy was never observed. Preserve the failed lookup for the
+		# always-upload step without treating absent values as live settings.
+		live_json=null
+		write_receipt "failed" "GitHub did not return the classic branch-protection policy"
+		exit 1
+	fi
+fi
+
+policy_contexts="$(jq -r '.required_status_checks.contexts[]' <<<"$policy_json" | sort)"
+live_contexts="$(jq -r '.required_status_checks.contexts[]' <<<"$live_json" | sort)"
+
+fail=0
+if [ "$policy_contexts" != "$live_contexts" ]; then
+	echo "branch protection required contexts drifted from .github/branch-protection.json" >&2
+	diff -u <(printf '%s\n' "$policy_contexts") <(printf '%s\n' "$live_contexts") >&2 || true
+	fail=1
+fi
+
+check_bool() {
+	local label="$1"
+	local policy_expr="$2"
+	local live_expr="$3"
+	local want live
+	want="$(jq -r "$policy_expr" <<<"$policy_json")"
+	live="$(jq -r "$live_expr" <<<"$live_json")"
+	if [ "$want" != "$live" ]; then
+		echo "branch protection ${label} drifted: policy=${want} live=${live}" >&2
+		fail=1
+	fi
+}
+
+check_bool "strict status checks" '.required_status_checks.strict' '.required_status_checks.strict'
+check_bool "enforce admins" '.enforce_admins' '.enforce_admins.enabled'
+check_bool "code-owner reviews" '.required_pull_request_reviews.require_code_owner_reviews' '.required_pull_request_reviews.require_code_owner_reviews'
+check_bool "stale review dismissal" '.required_pull_request_reviews.dismiss_stale_reviews' '.required_pull_request_reviews.dismiss_stale_reviews'
+check_bool "last-push approval" '.required_pull_request_reviews.require_last_push_approval' '.required_pull_request_reviews.require_last_push_approval'
+check_bool "review count" '.required_pull_request_reviews.required_approving_review_count' '.required_pull_request_reviews.required_approving_review_count'
+check_bool "linear history" '.required_linear_history' '.required_linear_history.enabled'
+check_bool "force pushes" '.allow_force_pushes' '.allow_force_pushes.enabled'
+check_bool "branch deletion" '.allow_deletions' '.allow_deletions.enabled'
+check_bool "conversation resolution" '.required_conversation_resolution' '.required_conversation_resolution.enabled'
 
 if [ "$fail" -ne 0 ]; then
 	write_receipt "failed"
