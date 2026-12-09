@@ -827,7 +827,7 @@ func (l *Log) rewriteStoredGeneration(
 	externallyPrepared := false
 	sourceRestored := false
 	cleanupBeforeActivation := func(cause error) error {
-		if errors.Is(cause, errRewriteTestCrash) {
+		if errors.Is(cause, errRewriteTestCrash) || errors.Is(cause, errRewriteSourceChanged) {
 			return cause
 		}
 		if activated || externallyPrepared || sourceRestored {
@@ -859,7 +859,7 @@ func (l *Log) rewriteStoredGeneration(
 			frozenCfg.Metadata, operationID, rewriteRoleSource, rewritePhaseFrozen,
 			sourceName, targetName, tenantID, sourceGeneration,
 		)
-		source, err = l.js.UpdateStream(ctx, frozenCfg)
+		source, err = l.freezeRewriteSource(ctx, sourceCfg, frozenCfg)
 		if err != nil {
 			return fmt.Errorf("events: freeze rewrite source: %w", err)
 		}
@@ -1083,6 +1083,52 @@ func (l *Log) rewriteStoredGeneration(
 		return changed, cleanupBeforeActivation(err)
 	}
 	return changed, nil
+}
+
+// A different configuration cannot be rolled back using this operation's restore point.
+var errRewriteSourceChanged = errors.New("events: rewrite source configuration changed during freeze")
+
+// freezeRewriteSource runs under the cutover lock. A broker request timeout
+// leaves its effect unknown. Look up the stream by name on the broker before
+// accepting the freeze or sending the same absolute configuration once more.
+func (l *Log) freezeRewriteSource(ctx context.Context, staged, frozen jetstream.StreamConfig) (jetstream.Stream, error) {
+	for attempt := 0; ; attempt++ {
+		stream, err := l.js.UpdateStream(ctx, frozen)
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return stream, err
+		}
+		current, readErr := l.js.Stream(ctx, frozen.Name)
+		if readErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("read freeze outcome: %w", readErr))
+		}
+		// Stream fetched a private, fresh info reply. Match all caller-owned
+		// fields, including subjects, transform, generation and operation ID.
+		info := current.CachedInfo()
+		if info == nil {
+			return nil, errors.Join(err, errors.New("broker returned no freeze configuration"))
+		}
+		actual, digestErr := rewriteAuthorizedConfigDigest(info.Config)
+		if digestErr != nil {
+			return nil, digestErr
+		}
+		want, digestErr := rewriteAuthorizedConfigDigest(frozen)
+		if digestErr != nil {
+			return nil, digestErr
+		}
+		if actual == want {
+			return current, nil
+		}
+		prior, digestErr := rewriteAuthorizedConfigDigest(staged)
+		if digestErr != nil {
+			return nil, digestErr
+		}
+		if actual != prior {
+			return nil, errors.Join(err, errRewriteSourceChanged)
+		}
+		if attempt == 1 {
+			return nil, err
+		}
+	}
 }
 
 func validateRewriteSourceConfig(cfg jetstream.StreamConfig) error {

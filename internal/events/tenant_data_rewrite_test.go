@@ -483,6 +483,99 @@ func TestTenantKeyDomainRewriteCapturesConcurrentAppendAtItsOriginalSequence(t *
 	}
 }
 
+// freezeReplyLoss leaves the real broker in its actual before- or after-update
+// state while the caller sees the same deadline error for both outcomes.
+type freezeReplyLoss struct {
+	jetstream.JetStream
+	dropRequests      int
+	loseReplyOn       int
+	reviseDescription bool
+	attempts          int
+}
+
+func (j *freezeReplyLoss) UpdateStream(ctx context.Context, cfg jetstream.StreamConfig) (jetstream.Stream, error) {
+	if cfg.Metadata[rewriteMetadataPhase] != string(rewritePhaseFrozen) ||
+		cfg.Metadata[rewriteMetadataRole] != rewriteRoleSource {
+		return j.JetStream.UpdateStream(ctx, cfg)
+	}
+	j.attempts++
+	if j.attempts <= j.dropRequests {
+		return nil, context.DeadlineExceeded
+	}
+	if j.reviseDescription {
+		cfg.Description = "operator revised the stream description"
+	}
+	stream, err := j.JetStream.UpdateStream(ctx, cfg)
+	if err != nil || j.attempts != j.loseReplyOn {
+		return stream, err
+	}
+	return nil, context.DeadlineExceeded
+}
+
+func TestTenantKeyDomainRewriteResolvesFreezeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		dropRequests      int
+		loseReplyOn       int
+		reviseDescription bool
+		attempts          int
+		wantErr           error
+	}{
+		{name: "applied but reply lost", loseReplyOn: 1, attempts: 1},
+		{name: "request did not arrive", dropRequests: 1, attempts: 2},
+		{name: "retry applied but reply lost", dropRequests: 1, loseReplyOn: 2, attempts: 2},
+		{name: "neither request arrived", dropRequests: 2, attempts: 2, wantErr: context.DeadlineExceeded},
+		{name: "operator configuration changed", reviseDescription: true, loseReplyOn: 1, attempts: 1, wantErr: errRewriteSourceChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			log, err := openRewriteLog(t, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = log.Close() }()
+			const tenant = "11111111-1111-1111-1111-111111111111"
+			if _, err := log.Append(ctx, Event{ID: "target", Type: "fixture.opaque.rewrite",
+				TenantID: tenant, Data: []byte(`{"opaque":"deployment-ciphertext"}`)}); err != nil {
+				t.Fatal(err)
+			}
+			broker := &freezeReplyLoss{JetStream: log.js, dropRequests: tc.dropRequests, loseReplyOn: tc.loseReplyOn, reviseDescription: tc.reviseDescription}
+			log.js = broker
+			changed, err := log.RewriteTenantData(ctx, tenant, func(_ string, _ int, data []byte) ([]byte, bool, error) {
+				return bytes.ReplaceAll(data, []byte("deployment"), []byte("tenant")), true, nil
+			}, rewriteProofOptions(t)...)
+			if !errors.Is(err, tc.wantErr) || broker.attempts != tc.attempts {
+				t.Fatalf("freeze attempted %d times, err %v; want %d, %v", broker.attempts, err, tc.attempts, tc.wantErr)
+			}
+			if tc.wantErr != nil {
+				if changed != 0 {
+					t.Fatalf("reported %d rewritten events after a failed freeze", changed)
+				}
+				source, err := broker.Stream(ctx, streamName)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := source.CachedInfo().Config
+				if tc.reviseDescription {
+					if cfg.Description != "operator revised the stream description" || cfg.Metadata[rewriteMetadataPhase] != string(rewritePhaseFrozen) {
+						t.Fatal("an unrecognized configuration was overwritten")
+					}
+				} else if cfg.Metadata[rewriteMetadataOperation] != "" {
+					t.Fatal("the known, unmodified staging source was not restored")
+				}
+				return
+			}
+			if changed != 1 {
+				t.Fatalf("rewrote %d events, want one", changed)
+			}
+			event, found, err := log.EventByID(ctx, "target")
+			if err != nil || !found || string(event.Data) != `{"opaque":"tenant-ciphertext"}` {
+				t.Fatalf("active event after rewrite = %s, found %v, err %v", event.Data, found, err)
+			}
+		})
+	}
+}
+
 func TestTenantKeyDomainRewriteCrashAfterFreezeRecoversUnchangedSource(t *testing.T) {
 	ctx := context.Background()
 	storeDir := t.TempDir()
