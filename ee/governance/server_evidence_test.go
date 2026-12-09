@@ -9,9 +9,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/assurance"
@@ -21,8 +21,13 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	adcsdiscovery "trstctl.com/trstctl/internal/discovery/adcs"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/graph"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -30,6 +35,67 @@ const (
 	servedTenantA = "11111111-1111-1111-1111-111111111111"
 	servedTenantB = "22222222-2222-2222-2222-222222222222"
 )
+
+var governanceDatabases serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(governanceDatabases.Run(m)) }
+
+func TestSignedPackReferencesCurrentPolicyDecisionForEachTenant(t *testing.T) {
+	ctx := t.Context()
+	st := governanceDatabases.Open(t)
+	log, _ := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}).Open(t)
+	orch := orchestrator.NewOrchestrator(log, st, nil)
+	engine, err := policy.New(policy.Config{Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(signer.Destroy)
+	trustedKey := signer.Public().DER
+	history := audit.NewService(log, nil)
+	service, err := NewFactory()(server.GovernanceFactoryDeps{Store: st, Audit: history, Signer: signer})
+	if err != nil || service == nil {
+		t.Fatalf("assemble evidence exporter: %v", err)
+	}
+
+	decisions := make(map[string]string)
+	for _, tenant := range []string{servedTenantA, servedTenantB} {
+		if err := orch.RegisterTenant(ctx, tenant, "Evidence customer", "register"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := engine.Evaluate(ctx, policy.Input{TenantID: tenant, Action: policy.ActionRevoke}); err != nil {
+			t.Fatal(err)
+		}
+		records, err := history.Search(ctx, audit.Query{TenantID: tenant, Types: []string{"policy.decision"}})
+		if err != nil || len(records) != 1 || records[0].ID == "" {
+			t.Fatalf("policy decision history for %s: %d records, %v", tenant, len(records), err)
+		}
+		decisions[tenant] = records[0].ID
+	}
+	for tenant := range decisions {
+		pack, err := service.ExportEvidencePack(ctx, tenant, "soc2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, err := Verify(pack.SignedExport, trustedKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report Report
+		if err := json.Unmarshal(payload, &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.TenantID != tenant {
+			t.Fatalf("signed manifest tenant=%s, want %s", report.TenantID, tenant)
+		}
+		for owner, eventID := range decisions {
+			assertReportIncludesEventID(t, report, eventID, owner == tenant)
+		}
+	}
+}
 
 // TestEvidencePackServedTenantScopedExactClaimsAUD76 proves the production
 // route, authz guard, audit query, control evaluator, signed envelope, and
