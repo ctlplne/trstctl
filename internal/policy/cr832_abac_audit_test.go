@@ -6,23 +6,18 @@ import (
 	"encoding/json"
 	"testing"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/policy"
 )
 
 func TestCR832ABACDecisionAuditsEvaluatedResourceScope(t *testing.T) {
-	log, err := events.Open(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, events.WithFixtureAppendAdmission())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := policyDatabases.TenantLog(t, policyAuditTenant)
 	engine, err := policy.NewABAC(policy.ABACConfig{Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = engine.EvaluateDeny(t.Context(), policy.ABACInput{
-		TenantID:   "11111111-1111-1111-1111-111111111111",
+		TenantID:   policyAuditTenant,
 		Permission: "certs:issue", Actor: "fixture-issuer",
 		Resource: map[string]string{"profile": "tls-prod", "issuer": "ca-one", "project": "prod"},
 	})
@@ -33,6 +28,9 @@ func TestCR832ABACDecisionAuditsEvaluatedResourceScope(t *testing.T) {
 	err = log.Replay(t.Context(), 1, func(e events.Event) error {
 		if e.Type != "policy.abac.decision" {
 			return nil
+		}
+		if e.TenantID != policyAuditTenant {
+			t.Fatalf("decision belongs to tenant %q", e.TenantID)
 		}
 		seen = true
 		var payload struct {

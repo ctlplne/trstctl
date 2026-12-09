@@ -4,12 +4,14 @@ package mdmevidence_test
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/mdmevidence"
 	"trstctl.com/trstctl/internal/protocols/scep"
 )
@@ -54,13 +56,13 @@ func TestLatestSCEPAttemptRequiresEnrollmentAuthority(t *testing.T) {
 	}
 }
 
+var deviceDatabases serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(deviceDatabases.Run(m)) }
+
 func TestLoadSerialsKeepsDeviceEvidenceSeparate(t *testing.T) {
-	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
 	const tenant = "11111111-1111-4111-8111-111111111111"
+	log := deviceDatabases.TenantLog(t, tenant)
 	for _, row := range []struct{ serial, certificate string }{
 		{"DEVICE-A", "a1"}, {"DEVICE-B", "b2"}, {"DEVICE-C", "c3"},
 	} {

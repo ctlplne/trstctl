@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/mdmevidence"
 	"trstctl.com/trstctl/internal/protocols/scep"
 )
 
@@ -218,6 +219,12 @@ func TestSCEPEmitsCorrelatableImmutableAttemptEvidence(t *testing.T) {
 	if !ok || issued.TransactionID != request.TransactionID || issued.DeviceSerial != request.DeviceSerial ||
 		issued.Outcome != "ok" || issued.CertificateSerial == "" || issued.CertificateFingerprint == "" || issued.CertificateNotAfter.IsZero() {
 		t.Fatalf("issuance evidence = %+v, present=%v; want minted-certificate identity and expiry", issued, ok)
+	}
+	trace, found, err := mdmevidence.Latest(t.Context(), log, scepAuditTenant, 0, request.DeviceSerial)
+	if err != nil || !found || trace.Request == nil || trace.Issuance == nil ||
+		trace.TransactionID != request.TransactionID || trace.CertificateSerial != issued.CertificateSerial ||
+		trace.CertificateFingerprint != issued.CertificateFingerprint || !trace.CertificateNotAfter.Equal(issued.CertificateNotAfter) {
+		t.Fatalf("device trace differs from the served issuance: trace=%+v found=%t err=%v", trace, found, err)
 	}
 }
 

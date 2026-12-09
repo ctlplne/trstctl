@@ -8,15 +8,12 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/ee/auditcompliance"
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/auditanchor"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/editionseam"
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tsa"
@@ -54,13 +51,9 @@ func (s *selectiveAnchorScopes) WithAuditRetentionScope(ctx context.Context, sco
 func TestAnchorWorkerContinuesAfterTenantFailure(t *testing.T) {
 	ctx := context.Background()
 	const next = "22222222-2222-2222-2222-222222222222"
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	_, log, orch := auditAnchorSource(t)
 	for _, tenantID := range []string{tenantA, next} {
-		if _, err := log.Append(ctx, events.Event{Type: "test.audit.issued", TenantID: tenantID, Data: []byte(`{}`)}); err != nil {
+		if err := orch.RegisterTenant(ctx, tenantID, "Audit customer", "register"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -131,19 +124,17 @@ func anchoringAuthority(t *testing.T) (*tsa.Authority, []byte) {
 func TestAnchorWorkerAnchorsGrownChainsIntoTheirOwnAuditLog(t *testing.T) {
 	ctx := context.Background()
 	const quiet = "99999999-9999-9999-9999-999999999999"
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
+	_, log, orch := auditAnchorSource(t)
+	if err := orch.RegisterTenant(ctx, tenantA, "Audit customer", "register"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = log.Close() })
-	appendRecord := func(typ string) {
+	appendOwner := func(name string) {
 		t.Helper()
-		if _, err := log.Append(ctx, events.Event{Type: typ, TenantID: tenantA, Data: []byte(`{}`)}); err != nil {
+		if _, err := orch.CreateOwner(ctx, tenantA, "team", name, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	appendRecord("test.audit.issued")
-	appendRecord("test.audit.renewed")
+	appendOwner("Platform")
 	authority, rootDER := anchoringAuthority(t)
 	ts := &switchableTSA{authority: authority}
 	svc := audit.NewService(log, nil)
@@ -160,12 +151,12 @@ func TestAnchorWorkerAnchorsGrownChainsIntoTheirOwnAuditLog(t *testing.T) {
 	if sum, err := worker.RunOnce(ctx); err != nil || sum.TenantsAnchored != 0 {
 		t.Fatalf("a pass with nothing new anchored again: %+v, %v", sum, err)
 	}
-	appendRecord("test.audit.revoked")
+	appendOwner("Security")
 	if sum, err := worker.RunOnce(ctx); err != nil || sum.TenantsAnchored != 1 {
 		t.Fatalf("a pass after new records = %+v, %v", sum, err)
 	}
 	ts.down = true
-	appendRecord("test.audit.deployed")
+	appendOwner("Engineering")
 	if _, err := worker.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), "injected authority outage") {
 		t.Fatalf("an authority outage = %v", err)
 	}
@@ -198,9 +189,6 @@ func TestAnchorWorkerAnchorsGrownChainsIntoTheirOwnAuditLog(t *testing.T) {
 
 	// The projection serves the series from the event log alone.
 	st := newAuditTestStore(t)
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "anchoring"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := projections.New(st).Project(ctx, log); err != nil {
 		t.Fatal(err)
 	}
@@ -217,12 +205,7 @@ func TestAnchorWorkerAnchorsGrownChainsIntoTheirOwnAuditLog(t *testing.T) {
 // authority, checkpoints and a tenant list.
 func TestLicensedFactoryAttachesAnchoringOnlyWithACadence(t *testing.T) {
 	authority, _ := anchoringAuthority(t)
-	log, err := eventstest.OpenFixture(context.Background(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	st := newAuditTestStore(t)
+	st, log, _ := auditAnchorSource(t)
 	deps := editionseam.AuditComplianceDeps{
 		Audit: audit.NewService(log, nil), Log: log, Checkpoints: st, Timestamper: authority, Tenants: st,
 	}
