@@ -100,14 +100,16 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 		Samples:     make([]SoakSample, 0, opts.Samples),
 	}
 	start := time.Now().UTC()
+	var previousStart time.Time
 	var queueRejectsTotal float64
 	for i := 0; i < opts.Samples; i++ {
 		if i > 0 && opts.Sleep {
-			time.Sleep(opts.Step)
+			time.Sleep(soakWindowDelay(opts.Step, time.Since(previousStart)))
 		}
 		sampleTime := start.Add(time.Duration(i) * opts.Step)
 		if opts.Sleep {
-			sampleTime = time.Now().UTC()
+			previousStart = time.Now()
+			sampleTime = previousStart.UTC()
 		}
 		sample, queueRejects, err := captureOneSoakSample(sampleTime, ops, opts.LoadSamples, sampler)
 		if err != nil {
@@ -120,6 +122,13 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 		series.Samples = append(series.Samples, sample)
 	}
 	return series, nil
+}
+
+// Each sustained-load window starts at least one step after the preceding
+// window began. A slow workload consumes that interval and never builds up
+// missed ticks to replay later.
+func soakWindowDelay(step, work time.Duration) time.Duration {
+	return max(0, step-work)
 }
 
 func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int, sampler SoakMetricSampler) (SoakSample, float64, error) {

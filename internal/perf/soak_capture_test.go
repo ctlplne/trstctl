@@ -103,3 +103,14 @@ func (fixedSoakSampler) NormalizeSoakSample(sample SoakSample) SoakSample {
 	sample.P99MS = 80
 	return sample
 }
+
+func TestSoakWindowCountsWorkTowardItsInterval(t *testing.T) {
+	const step = 15 * time.Second
+	for _, c := range []struct{ work, idle time.Duration }{
+		{0, step}, {10 * time.Second, 5 * time.Second}, {step, 0}, {19 * time.Second, 0},
+	} {
+		if got := soakWindowDelay(step, c.work); got != c.idle {
+			t.Errorf("after %s of work: idle %s, want %s", c.work, got, c.idle)
+		}
+	}
+}
