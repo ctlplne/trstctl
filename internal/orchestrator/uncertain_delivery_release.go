@@ -182,8 +182,9 @@ func (o *Orchestrator) executeUncertainRelease(ctx context.Context, tenantID str
 			if err := json.Unmarshal(canonical.Data, &out.Release); err != nil {
 				return err
 			}
-			out.Released, out.Approval = true, request
-			return nil
+			out.Released = true
+			out.Approval, err = o.store.GetOperationApprovalTx(ctx, tx, tenantID, request.ID)
+			return err
 		}
 		row, err := o.store.GetUncertainDeliveryTx(ctx, tx, tenantID, cmd.RowID, o.UncertainDeliveryMinAge(), true)
 		if errors.Is(err, store.ErrUncertainDeliveryNotFound) {
@@ -241,7 +242,8 @@ func (o *Orchestrator) executeUncertainRelease(ctx context.Context, tenantID str
 			return err
 		}
 		out = UncertainReleaseOutcome{Released: true, Release: released, Row: row}
-		return nil
+		out.Approval, err = o.store.GetOperationApprovalTx(ctx, tx, tenantID, request.ID)
+		return err
 	})
 	return out, err
 }
