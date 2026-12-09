@@ -418,8 +418,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := st.SystemPool().Exec(ctx,
-		`TRUNCATE trstctl_recovery.event_ingress_journal,
+	const roots = `trstctl_recovery.event_ingress_journal,
 		          trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers,
 		          tenants, projection_tenant_quarantines, projection_applied_event_receipts, browser_sessions, idempotency_keys, outbox, external_observers, external_observations, rate_limits, deployment_kek_domain,
 		          windows_local_account_scans, windows_local_account_rotations,
@@ -460,8 +459,10 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          provider_breakglass_grants, provider_tenants, provider_operator_delegations, provider_suspend_commands,
 		          provider_tenant_quotas, provider_usage_coverage, provider_usage_meters, provider_billing_companies,
 		          provider_billing_sync_pushes, provider_psa_tickets, provider_rmm_devices, provider_doc_records,
-		          ssh_certificate_revocations, listener_session_observations
-		 RESTART IDENTITY CASCADE`); err != nil {
+		          ssh_certificate_revocations, listener_session_observations`
+	if err := pgx.BeginFunc(ctx, st.SystemPool(), func(tx pgx.Tx) error {
+		return resetServerTestRelations(ctx, tx, roots)
+	}); err != nil {
 		t.Fatalf("reset shared server postgres: %v", err)
 	}
 	if _, err := st.SystemPool().Exec(ctx,

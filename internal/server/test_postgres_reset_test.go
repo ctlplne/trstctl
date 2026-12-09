@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package server
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// A foreign key may be NULL. Its table can hold rows even when the referenced
+// tenant table is empty. An empty table can also own an advanced sequence.
+func TestServerFixtureResetClearsNullableChildrenAndUnusedSequences(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	pool := st.SystemPool()
+	if _, err := pool.Exec(ctx, `CREATE TABLE fixture_reset_nullable_child(
+		id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+		tenant_id uuid REFERENCES tenants(tenant_id))`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := pool.Exec(ctx, `DROP TABLE fixture_reset_nullable_child`); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := pool.Exec(ctx, `INSERT INTO fixture_reset_nullable_child DEFAULT VALUES`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	resetServerTestStore(t, st)
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM fixture_reset_nullable_child`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("retained rows=%d error=%v", rows, err)
+	}
+	for range 3 {
+		if _, err := pool.Exec(ctx, `SELECT setval(pg_get_serial_sequence('fixture_reset_nullable_child','id'),901,false)`); err != nil {
+			t.Fatal(err)
+		}
+		resetServerTestStore(t, st)
+		var next int64
+		if err := pool.QueryRow(ctx, `SELECT nextval(pg_get_serial_sequence('fixture_reset_nullable_child','id'))`).Scan(&next); err != nil || next != 1 {
+			t.Fatalf("next empty-table id=%d error=%v", next, err)
+		}
+	}
+	t.Logf("four sparse fixture resets took %v", time.Since(start))
+}
+
+// PostgreSQL fires statement-level TRUNCATE triggers even on a heap that has
+// never held a row. Keep all three temporary objects on one real connection.
+func TestServerFixtureResetFiresTruncateTriggerOnEmptyTable(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	err := pgx.BeginFunc(ctx, st.SystemPool(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `CREATE TEMP TABLE fixture_empty(id int) ON COMMIT DROP;
+            CREATE TEMP TABLE fixture_trigger_result(id int) ON COMMIT DROP;
+            CREATE FUNCTION pg_temp.note_fixture_reset() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN INSERT INTO pg_temp.fixture_trigger_result VALUES (1); RETURN NULL; END $$;
+            CREATE TRIGGER note_fixture_reset AFTER TRUNCATE ON fixture_empty
+            FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.note_fixture_reset()`); err != nil {
+			return err
+		}
+		if err := resetServerTestRelations(ctx, tx, "pg_temp.fixture_empty"); err != nil {
+			return err
+		}
+		var fired int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM pg_temp.fixture_trigger_result").Scan(&fired); err != nil {
+			return err
+		}
+		if fired != 1 {
+			t.Errorf("empty table truncate trigger fired %d times, want 1", fired)
+		}
+		_, err := tx.Exec(ctx, "DROP TRIGGER note_fixture_reset ON fixture_empty; DROP FUNCTION pg_temp.note_fixture_reset()")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
