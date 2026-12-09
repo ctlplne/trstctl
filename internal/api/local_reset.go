@@ -12,6 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -27,13 +28,17 @@ const resetDigestDomain = "trstctl/local/reset/v1\x00"
 
 // resetDigest recognizes a reset's own retry: route, tenant, account, the hash of
 // the reset code and the Idempotency-Key. It holds no secret.
-func resetDigest(key, tenantID, accountKey string, code []byte) string {
+func resetCodeHash(code []byte) string {
 	canonical, ok := firstrun.Normalize(code)
 	if !ok {
 		canonical = make([]byte, firstrun.SecretSymbols)
 	}
 	defer secret.Wipe(canonical)
-	buf := []byte(resetDigestDomain + "/auth/local/reset\x00" + tenantID + "\x00" + accountKey + "\x00" + firstrun.Hash(canonical) + "\x00" + key)
+	return firstrun.Hash(canonical)
+}
+
+func resetDigest(key, tenantID, accountKey, codeHash string) string {
+	buf := []byte(resetDigestDomain + "/auth/local/reset\x00" + tenantID + "\x00" + accountKey + "\x00" + codeHash + "\x00" + key)
 	defer secret.Wipe(buf)
 	return crypto.SHA256Hex(buf)
 }
@@ -104,7 +109,8 @@ func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	accountKey := privacy.SubjectRef(tenantID, username)
-	digest := resetDigest(idemKey, tenantID, accountKey, req.Code)
+	codeHash := resetCodeHash(req.Code)
+	digest := resetDigest(idemKey, tenantID, accountKey, codeHash)
 	// The code first, on every request, retries included: one SHA-256 and a
 	// constant-time compare.
 	active, found, err := a.store.ActiveLocalResetSecret(ctx, tenantID)
@@ -114,12 +120,12 @@ func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, ok := store.CheckSetupSecret(active.SetupSecret, found, req.Code, now); !ok || active.SubjectRef != accountKey {
 		// A reset's own retry is recognized only by the code: the presented code must
-		// be the one most recently consumed for this account, and the digest (route,
+		// match a consumed link for this account, and the digest (route,
 		// tenant, account, code hash and Idempotency-Key) must be the one the reset
 		// recorded. Only then acknowledge the recorded result. Anything else,
 		// a wrong code with a known key included, is the generic refusal and has no
 		// effect.
-		consumed, haveConsumed, cerr := a.store.LastConsumedLocalResetSecret(ctx, tenantID, username)
+		consumed, haveConsumed, cerr := a.store.ConsumedLocalResetSecret(ctx, tenantID, username, codeHash)
 		cred, haveCred, kerr := a.store.LocalCredentialFor(ctx, tenantID, username)
 		if cerr == nil && kerr == nil && haveConsumed && haveCred && now.Before(consumed.ExpiresAt) &&
 			firstrun.Matches(consumed.Hash, req.Code) &&
@@ -138,7 +144,7 @@ func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 		failed()
 		return
 	}
-	sealed, busy, err := a.hashAndSealPassphrase(ctx, tenantID, username, req.Passphrase)
+	sealed, busy, err := a.hashAndSealPassphraseForEvent(ctx, tenantID, username, req.Passphrase, projections.LocalCredentialGrantSchemaVersion, projections.LocalResetEventID(tenantID, active.SecretID))
 	switch {
 	case busy:
 		a.writeHashBusy(w)

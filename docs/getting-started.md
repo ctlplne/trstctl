@@ -266,6 +266,10 @@ choose user name + passphrase  ->  signed in, in the setup wizard
 
 From then on the sign-in page offers **Sign in with passphrase**; the link is
 spent, `GET /setup/status` answers `claimed`, and `trstctl setup-link` says so.
+If the service stops just after accepting the claim, sign in with the user
+name and passphrase you originally chose. The event log keeps the claim and
+its sealed passphrase verifier together. Host-issued passphrase resets use
+the same rule. After a reset, use the replacement passphrase to sign in again.
 A wrong, expired or already used code is refused with one message that does not
 say which, and does not use the code up, so a typo costs nothing; after ten
 failed attempts from one network the page waits a few minutes for that network (a

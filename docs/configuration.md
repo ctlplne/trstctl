@@ -2538,19 +2538,25 @@ retrying. Recovery clears that account's failure counters and cookieless
 budget (never another account's, and never a network's sign-in throttle), records an audit
 event whose actor is `trstctl:local-recovery`, and prints one single-use reset link
 (`/setup#reset=<code>&user=<name>`), valid for `TRSTCTL_SETUP_SECRET_TTL` (60 minutes
-by default). Only a hash of the code is stored; the link is printed once to stdout and
-never logged. Follow the live or stopped host-command instructions above. Open the link, choose a new passphrase, and sign in.
+by default). The service stores a hash of the code. The host command prints the
+link once to standard output. With Compose, run the command using `docker compose
+exec` in your private terminal. A one-off container or a CI job can retain its
+standard output in logs. Open the link, choose a new passphrase, and sign in.
 
 The server computes an Argon2id verifier using 64 MiB, three passes and four
-lanes. It encrypts that verifier before appending the credential event. In schema
-3 the ciphertext authenticates the tenant, account and event ID. The projection
-records the event's schema and ID, and key rotation preserves that binding.
+lanes. It encrypts that verifier before appending the credential event. A
+passphrase change uses schema 3. A claim or host-issued reset uses schema 5,
+which records the complete decision in one event so it survives an interrupted
+database commit. Both formats authenticate the tenant, account and event ID.
+The projection records the event's schema and ID, and key rotation preserves that binding.
 Audit views, exports, feeds and generated audit archives redact the verifier.
 
 An upgrade reads earlier sealed credentials (schema 2) and historical clear
 verifiers (schema 1). A passphrase change or host reset writes the current format.
 Historical copies of schema 1 events and pre-upgrade backups can retain the old
-verifier. On replicated installations, upgrade all projectors and writers before
+verifier. Restore preflight rejects raw history containing a live schema 1
+credential event. In-place upgrades can read these credentials. On replicated
+installations, upgrade all projectors and writers before
 claiming an account, changing a passphrase or consuming a reset link. An older
 projector stops when it reads the newer event schema.
 

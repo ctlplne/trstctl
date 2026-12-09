@@ -61,7 +61,7 @@ func (c LocalCredential) ValidSource() bool {
 		return c.Hash != "" && len(c.SealedHash) == 0
 	case 2:
 		return c.Hash == "" && len(c.SealedHash) != 0
-	case 3, 4:
+	case 3, 4, 5:
 		return c.Hash == "" && len(c.SealedHash) != 0 && c.SourceEventID != ""
 	default:
 		return false
@@ -607,6 +607,17 @@ func (s *Store) ApplyLocalResetIssuedTx(ctx context.Context, tx pgx.Tx, tenantID
 	return err
 }
 
+// LocalGrantLinkConsumedTx verifies the original link's purpose, account and
+// lifetime at the decision time. A completed grant remains consumed after a
+// later credential change, so duplicate delivery cannot restore its verifier.
+func (s *Store) LocalGrantLinkConsumedTx(ctx context.Context, tx pgx.Tx, tenant, id, purpose, subjectRef string, at time.Time) (bool, error) {
+	var consumed bool
+	err := tx.QueryRow(ctx, `SELECT status='consumed' AND ended_at=$5 FROM setup_secrets
+		WHERE tenant_id=$1 AND secret_id=$2 AND purpose=$3 AND subject_ref=$4
+		AND issued_at<=$5 AND expires_at>$5`, tenant, id, purpose, subjectRef, at.UTC()).Scan(&consumed)
+	return consumed, err
+}
+
 // ApplyLocalResetConsumedTx projects auth.local.reset_link.consumed.
 func (s *Store) ApplyLocalResetConsumedTx(ctx context.Context, tx pgx.Tx, tenantID, secretID string, at time.Time) error {
 	_, err := tx.Exec(ctx, `UPDATE setup_secrets SET status = $3, ended_at = $4
@@ -643,15 +654,14 @@ func (s *Store) ActiveLocalResetSecret(ctx context.Context, tenantID string) (ou
 	return out, found, err
 }
 
-// LastConsumedLocalResetSecret reads the reset secret most recently consumed for
-// one account: the record a reset's own retry is recognized by (the presented
-// code must hash to it). It holds the hash, never the secret.
-func (s *Store) LastConsumedLocalResetSecret(ctx context.Context, tenantID, subject string) (out SetupSecret, found bool, err error) {
+// ConsumedLocalResetSecret locates the presented link independently of clock
+// ties. The caller also checks the active credential's exact command digest.
+func (s *Store) ConsumedLocalResetSecret(ctx context.Context, tenantID, subject, codeHash string) (out SetupSecret, found bool, err error) {
 	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		e := tx.QueryRow(ctx, `SELECT secret_id::text, secret_hash, issued_at, expires_at, delivery, status
-			FROM setup_secrets WHERE tenant_id = $1 AND purpose = 'reset' AND status = $2 AND subject_ref = $3
+			FROM setup_secrets WHERE tenant_id = $1 AND purpose = 'reset' AND status = $2 AND subject_ref = $3 AND secret_hash=$4
 			ORDER BY ended_at DESC NULLS LAST LIMIT 1`,
-			tenantID, setupSecretConsumed, privacy.SubjectRef(tenantID, subject)).
+			tenantID, setupSecretConsumed, privacy.SubjectRef(tenantID, subject), codeHash).
 			Scan(&out.SecretID, &out.Hash, &out.IssuedAt, &out.ExpiresAt, &out.Delivery, &out.Status)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil

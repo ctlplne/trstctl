@@ -69,8 +69,8 @@ func TestServedAuditReadersNeverSeeTheAdministratorCredential(t *testing.T) {
 			return nil
 		}
 		credentialEvents++
-		if e.SchemaVersion != projections.LocalCredentialSetEventBoundSchemaVersion {
-			t.Errorf("credential event schema %d, want %d", e.SchemaVersion, projections.LocalCredentialSetEventBoundSchemaVersion)
+		if e.SchemaVersion != projections.LocalCredentialGrantSchemaVersion {
+			t.Errorf("credential event schema %d, want %d", e.SchemaVersion, projections.LocalCredentialGrantSchemaVersion)
 		}
 		if bytes.Contains(e.Data, []byte("argon2id")) {
 			t.Errorf("the credential event carries a hash in clear: %s", e.Data)
@@ -89,7 +89,7 @@ func TestServedAuditReadersNeverSeeTheAdministratorCredential(t *testing.T) {
 		t.Fatalf("%d credential events, want 1", credentialEvents)
 	}
 	projected, found, err := c.h.store.LocalCredentialFor(ctx, tenant, claimUser)
-	if err != nil || !found || projected.SourceSchema != projections.LocalCredentialSetEventBoundSchemaVersion || projected.SourceEventID != sourceEventID {
+	if err != nil || !found || projected.SourceSchema != projections.LocalCredentialGrantSchemaVersion || projected.SourceEventID != sourceEventID {
 		t.Fatalf("the projected verifier must name the exact credential event: found=%t schema=%d matches=%t err=%v", found, projected.SourceSchema, projected.SourceEventID == sourceEventID, err)
 	}
 	aad, err := projections.LocalCredentialSealAAD(tenant, claimUser, projected.SourceSchema, sourceEventID)
@@ -190,16 +190,35 @@ func TestServedSchemaOneCredentialEventStillProjectsAndSignsIn(t *testing.T) {
 // Rebuilding the read models from the event log recreates a working, sealed credential.
 func TestServedRebuildRecreatesASealedWorkingCredential(t *testing.T) {
 	c, tenant := claimedLab(t)
-	if err := projections.New(c.h.store).Rebuild(t.Context(), c.h.log); err != nil {
+	jar := newJar()
+	checkRebuild := func(schema int, eventID, pass string) {
+		t.Helper()
+		if err := projections.New(c.h.store).Rebuild(t.Context(), c.h.log); err != nil {
+			t.Fatal(err)
+		}
+		cred, ok, err := c.h.store.LocalCredentialFor(t.Context(), tenant, claimUser)
+		if err != nil || !ok || !cred.ValidSource() || cred.SourceSchema != schema || cred.SourceEventID != eventID {
+			t.Fatalf("credential after rebuild: schema=%d want=%d same event=%t valid=%t found=%t error=%v", cred.SourceSchema, schema, cred.SourceEventID == eventID, cred.ValidSource(), ok, err)
+		}
+		if st, body, _ := c.login(t, claimUser, pass, postOpts{jar: jar}); st != http.StatusOK {
+			t.Fatalf("login after rebuild = %d %s", st, body)
+		}
+	}
+	checkRebuild(projections.LocalCredentialGrantSchemaVersion, projections.InstallClaimEventID(tenant), claimPass)
+	site, err := url.Parse(c.h.ts.URL)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cred, ok, err := c.h.store.LocalCredentialFor(t.Context(), tenant, claimUser)
-	if err != nil || !ok || !cred.ValidSource() || cred.SourceSchema != projections.LocalCredentialSetEventBoundSchemaVersion {
-		t.Fatalf("credential after rebuild: schema=%d valid=%t found=%t error=%v", cred.SourceSchema, cred.ValidSource(), ok, err)
+	headers := map[string]string{"Idempotency-Key": "rebuild-passphrase-change"}
+	for _, cookie := range jar.Cookies(site) {
+		if cookie.Name == "trstctl_csrf" {
+			headers["X-CSRF-Token"] = cookie.Value
+		}
 	}
-	if st, body, _ := c.login(t, claimUser, claimPass, postOpts{}); st != http.StatusOK {
-		t.Fatalf("login after rebuild = %d %s", st, body)
+	if st, body, _ := c.post(t, "/api/v1/auth/local/passphrase", map[string]string{"current_passphrase": claimPass, "new_passphrase": otherPass}, postOpts{jar: jar, headers: headers}); st != http.StatusOK {
+		t.Fatalf("passphrase change = %d %s", st, body)
 	}
+	checkRebuild(projections.LocalCredentialSetEventBoundSchemaVersion, c.credentialRevision(t, tenant, claimUser), otherPass)
 }
 
 // One network's failures delay only that network. The administrator's browser

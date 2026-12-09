@@ -7,10 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/auth"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -141,6 +143,21 @@ func (a *API) localSigninPolicyAdmission(session auth.Session) store.TenantMembe
 	return func(ctx context.Context, tx pgx.Tx, tenantID, subject string) error {
 		if tenantID != session.TenantID || subject != session.Subject {
 			return errStatus(http.StatusForbidden, "administrator session does not match the command")
+		}
+		if err := a.store.RequirePasskeySessionTx(ctx, tx, tenantID, subject, crypto.SHA256Hex([]byte(session.ID)), time.Unix(session.ExpiresAt, 0)); err != nil {
+			if errors.Is(err, store.ErrPasskeyChallengeUnavailable) {
+				return errStatus(http.StatusForbidden, "a live administrator session is required")
+			}
+			return err
+		}
+		if session.Source == "local" {
+			allowed, err := a.store.LocalBrowserAuthorityTx(ctx, tx, tenantID, subject, session.LocalPolicyID, session.LocalPasskeyID)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return errStatus(http.StatusForbidden, "current local administrator authority is required")
+			}
 		}
 		if err := a.store.CheckTenantMemberBearerAdmissionTx(ctx, tx, tenantID, subject); err != nil {
 			if errors.Is(err, store.ErrTenantMemberOffboarded) {

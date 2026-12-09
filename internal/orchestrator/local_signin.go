@@ -36,6 +36,36 @@ type PreparedLocalCredential struct {
 	SealedHash []byte
 }
 
+// applySavedCredentialGrantTx handles a JetStream acknowledgment followed by
+// a lost SQL commit. Restore the exact original decision, including its sealed
+// verifier. A retry never replaces those bytes with a newly computed hash.
+func (o *Orchestrator) applySavedCredentialGrantTx(ctx context.Context, tx pgx.Tx, tenant, id, purpose string) (projections.LocalCredentialGrant, bool, error) {
+	var g projections.LocalCredentialGrant
+	e, found, err := o.log.EventByID(ctx, id)
+	if err != nil || !found {
+		return g, false, err
+	}
+	if e.TenantID != tenant || e.Type != projections.EventLocalCredentialSet || e.SchemaVersion != projections.LocalCredentialGrantSchemaVersion {
+		return g, false, ErrClaimRefused
+	}
+	if err := json.Unmarshal(e.Data, &g); err != nil {
+		return g, false, err
+	}
+	if g.Reason != purpose {
+		return g, false, ErrClaimRefused
+	}
+	return g, true, o.proj.ApplyTx(ctx, tx, e)
+}
+
+func (o *Orchestrator) emitCredentialGrantTx(ctx context.Context, tx pgx.Tx, tenant, id string, g projections.LocalCredentialGrant) error {
+	payload, err := json.Marshal(g)
+	if err != nil {
+		return err
+	}
+	var saved events.Event
+	return o.emitPreparedTx(ctx, tx, events.Event{ID: id, Type: projections.EventLocalCredentialSet, TenantID: tenant, SchemaVersion: projections.LocalCredentialGrantSchemaVersion, Data: payload}, false, &saved)
+}
+
 // ClaimInstallInput is one claim attempt.
 type ClaimInstallInput struct {
 	TenantID string
@@ -55,10 +85,9 @@ type ClaimInstallInput struct {
 // ClaimInstall makes the first administrator, atomically. In one tenant
 // transaction under the install's advisory lock it checks that the install is
 // unclaimed, verifies the setup secret against the live record (constant-time),
-// and appends tenant.member.upserted (role admin), tenant.member.login_source_bound
-// (local), auth.local.credential.set and install.claimed, each projected in the
-// same transaction. Any failure rolls all of it back and leaves the secret live:
-// a failed claim never consumes it.
+// and publishes the complete authority in the first event. A retry after an
+// interrupted SQL commit projects that original decision. The following events
+// preserve the install and membership audit trail for existing consumers.
 func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) error {
 	if in.TenantID == "" || in.Username == "" || (in.Credential.EventID == "" || len(in.Credential.SealedHash) == 0) || in.ClaimDigest == "" || in.Now == nil {
 		return errors.New("orchestrator: a claim needs a tenant, a user name, a credential hash, a digest and a time")
@@ -67,7 +96,8 @@ func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) e
 		return ErrReservedMemberSubject
 	}
 	ctx = events.ContextWithActor(ctx, events.Actor{Subject: in.Username})
-	return o.withTenantCommand(ctx, in.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+	var recovered bool
+	err := o.withTenantCommand(ctx, in.TenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if err := o.store.LockInstallClaimTx(ctx, tx, in.TenantID); err != nil {
 			return err
 		}
@@ -90,28 +120,40 @@ func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) e
 		if !ok {
 			return ErrClaimRefused
 		}
-		var taken bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND subject_ref = $2)`,
-			in.TenantID, privacy.SubjectRef(in.TenantID, in.Username)).Scan(&taken); err != nil {
+		id := projections.InstallClaimEventID(in.TenantID)
+		if in.Credential.EventID != id {
+			return ErrClaimRefused
+		}
+		_, found, err = o.applySavedCredentialGrantTx(ctx, tx, in.TenantID, id, projections.LocalCredentialReasonClaim)
+		if err != nil {
 			return err
 		}
-		if taken {
-			return ErrClaimUserNameTaken
+		if found {
+			recovered = true
+			return nil
+		}
+		if err := o.store.LockTenantMemberSubjectTx(ctx, tx, in.TenantID, in.Username); err != nil {
+			return err
+		}
+		if err := o.store.RequireNewInvitationSubjectTx(ctx, tx, in.TenantID, privacy.SubjectRef(in.TenantID, in.Username)); err != nil {
+			if errors.Is(err, store.ErrInvitationUnavailable) {
+				return ErrClaimUserNameTaken
+			}
+			return err
+		}
+		grant := projections.LocalCredentialGrant{Subject: in.Username, Reason: projections.LocalCredentialReasonClaim, SetAt: now, SealedHash: in.Credential.SealedHash, SecretID: matched.SecretID, ClaimDigest: in.ClaimDigest}
+		if err := o.emitCredentialGrantTx(ctx, tx, in.TenantID, id, grant); err != nil {
+			return err
 		}
 		steps := []struct {
-			eventID   string
 			eventType string
-			version   int
 			payload   any
 		}{
-			{"", projections.EventTenantMemberUpserted, 1, projections.TenantMemberUpserted{
+			{projections.EventTenantMemberUpserted, projections.TenantMemberUpserted{
 				Subject: in.Username, DisplayName: in.Username, Roles: []string{"admin"}, Source: "local"}},
-			{"", projections.EventTenantMemberLoginSourceBound, 1, projections.TenantMemberLoginSourceBound{
+			{projections.EventTenantMemberLoginSourceBound, projections.TenantMemberLoginSourceBound{
 				Subject: in.Username, Source: "local"}},
-			{in.Credential.EventID, projections.EventLocalCredentialSet, projections.LocalCredentialSetEventBoundSchemaVersion, projections.LocalCredentialSet{
-				Subject: in.Username, SealedHash: in.Credential.SealedHash, SetAt: now,
-				Reason: projections.LocalCredentialReasonClaim}},
-			{"", projections.EventInstallClaimed, 1, projections.InstallClaimed{
+			{projections.EventInstallClaimed, projections.InstallClaimed{
 				SecretID: matched.SecretID, ClaimedBy: in.Username, ClaimedAt: now, ClaimDigest: in.ClaimDigest}},
 		}
 		for _, step := range steps {
@@ -121,7 +163,7 @@ func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) e
 			}
 			var recorded events.Event
 			if err := o.emitPreparedTx(ctx, tx, events.Event{
-				ID: step.eventID, Type: step.eventType, TenantID: in.TenantID, SchemaVersion: step.version, Data: raw,
+				Type: step.eventType, TenantID: in.TenantID, SchemaVersion: events.DefaultSchemaVersion, Data: raw,
 			}, false, &recorded); err != nil {
 				return err
 			}
@@ -139,6 +181,10 @@ func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) e
 		}
 		return nil
 	})
+	if err == nil && recovered {
+		return ErrInstallAlreadyClaimed
+	}
+	return err
 }
 
 // ChangeLocalCredentialInput is one passphrase change.
@@ -245,15 +291,15 @@ type ConsumeLocalResetInput struct {
 // ConsumeLocalReset sets a new passphrase with a reset link, atomically: in one
 // tenant transaction under the install's advisory lock it checks that the live
 // reset secret is this account's, unexpired and matches the presented code,
-// then appends auth.local.credential.set (reason reset) and
-// auth.local.reset_link.consumed. Every failure is ErrClaimRefused; a failure
-// never consumes the secret, and a used link never works twice.
+// then publishes one credential grant which consumes the link and installs the
+// replacement. A later event preserves the link-consumption audit trail.
 func (o *Orchestrator) ConsumeLocalReset(ctx context.Context, in ConsumeLocalResetInput) error {
 	if in.TenantID == "" || in.Username == "" || (in.Credential.EventID == "" || len(in.Credential.SealedHash) == 0) || in.ChangeDigest == "" || in.Now == nil {
 		return errors.New("orchestrator: a reset needs a tenant, a user name, a sealed hash, a digest and a time")
 	}
 	ctx = events.ContextWithActor(ctx, events.Actor{Subject: in.Username})
-	return o.withTenantCommand(ctx, in.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+	var refused bool
+	err := o.withTenantCommand(ctx, in.TenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if err := o.store.LockInstallClaimTx(ctx, tx, in.TenantID); err != nil {
 			return err
 		}
@@ -266,34 +312,28 @@ func (o *Orchestrator) ConsumeLocalReset(ctx context.Context, in ConsumeLocalRes
 		if !ok || active.SubjectRef != privacy.SubjectRef(in.TenantID, in.Username) {
 			return ErrClaimRefused
 		}
-		steps := []struct {
-			eventID   string
-			eventType string
-			version   int
-			payload   any
-		}{
-			// The link is consumed first: the credential change that follows supersedes
-			// every live reset link of the account, and this one must end as consumed.
-			{"", projections.EventLocalResetConsumed, 1, projections.LocalResetConsumed{
-				SecretID: matched.SecretID, Subject: in.Username, ConsumedAt: now}},
-			{in.Credential.EventID, projections.EventLocalCredentialSet, projections.LocalCredentialSetEventBoundSchemaVersion, projections.LocalCredentialSet{
-				Subject: in.Username, SealedHash: in.Credential.SealedHash, SetAt: now,
-				Reason: projections.LocalCredentialReasonReset, ChangeDigest: in.ChangeDigest}},
+		id := projections.LocalResetEventID(in.TenantID, matched.SecretID)
+		if in.Credential.EventID != id {
+			return ErrClaimRefused
 		}
-		for _, step := range steps {
-			raw, err := json.Marshal(step.payload)
-			if err != nil {
-				return err
-			}
-			var recorded events.Event
-			if err := o.emitPreparedTx(ctx, tx, events.Event{
-				ID: step.eventID, Type: step.eventType, TenantID: in.TenantID, SchemaVersion: step.version, Data: raw,
-			}, false, &recorded); err != nil {
-				return err
-			}
+		original, found, err := o.applySavedCredentialGrantTx(ctx, tx, in.TenantID, id, projections.LocalCredentialReasonReset)
+		if err != nil {
+			return err
 		}
-		return nil
+		if found {
+			refused = original.Subject != in.Username || original.SecretID != matched.SecretID || original.ChangeDigest != in.ChangeDigest
+			return nil
+		}
+		grant := projections.LocalCredentialGrant{Subject: in.Username, Reason: projections.LocalCredentialReasonReset, SetAt: now, SealedHash: in.Credential.SealedHash, SecretID: matched.SecretID, ChangeDigest: in.ChangeDigest}
+		if err := o.emitCredentialGrantTx(ctx, tx, in.TenantID, id, grant); err != nil {
+			return err
+		}
+		return o.emitLocalAccountEventTx(ctx, tx, in.TenantID, in.Username, "", projections.EventLocalResetConsumed, projections.LocalResetConsumed{SecretID: matched.SecretID, Subject: in.Username, ConsumedAt: now})
 	})
+	if err == nil && refused {
+		return ErrClaimRefused
+	}
+	return err
 }
 
 // RemoveLocalCredential records that a subject has no local credential.

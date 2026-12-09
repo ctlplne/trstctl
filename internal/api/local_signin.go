@@ -560,7 +560,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		failed()
 		return
 	}
-	sealed, busy, err := a.hashAndSealPassphrase(ctx, tenantID, username, req.Passphrase)
+	sealed, busy, err := a.hashAndSealPassphraseForEvent(ctx, tenantID, username, req.Passphrase, projections.LocalCredentialGrantSchemaVersion, projections.InstallClaimEventID(tenantID))
 	switch {
 	case busy:
 		a.writeHashBusy(w)

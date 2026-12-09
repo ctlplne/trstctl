@@ -1508,15 +1508,9 @@ func (a *API) sessionFrom(r *http.Request) (auth.Session, bool) {
 		if a.localSignIn == nil || a.store == nil {
 			return auth.Session{}, false
 		}
-		policy, err := a.store.LocalSigninPolicyFor(r.Context(), sess.TenantID)
-		if err != nil || !policy.Enabled || sess.LocalPolicyID != policy.LastDisabledID {
+		allowed, err := a.store.LocalBrowserAuthority(r.Context(), sess.TenantID, sess.Subject, sess.LocalPolicyID, sess.LocalPasskeyID)
+		if err != nil || !allowed {
 			return auth.Session{}, false
-		}
-		if sess.LocalPasskeyID != "" {
-			active, err := a.store.LocalPasskeyRegistrationActive(r.Context(), sess.TenantID, sess.Subject, sess.LocalPasskeyID)
-			if err != nil || !active {
-				return auth.Session{}, false
-			}
 		}
 	}
 	if a.store != nil && sess.TenantID != "" && sess.Subject != "" {

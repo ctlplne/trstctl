@@ -9,15 +9,17 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/privacy"
 )
 
-// BrowserSession is the pseudonymous operational record shared by browser-auth
-// replicas. SessionHash and SubjectHash are one-way SHA-256 digests; raw session
-// IDs, names, email addresses, and role claims are never stored in this table.
+// LocalBrowserProof identifies the credential, policy and optional passkey used at sign-in.
 type LocalBrowserProof struct {
 	Subject, Revision, PolicyID, RegistrationID string
 }
 
+// BrowserSession is the pseudonymous operational record shared by browser-auth
+// replicas. SessionHash and SubjectHash are one-way SHA-256 digests.
 type BrowserSession struct {
 	// LocalProof is checked only at creation, under the same lock as recovery.
 	LocalProof            *LocalBrowserProof
@@ -132,18 +134,46 @@ func (s *Store) requireLocalBrowserProofTx(ctx context.Context, tx pgx.Tx, tenan
 	if current == "" || current != p.Revision {
 		return ErrLocalCredentialChanged
 	}
-	if p.RegistrationID != "" {
-		active, err := s.LocalPasskeyRegistrationActiveTx(ctx, tx, tenant, p.Subject, p.RegistrationID)
-		if err != nil {
-			return err
-		}
-		if !active {
-			return ErrLocalCredentialChanged
-		}
+	allowed, err := s.LocalBrowserAuthorityTx(ctx, tx, tenant, p.Subject, p.PolicyID, p.RegistrationID)
+	if err != nil {
+		return err
+	}
+	if !allowed || ref != privacy.SubjectRef(tenant, p.Subject) {
+		return ErrLocalCredentialChanged
 	}
 	// An older binary may have stopped after committing the change. Finish its
 	// pending cleanup before a new session can belong to the recovered account.
 	return s.FinishLocalCredentialRecoveryTx(ctx, tx, tenant, ref, current, true, now)
+}
+
+// LocalBrowserAuthority requires the completed installation claim or an accepted
+// invitation. Older writers could stop after recording membership and a verifier.
+// An incomplete claim from that history must never become a browser identity.
+func (s *Store) LocalBrowserAuthority(ctx context.Context, tenant, subject, policyID, registration string) (bool, error) {
+	var allowed bool
+	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		var err error
+		allowed, err = s.LocalBrowserAuthorityTx(ctx, tx, tenant, subject, policyID, registration)
+		return err
+	})
+	return allowed, err
+}
+
+func (s *Store) LocalBrowserAuthorityTx(ctx context.Context, tx pgx.Tx, tenant, subject, policyID, registration string) (bool, error) {
+	var allowed bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM install_state i
+		JOIN tenant_members m ON m.tenant_id=i.tenant_id AND m.subject_ref=$3
+		JOIN local_credentials c ON c.tenant_id=i.tenant_id AND c.subject_ref=m.subject_ref
+		LEFT JOIN tenant_local_signin_policy p ON p.tenant_id=i.tenant_id
+		WHERE i.tenant_id=$1 AND i.state='claimed' AND m.status='active' AND m.login_source='local'
+		AND COALESCE(p.enabled,true) AND COALESCE(p.last_disabled_id,'')=$4
+		AND (i.claimed_by=$2 OR EXISTS(SELECT 1 FROM administrator_invitations a
+			WHERE a.tenant_id=i.tenant_id AND a.subject_ref=m.subject_ref AND a.accepted_at IS NOT NULL))
+		AND ($5='' OR EXISTS(SELECT 1 FROM local_passkeys k
+			WHERE k.tenant_id=i.tenant_id AND k.subject_ref=m.subject_ref AND k.source_event_id=$5)))`,
+		tenant, subject, privacy.SubjectRef(tenant, subject), policyID, registration).Scan(&allowed)
+	return allowed, err
 }
 
 // insertSAMLBrowserLocatorTx records where a SAML-born session is, keyed by

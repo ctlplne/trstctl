@@ -212,7 +212,7 @@ func CheckSetupSecret(active SetupSecret, found bool, presented []byte, now time
 		hash = firstrun.Hash(make([]byte, firstrun.SecretSymbols)) // same work, never a match
 	}
 	matches := firstrun.Matches(hash, presented)
-	if !found || !matches || !now.Before(active.ExpiresAt) {
+	if !found || !matches || now.Before(active.IssuedAt) || !now.Before(active.ExpiresAt) {
 		return SetupSecret{}, false
 	}
 	return active, true

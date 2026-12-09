@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/auth"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/store"
@@ -46,13 +48,39 @@ const (
 
 // LocalCredentialSetSealedSchemaVersion is the schema of auth.local.credential.set
 // that carries the Argon2id hash sealed under the tenant's key. Schema 1 carried
-// the hash in clear, which any audit reader could crack offline; writers emit
-// schema 3. Replay still accepts both earlier formats.
+// the hash in clear. Current passphrase changes use schema 3. Installation
+// claims and host recoveries use schema 5. Replay accepts the earlier formats.
 const LocalCredentialSetSealedSchemaVersion = 2
 
 // LocalCredentialSetEventBoundSchemaVersion authenticates the source event ID
 // in addition to the tenant and account. The JSON payload has the same fields.
 const LocalCredentialSetEventBoundSchemaVersion = 3
+
+// InstallClaimEventID reserves one durable decision for the entire install.
+func InstallClaimEventID(tenant string) string {
+	return crypto.UUIDv5OID([]byte("trstctl/first-admin-claim/v1\x00" + tenant))
+}
+
+// LocalResetEventID reserves one durable decision for this host-issued link.
+func LocalResetEventID(tenant, secretID string) string {
+	return crypto.UUIDv5OID([]byte("trstctl/local-reset/v1\x00" + tenant + "\x00" + secretID))
+}
+
+// LocalCredentialGrantSchemaVersion commits all authority for a claim or reset
+// in one source event. Subsequent membership and link events are audit evidence.
+const LocalCredentialGrantSchemaVersion = 5
+
+// LocalCredentialGrant carries the one-use link ID and the full credential
+// decision. ClaimDigest recognizes a claim retry. ChangeDigest serves reset.
+type LocalCredentialGrant struct {
+	Subject      string    `json:"subject"`
+	SealedHash   []byte    `json:"sealed_hash"`
+	SetAt        time.Time `json:"set_at"`
+	Reason       string    `json:"reason"`
+	ChangeDigest string    `json:"change_digest"`
+	SecretID     string    `json:"secret_id"`
+	ClaimDigest  string    `json:"claim_digest"`
+}
 
 // LocalCredentialSet is the payload of auth.local.credential.set in schemas 2 and 3.
 type LocalCredentialSet struct {
@@ -93,6 +121,10 @@ func LocalCredentialSealAAD(tenantID, subject string, schema int, eventID string
 	case InvitationCredentialFormat:
 		if eventID != "" {
 			return []byte("trstctl/invited-administrator/v1\x00" + tenantID + "\x00" + subject + "\x00" + eventID), nil
+		}
+	case LocalCredentialGrantSchemaVersion:
+		if eventID != "" {
+			return []byte("trstctl/local-credential/v5\x00" + tenantID + "\x00" + subject + "\x00" + eventID), nil
 		}
 	case LocalCredentialSetEventBoundSchemaVersion:
 		if eventID != "" {
@@ -146,6 +178,7 @@ func init() {
 	}
 	knownSchemaVersions[EventLocalCredentialSet][LocalCredentialSetSealedSchemaVersion] = true
 	knownSchemaVersions[EventLocalCredentialSet][LocalCredentialSetEventBoundSchemaVersion] = true
+	knownSchemaVersions[EventLocalCredentialSet][LocalCredentialGrantSchemaVersion] = true
 }
 
 // applyLocalSignInTx projects the credential events and accepts the audit-only ones.
@@ -153,6 +186,13 @@ func (p *Projector) applyLocalSignInTx(ctx context.Context, tx pgx.Tx, e events.
 	switch e.Type {
 	case EventLocalCredentialSet:
 		schema := schemaVersionOf(e)
+		if schema == LocalCredentialGrantSchemaVersion {
+			var grant LocalCredentialGrant
+			if err := decode(e, &grant); err != nil {
+				return true, err
+			}
+			return true, p.applyLocalCredentialGrantTx(ctx, tx, e, grant)
+		}
 		if schema == 1 {
 			var pl localCredentialSetV1
 			if err := decode(e, &pl); err != nil {
@@ -197,6 +237,68 @@ func (p *Projector) applyLocalSignInTx(ctx context.Context, tx pgx.Tx, e events.
 		return true, err
 	}
 	return p.applyLocalPasskeyTx(ctx, tx, e)
+}
+
+// The first grant event is sufficient to reconstruct a working administrator
+// or a completed reset even when the writer stopped before the next append.
+func (p *Projector) applyLocalCredentialGrantTx(ctx context.Context, tx pgx.Tx, e events.Event, g LocalCredentialGrant) error {
+	subject, valid := auth.NormalizeLocalUsername(g.Subject)
+	if !valid || subject != g.Subject || g.SecretID == "" || len(g.SealedHash) == 0 || g.SetAt.IsZero() {
+		return errors.New("invalid local credential grant")
+	}
+	if err := p.store.LockInstallClaimTx(ctx, tx, e.TenantID); err != nil {
+		return err
+	}
+	switch g.Reason {
+	case LocalCredentialReasonClaim:
+		if e.ID != InstallClaimEventID(e.TenantID) || g.ClaimDigest == "" || g.ChangeDigest != "" {
+			return errors.New("invalid local installation claim")
+		}
+		state, digest, exists, err := p.store.InstallClaimStateTx(ctx, tx, e.TenantID)
+		if err != nil {
+			return err
+		}
+		if !exists || (state == store.InstallClaimed && digest != g.ClaimDigest) {
+			return errors.New("local credential grant does not match the installation claim")
+		}
+		consumed, err := p.store.LocalGrantLinkConsumedTx(ctx, tx, e.TenantID, g.SecretID, "setup", "", g.SetAt)
+		if err != nil || consumed {
+			return err
+		}
+		apply, err := p.store.ShouldApplyTenantMemberEventTx(ctx, tx, e.TenantID, g.Subject, e.Sequence)
+		if err != nil {
+			return err
+		}
+		if apply {
+			if err := p.store.RequireNewInvitationSubjectTx(ctx, tx, e.TenantID, privacy.SubjectRef(e.TenantID, g.Subject)); err != nil {
+				return err
+			}
+			member := store.TenantMember{TenantID: e.TenantID, Subject: g.Subject, DisplayName: g.Subject, Source: "local", Roles: []string{"admin"}, CreatedAt: g.SetAt, UpdatedAt: g.SetAt, EventSequence: e.Sequence}
+			if err := p.store.ApplyTenantMemberUpsertedTx(ctx, tx, member); err != nil {
+				return err
+			}
+			if err := p.store.BindTenantMemberLoginSourceTx(ctx, tx, e.TenantID, g.Subject, "local", ""); err != nil {
+				return err
+			}
+		}
+		if err := p.store.ApplyInstallClaimedTx(ctx, tx, e.TenantID, g.SecretID, g.Subject, g.ClaimDigest, g.SetAt); err != nil {
+			return err
+		}
+	case LocalCredentialReasonReset:
+		if e.ID != LocalResetEventID(e.TenantID, g.SecretID) || g.ChangeDigest == "" || g.ClaimDigest != "" {
+			return errors.New("invalid local recovery grant")
+		}
+		consumed, err := p.store.LocalGrantLinkConsumedTx(ctx, tx, e.TenantID, g.SecretID, "reset", privacy.SubjectRef(e.TenantID, g.Subject), g.SetAt)
+		if err != nil || consumed {
+			return err
+		}
+		if err := p.store.ApplyLocalResetConsumedTx(ctx, tx, e.TenantID, g.SecretID, g.SetAt); err != nil {
+			return err
+		}
+	default:
+		return errors.New("unknown local credential grant purpose")
+	}
+	return p.applyLocalCredentialAndRecoveryTx(ctx, tx, e, g.Subject, g.Reason, store.LocalCredential{SourceSchema: LocalCredentialGrantSchemaVersion, SourceEventID: e.ID, SealedHash: g.SealedHash, SetAt: g.SetAt, ChangeDigest: g.ChangeDigest})
 }
 
 func (p *Projector) applyLocalCredentialAndRecoveryTx(ctx context.Context, tx pgx.Tx, e events.Event, subject, reason string, c store.LocalCredential) error {
@@ -269,6 +371,10 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 	for _, v := range []int{LocalCredentialSetSealedSchemaVersion, LocalCredentialSetEventBoundSchemaVersion} {
 		policies[privacyEventPolicyKey{EventLocalCredentialSet, v}] = localSignInPrivacyPoliciesFor(v)[EventLocalCredentialSet]
 	}
+	policies[privacyEventPolicyKey{EventLocalCredentialSet, LocalCredentialGrantSchemaVersion}] = privacyRules(
+		privacyRule("/subject", events.PrivacyFieldIdentityExact), privacyRule("/sealed_hash", events.PrivacyFieldOpaqueExact),
+		privacyRule("/set_at", events.PrivacyFieldOpaqueExact), privacyRule("/reason", events.PrivacyFieldOpaqueExact),
+		privacyRule("/change_digest", events.PrivacyFieldOpaqueExact), privacyRule("/secret_id", events.PrivacyFieldOpaqueExact), privacyRule("/claim_digest", events.PrivacyFieldOpaqueExact))
 }
 
 func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
@@ -281,6 +387,7 @@ func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.Privacy
 	for _, v := range []int{LocalCredentialSetSealedSchemaVersion, LocalCredentialSetEventBoundSchemaVersion} {
 		shapes[privacyEventPolicyKey{EventLocalCredentialSet, v}] = privacyPayloadShape[LocalCredentialSet]()
 	}
+	shapes[privacyEventPolicyKey{EventLocalCredentialSet, LocalCredentialGrantSchemaVersion}] = privacyPayloadShape[LocalCredentialGrant]()
 	shapes[privacyEventPolicyKey{EventLocalResetIssued, 1}] = privacyPayloadShape[LocalResetIssued]()
 	shapes[privacyEventPolicyKey{EventLocalResetConsumed, 1}] = privacyPayloadShape[LocalResetConsumed]()
 	shapes[privacyEventPolicyKey{EventLocalCredentialRemoved, 1}] = privacyPayloadShape[LocalCredentialRemoved]()

@@ -295,6 +295,17 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 		}
 		return check(acceptance.SealedHash, aad)
 	case projections.EventLocalCredentialSet:
+		if event.SchemaVersion == projections.LocalCredentialGrantSchemaVersion {
+			var grant projections.LocalCredentialGrant
+			if err := decodeSealedIngressPayload(event.Data, &grant); err != nil {
+				return err
+			}
+			aad, err := projections.LocalCredentialSealAAD(event.TenantID, grant.Subject, event.SchemaVersion, event.ID)
+			if err != nil {
+				return err
+			}
+			return check(grant.SealedHash, aad)
+		}
 		if event.SchemaVersion != projections.LocalCredentialSetSealedSchemaVersion && event.SchemaVersion != projections.LocalCredentialSetEventBoundSchemaVersion {
 			return fmt.Errorf("server: local credential ingress schema is unsupported")
 		}
