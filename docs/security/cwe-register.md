@@ -1616,7 +1616,7 @@ not this file.
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
 | `internal/server/restore_outbox_pairs.go:109` | positive int64 is representable. |
 | `internal/server/revocation.go:560` | value reduced modulo the shard count before conversion (CWE-190) |
-| `internal/server/run.go:376` | bounded small ints from config (CWE-190) |
+| `internal/server/run.go:386` | bounded small ints from config (CWE-190) |
 | `internal/server/secret_integrations_outbox.go:1365` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_integrations_outbox.go:1369` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_sync_source_sequence_test.go:69` | this fixture appends exactly two events. |
@@ -2848,7 +2848,7 @@ not this file.
 | `cmd/trstctl/ee_attach.go:459` | operator-supplied path to their own IdP's JWKS (CWE-22) |
 | `cmd/trstctl/ee_attach.go:469` | operator-configured client secret file (CWE-22) |
 | `cmd/trstctl/ee_attach.go:535` | operator-pinned local IdP metadata, validated as configuration. |
-| `cmd/trstctl/main.go:582` | the configured public certificate of this process's own listener (CWE-22) |
+| `cmd/trstctl/main.go:591` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
 | `cmd/trstctl/nats_key_test.go:28` | read the test-owned secret path to prove restart stability (CWE-22) |
@@ -3479,10 +3479,10 @@ not this file.
 | `internal/server/response_buffer_guard_test.go:63` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
 | `internal/server/restore_consistency.go:123` | the restored issuing CA certificate under the isolated target (CWE-22) |
-| `internal/server/run.go:798` | operator-configured public recovery kit (CWE-22) |
-| `internal/server/run.go:1496` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:1689` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:2209` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:808` | operator-configured public recovery kit (CWE-22) |
+| `internal/server/run.go:1506` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1699` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:2219` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run_connectors_test.go:92` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |
@@ -4224,7 +4224,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:783` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
-| `internal/server/run.go:1496` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1506` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/secret_dynamic_lease_rotation_served_test.go:59` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/secret_render_served_test.go:69` | the test's own temp file or the lab directory the runner created (CWE-22) |
 | `internal/server/secret_render_served_test.go:146` | the test's own temp file or the lab directory the runner created (CWE-22) |

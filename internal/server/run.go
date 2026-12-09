@@ -221,7 +221,17 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 				_ = srv.shutdownForRun(ctx)
 				return err
 			}
-			return serveRuntime(ctx, cfg, srv, logger, stopBackground, runtimeFailure)
+			stopHost, err := srv.startHostAdmin(ctx, cfg)
+			if err != nil {
+				stopBackground()
+				_ = srv.shutdownForRun(ctx)
+				return fmt.Errorf("start host administration: %w", err)
+			}
+			stopWorkers := func() {
+				stopHost()
+				stopBackground()
+			}
+			return serveRuntime(ctx, cfg, srv, logger, stopWorkers, runtimeFailure)
 		})
 }
 

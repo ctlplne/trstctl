@@ -37,12 +37,10 @@ type LocalResetResult struct {
 
 // RunLocalSigninReset is the host-side recovery for a locked-out or forgotten
 // local administrator passphrase (`trstctl admin local-signin reset <username>`).
-// It reaches the datastore exactly as `trstctl token create` does: it opens the
-// configured datastore and event store itself, so with external PostgreSQL it
-// can run beside the service, and with the bundled PostgreSQL or embedded event
-// store the service must be stopped first. It needs no HTTP credential: custody
-// of the host is the authority, and the audit event names the actor
-// trstctl:local-recovery.
+// This function opens the datastore and the event source directly for stopped
+// embedded installations or an external store. The CLI first tries the running
+// embedded service's same-user host socket. Custody of the service account
+// authorizes the operation; the audit event names trstctl:local-recovery.
 //
 // It clears the account's failure counters and issues a single-use reset
 // secret the same way the setup secret is issued: the same 26-symbol format,

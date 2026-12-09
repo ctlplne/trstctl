@@ -2495,11 +2495,27 @@ administrator can use an authenticated browser session and an
 a new local login. You can verify who changed the policy in the
 `tenant.local_signin.set` audit event.
 
-If the provider is unavailable and local sign-in is off, stop the service when
-using the bundled event store. Run `trstctl admin local-signin enable` on the
-service host with the installation's configuration, data and signer custody.
-Restart the service and sign in again. Repeating the enable command preserves
-the original change. The audit identifies the host as `trstctl:local-recovery`.
+If the provider is unavailable and local sign-in is off, run
+`trstctl admin local-signin enable` as the service's operating-system user,
+from the installation directory with its usual configuration. Sign in again.
+The audit records the host actor `trstctl:local-recovery`.
+
+On Linux and macOS, a running embedded installation accepts these host commands
+through a private Unix socket. Its directory is mode 0700, the socket is mode
+0600, and each process verifies the other process's operating-system UID.
+The normal location is `<nats.store_dir>/host-admin/admin.sock`. Long paths
+use a private directory under the system temporary directory named for the
+UID and a digest of the canonical store path. Keep the configured data path
+free of symlinks. When the service is stopped, the command opens the existing
+store with the installation's signer and deployment key. Platforms without
+Unix peer verification use the stopped-service path for embedded installations.
+
+Each live invocation gets a command UUID. To retry the same operation
+explicitly, set `TRSTCTL_HOST_COMMAND_ID` to the same canonical UUID on both
+invocations. A repeated enable returns its confirmation. A repeated reset or
+token creation returns the recorded completion status and withholds the
+one-time credential. If a connection fails during delivery, inspect the audit
+record before requesting a replacement.
 
 **Recovering a locked-out administrator.** Run `trstctl admin local-signin reset
 <username>` on the host, using the installation's configuration and working
@@ -2512,10 +2528,7 @@ budget (never another account's, and never a network's sign-in throttle), record
 event whose actor is `trstctl:local-recovery`, and prints one single-use reset link
 (`/setup#reset=<code>&user=<name>`), valid for `TRSTCTL_SETUP_SECRET_TTL` (60 minutes
 by default). Only a hash of the code is stored; the link is printed once to stdout and
-never logged. It reaches the datastore the way `trstctl token create` does, so no
-HTTP credential is needed: with an external PostgreSQL and an external event store it
-can run beside the service; with the bundled PostgreSQL or the embedded event store,
-stop the service first. Open the link, choose a new passphrase, and sign in.
+never logged. Follow the live or stopped host-command instructions above. Open the link, choose a new passphrase, and sign in.
 
 The server computes an Argon2id verifier using 64 MiB, three passes and four
 lanes. It encrypts that verifier before appending the credential event. In schema

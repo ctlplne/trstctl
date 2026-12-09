@@ -31,6 +31,22 @@ func EnsureDirectory(dir string) error {
 	} else if err != nil {
 		return fmt.Errorf("inspect socket directory: %w", err)
 	}
+	return checkPrivateDirectory(dir)
+}
+
+// CheckDirectory verifies the private socket directory without creating it.
+// A missing path is returned only after every existing ancestor was validated.
+func CheckDirectory(dir string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return errors.New("socket directory must be an absolute clean path")
+	}
+	if err := verifyAncestors(filepath.Dir(dir)); err != nil {
+		return err
+	}
+	return checkPrivateDirectory(dir)
+}
+
+func checkPrivateDirectory(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
 		return fmt.Errorf("inspect socket directory: %w", err)
@@ -52,26 +68,35 @@ func OwnedByProcess(info os.FileInfo) (bool, error) {
 	return uid == os.Geteuid(), err
 }
 
+// VerifyLocation verifies every existing component from the root to dir.
+// It permits a trusted public ancestor, but never a symlink or a directory
+// in which another user can replace a child owned by the current process.
+func VerifyLocation(dir string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return errors.New("socket location must be an absolute clean path")
+	}
+	return verifyAncestors(dir)
+}
+
 func verifyAncestors(dir string) error {
-	for {
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return fmt.Errorf("inspect socket directory ancestor %s: %w", dir, err)
-		}
-		uid, err := ownerUID(info)
-		if err != nil {
+	if parent := filepath.Dir(dir); parent != dir {
+		if err := verifyAncestors(parent); err != nil {
 			return err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (uid != 0 && uid != os.Geteuid()) {
-			return fmt.Errorf("socket directory ancestor is not trusted: %s", dir)
-		}
-		if info.Mode().Perm()&0o022 != 0 && (info.Mode()&os.ModeSticky == 0 || uid != 0) {
-			return fmt.Errorf("socket directory ancestor is writable by another user: %s", dir)
-		}
-		next := filepath.Dir(dir)
-		if next == dir {
-			return nil
-		}
-		dir = next
 	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect socket directory ancestor %s: %w", dir, err)
+	}
+	uid, err := ownerUID(info)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (uid != 0 && uid != os.Geteuid()) {
+		return fmt.Errorf("socket directory ancestor is not trusted: %s", dir)
+	}
+	if info.Mode().Perm()&0o022 != 0 && (info.Mode()&os.ModeSticky == 0 || uid != 0) {
+		return fmt.Errorf("socket directory ancestor is writable by another user: %s", dir)
+	}
+	return nil
 }

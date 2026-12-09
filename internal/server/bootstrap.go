@@ -121,20 +121,7 @@ func BootstrapAdminScopes() []string {
 // credential and nothing else, so bootstrapping a first token cannot open
 // self-issue (RED-004).
 func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOptions) (rawToken []byte, err error) {
-	if opts.TenantID == "" {
-		return nil, errors.New("bootstrap: a tenant id is required (--tenant); it must be a UUID")
-	}
-	if opts.Subject == "" {
-		opts.Subject = "bootstrap-admin"
-	}
-	if auth.ReservedSubject(opts.Subject) {
-		return nil, fmt.Errorf("bootstrap: token subject must not start with %q (reserved for the control plane)", auth.ReservedSubjectPrefix)
-	}
-	scopes := opts.Scopes
-	if len(scopes) == 0 {
-		scopes = BootstrapAdminScopes()
-	}
-	expiresAt, err := bootstrapTokenExpiry(cfg, opts.ExpiresIn, time.Now())
+	command, err := prepareBootstrapToken(cfg, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -197,27 +184,9 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 
 	svc := app.New(log, st, core.protector)
 	defer svc.Close()
-	// A new tenant still goes through the event-sourced registration command. An
-	// existing tenant instead has its read-model pointer verified against the
-	// exact retained tenant.registered envelope. That is the local break-glass
-	// path after the generic seven-day idempotency receipt expires: it neither
-	// fabricates a receipt nor appends a second registration. Direct datastore
-	// plus signer/audit custody is already this server-admin command's boundary;
-	// the HTTP API remains fully authenticated.
-	_, tenantErr := st.GetTenant(ctx, opts.TenantID)
-	newTenant := false
-	switch {
-	case tenantErr == nil:
-		if _, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, log, st, opts.TenantID); err != nil {
-			return nil, fmt.Errorf("bootstrap: verify existing tenant registration: %w", err)
-		}
-	case errors.Is(tenantErr, pgx.ErrNoRows):
-		if err := svc.RegisterTenant(ctx, opts.TenantID, opts.TenantName, "bootstrap-tenant:"+opts.TenantID); err != nil {
-			return nil, fmt.Errorf("bootstrap: register tenant: %w", err)
-		}
-		newTenant = true
-	default:
-		return nil, fmt.Errorf("bootstrap: inspect tenant: %w", tenantErr)
+	newTenant, err := registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName)
+	if err != nil {
+		return nil, err
 	}
 	// The local command has no served startup worker. Catch the read model up
 	// before attaching the same projection admission used by served mutations.
@@ -230,12 +199,72 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		return nil, fmt.Errorf("bootstrap: catch up read model: %w", err)
 	}
 	protection.attachAdmissionProjector(projector)
+	return mintBootstrapToken(ctx, st, orchestrator.NewOrchestrator(log, st, nil), command, newTenant)
+}
+
+type bootstrapTokenCommand struct {
+	TokenCreateOptions
+	expiresAt *time.Time
+}
+
+func prepareBootstrapToken(cfg *config.Config, opts TokenCreateOptions) (bootstrapTokenCommand, error) {
+	if opts.TenantID == "" {
+		return bootstrapTokenCommand{}, errors.New("bootstrap: a tenant id is required (--tenant); it must be a UUID")
+	}
+	if opts.Subject == "" {
+		opts.Subject = "bootstrap-admin"
+	}
+	if auth.ReservedSubject(opts.Subject) {
+		return bootstrapTokenCommand{}, fmt.Errorf("bootstrap: token subject must not start with %q (reserved for the control plane)", auth.ReservedSubjectPrefix)
+	}
+	scopes := opts.Scopes
+	if len(scopes) == 0 {
+		scopes = BootstrapAdminScopes()
+	}
+	expiresAt, err := bootstrapTokenExpiry(cfg, opts.ExpiresIn, time.Now())
+	if err != nil {
+		return bootstrapTokenCommand{}, err
+	}
+
+	opts.Scopes = scopes
+	return bootstrapTokenCommand{TokenCreateOptions: opts, expiresAt: expiresAt}, nil
+}
+
+func registerOrVerifyBootstrapTenant(ctx context.Context, log *events.Log, st *store.Store,
+	register func(context.Context, string, string, string) error, tenantID, tenantName string,
+) (bool, error) {
+	// A new tenant still goes through the event-sourced registration command. An
+	// existing tenant instead has its read-model pointer verified against the
+	// exact retained tenant.registered envelope. That is the local break-glass
+	// path after the generic seven-day idempotency receipt expires: it neither
+	// fabricates a receipt nor appends a second registration. Direct datastore
+	// plus signer/audit custody is already this server-admin command's boundary;
+	// the HTTP API remains fully authenticated.
+	_, tenantErr := st.GetTenant(ctx, tenantID)
+	newTenant := false
+	switch {
+	case tenantErr == nil:
+		if _, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, log, st, tenantID); err != nil {
+			return false, fmt.Errorf("bootstrap: verify existing tenant registration: %w", err)
+		}
+	case errors.Is(tenantErr, pgx.ErrNoRows):
+		if err := register(ctx, tenantID, tenantName, "bootstrap-tenant:"+tenantID); err != nil {
+			return false, fmt.Errorf("bootstrap: register tenant: %w", err)
+		}
+		newTenant = true
+	default:
+		return false, fmt.Errorf("bootstrap: inspect tenant: %w", tenantErr)
+	}
+	return newTenant, nil
+}
+
+func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator.Orchestrator, command bootstrapTokenCommand, newTenant bool) ([]byte, error) {
 	if newTenant {
 		// Owner decision 2026-10-24: a new tenant starts with control-plane key
 		// generation off. The decision has a stable ID, so a rerun after a crash
 		// records it once.
 		registered := events.ContextWithActor(ctx, events.Actor{Subject: "trstctl:local-bootstrap"})
-		if _, err := orchestrator.NewOrchestrator(log, st, nil).SetControlPlaneKeygen(registered, opts.TenantID, projections.ControlPlaneKeygenSet{
+		if _, err := orch.SetControlPlaneKeygen(registered, command.TenantID, projections.ControlPlaneKeygenSet{
 			Enabled: false, Source: store.ControlPlaneKeygenSourceRegistration,
 			Reason: "a new tenant starts with control-plane key generation off",
 		}); err != nil {
@@ -248,7 +277,6 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// Reuse the served token command so the immutable event is the source of truth
 	// and the token row is its tenant-scoped projection. Raw material stays outside
 	// both the event and the database and is wiped by the command on failure.
-	orch := orchestrator.NewOrchestrator(log, st, nil)
 	// A live projector may briefly hold the tenant's event-protection lock.
 	// Acquire it BEFORE token generation and retry only while the callback has
 	// never run. Once the callback begins, a failure could follow an appended
@@ -258,10 +286,10 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	for {
 		entered := false
 		var raw []byte
-		err := st.WithTenantEventProtection(ctx, opts.TenantID, func(protected context.Context) error {
+		err := st.WithTenantEventProtection(ctx, command.TenantID, func(protected context.Context) error {
 			entered = true
 			mintCtx := events.ContextWithActor(protected, events.Actor{Subject: eventspec.LocalTokenCreateActor})
-			_, minted, mintErr := orch.CreateAPIToken(mintCtx, opts.TenantID, opts.Subject, scopes, expiresAt)
+			_, minted, mintErr := orch.CreateAPIToken(mintCtx, command.TenantID, command.Subject, command.Scopes, command.expiresAt)
 			raw = minted
 			return mintErr
 		})

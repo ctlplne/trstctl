@@ -40,6 +40,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/hostadmin"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/server"
@@ -518,30 +519,38 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		}
 	}
 
-	raw, err := server.RunTokenCreate(ctx, cfg, server.TokenCreateOptions{
+	writeToken := func(_ hostadmin.Metadata, raw []byte) error {
+		// The raw token is printed ONCE, to stdout only, so it can be captured by a
+		// pipe; it is never logged or stored (only its hash is persisted). Operator
+		// guidance goes to stderr so `... | read TOKEN` gets the bare secret.
+		_, _ = fmt.Fprintf(stderr, "Created a tenant-scoped API token for tenant %s (subject %q).\n", *tenant, *subject)
+		_, _ = fmt.Fprintln(stderr, "Store it now — it is shown only once and cannot be recovered. Use it as: Authorization: Bearer <token>")
+		if _, err := stdout.Write(raw); err != nil {
+			return fmt.Errorf("token create: write token: %w", err)
+		}
+		if _, err := stdout.Write([]byte("\n")); err != nil {
+			return fmt.Errorf("token create: write token newline: %w", err)
+		}
+		return nil
+	}
+	options := server.TokenCreateOptions{
 		TenantID:   *tenant,
 		TenantName: *tenantName,
 		Subject:    *subject,
 		Scopes:     scopes,
 		ExpiresIn:  *expiresIn,
-	})
+	}
+	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	if live, err := server.CallHostAdmin(ctx, cfg, req, writeToken); live || err != nil {
+		return err
+	}
+	raw, err := server.RunTokenCreate(ctx, cfg, options)
 	if err != nil {
 		return fmt.Errorf("token create: %w", err)
 	}
 	defer secret.Wipe(raw)
 
-	// The raw token is printed ONCE, to stdout only, so it can be captured by a
-	// pipe; it is never logged or stored (only its hash is persisted). Operator
-	// guidance goes to stderr so `... | read TOKEN` gets the bare secret.
-	_, _ = fmt.Fprintf(stderr, "Created a tenant-scoped API token for tenant %s (subject %q).\n", *tenant, *subject)
-	_, _ = fmt.Fprintln(stderr, "Store it now — it is shown only once and cannot be recovered. Use it as: Authorization: Bearer <token>")
-	if _, err := stdout.Write(raw); err != nil {
-		return fmt.Errorf("token create: write token: %w", err)
-	}
-	if _, err := stdout.Write([]byte("\n")); err != nil {
-		return fmt.Errorf("token create: write token newline: %w", err)
-	}
-	return nil
+	return writeToken(hostadmin.Metadata{}, raw)
 }
 
 const (

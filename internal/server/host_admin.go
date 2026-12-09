@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/hostadmin"
+)
+
+func hostAdminPath(cfg *config.Config) (string, error) {
+	if cfg.NATS.Mode != config.NATSEmbedded {
+		return "", nil
+	}
+	return hostadmin.Path(cfg.NATS.StoreDir)
+}
+
+// CallHostAdmin connects only to the host's running embedded installation.
+// A missing listener permits opening the stopped installation. Once connected,
+// even a lost reply is terminal: the command may already have committed.
+func CallHostAdmin(ctx context.Context, cfg *config.Config, req hostadmin.Request, consume func(hostadmin.Metadata, []byte) error) (bool, error) {
+	path, err := hostAdminPath(cfg)
+	if err != nil {
+		return true, err
+	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = uuid.NewString()
+	}
+	return hostadmin.Call(ctx, path, req, consume)
+}
+
+func (s *Server) startHostAdmin(ctx context.Context, cfg *config.Config) (func(), error) {
+	path, err := hostAdminPath(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return hostadmin.Listen(ctx, path, func(ctx context.Context, req hostadmin.Request) (hostadmin.Metadata, []byte, error) {
+		return s.runHostCommand(ctx, cfg, req)
+	})
+}
+
+type hostReceipt struct {
+	Digest   string             `json:"digest"`
+	Metadata hostadmin.Metadata `json:"metadata"`
+}
+
+func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hostadmin.Request) (hostadmin.Metadata, []byte, error) {
+	var zero hostadmin.Metadata
+	id, err := uuid.Parse(req.IdempotencyKey)
+	if err != nil || id == uuid.Nil || id.String() != req.IdempotencyKey {
+		return zero, nil, errors.New("host command requires a canonical UUID idempotency key")
+	}
+	tenantID := req.TenantID
+	var run func(context.Context) (hostadmin.Metadata, []byte, error)
+	switch req.Operation {
+	case hostadmin.TokenCreate:
+		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: req.TenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn})
+		if err != nil {
+			return zero, nil, err
+		}
+		if _, err := uuid.Parse(tenantID); err != nil {
+			return zero, nil, errors.New("token create requires a tenant UUID")
+		}
+		newTenant, err := registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName)
+		if err != nil {
+			return zero, nil, err
+		}
+		run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
+			raw, err := mintBootstrapToken(ctx, s.store, s.orch, command, newTenant)
+			return zero, raw, err
+		}
+	case hostadmin.LocalReset, hostadmin.LocalEnable:
+		if tenantID != "" {
+			return zero, nil, errors.New("local sign-in recovery always uses the claimed tenant")
+		}
+		var found bool
+		tenantID, found, err = s.store.LocalSignInTenant(ctx)
+		if err != nil {
+			return zero, nil, err
+		}
+		if !found {
+			return zero, nil, errors.New("this install has no local administrator")
+		}
+		if req.Operation == hostadmin.LocalEnable {
+			run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
+				return zero, nil, enableHostLocalSignin(ctx, s.orch, tenantID)
+			}
+			break
+		}
+		username, ok := api.NormalizeLocalUsername(req.Username)
+		if !ok {
+			return zero, nil, errors.New("local-signin reset: invalid user name")
+		}
+		ttl, err := cfg.Setup.SecretTTLDuration()
+		if err != nil {
+			return zero, nil, err
+		}
+		if _, have, err := s.store.LocalCredentialFor(ctx, tenantID, username); err != nil || !have {
+			if err != nil {
+				return zero, nil, err
+			}
+			return zero, nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
+		}
+		run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
+			res, err := issueHostReset(ctx, cfg, s.store, s.orch, tenantID, username, ttl)
+			if err != nil {
+				return zero, nil, err
+			}
+			return hostadmin.Metadata{ExpiresAt: res.ExpiresAt, Fingerprint: res.Fingerprint}, res.Link, nil
+		}
+	default:
+		return zero, nil, errors.New("unknown host administration command")
+	}
+	// Only public request fields enter the binding. The at-most-once receiver
+	// persists the receipt, never the reset link or bearer. Losing the first
+	// response cannot disclose the credential a second time.
+	b, err := json.Marshal(req)
+	if err != nil {
+		return zero, nil, err
+	}
+	digest := crypto.SHA256Hex(b)
+	var firstSecret []byte
+	raw, err := s.idem.DoAtMostOnceEffect(ctx, tenantID, "host-admin:"+id.String(), func(ctx context.Context) ([]byte, error) {
+		meta, data, err := run(ctx)
+		firstSecret = data
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(hostReceipt{Digest: digest, Metadata: meta})
+	})
+	if err != nil {
+		secret.Wipe(firstSecret)
+		return zero, nil, err
+	}
+	defer secret.Wipe(raw)
+	var receipt hostReceipt
+	if err := json.Unmarshal(raw, &receipt); err != nil || receipt.Digest != digest {
+		secret.Wipe(firstSecret)
+		return zero, nil, errors.New("host command receipt belongs to a different request")
+	}
+	if req.Operation != hostadmin.LocalEnable && len(firstSecret) == 0 {
+		return zero, nil, errors.New("host command already completed; the credential was returned only on the first call")
+	}
+	return receipt.Metadata, firstSecret, nil
+}
