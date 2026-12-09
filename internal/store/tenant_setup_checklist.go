@@ -21,6 +21,8 @@ type TenantSetupChecklist struct {
 	FirstWorkloadCertificate bool   `json:"first_workload_certificate"`
 	AgentSeen                bool   `json:"agent_seen"`
 	CAConfigured             bool   `json:"ca_configured"`
+	SetupIssuerSource        string `json:"setup_issuer_source"`
+	SetupIssuerID            string `json:"setup_issuer_id"`
 	SecondAdministrator      bool   `json:"second_administrator"`
 }
 
@@ -32,6 +34,7 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
 		return tx.QueryRow(ctx, `SELECT
 			COALESCE(NULLIF(p.organization_name,''),t.name), COALESCE(p.organization_name<>'',false),
 			COALESCE(p.guide_complete,false), COALESCE(p.key_backup_confirmed,false),
+			COALESCE(p.issuer_source,''), COALESCE(p.issuer_id,''),
 			EXISTS (SELECT 1 FROM identity_transitions i JOIN certificates c
 				ON c.tenant_id=i.tenant_id AND c.issuance_idempotency_key='issue:transition:' || i.idempotency_key
 				WHERE i.tenant_id=$1 AND i.event_type='identity.issued' AND i.from_state='requested'
@@ -43,7 +46,7 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
 				OR EXISTS (SELECT 1 FROM issuers WHERE tenant_id=$1 AND kind='x509_ca' AND NOT internal),
 			EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id=$1 AND status='active' AND 'admin'=ANY(roles) OFFSET 1)
 			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID).
-			Scan(&c.OrganizationName, &c.OrganizationNamed, &c.GuideComplete, &c.KeyBackupConfirmed, &c.FirstWorkloadCertificate, &c.AgentSeen, &c.CAConfigured, &c.SecondAdministrator)
+			Scan(&c.OrganizationName, &c.OrganizationNamed, &c.GuideComplete, &c.KeyBackupConfirmed, &c.SetupIssuerSource, &c.SetupIssuerID, &c.FirstWorkloadCertificate, &c.AgentSeen, &c.CAConfigured, &c.SecondAdministrator)
 	})
 	return c, err
 }
@@ -63,6 +66,12 @@ func (s *Store) ApplySetupGuideCompletionTx(ctx context.Context, tx pgx.Tx, tena
 func (s *Store) ApplyKeyBackupConfirmedTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO tenant_setup_preferences (tenant_id,key_backup_confirmed) VALUES ($1,true)
 		ON CONFLICT (tenant_id) DO UPDATE SET key_backup_confirmed=true`, tenantID)
+	return err
+}
+
+func (s *Store) ApplySetupIssuerSelectionTx(ctx context.Context, tx pgx.Tx, tenantID, source, id string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO tenant_setup_preferences (tenant_id, issuer_source, issuer_id) VALUES ($1,$2,$3)
+		ON CONFLICT (tenant_id) DO UPDATE SET issuer_source=EXCLUDED.issuer_source, issuer_id=EXCLUDED.issuer_id`, tenantID, source, id)
 	return err
 }
 

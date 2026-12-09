@@ -20255,6 +20255,7 @@
                 "renameTenant",
                 "setSetupGuideCompletion",
                 "confirmSetupKeyBackup",
+                "selectSetupIssuer",
                 "offboardMember",
                 "listCapabilities",
                 "createAccessBundle",

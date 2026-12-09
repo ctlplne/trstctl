@@ -15,6 +15,7 @@ import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useCan } from "@/components/rbac";
 import { OrganizationStep } from "@/pages/wizard/OrganizationStep";
 import { SetupHealthSummary } from "@/pages/wizard/SetupHealthSummary";
+import { SetupIssuerChoice } from "@/pages/wizard/SetupIssuerChoice";
 import { SetupKeyBackup } from "@/pages/wizard/SetupKeyBackup";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { useCapabilityExecution } from "@/lib/capabilities";
@@ -106,6 +107,12 @@ function WizardBody({ pollMs }: { pollMs: number }) {
   const [completionError, setCompletionError] = useState("");
   const completionRequest = useRef<{ value: boolean; key: string } | null>(null);
   const completed = setup.data?.guide_complete === true;
+  const [editingIssuer, setEditingIssuer] = useState(false);
+  const source = setup.data?.setup_issuer_source;
+  const id = setup.data?.setup_issuer_id?.trim() ?? "";
+  const pinned = (source === "private" || source === "external") && Boolean(id);
+  const useSetupIssuer = source === "deferred" && !id;
+  const selectionReady = !setup.error && !editingIssuer && (pinned || useSetupIssuer);
 
   const currentStep = steps[stepIndex]?.id as WizardStepID;
 
@@ -118,9 +125,9 @@ function WizardBody({ pollMs }: { pollMs: number }) {
 
   const nextEnabled =
     currentStep === "organization" ||
-    (currentStep === "issuer" && issuerReady) ||
+    (currentStep === "issuer" && issuerReady && selectionReady) ||
     (currentStep === "protocols" && Boolean(protocolSummary)) ||
-    (currentStep === "certificate" && Boolean(certificate)) ||
+    (currentStep === "certificate" && selectionReady && useSetupIssuer && Boolean(certificate)) ||
     (currentStep === "integrations" && Boolean(integrationSummary)) ||
     (currentStep === "agent" && (Boolean(agent) || agentDeferred));
 
@@ -133,6 +140,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
     setStepIndex(0);
     setAgentFirst(false);
     setIssuerReady(false);
+    setEditingIssuer(false);
     setIssuerProof(null);
     setDeploymentKeyLoaded(undefined);
     setProtocolSummary(null);
@@ -236,6 +244,27 @@ function WizardBody({ pollMs }: { pollMs: number }) {
                 setIssuerReady(true);
               }}
             />
+            {setup.error || !setup.data || !user?.tenant_id ? (
+              <div role="status">
+                <p>{t(setup.loading && !setup.error ? "wizard.health.loading" : "wizard.authority.unreadableChoice")}</p>
+                {setup.error && <p>{setup.error}</p>}
+                <Button type="button" variant="outline" disabled={setup.fetching} onClick={setup.refetch}>
+                  {t("wizard.authority.retryChoice")}
+                </Button>
+              </div>
+            ) : (
+              <SetupIssuerChoice
+                user={{ tenant_id: user.tenant_id, subject: user.subject, email: user.email }}
+                checklist={setup.data}
+                canConfigure={canConfigure}
+                onEditing={setEditingIssuer}
+                onSaved={(value) => {
+                  queryClient.setQueryData(setupKey, value);
+                  setRecorded(null);
+                  setIntegrationSummary(null);
+                }}
+              />
+            )}
             <SetupKeyBackup
               keyLoaded={deploymentKeyLoaded}
               canConfirm={canConfigure && Boolean(setup.data) && !setup.error}
@@ -245,7 +274,30 @@ function WizardBody({ pollMs }: { pollMs: number }) {
           </>
         )}
         {currentStep === "protocols" && <ProtocolProfileStep onReady={setProtocolSummary} />}
-        {currentStep === "certificate" && <FirstCertificateStep onRecorded={onRecorded} onAgentFirst={startWithAgent} />}
+        {currentStep === "certificate" &&
+          (!selectionReady ? (
+            <div role="alert">
+              <p>{t(setup.error || !setup.data ? "wizard.authority.unreadableChoice" : "wizard.authority.choiceMissing")}</p>
+              <Button type="button" variant="outline" onClick={() => setStepIndex(1)}>
+                {t("wizard.authority.chooseOther")}
+              </Button>
+            </div>
+          ) : pinned ? (
+            <section className="grid gap-3" aria-labelledby="setup-pinned-request">
+              <h3 id="setup-pinned-request" className="text-title font-semibold">
+                {t("wizard.authority.pinTitle")}
+              </h3>
+              <p>{t("wizard.authority.pinBody", { source, id })}</p>
+              <Link className="text-link underline" to={"/request?setup_issuer=" + encodeURIComponent(source + ":" + id)}>
+                {t("wizard.authority.pinAction")}
+              </Link>
+              <Button type="button" variant="outline" onClick={startWithAgent}>
+                {t("wizard.authority.laterTask")}
+              </Button>
+            </section>
+          ) : (
+            <FirstCertificateStep onRecorded={onRecorded} onAgentFirst={startWithAgent} />
+          ))}
         {currentStep === "integrations" && certificate && <IntegrationProofStep identity={certificate} onReady={setIntegrationSummary} />}
         {currentStep === "agent" && <AgentStep pollMs={pollMs} agent={agent} deferred={agentDeferred} onAgent={onAgent} onDefer={setAgentDeferred} />}
         {currentStep === "complete" && (

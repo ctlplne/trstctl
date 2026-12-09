@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 )
 
@@ -57,7 +58,32 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 	}
 
 	rootSpec := spec("solo customer root")
+	readPlan := func(token string, plan map[string]any, threshold int) api.CACeremonyPlanPreview {
+		t.Helper()
+		code, raw := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/preview", token, "", map[string]any{
+			"operation": "create_root", "threshold": threshold, "spec": plan, "find_existing_root": true,
+		})
+		var receipt api.CACeremonyPlanPreview
+		if code != http.StatusOK || json.Unmarshal(raw, &receipt) != nil || len(receipt.RootReviewKey) != 64 || len(receipt.PreviewWrites) != 0 || len(receipt.PreviewExternalEffects) != 0 {
+			t.Fatalf("read-only root recovery preview: status %d body %s", code, raw)
+		}
+		return receipt
+	}
+	first := readPlan(solo, rootSpec, 2)
+	if first.ExistingRootCeremony != nil || readPlan(solo, rootSpec, 2).RootReviewKey != first.RootReviewKey {
+		t.Fatal("the first request must have a stable retry key and no existing ceremony")
+	}
 	ceremony := createCACeremony(t, h, solo, "create_root", "", rootSpec, 2, "solo-root-ceremony")
+
+	pending := readPlan(solo, rootSpec, 2)
+	if got := pending.ExistingRootCeremony; got == nil || got.ID != ceremony.ID || got.Purpose != ceremony.Purpose || got.AuthorityID != "" || first.RootReviewKey == pending.RootReviewKey {
+		t.Fatalf("pending recovery: %+v", pending)
+	}
+	for _, unrelated := range []api.CACeremonyPlanPreview{readPlan(outsider, rootSpec, 2), readPlan(solo, spec("another root"), 2), readPlan(solo, rootSpec, 3)} {
+		if unrelated.ExistingRootCeremony != nil || unrelated.RootReviewKey == pending.RootReviewKey {
+			t.Fatal("unrelated reviewer or plan saw the open ceremony")
+		}
+	}
 
 	if code, body := approve(solo, "solo-plain", ceremony.ID, false); code != http.StatusConflict {
 		t.Fatalf("own approval without the mark: %d %s; want today's 409 refusal", code, body)
@@ -98,6 +124,20 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 		t.Fatalf("root = %+v; want a created root", root)
 	}
 
+	completed := readPlan(solo, rootSpec, 2)
+	if got := completed.ExistingRootCeremony; got == nil || got.ID != ceremony.ID || got.AuthorityID != root.ID || completed.RootReviewKey != pending.RootReviewKey {
+		t.Fatalf("completed recovery: %+v", completed)
+	}
+
+	status, selected := secretsReqKey(t, h, http.MethodPut, "/api/v1/setup/checklist/issuer", solo,
+		"solo-select-created-root", map[string]string{"source": "private", "id": root.ID})
+	var choice struct {
+		Source string `json:"setup_issuer_source"`
+		ID     string `json:"setup_issuer_id"`
+	}
+	if status != http.StatusOK || json.Unmarshal(selected, &choice) != nil || choice.Source != "private" || choice.ID != root.ID {
+		t.Fatalf("select approved signer-backed root: %d %s; want private %s", status, selected, root.ID)
+	}
 	// With a second operator present the standing is gone for a new ceremony.
 	next := createCACeremony(t, h, solo, "create_root", "", spec("solo second root"), 2, "solo-root-ceremony-2")
 	if code, body := approve(solo, "solo-second-approve", next.ID, true); code != http.StatusForbidden || !strings.Contains(body, "single-operator approval is not available") {

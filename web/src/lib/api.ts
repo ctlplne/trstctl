@@ -829,6 +829,7 @@ import type {
   SingleOperator,
   SingleOperatorInput,
   TenantSetupChecklist,
+  SetupIssuerSelection,
   UncertainDeliveryList,
   UncertainDeliveryRelease,
   UncertainDeliveryReleaseInput,
@@ -1066,7 +1067,7 @@ export type {
 export type { OwnershipConflictList, OwnershipConflict, OwnershipImportResult } from "./api-types.gen";
 export type { CMDBReconcileRunNow, CMDBReconcileSchedule, CMDBReconcileScheduleInput } from "./api-types.gen";
 export type { ControlPlaneKeygen, ControlPlaneKeygenInput } from "./api-types.gen";
-export type { SingleOperator, SingleOperatorInput, TenantSetupChecklist } from "./api-types.gen";
+export type { SingleOperator, SingleOperatorInput, TenantSetupChecklist, SetupIssuerSelection } from "./api-types.gen";
 export type { UncertainDelivery, UncertainDeliveryList, UncertainDeliveryRelease, UncertainDeliveryReleaseInput } from "./api-types.gen";
 
 /** Marks an approval as the tenant's only operator approving their own request; sent only from the distinct console action. */
@@ -2410,6 +2411,7 @@ export interface Api {
   tenantSetupChecklist(): Promise<TenantSetupChecklist>;
   renameTenant(name: string, idempotencyKey?: string): Promise<TenantSetupChecklist>;
   setSetupGuideCompletion(completed: boolean, idempotencyKey?: string): Promise<TenantSetupChecklist>;
+  selectSetupIssuer(input: SetupIssuerSelection, idempotencyKey?: string): Promise<TenantSetupChecklist>;
   confirmSetupKeyBackup(idempotencyKey?: string): Promise<TenantSetupChecklist>;
   singleOperator(): Promise<SingleOperator>;
   putSingleOperator(input: SingleOperatorInput, idempotencyKey?: string): Promise<SingleOperator>;
@@ -2695,8 +2697,8 @@ export interface Api {
   previewProfileRestore(name: string, version: number, input: ProfileRestoreRequest): Promise<ProfileRestorePreview>;
   restoreProfileVersion(name: string, version: number, input: ProfileRestoreRequest): Promise<ProfileMutationResult>;
   previewCACeremony(input: CACeremonyStartRequest): Promise<CACeremonyPlanPreview>;
-  createCACeremony(input: CACeremonyStartRequest): Promise<CAKeyCeremony>;
-  approveCACeremony(id: string, options?: SingleOperatorApprovalOptions): Promise<CAKeyCeremony>;
+  createCACeremony(input: CACeremonyStartRequest, idempotencyKey?: string): Promise<CAKeyCeremony>;
+  approveCACeremony(id: string, options?: SingleOperatorApprovalOptions, idempotencyKey?: string): Promise<CAKeyCeremony>;
   cancelCACeremony(id: string, input: { reason: string }): Promise<CAKeyCeremony>;
   importOfflineRootCA(input: CAImportOfflineRootRequest): Promise<CAAuthority>;
   importExistingCA(input: CAImportExistingRequest): Promise<CAAuthority>;
@@ -2979,7 +2981,7 @@ export interface Api {
   createFactoryBatch(input: FactoryBatchRequest, idempotencyKey?: string): Promise<FactoryBatch>;
   factoryBatchManifest(id: string): Promise<FactoryManifest>;
   reconcileFactoryBatch(id: string, input: FactoryReconcileRequest, idempotencyKey?: string): Promise<FactoryReconcileResult>;
-  createRootCA(input: CACreateRootRequest): Promise<CAAuthority>;
+  createRootCA(input: CACreateRootRequest, idempotencyKey?: string): Promise<CAAuthority>;
   createIntermediateCA(input: CACreateIntermediateRequest): Promise<CAAuthority>;
   signIntermediateCSR(id: string, input: CAIssueIntermediateRequest): Promise<CAIssuedIntermediate>;
   listUpstreamStandingApprovals(id: string): Promise<CAUpstreamStandingApproval[]>;
@@ -3375,6 +3377,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   renameTenant: (name, idempotencyKey) => mutate<TenantSetupChecklist>("PUT", "/api/v1/tenant/name", { name }, idempotencyKey),
   setSetupGuideCompletion: (completed, idempotencyKey) =>
     mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/completion", { completed }, idempotencyKey),
+  selectSetupIssuer: (input, idempotencyKey) => mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/issuer", input, idempotencyKey),
   confirmSetupKeyBackup: (idempotencyKey) => mutate<TenantSetupChecklist>("POST", "/api/v1/setup/key-backup/confirm", { confirmed: true }, idempotencyKey),
   singleOperator: () => req<SingleOperator>("/api/v1/tenant/single-operator"),
   putSingleOperator: (input, idempotencyKey) => mutate<SingleOperator>("PUT", "/api/v1/tenant/single-operator", input, idempotencyKey),
@@ -3797,9 +3800,14 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   restoreProfileVersion: (name, version, input) =>
     mutate<ProfileMutationResult>("POST", `/api/v1/profiles/${encodeURIComponent(name)}/versions/${version}/restore`, input),
   previewCACeremony: (input) => postRead<CACeremonyPlanPreview>("/api/v1/ca/ceremonies/preview", input),
-  createCACeremony: (input) => mutate<CAKeyCeremony>("POST", "/api/v1/ca/ceremonies", input),
-  approveCACeremony: (id, options) =>
-    mutate<CAKeyCeremony>("POST", `/api/v1/ca/ceremonies/${encodeURIComponent(id)}/approvals`, options?.singleOperator ? { single_operator: true } : undefined),
+  createCACeremony: (input, key) => mutate<CAKeyCeremony>("POST", "/api/v1/ca/ceremonies", input, key),
+  approveCACeremony: (id, options, key) =>
+    mutate<CAKeyCeremony>(
+      "POST",
+      `/api/v1/ca/ceremonies/${encodeURIComponent(id)}/approvals`,
+      options?.singleOperator ? { single_operator: true } : undefined,
+      key,
+    ),
   cancelCACeremony: (id, input) => mutate<CAKeyCeremony>("POST", `/api/v1/ca/ceremonies/${encodeURIComponent(id)}/cancel`, input),
   importOfflineRootCA: (input) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/offline-roots", input),
   importExistingCA: (input) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/imported", input),
@@ -4226,7 +4234,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<EdgeDelegation>("POST", `/api/v1/edge/delegations/${encodeURIComponent(id)}/revoke`, input, idempotencyKey),
   reconcileEdgeDelegation: (id, input, idempotencyKey) =>
     mutate<EdgeReconcileResult>("POST", `/api/v1/edge/delegations/${encodeURIComponent(id)}/reconcile`, input, idempotencyKey),
-  createRootCA: (input) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/roots", input),
+  createRootCA: (input, key) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/roots", input, key),
   createIntermediateCA: (input) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/intermediates", input),
   signIntermediateCSR: (id, input) => mutate<CAIssuedIntermediate>("POST", `/api/v1/ca/authorities/${encodeURIComponent(id)}/intermediates/csr`, input),
   listUpstreamStandingApprovals: async (id) =>

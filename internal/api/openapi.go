@@ -607,8 +607,9 @@ func componentSchemas() map[string]*Schema {
 		"signature_algorithm":   str(),
 	}, "common_name")
 	caCeremonyStartReq := object(map[string]*Schema{
-		"operation": {Type: "string", Enum: []string{"create_root", "import_offline_root", "import_existing_ca", "prepare_existing_ca", "create_intermediate", "create_offline_intermediate", "issue_intermediate_csr", "rekey_ca", "cross_sign_ca", "import_offline_cross_sign", "rekey_offline_root", "release_managed_ca_leaf", "revoke_ca", "import_ca_key", "grant_upstream_standing_approval"}},
-		"parent_id": uuid(), "authority_id": uuid(), "csr_pem": str(), "certificate_pem": str(),
+		"find_existing_root": {Type: "boolean"},
+		"operation":          {Type: "string", Enum: []string{"create_root", "import_offline_root", "import_existing_ca", "prepare_existing_ca", "create_intermediate", "create_offline_intermediate", "issue_intermediate_csr", "rekey_ca", "cross_sign_ca", "import_offline_cross_sign", "rekey_offline_root", "release_managed_ca_leaf", "revoke_ca", "import_ca_key", "grant_upstream_standing_approval"}},
+		"parent_id":          uuid(), "authority_id": uuid(), "csr_pem": str(), "certificate_pem": str(),
 		"dependent_id": uuid(), "expected_certificate_sha256": str(), "risk_accepted": {Type: "boolean"},
 		"target_certificate_pem": str(), "cross_certificate_pem": str(), "reverse_cross_certificate_pem": str(),
 		"reason": str(), "signer_handle": str(), "threshold": {Type: "integer"}, "spec": ref("CASpec"),
@@ -645,6 +646,8 @@ func componentSchemas() map[string]*Schema {
 		"id": uuid(), "common_name": str(), "kind": str(), "status": str(),
 	}, "id", "common_name", "kind", "status")
 	caCeremonyPlanPreview := object(map[string]*Schema{
+		"root_review_key":          str(),
+		"existing_root_ceremony":   object(map[string]*Schema{"id": str(), "purpose": str(), "authority_id": str()}, "id", "purpose"),
 		"capability":               {Type: "string", Enum: []string{"F48"}},
 		"operation":                caCeremonyStartReq.Properties["operation"],
 		"ready":                    {Type: "boolean"},
@@ -6986,7 +6989,9 @@ func componentSchemas() map[string]*Schema {
 	}, "configured", "enabled", "set_by", "set_at", "available", "guidance")
 	tenantSetupChecklist := object(map[string]*Schema{
 		"organization_name": {Type: "string"}, "organization_named": {Type: "boolean"},
-		"guide_complete": {Type: "boolean"}, "key_backup_confirmed": {Type: "boolean"},
+		"setup_issuer_source": {Type: "string", Enum: []string{"", "deferred", endpointIssuerPrivate, endpointIssuerExternal}, Description: "The administrator's choice for the first certificate. Empty before a choice is made."},
+		"setup_issuer_id":     {Type: "string", Description: "Exact tenant authority ID selected for setup; empty when deferred."},
+		"guide_complete":      {Type: "boolean"}, "key_backup_confirmed": {Type: "boolean"},
 		"first_workload_certificate": {Type: "boolean"}, "agent_seen": {Type: "boolean"},
 		"ca_configured": {Type: "boolean"}, "second_administrator": {Type: "boolean"}, "identity_provider_configured": {Type: "boolean", Description: "An external browser login method is configured on the control plane."},
 	}, "organization_name", "organization_named", "guide_complete", "key_backup_confirmed", "first_workload_certificate", "agent_seen", "ca_configured", "second_administrator", "identity_provider_configured")
@@ -9812,6 +9817,7 @@ func componentSchemas() map[string]*Schema {
 		"TenantSetupChecklist":               tenantSetupChecklist,
 		"TenantOrganizationName":             object(map[string]*Schema{"name": {Type: "string", MinLength: 1, MaxLength: 128}}, "name"),
 		"SetupGuideCompletion":               object(map[string]*Schema{"completed": {Type: "boolean"}}, "completed"),
+		"SetupIssuerSelection":               object(map[string]*Schema{"source": {Type: "string", Enum: []string{"deferred", endpointIssuerPrivate, endpointIssuerExternal}}, "id": str()}, "source", "id"),
 		"SetupBackupConfirmation":            object(map[string]*Schema{"confirmed": {Type: "boolean", Description: "Confirm only after storing the host-created backup."}}, "confirmed"),
 		"SingleOperatorInput":                singleOperatorInput,
 		"LocalPassphraseChange":              localPassphraseChange,

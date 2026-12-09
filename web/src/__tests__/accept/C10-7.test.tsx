@@ -10,6 +10,8 @@ import { ApiError } from "@/lib/api";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     tenantSetupChecklist: vi.fn(),
+    selectSetupIssuer: vi.fn(),
+    issuanceRequestIssuers: vi.fn(),
     renameTenant: vi.fn(),
     singleOperator: vi.fn(),
     putSingleOperator: vi.fn(),
@@ -78,6 +80,7 @@ async function openIntegrationStep() {
   renderWizard();
   await user.click(screen.getByRole("button", { name: "Skip for now" }));
   await user.click(screen.getByRole("button", { name: "Check signing health" }));
+  await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
   await user.click(await screen.findByRole("button", { name: "Next: enable protocols" }));
   await user.click(await screen.findByRole("button", { name: "Activate eval protocol profile" }));
   await user.click(await screen.findByRole("button", { name: "Next: issue certificate" }));
@@ -129,6 +132,7 @@ describe("C10-7 carousel onboarding wizard", () => {
     await waitFor(() => expect(apiMock.platformSystem).toHaveBeenCalledTimes(1));
     expect(apiMock.createIssuer).not.toHaveBeenCalled();
     expect(await screen.findByText("The separate signer health check passed. This does not select or verify a certificate authority.")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: "Next: enable protocols" }));
 
     expect(await screen.findByRole("heading", { name: "Enable enrollment protocols" })).toBeInTheDocument();

@@ -11661,6 +11661,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup/checklist/issuer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Select the exact workload authority for this tenant's setup guide or defer that choice */
+        put: operations["selectSetupIssuer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup/key-backup/confirm": {
         parameters: {
             query?: never;
@@ -15950,6 +15967,11 @@ export interface components {
             /** @enum {string} */
             capability: "F48";
             changes: string[];
+            existing_root_ceremony?: {
+                authority_id?: string;
+                id: string;
+                purpose: string;
+            };
             normalized_spec: components["schemas"]["CASpec"];
             /** @enum {string} */
             operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval";
@@ -15961,6 +15983,7 @@ export interface components {
             request_fingerprint: string;
             required_permission: string;
             risks: string[];
+            root_review_key?: string;
             sensitive_inputs: string[];
             verification_steps: string[];
         };
@@ -15973,6 +15996,7 @@ export interface components {
             /** Format: uuid */
             dependent_id?: string;
             expected_certificate_sha256?: string;
+            find_existing_root?: boolean;
             /** @enum {string} */
             operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval";
             /** Format: uuid */
@@ -29596,6 +29620,11 @@ export interface components {
         SetupGuideCompletion: {
             completed: boolean;
         };
+        SetupIssuerSelection: {
+            id: string;
+            /** @enum {string} */
+            source: "deferred" | "private" | "external";
+        };
         SharePreview: {
             blockers: string[];
             capability: string;
@@ -30133,6 +30162,13 @@ export interface components {
             organization_name: string;
             organization_named: boolean;
             second_administrator: boolean;
+            /** @description Exact tenant authority ID selected for setup; empty when deferred. */
+            setup_issuer_id?: string;
+            /**
+             * @description The administrator's choice for the first certificate. Empty before a choice is made.
+             * @enum {string}
+             */
+            setup_issuer_source?: "" | "deferred" | "private" | "external";
         };
         TenantWriteFence: {
             conflict_outcome: string;
@@ -65264,6 +65300,51 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SetupGuideCompletion"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSetupChecklist"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    selectSetupIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupIssuerSelection"];
             };
         };
         responses: {

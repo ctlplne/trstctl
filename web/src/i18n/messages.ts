@@ -9999,6 +9999,159 @@ export const messages = {
     defaultMessage: "Next: enable protocols",
     description: "First-run wizard button from issuer confirmation to protocol activation.",
   },
+  "request.wizard.setupIssuerUnavailable": {
+    defaultMessage: "{issuer} is unavailable for this request. Review its status or return to setup to choose another authority.",
+    description: "The exact issuer selected in setup is missing, inactive or inaccessible to this requester.",
+  },
+  "wizard.authority.selectionLabel": { defaultMessage: "First-run CA choice", description: "The exact authority selection recorded on the tenant checklist." },
+  "wizard.authority.builtIn": {
+    defaultMessage: "Built-in root certificate authority",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.receiptMismatch": {
+    defaultMessage: "The service returned a different ceremony. Check the ceremony ID in CA custody.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.reviewMismatch": {
+    defaultMessage: "The service could not verify a read-only preview for this root. Review the CA settings and try again.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.rootUnverified": {
+    defaultMessage: "The new root has no active signer-backed certificate in this tenant. Refresh the CA inventory before selecting it.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.approvalsRequired": {
+    defaultMessage: "This ceremony needs its required approvals before it can create a root CA.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.unreadable": {
+    defaultMessage: "This ceremony is complete. Refresh to look for its active root certificate, or open CA custody to check its status.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.review": {
+    defaultMessage: "Review built-in root CA",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.ceremony": {
+    defaultMessage: "Ceremony ID",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.quorum": {
+    defaultMessage: "Ceremony {status}. Approval count {count} of {threshold}.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.refresh": {
+    defaultMessage: "Refresh ceremony approvals",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.selectCreated": {
+    defaultMessage: "Use the recorded root CA",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.recover": {
+    defaultMessage: "Recover root creation result",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.create": {
+    defaultMessage: "Create approved root CA",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.restart": {
+    defaultMessage: "Review a new root after this closed ceremony",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.custody": {
+    defaultMessage: "Open CA custody for independent approvals",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.heading": {
+    defaultMessage: "Choose a certificate authority",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.description": {
+    defaultMessage: "Choose who should sign your workload certificates. The setup issuer can issue an evaluation certificate while you decide.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.existing": {
+    defaultMessage: "Connect my existing CA",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.selectExisting": {
+    defaultMessage: "Use selected authority",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.chooseExisting": {
+    defaultMessage: "Choose an available authority",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.existingLabel": {
+    defaultMessage: "Available certificate authorities",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.configureExisting": {
+    defaultMessage: "Connect or import a certificate authority",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.refreshExisting": {
+    defaultMessage: "Refresh available authorities",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.none": {
+    defaultMessage: "No available external or signer-backed private authorities were found.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.decideLater": {
+    defaultMessage: "Decide later — use the setup issuer",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.selection": {
+    defaultMessage: "Selected for setup: {source} · {id}",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.deferred": {
+    defaultMessage: "The setup issuer is selected for evaluation.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.chooseRoot": {
+    defaultMessage: "Create a built-in CA",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.pinTitle": {
+    defaultMessage: "Request from your selected certificate authority",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.pinBody": {
+    defaultMessage: "The request will use {source} · {id}. Review its issuance profile, owner and approval requirements before you submit.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.pinAction": {
+    defaultMessage: "Request a certificate from this authority",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.unreadableChoice": {
+    defaultMessage: "The saved authority selection could not be read. Retry before issuing a certificate.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.retryChoice": {
+    defaultMessage: "Read setup again",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.choiceMissing": {
+    defaultMessage: "Choose who will sign the first certificate.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.chooseOther": {
+    defaultMessage: "Change authority selection",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.laterTask": {
+    defaultMessage: "Continue with agent setup",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
+  "wizard.authority.selectMismatch": {
+    defaultMessage: "The service did not confirm this authority selection. Refresh setup and try again.",
+    description: "Certificate authority selection and approval during tenant setup.",
+  },
   "wizard.issuer.stepLabel": {
     defaultMessage: "Check signing",
     description: "First-run step label for proving that the separate signer can be reached.",

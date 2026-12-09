@@ -2471,6 +2471,7 @@ export interface CACeremonyPlanPreview {
   authority?: CACeremonyPlanAuthority;
   capability: "F48";
   changes: string[];
+  existing_root_ceremony?: { authority_id?: string; id: string; purpose: string };
   normalized_spec: CASpec;
   operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval";
   parent?: CACeremonyPlanAuthority;
@@ -2481,6 +2482,7 @@ export interface CACeremonyPlanPreview {
   request_fingerprint: string;
   required_permission: string;
   risks: string[];
+  root_review_key?: string;
   sensitive_inputs: string[];
   verification_steps: string[];
 }
@@ -2492,6 +2494,7 @@ export interface CACeremonyStartRequest {
   csr_pem?: string;
   dependent_id?: string;
   expected_certificate_sha256?: string;
+  find_existing_root?: boolean;
   operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval";
   parent_id?: string;
   principal?: string;
@@ -12988,6 +12991,11 @@ export interface SetupGuideCompletion {
   completed: boolean;
 }
 
+export interface SetupIssuerSelection {
+  id: string;
+  source: "deferred" | "private" | "external";
+}
+
 export interface SharePreview {
   blockers: string[];
   capability: string;
@@ -13318,6 +13326,8 @@ export interface TenantSetupChecklist {
   organization_name: string;
   organization_named: boolean;
   second_administrator: boolean;
+  setup_issuer_id?: string;
+  setup_issuer_source?: "" | "deferred" | "private" | "external";
 }
 
 export interface TenantWriteFence {

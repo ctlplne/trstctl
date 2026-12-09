@@ -12141,6 +12141,24 @@
             },
             "type": "array"
           },
+          "existing_root_ceremony": {
+            "properties": {
+              "authority_id": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "purpose"
+            ],
+            "type": "object"
+          },
           "normalized_spec": {
             "$ref": "#/components/schemas/CASpec"
           },
@@ -12197,6 +12215,9 @@
             },
             "type": "array"
           },
+          "root_review_key": {
+            "type": "string"
+          },
           "sensitive_inputs": {
             "items": {
               "type": "string"
@@ -12248,6 +12269,9 @@
           },
           "expected_certificate_sha256": {
             "type": "string"
+          },
+          "find_existing_root": {
+            "type": "boolean"
           },
           "operation": {
             "enum": [
@@ -61637,6 +61661,26 @@
         ],
         "type": "object"
       },
+      "SetupIssuerSelection": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "deferred",
+              "private",
+              "external"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "id"
+        ],
+        "type": "object"
+      },
       "SharePreview": {
         "properties": {
           "blockers": {
@@ -63529,6 +63573,20 @@
           },
           "second_administrator": {
             "type": "boolean"
+          },
+          "setup_issuer_id": {
+            "description": "Exact tenant authority ID selected for setup; empty when deferred.",
+            "type": "string"
+          },
+          "setup_issuer_source": {
+            "description": "The administrator's choice for the first certificate. Empty before a choice is made.",
+            "enum": [
+              "",
+              "deferred",
+              "private",
+              "external"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -117487,6 +117545,74 @@
           }
         ],
         "summary": "Finish or reopen the first-run guide for this tenant",
+        "x-trstctl-permission": "*"
+      }
+    },
+    "/api/v1/setup/checklist/issuer": {
+      "put": {
+        "operationId": "selectSetupIssuer",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupIssuerSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSetupChecklist"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Select the exact workload authority for this tenant's setup guide or defer that choice",
         "x-trstctl-permission": "*"
       }
     },

@@ -9,6 +9,8 @@ import { Wizard } from "@/pages/Wizard";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     tenantSetupChecklist: vi.fn(),
+    selectSetupIssuer: vi.fn(),
+    issuanceRequestIssuers: vi.fn(),
     renameTenant: vi.fn(),
     singleOperator: vi.fn(),
     putSingleOperator: vi.fn(),
@@ -158,7 +160,14 @@ describe("first-run wizard", () => {
 
   it("keeps reported, failed and missing health checks distinct when an administrator revisits setup", async () => {
     const user = userEvent.setup();
-    apiMock.tenantSetupChecklist.mockResolvedValue({ guide_complete: true, key_backup_confirmed: false, agent_seen: true, ca_configured: false });
+    apiMock.tenantSetupChecklist.mockResolvedValue({
+      guide_complete: true,
+      key_backup_confirmed: false,
+      agent_seen: true,
+      ca_configured: false,
+      setup_issuer_source: "external",
+      setup_issuer_id: "unplugged",
+    });
     apiMock.platformSystem.mockResolvedValueOnce({
       dependencies: [
         { name: "db", ready: true },
@@ -174,6 +183,7 @@ describe("first-run wizard", () => {
     expect(readFact("Key backup")).toHaveTextContent("Awaiting administrator confirmation");
     expect(readFact("Agent fleet")).toHaveTextContent("Heartbeat observed");
     expect(readFact("Workload CA configuration")).toHaveTextContent("No workload CA configured");
+    expect(readFact("First-run CA choice")).toHaveTextContent("external · unplugged");
     apiMock.editions.mockRejectedValue(new Error("Edition read failed"));
     await user.click(screen.getByRole("button", { name: "Refresh setup health" }));
     expect(await screen.findByText("Edition read failed")).toBeInTheDocument();
@@ -212,6 +222,58 @@ describe("first-run wizard", () => {
     expect(apiMock.putSingleOperator.mock.calls[1]).toEqual(apiMock.putSingleOperator.mock.calls[0]);
   });
 
+  it("saves an available external authority and sends the operator to its pinned request", async () => {
+    const user = userEvent.setup();
+    apiMock.issuanceRequestIssuers.mockResolvedValue({
+      items: [
+        { source: "platform", id: "trstctl-issuing-ca", name: "Setup issuer", availability: "available" },
+        { source: "external", id: "owned-ca", name: "Engineering CA", availability: "available" },
+      ],
+    });
+    apiMock.protocolProfileStatus.mockResolvedValue({ active: true, profile: "eval", protocols: ["acme"] });
+    renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
+    await user.click(screen.getByRole("button", { name: "Check signing health" }));
+    await screen.findByText(/separate signer health check passed/i);
+    const next = screen.getByRole("button", { name: "Next: enable protocols" });
+    expect(next).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Connect my existing CA" }));
+    await screen.findByRole("option", { name: /Engineering CA/ });
+    expect(screen.queryByRole("option", { name: /Setup issuer/ })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Available certificate authorities"), "external:owned-ca");
+    apiMock.selectSetupIssuer.mockRejectedValueOnce(new Error("save interrupted"));
+    const save = screen.getByRole("button", { name: "Use selected authority" });
+    await user.click(save);
+    await screen.findByText("save interrupted");
+    expect(next).toBeDisabled();
+    await user.click(save);
+    await waitFor(() => expect(next).toBeEnabled());
+    const requests = apiMock.selectSetupIssuer.mock.calls.slice(-2);
+    expect(requests).toEqual([[{ source: "external", id: "owned-ca" }, expect.any(String)], requests[0]]);
+    await user.click(next);
+    await screen.findByText(/eval protocol profile is active/i);
+    await user.click(screen.getByRole("button", { name: "Next: issue certificate" }));
+    expect(await screen.findByRole("link", { name: "Request a certificate from this authority" })).toHaveAttribute(
+      "href",
+      "/request?setup_issuer=external%3Aowned-ca",
+    );
+    expect(screen.queryByRole("button", { name: "Issue certificate" })).not.toBeInTheDocument();
+    expect(apiMock.createOwner).not.toHaveBeenCalled();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
+  it("holds certificate issuance when it cannot read the tenant authority selection", async () => {
+    apiMock.tenantSetupChecklist.mockRejectedValue(new Error("checklist unavailable"));
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
+    await user.click(screen.getByRole("button", { name: "Check signing health" }));
+    await screen.findByText(/separate signer health check passed/i);
+    expect(screen.getByRole("button", { name: "Next: enable protocols" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Read setup again" })).toBeEnabled();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
   it("can start with an agent and finish without recording a certificate", async () => {
     const user = userEvent.setup();
     apiMock.protocolProfileStatus.mockResolvedValue({ active: true, profile: "eval", protocols: ["acme"] });
@@ -219,6 +281,7 @@ describe("first-run wizard", () => {
     await user.click(screen.getByRole("button", { name: "Skip for now" }));
     await user.click(screen.getByRole("button", { name: "Check signing health" }));
     await screen.findByText(/separate signer health check passed/i);
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: "Next: enable protocols" }));
     await screen.findByText(/eval protocol profile is active/i);
     await user.click(screen.getByRole("button", { name: "Next: issue certificate" }));
@@ -254,6 +317,7 @@ describe("first-run wizard", () => {
     await waitFor(() => expect(screen.getByText(/separate signer health check passed/i)).toBeInTheDocument());
     expect(apiMock.platformSystem).toHaveBeenCalledTimes(1);
     expect(apiMock.createIssuer).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
 
     // Step 2 — the wizard makes a real authenticated activation call. The
@@ -335,6 +399,7 @@ describe("first-run wizard", () => {
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await waitFor(() => expect(screen.getByText(/separate signer health check passed/i)).toBeInTheDocument());
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
     await screen.findByRole("heading", { name: /enable enrollment protocols/i });
     await user.click(screen.getByRole("button", { name: /activate eval protocol profile/i }));
@@ -369,6 +434,7 @@ describe("first-run wizard", () => {
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await waitFor(() => expect(screen.getByText(/separate signer health check passed/i)).toBeInTheDocument());
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
     await screen.findByRole("heading", { name: /enable enrollment protocols/i });
     await user.click(screen.getByRole("button", { name: /activate eval protocol profile/i }));
@@ -420,6 +486,7 @@ describe("first-run wizard", () => {
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await screen.findByText(/signer health check passed/i);
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
     await user.click(await screen.findByRole("button", { name: /activate eval protocol profile/i }));
     await screen.findByText(/eval protocol profile is active/i);
@@ -453,6 +520,7 @@ describe("first-run wizard", () => {
 
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await screen.findByText(/signer health check passed/i);
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
     await user.click(await screen.findByRole("button", { name: /activate eval protocol profile/i }));
     await screen.findByText(/eval protocol profile is active/i);

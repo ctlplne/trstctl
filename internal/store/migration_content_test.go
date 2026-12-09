@@ -1180,6 +1180,7 @@ const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
 	593: true, // TestMigrationDataContentBackfills/0593_local_credential_sources
+	595: true, // TestMigrationDataContentBackfills/0595_setup_issuer_selection
 	590: true, // TestMigrationDataContentBackfills/0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup
 	548: true, // TestMigrationDataContentBackfills/0548_discovery_sources_start_without_a_configurer
 	547: true, // TestMigrationDataContentBackfills/0547_mdm_poll_schedules_start_without_a_configurer
@@ -2644,6 +2645,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0593_local_credential_sources", testMigration0593LocalCredentialSources)
+	t.Run("0595_setup_issuer_selection", testMigration0595SetupIssuerSelection)
 	t.Run("0590_local_credentials_keep_their_hash_and_setup_secrets_start_as_setup", testMigration0590LocalCredentialsKeepTheirHash)
 	t.Run("0548_discovery_sources_start_without_a_configurer", testMigration0548DiscoverySourcesStartWithoutAConfigurer)
 	t.Run("0547_mdm_poll_schedules_start_without_a_configurer", testMigration0547MDMPollSchedulesStartWithoutAConfigurer)
@@ -7461,4 +7463,59 @@ func testMigration0593LocalCredentialSources(t *testing.T) {
 	}
 	check(tenantB, 3, "source-event", "", sealed)
 	check(tenantA, 1, "", clear, "")
+}
+
+func testMigration0595SetupIssuerSelection(t *testing.T) {
+	ctx := t.Context()
+	prefix, target := splitMigrationsAtVersion(t, 595)
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	type oldPreference struct {
+		tenant, name string
+		done, backup bool
+		day          int
+	}
+	previous := []oldPreference{{tenantA, "First tenant", true, false, 7}, {tenantB, "Second tenant", false, true, 1}}
+	for _, pref := range previous {
+		if _, err := pool.Exec(ctx, `INSERT INTO tenant_setup_preferences(tenant_id,organization_name,guide_complete,key_backup_confirmed,key_backup_reminder_day) VALUES ($1,$2,$3,$4,$5)`, pref.tenant, pref.name, pref.done, pref.backup, pref.day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	check := func(pref oldPreference, source, id string) {
+		t.Helper()
+		var got oldPreference
+		var gotSource, gotID string
+		if err := pool.QueryRow(ctx, `SELECT tenant_id::text, organization_name, guide_complete, key_backup_confirmed, key_backup_reminder_day, issuer_source, issuer_id FROM tenant_setup_preferences WHERE tenant_id=$1`, pref.tenant).Scan(&got.tenant, &got.name, &got.done, &got.backup, &got.day, &gotSource, &gotID); err != nil {
+			t.Fatal(err)
+		}
+		if got != pref || gotSource != source || gotID != id {
+			t.Fatalf("after migration got %+v with issuer (%q,%q), want %+v with (%q,%q)", got, gotSource, gotID, pref, source, id)
+		}
+	}
+	for _, pref := range previous {
+		check(pref, "", "")
+	}
+	for _, pair := range []struct {
+		source, id string
+		valid      bool
+	}{
+		{"deferred", "issuer", false}, {"", "issuer", false}, {"other", "issuer", false}, {"private", "", false}, {"external", "", false},
+		{"private", "private-id", true}, {"external", "external-id", true}, {"deferred", "", true},
+	} {
+		_, err := pool.Exec(ctx, `UPDATE tenant_setup_preferences SET issuer_source=$2, issuer_id=$3 WHERE tenant_id=$1`, tenantA, pair.source, pair.id)
+		if (err == nil) != pair.valid {
+			t.Fatalf("issuer (%q,%q) valid=%t error=%v", pair.source, pair.id, pair.valid, err)
+		}
+		if pair.valid {
+			check(previous[0], pair.source, pair.id)
+		} else {
+			check(previous[0], "", "")
+		}
+		check(previous[1], "", "")
+	}
 }

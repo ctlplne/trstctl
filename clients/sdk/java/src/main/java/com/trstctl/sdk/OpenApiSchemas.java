@@ -1280,6 +1280,7 @@ public final class OpenApiSchemas {
       "ServiceNowTicketRequest",
       "SetupBackupConfirmation",
       "SetupGuideCompletion",
+      "SetupIssuerSelection",
       "SharePreview",
       "SharePreviewRequest",
       "ShareRedeemRequest",

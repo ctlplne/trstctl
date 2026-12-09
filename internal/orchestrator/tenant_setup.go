@@ -34,6 +34,15 @@ func (o *Orchestrator) SetSetupGuideCompletion(ctx context.Context, tenantID str
 	return o.recordSetupDecision(ctx, tenantID, projections.EventSetupGuideCompletionSet, projections.SetupGuideCompletionSet{Completed: completed})
 }
 
+func (o *Orchestrator) SelectSetupIssuer(ctx context.Context, tenantID, source, id string) error {
+	named := (source == "private" || source == "external") && id != ""
+	deferred := source == "deferred" && id == ""
+	if !named && !deferred {
+		return errors.New("setup issuer needs an exact private or external authority, or an explicit deferral")
+	}
+	return o.recordSetupDecision(ctx, tenantID, projections.EventSetupIssuerSelected, projections.SetupIssuerSelected{Source: source, ID: id})
+}
+
 func (o *Orchestrator) ConfirmSetupKeyBackup(ctx context.Context, tenantID string) error {
 	return o.recordSetupDecision(ctx, tenantID, projections.EventKeyBackupConfirmed, projections.KeyBackupConfirmed{})
 }

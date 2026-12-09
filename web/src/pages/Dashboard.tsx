@@ -320,7 +320,7 @@ export function Dashboard() {
   const remainingSetup = checklist
     ? [
         checklist.key_backup_confirmed === false && t("wizard.organization.pendingBackup"),
-        checklist.ca_configured === false && t("wizard.organization.pendingCA"),
+        (checklist.ca_configured === false || checklist.setup_issuer_source === "deferred") && t("wizard.organization.pendingCA"),
         checklist.first_workload_certificate === false && t("wizard.organization.pendingCertificate"),
         checklist.second_administrator === false && t("wizard.organization.pendingAdmin"),
         checklist.identity_provider_configured === false && t("wizard.organization.pendingProvider"),

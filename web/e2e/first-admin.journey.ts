@@ -73,6 +73,8 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
     await page.getByRole("button", { name: "Save and continue" }).click();
     await page.getByRole("button", { name: "Check signing health" }).click();
     await expect(page.getByText(/separate signer health check passed/i)).toBeVisible();
+    await page.getByRole("button", { name: /decide later.*use the setup issuer/i }).click();
+    await expect(page.getByText("The setup issuer is selected for evaluation.")).toBeVisible();
     await page.getByRole("button", { name: "Next: enable protocols" }).click();
     // Production and no-IdP configurations leave protocol activation to the operator.
     const next = page.getByRole("button", { name: "Next: issue certificate" });
@@ -143,8 +145,8 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
     const facts = await page.evaluate(async () => {
       const response = await fetch("/api/v1/setup/checklist");
       if (!response.ok) throw new Error("Setup checklist read failed");
-      const { organization_name, guide_complete, first_workload_certificate, key_backup_confirmed, agent_seen } = await response.json();
-      return { organization_name, guide_complete, first_workload_certificate, key_backup_confirmed, agent_seen };
+      const { organization_name, guide_complete, first_workload_certificate, key_backup_confirmed, agent_seen, setup_issuer_source } = await response.json();
+      return { organization_name, guide_complete, first_workload_certificate, key_backup_confirmed, agent_seen, setup_issuer_source };
     });
     expect(facts).toEqual({
       organization_name: "First Run Engineering",
@@ -152,6 +154,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
       first_workload_certificate: true,
       key_backup_confirmed: false,
       agent_seen: false,
+      setup_issuer_source: "deferred",
     });
   } finally {
     await context.close();

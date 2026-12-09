@@ -10,6 +10,8 @@ export function installWizardWireFixture(mock: Record<string, Mock>, identityID 
   let checklist = {
     organization_name: "My organization",
     organization_named: false,
+    setup_issuer_source: "",
+    setup_issuer_id: "",
     guide_complete: false,
     key_backup_confirmed: false,
     first_workload_certificate: false,
@@ -19,6 +21,10 @@ export function installWizardWireFixture(mock: Record<string, Mock>, identityID 
   };
   let policy = { enabled: false, configured: false, available: true, guidance: "", set_at: "", set_by: "" };
   mock.tenantSetupChecklist?.mockImplementation(async () => ({ ...checklist }));
+  mock.selectSetupIssuer?.mockImplementation(async ({ source, id }: { source: string; id: string }) => {
+    checklist = { ...checklist, setup_issuer_source: source, setup_issuer_id: id };
+    return { ...checklist };
+  });
   mock.singleOperator?.mockImplementation(async () => ({ ...policy }));
   mock.renameTenant?.mockImplementation(async (name: string) => {
     checklist = { ...checklist, organization_named: true, organization_name: name };

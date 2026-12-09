@@ -1076,3 +1076,24 @@ func KeyCeremonyEvidenceMeetsThreshold(threshold int, evidence []KeyCeremonyAppr
 	}
 	return len(evidence) >= threshold
 }
+
+// LatestMatchingRootCeremony finds the operator's most recent ceremony with
+// exactly this reviewed root specification and threshold. A cancellation still
+// identifies the predecessor for a deliberately started replacement ceremony.
+func (s *Store) LatestMatchingRootCeremony(ctx context.Context, tenantID, opener, purpose string, threshold int) (string, error) {
+	var id string
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT COALESCE((SELECT id::text FROM ca_key_ceremonies
+		WHERE tenant_id=$1 AND opener=$2 AND purpose=$3 AND threshold=$4 ORDER BY created_at DESC,id DESC LIMIT 1),'')`,
+		[]any{tenantID, opener, purpose, threshold}, func(row pgx.Row) error { return row.Scan(&id) })
+	return id, err
+}
+
+// ActiveRootForSignerHandle returns only an active signed root. Rotated or
+// revoked authorities cannot be reselected by recovering an old ceremony.
+func (s *Store) ActiveRootForSignerHandle(ctx context.Context, tenantID, handle string) (string, error) {
+	var id string
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT COALESCE((SELECT id::text FROM ca_authorities
+		WHERE tenant_id=$1 AND signer_handle=$2 AND kind='root' AND status='active' AND certificate_pem<>''),'')`,
+		[]any{tenantID, handle}, func(row pgx.Row) error { return row.Scan(&id) })
+	return id, err
+}

@@ -424,7 +424,8 @@ import (
 // administrator cannot sign in.
 // Version 152 retains the source schema and event identity for each local verifier.
 // Version 153 includes tenant setup progress and the first authenticated agent heartbeat.
-const SnapshotFormatVersion = 153
+// Version 154 preserves an explicit setup issuer when the tenant has selected one.
+const SnapshotFormatVersion = 154
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

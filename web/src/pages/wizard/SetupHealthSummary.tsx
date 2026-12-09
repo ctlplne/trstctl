@@ -26,11 +26,20 @@ export function SetupHealthSummary() {
     if (system.error || !value) return unknown;
     return value.ready ? t("capabilities.state.ready") : value.error || t("wizard.health.failed");
   }
+  function selectedAuthority() {
+    if (!facts) return missing;
+    if (facts.setup_issuer_source === "deferred") return t("wizard.authority.deferred");
+    if (facts.setup_issuer_source && facts.setup_issuer_id) {
+      return t("wizard.authority.selection", { source: facts.setup_issuer_source, id: facts.setup_issuer_id });
+    }
+    return t("wizard.authority.choiceMissing");
+  }
   const rows = [
     [t("wizard.health.signer"), dependency("signer")],
     [t("wizard.health.db"), dependency("db")],
     [t("wizard.health.nats"), dependency("nats")],
     [t("wizard.health.ca"), facts ? t(facts.ca_configured ? "wizard.health.configured" : "wizard.health.unconfigured") : missing],
+    [t("wizard.authority.selectionLabel"), selectedAuthority()],
     [t("wizard.health.backup"), facts ? t(facts.key_backup_confirmed ? "wizard.health.confirmed" : "wizard.health.unconfirmed") : missing],
     [t("wizard.health.agents"), facts ? t(facts.agent_seen ? "wizard.health.observed" : "wizard.health.unseen") : missing],
     [t("wizard.health.license"), license.loading ? checking : (!license.error && license.data?.install_id) || t("wizard.health.readID")],

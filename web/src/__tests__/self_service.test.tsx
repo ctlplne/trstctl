@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { axe } from "vitest-axe";
@@ -139,6 +139,40 @@ describe("self-service credential requests", () => {
       }),
     );
     apiMock.identities.mockResolvedValue([]);
+  });
+
+  it("keeps the setup authority selected when the requester opens its link", async () => {
+    apiMock.createIssuanceRequest.mockResolvedValue({
+      ...recoveryRequest,
+      id: "setup-request",
+      subject: "first.example.test",
+      status: "requested",
+      issuer: externalIssuer,
+    });
+    renderAt("/request?setup_issuer=external%3Arequest-external-ca");
+    await screen.findByRole("option", { name: /External test CA/ });
+    expect(screen.getByLabelText("Certificate authority")).toHaveValue("external:request-external-ca");
+    expect(screen.getByLabelText("Certificate authority")).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next: name it" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Next: name it" }));
+    fireEvent.change(screen.getByLabelText("Owner"), { target: { value: selectedOwner.id } });
+    fireEvent.change(screen.getByLabelText("Credential name"), { target: { value: "first.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next: review" }));
+    await screen.findByRole("status", { name: "Request preview ready" });
+    const exact = apiMock.previewIssuanceRequest.mock.lastCall?.[0];
+    expect(exact).toMatchObject({ subject: "first.example.test", issuer: { source: "external", id: externalIssuer.id } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
+    await waitFor(() => expect(apiMock.createIssuanceRequest).toHaveBeenCalledExactlyOnceWith(exact));
+    expect(await screen.findByLabelText("Certificate authority")).toHaveValue("external:request-external-ca");
+  });
+
+  it("stops a pinned request when only a different authority is available", async () => {
+    apiMock.issuanceRequestIssuers.mockResolvedValue({ items: [platformIssuer] });
+    renderAt("/request?setup_issuer=external%3Amissing-ca");
+    await screen.findByText(/external:missing-ca is unavailable for this request/i);
+    expect(screen.getByRole("button", { name: "Next: name it" })).toBeDisabled();
+    expect(apiMock.previewIssuanceRequest).not.toHaveBeenCalled();
+    expect(apiMock.createIssuanceRequest).not.toHaveBeenCalled();
   });
 
   it("routes to a focused requester portal, submits a profile-bound request, and tracks accepted status", async () => {

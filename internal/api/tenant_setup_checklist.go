@@ -17,6 +17,7 @@ func (a *API) tenantSetupRoutes() []route {
 		{method: "GET", path: "/api/v1/setup/checklist", opID: "getTenantSetupChecklist", summary: "Read this tenant's first-run progress", handler: a.getTenantSetupChecklist, resSchema: "TenantSetupChecklist", successCode: "200", perm: authz.AccessRead},
 		{method: "PUT", path: "/api/v1/tenant/name", opID: "renameTenant", summary: "Set the organization name shown to operators", handler: a.renameTenant, reqSchema: "TenantOrganizationName", resSchema: "TenantSetupChecklist", successCode: "200", mutation: true, perm: authz.Wildcard},
 		{method: "PUT", path: "/api/v1/setup/checklist/completion", opID: "setSetupGuideCompletion", summary: "Finish or reopen the first-run guide for this tenant", handler: a.setSetupGuideCompletion, reqSchema: "SetupGuideCompletion", resSchema: "TenantSetupChecklist", successCode: "200", mutation: true, perm: authz.Wildcard},
+		{method: "PUT", path: "/api/v1/setup/checklist/issuer", opID: "selectSetupIssuer", summary: "Select the exact workload authority for this tenant's setup guide or defer that choice", handler: a.selectSetupIssuer, reqSchema: "SetupIssuerSelection", resSchema: "TenantSetupChecklist", successCode: "200", mutation: true, perm: authz.Wildcard},
 		{method: "POST", path: "/api/v1/setup/key-backup/confirm", opID: "confirmSetupKeyBackup", summary: "Record the administrator's confirmation that the key backup is stored", handler: a.confirmSetupKeyBackup, reqSchema: "SetupBackupConfirmation", resSchema: "TenantSetupChecklist", successCode: "200", mutation: true, perm: authz.Wildcard},
 	}
 }
@@ -62,6 +63,46 @@ func (a *API) setupDecisionResult(ctx context.Context, tenantID string, err erro
 	}
 	c, err := a.readTenantSetupChecklist(ctx, tenantID)
 	return http.StatusOK, c, err
+}
+
+//trstctl:mutation
+func (a *API) selectSetupIssuer(w http.ResponseWriter, r *http.Request) {
+	a.mutateDurable(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+		if err := a.refuseHostTokenOnClaimedTenant(ctx, tenantID, "the setup certificate authority"); err != nil {
+			return 0, nil, err
+		}
+		var body struct {
+			Source string  `json:"source"`
+			ID     *string `json:"id"`
+		}
+		if err := decodeJSONWithLimitOptions(r, &body, 4096, true); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if body.ID == nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "include the issuer id, or an empty id to defer")
+		}
+		in := endpointIssuerRequest{Source: body.Source, ID: *body.ID}
+		switch in.Source {
+		case "deferred":
+			if in.ID != "" {
+				return 0, nil, errStatus(http.StatusBadRequest, "a deferred choice cannot name an issuer")
+			}
+		case endpointIssuerPrivate, endpointIssuerExternal:
+			principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+			scope := authz.Scope{TenantID: tenantID, Issuer: in.ID}
+			if !principal.Can(authz.CertsRequest, scope) || a.checkABAC(ctx, r, principal, authz.CertsRequest, scope) != nil {
+				return 0, nil, errStatus(http.StatusForbidden, "this administrator cannot request certificates from the selected authority")
+			}
+			selected, err := a.resolveEndpointIssuer(ctx, tenantID, in)
+			if err != nil {
+				return 0, nil, err
+			}
+			in.Source, in.ID = selected.Source, selected.ID
+		default:
+			return 0, nil, errStatus(http.StatusBadRequest, "choose a private authority, an external authority or decide later")
+		}
+		return a.setupDecisionResult(ctx, tenantID, a.orch.SelectSetupIssuer(ctx, tenantID, in.Source, in.ID))
+	})
 }
 
 //trstctl:mutation

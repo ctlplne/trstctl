@@ -1,3 +1,4 @@
+import { rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
 import { useAuth } from "@/auth/AuthProvider";
 import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -113,18 +114,6 @@ const CARevokePanel = lazy(() => import("./cahierarchy/CAHierarchyRevokeParts").
 function caWorkspaceTabFromSearchParam(value: string | null): CAWorkspaceTab {
   return caWorkspaceTabIDs.includes(value as CAWorkspaceTab) ? (value as CAWorkspaceTab) : "overview";
 }
-
-const rootCeremonySpec: NonNullable<CACeremonyStartRequest["spec"]> = {
-  common_name: "Trust Root CA",
-  max_path_len: 1,
-  signature_algorithm: "ECDSA-P256",
-  ttl_seconds: 315_360_000,
-};
-const rootCeremonyRequest: CACeremonyStartRequest = {
-  operation: "create_root",
-  threshold: 2,
-  spec: rootCeremonySpec,
-};
 
 const offlineRootDefaults: OfflineCAForm = {
   certificatePEM: "",

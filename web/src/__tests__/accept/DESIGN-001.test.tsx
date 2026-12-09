@@ -9,6 +9,8 @@ import { Wizard } from "@/pages/Wizard";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     tenantSetupChecklist: vi.fn(),
+    selectSetupIssuer: vi.fn(),
+    issuanceRequestIssuers: vi.fn(),
     renameTenant: vi.fn(),
     singleOperator: vi.fn(),
     putSingleOperator: vi.fn(),
@@ -81,6 +83,7 @@ describe("DESIGN-001 first-certificate onboarding cues", () => {
     expect(screen.getByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Check signing health" }));
     await waitFor(() => expect(apiMock.platformSystem).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: "Next: enable protocols" }));
 
     expect(await screen.findByRole("heading", { name: "Enable enrollment protocols" })).toBeInTheDocument();

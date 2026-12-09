@@ -123,10 +123,17 @@ export function RequestCredential() {
   const { user } = useAuth();
   const [params] = useSearchParams();
   const replacementID = params.get("from_request") ?? "";
-  return <RequestCredentialForm key={JSON.stringify([user?.tenant_id, user?.subject, user?.email, replacementID])} replacementID={replacementID} />;
+  const setupIssuer = replacementID ? "" : (params.get("setup_issuer") ?? "");
+  return (
+    <RequestCredentialForm
+      key={JSON.stringify([user?.tenant_id, user?.subject, user?.email, replacementID, setupIssuer])}
+      replacementID={replacementID}
+      setupIssuer={setupIssuer}
+    />
+  );
 }
 
-function RequestCredentialForm({ replacementID }: { replacementID: string }) {
+function RequestCredentialForm({ replacementID, setupIssuer }: { replacementID: string; setupIssuer: string }) {
   const { user } = useAuth();
   const { t } = useTranslation();
   const [step, setStep] = useState(0);
@@ -157,7 +164,7 @@ function RequestCredentialForm({ replacementID }: { replacementID: string }) {
   } = useForm<RequestFormValues>({
     resolver: zodResolver(formSchema),
     mode: "onTouched",
-    defaultValues: { profileKey: "", issuerKey: "", name: "", ownerId: "", purpose: "", subjectCSRPEM: "" },
+    defaultValues: { profileKey: "", issuerKey: setupIssuer, name: "", ownerId: "", purpose: "", subjectCSRPEM: "" },
   });
   // useWatch (not useForm's watch) is the subscription-safe read the React
   // Compiler lint accepts — each field re-renders on its own changes only.
@@ -257,7 +264,7 @@ function RequestCredentialForm({ replacementID }: { replacementID: string }) {
   }, [activeProfiles, replacementID, selectedProfileKey, setValue]);
 
   const selectedProfile = activeProfiles.find((profile) => profileKey(profile) === selectedProfileKey) ?? null;
-  const selectedIssuer = (issuers ?? []).find((issuer) => issuerKey(issuer) === selectedIssuerKey && issuerAvailable(issuer)) ?? null;
+  const selectedIssuer = (issuers ?? []).find((issuer) => issuerKey(issuer) === (setupIssuer || selectedIssuerKey) && issuerAvailable(issuer)) ?? null;
   const selectedOwner = (owners ?? []).find((owner) => owner.id === ownerId) ?? null;
   const matchingOwners = useMemo(() => {
     const query = ownerQuery.trim().toLocaleLowerCase();
@@ -395,7 +402,7 @@ function RequestCredentialForm({ replacementID }: { replacementID: string }) {
         return [created, ...rows.filter((request) => request.id !== created.id)];
       });
       setNotice(`Request accepted for ${created.subject}. It is awaiting approval; no certificate has been minted yet.`);
-      reset({ profileKey: values.profileKey, issuerKey: "", ownerId: values.ownerId, name: "", purpose: "", subjectCSRPEM: "" });
+      reset({ profileKey: values.profileKey, issuerKey: setupIssuer, ownerId: values.ownerId, name: "", purpose: "", subjectCSRPEM: "" });
       setStep(0);
     } catch (err) {
       setSubmitError(problemMessage(err, "Could not submit request"));
@@ -498,6 +505,9 @@ function RequestCredentialForm({ replacementID }: { replacementID: string }) {
                     </dl>
                   )}
                   {issuerError && <ErrorState title={t("request.wizard.issuerUnavailable")}>{issuerError}</ErrorState>}
+                  {setupIssuer && issuers && !issuerError && !selectedIssuer && (
+                    <ErrorState title={t("request.wizard.issuerUnavailable")}>{t("request.wizard.setupIssuerUnavailable", { issuer: setupIssuer })}</ErrorState>
+                  )}
                   {issuers == null && !issuerError && <LoadingState>{t("request.wizard.issuerLoading")}</LoadingState>}
                   <Field
                     className="max-w-xl"
@@ -507,7 +517,13 @@ function RequestCredentialForm({ replacementID }: { replacementID: string }) {
                     required
                   >
                     {(control) => (
-                      <Select {...control} {...register("issuerKey")} disabled={issuers == null || Boolean(issuerError)} required>
+                      <Select
+                        {...control}
+                        {...register("issuerKey")}
+                        value={setupIssuer || undefined}
+                        disabled={issuers == null || Boolean(issuerError) || Boolean(setupIssuer)}
+                        required
+                      >
                         <option value="">{t("request.wizard.issuerPlaceholder")}</option>
                         {(issuers ?? []).map((issuer) => (
                           <option key={issuerKey(issuer)} value={issuerKey(issuer)} disabled={!issuerAvailable(issuer)}>

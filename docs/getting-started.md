@@ -377,6 +377,40 @@ on System health. The issuer catalog lists configured authorities. After a
 successful issuance, the certificate result names the actual issuer and shows
 the public certificate, its chain and serial number. External X.509 issuers require a certificate chain when registered.
 
+### Choose a certificate authority
+
+**Create a built-in CA** opens a read-only review of a 10-year P-256 root
+certificate. Check the root name, signing algorithm and approval threshold.
+Start the reviewed ceremony, then share its ID with the independent custodians.
+If your tenant permits single-operator approval, its sole operator can confirm
+that approval explicitly. Refresh approvals and choose **Create approved root
+CA**. The guide checks the new root in the tenant's active CA inventory before
+saving its ID. If the connection drops during creation, sign back in as the operator who
+opened the ceremony. Open the guide's built-in CA choice again, even in a new
+browser. The guide reads the matching ceremony from the service. If creation
+finished, choose **Recover root creation result** to use that active root.
+If the ceremony is still pending, check its approvals before retrying creation.
+
+**Connect my existing CA** lists active signer-backed private authorities and
+available external CAs. Use the CA hierarchy link to import or configure an
+authority, then return and refresh the list. Select the authority by name and
+ID. The first-certificate step links to a request pinned to that exact ID.
+On a clean tenant, use **Configure certificate rules** to create an issuance
+rule with the DNS suffix of the workload, such as `example.test` for
+`first-workload.example.test`. Use **Configure ownership** to add and attest
+its owner, then return to the request for the selected authority.
+The requester previews the profile, owner and approval requirements before
+submission. If the authority becomes unavailable, the request stops.
+
+**Decide later — use the setup issuer** records an explicit deferral and makes
+the evaluation certificate flow available. Other administrators can read this
+tenant choice from another browser. The API exposes it at
+`GET /api/v1/setup/checklist`. An administrator with certificate-request access
+can save it using `PUT /api/v1/setup/checklist/issuer` and an
+`Idempotency-Key`. Send `{"source":"deferred","id":""}` to defer, or
+`{"source":"external","id":"<configured CA ID>"}` to select an external CA.
+Use `private` for an active, signer-backed authority from this tenant.
+
 ### Save the deployment key backup
 
 Under **Back up your deployment key**, check whether the service has loaded

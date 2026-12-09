@@ -94,6 +94,8 @@ func (s CASpec) MarshalJSON() ([]byte, error) {
 }
 
 type CACeremonyStartRequest struct {
+	// FindExistingRoot adds a read-only recovery lookup to the root preview.
+	FindExistingRoot           bool   `json:"find_existing_root,omitempty"`
 	Operation                  string `json:"operation"`
 	ParentID                   string `json:"parent_id"`
 	AuthorityID                string `json:"authority_id,omitempty"`
@@ -134,6 +136,8 @@ type CACeremonyPlanAuthority struct {
 // preview writes no event, opens no ceremony, creates no signer handle, and
 // contacts no external authority. The mutation still rechecks every condition.
 type CACeremonyPlanPreview struct {
+	RootReviewKey          string                   `json:"root_review_key,omitempty"`
+	ExistingRootCeremony   *RootCeremonyReceipt     `json:"existing_root_ceremony,omitempty"`
 	Capability             string                   `json:"capability"`
 	Operation              string                   `json:"operation"`
 	Ready                  bool                     `json:"ready"`
@@ -150,6 +154,14 @@ type CACeremonyPlanPreview struct {
 	SensitiveInputs        []string                 `json:"sensitive_inputs"`
 	PreviewWrites          []string                 `json:"preview_writes"`
 	PreviewExternalEffects []string                 `json:"preview_external_effects"`
+}
+
+// RootCeremonyReceipt identifies the most recent matching ceremony opened by
+// the authenticated operator. AuthorityID is read from the actual CA inventory.
+type RootCeremonyReceipt struct {
+	ID          string `json:"id"`
+	Purpose     string `json:"purpose"`
+	AuthorityID string `json:"authority_id,omitempty"`
 }
 
 // CAReleaseCeremonyReview is the public evidence a custodian sees before
@@ -505,7 +517,20 @@ func (a *API) previewCACeremony(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
-	preview, err := a.caHierarchy.PreviewCeremony(r.Context(), tenantID, req)
+	ctx := r.Context()
+	if req.FindExistingRoot {
+		principal, err := requestAuthzPrincipal(ctx)
+		if err != nil || principal.Subject == "" || principal.TenantID != tenantID {
+			a.writeProblem(w, problemUnauthorized())
+			return
+		}
+		if req.Operation != "create_root" {
+			a.writeError(w, errStatus(http.StatusBadRequest, "existing root lookup requires a root creation preview"))
+			return
+		}
+		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject})
+	}
+	preview, err := a.caHierarchy.PreviewCeremony(ctx, tenantID, req)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -555,6 +580,9 @@ func (a *API) createCACeremony(w http.ResponseWriter, r *http.Request) {
 		var req CACeremonyStartRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if req.FindExistingRoot {
+			return 0, nil, errStatus(http.StatusBadRequest, "existing root lookup is only available during preview")
 		}
 		c, err := a.caHierarchy.StartCeremony(ctx, tenantID, req)
 		if err != nil {

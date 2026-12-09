@@ -121,6 +121,29 @@ func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID strin
 		PreviewWrites:          []string{},
 		PreviewExternalEffects: []string{},
 	}
+	if req.FindExistingRoot {
+		actor, ok := events.ActorFromContext(ctx)
+		if !ok || actor.Subject == "" || req.Operation != "create_root" {
+			return api.CACeremonyPlanPreview{}, api.ErrCAHierarchyInvalid
+		}
+		id, err := h.store.LatestMatchingRootCeremony(ctx, tenantID, actor.Subject, purpose, req.Threshold)
+		if err != nil {
+			return api.CACeremonyPlanPreview{}, err
+		}
+		// Scope a retry to this actual tenant, operator, plan and predecessor.
+		binding, err := json.Marshal([]string{"first-run-root/v1", tenantID, actor.Subject, preview.RequestFingerprint, id})
+		if err != nil {
+			return api.CACeremonyPlanPreview{}, err
+		}
+		preview.RootReviewKey = crypto.SHA256Hex(binding)
+		if id != "" {
+			rootID, err := h.store.ActiveRootForSignerHandle(ctx, tenantID, hierarchySignerHandle(id))
+			if err != nil {
+				return api.CACeremonyPlanPreview{}, err
+			}
+			preview.ExistingRootCeremony = &api.RootCeremonyReceipt{ID: id, Purpose: purpose, AuthorityID: rootID}
+		}
+	}
 	if req.Operation == "release_managed_ca_leaf" {
 		if err := h.fillManagedLeafReleasePreview(ctx, tenantID, req, purpose, &preview); err != nil {
 			return api.CACeremonyPlanPreview{}, err

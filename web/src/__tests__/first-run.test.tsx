@@ -10,6 +10,8 @@ const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     tenantSetupChecklist: vi.fn(),
     renameTenant: vi.fn(),
+    selectSetupIssuer: vi.fn(),
+    issuanceRequestIssuers: vi.fn(),
     singleOperator: vi.fn(),
     putSingleOperator: vi.fn(),
     setSetupGuideCompletion: vi.fn(),
@@ -44,6 +46,7 @@ describe("first-run served capability journey", () => {
   beforeEach(() => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
     installWizardWireFixture(apiMock, "identity-1");
+    apiMock.issuanceRequestIssuers.mockResolvedValue({ items: [] });
     apiMock.issuers.mockResolvedValue([{ id: "issuer-1", name: "Internal CA", internal: true }]);
     apiMock.platformSystem.mockResolvedValue({ signer_mode: "external", dependencies: [{ name: "signer", ready: true }] });
     apiMock.protocolProfileStatus.mockResolvedValue({
@@ -122,6 +125,8 @@ describe("first-run served capability journey", () => {
     await user.click(screen.getByRole("button", { name: "Skip for now" }));
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await screen.findByText(/separate signer health check passed/i);
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
+    await waitFor(() => expect(apiMock.selectSetupIssuer).toHaveBeenCalledWith({ source: "deferred", id: "" }, expect.any(String)));
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
     await user.click(await screen.findByRole("button", { name: /activate eval protocol profile/i }));
     await screen.findByText(/eval protocol profile is active/i);

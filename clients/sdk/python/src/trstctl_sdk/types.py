@@ -3467,6 +3467,7 @@ CACeremonyPlanPreview = TypedDict(
         'authority': dict[str, Any],
         'capability': str,
         'changes': list[str],
+        'existing_root_ceremony': dict[str, Any],
         'normalized_spec': dict[str, Any],
         'operation': str,
         'parent': dict[str, Any],
@@ -3477,6 +3478,7 @@ CACeremonyPlanPreview = TypedDict(
         'request_fingerprint': str,
         'required_permission': str,
         'risks': list[str],
+        'root_review_key': str,
         'sensitive_inputs': list[str],
         'verification_steps': list[str],
     },
@@ -3492,6 +3494,7 @@ CACeremonyStartRequest = TypedDict(
         'csr_pem': str,
         'dependent_id': str,
         'expected_certificate_sha256': str,
+        'find_existing_root': bool,
         'operation': str,
         'parent_id': str,
         'principal': str,
@@ -18046,6 +18049,15 @@ SetupGuideCompletion = TypedDict(
     total=False,
 )
 
+SetupIssuerSelection = TypedDict(
+    'SetupIssuerSelection',
+    {
+        'id': str,
+        'source': str,
+    },
+    total=False,
+)
+
 SharePreview = TypedDict(
     'SharePreview',
     {
@@ -18542,6 +18554,8 @@ TenantSetupChecklist = TypedDict(
         'organization_name': str,
         'organization_named': bool,
         'second_administrator': bool,
+        'setup_issuer_id': str,
+        'setup_issuer_source': str,
     },
     total=False,
 )

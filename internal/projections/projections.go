@@ -6366,6 +6366,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventInstallClaimed:                           {1: true},
 	EventTenantRenamed:                            {1: true},
 	EventSetupGuideCompletionSet:                  {1: true},
+	EventSetupIssuerSelected:                      {1: true},
 	EventKeyBackupConfirmed:                       {1: true},
 	EventKeyBackupReminder:                        {1: true},
 	EventProviderPermissionsSet:                   {1: true},
@@ -7184,6 +7185,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyTenantRenamedTx(ctx, tx, e.TenantID, pl.Name)
+	case EventSetupIssuerSelected:
+		var pl SetupIssuerSelected
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplySetupIssuerSelectionTx(ctx, tx, e.TenantID, pl.Source, pl.ID)
 	case EventSetupGuideCompletionSet:
 		var pl SetupGuideCompletionSet
 		if err := decode(e, &pl); err != nil {

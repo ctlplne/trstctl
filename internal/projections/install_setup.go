@@ -25,6 +25,7 @@ const (
 	EventInstallClaimed          = "install.claimed"
 	EventTenantRenamed           = "tenant.renamed"
 	EventSetupGuideCompletionSet = "setup.guide.completion_set"
+	EventSetupIssuerSelected     = "setup.issuer.selected"
 	EventKeyBackupConfirmed      = "setup.key_backup.confirmed"
 	EventKeyBackupReminder       = "setup.key_backup.reminder"
 )
@@ -36,6 +37,11 @@ type TenantRenamed struct {
 
 type SetupGuideCompletionSet struct {
 	Completed bool `json:"completed"`
+}
+
+type SetupIssuerSelected struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
 }
 
 // The confirming administrator and time are in the authenticated event envelope.
@@ -102,6 +108,7 @@ func installSetupPrivacyPolicies() map[string]events.PrivacyEventPolicy {
 	return map[string]events.PrivacyEventPolicy{
 		EventTenantRenamed:           privacyRules(privacyRule("/name", events.PrivacyFieldFreeTextClear)),
 		EventSetupGuideCompletionSet: privacyRules(privacyRule("/completed", opaque)),
+		EventSetupIssuerSelected:     privacyRules(privacyRule("/source", opaque), privacyRule("/id", opaque)),
 		EventKeyBackupConfirmed:      privacyRules(),
 		EventKeyBackupReminder:       privacyRules(privacyRule("/day", opaque)),
 		EventSetupSecretIssued: privacyRules(
@@ -126,6 +133,7 @@ func addInstallSetupPrivacyShapes(shapes map[privacyEventPolicyKey]events.Privac
 	shapes[privacyEventPolicyKey{EventSetupSecretRevoked, 1}] = privacyPayloadShape[SetupSecretRevoked]()
 	shapes[privacyEventPolicyKey{EventTenantRenamed, 1}] = privacyPayloadShape[TenantRenamed]()
 	shapes[privacyEventPolicyKey{EventSetupGuideCompletionSet, 1}] = privacyPayloadShape[SetupGuideCompletionSet]()
+	shapes[privacyEventPolicyKey{EventSetupIssuerSelected, 1}] = privacyPayloadShape[SetupIssuerSelected]()
 	shapes[privacyEventPolicyKey{EventKeyBackupReminder, 1}] = privacyPayloadShape[KeyBackupReminder]()
 	shapes[privacyEventPolicyKey{EventKeyBackupConfirmed, 1}] = privacyPayloadShape[KeyBackupConfirmed]()
 	shapes[privacyEventPolicyKey{EventInstallClaimed, 1}] = privacyPayloadShape[InstallClaimed]()
