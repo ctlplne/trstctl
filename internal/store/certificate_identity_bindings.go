@@ -37,13 +37,66 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 		if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
 			return err
 		}
-		// Decode the fixed prefix on this page's request keys. A join on the
-		// stored destination and idempotency key can discard unrelated jobs
-		// before fetching their payloads. Parse only the matched payloads.
-		rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
-			SELECT id, fingerprint, issuance_idempotency_key FROM certificates
-			WHERE tenant_id=$1 AND id=ANY($2::uuid[])
-		), matching_jobs AS MATERIALIZED (
+		return visitCertificateBindings(ctx, tx, `id=ANY($2::uuid[])`, func(cert, identity string) error {
+			result[cert] = append(result[cert], identity)
+			return nil
+		}, tenantID, certificateIDs)
+	})
+	return result, err
+}
+
+// WalkInventoryCertificateBindings streams the tenant's retained issuance and
+// delivery evidence in certificate order. Only reference-shaped host CSR keys
+// need application-side decoding. Partition at every thousandth such key so
+// each transaction-local reference map stays bounded and ordinary certificates
+// can share one join over the evidence tables.
+func (s *Store) WalkInventoryCertificateBindings(ctx context.Context, tenantID string, visit func(certificateID, identityID string) error) error {
+	const maxRefs = 1000
+	return s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		after := ZeroUUID
+		for {
+			rows, err := tx.Query(ctx, `SELECT id::text, issuance_idempotency_key FROM certificates
+                WHERE tenant_id=$1 AND id>$2 AND issuance_idempotency_key LIKE 'agentcsr:v2:%'
+                ORDER BY certificates.id LIMIT $3`, tenantID, after, maxRefs)
+			if err != nil {
+				return err
+			}
+			var last string
+			keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+				var key string
+				err := row.Scan(&last, &key)
+				return key, err
+			})
+			if err != nil {
+				return err
+			}
+			if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
+				return err
+			}
+			// A partial reference page covers the rest of the inventory,
+			// including certificates after the last host CSR.
+			var through *string
+			if len(keys) == maxRefs {
+				through = &last
+			}
+			if err := visitCertificateBindings(ctx, tx, `id>$2::uuid AND ($3::uuid IS NULL OR id<=$3::uuid)`, visit, tenantID, after, through); err != nil {
+				return err
+			}
+			if through == nil {
+				return nil
+			}
+			after = last
+		}
+	})
+}
+
+// Both selections are fixed SQL predicates. The tenant, requested IDs and
+// range endpoints are bound parameters. Every caller uses the same evidence
+// and canonical identity-text joins.
+func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, visit func(string, string) error, args ...any) error {
+	rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
+            SELECT id, fingerprint, issuance_idempotency_key FROM certificates
+            WHERE tenant_id=$1 AND `+selection+`), matching_jobs AS MATERIALIZED (
 			SELECT c.id AS certificate_id, j.payload FROM selected c
 			JOIN outbox j ON j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew')
 			 AND j.destination = CASE
@@ -72,21 +125,21 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 			UNION ALL
 			SELECT j.certificate_id, convert_from(j.payload,'UTF8')::jsonb->>'identity_id' FROM matching_jobs j
 		)
-		SELECT DISTINCT b.certificate_id::text, i.id::text FROM bindings b
+		SELECT DISTINCT b.certificate_id, i.id::text FROM bindings b
 		JOIN identities i ON i.tenant_id=$1 AND i.kind IN ('x509_certificate','x509') AND i.id::text=b.identity_id
-		ORDER BY b.certificate_id::text, i.id::text`, tenantID, certificateIDs)
-		if err != nil {
+		ORDER BY b.certificate_id, i.id::text`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cert, identity string
+		if err := rows.Scan(&cert, &identity); err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var certificateID, identityID string
-			if err := rows.Scan(&certificateID, &identityID); err != nil {
-				return err
-			}
-			result[certificateID] = append(result[certificateID], identityID)
+		if err := visit(cert, identity); err != nil {
+			return err
 		}
-		return rows.Err()
-	})
-	return result, err
+	}
+	return rows.Err()
 }

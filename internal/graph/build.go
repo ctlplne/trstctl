@@ -196,8 +196,10 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		}
 	}
 
-	if err := addCertificateIdentityBindings(ctx, st, tenantID, g, certs); err != nil {
-		return nil, err
+	if len(certs) > 0 {
+		if err := addCertificateIdentityBindings(ctx, st, tenantID, g); err != nil {
+			return nil, err
+		}
 	}
 
 	keys, err := allSSHKeys(ctx, st, tenantID)
@@ -639,31 +641,24 @@ func allDiscoveryFindings(ctx context.Context, st *store.Store, tenantID string)
 	}
 }
 
-// Link exact issuance/delivery authority in bounded pages. Certificate and
-// identity nodes stay distinct; deployment attributes retain their own evidence
-// confidence downstream of this binding, rather than becoming leaf readback.
-func addCertificateIdentityBindings(ctx context.Context, st *store.Store, tenantID string, g *Graph, certs []store.GraphCertificate) error {
-	for start := 0; start < len(certs); start += pageSize {
-		end := min(start+pageSize, len(certs))
-		ids := make([]string, 0, end-start)
-		for _, certificate := range certs[start:end] {
-			ids = append(ids, certificate.ID)
+// Stream binding edges in inventory order, retaining only certificates and
+// identities that this graph actually read.
+func addCertificateIdentityBindings(ctx context.Context, st *store.Store, tenantID string, g *Graph) error {
+	err := st.WalkInventoryCertificateBindings(ctx, tenantID, func(certificate, identity string) error {
+		source := credentialID("cert", certificate)
+		if _, ok := g.Node(source); !ok {
+			// A newly issued certificate can appear after the inventory read.
+			return nil
 		}
-		bindings, err := st.CertificateIdentityBindings(ctx, tenantID, ids)
-		if err != nil {
-			return fmt.Errorf("graph: resolve certificate identity bindings: %w", err)
+		target := credentialID("id", identity)
+		if _, ok := g.Node(target); !ok {
+			return fmt.Errorf("identity inventory changed while resolving certificate bindings; reload the graph")
 		}
-		// Insert in inventory order so repeated reads of the same page
-		// serialize the same binding edges. The store orders each identity list.
-		for _, certificate := range ids {
-			for _, identity := range bindings[certificate] {
-				target := credentialID("id", identity)
-				if _, ok := g.Node(target); !ok {
-					return fmt.Errorf("graph: identity inventory changed while resolving certificate bindings; reload the graph")
-				}
-				g.AddEdge(Edge{From: credentialID("cert", certificate), To: target, Type: EdgeBoundToIdentity, Source: "retained certificate issuance or delivery identity binding", Confidence: "authoritative"})
-			}
-		}
+		g.AddEdge(Edge{From: source, To: target, Type: EdgeBoundToIdentity, Source: "retained certificate issuance or delivery identity binding", Confidence: "authoritative"})
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("graph: resolve certificate identity bindings: %w", err)
 	}
 	return nil
 }
