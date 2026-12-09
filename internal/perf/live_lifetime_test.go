@@ -5,6 +5,9 @@ package perf
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -103,5 +106,28 @@ func TestLiveIssuanceWaitsForItsOwnCompletedCertificate(t *testing.T) {
 	defer stop()
 	if err := stack.waitForIssuedCertificate(missing, "missing-identity", "missing-transition"); err == nil {
 		t.Fatal("missing issuance was reported complete")
+	}
+}
+
+func TestLiveReadsRequireTheCompleteServedBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "128")
+		_, _ = io.WriteString(w, `{"result":"ready"}`)
+	}))
+	defer srv.Close()
+	stack := liveEvalStack{baseURL: srv.URL, httpClient: srv.Client()}
+	var parsed map[string]string
+	for _, read := range []func() error{
+		func() error {
+			return stack.doJSON(t.Context(), http.MethodGet, "/inventory", "", nil, http.StatusOK, nil)
+		},
+		func() error {
+			return stack.doJSON(t.Context(), http.MethodGet, "/receipt", "", nil, http.StatusOK, &parsed)
+		},
+		func() error { return stack.doRaw(t.Context(), http.MethodGet, "/status", "", nil, "", http.StatusOK) },
+	} {
+		if err := read(); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("partial served response: got %v, want unexpected EOF", err)
+		}
 	}
 }

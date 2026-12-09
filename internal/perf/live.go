@@ -736,18 +736,7 @@ func (s *liveEvalStack) doJSON(ctx context.Context, method, path, idempotencyKey
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != want {
-		return fmt.Errorf("perf live %s %s returned %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	if out == nil {
-		return nil
-	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("perf live decode %s %s: %w", method, path, err)
-	}
-	return nil
+	return readLiveResponse(resp, method, path, want, out)
 }
 
 func (s *liveEvalStack) doRaw(ctx context.Context, method, path, idempotencyKey string, body []byte, contentType string, want int) error {
@@ -759,10 +748,29 @@ func (s *liveEvalStack) doRaw(ctx context.Context, method, path, idempotencyKey 
 	if err != nil {
 		return err
 	}
+	return readLiveResponse(resp, method, path, want, nil)
+}
+
+// Consume every response before measuring completion. Inventory and graph
+// reads can be large; the load driver needs their bytes on the wire but does
+// not need a second in-memory copy when no caller requested a decoded value.
+func readLiveResponse(resp *http.Response, method, path string, want int, out any) error {
 	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode == want && out == nil {
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			return fmt.Errorf("perf live read %s %s: %w", method, path, err)
+		}
+		return nil
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("perf live read %s %s: %w", method, path, err)
+	}
 	if resp.StatusCode != want {
 		return fmt.Errorf("perf live %s %s returned %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("perf live decode %s %s: %w", method, path, err)
 	}
 	return nil
 }
