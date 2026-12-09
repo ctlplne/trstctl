@@ -331,11 +331,16 @@ def run(args):
         print(f">> seeded public PostgreSQL archives into each part: {', '.join(seeded) or 'none (each part downloads its own)'}", flush=True)
         began = time.monotonic()
         deadline = began + args.seconds
+        # The parent can reach the wall before Go's own test timeout starts
+        # printing. Sample each still-running part once, inside the original
+        # wall, without stopping the test or changing its result.
+        stack_at_ms = int((time.time() + args.seconds - min(5, args.seconds / 4)) * 1000)
         for index, names in enumerate(groups):
             logpath = artifacts / f"part-{index}.ndjson"
             profile = artifacts / f"part-{index}.cover"
             profile.unlink(missing_ok=True)
-            env = {**os.environ, **overrides, "TMPDIR": str(scratch / str(index))}
+            env = {**os.environ, **overrides, "TMPDIR": str(scratch / str(index)),
+                   "TRSTCTL_TEST_SHARD_STACK_AT_MS": str(stack_at_ms)}
             expression = "^(" + "|".join(names) + ")$"
             command = part_command(profile, expression, binaries.get(index))
             log = logpath.open("w")

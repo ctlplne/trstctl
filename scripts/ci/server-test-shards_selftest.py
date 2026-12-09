@@ -78,6 +78,7 @@ if '-list' in args:
 assert all(flag in args for flag in ['-json', '-race', '-count=1', '-p=1', '-covermode=atomic'])
 assert '-coverpkg=./internal/...' in args
 assert args[args.index('-skip') + 1] == '^TestFairness$'
+assert int(os.environ['TRSTCTL_TEST_SHARD_STACK_AT_MS']) > 0
 root = pathlib.Path(os.environ['TMPDIR'])
 assert root.stat().st_mode & 0o777 == 0o700
 profile = pathlib.Path(next(x.split('=', 1)[1] for x in args if x.startswith('-coverprofile=')))

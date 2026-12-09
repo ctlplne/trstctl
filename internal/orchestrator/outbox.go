@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -370,6 +371,8 @@ func IsDefiniteNoEffect(err error) bool {
 // outside this repository package because it is a deliberate cross-tenant system
 // operation, like the idempotency-key GC.
 type Outbox struct {
+	activeDeliveries          atomic.Int64
+	finishedDeliveries        atomic.Uint64
 	excludedDestinations      []string
 	callBoundedDestinations   map[string]bool
 	tenantServiceCheck        tenancy.ServiceCheck
@@ -852,7 +855,19 @@ func (o *Outbox) DispatchOneScoped(ctx context.Context, h Handler, scope Destina
 	return true, o.dispatchClaim(ctx, h, claim)
 }
 
+// DeliveryActivity distinguishes a worker handling a claimed row from a worker
+// checking an empty queue. A handler can enqueue work in a different family
+// before it finishes. Its completion invalidates older empty scans.
+func (o *Outbox) DeliveryActivity() (active bool, finished uint64) {
+	return o.activeDeliveries.Load() > 0, o.finishedDeliveries.Load()
+}
+
 func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutboxEntry) error {
+	o.activeDeliveries.Add(1)
+	defer func() {
+		o.finishedDeliveries.Add(1)
+		o.activeDeliveries.Add(-1)
+	}()
 	// The lease follows this worker while it delivers (A98-L1), so load that
 	// slows the delivery past one lease does not hand the row to a second
 	// delivery.

@@ -72,6 +72,9 @@ func (s *Server) dispatchOutboxFamily(ctx context.Context, family outboxDispatch
 		}
 		delivered, deliveryErr := s.eventKeyDelivery.destructionOutbox.DispatchScoped(ctx, s.eventKeyDelivery.destruction, family.scope)
 		removed, cleanupErr := s.eventKeyDelivery.cleanup.Run(ctx)
+		if removed > 0 {
+			s.outboxChanges.Add(1)
+		}
 		if cleanupErr != nil && !errors.Is(cleanupErr, context.Canceled) {
 			slog.Warn("event-key cleanup remains pending", "class", "event_key_cleanup_unverified")
 		}

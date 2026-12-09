@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -155,6 +157,15 @@ func TestServerTestProviderPostgresUsesAuthenticatedTCP(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	// The shard runner owns the wall clock. Emit aggregated Go stack frames
+	// before its cutoff so a stalled test leaves evidence in its NDJSON.
+	// Profile level 1 reports code locations without function arguments.
+	if stamp, err := strconv.ParseInt(os.Getenv("TRSTCTL_TEST_SHARD_STACK_AT_MS"), 10, 64); err == nil {
+		time.AfterFunc(time.Until(time.UnixMilli(stamp)), func() {
+			fmt.Fprintln(os.Stderr, "TRSTCTL_SERVER_SHARD_STACKS")
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
+		})
+	}
 	code := 1
 	if _, err := os.Stat(sourceTreeSignerAuthSecret); os.IsNotExist(err) {
 		code = m.Run()

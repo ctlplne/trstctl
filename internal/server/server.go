@@ -881,6 +881,9 @@ type Server struct {
 	archiveHolds        *archiveLegalHoldDelivery
 	outbox              *orchestrator.Outbox
 	outboxWake          chan struct{}
+	outboxDrainers      atomic.Int64
+	outboxSubmitters    atomic.Int64
+	outboxChanges       atomic.Uint64     // committed enqueue notifications and completed event-key cleanups
 	idemGC              *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
 	outboxGC            *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
 	obHandler           orchestrator.Handler
@@ -3843,6 +3846,7 @@ func (s *Server) wakeOutbox() {
 	if s == nil || s.outboxWake == nil {
 		return
 	}
+	s.outboxChanges.Add(1)
 	select {
 	case s.outboxWake <- struct{}{}:
 	default:
@@ -3859,6 +3863,14 @@ func (s *Server) wakeOutbox() {
 // SubsystemOutbox pool. In that case retain the old one-task/unscoped behavior;
 // production Configs always installs every family pool.
 func (s *Server) dispatchOnce(ctx context.Context) {
+	// While Drain owns the family sweeps, more ticks would only refill the live
+	// pools with duplicate searches. Count a submission that crossed its start
+	// so the drain can still wait for any work it hands to a pool.
+	s.outboxSubmitters.Add(1)
+	defer s.outboxSubmitters.Add(-1)
+	if s.outboxDrainers.Load() > 0 {
+		return
+	}
 	if !s.hasOutboxFamilyPool() && s.eventKeyDelivery == nil {
 		run := func() { _, _ = s.outbox.Dispatch(ctx, s.obHandler) }
 		if s.bulk == nil || s.bulk.Pool(bulkhead.SubsystemOutbox) == nil {
@@ -5333,12 +5345,12 @@ func (s *Server) Drain(ctx context.Context) error {
 		}
 	}
 
-	// Each family keeps sweeping independently until every worker is quiet at
-	// the same time. A barrier-per-round deadlocks a parent effect that durably
-	// creates work for another family and waits for its result: the child
-	// family's first sweep may finish just before the parent enqueues, then sit
-	// behind the barrier while the parent waits. External-CA-backed lifecycle
-	// issuance is exactly that shape (ca.issue -> external-ca.issue).
+	// A cross-family child must still be dispatched while its parent handler
+	// waits. When no handler is active, an empty scan stays valid until another
+	// delivery finishes. Repeating empty scans would require slow SQL workers
+	// to happen to be between queries at the same instant.
+	s.outboxDrainers.Add(1)
+	defer s.outboxDrainers.Add(-1)
 	type drainWorkerState struct {
 		initialized     bool
 		busy            bool
@@ -5358,12 +5370,6 @@ func (s *Server) Drain(ctx context.Context) error {
 		stateMu sync.Mutex
 		wg      sync.WaitGroup
 		index   int
-		// Every productive sweep advances the generation. A worker is quiet only
-		// after it completes an empty sweep in that latest generation. This is a
-		// causal quiescence barrier: if ca.renew creates connector.deploy while
-		// connector workers are in their idle poll, their older empty result can
-		// no longer make Drain return before they see the child command.
-		activityGeneration uint64
 	)
 	for _, family := range outboxDispatchFamilies {
 		family := family
@@ -5373,40 +5379,37 @@ func (s *Server) Drain(ctx context.Context) error {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for {
+				for drainCtx.Err() == nil {
 					stateMu.Lock()
-					startedGeneration := activityGeneration
-					states[workerIndex].busy = true
-					stateMu.Unlock()
-					n, err := s.dispatchOutboxFamily(drainCtx, family)
-					stateMu.Lock()
-					if n > 0 {
-						activityGeneration++
-					}
-					quietGeneration := uint64(0)
-					if n == 0 && err == nil {
-						// An empty query that began before another family completed
-						// productive work cannot certify the newer generation: its
-						// database snapshot may have preceded the child enqueue.
-						quietGeneration = startedGeneration
-					}
-					states[workerIndex] = drainWorkerState{
-						initialized: true, lastN: n, quietGeneration: quietGeneration, err: err,
+					active, generation := s.outboxActivity()
+					previous := states[workerIndex]
+					scan := active || !previous.initialized || previous.lastN != 0 || previous.quietGeneration != generation
+					if scan {
+						states[workerIndex].busy = true
 					}
 					stateMu.Unlock()
-					if err != nil || drainCtx.Err() != nil {
-						return
-					}
-					if n == 0 {
-						timer := time.NewTimer(25 * time.Millisecond)
-						select {
-						case <-drainCtx.Done():
-							if !timer.Stop() {
-								<-timer.C
-							}
-							return
-						case <-timer.C:
+					if scan {
+						n, err := s.dispatchOutboxFamily(drainCtx, family)
+						stateMu.Lock()
+						// Use the start generation: the snapshot can predate a
+						// child enqueue committed while this query was running.
+						states[workerIndex] = drainWorkerState{
+							initialized: true, lastN: n, quietGeneration: generation, err: err,
 						}
+						stateMu.Unlock()
+						if err != nil {
+							return
+						}
+						if n > 0 {
+							continue
+						}
+					}
+					timer := time.NewTimer(25 * time.Millisecond)
+					select {
+					case <-drainCtx.Done():
+						timer.Stop()
+						return
+					case <-timer.C:
 					}
 				}
 			}()
@@ -5423,12 +5426,13 @@ func (s *Server) Drain(ctx context.Context) error {
 			return ctx.Err()
 		case <-ticker.C:
 			stateMu.Lock()
-			allQuiet := len(states) > 0
+			active, generation := s.outboxActivity()
+			allQuiet := len(states) > 0 && !active
 			var dispatchErr error
 			for _, state := range states {
 				dispatchErr = errors.Join(dispatchErr, state.err)
 				if !state.initialized || state.busy || state.lastN != 0 ||
-					state.quietGeneration != activityGeneration {
+					state.quietGeneration != generation {
 					allQuiet = false
 				}
 			}
@@ -5452,10 +5456,26 @@ func (s *Server) Drain(ctx context.Context) error {
 	}
 }
 
+// outboxActivity includes live and drain dispatchers, including the two
+// separately admitted event-key outboxes. Either can invalidate an empty scan.
+func (s *Server) outboxActivity() (bool, uint64) {
+	active, finished := s.outbox.DeliveryActivity()
+	if keys := s.eventKeyDelivery; keys != nil {
+		preparing, prepared := keys.preparationOutbox.DeliveryActivity()
+		destroying, destroyed := keys.destructionOutbox.DeliveryActivity()
+		active = active || preparing || destroying
+		finished += prepared + destroyed
+	}
+	return active, finished + s.outboxChanges.Load()
+}
+
 // backgroundOutboxActive observes dispatch jobs submitted to the bounded live
 // worker pools. A row they claimed is invisible to Drain's SKIP LOCKED sweep;
 // Submitted-Completed-Panicked remains nonzero until the worker returns.
 func (s *Server) backgroundOutboxActive() bool {
+	if s.outboxSubmitters.Load() > 0 {
+		return true
+	}
 	if s.bulk == nil {
 		return false
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"trstctl.com/trstctl/internal/eventstest"
@@ -20,6 +21,62 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
+
+// Slow the real PostgreSQL candidate queries one at a time. Each family can
+// establish that its queue is empty, even when the next family is still in SQL.
+type staggeredOutboxClaims struct {
+	armed  atomic.Bool
+	claims atomic.Int64
+	lane   chan struct{}
+}
+
+func (s *staggeredOutboxClaims) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if !s.armed.Load() || !strings.Contains(q.SQL, "WITH candidate AS") || !strings.Contains(q.SQL, "FROM outbox o") {
+		return ctx
+	}
+	select {
+	case s.lane <- struct{}{}:
+		defer func() { <-s.lane }()
+	case <-ctx.Done():
+		return ctx
+	}
+	s.claims.Add(1)
+	timer := time.NewTimer(40 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return ctx
+}
+
+func (*staggeredOutboxClaims) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestOutboxDrainFinishesWithStaggeredEmptyQueries(t *testing.T) {
+	tracer := &staggeredOutboxClaims{lane: make(chan struct{}, 1)}
+	st := newServerTestStore(t, store.WithQueryTracer(tracer))
+	pools := bulkhead.NewSet(
+		bulkhead.Config{Name: bulkhead.SubsystemOutbox, Workers: 1, Queue: 4},
+		bulkhead.Config{Name: bulkhead.SubsystemOutboxNotifications, Workers: 1, Queue: 4},
+	)
+	t.Cleanup(pools.Close)
+	srv := &Server{outbox: orchestrator.NewOutbox(st), bulk: pools}
+	tracer.armed.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := srv.Drain(ctx); err != nil {
+		t.Fatalf("empty drain after %d sequential PostgreSQL claim queries: %v", tracer.claims.Load(), err)
+	}
+	var want int64
+	for _, family := range outboxDispatchFamilies {
+		if family.eventKeyKind == 0 {
+			want++
+		}
+	}
+	if got := tracer.claims.Load(); got != want {
+		t.Fatalf("empty claim queries = %d, want one for each of %d configured SQL families", got, want)
+	}
+}
 
 // A live dispatcher may already own a newly queued row when Drain starts.
 // An empty claim query cannot certify quiescence while that worker is still
@@ -564,8 +621,10 @@ func TestOutboxDrainWaitsForCrossFamilyChildWork(t *testing.T) {
 		childID int64
 	)
 	delivered := make(chan string, 2)
+	childReady := make(chan struct{})
 	handler := orchestrator.HandlerFunc(func(callCtx context.Context, message orchestrator.Message) error {
-		if message.Destination == "ca.issue" {
+		switch message.Destination {
+		case "ca.issue":
 			// Drain's idle workers poll every 25ms. Enqueue just after the
 			// connector worker begins its second idle poll, reproducing the old
 			// false-quiet window without changing production timing.
@@ -586,6 +645,15 @@ func TestOutboxDrainWaitsForCrossFamilyChildWork(t *testing.T) {
 			}); err != nil {
 				return err
 			}
+			// An external CA parent can wait for the child it just queued.
+			// The child's family must resume even before the parent returns.
+			select {
+			case <-childReady:
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		case "connector.deploy":
+			close(childReady)
 		}
 		delivered <- message.Destination
 		return nil
