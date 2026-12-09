@@ -35,7 +35,8 @@ async function verifyFirstCertificateHistory(page: Page, name: string, leaf: X50
 
   await openConsolePage(page, "Change history");
   const audit = page.getByRole("table", { name: "Tenant audit events", exact: true });
-  if (!(await audit.isVisible())) await page.getByText("Search and inspect activity", { exact: true }).click();
+  const search = page.locator("details").filter({ has: page.getByText("Search and inspect activity", { exact: true }) });
+  if ((await search.getAttribute("open")) === null) await search.locator("summary").click();
   const recorded = audit.getByRole("row").filter({ has: page.getByText("certificate.recorded", { exact: true }) });
   await expect(recorded.first()).toBeVisible();
   const detail = page.getByRole("region", { name: "Event detail", exact: true });
