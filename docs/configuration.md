@@ -2481,7 +2481,12 @@ The routes and what they answer:
 | `TRSTCTL_SERVER_PUBLIC_ORIGIN` | empty | `server.public_origin`: the one origin browsers use, `scheme://host[:port]` with no path. When set, the claim, the sign-in and the reset accept only requests whose `Origin` and `Host` are exactly it, and the setup link names it. When empty over plain HTTP, those routes accept only a loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`), which defeats DNS rebinding. Plain HTTP is itself a loopback-only development mode (`TRSTCTL_DEV_ALLOW_PLAINTEXT`). |
 
 **Recovering a locked-out administrator.** Run `trstctl admin local-signin reset
-<username>` on the host. It clears that account's failure counters and cookieless
+<username>` on the host, using the installation's configuration and working
+directory. Recovery needs the existing deployment key at
+`TRSTCTL_SECRETS_KEK_FILE` and access to the configured signer. The command
+uses that custody to find the same tenant-bound account that claimed the install.
+If the key file is missing, restore it from the installation's backup before
+retrying. Recovery clears that account's failure counters and cookieless
 budget (never another account's, and never a network's sign-in throttle), records an audit
 event whose actor is `trstctl:local-recovery`, and prints one single-use reset link
 (`/setup#reset=<code>&user=<name>`), valid for `TRSTCTL_SETUP_SECRET_TTL` (60 minutes

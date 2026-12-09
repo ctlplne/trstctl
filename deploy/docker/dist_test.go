@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -382,6 +383,7 @@ func containsStr(ss []string, want string) bool {
 // composeFile is the slice of the compose schema this suite drills.
 type composeFile struct {
 	Services map[string]struct {
+		Build       map[string]any `yaml:"build"`
 		Image       string         `yaml:"image"`
 		PullPolicy  string         `yaml:"pull_policy"`
 		Profiles    []string       `yaml:"profiles"`
@@ -400,6 +402,35 @@ type composeFile struct {
 		} `yaml:"healthcheck"`
 	} `yaml:"services"`
 	Volumes map[string]any `yaml:"volumes"`
+}
+
+// Compose may finish concurrent builds in any order. Every service that
+// writes the control-plane tag must therefore produce the same image.
+func TestComposeSharedImageBuildInputs(t *testing.T) {
+	var cf composeFile
+	if err := yaml.Unmarshal([]byte(readArtifact(t, "docker-compose.yml")), &cf); err != nil {
+		t.Fatal(err)
+	}
+	control := cf.Services["trstctl"]
+	if control.Image == "" || control.Build == nil {
+		t.Fatal("control plane needs a tagged local build")
+	}
+	wantArgs := map[string]string{
+		"COMMIT":    "${TRSTCTL_BUILD_COMMIT:-none}",
+		"DATE":      "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}",
+		"GOFIPS140": "${TRSTCTL_IMAGE_GOFIPS140:-off}",
+	}
+	args, _ := control.Build["args"].(map[string]any)
+	for key, want := range wantArgs {
+		if got := args[key]; got != want {
+			t.Errorf("control-plane build arg %s = %v, want %s", key, got, want)
+		}
+	}
+	for name, service := range cf.Services {
+		if service.Image == control.Image && service.Build != nil && !reflect.DeepEqual(service.Build, control.Build) {
+			t.Errorf("service %s can overwrite %s with different build inputs: %v", name, control.Image, service.Build)
+		}
+	}
 }
 
 func TestComposeFullBackupUsesDedicatedSignerCustodyMount(t *testing.T) {

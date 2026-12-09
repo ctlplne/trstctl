@@ -26,6 +26,13 @@
 
 name: trstctl
 
+# Each service building the shared local tag must embed the same revision,
+# timestamp and crypto configuration, regardless of which build finishes last.
+x-release-build-args: &release-build-args
+  COMMIT: "${TRSTCTL_BUILD_COMMIT:-none}"
+  DATE: "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}"
+  GOFIPS140: "${TRSTCTL_IMAGE_GOFIPS140:-off}"
+
 services:
   # One stable NKey seed in the protected deployment volume. The broker sees
   # only its public key; another container on the network cannot publish.
@@ -34,6 +41,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       target: release
+      args: *release-build-args
     image: trstctl-eval:local
     command: ["nats-key", "provision", "/data/natsauth/nats.seed", "/data/natsconf/nats.conf"]
     volumes:
@@ -113,10 +121,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       target: release
-      args:
-        COMMIT: "${TRSTCTL_BUILD_COMMIT:-none}"
-        DATE: "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}"
-        GOFIPS140: "${TRSTCTL_IMAGE_GOFIPS140:-off}"
+      args: *release-build-args
     # Local eval image built from this checkout, not a mutable registry tag.
     image: trstctl-eval:local
     # Self-heal a transient first-boot hiccup (e.g. the shared volume not yet
@@ -157,10 +162,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       target: release
-      args:
-        COMMIT: "${TRSTCTL_BUILD_COMMIT:-none}"
-        DATE: "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}"
-        GOFIPS140: "${TRSTCTL_IMAGE_GOFIPS140:-off}"
+      args: *release-build-args
     image: trstctl-eval:local
     environment:
       TRSTCTL_FIPS: "${TRSTCTL_FIPS_REQUIRED:-0}"
@@ -182,10 +184,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       target: release
-      args:
-        COMMIT: "${TRSTCTL_BUILD_COMMIT:-none}"
-        DATE: "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}"
-        GOFIPS140: "${TRSTCTL_IMAGE_GOFIPS140:-off}"
+      args: *release-build-args
     image: trstctl-eval:local
     environment:
       TRSTCTL_FIPS: "${TRSTCTL_FIPS_REQUIRED:-0}"
@@ -207,10 +206,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       target: release
-      args:
-        COMMIT: "${TRSTCTL_BUILD_COMMIT:-none}"
-        DATE: "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}"
-        GOFIPS140: "${TRSTCTL_IMAGE_GOFIPS140:-off}"
+      args: *release-build-args
     # Local eval image built from this checkout, not a mutable registry tag.
     image: trstctl-eval:local
     # The control plane reads its credential KEK and dials the signer's UDS during boot;

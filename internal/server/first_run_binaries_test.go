@@ -258,4 +258,52 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 		t.Fatalf("status after the claim = %q %v", status, err)
 	}
 	svc.stop(t)
+
+	// Recovery runs in its own process, with no privacy reference keys or
+	// projector inherited from the server that claimed the administrator.
+	lab.env = append(lab.env, "TRSTCTL_SERVER_ADDR="+lab.addr)
+	absentKey := filepath.Join(lab.workdir, "absent-credential-kek.bin")
+	missingKey, refusedOutput := lab.command("admin", "local-signin", "reset", user)
+	missingKey.Env = append(missingKey.Env, "TRSTCTL_SECRETS_KEK_FILE="+absentKey)
+	if err := missingKey.Run(); err == nil {
+		t.Fatal("host recovery succeeded without the deployment key")
+	}
+	if strings.Contains(refusedOutput.String(), "#reset=") {
+		t.Fatal("host recovery returned a reset link without the deployment key")
+	}
+	if _, err := os.Stat(absentKey); !os.IsNotExist(err) {
+		t.Fatal("host recovery must not create a replacement deployment key")
+	}
+	cmd, stderr := lab.command("admin", "local-signin", "reset", user)
+	var linkOutput bytes.Buffer
+	cmd.Stdout = &linkOutput
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("standalone administrator recovery failed: %v", err)
+	}
+	resetURL, err := url.Parse(strings.TrimSpace(linkOutput.String()))
+	if err != nil || resetURL.Scheme != "https" || resetURL.Host != lab.addr || resetURL.Path != "/setup" || resetURL.RawQuery != "" {
+		t.Fatal("host recovery did not return a setup link for the serving origin")
+	}
+	fragment, err := url.ParseQuery(resetURL.Fragment)
+	if err != nil || fragment.Get("user") != user || fragment.Get("reset") == "" || strings.Contains(stderr.String(), fragment.Get("reset")) {
+		t.Fatal("host recovery must return a private fragment bound to the existing administrator")
+	}
+	resumed := lab.start()
+	if got := resumed.waitServing(t); got != lab.addr {
+		t.Fatalf("restarted service listens at %s, want %s", got, lab.addr)
+	}
+	if st, _ := post("/auth/local/reset", map[string]string{"code": fragment.Get("reset"), "username": user, "passphrase": otherPass},
+		map[string]string{"Idempotency-Key": "binary-host-recovery"}); st != http.StatusOK {
+		t.Fatalf("use the host-issued recovery link: HTTP %d", st)
+	}
+	if st, _ := me(); st != http.StatusUnauthorized {
+		t.Fatalf("old session after consuming the host-issued link: HTTP %d", st)
+	}
+	if st, _ := post("/auth/local/login", map[string]string{"username": user, "passphrase": otherPass}, nil); st != http.StatusOK {
+		t.Fatalf("sign in after host recovery: HTTP %d", st)
+	}
+	if st, m := me(); st != http.StatusOK || m["subject"] != user {
+		t.Fatalf("recovered administrator has wrong session: HTTP %d", st)
+	}
+	resumed.stop(t)
 }

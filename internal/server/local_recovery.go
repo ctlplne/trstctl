@@ -12,11 +12,11 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/app"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
-	"trstctl.com/trstctl/internal/secrets"
 	"trstctl.com/trstctl/internal/store"
 
 	"github.com/google/uuid"
@@ -77,30 +77,19 @@ func RunLocalSigninReset(ctx context.Context, cfg *config.Config, opts LocalRese
 	if err := st.Migrate(ctx); err != nil {
 		return nil, fmt.Errorf("local-signin reset: migrate: %w", err)
 	}
-	tenantID, found, err := st.LocalSignInTenant(ctx)
+	// A child signer can create a deployment key on first boot. Recovery
+	// opens an existing installation, so require its key before starting it.
+	deployment, err := kek.Load(cfg.Secrets.KEKFile)
 	if err != nil {
-		return nil, fmt.Errorf("local-signin reset: %w", err)
+		return nil, fmt.Errorf("local-signin reset: load existing deployment key: %w", err)
 	}
-	if !found {
-		return nil, errors.New("local-signin reset: this install has no local administrator (no passphrase credential exists)")
-	}
-	if _, have, err := st.LocalCredentialFor(ctx, tenantID, username); err != nil {
-		return nil, fmt.Errorf("local-signin reset: %w", err)
-	} else if !have {
-		return nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
-	}
-
+	defer deployment.Destroy()
 	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("local-signin reset: audit signing key: %w", err)
 	}
 	defer signerRuntime.Close()
-	kek, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
-	if err != nil {
-		return nil, fmt.Errorf("local-signin reset: load credential KEK: %w", err)
-	}
-	defer kek.Destroy()
-	core, err := newRunTenantCustodyCore(cfg, st, kek, signerRuntime.signer)
+	core, err := newRunTenantCustodyCore(cfg, st, deployment, signerRuntime.signer)
 	if err != nil {
 		return nil, fmt.Errorf("local-signin reset: tenant result protection: %w", err)
 	}
@@ -120,6 +109,21 @@ func RunLocalSigninReset(ctx context.Context, cfg *config.Config, opts LocalRese
 		return nil, fmt.Errorf("local-signin reset: catch up read model: %w", err)
 	}
 	protection.attachAdmissionProjector(projector)
+
+	// The claim and the credential are projections. Read them after replay,
+	// with the same tenant reference key that identified the account at claim.
+	tenantID, found, err := st.LocalSignInTenant(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("local-signin reset: %w", err)
+	}
+	if !found {
+		return nil, errors.New("local-signin reset: this install has no local administrator (no passphrase credential exists)")
+	}
+	if _, have, err := st.LocalCredentialFor(ctx, tenantID, username); err != nil {
+		return nil, fmt.Errorf("local-signin reset: %w", err)
+	} else if !have {
+		return nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
+	}
 
 	canonical, err := firstrun.GenerateSecret()
 	if err != nil {

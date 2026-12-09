@@ -267,16 +267,11 @@ identity provider differs.
 
 **Docker Compose without the bundled identity provider.** The evaluation Compose
 file turns on a loopback identity provider so the first operator can sign in, and
-first run stays idle while any identity provider is configured. To use the setup
-link instead, start the stack with the provider off:
-
-```yaml
-# deploy/docker/docker-compose.no-idp.yml
-services:
-  trstctl:
-    environment:
-      TRSTCTL_AUTH_OIDC_ENABLED: "false"
-```
+first run stays idle while any identity provider is configured. For a **new**
+installation with a local administrator, use the shipped override. It disables
+the OIDC login and its protocol preset so first run can create your organization.
+An existing evaluation tenant keeps its original sign-in method. Use a fresh
+Compose project with its own volumes to try the local flow separately.
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.no-idp.yml \
@@ -287,8 +282,8 @@ docker compose -f deploy/docker/docker-compose.yml exec trstctl trstctl setup-li
 The Compose file sets `TRSTCTL_SETUP_PRINT_LINK=always`, so the link is also in
 `docker compose logs trstctl`. Open it in a browser that trusts the control
 plane's certificate (the link shows its fingerprint), claim the install, and
-sign in. This override was written from the shipped configuration and has not been
-run through Compose in this release's QA; the single binary path above has.
+sign in. The wizard can issue a certificate for your organization. The enrollment
+protocol step reports the evaluation profile unavailable and lets you continue.
 
 With the built-in event store the first token must be created while the service
 is stopped. A lone evaluator needs `--scopes '*'`: the default scopes exclude
@@ -352,8 +347,11 @@ browser profiles for custodian approvals. The file and its salted verifier roste
 are mode `0600`, persist across restarts, and are never mounted into the control
 plane. The first sign-in uses `eval-admin` for the evaluation tenant. Both the UI/API
 and the automatic IdP bind to host loopback; another machine cannot use this
-evaluation administrator. A fresh install lands on a **Get started** prompt
-that launches the setup wizard. The wizard has six screens: prove signer
+evaluation administrator. Open **Set up trstctl** on the welcome screen. If
+Home opens on the dashboard, go to the [setup wizard](https://localhost:8443/wizard).
+The default Compose profile creates three certificates for CMP and SCEP during
+startup, so Home can show certificate inventory before you issue a workload
+certificate. The wizard has six screens: prove signer
 health, activate the evaluation enrollment profile, issue the first certificate,
 optionally prove configured integrations, optionally connect an agent, and
 review setup.

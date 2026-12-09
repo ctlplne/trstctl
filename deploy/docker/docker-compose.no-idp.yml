@@ -10,3 +10,6 @@ services:
   trstctl:
     environment:
       TRSTCTL_AUTH_OIDC_ENABLED: "false"
+      # The eval protocol preset registers the bundled SSO tenant during startup.
+      # Leave the database empty for first run to register the new organization.
+      TRSTCTL_PROTOCOLS_PROFILE: ""
