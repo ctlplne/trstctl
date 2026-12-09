@@ -5,17 +5,29 @@ package background
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"os"
 	"testing"
 	"time"
+
 	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	coreorch "trstctl.com/trstctl/internal/orchestrator"
+	succapi "trstctl.com/trstctl/internal/succession/api"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/succession"
+	// The installed signer and control plane attach this PCAS event catalog.
+	_ "trstctl.com/trstctl/internal/succession/orchestrator"
 	"trstctl.com/trstctl/internal/succession/retirement"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
 )
+
+var retirementDB = serving.Databases{ExtraMigrations: []fs.FS{pcasstore.MigrationsFS()}}
+
+func TestMain(m *testing.M) { os.Exit(retirementDB.Run(m)) }
 
 func TestRetirementWorkerUsesTenantBoundPredecessorForLegacyBlankPolicy(t *testing.T) {
 	policy := pcasstore.RetirementPolicy{IdentityID: "spiffe://qa.local/db", PredecessorEpoch: 0}
@@ -111,11 +123,14 @@ func TestRetirementWorkerKeepsPolicyBoundedTenantEvidenceAcrossColdRestart(t *te
 
 func TestRetirementWorkerReplaysOnlyNewTenantEvidence(t *testing.T) {
 	ctx := t.Context()
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
+	const tenant = "c5e363cf-40a7-400b-a60e-3a158b31d4f3"
+	st := retirementDB.Open(t)
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, _ := source.Open(t, pcasstore.AuthorityProjectionOptions(st)...)
+	if err := coreorch.NewOrchestrator(log, st, nil).RegisterTenant(ctx, tenant, "Retirement customer", "register"); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = log.Close() }()
+	svc := succapi.NewService(st, log, nil)
 	key, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)
@@ -124,15 +139,22 @@ func TestRetirementWorkerReplaysOnlyNewTenantEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := pcasstore.RetirementPolicy{IdentityID: "identity-a", PredecessorEpoch: 2,
-		Status: "active", RosterJSON: roster, UpdatedAt: time.Now().Add(-time.Second)}
-	sig, err := retirement.SignAck(key, "tenant-a", "identity-a", 2, "rp-a")
+	if _, err := svc.ConfigureRetirementPolicy(ctx, tenant, succapi.RetirementPolicyRequest{
+		IdentityID: "identity-a", PredecessorEpoch: 2, Threshold: 1, Roster: roster,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	policy, found, err := pcasstore.New(st).GetRetirementPolicy(ctx, tenant, "identity-a", 2)
+	if err != nil || !found {
+		t.Fatalf("read active retirement policy: found=%v err=%v", found, err)
+	}
+	sig, err := retirement.SignAck(key, tenant, "identity-a", 2, "rp-a")
 	if err != nil {
 		t.Fatal(err)
 	}
 	appendAck := func() {
 		t.Helper()
-		event, err := succession.Encode(succession.RPAckV1{TenantID: "tenant-a", IdentityID: "identity-a",
+		event, err := succession.Encode(succession.RPAckV1{TenantID: tenant, IdentityID: "identity-a",
 			Epoch: 2, RelyingParty: "rp-a", AckSignature: sig})
 		if err != nil {
 			t.Fatal(err)
@@ -147,14 +169,16 @@ func TestRetirementWorkerReplaysOnlyNewTenantEvidence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkpoint, err := collectTenantRetirementEvidenceSince(ctx, log, "tenant-a", policies,
+		checkpoint, err := collectTenantRetirementEvidenceSince(ctx, log, tenant, policies,
 			time.Hour, time.Now().Add(time.Second), cut, previous)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return checkpoint
 	}
-	appendAck()
+	if _, err := svc.RecordAck(ctx, tenant, succapi.AckRequest{IdentityID: policy.IdentityID, Epoch: 2, RelyingParty: "rp-a", Signature: sig}); err != nil {
+		t.Fatal(err)
+	}
 	first := read(nil, []pcasstore.RetirementPolicy{policy})
 	if first.scanned != 1 || len(first.view[retirementEvidenceKey{"identity-a", 2}].acks) != 1 {
 		t.Fatalf("first evidence cut: scanned=%d view=%+v", first.scanned, first.view)
@@ -168,7 +192,7 @@ func TestRetirementWorkerReplaysOnlyNewTenantEvidence(t *testing.T) {
 	if third.scanned != 1 || len(third.view[retirementEvidenceKey{"identity-a", 2}].acks) != 1 {
 		t.Fatalf("advanced evidence cut: scanned=%d view=%+v", third.scanned, third.view)
 	}
-	policy.UpdatedAt = time.Now().Add(-time.Millisecond)
+	policy.UpdatedAt = time.Now().UTC()
 	changed := read(third, []pcasstore.RetirementPolicy{policy})
 	if changed.scanned != 0 || len(changed.view[retirementEvidenceKey{"identity-a", 2}].acks) != 0 {
 		t.Fatalf("updated policy retained prior acknowledgments: scanned=%d view=%+v", changed.scanned, changed.view)
