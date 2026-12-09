@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/config"
@@ -33,6 +34,50 @@ type laneDrillHarness struct {
 	log      *events.Log
 	registry *PGRegistry
 	router   *Router
+}
+
+func TestLocalSignInRequiresOneInstallationClaimAcrossSchemas(t *testing.T) {
+	h := newLaneDrillHarness(t)
+	ctx := t.Context()
+	const shared = "10000000-0000-4000-8000-000000000001"
+	const dedicated = "f0000000-0000-4000-8000-000000000002"
+	for _, id := range []string{shared, dedicated} {
+		if err := h.store.UpsertTenant(ctx, corestore.Tenant{TenantID: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Use the provisioner's actual DDL, including the forced tenant policies.
+	for _, ddl := range ProvisionPlan(SchemaName(dedicated), []string{"install_state", "local_credentials", "setup_secrets"}) {
+		if _, err := h.store.SystemPool().Exec(ctx, ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.registry.Place(ctx, dedicated, "dedicated", "siloed", "", TenantActive); err != nil {
+		t.Fatal(err)
+	}
+	h.router.Invalidate()
+	now := time.Now().UTC()
+	claim := func(id string) {
+		t.Helper()
+		if err := h.store.WithTenant(ctx, id, func(tx pgx.Tx) error {
+			if err := h.store.ApplyInstallClaimedTx(ctx, tx, id, id, "admin", "claim", now); err != nil {
+				return err
+			}
+			return h.store.ApplyLocalCredentialSetTx(ctx, tx, id, "admin", corestore.LocalCredential{
+				SourceSchema: 1, Hash: "$argon2id$stub", ChangeDigest: "credential", SetAt: now,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim(dedicated)
+	if id, ok, err := h.store.LocalSignInTenant(ctx); err != nil || !ok || id != dedicated {
+		t.Fatalf("single dedicated claim = (%q, %v, %v), want its tenant", id, ok, err)
+	}
+	claim(shared)
+	if id, ok, err := h.store.LocalSignInTenant(ctx); err != nil || ok || id != "" {
+		t.Fatalf("conflicting shared and dedicated claims = (%q, %v, %v), want no authority", id, ok, err)
+	}
 }
 
 func newLaneDrillHarness(t *testing.T) *laneDrillHarness {

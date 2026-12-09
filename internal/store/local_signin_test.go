@@ -425,4 +425,12 @@ func TestLocalSignInTenantIsTheClaimedTenantNotTheEarliestRegistered(t *testing.
 	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || !ok || id != tenantB {
 		t.Fatalf("LocalSignInTenant = %q %v %v, want the tenant that owns the claim (B), though A registered first", id, ok, err)
 	}
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return s.ApplyInstallClaimedTx(ctx, tx, tenantA, "00000000-0000-0000-0000-000000000001", "admin", "other-claim", now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if id, ok, err := s.LocalSignInTenant(ctx); err != nil || ok || id != "" {
+		t.Fatalf("two pooled installation claims = (%q, %v, %v), want no authority", id, ok, err)
+	}
 }

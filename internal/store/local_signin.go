@@ -179,7 +179,7 @@ func (s *Store) LocalCredentialFor(ctx context.Context, tenantID, subject string
 func (s *Store) LocalSignInTenant(ctx context.Context) (string, bool, error) {
 	if _, pooled := tenancy.CurrentRouter().(tenancy.PooledRouter); pooled {
 		rows, err := s.pool.Query(ctx,
-			//trstctl:system-query — the public login has no tenant yet. Read only the IDs of registered claim owners, capped at two so ambiguous ownership fails closed.
+			//trstctl:system-query — before any tenant is known, the system lookup reads up to two registered claim-owner IDs. Credentials stay inside the owning tenant's RLS context.
 			`SELECT t.tenant_id::text FROM install_state i JOIN tenants t ON t.tenant_id=i.tenant_id WHERE i.state='claimed' LIMIT 2`)
 		if err != nil {
 			return "", false, err
@@ -196,9 +196,10 @@ func (s *Store) LocalSignInTenant(ctx context.Context) (string, bool, error) {
 	// Walk registry pages by primary key. Each authority read uses its route.
 	const pageSize = 256
 	var after *string
+	var owner string
 	for {
 		rows, err := s.pool.Query(ctx,
-			//trstctl:system-query — only the registered tenant IDs are global. The claim and credential reads run under the individual tenant's RLS scope.
+			//trstctl:system-query — the cross-tenant registry lists tenant IDs only. Each claim and credential check uses the registered tenant's RLS context and schema.
 			`SELECT tenant_id::text FROM tenants WHERE ($1::uuid IS NULL OR tenant_id>$1) ORDER BY tenant_id LIMIT $2`, after, pageSize)
 		if err != nil {
 			return "", false, err
@@ -208,19 +209,27 @@ func (s *Store) LocalSignInTenant(ctx context.Context) (string, bool, error) {
 			return "", false, err
 		}
 		for _, id := range ids {
-			claimed, present, err := s.localClaimAuthority(ctx, id)
+			claimed, _, err := s.localClaimAuthority(ctx, id)
 			if err != nil {
 				return "", false, err
 			}
 			if claimed {
-				return id, present, nil
+				if owner != "" {
+					return "", false, nil
+				}
+				owner = id
 			}
 		}
 		if len(ids) < pageSize {
-			return "", false, nil
+			break
 		}
 		after = &ids[len(ids)-1]
 	}
+	if owner == "" {
+		return "", false, nil
+	}
+	claimed, present, err := s.localClaimAuthority(ctx, owner)
+	return owner, claimed && present, err
 }
 
 func (s *Store) localClaimAuthority(ctx context.Context, id string) (claimed, present bool, err error) {
