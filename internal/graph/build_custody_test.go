@@ -11,7 +11,7 @@ import (
 
 func TestCertificateNodeCarriesCanonicalCustodyIntoEvidenceGraphAUD25(t *testing.T) {
 	t.Parallel()
-	node := certificateNode(store.Certificate{
+	node := certificateNode(store.GraphCertificate{
 		ID: "cert-7", Subject: "api.example.test", Fingerprint: "sha256:cert-7", Status: "active", Serial: "07",
 		KeyOrigin: string(custody.OriginHostAgent), KeyStorage: string(custody.StorageFile),
 		KeyExportable: string(custody.Exportable), KeyGeneratedBy: "host-agent-7",

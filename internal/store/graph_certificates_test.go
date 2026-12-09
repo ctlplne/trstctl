@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package store_test
+
+import (
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/store"
+)
+
+func TestGraphCertificatePageSelectsCustodyAndRequestedEvidence(t *testing.T) {
+	ctx := t.Context()
+	st := newStore(t)
+	seedTwoTenants(t, st)
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Destroy()
+	publicDER, err := crypto.SelfSignedCACert(key, "graph.example.test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.InspectDER(publicDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires := info.NotAfter
+	broker := &store.BrokerIssuance{OwnerID: "21800000-0000-4000-8000-000000000010", AgentID: "agent",
+		Subject: "spiffe://example.test/agent", Method: "test", Scopes: []string{"tool:inventory.read"}}
+	for _, tenant := range []string{tenantA, tenantB} {
+		c := store.Certificate{ID: uuid(tenant, 41), CreatedAt: expires.Add(-time.Hour), TenantID: tenant, Subject: info.Subject, Fingerprint: info.SHA256Fingerprint,
+			Issuer: info.Issuer, Serial: info.SerialNumber, Source: "broker:test", Status: "active", NotAfter: &expires,
+			DeploymentLocation: "listener", CertificateDER: publicDER, BrokerIssuance: broker,
+			IssuanceIdempotencyKey: "broker-issue:graph", IssuanceRequestBinding: strings.Repeat("12", 32)}
+		if err := st.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+			return st.ApplyCertificateRecordedTx(ctx, tx, c)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var firstID string
+	for _, der := range []bool{false, true} {
+		for _, access := range []bool{false, true} {
+			rows, err := st.GraphCertificatesPage(ctx, tenantA, store.ZeroUUID, 1, der, access)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("read graph page: rows=%d err=%v", len(rows), err)
+			}
+			c := rows[0]
+			full, err := st.GetCertificate(ctx, tenantA, c.ID)
+			if err != nil || c.Subject != full.Subject || c.Fingerprint != full.Fingerprint || c.Issuer != full.Issuer ||
+				c.Serial != full.Serial || c.Status != full.Status || c.NotAfter == nil || !c.NotAfter.Equal(expires) ||
+				c.DeploymentLocation != full.DeploymentLocation || c.KeyOrigin != full.KeyOrigin || c.KeyStorage != full.KeyStorage ||
+				c.KeyExportable != full.KeyExportable || c.KeyGeneratedBy != full.KeyGeneratedBy {
+				t.Fatalf("graph metadata differs from canonical certificate: %s err=%v", c.ID, err)
+			}
+			if full.BrokerIssuance == nil || len(full.CertificateDER) == 0 {
+				t.Fatal("recorded issuance lacks its original broker evidence or public certificate")
+			}
+			if (c.BrokerIssuance != nil) != access || (access && !reflect.DeepEqual(c.BrokerIssuance, full.BrokerIssuance)) ||
+				(der && !bytes.Equal(c.CertificateDER, full.CertificateDER)) || (!der && c.CertificateDER != nil) {
+				t.Fatalf("wrong certificate evidence for DER=%t access=%t", der, access)
+			}
+			firstID = c.ID
+		}
+	}
+	rest, err := st.GraphCertificatesPage(ctx, tenantA, firstID, 1, false, false)
+	if err != nil || len(rest) != 0 {
+		t.Fatalf("unexpected second page: rows=%d err=%v", len(rest), err)
+	}
+	other, err := st.GraphCertificatesPage(ctx, tenantB, store.ZeroUUID, 1, true, true)
+	if err != nil || len(other) != 1 || other[0].ID == firstID {
+		t.Fatalf("neighbor inventory was not isolated: rows=%d err=%v", len(other), err)
+	}
+}

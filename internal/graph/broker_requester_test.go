@@ -21,15 +21,15 @@ func TestBrokerRequesterIsDerivedOrMarkedUnknownQ4L2(t *testing.T) {
 	principals["dana-ops"] = "person:dana-ops"
 	g.AddNode(Node{ID: "person:eli-platform", Kind: KindPerson, Name: "eli-platform"})
 	principals["eli-platform"] = "person:eli-platform"
-	cert := func(id, agent, requestedBy, source string) store.Certificate {
-		c := store.Certificate{ID: id, BrokerIssuance: &store.BrokerIssuance{AgentID: agent, Subject: agent + "-subject",
+	cert := func(id, agent, requestedBy, source string) store.GraphCertificate {
+		c := store.GraphCertificate{ID: id, BrokerIssuance: &store.BrokerIssuance{AgentID: agent, Subject: agent + "-subject",
 			RequestedBy: requestedBy, RequestedBySource: source}}
 		node := certificateNode(c)
 		node.ID = credentialID("cert", c.ID)
 		g.AddNode(node)
 		return c
 	}
-	certs := []store.Certificate{
+	certs := []store.GraphCertificate{
 		cert("c-derived", "agent-derived", "dana-ops", store.BrokerRequesterFromEventActor),
 		cert("c-unknown", "agent-unknown", "", ""),
 		cert("c-recorded", "agent-recorded", "eli-platform", ""),

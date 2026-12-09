@@ -14,11 +14,11 @@ import (
 func TestN0194AgentIDDoesNotAliasAPrincipal(t *testing.T) {
 	g := New()
 	principals := principalIndex{}
-	c := store.Certificate{ID: "c1", BrokerIssuance: &store.BrokerIssuance{AgentID: "ci-service-token", Subject: "spiffe://agent/1"}}
+	c := store.GraphCertificate{ID: "c1", BrokerIssuance: &store.BrokerIssuance{AgentID: "ci-service-token", Subject: "spiffe://agent/1"}}
 	node := certificateNode(c)
 	node.ID = credentialID("cert", c.ID)
 	g.AddNode(node)
-	addAIAgents(g, []store.Certificate{c}, principals, time.Now())
+	addAIAgents(g, []store.GraphCertificate{c}, principals, time.Now())
 	if got := principals.node(g, "ci-service-token"); got == "aiagent:ci-service-token" {
 		t.Fatalf("a service principal named like an agent_id resolved to the agent node %q", got)
 	}

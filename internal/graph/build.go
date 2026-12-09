@@ -164,7 +164,18 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		}
 	}
 
-	certs, err := allCertificates(ctx, st, tenantID)
+	findings, err := allDiscoveryFindings(ctx, st, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	needDER := false
+	for _, finding := range findings {
+		if storedPrivateKeySPKI(finding) != "" {
+			needDER = true
+			break
+		}
+	}
+	certs, err := allCertificates(ctx, st, tenantID, needDER, !opts.OmitAccess)
 	if err != nil {
 		return nil, err
 	}
@@ -268,10 +279,6 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		return certsBySPKI[strings.ToLower(spki)]
 	}
 
-	findings, err := allDiscoveryFindings(ctx, st, tenantID)
-	if err != nil {
-		return nil, err
-	}
 	cloudFindings, err := addCloudMachineAssessments(ctx, st, tenantID, g, findings, time.Now().UTC())
 	if err != nil {
 		return nil, err
@@ -499,7 +506,7 @@ func storedPrivateKeySPKI(f store.DiscoveryFinding) string {
 	return meta.SPKISHA256
 }
 
-func certificateNode(c store.Certificate) Node {
+func certificateNode(c store.GraphCertificate) Node {
 	return Node{
 		Kind: KindCredential,
 		Name: c.Subject,
@@ -580,11 +587,11 @@ func ensureResource(g *Graph, loc string) {
 }
 
 // allCertificates reads every certificate for the tenant by paging the keyset.
-func allCertificates(ctx context.Context, st *store.Store, tenantID string) ([]store.Certificate, error) {
-	var out []store.Certificate
+func allCertificates(ctx context.Context, st *store.Store, tenantID string, includeDER, includeAccess bool) ([]store.GraphCertificate, error) {
+	var out []store.GraphCertificate
 	after := store.ZeroUUID
 	for {
-		page, err := st.ListCertificatesPage(ctx, tenantID, after, nil, pageSize, nil)
+		page, err := st.GraphCertificatesPage(ctx, tenantID, after, pageSize, includeDER, includeAccess)
 		if err != nil {
 			return nil, err
 		}
@@ -635,7 +642,7 @@ func allDiscoveryFindings(ctx context.Context, st *store.Store, tenantID string)
 // Link exact issuance/delivery authority in bounded pages. Certificate and
 // identity nodes stay distinct; deployment attributes retain their own evidence
 // confidence downstream of this binding, rather than becoming leaf readback.
-func addCertificateIdentityBindings(ctx context.Context, st *store.Store, tenantID string, g *Graph, certs []store.Certificate) error {
+func addCertificateIdentityBindings(ctx context.Context, st *store.Store, tenantID string, g *Graph, certs []store.GraphCertificate) error {
 	for start := 0; start < len(certs); start += pageSize {
 		end := min(start+pageSize, len(certs))
 		ids := make([]string, 0, end-start)

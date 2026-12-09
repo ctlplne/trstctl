@@ -57,7 +57,7 @@ func (p principalIndex) node(g *Graph, subject string) string {
 	return id
 }
 
-func addAccessSources(ctx context.Context, st *store.Store, tenantID string, g *Graph, certs []store.Certificate, now time.Time, opts BuildOptions) error {
+func addAccessSources(ctx context.Context, st *store.Store, tenantID string, g *Graph, certs []store.GraphCertificate, now time.Time, opts BuildOptions) error {
 	principals := principalIndex{}
 	if err := addPeopleAndRoles(ctx, st, tenantID, g, principals); err != nil {
 		return err
@@ -143,7 +143,7 @@ func addPeopleAndRoles(ctx context.Context, st *store.Store, tenantID string, g 
 // itself an agent resolves to that agent. The principal who asked for the
 // identity DELEGATED to the agent (Q4), and a live credential reaches the
 // resources its scopes name.
-func addAIAgents(g *Graph, certs []store.Certificate, principals principalIndex, now time.Time) {
+func addAIAgents(g *Graph, certs []store.GraphCertificate, principals principalIndex, now time.Time) {
 	for _, c := range certs {
 		issuance := c.BrokerIssuance
 		if issuance == nil || issuance.AgentID == "" {
