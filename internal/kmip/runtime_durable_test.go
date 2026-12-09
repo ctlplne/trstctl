@@ -7,7 +7,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/config"
@@ -34,12 +33,7 @@ func TestKMIPFactoryFailsClosedWithoutDurabilityAndRestoresWithIt(t *testing.T) 
 		t.Fatalf("factory without event log error = %v", err)
 	}
 
-	log, err := eventstest.OpenFixture(context.Background(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	deps.EventLog = log
+	deps.EventLog = openKMIPValidatedFixture(t, func() seal.KeyWrapper { return deps.KeyWrapper })
 	if _, err := factory(deps); err == nil || !strings.Contains(err.Error(), "key wrapper") {
 		t.Fatalf("factory without key wrapper error = %v", err)
 	}

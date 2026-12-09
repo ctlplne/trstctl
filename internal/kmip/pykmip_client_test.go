@@ -3,6 +3,7 @@
 package kmip
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -14,17 +15,68 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
+
+	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/mtls"
-	"trstctl.com/trstctl/internal/crypto/seal"
-	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/server"
 )
 
-const pykmipClientImage = "trstctl-pykmip-client:a197"
+const pyKMIPTenant = "11111111-1111-4111-8111-111111111111"
+
+func openPyKMIPSource(t *testing.T, tenants ...string) (server.Deps, *orchestrator.Orchestrator) {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Postgres = config.Postgres{Mode: config.PostgresBundled, DataDir: t.TempDir()}
+	st, stopDB, err := server.OpenMigratedStore(t.Context(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		st.Close()
+		if err := stopDB(); err != nil {
+			t.Error(err)
+		}
+	})
+	deps := server.Deps{Store: st}
+	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
+	serving.NewLocalSource(t, st, nats).OpenForServer(t, &deps)
+	directory := orchestrator.NewOrchestrator(deps.Log, st, orchestrator.NewOutbox(st))
+	for _, tenantID := range tenants {
+		if err := directory.RegisterTenant(t.Context(), tenantID, "KMIP "+tenantID, "register-"+tenantID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return deps, directory
+}
+
+func buildPyKMIPClient(t *testing.T) func(string, []byte, ...string) string {
+	t.Helper()
+	docker := func(input []byte, args ...string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "docker", args...) // #nosec G204 -- test-owned Docker image and fixed client arguments (CWE-78)
+		cmd.Stdin = bytes.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return string(out)
+	}
+	image := "trstctl-pykmip-client:" + uuid.NewString()
+	docker(nil, "build", "-q", "-t", image, filepath.Join("testdata", "pykmip-client"))
+	t.Cleanup(func() { docker(nil, "image", "rm", image) })
+	return func(pki string, password []byte, args ...string) string {
+		t.Helper()
+		return docker(password, append([]string{"run", "--rm", "-i", "--add-host=host.docker.internal:host-gateway",
+			"-v", pki + ":/pki:ro", image}, args...)...)
+	}
+}
 
 // The independent client proof (A197): PyKMIP, a KMIP implementation trstctl
 // shares no code with, drives the shipped listener over mutual TLS. It creates
@@ -42,17 +94,7 @@ func TestPyKMIPClientDrivesTheServedListener(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker is not installed")
 	}
-	docker := func(args ...string) string {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput() // #nosec G204 -- fixed docker subcommands with test-owned arguments (CWE-78)
-		if err != nil {
-			t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
-		}
-		return string(out)
-	}
-	docker("build", "-q", "-t", pykmipClientImage, filepath.Join("testdata", "pykmip-client"))
+	client := buildPyKMIPClient(t)
 
 	material, err := mtls.GenerateSignerPeerMaterial(t.TempDir(), "kmip.pykmip.test", time.Hour)
 	if err != nil {
@@ -73,32 +115,19 @@ func TestPyKMIPClientDrivesTheServedListener(t *testing.T) {
 
 	poolSet := bulkhead.NewSet(bulkhead.Config{Name: bulkhead.SubsystemKMIP, Workers: 2, Queue: 4})
 	t.Cleanup(poolSet.Close)
-	log, err := eventstest.OpenFixture(context.Background(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	kekBytes, err := seal.GenerateKEK()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapper, err := seal.NewLocalKEK(kekBytes)
-	secret.Wipe(kekBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(wrapper.Destroy)
+	source, _ := openPyKMIPSource(t, pyKMIPTenant)
 	runtime, err := NewFactory()(server.KMIPFactoryDeps{
 		StartupContext: context.Background(),
 		Protocols: config.Protocols{KMIP: config.KMIPProtocol{
-			Enabled: true, TenantID: "tenant-pykmip", Addr: "0.0.0.0:0",
+			Enabled: true, TenantID: pyKMIPTenant, Addr: "0.0.0.0:0",
 			CertFile: material.Signer.CertFile, KeyFile: material.Signer.KeyFile, ClientCAFile: material.Signer.PeerCAFile,
 		}},
-		ProtocolTenant: "tenant-pykmip",
+		ProtocolTenant: pyKMIPTenant,
 		Bulkhead:       poolSet,
 		Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
-		EventLog:       log,
-		KeyWrapper:     wrapper,
+		EventLog:       source.Log,
+		TenantCrypto:   source.TenantCrypto,
+		KeyWrapper:     source.KEK,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +150,7 @@ func TestPyKMIPClientDrivesTheServedListener(t *testing.T) {
 
 	run := func(flow string) string {
 		t.Helper()
-		return docker("run", "--rm", "--add-host=host.docker.internal:host-gateway", "-v", pki+":/pki:ro", pykmipClientImage,
+		return client(pki, nil,
 			"--host", "host.docker.internal", "--port", port,
 			"--ca", "/pki/ca.pem", "--cert", "/pki/client.pem", "--key", "/pki/client-key.pem", flow)
 	}

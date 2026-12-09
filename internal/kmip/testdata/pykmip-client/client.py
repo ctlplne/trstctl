@@ -1,5 +1,6 @@
 import argparse
 import binascii
+import sys
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding
@@ -143,10 +144,13 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--username")
     parser.add_argument("--password")
+    parser.add_argument("--password-stdin", action="store_true")
     parser.add_argument("--name", default="pykmip")
     parser.add_argument("--foreign")
     parser.add_argument("flow", choices=["aes", "keypair", "isolation"])
     args = parser.parse_args()
+    if args.password_stdin:
+        args.password = sys.stdin.read()
     {"aes": aes, "keypair": keypair, "isolation": isolation}[args.flow](args)
 
 

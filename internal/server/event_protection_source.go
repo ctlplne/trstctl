@@ -148,6 +148,11 @@ func (d *Deps) OpenLocalProjectionSource(ctx context.Context, cfg *config.Config
 	options = append(options, projections.WithCanonicalEventSource(log))
 	protection.attachAdmissionProjector(projections.New(d.Store, options...))
 	d.Log, d.eventProtection = log, protection
+	// A consumer that has not supplied its own key domain uses the same pair
+	// that validates its sealed events. Keep an explicitly supplied domain intact.
+	if d.KEK == nil && d.TenantCrypto == nil {
+		d.KEK, d.TenantCrypto = core.keyring, core.access
+	}
 	return func() error { return errors.Join(log.Close(), protection.Close()) }, nil
 }
 
