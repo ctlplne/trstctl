@@ -49,6 +49,15 @@ func (c *dropFinalChannel) UploadSessionRecording(ctx context.Context, id int64,
 // its final chunk (final_received=false in the signed manifest) must not
 // verify as a clean, complete recording.
 func TestVL141VerifyRecordingFlagsMissingFinalChunk(t *testing.T) {
+	verifyRecordingWithoutFinalChunk(t, false)
+}
+
+func TestGatewayEndBeforeFirstObjectWriteSealsPartialRecording(t *testing.T) {
+	verifyRecordingWithoutFinalChunk(t, true)
+}
+
+func verifyRecordingWithoutFinalChunk(t *testing.T, delayObject bool) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts PostgreSQL")
 	}
@@ -56,7 +65,8 @@ func TestVL141VerifyRecordingFlagsMissingFinalChunk(t *testing.T) {
 	defer stopPG()
 	seedPAMPostgresTable(t, pgDSN)
 	adminDSNRef := pamPostgresAdminFileRef(t, pgDSN)
-	objects := s3test.NewServer(t).Open(t)
+	objects := &stallingObjectStore{Store: s3test.NewServer(t).Open(t), release: make(chan struct{}), stalled: delayObject}
+	t.Cleanup(objects.unstall)
 	auditKey, err := jose.GenerateRSASigningKey("audit-export")
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +167,30 @@ func TestVL141VerifyRecordingFlagsMissingFinalChunk(t *testing.T) {
 	if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/access/sessions/"+session.ID+"/revoke", requester,
 		"vl141-end", map[string]any{"reason": "the work is done"}); status != http.StatusAccepted {
 		t.Fatalf("end the session = %d %s", status, body)
+	}
+	if delayObject {
+		a201Await(t, "gateway end receipt while the first chunk is still staged", func() bool {
+			s, err := h.store.GetPAMSession(ctx, h.tenant, session.ID)
+			return err == nil && s.GatewayEndedAt != nil && objects.waiting.Load() > 0
+		})
+		objects.unstall()
+		a201Await(t, "the staged recording reaching object storage", func() bool {
+			rows, err := h.store.CountPAMRecordingUploads(ctx, h.tenant, session.ID)
+			return err == nil && rows == 0
+		})
+		// The upload completing must make the partial manifest available.
+		// Waiting for the two-minute idle sweep would mask a missed seal.
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			rec, err := h.store.GetPAMRecording(ctx, h.tenant, session.ID)
+			if err == nil && rec.Status == "sealed" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("last upload after gateway end left recording status=%q chunks=%d err=%v", rec.Status, rec.Chunks, err)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
 	}
 	var rec struct {
 		Status        string `json:"status"`

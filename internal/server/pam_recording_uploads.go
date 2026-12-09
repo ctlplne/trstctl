@@ -311,7 +311,7 @@ func (s *pamService) lowestRecordingUpload(ctx context.Context, tenantID, sessio
 }
 
 // storeStagedRecordingChunk writes one staged chunk's sealed object, records
-// it as stored, removes the staged row and, after the final chunk, seals the
+// it as stored, removes the staged row and, after a reported end, seals the
 // recording. Every step repeats safely: the object is written only if absent
 // (an existing one must carry this chunk's sealed digest), the stored event's
 // ID and payload derive from the staged row, and the delete is idempotent.
@@ -330,7 +330,7 @@ func (s *pamService) storeStagedRecordingChunk(ctx context.Context, up store.PAM
 		}
 		fresh, err := s.store.GetPAMRecordingUpload(admitted, up.TenantID, up.SessionID, up.Attempt, up.Seq)
 		if errors.Is(err, store.ErrPAMRecordingUploadNotFound) {
-			return nil
+			return s.sealFinishedRecording(admitted, up.TenantID, up.SessionID)
 		}
 		if err != nil {
 			return err
@@ -377,10 +377,7 @@ func (s *pamService) storeStagedRecordingChunkAdmitted(ctx context.Context, up s
 	if err := s.store.DeletePAMRecordingUpload(ctx, up.TenantID, up.SessionID, up.Attempt, up.Seq); err != nil {
 		return err
 	}
-	if up.Final {
-		return s.sealRecording(ctx, up.TenantID, up.SessionID)
-	}
-	return nil
+	return s.sealFinishedRecording(ctx, up.TenantID, up.SessionID)
 }
 
 // deliverRecordingUpload is the outbox worker for pam.recording.store: it
@@ -394,32 +391,28 @@ func (s *pamService) deliverRecordingUpload(ctx context.Context, m orchestrator.
 	if json.Unmarshal(m.Payload, &ref) != nil || ref.SessionID == "" || m.IdempotencyKey != pamRecordingUploadKey(ref.SessionID, ref.Attempt, ref.Seq) {
 		return orchestrator.DefiniteNoEffect(errors.New("server: malformed recording upload"))
 	}
+	lock := s.uploader.lock(m.TenantID, ref.SessionID)
+	lock.Lock()
+	defer lock.Unlock()
 	up, err := s.store.GetPAMRecordingUpload(ctx, m.TenantID, ref.SessionID, ref.Attempt, ref.Seq)
 	if errors.Is(err, store.ErrPAMRecordingUploadNotFound) {
-		return nil // stored already
+		// A previous delivery may have committed the chunk and failed to seal.
+		return s.sealFinishedRecording(ctx, m.TenantID, ref.SessionID)
 	}
 	if err != nil {
 		return err
 	}
-	lock := s.uploader.lock(m.TenantID, ref.SessionID)
-	lock.Lock()
-	defer lock.Unlock()
 	lowest, found, err := s.store.LowestPAMRecordingUploadOrd(ctx, m.TenantID, ref.SessionID)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return nil
+		return s.sealFinishedRecording(ctx, m.TenantID, ref.SessionID)
 	}
 	if lowest < up.Ord {
 		return orchestrator.DeferDeliveryUntil(errors.New("server: an earlier recording chunk is not stored yet"), s.clock().Add(time.Second))
 	}
-	// The staged row may have been stored and removed between the reads.
-	if up, err = s.store.GetPAMRecordingUpload(ctx, m.TenantID, ref.SessionID, ref.Attempt, ref.Seq); errors.Is(err, store.ErrPAMRecordingUploadNotFound) {
-		return nil
-	} else if err != nil {
-		return err
-	}
+	// storeStagedRecordingChunk reloads the row under key-state admission.
 	return s.storeStagedRecordingChunk(ctx, up)
 }
 

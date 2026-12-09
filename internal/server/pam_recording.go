@@ -705,12 +705,20 @@ func (s *pamService) recordGatewaySessionEnded(ctx context.Context, tenantID str
 		EndedAt: s.clock().UTC().Truncate(time.Millisecond)}); err != nil {
 		return err
 	}
-	if s.recordings != nil {
-		if rec, err := s.store.GetPAMRecording(ctx, tenantID, intent.SessionID); err == nil && rec.Status == "recording" {
-			return s.sealRecording(ctx, tenantID, intent.SessionID)
-		}
+	return s.sealFinishedRecording(ctx, tenantID, intent.SessionID)
+}
+
+// Check after the gateway end or upload deletion has committed. Whichever
+// happens last can observe both facts, even when different replicas handled them.
+func (s *pamService) sealFinishedRecording(ctx context.Context, tenantID, sessionID string) error {
+	if s.recordings == nil {
+		return nil
 	}
-	return nil
+	reported, err := s.store.PAMRecordingClosureReported(ctx, tenantID, sessionID)
+	if err != nil || !reported {
+		return err
+	}
+	return s.sealRecording(ctx, tenantID, sessionID)
 }
 
 // pamRecordGatewaySessionEnded is the agent channel's hook into PAM, nil when

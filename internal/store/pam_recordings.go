@@ -147,6 +147,23 @@ func (s *Store) GetPAMRecording(ctx context.Context, tenantID, sessionID string)
 	return out, err
 }
 
+// PAMRecordingClosureReported checks the two durable end signals for an open
+// recording. Either can arrive while an accepted chunk is waiting for storage.
+func (s *Store) PAMRecordingClosureReported(ctx context.Context, tenantID, sessionID string) (bool, error) {
+	var reported bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pam_session_recordings r
+			WHERE r.tenant_id = $1 AND r.session_id = $2 AND r.status = 'recording'
+			  AND (r.final_received OR EXISTS (
+				SELECT 1 FROM pam_sessions p
+				WHERE p.tenant_id = $1 AND p.id = $2 AND p.gateway_ended_at IS NOT NULL
+			  ))
+		)`, tenantID, sessionID).Scan(&reported)
+	})
+	return reported, err
+}
+
 // ListPAMRecordingChunks returns a recording's chunks in storage order from
 // ord, at most limit.
 func (s *Store) ListPAMRecordingChunks(ctx context.Context, tenantID, sessionID string, fromOrd, limit int) ([]PAMRecordingChunk, error) {
