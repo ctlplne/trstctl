@@ -4,12 +4,17 @@ package backup_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"os"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/backup"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 // CR-045: event-key lifetime and nested sealed-field validation need a finite
@@ -69,28 +74,59 @@ func TestVerifiedHistoryReaderUsesArtifactWithoutTargetLogCR045(t *testing.T) {
 	}
 }
 
+var historyDB serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(historyDB.Run(m)) }
+
 func TestVerifiedArtifactReaderSuppliesEventKeyRegistrationLifetimeCR045(t *testing.T) {
 	ctx := t.Context()
-	source := openLog(t)
-	registration, err := source.Append(ctx, events.Event{ID: "artifact-registration",
-		Type: "tenant.registered", TenantID: drTenant, Data: []byte(`{"name":"fixture"}`)})
-	if err != nil {
-		t.Fatal(err)
+	const neighbor = "22222222-2222-4222-8222-222222222222"
+	st := historyDB.Open(t)
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, closeSource := source.Open(t)
+	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	registrations := make(map[string]orchestrator.TenantRegistrationAuthority)
+	for _, tenant := range []string{drTenant, neighbor} {
+		if err := orch.RegisterTenant(ctx, tenant, "Recovery customer", "register"); err != nil {
+			t.Fatal(err)
+		}
+		reg, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, log, st, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registrations[tenant] = reg
+		if _, err := orch.CreateOwner(ctx, tenant, "team", "Backup operator", "backup@example.test"); err != nil {
+			t.Fatal(err)
+		}
 	}
+	head, err := log.LastSequence(ctx)
+	if err != nil || head < 4 {
+		t.Fatalf("source cut=%d err=%v", head, err)
+	}
+	closeSource()
+	log, closeReopened := source.Open(t)
 	key := []byte("fixture-registration-history-key")
 	var artifact bytes.Buffer
-	if _, err := backup.WriteLogWithKey(ctx, source, &artifact, key); err != nil {
-		t.Fatal(err)
+	if n, err := backup.WriteLogWithKey(ctx, log, &artifact, key); err != nil || n < 0 || uint64(n) != head {
+		t.Fatalf("backed up %d records through %d: %v", n, head, err)
 	}
+	closeReopened()
+
 	if err := backup.WithVerifiedHistoryReader(ctx, bytes.NewReader(artifact.Bytes()), key,
 		func(reader *backup.VerifiedHistoryReader) error {
 			policy := eventprivacy.SourcePolicy{Reader: reader}
-			lifetime, err := policy.LatestLifetime(ctx, drTenant)
-			if err != nil {
-				return err
+			for tenant, reg := range registrations {
+				lifetime, err := policy.LatestLifetime(ctx, tenant)
+				if err != nil {
+					return err
+				}
+				if lifetime.Registration.ID != reg.EventID || lifetime.Registration.Sequence != reg.EventSequence ||
+					lifetime.Registration.TenantID != tenant || lifetime.Activation != nil {
+					t.Fatalf("wrong registration for %s: %+v", tenant, lifetime)
+				}
 			}
-			if lifetime.Registration.ID != registration.ID || lifetime.Activation != nil {
-				t.Fatalf("artifact lifetime=%+v", lifetime)
+			if _, found, err := reader.TenantMetadataByID(ctx, neighbor, registrations[drTenant].EventID); found || !errors.Is(err, events.ErrConflictingEventIdentity) {
+				t.Fatalf("cross-tenant registration found=%t err=%v", found, err)
 			}
 			return (eventprivacy.SourceKeys{Policy: policy}).VerifyCurrentCustody(ctx)
 		}); err != nil {
