@@ -128,6 +128,12 @@ func attachPCAS(cfg *config.Config, log *slog.Logger, deps *server.Deps) {
 // attachAgentDelegation is the AGID stage of the core attach seam, a named
 // stage so the seam reads one family at a time.
 func attachAgentDelegation(cfg *config.Config, log *slog.Logger, deps *server.Deps) {
+	if cfg != nil && cfg.Signer.TrustOperatorCommand != "" {
+		deps.PrepareSignerTrust = func() (string, []byte, error) {
+			key, public, err := agentorch.PrepareReachabilityVerdictKey(deps.SignerKeyStoreDir, deps.KEK)
+			return key.ID, public.DER, err
+		}
+	}
 	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions,
 		projections.WithEventProjection(agentstore.NewRootAnchorProjection(deps.Store)),
 		projections.WithEventProjection(agentstore.NewAttestorProjection(deps.Store)))

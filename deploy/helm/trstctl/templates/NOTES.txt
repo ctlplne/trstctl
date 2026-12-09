@@ -10,6 +10,45 @@ Topology:
   - TLS mode: {{ .Values.tls.mode }}
   - image: {{ include "trstctl.image" . }}{{ if not .Values.image.tag }} (default tag v{{ .Chart.AppVersion }}; override image.tag for a pinned vX.Y.Z or @sha256 digest){{ end }}
 
+Signer trust (one-time operator step, kept explicit in production):
+{{- if ne .Values.tls.mode "disabled" }}
+The HTTPS console shows "Signer trust is waiting for an operator" until the signer
+recognizes the control plane's verdict key. Check that the HTTPS listener has started:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "trstctl.fullname" . }} -c trstctl -- /usr/local/bin/trstctl --health-check
+
+{{- if eq .Values.tls.mode "internal" }}
+Export the public HTTPS certificate through your trusted cluster connection:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "trstctl.fullname" . }} -c trstctl -- /usr/local/bin/trstctl server-certificate > control-plane.crt
+
+Use this certificate to verify the HTTPS connection to localhost.
+{{- end }}
+
+When the health check succeeds, open the trust page directly on the control-plane pod:
+
+  kubectl -n {{ .Release.Namespace }} port-forward deploy/{{ include "trstctl.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+
+Independently read the public key fingerprint in your trusted cluster terminal:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "trstctl.fullname" . }} -c trstctl -- /usr/local/bin/trstctl --export-agid-verdict-key
+
+Compare it with the console and save the matching PUBLIC PEM as reviewed-verdict-key.pem.
+{{- else }}
+Plaintext evaluation stops before serving. Read the PUBLIC verdict key in the
+control-plane startup log and save the reviewed PEM as reviewed-verdict-key.pem:
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "trstctl.fullname" . }} -c trstctl --previous
+{{- end }}
+
+Run this command in the directory holding the reviewed public key:
+
+  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "trstctl.fullname" . }}{{ if eq .Values.signer.mode "isolated" }}-signer{{ end }} -c signer -- /usr/local/bin/trstctl-signer --keystore=/data/signer/keys --agid-provision-verdict-pem=- --agid-verdict-key-id=agentid-reach-verdict < reviewed-verdict-key.pem
+
+The signer refuses to replace a different key. Check readiness after provisioning:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "trstctl.fullname" . }}
+
 Reach the API/UI (in-cluster):
 
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "trstctl.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
@@ -31,26 +70,5 @@ First administrator on a new installation without an identity provider
 {{- end }}
 
 {{ end -}}
-Check readiness:
-
-  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "trstctl.fullname" . }}
-
-Signer trust (one-time operator step, kept explicit in production):
-The control plane's first start exports only the PUBLIC half of its AGID verdict key and
-stops with "AGID verdict key must be provisioned locally by the signer operator". The
-log prints that public key (PEM). Review it, then have the signer install it through
-its own one-shot command, giving the reviewed PEM on standard input:
-
-  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "trstctl.fullname" . }} -c trstctl --previous
-  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "trstctl.fullname" . }}{{ if eq .Values.signer.mode "isolated" }}-signer{{ end }} -c signer -- \
-    /usr/local/bin/trstctl-signer --keystore=/data/signer/keys \
-    --agid-provision-verdict-pem=- --agid-verdict-key-id=agentid-reach-verdict <<'EOF'
-  -----BEGIN PUBLIC KEY-----
-  <the reviewed key from the log>
-  -----END PUBLIC KEY-----
-  EOF
-
-The control plane then restarts and serves. A different key later is refused, not replaced.
-
 Required install inputs were validated at template time before this note rendered:
 PostgreSQL DSN/Secret, NATS URL, and KEK Secret or explicit eval generation.

@@ -13,6 +13,8 @@
 {{- $setupKey = .existingSecretKey | default "claim-code" -}}
 {{- end -}}
 {{- end -}}
+{{- $sessionKey := "session.secret" -}}
+{{- with .Values.session }}{{- with .existingSecretKey }}{{- $sessionKey = . }}{{- end }}{{- end -}}
 {{- $signerAuthKey := "sign-auth.bin" -}}
 {{- $kmsWrapSecret := "" -}}
 {{- with .Values.externalKMS }}{{- if .enabled }}{{- if .adapterConfigSecret }}{{- $kmsWrapSecret = .adapterConfigSecret }}{{- end }}{{- end }}{{- end }}
@@ -98,7 +100,7 @@ spec:
             {{- end }}
           {{- end }}
           args:
-            - "--socket=/run/trstctl/signer.sock"
+            - "--socket=/run/trstctl/private/signer.sock"
             - "--keystore=/data/signer/keys"
             {{- include "trstctl.signerCustodyArgs" . | nindent 12 }}
             {{- include "trstctl.signerLicenseArgs" . | nindent 12 }}
@@ -128,10 +130,12 @@ spec:
             {{- if not (and .Values.externalKMS .Values.externalKMS.enabled) }}
             - name: {{ if eq (include "trstctl.signerKekMode" .) "shared" }}kek{{ else }}signer-kek{{ end }}
               mountPath: /etc/trstctl/kek
+              subPath: material
               readOnly: true
             {{- if eq (include "trstctl.signerKekMigrate" .) "true" }}
             - name: kek
               mountPath: /etc/trstctl/kek-previous
+              subPath: material
               readOnly: true
             {{- end }}
             {{- end }}
@@ -142,6 +146,7 @@ spec:
             {{- end }}
             - name: signer-auth
               mountPath: /etc/trstctl/signer-auth
+              subPath: material
               readOnly: true
             {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
             - name: license
@@ -240,6 +245,11 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
           volumeMounts:
+            {{- if .Values.postgres.caKey }}
+            - name: postgres-ca
+              mountPath: /etc/trstctl/postgres
+              readOnly: true
+            {{- end }}
             {{- if eq .Values.signer.mode "sidecar" }}
             - name: signer-sock
               mountPath: /run/trstctl
@@ -249,27 +259,33 @@ spec:
             {{- if and .Values.metrics .Values.metrics.existingSecret }}
             - name: metrics-token
               mountPath: /etc/trstctl/metrics
+              subPath: material
               readOnly: true
             {{- end }}
             - name: kek
               mountPath: /etc/trstctl/kek
+              subPath: material
               readOnly: true
             {{- if $setupSecret }}
             - name: first-admin-code
               mountPath: /etc/trstctl/setup
+              subPath: material
               readOnly: true
             {{- end }}
             - name: session-secret
               mountPath: /etc/trstctl/session
+              subPath: material
               readOnly: true
             {{- if and .Values.nats .Values.nats.existingSecret }}
             - name: nats-auth
               mountPath: /etc/trstctl/nats
+              subPath: material
               readOnly: true
             {{- end }}
             {{- if .Values.signer.auth.allowCoResidentAuthorizer }}
             - name: signer-auth
               mountPath: /etc/trstctl/signer-auth
+              subPath: material
               readOnly: true
             {{- end }}
             {{- if eq .Values.signer.mode "isolated" }}
@@ -292,6 +308,15 @@ spec:
           resources:
             {{- toYaml .Values.resources.controlPlane | nindent 12 }}
       volumes:
+        {{- if .Values.postgres.caKey }}
+        - name: postgres-ca
+          secret:
+            secretName: {{ .Values.postgres.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.postgres.caKey | quote }}
+                path: ca.crt
+        {{- end }}
         {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
         - name: license
           secret:
@@ -324,6 +349,9 @@ spec:
           secret:
             secretName: {{ include "trstctl.kekSecretName" . }}
             defaultMode: 0440
+            items:
+              - key: {{ .Values.kek.existingSecretKey | default "kek.bin" }}
+                path: material/kek.bin
         {{- if $setupSecret }}
         - name: first-admin-code
           secret:
@@ -331,12 +359,15 @@ spec:
             defaultMode: 0440
             items:
               - key: {{ $setupKey | quote }}
-                path: claim-code
+                path: material/claim-code
         {{- end }}
         - name: session-secret
           secret:
             secretName: {{ include "trstctl.sessionSecretName" . }}
             defaultMode: 0440
+            items:
+              - key: {{ $sessionKey }}
+                path: material/{{ $sessionKey }}
         {{- if or (eq (include "trstctl.signerKekMode" .) "own") (eq (include "trstctl.signerKekMode" .) "generated") }}
         - name: signer-kek
           secret:
@@ -344,19 +375,41 @@ spec:
             defaultMode: 0440
             items:
               - key: {{ include "trstctl.signerKekSecretKey" . }}
-                path: kek.bin
+                path: material/kek.bin
         {{- end }}
         {{- if and .Values.metrics .Values.metrics.existingSecret }}
         - name: metrics-token
           secret:
             secretName: {{ .Values.metrics.existingSecret }}
             defaultMode: 0440
+            items:
+              - key: {{ .Values.metrics.existingSecretKey }}
+                path: material/{{ .Values.metrics.existingSecretKey }}
         {{- end }}
         {{- if and .Values.nats .Values.nats.existingSecret }}
         - name: nats-auth
           secret:
             secretName: {{ .Values.nats.existingSecret }}
             defaultMode: 0440
+            items:
+              - key: {{ .Values.nats.eventAuthKey }}
+                path: material/{{ .Values.nats.eventAuthKey }}
+              {{- if eq .Values.nats.identity "nkey" }}
+              - key: {{ .Values.nats.nkeySeedKey }}
+                path: material/{{ .Values.nats.nkeySeedKey }}
+              {{- else if eq .Values.nats.identity "credentials" }}
+              - key: {{ .Values.nats.credentialsKey }}
+                path: material/{{ .Values.nats.credentialsKey }}
+              {{- else if eq .Values.nats.identity "mtls" }}
+              - key: {{ .Values.nats.certKey }}
+                path: material/{{ .Values.nats.certKey }}
+              - key: {{ .Values.nats.keyKey }}
+                path: material/{{ .Values.nats.keyKey }}
+              {{- end }}
+              {{- if .Values.nats.caKey }}
+              - key: {{ .Values.nats.caKey }}
+                path: material/{{ .Values.nats.caKey }}
+              {{- end }}
         {{- end }}
         {{- if eq .Values.signer.mode "sidecar" }}
         {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
@@ -365,10 +418,15 @@ spec:
             secretName: {{ .Values.signer.legacyAuditKeyMigration.existingSecret }}
             defaultMode: 0400
         {{- end }}
+        {{- end }}
+        {{- if or (eq .Values.signer.mode "sidecar") .Values.signer.auth.allowCoResidentAuthorizer }}
         - name: signer-auth
           secret:
             secretName: {{ include "trstctl.signerAuthSecretName" . }}
             defaultMode: 0440
+            items:
+              - key: {{ $signerAuthKey }}
+                path: material/{{ $signerAuthKey }}
         {{- end }}
         {{- if eq .Values.signer.mode "isolated" }}
         - name: signer-mtls

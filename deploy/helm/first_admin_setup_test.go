@@ -59,14 +59,14 @@ func TestFirstAdministratorSetupDelivery(t *testing.T) {
 			requireSecretDefaultMode(t, pod, "first-admin-code", 0o440)
 			secret := volume["secret"].(map[string]any)
 			items := asMaps(secret["items"])
-			if secret["secretName"] != tc.secret || len(items) != 1 || items[0]["key"] != tc.key || items[0]["path"] != "claim-code" {
+			if secret["secretName"] != tc.secret || len(items) != 1 || items[0]["key"] != tc.key || items[0]["path"] != "material/claim-code" {
 				t.Fatalf("incorrect setup Secret projection: %+v", volume)
 			}
 			var mounted bool
 			for _, container := range asMaps(pod["containers"]) {
 				for _, m := range asMaps(container["volumeMounts"]) {
 					if m["name"] == "first-admin-code" {
-						if container["name"] != "trstctl" || m["mountPath"] != mount || m["readOnly"] != true {
+						if container["name"] != "trstctl" || m["mountPath"] != mount || m["subPath"] != "material" || m["readOnly"] != true {
 							t.Fatal("only the control plane may read the setup code")
 						}
 						mounted = true

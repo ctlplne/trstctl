@@ -230,6 +230,9 @@ type Deps struct {
 	// first boot. Set only by Run, only in child signer mode with
 	// signer.auto_trust=auto; nil leaves the manual operator step.
 	AutoSignerTrust *signerTrustOneShot
+	// PrepareSignerTrust returns the core family's public verdict key for the
+	// external signer's explicit first-boot ceremony.
+	PrepareSignerTrust func() (string, []byte, error)
 	// FirstRun carries the first-run settings (default organization and one-time
 	// setup link). Nil leaves first run off: no default organization, no link,
 	// and no /setup/status route.

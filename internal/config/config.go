@@ -3783,6 +3783,10 @@ func (m AIModel) ModeValue() string {
 // than rotating it; the keys are sealed with the same KEK as credentials
 // (Secrets.KEKFile).
 type Signer struct {
+	// TrustOperatorCommand is displayed as plain text on the waiting page for
+	// an external signer. trstctl never executes it.
+	TrustOperatorCommand string `json:"trust_operator_command,omitempty"`
+
 	Mode   string `json:"mode"`   // "child" (default) or "external"
 	Socket string `json:"socket"` // UDS path; in external mode use this OR the mTLS fields
 	// CallTimeout bounds every signer RPC that lacks a tighter caller
@@ -4405,6 +4409,7 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_SIGNER_TENANT_APPROVAL_COMMAND", &c.Signer.TenantApprovalCommand)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER", &c.Signer.AllowCoResidentAuthorizer)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX", &c.Signer.AllowInsecureDevNonLinux)
+	setString(getenv, "TRSTCTL_SIGNER_TRUST_OPERATOR_COMMAND", &c.Signer.TrustOperatorCommand)
 	setString(getenv, "TRSTCTL_SIGNER_AUTO_TRUST", &c.Signer.AutoTrust)
 	c.Setup.KubernetesPod = getenv("KUBERNETES_SERVICE_HOST") != ""
 	setString(getenv, "TRSTCTL_SETUP_FIRST_RUN", &c.Setup.FirstRun)
@@ -6010,6 +6015,9 @@ func validateSignerConfig(c *Config) []error {
 		if c.Signer.AuthTokenCommand == "" {
 			errs = append(errs, errors.New("signer.auth_token_command is required for production external NATS deployments so privileged signer handles have an independent token provider"))
 		}
+	}
+	if c.Signer.TrustOperatorCommand != "" && (c.Signer.Mode != SignerExternal || c.Server.TLS.Mode == TLSDisabled || len(c.Signer.TrustOperatorCommand) > 4096) {
+		errs = append(errs, errors.New("signer.trust_operator_command requires an external signer, HTTPS and at most 4096 bytes of public operator instructions"))
 	}
 	switch c.Signer.AutoTrust {
 	case "", SignerAutoTrustAuto, SignerAutoTrustOff:

@@ -90,6 +90,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if len(args) > 0 && args[0] == "admin" {
 		return runAdmin(ctx, args[1:], getenv, stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "server-certificate" {
+		return runServerCertificate(args[1:], getenv, stdout)
+	}
 	if len(args) > 0 && args[0] == "setup-link" {
 		return runSetupLink(ctx, args[1:], getenv, stdout)
 	}

@@ -302,6 +302,9 @@ startup because their Secret references were never rendered.
 {{- if not (or .Values.postgres.dsn .Values.postgres.existingSecret) -}}
 {{- fail "OPS-003: postgres.dsn or postgres.existingSecret is required. Set postgres.dsn for an evaluation install, or set postgres.existingSecret to an existing Secret key containing the DSN before installing." -}}
 {{- end -}}
+{{- if and .Values.postgres.caKey (or (not .Values.postgres.existingSecret) (eq .Values.postgres.caKey .Values.postgres.existingSecretKey)) -}}
+{{- fail "postgres.caKey needs a public CA certificate in postgres.existingSecret, under a different key from the DSN." -}}
+{{- end -}}
 {{- if not .Values.nats.url -}}
 {{- fail "OPS-003: nats.url is required. Set it to the external NATS JetStream URL before installing." -}}
 {{- end -}}
@@ -390,3 +393,18 @@ to a local KEK.
 {{- end -}}
 {{- end -}}
 
+
+{{/* A Secret's data field is already base64. Older evaluation charts encoded
+Sprig's already encoded randBytes a second time. Only a canonical 32-byte
+value may be recovered. Never mint a replacement during an upgrade. */}}
+{{- define "trstctl.preservedKEK" -}}
+{{- $encoded := . | default "" -}}
+{{- $raw := b64dec $encoded -}}
+{{- if and (eq (len $raw) 32) (eq (b64enc $raw) $encoded) -}}
+{{- $encoded -}}
+{{- else if and (eq (len $raw) 44) (eq (len (b64dec $raw)) 32) (eq (b64enc (b64dec $raw)) $raw) -}}
+{{- $raw -}}
+{{- else -}}
+{{- fail "The retained chart-managed KEK must contain the original 32-byte key. Restore that Secret before upgrading." -}}
+{{- end -}}
+{{- end -}}

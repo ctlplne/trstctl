@@ -200,6 +200,11 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			if err := applyEditionAttachers(ctx, cfg, logger, lic, &deps, attachers...); err != nil {
 				return err
 			}
+			if cfg.Signer.TrustOperatorCommand != "" {
+				if err := awaitExternalSignerTrust(ctx, cfg, deps, logger); err != nil {
+					return fmt.Errorf("external signer trust: %w", err)
+				}
+			}
 			srv, err := Build(ctx, deps)
 			if err != nil {
 				return err

@@ -84,6 +84,13 @@ data:
   # The signer always runs out-of-process (AN-4). In sidecar mode the transport is a
   # shared in-memory UDS; in isolated mode it is cross-pod mutually pinned mTLS.
   TRSTCTL_SIGNER_MODE: "external"
+  # Control-plane verdict and delegation keys live on its own PVC. The signer
+  # alone mounts its sealed private keys under /data/signer.
+  TRSTCTL_SIGNER_KEY_STORE_DIR: "/data/control-plane/keys"
+  {{- if ne .Values.tls.mode "disabled" }}
+  TRSTCTL_SIGNER_TRUST_OPERATOR_COMMAND: >-
+    kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "trstctl.fullname" . }}{{ if eq .Values.signer.mode "isolated" }}-signer{{ end }} -c signer -- /usr/local/bin/trstctl-signer --keystore=/data/signer/keys --agid-provision-verdict-pem=- --agid-verdict-key-id=agentid-reach-verdict < reviewed-verdict-key.pem
+  {{- end }}
   {{- if eq .Values.signer.mode "isolated" }}
   TRSTCTL_SIGNER_MTLS_ADDRESS: "{{ include "trstctl.fullname" . }}-signer:9443"
   TRSTCTL_SIGNER_MTLS_SERVER_NAME: {{ .Values.signer.mtls.serverName | quote }}
@@ -91,7 +98,7 @@ data:
   TRSTCTL_SIGNER_MTLS_KEY_FILE: "/etc/trstctl/signer-mtls/tls.key"
   TRSTCTL_SIGNER_MTLS_PEER_CA_FILE: "/etc/trstctl/signer-mtls/peer-ca.pem"
   {{- else }}
-  TRSTCTL_SIGNER_SOCKET: "/run/trstctl/signer.sock"
+  TRSTCTL_SIGNER_SOCKET: "/run/trstctl/private/signer.sock"
   {{- end }}
   {{- with .Values.signer.auth.tokenCommand }}
   TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND: {{ . | quote }}

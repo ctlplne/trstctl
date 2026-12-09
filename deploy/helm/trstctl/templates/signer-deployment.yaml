@@ -105,10 +105,12 @@ spec:
             {{- if not (and .Values.externalKMS .Values.externalKMS.enabled) }}
             - name: kek
               mountPath: /etc/trstctl/kek
+              subPath: material
               readOnly: true
             {{- if eq (include "trstctl.signerKekMigrate" .) "true" }}
             - name: kek-previous
               mountPath: /etc/trstctl/kek-previous
+              subPath: material
               readOnly: true
             {{- end }}
             {{- end }}
@@ -119,6 +121,7 @@ spec:
             {{- end }}
             - name: signer-auth
               mountPath: /etc/trstctl/signer-auth
+              subPath: material
               readOnly: true
             {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
             - name: license
@@ -164,7 +167,7 @@ spec:
             defaultMode: 0440
             items:
               - key: {{ include "trstctl.signerKekSecretKey" . }}
-                path: kek.bin
+                path: material/kek.bin
         {{- if eq (include "trstctl.signerKekMigrate" .) "true" }}
         - name: kek-previous
           secret:
@@ -172,7 +175,7 @@ spec:
             defaultMode: 0440
             items:
               - key: {{ .Values.kek.existingSecretKey | default "kek.bin" }}
-                path: kek.bin
+                path: material/kek.bin
         {{- end }}
         {{- end }}
         {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
@@ -185,6 +188,9 @@ spec:
           secret:
             secretName: {{ include "trstctl.signerAuthSecretName" . }}
             defaultMode: 0440
+            items:
+              - key: {{ $signerAuthKey }}
+                path: material/{{ $signerAuthKey }}
         {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
         - name: license
           secret:

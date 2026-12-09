@@ -170,29 +170,32 @@ Back both up, separately from each other. An install made before the signer
 had its own KEK adds `--set signer.kek.migrateFromDeploymentKek=true` for one
 rollout; see [the signer's own KEK](configuration.md#the-signers-own-kek).
 
-**Signer trust is an explicit operator step on Helm.** The control plane's first
-start exports only the public half of its AGID verdict key and stops with
-`AGID verdict key must be provisioned locally by the signer operator`; the log
-prints that public key as PEM. Review it, then have the signer install it
-through its own one-shot command. The signer container has no shell and a
-read-only filesystem, so pass the reviewed PEM on standard input (the chart's
-`NOTES.txt` prints this command with your release name; with
-`signer.mode=isolated`, target `deploy/<release>-signer` instead):
+**Signer trust is an explicit operator step on Helm.** The HTTPS console shows
+“Signer trust is waiting for an operator” until the signer recognizes the control
+plane’s public verdict key. At this stage the pod is live and its readiness probe
+returns 503. Port-forward the control-plane Deployment and open the HTTPS console
+at the address printed in the chart notes.
+
+In a trusted cluster terminal, read the fingerprint directly from the control plane:
 
 ```bash
-kubectl -n trstctl logs deploy/trstctl -c trstctl --previous
-kubectl -n trstctl exec -i deploy/trstctl -c signer -- \
-  /usr/local/bin/trstctl-signer --keystore=/data/signer/keys \
-  --agid-provision-verdict-pem=- --agid-verdict-key-id=agentid-reach-verdict <<'EOF'
------BEGIN PUBLIC KEY-----
-<the reviewed key from the log>
------END PUBLIC KEY-----
-EOF
+kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl --export-agid-verdict-key
 ```
 
-The control plane restarts and serves. The signer refuses a different key later
-instead of replacing the trust. Only the Compose evaluation stack and the single
-binary do this step for you.
+After the fingerprint matches, save the public PEM shown in the console as
+`reviewed-verdict-key.pem`. In the same directory, run the command printed by
+the chart. The sidecar example uses the following command:
+
+```bash
+kubectl -n trstctl exec -i deploy/trstctl -c signer -- \
+  /usr/local/bin/trstctl-signer --keystore=/data/signer/keys \
+  --agid-provision-verdict-pem=- --agid-verdict-key-id=agentid-reach-verdict < reviewed-verdict-key.pem
+```
+
+An isolated signer uses `deploy/trstctl-signer`. The control plane checks every
+five seconds. Reload the console after the signer confirms the reviewed key.
+A different key stops startup. Plaintext evaluation keeps the manual startup-log
+procedure in the chart notes.
 
 For a single-replica evaluation only, the co-resident authorizer is an explicit
 weaker topology. It is accepted only together with single-replica NATS:

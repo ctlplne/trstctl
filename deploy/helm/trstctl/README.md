@@ -88,15 +88,29 @@ helm install trstctl-eval deploy/helm/trstctl \
   --set signer.auth.allowCoResidentAuthorizer=true
 ```
 
-Then:
+Read the release notes for the exact namespace and signer before waiting for readiness.
 
 ```bash
-kubectl -n trstctl rollout status deploy/trstctl
-kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl --ready-check
+helm get notes trstctl-eval -n trstctl
 ```
 
-Reach the console through the hostname covered by `tls.existingSecret`; never
-turn off certificate verification to force a localhost port-forward to work.
+On a new install, use the pod port-forward printed in the notes to reach the
+trust page over verified TLS. Compare the fingerprint with the public key
+exported from the control-plane container. Run the signer command in the same
+notes with the reviewed public key. The pod then becomes ready and the service
+can route traffic to the console. Use a hostname covered by the server certificate.
+
+For internally generated HTTPS, the notes include a `trstctl server-certificate` command. Run it through `kubectl exec` to obtain the public certificate for the port-forward before opening the console.
+
+The chart mounts the signer, session, NATS and setup credentials as read-only
+files. When you rotate their Kubernetes Secrets, follow the credential’s rotation
+procedure and roll out the affected pods to mount the new files. Existing pods
+keep the credential generation they started with.
+
+Older evaluation charts generated deployment and signer KEKs that decoded to
+44 bytes and could not start the AES-256 key store. Upgrading recovers the
+original 32 bytes from that encoding. Existing valid KEKs, session secrets
+and signer authorization secrets retain their values.
 
 ## First administrator
 
@@ -110,6 +124,7 @@ For automated installation, generate a 26-character random Crockford base32 code
 |---|---|---|
 | `image.digest` | `""` | Production image digest. When set, pods render `image.repository@sha256:...` and ignore `image.tag`. |
 | `postgres.dsn` / `postgres.existingSecret` | `""` | External PostgreSQL (required). |
+| `postgres.caKey` | `""` | Public CA certificate key in the existing database Secret. For a private CA, include `sslmode=verify-full&sslrootcert=/etc/trstctl/postgres/ca.crt` in that Secret’s DSN. The database hostname must appear on its certificate. |
 | `nats.url` | `""` | External NATS JetStream endpoint; production requires `tls://` and rejects URL credentials. |
 | `nats.existingSecret` | `""` | Production client identity Secret. `nats.identity=nkey` reads `nkey.seed` by default; `credentials` reads `user.creds`; `mtls` reads `tls.crt` and `tls.key`. Optional `nats.caKey` selects a private CA PEM key in the same Secret. |
 | `nats.allowPlaintextDev` | `false` | Explicit evaluation-only opt-in for a plaintext or anonymous broker; production refuses it. |

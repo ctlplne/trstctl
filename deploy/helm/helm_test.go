@@ -3,6 +3,7 @@
 package helm
 
 import (
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
@@ -1145,8 +1146,21 @@ func renderExternalKMSGuard(t *testing.T, values map[string]any) error {
 // the test instead of silently passing.
 func renderHelperGuard(t *testing.T, name string, values map[string]any) error {
 	t.Helper()
+	return executeChartHelper(t, io.Discard, name, map[string]any{"Values": values})
+}
+
+func executeChartHelper(t *testing.T, dst io.Writer, name string, data any) error {
+	t.Helper()
 	var tmpl *template.Template
 	funcs := template.FuncMap{
+		"b64enc": func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) },
+		"b64dec": func(s string) string {
+			decoded, err := base64.StdEncoding.DecodeString(s)
+			if err != nil {
+				return err.Error()
+			}
+			return string(decoded)
+		},
 		"fail": func(message string) (string, error) {
 			return "", errors.New(message)
 		},
@@ -1183,7 +1197,32 @@ func renderHelperGuard(t *testing.T, name string, values map[string]any) error {
 		return err
 	}
 	tmpl = parsed
-	return tmpl.ExecuteTemplate(io.Discard, name, map[string]any{"Values": values})
+	return tmpl.ExecuteTemplate(dst, name, data)
+}
+
+func TestEvaluationUpgradePreservesTheOriginalKEK(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))
+	for _, tc := range []struct {
+		name, stored string
+		valid        bool
+	}{
+		{"current encoding", encoded, true},
+		{"older double encoding", base64.StdEncoding.EncodeToString([]byte(encoded)), true},
+		{"absent key", "", false},
+		{"malformed key", "?", false},
+		{"short key", base64.StdEncoding.EncodeToString(make([]byte, 31)), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			err := executeChartHelper(t, &out, "trstctl.preservedKEK", tc.stored)
+			if tc.valid && (err != nil || out.String() != encoded) {
+				t.Fatal("upgrade must retain the same 32 key bytes")
+			}
+			if !tc.valid && (err == nil || out.Len() != 0) {
+				t.Fatal("upgrade must refuse unusable key material without replacing it")
+			}
+		})
+	}
 }
 
 // readWorkflow reads a file from .github/workflows (three levels up from
@@ -1351,6 +1390,14 @@ func TestSecretTemplateRendersEvalSecretsAsSeparateDocuments(t *testing.T) {
 
 	wantNames := []string{"trstctl-kek", "trstctl-session", "trstctl-signer-kek", "trstctl-signer-auth", "trstctl-db"}
 	for i, want := range wantNames {
+		if data, ok := docs[i]["data"].(map[string]any); ok {
+			for key, value := range data {
+				raw, err := base64.StdEncoding.DecodeString(asString(value))
+				if err != nil || len(raw) != 32 {
+					t.Fatalf("%s field %s must mount as 32 bytes", want, key)
+				}
+			}
+		}
 		if got := docs[i]["kind"]; got != "Secret" {
 			t.Fatalf("rendered object %d kind = %v, want Secret:\n%s", i+1, got, rendered)
 		}
@@ -1439,8 +1486,8 @@ func helmRenderFuncs() template.FuncMap {
 			}
 		},
 		"lookup":     func(...any) any { return nil },
-		"randBytes":  func(int) string { return "test-secret-bytes" },
-		"b64enc":     func(v any) string { return "encoded-" + asString(v) },
+		"randBytes":  func(n int) string { return base64.StdEncoding.EncodeToString(make([]byte, n)) },
+		"b64enc":     func(v any) string { return base64.StdEncoding.EncodeToString([]byte(asString(v))) },
 		"sha256sum":  func(...any) string { return "deadbeef" },
 		"required":   func(_ string, v any) any { return v },
 		"trunc":      func(_ int, s any) any { return s },

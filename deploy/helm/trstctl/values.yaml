@@ -227,6 +227,9 @@ postgres:
   dsn: ""
   existingSecret: ""
   existingSecretKey: dsn
+  # Optional public CA certificate in the same Secret. Set the DSN to
+  # sslmode=verify-full&sslrootcert=/etc/trstctl/postgres/ca.crt.
+  caKey: ""
 
 # EXTERNAL NATS JetStream is the tested, production default.
 nats:
