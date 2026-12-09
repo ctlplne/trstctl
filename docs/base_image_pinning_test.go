@@ -165,9 +165,9 @@ func TestDockerfileDefaultsCarryTheCommittedDigests(t *testing.T) {
 	}
 	for _, want := range []struct{ file, arg, ref, key string }{
 		{"../deploy/docker/Dockerfile", "WEB_BUILD_IMAGE", "node:22-bookworm-slim", "NODE_22_BOOKWORM_SLIM"},
-		{"../deploy/docker/Dockerfile", "BUILD_IMAGE", "golang:1.26.11-bookworm", "GOLANG_1_26_11_BOOKWORM"},
+		{"../deploy/docker/Dockerfile", "BUILD_IMAGE", "golang:1.26.12-bookworm", "GOLANG_1_26_12_BOOKWORM"},
 		{"../deploy/docker/Dockerfile", "BASE_IMAGE", "gcr.io/distroless/static-debian12:nonroot", "DISTROLESS_STATIC_DEBIAN12_NONROOT"},
-		{"../deploy/demo/Dockerfile.seed", "BUILD_IMAGE", "golang:1.26.11-bookworm", "GOLANG_1_26_11_BOOKWORM"},
+		{"../deploy/demo/Dockerfile.seed", "BUILD_IMAGE", "golang:1.26.12-bookworm", "GOLANG_1_26_12_BOOKWORM"},
 		{"../deploy/demo/Dockerfile.seed", "WEB_BUILD_IMAGE", "node:22-bookworm-slim", "NODE_22_BOOKWORM_SLIM"},
 	} {
 		if pins[want.key] == "" {

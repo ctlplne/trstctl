@@ -3,7 +3,7 @@
 # the digest-pinned toolchain stage supplies the exact Go release required by
 # go.mod. OSS-Fuzz can lag the language release; using its ambient Go would make
 # every fuzzer disappear at compile time when the module advances.
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS trstctl-go-toolchain
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS trstctl-go-toolchain
 
 # Digest-pinned like the toolchain stage (N0072); bump deliberately.
 FROM gcr.io/oss-fuzz-base/base-builder-go@sha256:0f5a23f3c8f236aaa8def44a3e2cdddcb67591738478500008fcf7fa1d27c8c3
@@ -11,7 +11,7 @@ FROM gcr.io/oss-fuzz-base/base-builder-go@sha256:0f5a23f3c8f236aaa8def44a3e2cddd
 COPY --from=trstctl-go-toolchain /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}" \
     GOTOOLCHAIN=local
-RUN test "$(go version)" = "go version go1.26.11 linux/amd64"
+RUN test "$(go version)" = "go version go1.26.12 linux/amd64"
 
 # compile_native_go_fuzzer_v2 is a shell wrapper around this source-processing
 # tool. Replacing only `go` is insufficient: a helper compiled by Go 1.25 cannot
@@ -20,7 +20,7 @@ RUN test "$(go version)" = "go version go1.26.11 linux/amd64"
 ARG TRSTCTL_GO_FUZZ_BUILD_VERSION=v0.0.0-20250911191804-fc5dc53b9db8
 RUN GOBIN=/root/go/bin go install "github.com/AdamKorcz/go-118-fuzz-build@${TRSTCTL_GO_FUZZ_BUILD_VERSION}" \
     && cp /root/go/bin/go-118-fuzz-build /root/go/bin/go-118-fuzz-build_v2 \
-    && go version -m /root/go/bin/go-118-fuzz-build_v2 | grep -F 'go1.26.11'
+    && go version -m /root/go/bin/go-118-fuzz-build_v2 | grep -F 'go1.26.12'
 
 COPY . $SRC/trstctl
 WORKDIR $SRC/trstctl

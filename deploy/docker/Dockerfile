@@ -19,7 +19,7 @@
 # .dockerignore). Version metadata is injected via --build-arg, and the release
 # pipeline rewrites layer timestamps to SOURCE_DATE_EPOCH.
 
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION=1.26.12
 
 # Web-build, Go-build, and runtime base images. Declared in the GLOBAL scope
 # (before the first FROM) so every FROM can resolve them — a variable in a FROM is
@@ -29,7 +29,7 @@ ARG GO_VERSION=1.26.11
 # references explicitly (see .github/workflows/release.yml). A test keeps the
 # defaults and that file equal.
 ARG WEB_BUILD_IMAGE=node:22-bookworm-slim@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436
-ARG BUILD_IMAGE=golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+ARG BUILD_IMAGE=golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
 ARG BASE_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:1b7b9f0f0e0a1d2155f531db587cc48ec26aaf97ab64364225f5bf18a054e66a
 
 # Fast audit target used by scripts/ci/docker-context-audit.sh. It exports the

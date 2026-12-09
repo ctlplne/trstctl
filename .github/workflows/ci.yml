@@ -89,7 +89,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -183,7 +183,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies
@@ -222,7 +222,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -308,7 +308,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -360,7 +360,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -475,7 +475,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)
@@ -571,7 +571,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)
@@ -660,7 +660,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -717,7 +717,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -765,7 +765,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -820,7 +820,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Restore the pinned embedded PostgreSQL archive
@@ -857,7 +857,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Restore the pinned embedded PostgreSQL archive
@@ -893,7 +893,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         shell: bash
@@ -924,7 +924,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         id: prefetch
@@ -1003,7 +1003,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         id: prefetch
@@ -1139,7 +1139,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1177,7 +1177,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         shell: bash
@@ -1215,7 +1215,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1255,7 +1255,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1284,7 +1284,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1329,7 +1329,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1405,7 +1405,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1465,7 +1465,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -1540,7 +1540,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -1579,7 +1579,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -1646,7 +1646,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -1701,7 +1701,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1755,7 +1755,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1822,7 +1822,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1865,7 +1865,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -1927,7 +1927,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -1969,7 +1969,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -2003,7 +2003,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -2065,7 +2065,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # Some targets start an embedded PostgreSQL (internal/query's
@@ -2237,7 +2237,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)
@@ -2334,7 +2334,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)
@@ -2471,7 +2471,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -2507,7 +2507,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -2558,7 +2558,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -2715,7 +2715,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -2875,7 +2875,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # Pebble serves its ACME directory over HTTPS with a fixed test CA
@@ -2918,7 +2918,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -2976,7 +2976,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -3037,7 +3037,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -3093,7 +3093,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -3149,7 +3149,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -3210,7 +3210,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # The pinned embedded PostgreSQL archive (checksum-verified on use) is
@@ -3269,7 +3269,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       # No host-side trstctl build: the bootstrap API token is minted INSIDE the
       # running control-plane container (the compose Postgres has no host port), so the
@@ -3391,7 +3391,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
@@ -3427,7 +3427,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       # Builds all shipped binaries with the pinned regulated selector
@@ -3517,7 +3517,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)
@@ -3716,7 +3716,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)
@@ -3868,7 +3868,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Restore the pinned embedded PostgreSQL archive
@@ -3943,7 +3943,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)

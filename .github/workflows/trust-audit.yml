@@ -38,7 +38,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
 
       - name: Audit every image against Mozilla's websites list and the distrust list

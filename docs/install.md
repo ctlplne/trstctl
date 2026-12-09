@@ -512,7 +512,7 @@ test cannot do and which needs a virtual machine.
 
 Install the host agent from the verified release above, or build from source.
 
-**From source** (requires Go 1.26.11+):
+**From source** (requires Go 1.26.12+):
 
 ```bash
 git clone https://github.com/ctlplne/trstctl
