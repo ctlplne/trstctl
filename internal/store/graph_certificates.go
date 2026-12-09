@@ -29,27 +29,32 @@ func (s *Store) GraphCertificatesPage(ctx context.Context, tenantID, after strin
 	if limit < 1 || limit > 1000 {
 		return nil, errors.New("store: graph certificate page requires a limit from 1 to 1000")
 	}
-	var page []GraphCertificate
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id::text, subject, fingerprint, issuer, serial, status, owner_id::text,
+	return s.graphCertificates(ctx, tenantID, after, &limit, includeDER, includeAccess)
+}
+
+// GraphCertificates reads the ordered inventory for a complete graph in one
+// PostgreSQL snapshot. The query streams rows into the result slice.
+func (s *Store) GraphCertificates(ctx context.Context, tenantID string, includeDER, includeAccess bool) ([]GraphCertificate, error) {
+	return s.graphCertificates(ctx, tenantID, ZeroUUID, nil, includeDER, includeAccess)
+}
+
+func (s *Store) graphCertificates(ctx context.Context, tenantID, after string, limit *int, includeDER, includeAccess bool) ([]GraphCertificate, error) {
+	var certificates []GraphCertificate
+	err := s.tenantQuery(ctx, tenantID, `SELECT id::text, subject, fingerprint, issuer, serial, status, owner_id::text,
 			deployment_location, key_origin, key_storage, key_exportable, key_generated_by, not_after,
 			CASE WHEN $4 THEN certificate_der END, CASE WHEN $5 THEN broker_issuance END
 			FROM certificates WHERE tenant_id = $1 AND id > $2 ORDER BY certificates.id LIMIT $3`,
-			tenantID, after, limit, includeDER, includeAccess)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var c GraphCertificate
-			if err := rows.Scan(&c.ID, &c.Subject, &c.Fingerprint, &c.Issuer, &c.Serial, &c.Status, &c.OwnerID,
-				&c.DeploymentLocation, &c.KeyOrigin, &c.KeyStorage, &c.KeyExportable, &c.KeyGeneratedBy,
-				&c.NotAfter, &c.CertificateDER, &c.BrokerIssuance); err != nil {
-				return err
+		[]any{tenantID, after, limit, includeDER, includeAccess}, func(rows pgx.Rows) error {
+			for rows.Next() {
+				var c GraphCertificate
+				if err := rows.Scan(&c.ID, &c.Subject, &c.Fingerprint, &c.Issuer, &c.Serial, &c.Status, &c.OwnerID,
+					&c.DeploymentLocation, &c.KeyOrigin, &c.KeyStorage, &c.KeyExportable, &c.KeyGeneratedBy,
+					&c.NotAfter, &c.CertificateDER, &c.BrokerIssuance); err != nil {
+					return err
+				}
+				certificates = append(certificates, c)
 			}
-			page = append(page, c)
-		}
-		return rows.Err()
-	})
-	return page, err
+			return rows.Err()
+		})
+	return certificates, err
 }

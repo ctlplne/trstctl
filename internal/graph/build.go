@@ -175,7 +175,7 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 			break
 		}
 	}
-	certs, err := allCertificates(ctx, st, tenantID, needDER, !opts.OmitAccess)
+	certs, err := st.GraphCertificates(ctx, tenantID, needDER, !opts.OmitAccess)
 	if err != nil {
 		return nil, err
 	}
@@ -585,23 +585,6 @@ func ensureResource(g *Graph, loc string) {
 	id := resourceID(loc)
 	if _, ok := g.Node(id); !ok {
 		g.AddNode(Node{ID: id, Kind: KindResource, Name: loc})
-	}
-}
-
-// allCertificates reads every certificate for the tenant by paging the keyset.
-func allCertificates(ctx context.Context, st *store.Store, tenantID string, includeDER, includeAccess bool) ([]store.GraphCertificate, error) {
-	var out []store.GraphCertificate
-	after := store.ZeroUUID
-	for {
-		page, err := st.GraphCertificatesPage(ctx, tenantID, after, pageSize, includeDER, includeAccess)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, page...)
-		if len(page) < pageSize {
-			return out, nil
-		}
-		after = page[len(page)-1].ID
 	}
 }
 

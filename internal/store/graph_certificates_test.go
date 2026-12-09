@@ -54,6 +54,10 @@ func TestGraphCertificatePageSelectsCustodyAndRequestedEvidence(t *testing.T) {
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("read graph page: rows=%d err=%v", len(rows), err)
 			}
+			inventory, err := st.GraphCertificates(ctx, tenantA, der, access)
+			if err != nil || !reflect.DeepEqual(inventory, rows) {
+				t.Fatalf("whole graph inventory differs from the tenant page for DER=%t access=%t: %v", der, access, err)
+			}
 			c := rows[0]
 			full, err := st.GetCertificate(ctx, tenantA, c.ID)
 			if err != nil || c.Subject != full.Subject || c.Fingerprint != full.Fingerprint || c.Issuer != full.Issuer ||
@@ -79,5 +83,21 @@ func TestGraphCertificatePageSelectsCustodyAndRequestedEvidence(t *testing.T) {
 	other, err := st.GraphCertificatesPage(ctx, tenantB, store.ZeroUUID, 1, true, true)
 	if err != nil || len(other) != 1 || other[0].ID == firstID {
 		t.Fatalf("neighbor inventory was not isolated: rows=%d err=%v", len(other), err)
+	}
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO certificates (id, tenant_id, subject, fingerprint)
+			SELECT gen_random_uuid(), $1, 'inventory', 'inventory-'||n FROM generate_series(1,1001) n`, tenantA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := st.GraphCertificates(ctx, tenantA, false, false)
+	if err != nil || len(inventory) != 1002 {
+		t.Fatalf("whole graph inventory returned %d records, want 1002: %v", len(inventory), err)
+	}
+	for i, c := range inventory {
+		if c.ID == other[0].ID || (i > 0 && c.ID <= inventory[i-1].ID) {
+			t.Fatalf("out-of-order, duplicate or foreign certificate %s at %d", c.ID, i)
+		}
 	}
 }
