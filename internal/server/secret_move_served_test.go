@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -88,24 +89,24 @@ func TestServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6(t *testing.T) 
 
 	// The repository: the token committed in app.env.
 	origin := t.TempDir()
-	git := localFixtureGit(t, origin)
+	runGit := localFixtureGit(t, origin)
 	writeEnv := func(content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(origin, "app.env"), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	git("init", "-q", "-b", "main")
-	git("config", "user.email", "p6@example.test")
-	git("config", "user.name", "p6")
+	runGit(exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "main"))
+	runGit(exec.CommandContext(t.Context(), "git", "config", "user.email", "p6@example.test"))
+	runGit(exec.CommandContext(t.Context(), "git", "config", "user.name", "p6"))
 	writeEnv("APP=payments\nSLACK_TOKEN=" + leaked + "\n")
-	git("add", "app.env")
-	git("commit", "-q", "-m", "payments config")
-	leakCommit := git("rev-parse", "HEAD")
+	runGit(exec.CommandContext(t.Context(), "git", "add", "app.env"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-m", "payments config"))
+	leakCommit := runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD"))
 
 	// The hook clones over the test's smart-HTTPS host; later commits are
 	// pushed to the hosted repository before their delivery.
-	cloneURL, hosted := serveTestGitHTTPSRepository(t, origin)
+	cloneURL, refreshHosted := serveTestGitHTTPSRepository(t, origin)
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		d.Logger = logger
 		d.SecretMoveClosureInterval = time.Hour // the test runs the closure itself
@@ -123,7 +124,7 @@ func TestServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6(t *testing.T) 
 	push := func(commit string) string {
 		t.Helper()
 		delivery++
-		git("push", "-q", hosted, "main")
+		refreshHosted()
 		// A body-signed delivery is keyed by its body (C0353), so each push
 		// differs the way a real provider's does.
 		body := []byte(`{"ref":"refs/heads/main","after":"` + commit + `","deleted":false,` +
@@ -292,8 +293,8 @@ func TestServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6(t *testing.T) 
 	// The value removed from the file and the clean commit scanned: it closes,
 	// with its evidence, and the history commit stays listed.
 	writeEnv("APP=payments\n")
-	git("commit", "-q", "-am", "read the token from the secret store")
-	cleanRun := push(git("rev-parse", "HEAD"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-am", "read the token from the secret store"))
+	cleanRun := push(runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")))
 	if status := await(cleanRun); status != "succeeded" {
 		t.Fatalf("clean scan: %s", status)
 	}

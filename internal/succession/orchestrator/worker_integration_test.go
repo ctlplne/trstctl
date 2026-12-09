@@ -212,7 +212,8 @@ func serveProductionSigner(t *testing.T) (*signing.Client, []byte) {
 	t.Helper()
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "trstctl-signer")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "trstctl.com/trstctl/cmd/trstctl-signer")
+	build := exec.CommandContext(t.Context(), "go", "install", "trstctl.com/trstctl/cmd/trstctl-signer")
+	build.Env = append(os.Environ(), "GOBIN="+dir)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build signer: %v\n%s", err, output)
 	}

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,25 +66,25 @@ func TestServedHistoryResidueBecomesItsOwnFindingP6L6(t *testing.T) {
 	leaked := sec07SlackBotToken
 
 	origin := t.TempDir()
-	git := localFixtureGit(t, origin)
+	runGit := localFixtureGit(t, origin)
 	write := func(name, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(origin, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	git("init", "-q", "-b", "main")
-	git("config", "user.email", "p6l6@example.test")
-	git("config", "user.name", "p6l6")
+	runGit(exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "main"))
+	runGit(exec.CommandContext(t.Context(), "git", "config", "user.email", "p6l6@example.test"))
+	runGit(exec.CommandContext(t.Context(), "git", "config", "user.name", "p6l6"))
 	write("app.env", "APP=billing\nSLACK_TOKEN="+leaked+"\n")
-	git("add", "app.env")
-	git("commit", "-q", "-m", "billing config")
-	leakCommit := git("rev-parse", "HEAD")
+	runGit(exec.CommandContext(t.Context(), "git", "add", "app.env"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-m", "billing config"))
+	leakCommit := runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD"))
 
 	// The hook clones over the test's smart-HTTPS host (repository clones are
 	// HTTPS-only, CR-411); each delivery first mirrors every local ref there,
 	// so branch deletions and history rewrites reach the hosted copy.
-	cloneURL, hosted := serveTestGitHTTPSRepository(t, origin)
+	cloneURL, refreshHosted := serveTestGitHTTPSRepository(t, origin)
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		d.Logger = logger
 		d.SecretMoveClosureInterval = time.Hour
@@ -102,7 +103,7 @@ func TestServedHistoryResidueBecomesItsOwnFindingP6L6(t *testing.T) {
 	push := func(commit string) string {
 		t.Helper()
 		delivery++
-		git("push", "-q", "--mirror", hosted)
+		refreshHosted()
 		// A body-signed delivery is keyed by its body (C0353), so each push
 		// differs the way a real provider's does.
 		body := []byte(`{"ref":"refs/heads/main","after":"` + commit + `","deleted":false,` +
@@ -180,8 +181,8 @@ func TestServedHistoryResidueBecomesItsOwnFindingP6L6(t *testing.T) {
 	// The file is cleaned and scanned: the moved finding closes, and its
 	// residue opens as its own finding.
 	write("app.env", "APP=billing\nSLACK_TOKEN=${secret.billing/slack-bot-token}\n")
-	git("commit", "-q", "-am", "read the token from the secret store")
-	clean := push(git("rev-parse", "HEAD"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-am", "read the token from the secret store"))
+	clean := push(runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")))
 	if residue := findings("kind=secret_history_residue&run_id=" + clean); len(residue) != 0 {
 		t.Fatalf("a residue finding before the moved finding closed: %+v", residue)
 	}
@@ -203,27 +204,27 @@ func TestServedHistoryResidueBecomesItsOwnFindingP6L6(t *testing.T) {
 	}
 
 	// History rewritten: a scan finds no commit holding the value and closes it.
-	git("checkout", "-q", "--orphan", "rewritten")
-	git("rm", "-q", "-f", "app.env")
+	runGit(exec.CommandContext(t.Context(), "git", "checkout", "-q", "--orphan", "rewritten"))
+	runGit(exec.CommandContext(t.Context(), "git", "rm", "-q", "-f", "app.env"))
 	write("app.env", "APP=billing\nSLACK_TOKEN=${secret.billing/slack-bot-token}\n")
-	git("add", "app.env")
-	git("commit", "-q", "-m", "billing config without the token")
-	git("branch", "-D", "main")
-	git("branch", "-m", "main")
-	rewrite := push(git("rev-parse", "HEAD"))
+	runGit(exec.CommandContext(t.Context(), "git", "add", "app.env"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-m", "billing config without the token"))
+	runGit(exec.CommandContext(t.Context(), "git", "branch", "-D", "main"))
+	runGit(exec.CommandContext(t.Context(), "git", "branch", "-m", "main"))
+	rewrite := push(runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")))
 	if got := findings("id=" + r.ID); len(got) != 1 || got[0].TriageStatus != "remediated" || got[0].TriageActor != "system:leaked-secret-closure" ||
 		got[0].TriageEvidenceRef != "history:none;scan:"+rewrite {
 		t.Fatalf("residue finding after the rewrite = %+v, want remediated by scan %s", got, rewrite)
 	}
 
 	// A branch brings the value back: recorded again, regressed.
-	git("checkout", "-q", "-b", "restore")
+	runGit(exec.CommandContext(t.Context(), "git", "checkout", "-q", "-b", "restore"))
 	write("restore.env", "TOKEN="+leaked+"\n")
-	git("add", "restore.env")
-	git("commit", "-q", "-m", "restore the token")
-	back := git("rev-parse", "HEAD")
-	git("checkout", "-q", "main")
-	push(git("rev-parse", "HEAD"))
+	runGit(exec.CommandContext(t.Context(), "git", "add", "restore.env"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-m", "restore the token"))
+	back := runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD"))
+	runGit(exec.CommandContext(t.Context(), "git", "checkout", "-q", "main"))
+	push(runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")))
 	got := findings("id=" + r.ID)
 	if len(got) != 1 || !got[0].Regressed || len(got[0].Metadata.HistoryResidue) != 1 || got[0].Metadata.HistoryResidue[0].Commit != back {
 		t.Fatalf("residue finding once the value came back = %+v, want regressed with %s", got, back)

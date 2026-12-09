@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,25 +41,25 @@ func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	leaked := sec07SlackBotToken
 
 	origin := t.TempDir()
-	git := localFixtureGit(t, origin)
+	runGit := localFixtureGit(t, origin)
 	write := func(name, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(origin, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	git("init", "-q", "-b", "main")
-	git("config", "user.email", "p6l5@example.test")
-	git("config", "user.name", "p6l5")
+	runGit(exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "main"))
+	runGit(exec.CommandContext(t.Context(), "git", "config", "user.email", "p6l5@example.test"))
+	runGit(exec.CommandContext(t.Context(), "git", "config", "user.name", "p6l5"))
 	write("app.env", "APP=ledger\nSLACK_TOKEN="+leaked+"\n")
-	git("add", "app.env")
-	git("commit", "-q", "-m", "ledger config")
-	leakCommit := git("rev-parse", "HEAD")
+	runGit(exec.CommandContext(t.Context(), "git", "add", "app.env"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-m", "ledger config"))
+	leakCommit := runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD"))
 
 	// The hook clones over the test's smart-HTTPS host (repository clones are
 	// HTTPS-only, CR-411); each delivery first mirrors every local ref there,
 	// so branch deletions and history rewrites reach the hosted copy.
-	cloneURL, hosted := serveTestGitHTTPSRepository(t, origin)
+	cloneURL, refreshHosted := serveTestGitHTTPSRepository(t, origin)
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		d.Logger = logger
 		d.SecretMoveClosureInterval = time.Hour
@@ -76,7 +77,7 @@ func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	push := func(commit string) string {
 		t.Helper()
 		delivery++
-		git("push", "-q", "--mirror", hosted)
+		refreshHosted()
 		// A body-signed delivery is keyed by its body (C0353), so each push
 		// differs the way a real provider's does.
 		body := []byte(`{"ref":"refs/heads/main","after":"` + commit + `","deleted":false,` +
@@ -182,12 +183,12 @@ func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	}
 
 	// Another branch brings the value back; a scan of main sees it there.
-	git("checkout", "-q", "-b", "copy")
+	runGit(exec.CommandContext(t.Context(), "git", "checkout", "-q", "-b", "copy"))
 	write("copy.env", "TOKEN="+leaked+"\n")
-	git("add", "copy.env")
-	git("commit", "-q", "-m", "copy the token")
-	branchCommit := git("rev-parse", "HEAD")
-	git("checkout", "-q", "main")
+	runGit(exec.CommandContext(t.Context(), "git", "add", "copy.env"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-m", "copy the token"))
+	branchCommit := runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD"))
+	runGit(exec.CommandContext(t.Context(), "git", "checkout", "-q", "main"))
 	second := push(leakCommit)
 	scanned(second)
 	f := view(leakID)
@@ -197,14 +198,14 @@ func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	firstCheck := *f.SecretMove.CheckedAt
 
 	// History rewritten: main starts again without the value, the branch is gone.
-	git("checkout", "-q", "--orphan", "rewritten")
-	git("rm", "-q", "-f", "app.env")
+	runGit(exec.CommandContext(t.Context(), "git", "checkout", "-q", "--orphan", "rewritten"))
+	runGit(exec.CommandContext(t.Context(), "git", "rm", "-q", "-f", "app.env"))
 	write("app.env", "APP=ledger\nSLACK_TOKEN=${secret.ledger/slack-bot-token}\n")
-	git("add", "app.env")
-	git("commit", "-q", "-m", "ledger config without the token")
-	git("branch", "-D", "main", "copy")
-	git("branch", "-m", "main")
-	third := push(git("rev-parse", "HEAD"))
+	runGit(exec.CommandContext(t.Context(), "git", "add", "app.env"))
+	runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-m", "ledger config without the token"))
+	runGit(exec.CommandContext(t.Context(), "git", "branch", "-D", "main", "copy"))
+	runGit(exec.CommandContext(t.Context(), "git", "branch", "-m", "main"))
+	third := push(runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")))
 	scanned(third)
 	f = view(leakID)
 	if len(f.SecretMove.HistoryResidue) != 0 || f.SecretMove.CheckedAt == nil || !f.SecretMove.CheckedAt.After(firstCheck) || f.SecretMove.RunID != third {

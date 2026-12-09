@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -51,26 +52,26 @@ func TestServedGitLabAndBitbucketSecretScanHooksOD3(t *testing.T) {
 	// Its smart-HTTPS URL ends in .git, as Bitbucket Cloud's html link plus
 	// ".git" does. The test grants only its own loopback host.
 	origin := filepath.Join(t.TempDir(), "payments.git")
-	gitRun := localFixtureGit(t, origin)
+	runGit := localFixtureGit(t, origin)
 	if err := os.MkdirAll(origin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	gitRun("init", "-q", "-b", "main")
-	gitRun("config", "user.email", "od3@example.test")
-	gitRun("config", "user.name", "od3")
+	runGit(exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "main"))
+	runGit(exec.CommandContext(t.Context(), "git", "config", "user.email", "od3@example.test"))
+	runGit(exec.CommandContext(t.Context(), "git", "config", "user.name", "od3"))
 	commit := func(branch string) string {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(origin, "BRANCH"), []byte(branch+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		gitRun("add", "BRANCH")
-		gitRun("commit", "-q", "-m", branch)
-		return gitRun("rev-parse", "HEAD")
+		runGit(exec.CommandContext(t.Context(), "git", "add", "BRANCH"))
+		runGit(exec.CommandContext(t.Context(), "git", "commit", "-q", "-F", "BRANCH"))
+		return runGit(exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD"))
 	}
 	mainSHA := commit("main")
-	gitRun("checkout", "-q", "-b", "feature")
+	runGit(exec.CommandContext(t.Context(), "git", "checkout", "-q", "-b", "feature"))
 	featureSHA := commit("feature")
-	gitRun("checkout", "-q", "main")
+	runGit(exec.CommandContext(t.Context(), "git", "checkout", "-q", "main"))
 	cloneURL := serveTestGitHTTPS(t, origin)
 	cloneHost := strings.TrimSuffix(cloneURL, "/payments.git")
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {

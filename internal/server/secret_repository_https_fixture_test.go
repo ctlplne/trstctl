@@ -23,23 +23,22 @@ func serveTestGitHTTPS(t *testing.T, source string) string {
 }
 
 // localFixtureGit runs the test's Git commands in its private working tree.
-func localFixtureGit(t *testing.T, dir string) func(...string) string {
+func localFixtureGit(t *testing.T, dir string) func(*exec.Cmd) string {
 	t.Helper()
-	return func(args ...string) string {
+	return func(cmd *exec.Cmd) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "git", args...) // #nosec G204 -- fixed Git tool and fixture-owned commands (CWE-78)
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
+			t.Fatalf("%s: %v %s", cmd, err, out)
 		}
 		return strings.TrimSpace(string(out))
 	}
 }
 
-// serveTestGitHTTPSRepository also returns the hosted bare repository's path,
-// so a test that commits after the first clone can push to it.
-func serveTestGitHTTPSRepository(t *testing.T, source string) (string, string) {
+// The returned function refreshes the hosted repository after the test writes
+// new commits or deletes branches in its source.
+func serveTestGitHTTPSRepository(t *testing.T, source string) (string, func()) {
 	t.Helper()
 	execPath, err := exec.Command("git", "--exec-path").Output() // #nosec G204 -- fixed local Git tool (CWE-78)
 	if err != nil {
@@ -63,5 +62,14 @@ func serveTestGitHTTPSRepository(t *testing.T, source string) (string, string) {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_SSL_CAINFO", ca)
-	return server.URL + "/payments.git", filepath.Join(hosted, "payments.git")
+	return server.URL + "/payments.git", func() {
+		t.Helper()
+		// The bare clone already has the test source as origin. Mirror exactly
+		// its refs, including deletions, before delivering the provider hook.
+		fetch := exec.CommandContext(t.Context(), "git", "fetch", "--quiet", "--prune", "origin", "+refs/*:refs/*")
+		fetch.Dir = filepath.Join(hosted, "payments.git")
+		if out, err := fetch.CombinedOutput(); err != nil {
+			t.Fatalf("refresh hosted test repository: %v %s", err, out)
+		}
+	}
 }
