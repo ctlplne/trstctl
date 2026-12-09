@@ -142,6 +142,23 @@ class UnitsTests(unittest.TestCase):
 
 
 class ShardTests(unittest.TestCase):
+    def test_sliced_work_is_spread_across_the_separate_execution_phase(self):
+        weights = {"a": 11, "b": 22, "c": 7, "d": 7, "e": 7, "f": 8}
+        owner, loads = shard.partition(weights, weights, 3, max_unit_seconds=10)
+        counts = [sum(lane == i and "#" in unit for unit, lane in owner.items()) for i in range(3)]
+        self.assertEqual(sorted(counts), [1, 2, 2])
+        self.assertTrue(shard.covers_exactly(weights, owner))
+        self.assertAlmostEqual(sum(loads), sum(weights.values()))
+        reverse, _ = shard.partition(list(reversed(weights)), weights, 3, max_unit_seconds=10)
+        self.assertEqual(owner, reverse)
+
+    def test_zero_duration_packages_share_the_compilation_work(self):
+        weights = {"suite": 1, **{f"library{i}": 0 for i in range(14)}}
+        owner, loads = shard.partition(weights, weights, 3)
+        self.assertEqual(sorted(list(owner.values()).count(i) for i in range(3)), [5, 5, 5])
+        self.assertTrue(shard.covers_exactly(weights, owner))
+        self.assertEqual(sum(loads), 1)
+
     def test_a_package_over_budget_becomes_slices_spread_over_shards(self):
         packages = ["p/big", "p/mid", "p/small", "p/new"]
         weights = {"p/big": 900.0, "p/mid": 300.0, "p/small": 10.0}

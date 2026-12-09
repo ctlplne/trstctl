@@ -5,9 +5,9 @@
 Reads `go list` package paths on stdin and prints the units of shard --shard of --shards, one per line. A unit is a
 package, or, for a package whose measured time exceeds --max-unit-seconds, one of K test slices written
 `<package>#<i>/<K>` (scripts/ci/go-test-units.py runs every K-th test of the package's sorted list from i), so one
-package can't hold a lane past its budget. Units are assigned longest-first to the shard with the least total weight
-(seconds from a measured CI run, in --weights); a package with no measured weight counts as the median, so a new
-package lands somewhere and is never dropped. Ties break by unit name, so every shard computes the same partition.
+package can't hold a lane past its budget. Slices and whole packages run in separate phases. Spread the slices
+among the lanes first, then balance whole packages by measured duration. Packages with no tests still add compile
+and coverage work. A new package counts as the median measured duration. Ties break deterministically.
 --selftest checks that the shards cover every package exactly once, whole or as all of its slices.
 """
 import argparse
@@ -35,10 +35,17 @@ def units_for(packages, weights, max_unit_seconds):
 def partition(packages, weights, shards, max_unit_seconds=0):
     units = units_for(packages, weights, max_unit_seconds)
     loads = [0.0] * shards
+    counts = [0] * shards
     owner = {}
-    for unit in sorted(units, key=lambda u: (-units[u], u)):
-        shard = min(range(shards), key=lambda i: (loads[i], i))
+    for unit in sorted(units, key=lambda u: ("#" not in u, -units[u], u)):
+        if "#" in unit or units[unit] == 0:
+            # Each slice requires its own instrumented run after the plain packages.
+            # A zero-second library has compilation work but no recorded test time.
+            shard = min(range(shards), key=lambda i: (counts[i], loads[i]))
+        else:
+            shard = min(range(shards), key=lambda i: (loads[i], counts[i]))
         owner[unit] = shard
+        counts[shard] += 1
         loads[shard] += units[unit]
     return owner, loads
 
