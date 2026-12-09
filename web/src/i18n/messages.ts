@@ -8949,6 +8949,30 @@ export const messages = {
     description: "Answer-first page description for /admin/system.",
   },
   "admin.system.currentAnswer": { defaultMessage: "Current answer", description: "Eyebrow above the current System health answer." },
+  "admin.system.refreshHealth": { defaultMessage: "Refresh health", description: "Read the live system probes again." },
+  "admin.system.serviceReadiness": { defaultMessage: "Service readiness", description: "Heading above the four control-plane dependency probes." },
+  "admin.system.serviceReady": { defaultMessage: "Ready", description: "A service passed its latest readiness probe." },
+  "admin.system.serviceUnavailable": { defaultMessage: "Unavailable", description: "A service failed its latest readiness probe." },
+  "admin.system.serviceDatabase": { defaultMessage: "PostgreSQL database", description: "Database readiness probe." },
+  "admin.system.serviceEventLog": { defaultMessage: "NATS event log", description: "JetStream readiness probe." },
+  "admin.system.serviceProjection": { defaultMessage: "Read model", description: "Ordered projection readiness probe." },
+  "admin.system.serviceSigner": { defaultMessage: "Signing service", description: "Isolated signer readiness probe." },
+  "admin.system.checkDatabase": {
+    defaultMessage: "Check that PostgreSQL is accepting connections from the control plane.",
+    description: "Database readiness recovery step.",
+  },
+  "admin.system.checkEventLog": {
+    defaultMessage: "Check that NATS is running and JetStream storage is available.",
+    description: "Event log readiness recovery step.",
+  },
+  "admin.system.checkProjection": {
+    defaultMessage: "Check the control-plane logs for the event sequence that stopped the read model.",
+    description: "Projection readiness recovery step.",
+  },
+  "admin.system.checkSigner": {
+    defaultMessage: "Check that the signer process is running and the control plane can reach it.",
+    description: "Signer readiness recovery step.",
+  },
   "admin.system.fixFirstIssue": { defaultMessage: "Fix first issue", description: "Primary action that opens the evidence for the first health issue." },
   "admin.system.healthChecking": { defaultMessage: "Checking system health", description: "Health summary while the minimal read is loading." },
   "admin.system.healthCheckingBody": {

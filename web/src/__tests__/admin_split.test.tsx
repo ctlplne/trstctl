@@ -377,6 +377,35 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "People and roles" })).toBeInTheDocument();
   });
 
+  it("identifies a stopped signer, rechecks it after restart and clears stale evidence on a failed read", async () => {
+    const user = userEvent.setup();
+    const readout = { signer_mode: "external", idempotency_results: { state: "complete" } };
+    apiMock.platformSystem
+      .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: false, error: "private transport detail" }] })
+      .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: true }] })
+      .mockRejectedValueOnce(new Error("private transport detail"));
+
+    renderAt("/admin/system");
+    await screen.findByRole("heading", { name: "1 issue needs attention" });
+    await user.click(screen.getByRole("button", { name: "Fix first issue" }));
+    const checks = await screen.findByRole("region", { name: "Service readiness" });
+    expect(within(checks).getByText("Signing service")).toBeVisible();
+    expect(within(checks).getByText("Unavailable")).toBeVisible();
+    expect(within(checks).getByText(/check that the signer process is running/i)).toBeVisible();
+    expect(screen.queryByText("private transport detail")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Refresh health" }));
+    await screen.findByRole("heading", { name: "Core services are ready" });
+    expect(within(screen.getByRole("region", { name: "Service readiness" })).getByText("Ready")).toBeVisible();
+    expect(screen.queryByText(/check that the signer process is running/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fix first issue" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh health" }));
+    await screen.findByRole("heading", { name: "System health is unknown" });
+    expect(screen.queryByRole("region", { name: "Service readiness" })).not.toBeInTheDocument();
+    expect(screen.queryByText("private transport detail")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
   it("answers system health first and loads exact evidence only when the operator asks", async () => {
     const user = userEvent.setup();
     const view = renderAt("/admin/system");

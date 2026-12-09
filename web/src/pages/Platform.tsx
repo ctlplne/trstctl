@@ -25,6 +25,7 @@ import {
   type SystemReadout,
   type DRPosture,
 } from "@/lib/api";
+import type { MessageKey } from "@/i18n/messages";
 import { optionalApiCall } from "@/lib/optionalApi";
 import { ManagedTenantProvisioning } from "@/pages/platform/ManagedTenantProvisioning";
 import { ProviderAccessConsentPanel } from "@/components/ProviderAccessConsentPanel";
@@ -208,6 +209,8 @@ export function AdminSystem() {
   useEffect(() => {
     let active = true;
     setProtectionLoading(true);
+    setProtectionError(null);
+    setSystemReadout(null);
     api
       .platformSystem()
       .then((readout) => {
@@ -271,7 +274,7 @@ export function AdminSystem() {
         : t("admin.system.healthIssuesBody");
 
   function openFirstIssue() {
-    const target = protectionError ? "checks" : dependencyIssues.length > 0 || deliveryIssues > 0 ? "dependencies" : "configuration";
+    const target = dependencyIssues.length > 0 || deliveryIssues > 0 ? "dependencies" : "configuration";
     setOpen((current) => ({ ...current, [target]: true }));
     window.setTimeout(() => document.getElementById(`admin-system-${target}-summary`)?.focus(), 0);
   }
@@ -297,9 +300,14 @@ export function AdminSystem() {
           </h2>
           <p className="max-w-3xl text-sm text-muted-foreground">{healthBody}</p>
         </div>
-        <div>
-          <Button type="button" onClick={openFirstIssue}>
-            {t("admin.system.fixFirstIssue")}
+        <div className="flex flex-wrap gap-2">
+          {issueCount > 0 && !protectionLoading && !protectionError ? (
+            <Button type="button" onClick={openFirstIssue}>
+              {t("admin.system.fixFirstIssue")}
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" disabled={protectionLoading} onClick={() => setSystemAttempt((attempt) => attempt + 1)}>
+            {protectionError ? t("admin.system.tryAgain") : t("admin.system.refreshHealth")}
           </Button>
         </div>
       </section>
@@ -322,9 +330,6 @@ export function AdminSystem() {
               <div role="alert" className="rounded-control border border-destructive/30 bg-destructive/10 p-3 text-sm">
                 <p className="font-semibold text-destructive">{t("admin.system.healthUnknown")}</p>
                 <p className="mt-1 text-muted-foreground">{t("admin.system.healthUnknownBody")}</p>
-                <Button type="button" variant="outline" className="mt-3" onClick={() => setSystemAttempt((attempt) => attempt + 1)}>
-                  {t("admin.system.tryAgain")}
-                </Button>
               </div>
             ) : null}
             {systemReadout ? (
@@ -385,6 +390,27 @@ export function AdminSystem() {
           onToggle={(value) => setOpen((current) => ({ ...current, dependencies: value }))}
         >
           <div className="grid gap-6">
+            {dependencies.length > 0 ? (
+              <section className="grid gap-3" aria-labelledby="dependency-readiness-heading">
+                <h2 id="dependency-readiness-heading" className="text-title font-semibold">
+                  {t("admin.system.serviceReadiness")}
+                </h2>
+                <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                  {dependencies.map((dependency) => {
+                    const copy = dependencyMessages.get(dependency.name);
+                    return (
+                      <div key={dependency.name} className="rounded-control border border-border p-3">
+                        <dt className="font-medium">{copy ? t(copy.labelKey) : dependency.name}</dt>
+                        <dd className={dependency.ready ? "text-status-success" : "text-status-warning"}>
+                          {dependency.ready ? t("admin.system.serviceReady") : t("admin.system.serviceUnavailable")}
+                        </dd>
+                        {!dependency.ready && copy ? <dd className="mt-1 text-muted-foreground">{t(copy.recoveryKey)}</dd> : null}
+                      </div>
+                    );
+                  })}
+                </dl>
+              </section>
+            ) : null}
             <DRPosturePanel posture={drPosture} error={drError} formatPolicy={formatPolicy} />
             {open.dependencies ? <UpgradePreflightPanel /> : null}
 
@@ -848,6 +874,13 @@ function SystemDisclosure({
     </details>
   );
 }
+
+const dependencyMessages = new Map<string, { labelKey: MessageKey; recoveryKey: MessageKey }>([
+  ["db", { labelKey: "admin.system.serviceDatabase", recoveryKey: "admin.system.checkDatabase" }],
+  ["nats", { labelKey: "admin.system.serviceEventLog", recoveryKey: "admin.system.checkEventLog" }],
+  ["projection", { labelKey: "admin.system.serviceProjection", recoveryKey: "admin.system.checkProjection" }],
+  ["signer", { labelKey: "admin.system.serviceSigner", recoveryKey: "admin.system.checkSigner" }],
+]);
 
 function SystemCheck({ label, value, issue }: { label: string; value: string; issue: boolean }) {
   return (

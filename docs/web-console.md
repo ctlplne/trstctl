@@ -951,9 +951,12 @@ offers requeue only for failed delivery. Toasts report real success and failure.
   offboarding, and JIT sessions. Its SSO disclosure shows the current session's
   exact sign-in subject so an operator can bind SCIM `userName` or `externalId`
   to that value before provisioning. **System health** (`/admin/system`) answers
-  whether the control plane is securely configured, then keeps exact checks,
-  configuration evidence, dependency health, and exceptions available on demand; it is the
-  read-only packaging, tenant, transport, scale, and support disclosure; and
+  whether the control plane is securely configured. Open **Dependency health** to
+  see the readiness of PostgreSQL, NATS, the read model and the signer. After
+  restoring a service, select **Refresh health** to run the probes again. A failed
+  read clears the previous results and offers **Try again**. Configuration
+  evidence, exceptions, packaging, tenant, transport, scale and support details
+  remain available on demand.
   **Plan and license** (`/admin/editions`) answers which signed features are enabled
   and when the license expires, with one **Add license** operator guide. Signature
   verification, the exact feature table, and entitlement evidence start closed.
