@@ -24,15 +24,22 @@ func (s *Store) WithCertificateProjectionOrderTx(ctx context.Context, tx pgx.Tx,
 	if sequence > math.MaxInt64 {
 		return errors.New("store: certificate projection sequence exceeds PostgreSQL bigint")
 	}
-	var scoped bool
+	// Materialize the previous settings before setting either value. A scope
+	// mismatch yields no row, so it changes neither setting.
 	var previous, previousTenant string
-	if err := tx.QueryRow(ctx, `SELECT current_setting('trstctl.tenant_id',true)::uuid=$1::uuid,coalesce(current_setting('trstctl.certificate_projection_sequence',true),''),coalesce(current_setting('trstctl.certificate_projection_tenant',true),'')`, tenantID).Scan(&scoped, &previous, &previousTenant); err != nil {
-		return err
-	}
-	if !scoped {
+	err = tx.QueryRow(ctx, `WITH prior AS MATERIALIZED (
+		SELECT coalesce(current_setting('trstctl.certificate_projection_sequence', true), '') AS sequence,
+		       coalesce(current_setting('trstctl.certificate_projection_tenant', true), '') AS tenant
+		WHERE current_setting('trstctl.tenant_id', true)::uuid = $1::text::uuid
+	)
+	SELECT sequence, tenant,
+	       set_config('trstctl.certificate_projection_sequence', $2, true),
+	       set_config('trstctl.certificate_projection_tenant', $1, true)
+	FROM prior`, tenantID, strconv.FormatUint(sequence, 10)).Scan(&previous, &previousTenant, nil, nil)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return errors.New("store: certificate projection tenant differs from transaction scope (AN-1)")
 	}
-	if _, err := tx.Exec(ctx, `SELECT set_config('trstctl.certificate_projection_sequence',$1,true),set_config('trstctl.certificate_projection_tenant',$2,true)`, strconv.FormatUint(sequence, 10), tenantID); err != nil {
+	if err != nil {
 		return err
 	}
 	defer func() {

@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -83,6 +84,55 @@ func TestAdmissionChecksAreOneRoundTripEach(t *testing.T) {
 			}
 			return s.RequireKeyStateOwnerTx(owned, tx, tenantA, store.KeyStateShared)
 		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Nested projection scopes must restore their predecessor even when the inner
+// event returns an error. Opening a scope needs one request to PostgreSQL.
+func TestCertificateProjectionOrderScopeRoundTrips(t *testing.T) {
+	s, tracer := tracedStore(t)
+	ctx := t.Context()
+	fault := errors.New("stop inner projection")
+	err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		scope := func(wantTenant, wantSequence string) {
+			t.Helper()
+			var tenant, sequence string
+			err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('trstctl.certificate_projection_tenant',true),''),
+				coalesce(current_setting('trstctl.certificate_projection_sequence',true),'')`).Scan(&tenant, &sequence)
+			if err != nil || tenant != wantTenant || sequence != wantSequence {
+				t.Fatalf("projection scope = (%q, %q), want (%q, %q): %v", tenant, sequence, wantTenant, wantSequence, err)
+			}
+		}
+		scope("", "")
+		tracer.take()
+		err := s.WithCertificateProjectionOrderTx(ctx, tx, tenantA, 43, func() error {
+			if calls := tracer.take(); len(calls) != 1 {
+				t.Errorf("opening a projection scope used %d PostgreSQL requests, want one", len(calls))
+			}
+			scope(tenantA, "43")
+			err := s.WithCertificateProjectionOrderTx(ctx, tx, tenantB, 44, func() error {
+				t.Error("projection entered another tenant's scope")
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), "tenant differs from transaction scope") {
+				t.Fatalf("different tenant projection scope: %v", err)
+			}
+			scope(tenantA, "43")
+			err = s.WithCertificateProjectionOrderTx(ctx, tx, tenantA, 44, func() error {
+				scope(tenantA, "44")
+				return fault
+			})
+			if !errors.Is(err, fault) {
+				t.Fatalf("inner projection error: %v", err)
+			}
+			scope(tenantA, "43")
+			return nil
+		})
+		scope("", "")
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
