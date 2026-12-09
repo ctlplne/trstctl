@@ -105,8 +105,26 @@ func TestServedAgentCSRPendingKeepsExactRequestRecoverable(t *testing.T) {
 	}
 	defer key.Destroy()
 	request := &transport.SignJobCSRRequest{JobID: job.JobID, Attempt: job.Attempt, CSRDER: key.CSRDER}
+	var intent RelayDeployIntent
+	if err := json.Unmarshal(job.Payload, &intent); err != nil {
+		t.Fatal(err)
+	}
+	// The dispatch transaction can publish the host job just before releasing
+	// its identity fence. Exercise that window using two real connections.
+	if err := h.store.WithIdentityIssuanceFence(ctx, h.tenant, intent.IdentityID, func(context.Context) error {
+		response, busy := h.client.SignJobCSR(ctx, request)
+		if _, ok := transport.CSRAdmissionRetryDelay(busy); response != nil || !ok || upstream.calls.Load() != 0 {
+			t.Errorf("contended signing must report pre-issuer admission: response=%t error=%v", response != nil, busy)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
 	response, pendingErr := h.client.SignJobCSR(ctx, request)
+	if _, busy := transport.CSRAdmissionRetryDelay(pendingErr); busy {
+		t.Fatal("a submitted external order was reported as pre-issuer contention")
+	}
 	t.Logf("first signing response: code=%s elapsed=%s", status.Code(pendingErr), time.Since(start))
 	if response != nil || pendingErr == nil || upstream.calls.Load() != 0 {
 		t.Fatal("unstarted external worker produced a certificate or provider call")

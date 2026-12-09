@@ -92,7 +92,7 @@ func (d *issuanceDispatcher) underAgentJobIssuanceFence(
 	if errors.Is(err, store.ErrIdentityIssuanceBusy) {
 		// A previous call or lifecycle decision still holds this identity's
 		// fence. Preserve the request until it finishes, then recheck authority.
-		return nil, transport.CSRPendingError()
+		return nil, transport.CSRAdmissionBusyError()
 	}
 	if err != nil {
 		return nil, err

@@ -128,7 +128,7 @@ func runHostReprotect(ctx context.Context, ch Channel, client *http.Client, prof
 		if tpmHeld {
 			certPEM, chainPEM, fingerprint, err = signTPMReprotectCSR(ctx, ch, rollback, hostTPM, job, intent, csrDER, claim != nil)
 		} else {
-			certPEM, chainPEM, fingerprint, err = signHostCSR(ctx, signer, job, csrDER, claim != nil)
+			certPEM, chainPEM, fingerprint, err = signHostCSR(ctx, signer, job, csrDER, csrRetryPolicy{maintained: claim != nil})
 		}
 		if err == nil {
 			err = rollback.RecordReprotectCertificate(intent.Connector, intent.TargetID, intent.ReprotectJobID,
@@ -287,7 +287,7 @@ func signTPMReprotectCSR(ctx context.Context, ch Channel, rollback *HostRollback
 		log.Printf("trstctl-agent: job %d attempt %d: host key TPM attestation: %v", job.JobID, job.Attempt, err)
 		return nil, nil, "", err
 	}
-	return signHostCSRWithKeyAttestation(ctx, attested, job, csrDER, attestation, maintained)
+	return signHostCSRWithKeyAttestation(ctx, attested, job, csrDER, attestation, csrRetryPolicy{maintained: maintained})
 }
 
 // tpmKeyFileMatches reports whether the TSS2 key file's public key, read

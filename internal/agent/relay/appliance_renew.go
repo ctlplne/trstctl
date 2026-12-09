@@ -226,7 +226,7 @@ func signApplianceRequest(ctx context.Context, ch Channel, signer CSRSigner, job
 		report(ctx, ch, job, OutcomeFailed, "the appliance returned no certificate request")
 		return nil, nil, "", false
 	}
-	certPEM, chainPEM, fingerprint, err := signHostCSR(ctx, signer, job, block.Bytes, maintained)
+	certPEM, chainPEM, fingerprint, err := signHostCSR(ctx, signer, job, block.Bytes, csrRetryPolicy{maintained: maintained})
 	if err != nil {
 		if transport.IsCSRValidityRefusal(err) {
 			report(ctx, ch, job, OutcomeFailed, transport.CSRValidityRefusalDetail)
@@ -267,7 +267,7 @@ func recoverInstalledApplianceCertificate(ctx context.Context, ch Channel, job J
 		report(ctx, ch, job, OutcomeFailed, "the appliance's object for this renewal holds no readable certificate")
 		return nil, nil, "", false
 	}
-	certPEM, chainPEM, fingerprint, err := callJobSigner(ctx, maintained, func(callCtx context.Context) ([]byte, []byte, string, error) {
+	certPEM, chainPEM, fingerprint, err := callJobSigner(ctx, csrRetryPolicy{maintained: maintained}, func(callCtx context.Context) ([]byte, []byte, string, error) {
 		return recoverer.RecoverJobCertificate(callCtx, job.JobID, job.Attempt, block.Bytes)
 	})
 	if err != nil {

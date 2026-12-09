@@ -52,7 +52,7 @@ func (c *controlledRenewalChannel) SignJobCSR(ctx context.Context, job int64, at
 // Exercise the real locked subject key and file connector. The allowlisted
 // subprocess is the test binary, not a Caddy service qualification.
 func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
-	for _, mode := range []string{"late-success", "transport-recovery", "claim-lost-during-signing", "claim-lost-before-install", "cancelled", "permanent-refusal", "profile-validity-refusal", "external-pending"} {
+	for _, mode := range []string{"late-success", "transport-recovery", "claim-lost-during-signing", "claim-lost-before-install", "cancelled", "permanent-refusal", "profile-validity-refusal", "external-pending", "external-admission-busy"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
@@ -92,6 +92,9 @@ func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
 					return nil, nil, "", ctx.Err()
 				}
 				if call == 1 && mode != "claim-lost-before-install" {
+					if mode == "external-admission-busy" {
+						return nil, nil, "", transport.CSRAdmissionBusyError()
+					}
 					if mode == "transport-recovery" {
 						return nil, nil, "", status.Error(codes.Unavailable, "lost reply")
 					}
@@ -110,7 +113,7 @@ func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
 				return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), crypto.SHA256Hex(der), err
 			}
 			intent := relay.DeployIntent{Connector: "caddy", Target: "pending-host", SubjectCommonName: "pending.example.test", TargetConfig: renewTargetConfig(t, certPath, keyPath)}
-			if mode == "external-pending" {
+			if mode == "external-pending" || mode == "external-admission-busy" {
 				intent.IssuingAuthoritySource = "external"
 			}
 			c.jobs = []relay.Job{renewJob(t, intent)}
@@ -140,7 +143,7 @@ func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
 			if mode == "external-pending" && (ctx.Err() != nil || len(c.reports) != 1 || c.reports[0].outcome != relay.OutcomeFailed) {
 				t.Fatalf("external CA pending work was not released as a failed attempt: context=%v reports=%+v", ctx.Err(), c.reports)
 			}
-			wantInstalled := mode == "late-success" || mode == "transport-recovery"
+			wantInstalled := mode == "late-success" || mode == "transport-recovery" || mode == "external-admission-busy"
 			if wantInstalled {
 				if executed != 1 || c.signCalls != 2 || extensions.Load() < 3 {
 					t.Fatalf("executed=%d sign calls=%d extensions=%d", executed, c.signCalls, extensions.Load())

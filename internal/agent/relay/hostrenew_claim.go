@@ -115,16 +115,36 @@ func retryableClaimTransport(err error) bool {
 	}
 }
 
-func signHostCSR(ctx context.Context, signer CSRSigner, job Job, csr []byte, maintained bool) ([]byte, []byte, string, error) {
-	return callJobSigner(ctx, maintained, func(callCtx context.Context) ([]byte, []byte, string, error) {
+// A maintained host claim can retry local contention before any issuer is
+// called. External orders already in progress return to the durable job.
+type csrRetryPolicy struct {
+	maintained    bool
+	admissionOnly bool
+}
+
+func (p csrRetryPolicy) delay(err error) (time.Duration, bool) {
+	if !p.maintained {
+		return 0, false
+	}
+	if p.admissionOnly {
+		return transport.CSRAdmissionRetryDelay(err)
+	}
+	if delay, pending := transport.CSRPendingRetryDelay(err); pending {
+		return delay, true
+	}
+	return time.Second, retryableClaimTransport(err)
+}
+
+func signHostCSR(ctx context.Context, signer CSRSigner, job Job, csr []byte, policy csrRetryPolicy) ([]byte, []byte, string, error) {
+	return callJobSigner(ctx, policy, func(callCtx context.Context) ([]byte, []byte, string, error) {
 		return signer.SignJobCSR(callCtx, job.JobID, job.Attempt, csr)
 	})
 }
 
 // signHostCSRWithKeyAttestation is signHostCSR for a TPM-held key, with the
 // TPM's attestation of it (TPM-O1).
-func signHostCSRWithKeyAttestation(ctx context.Context, signer AttestedCSRSigner, job Job, csr, attestation []byte, maintained bool) ([]byte, []byte, string, error) {
-	return callJobSigner(ctx, maintained, func(callCtx context.Context) ([]byte, []byte, string, error) {
+func signHostCSRWithKeyAttestation(ctx context.Context, signer AttestedCSRSigner, job Job, csr, attestation []byte, policy csrRetryPolicy) ([]byte, []byte, string, error) {
+	return callJobSigner(ctx, policy, func(callCtx context.Context) ([]byte, []byte, string, error) {
 		return signer.SignJobCSRWithKeyAttestation(callCtx, job.JobID, job.Attempt, csr, attestation)
 	})
 }
@@ -132,20 +152,17 @@ func signHostCSRWithKeyAttestation(ctx context.Context, signer AttestedCSRSigner
 // callJobSigner makes one signing call, and while the job's claim is
 // maintained retries a pending answer or a transport failure until the call
 // settles or the claim's context ends.
-func callJobSigner(ctx context.Context, maintained bool, call func(context.Context) ([]byte, []byte, string, error)) ([]byte, []byte, string, error) {
+func callJobSigner(ctx context.Context, policy csrRetryPolicy, call func(context.Context) ([]byte, []byte, string, error)) ([]byte, []byte, string, error) {
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		cert, chain, fingerprint, err := call(callCtx)
 		cancel()
-		if err == nil || !maintained || ctx.Err() != nil {
+		if err == nil || ctx.Err() != nil {
 			return cert, chain, fingerprint, err
 		}
-		delay, pending := transport.CSRPendingRetryDelay(err)
-		if !pending {
-			if !retryableClaimTransport(err) {
-				return nil, nil, "", err
-			}
-			delay = time.Second
+		delay, retry := policy.delay(err)
+		if !retry {
+			return nil, nil, "", err
 		}
 		if !waitHostRenew(ctx, delay) {
 			return nil, nil, "", ctx.Err()

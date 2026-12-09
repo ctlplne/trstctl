@@ -1107,22 +1107,22 @@ queued against an older revision. Existing unassigned host jobs remain held; rev
 the destination assignment and recover those jobs explicitly before relying on
 unattended renewal. Rollback stays with the host holding the verified predecessor.
 
-If the external CA is still processing a host request, the agent keeps its locked
-key and repeats the identical CSR on the same job attempt. It extends that claim
-while waiting and confirms it again before installation. A lost claim or operator
-cancellation stops the attempt; an explicit signing refusal is not retried.
-Temporary transport failures can retry the same request while the claim remains
-valid. No new key is generated for a pending response.
+When the control plane is still scheduling a renewal for the same identity,
+the agent holds its job claim and retries the identical certificate signing
+request (CSR). Once the outbox owns an external CA order that is still pending, the
+agent reports the pending attempt. The outbox continues the order. The next
+attempt uses the same CSR and the subject key saved in the encrypted host
+ledger. A claim loss, cancellation or explicit signing refusal stops the attempt.
+The agent confirms its claim again before it installs the certificate.
 
 The agent executes one claimed job at a time while continuing to heartbeat.
 Host renewal is bounded to ten minutes, and a job may use at most half the agent
 certificate's remaining life. The agent finishes or cancels that job before
 rotating its own channel identity, so its result receipt uses the same identity
-as the authenticated connection. Individual signing calls wait at most 45 seconds;
-pending responses request a one-second retry. Both the control plane and agent
-must support this pending-response contract. A process restart cannot recover a
-subject key that existed only in locked memory; check the certificate inventory
-and revoke any unused issued leaf before recovering an abandoned attempt.
+as the authenticated connection. Individual signing calls wait at most 45 seconds.
+A control plane that can identify scheduling contention requests a one-second
+retry. If the saved host key is unavailable after a restart, inspect the
+certificate inventory and revoke any unused issued leaf before recovering the job.
 
 Disabling lifecycle actions pauses queued host issuance and renewal as well as
 deployment jobs. This also covers older host jobs grouped by identity. Re-enabling
