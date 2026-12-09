@@ -62,28 +62,9 @@ func TestCertificateIssuanceLookupsUseIndexWithGenericPlan(t *testing.T) {
 			continue
 		}
 		lookups++
-		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode=force_generic_plan"); err != nil {
-				return err
-			}
-			if _, err := tx.Conn().Prepare(ctx, "issuance_lookup_test", statement); err != nil {
-				return err
-			}
-			rows, err := tx.Query(ctx, "EXPLAIN EXECUTE issuance_lookup_test('"+tenantA+"', '"+key+"')")
-			if err != nil {
-				return err
-			}
-			lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if err != nil {
-				return err
-			}
-			plan := strings.Join(lines, "\n")
-			if !strings.Contains(plan, "certificates_issuance_idempotency_idx") {
-				t.Errorf("issuance lookup misses its index under a generic plan:\n%s", plan)
-			}
-			return tx.Conn().Deallocate(ctx, "issuance_lookup_test")
-		}); err != nil {
-			t.Fatal(err)
+		plan := explainIssuedLookup(t, s, statement, key)
+		if !strings.Contains(plan, "certificates_issuance_idempotency_idx") {
+			t.Errorf("issuance lookup misses its index under a generic plan:\n%s", plan)
 		}
 	}
 	if lookups != 3 {
@@ -108,4 +89,94 @@ func TestCertificateIssuanceLookupsUseIndexWithGenericPlan(t *testing.T) {
 	if err != nil || len(certs) != 2 {
 		t.Fatalf("issuance list returned %d records for shared key, err=%v", len(certs), err)
 	}
+}
+
+func TestIssuanceDeliveryLookupRejectsAmbiguousReceiverKeys(t *testing.T) {
+	ctx := t.Context()
+	s, trace := tracedStore(t)
+	seedTwoTenants(t, s)
+	const id = "c3060000-0000-4000-8000-000000000002"
+	const key = "retained-command"
+	const receiverKey = "transition:" + key
+	payload := []byte(`{"identity_id":"` + id + `","to":"issued"}`)
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key,status)
+			SELECT $1,'ca.issue','{}','old-'||n,'delivered' FROM generate_series(1,16384) n`, tenantA)
+		if err != nil {
+			return err
+		}
+		return s.AppendIdentityTransitionTx(ctx, tx, tenantA, store.IdentityTransition{
+			IdentityID: id, Seq: 1, FromState: "requested", ToState: "issued", EventType: "identity.issued", IdempotencyKey: key, OccurredAt: time.Now(),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	insertReceipt := func(tenant, destination, status string) {
+		t.Helper()
+		if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key,status) VALUES ($1,$2,$3,$4,$5)`, tenant, destination, payload, receiverKey, status)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertReceipt(tenantB, "ca.issue", "failed")
+	insertReceipt(tenantA, "ca.issue", "delivered")
+	if _, err := s.SystemPool().Exec(ctx, "ANALYZE outbox"); err != nil {
+		t.Fatal(err)
+	}
+	trace.take()
+	result, err := s.GetIdentityIssuanceResult(ctx, tenantA, id, key)
+	if err != nil || result.Delivery == nil || result.Delivery.Status != "delivered" {
+		t.Fatalf("sole tenant receipt = %+v, err = %v", result.Delivery, err)
+	}
+	var deliveryQueries int
+	for _, statement := range trace.take() {
+		if !strings.Contains(statement, "FROM outbox") {
+			continue
+		}
+		deliveryQueries++
+		plan := explainIssuedLookup(t, s, statement, receiverKey)
+		if !strings.Contains(plan, "outbox_receiver_key_idx") {
+			t.Errorf("exact receiver lookup misses its history index:\n%s", plan)
+		}
+	}
+	if deliveryQueries != 1 {
+		t.Fatalf("explained %d receiver lookups, want 1", deliveryQueries)
+	}
+	insertReceipt(tenantA, "ca.issue", "failed")
+	result, err = s.GetIdentityIssuanceResult(ctx, tenantA, id, key)
+	if !errors.Is(err, store.ErrIdempotencyConflict) || result.Delivery != nil {
+		t.Errorf("conflicting delivery states returned receipt %+v, err = %v", result.Delivery, err)
+	}
+}
+
+// The statements come from the actual reader. The tenant and keys in EXECUTE
+// are constants supplied by these tests.
+func explainIssuedLookup(t *testing.T, s *store.Store, statement, key string) string {
+	t.Helper()
+	ctx := t.Context()
+	var plan string
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode=force_generic_plan"); err != nil {
+			return err
+		}
+		if _, err := tx.Conn().Prepare(ctx, "issued_lookup", statement); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS) EXECUTE issued_lookup('"+tenantA+"', '"+key+"')")
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		plan = strings.Join(lines, "\n")
+		return tx.Conn().Deallocate(ctx, "issued_lookup")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Log(plan)
+	return plan
 }

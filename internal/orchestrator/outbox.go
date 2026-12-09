@@ -670,16 +670,22 @@ func (o *Outbox) EnqueueIfAbsent(ctx context.Context, tx pgx.Tx, e Entry) (inser
 	// the outbox itself as the post-response-cache idempotency authority.
 	var destination, existingLane, existingRole, existingAgentID string
 	var existingID int64
+	var duplicate bool
 	var payload []byte
 	if err := tx.QueryRow(ctx,
-		`SELECT id, destination, payload, COALESCE(NULLIF(effect_lane, ''), destination),
-		        COALESCE(required_agent_role, ''), COALESCE(required_agent_id::text, '')
-		   FROM outbox
-		  WHERE tenant_id = $1 AND idempotency_key = $2
-		  ORDER BY id
+		`SELECT o.id, o.destination, o.payload, COALESCE(NULLIF(o.effect_lane, ''), o.destination),
+		        COALESCE(o.required_agent_role, ''), COALESCE(o.required_agent_id::text, ''),
+		        EXISTS (SELECT 1 FROM outbox other
+		                WHERE other.tenant_id = $1 AND other.idempotency_key = $2 AND other.id <> o.id)
+		   FROM outbox o
+		  WHERE o.tenant_id = $1 AND o.idempotency_key = $2
+		  ORDER BY o.id
 		  LIMIT 1`,
-		e.TenantID, e.IdempotencyKey).Scan(&existingID, &destination, &payload, &existingLane, &existingRole, &existingAgentID); err != nil {
+		e.TenantID, e.IdempotencyKey).Scan(&existingID, &destination, &payload, &existingLane, &existingRole, &existingAgentID, &duplicate); err != nil {
 		return false, fmt.Errorf("orchestrator: load enqueue-if-absent outbox replay: %w", err)
+	}
+	if duplicate {
+		return false, fmt.Errorf("%w: outbox replay found duplicate receiver keys", store.ErrIdempotencyConflict)
 	}
 	if (e.ReservedID != 0 && existingID != e.ReservedID) ||
 		destination != e.Destination || existingLane != lane || !bytes.Equal(payload, e.Payload) ||

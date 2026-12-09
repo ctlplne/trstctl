@@ -8,6 +8,41 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestOutboxReceiverKeyIndexUpgradesLongAndDuplicateHistory(t *testing.T) {
+	ctx := t.Context()
+	prefix, target := splitMigrationsAtVersion(t, 603)
+	if !target.noTx {
+		t.Fatal("the retained outbox index requires a concurrent build")
+	}
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	var key string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(gen_random_uuid()::text, '') FROM generate_series(1,256)`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	for _, tenant := range []string{tenantA, tenantB} {
+		if _, err := pool.Exec(ctx, `INSERT INTO tenants (tenant_id,name) VALUES ($1,'outbox upgrade')`, tenant); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO outbox (tenant_id,destination,idempotency_key,payload)
+			VALUES ($1,'ca.issue',$2,'{}'), ($1,'webhook',$2,'{}')`, tenant, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target, target})
+	for _, tenant := range []string{tenantA, tenantB} {
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2`,
+			tenant, key).Scan(&count); err != nil || count != 2 {
+			t.Fatalf("retained receiver keys = %d, err = %v", count, err)
+		}
+	}
+}
+
 func TestCertificateBindingIndexesUpgradeRetainedLongKeys(t *testing.T) {
 	ctx := t.Context()
 	prefix, target := splitMigrationsAtVersion(t, 600)

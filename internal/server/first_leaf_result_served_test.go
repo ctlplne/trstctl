@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -190,6 +192,24 @@ func TestServedFirstLeafResultIsExactPendingIdempotentAndReplayable(t *testing.T
 		t.Fatal("conflicting public result appended an event")
 	}
 
+	// Keep the valid issued certificate and introduce conflicting historical
+	// delivery evidence. The operator must see the ambiguity before any retry.
+	if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(t.Context(), `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, status)
+			SELECT tenant_id, destination, payload, idempotency_key, 'failed' FROM outbox
+			WHERE tenant_id=$1 AND idempotency_key=$2`, h.tenant, "transition:"+transitionKey)
+		if err == nil && tag.RowsAffected() != 1 {
+			return fmt.Errorf("expected one original delivery, found %d", tag.RowsAffected())
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, ambiguous := secretsReq(t, h, http.MethodGet, path, token, nil)
+	if status != http.StatusConflict || !bytes.Contains(ambiguous, []byte("the issuance result is ambiguous")) ||
+		bytes.Contains(ambiguous, []byte("BEGIN CERTIFICATE")) {
+		t.Fatalf("ambiguous delivery read = %d %s", status, ambiguous)
+	}
 }
 
 func TestServedFirstLeafResultRequiresExactTenantIdentityAndReadAuthority(t *testing.T) {

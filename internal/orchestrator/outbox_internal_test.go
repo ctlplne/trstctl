@@ -175,6 +175,15 @@ func TestOutboxEnqueueIfAbsentRejectsCrossSubsystemAndPayloadCollisions(t *testi
 			t.Fatalf("changed %s conflict lacks safe command identity: %#v", label, commandConflict)
 		}
 	}
+
+	// A retained duplicate makes the replay ambiguous even when the first
+	// command matches the caller exactly.
+	duplicate := first
+	duplicate.Destination = "different.receiver"
+	enqueue(t, s, ob, duplicate)
+	if inserted, err := apply(first); inserted || !errors.Is(err, store.ErrIdempotencyConflict) {
+		t.Fatalf("ambiguous retained command replay = (%v, %v), want conflict", inserted, err)
+	}
 }
 
 // required_agent_role is executable routing state, not enqueue-only metadata.

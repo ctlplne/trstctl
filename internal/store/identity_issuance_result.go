@@ -70,13 +70,18 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 		var delivery IdentityIssuanceDelivery
 		var destination string
 		var payload []byte
-		err = tx.QueryRow(ctx, `SELECT status,attempts,destination,payload
-			FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2`,
-			tenantID, "transition:"+requestKey).Scan(&delivery.Status, &delivery.Attempts, &destination, &payload)
+		var matches int
+		err = tx.QueryRow(ctx, `SELECT status, attempts, destination, payload, count(*) OVER ()
+			FROM (SELECT status, attempts, destination, payload FROM outbox
+			      WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 2) AS receipts`,
+			tenantID, "transition:"+requestKey).Scan(&delivery.Status, &delivery.Attempts, &destination, &payload, &matches)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		if err == nil {
+			if matches != 1 {
+				return ErrIdempotencyConflict
+			}
 			var command struct {
 				IdentityID string `json:"identity_id"`
 				To         string `json:"to"`
