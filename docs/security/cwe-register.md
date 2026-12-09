@@ -1216,7 +1216,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `clients/signing/cmd/trstctl-ksp-register/cng_windows.go:76` | NTSTATUS and SECURITY_STATUS are 32-bit values |
+| `clients/signing/cmd/trstctl-ksp-register/cng_windows.go:81` | NTSTATUS and SECURITY_STATUS are 32-bit values |
 | `clients/signing/ksp/module.go:369` | RSA and P-256 key sizes fit 32 bits |
 | `clients/signing/ksp/module.go:631` | RSA sizes fit 32 bits |
 | `clients/signing/ksp/module.go:722` | a signature length fits 32 bits |
