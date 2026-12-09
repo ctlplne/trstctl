@@ -583,12 +583,13 @@ func TestApplyDesiredTrustBundleRetriesAnUpdateConflict(t *testing.T) {
 	inner := f.api.handler()
 	var puts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The watch worker may also PUT /status for this object. Inject the
-		// conflict only into the rollout update whose retry we assert below.
+		// Advance the live resourceVersion between the rollout's read and PUT.
+		// The API itself rejects the stale version. A retry must reread the
+		// operator's annotation and preserve it when updating the rollout.
 		if r.Method == http.MethodPut && r.URL.Path == trustBundleCollectionPath()+"/platform-roots" && puts.Add(1) == 1 {
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"kind":"Status","code":409}`))
-			return
+			f.api.mutate(resTrustBundles, "", "platform-roots", func(obj map[string]any) {
+				fakeMeta(obj)["annotations"].(map[string]any)["example.org/review"] = "approved"
+			})
 		}
 		inner.ServeHTTP(w, r)
 	}))
@@ -611,6 +612,13 @@ func TestApplyDesiredTrustBundleRetriesAnUpdateConflict(t *testing.T) {
 	if n, err := controller.ApplyDesiredTrustBundles(ctx, []DesiredTrustBundle{desired}); err != nil || n != 1 {
 		t.Fatalf("first apply = %d, %v", n, err)
 	}
+	// The watch worker also updates this object's resourceVersion when it
+	// records the initial deployment. Observe that commit before introducing
+	// the single competing write whose exact retry count this test checks.
+	eventually(t, "the initial rollout is deployed and Ready", func() bool {
+		obj, ok := f.api.get(resTrustBundles, "", "platform-roots")
+		return ok && isReady(obj) && configMapBundle(f, "apps", "platform-roots") == bundle
+	})
 	moved := desired
 	moved.RolloutID = "22222222-2222-4222-8222-222222222222"
 	if n, err := controller.ApplyDesiredTrustBundles(ctx, []DesiredTrustBundle{moved}); err != nil || n != 1 {
@@ -625,7 +633,7 @@ func TestApplyDesiredTrustBundleRetriesAnUpdateConflict(t *testing.T) {
 	}
 	meta, _ := obj["metadata"].(map[string]any)
 	annotations, _ := meta["annotations"].(map[string]any)
-	if annotations[trustRolloutAnnotation] != moved.RolloutID {
+	if annotations[trustRolloutAnnotation] != moved.RolloutID || annotations["example.org/review"] != "approved" {
 		t.Fatalf("TrustBundle annotations = %v", annotations)
 	}
 }
