@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,4 +64,46 @@ func TestIssuanceReadsAreOneRoundTripEach(t *testing.T) {
 		}
 	}
 	noSessionInTransaction(t, s)
+}
+
+func TestPublishedCRLFreshnessUsesOneMetadataRead(t *testing.T) {
+	s, tracer := tracedStore(t)
+	seedTwoTenants(t, s)
+	ctx := t.Context()
+	const caID = "49200000-0000-4000-8000-000000000003"
+	at := time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
+	next := at.Add(7 * 24 * time.Hour)
+	for i, kind := range []string{store.CRLKindFull, store.CRLKindShard, store.CRLKindDelta} {
+		expires := next
+		if kind != store.CRLKindFull {
+			expires = at
+		}
+		if err := s.InsertCRL(ctx, store.CRL{TenantID: tenantA, CAID: caID, Number: int64(i + 1),
+			DER: []byte{byte(i)}, Kind: kind, ThisUpdate: at, NextUpdate: expires, CreatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const lead = 24 * time.Hour
+	for _, tc := range []struct {
+		now  time.Time
+		want bool
+	}{
+		{next.Add(-lead - time.Nanosecond), false},
+		{next.Add(-lead), true},
+	} {
+		tracer.take()
+		tracer.takeBatched()
+		due, err := s.CRLDueForRegeneration(ctx, tenantA, caID, tc.now, lead)
+		if err != nil || due != tc.want {
+			t.Fatalf("freshness at %s: due=%v, err=%v, want %v", tc.now, due, err, tc.want)
+		}
+		if sent := tracer.take(); len(sent) != 1 || sent[0] != "[batch]" {
+			t.Errorf("freshness sent %q, want one tenant batch", sent)
+		}
+		for _, query := range tracer.takeBatched() {
+			if strings.Contains(strings.ToLower(query), "crl_der") {
+				t.Error("freshness fetched the encoded revocation list")
+			}
+		}
+	}
 }

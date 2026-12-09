@@ -451,35 +451,30 @@ func (s *Store) TenantsWithIssuedCerts(ctx context.Context, caID string) ([]stri
 	return out, rows.Err()
 }
 
-// CRLDueForRegeneration reports whether the CA's latest published CRL is missing,
-// near expiry, or predates a projected revocation. The last case repairs a crash
-// between certificate.revoked and CRL publication on startup or the next sweep.
-// It is tenant-scoped under RLS (AN-1) and uses the revoked-serial index.
+// CRLDueForRegeneration checks the latest full list and the projected revoked
+// serials in one tenant snapshot. A missing or expiring list is due. A newer
+// revocation or a count mismatch also requires repair, including a revocation
+// committed during publication with an earlier timestamp (C0529).
 func (s *Store) CRLDueForRegeneration(ctx context.Context, tenantID, caID string, now time.Time, lead time.Duration) (bool, error) {
-	crl, found, err := s.LatestCRL(ctx, tenantID, caID)
-	if err != nil {
-		return false, err
-	}
-	if !found {
-		return true, nil
-	}
-	if !crl.NextUpdate.After(now.Add(lead)) {
-		return true, nil
-	}
-	// Due when a revocation is newer than the list, or when the list's count
-	// differs from the revoked rows. The count is the predicate the serving
-	// gate refuses on, so a list that omits a committed revocation is
-	// repaired even when its this_update is later than that revocation (C0529).
-	var stale bool
-	err = s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (
-		  SELECT 1 FROM ca_issued_certs
-		   WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at > $3
-		) OR (SELECT count(*) FROM ca_issued_certs
-		   WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL) <> $4`,
-		[]any{tenantID, caID, crl.ThisUpdate, int64(crl.RevokedCount)}, func(row pgx.Row) error {
-			return row.Scan(&stale)
+	var due bool
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT CASE WHEN latest.next_update <= $3 THEN true
+		ELSE EXISTS (SELECT 1 FROM ca_issued_certs
+			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at > latest.this_update)
+		OR (SELECT count(*) FROM ca_issued_certs
+			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL) <> COALESCE(latest.revoked_count, 0)
+		END
+		FROM (SELECT this_update, next_update, revoked_count FROM ca_crls
+			WHERE tenant_id = $1 AND ca_id = $2 AND COALESCE(crl_kind, 'full') = 'full'
+			ORDER BY crl_number DESC LIMIT 1) latest`,
+		[]any{tenantID, caID, now.Add(lead)}, func(row pgx.Row) error {
+			err := row.Scan(&due)
+			if IsNotFound(err) {
+				due = true
+				return nil
+			}
+			return err
 		})
-	return stale, err
+	return due, err
 }
 
 // LatestCRL returns the most recently published CRL for a CA and whether one
