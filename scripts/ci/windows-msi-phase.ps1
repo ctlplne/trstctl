@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $phases = @('prepare-state', '01-install-prior', '02-scm-stop-start', '03-repair-prior',
-    '04-upgrade-current', '05-downgrade-refused', '06-resume-simulation', '07-uninstall-current')
+    '04-upgrade-current', '04-verify-current', '05-downgrade-refused', '06-resume-simulation', '07-uninstall-current')
 $index = [Array]::IndexOf($phases, $Phase)
 if ($index -lt 0) { throw "Unknown installer phase: $Phase" }
 

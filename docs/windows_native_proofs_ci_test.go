@@ -337,11 +337,19 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	}
 	job := wf.Jobs["windows"]
 	phases := []string{"prepare-state", "01-install-prior", "02-scm-stop-start", "03-repair-prior",
-		"04-upgrade-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current"}
+		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current"}
 	var seen []string
 	verified := false
+	priorEvidence := false
 	for i, step := range job.Steps {
 		run := strings.TrimSpace(step.Run)
+		if step.With.Name == "windows-msi-before-upgrade" {
+			const dir = "${{ runner.temp }}/windows-msi-lifecycle/"
+			priorEvidence = slices.Equal(seen, phases[:4]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
+				slices.Equal(strings.Split(strings.TrimSpace(step.With.Path), "\n"), []string{
+					dir + "01-installed-prior.json", dir + "02-scm-stop-start.json", dir + "03-repaired-prior.json",
+				})
+		}
 		if strings.Contains(run, "windows-msi-phase.ps1") {
 			const prefix = `.\scripts\ci\windows-msi-phase.ps1 -Phase ('`
 			phase, ok := strings.CutPrefix(run, prefix)
@@ -360,6 +368,9 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	}
 	if !verified {
 		t.Fatal("missing terminal installer proof")
+	}
+	if !priorEvidence {
+		t.Fatal("the three service receipts must be retained before granting the native upgrade")
 	}
 }
 

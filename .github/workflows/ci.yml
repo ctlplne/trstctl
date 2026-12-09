@@ -3623,10 +3623,27 @@ jobs:
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior')
 
-      - name: Upgrade the MSI and verify the installed executable
+      - name: Retain service receipts before the native upgrade
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-msi-before-upgrade
+          path: |
+            ${{ runner.temp }}/windows-msi-lifecycle/01-installed-prior.json
+            ${{ runner.temp }}/windows-msi-lifecycle/02-scm-stop-start.json
+            ${{ runner.temp }}/windows-msi-lifecycle/03-repaired-prior.json
+          if-no-files-found: error
+          retention-days: 7  # per-run service receipts
+
+      - name: Run the native MSI major upgrade
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('04-upgrade-current')
+
+      - name: Verify the upgraded service and installed executable
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('04-verify-current')
 
       - name: Refuse the MSI downgrade and verify the retained executable
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}

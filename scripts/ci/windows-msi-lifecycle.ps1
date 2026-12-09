@@ -263,6 +263,7 @@ try {
     $priorHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
     Start-LifecyclePhase '04-upgrade-current'
     Invoke-Msi -Arguments "/i `"$CurrentMsi`" /qn /norestart $properties" -ReceiptName '04-upgrade-current' | Out-Null
+    Start-LifecyclePhase '04-verify-current'
     Assert-ServiceContract -Stage '04-upgraded-current'
     $installedHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
     $currentHash = (Get-FileHash -LiteralPath $CurrentExe -Algorithm SHA256).Hash
