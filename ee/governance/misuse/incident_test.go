@@ -9,10 +9,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/ee/governance/misuse"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 )
@@ -24,11 +22,7 @@ import (
 func TestMisuseFindingOpensAnIncidentM2L3(t *testing.T) {
 	ctx := events.ContextWithActor(context.Background(), events.Actor{Subject: "responder"})
 	st := newMisuseTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openMisuseSource(t, st)
 	f := &usageFixture{t: t, ctx: ctx, st: st, log: log, proj: projections.New(st)}
 	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
 	if err != nil {

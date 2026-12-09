@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,14 +13,16 @@ import (
 )
 
 func TestProviderProvisionSerializesLicensedTenantBand(t *testing.T) {
-	st, _, sink := isolatedTemplateFixture(t)
+	st, log, sink := isolatedTemplateFixture(t)
 	firstID := CustomerID("licensed-first")
 	secondID := CustomerID("licensed-second")
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	signalEntry := sync.OnceFunc(func() { close(entered) })
 	sink.projection.applyHook = func(_ context.Context, event events.Event) error {
 		if event.Type == AuditTenantProvisioned && event.TenantID == firstID {
-			close(entered)
+			// Admission and the inline projector can visit the same event.
+			signalEntry()
 			<-release
 		}
 		return nil
@@ -57,6 +60,18 @@ func TestProviderProvisionSerializesLicensedTenantBand(t *testing.T) {
 	}
 	if err := <-second; !errors.Is(err, ErrTenantBandExhausted) {
 		t.Fatalf("second provision = %v; want licensed band refusal", err)
+	}
+	var provisioned []string
+	if err := log.Replay(t.Context(), 0, func(event events.Event) error {
+		if event.Type == AuditTenantProvisioned {
+			provisioned = append(provisioned, event.TenantID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(provisioned) != 1 || provisioned[0] != firstID {
+		t.Fatalf("provisioned tenants in event history = %v, want only %s", provisioned, firstID)
 	}
 	count, err := NewPGStore(st).CountBillableTenants(t.Context())
 	if err != nil || count != 1 {

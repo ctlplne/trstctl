@@ -11,12 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -31,11 +29,7 @@ const otherMisuseTenant = "33333333-3333-3333-3333-333333333333"
 func TestMisuseFindingsRouteListsTheCallersOwnFindingsM2L1(t *testing.T) {
 	ctx := context.Background()
 	st := newMisuseTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openMisuseSource(t, st)
 	proj := projections.New(st)
 	for _, tenant := range []string{misuseTenant, otherMisuseTenant} {
 		reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: tenant, Data: []byte(`{"name":"misuse tenant"}`)})
@@ -140,11 +134,7 @@ func TestMisuseFindingsRouteListsTheCallersOwnFindingsM2L1(t *testing.T) {
 func TestMisusePolicyRoutesReadAndSetTheTenantsThresholdsM2L2(t *testing.T) {
 	ctx := context.Background()
 	st := newMisuseTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openMisuseSource(t, st)
 	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
 	if err != nil {
 		t.Fatal(err)
@@ -214,11 +204,7 @@ func TestMisusePolicyRoutesReadAndSetTheTenantsThresholdsM2L2(t *testing.T) {
 func TestMisuseIncidentRoutesListAndCloseM2L3(t *testing.T) {
 	ctx := context.Background()
 	st := newMisuseTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openMisuseSource(t, st)
 	proj := projections.New(st)
 	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
 	if err != nil {

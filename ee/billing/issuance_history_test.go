@@ -8,7 +8,6 @@ import (
 	"encoding/pem"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -17,6 +16,8 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	corestore "trstctl.com/trstctl/internal/store"
@@ -139,13 +140,27 @@ func TestIssuanceHistoryCountsRenewalsWithoutCountingObservations(t *testing.T) 
 
 func billingHistory(t *testing.T, cs *corestore.Store) (*events.Log, *projections.Projector, *orchestrator.Orchestrator) {
 	t.Helper()
-	ctx := t.Context()
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
+	log, _ := serving.NewLocalSource(t, cs, nats).Open(t)
+	return registeredBillingHistory(t, cs, log)
+}
+
+// Historical sources can contain records rejected at the current append boundary.
+// Exercise those retained records through the same billing projector.
+func historicalBillingHistory(t *testing.T, cs *corestore.Store) (*events.Log, *projections.Projector, *orchestrator.Orchestrator) {
+	t.Helper()
+	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	projector := projections.New(cs)
+	return registeredBillingHistory(t, cs, log)
+}
+
+func registeredBillingHistory(t *testing.T, cs *corestore.Store, log *events.Log) (*events.Log, *projections.Projector, *orchestrator.Orchestrator) {
+	t.Helper()
+	ctx := t.Context()
+	projector := projections.New(cs, projections.WithCanonicalEventSource(log))
 	for _, tenant := range []string{quotaTenant, otherTenant} {
 		e, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered,
 			TenantID: tenant, Data: []byte(`{"name":"issuance-history"}`)})

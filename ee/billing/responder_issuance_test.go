@@ -18,7 +18,7 @@ import (
 
 func TestResponderIssuanceFactsBindExactEventAndCustomerLifetime(t *testing.T) {
 	pg, cs := newBillingStoreOn(t, "billing_responder_lifetime")
-	log, projector, orch := billingHistory(t, cs)
+	log, projector, orch := historicalBillingHistory(t, cs)
 	ctx := t.Context()
 	c := billingMintedCertificate(t, "issued", "issue:transition:same-leaf")
 	caID := uuid.NewString()

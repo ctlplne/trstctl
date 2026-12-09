@@ -130,15 +130,20 @@ func (d *Deps) OpenLocalProjectionSource(ctx context.Context, cfg *config.Config
 	if err != nil {
 		return nil, err
 	}
+	options, err := recoveryProjectionOptionsWithCustody(ctx, cfg, d.Store, nil, d.AuditSigningKey, core, nil, d.LicensedProjectionOptions...)
+	if err != nil {
+		return nil, err
+	}
 	log, protection, err := openConfiguredEventSourceWithCustodyBeforeOpen(ctx, cfg, d.Store, d.AuditSigningKey,
 		true, nil, core, func(runtime *eventProtectionRuntime) error {
-			runtime.attachAdmissionProjector(projections.New(d.Store, runtime.projectionOptions()...))
+			runtime.attachAdmissionProjector(projections.New(d.Store, append(runtime.projectionOptions(), options...)...))
 			return nil
 		})
 	if err != nil {
 		return nil, err
 	}
-	options := append(protection.projectionOptions(), projections.WithCanonicalEventSource(log))
+	options = append(options, protection.projectionOptions()...)
+	options = append(options, projections.WithCanonicalEventSource(log))
 	protection.attachAdmissionProjector(projections.New(d.Store, options...))
 	d.Log, d.eventProtection = log, protection
 	return func() error { return errors.Join(log.Close(), protection.Close()) }, nil

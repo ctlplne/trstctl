@@ -5,6 +5,7 @@ package billing_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 
 func TestResponderFactsRequireLeafMaterialAndExactBackfill(t *testing.T) {
 	pg, cs := newBillingStoreOn(t, "billing_responder_material")
-	log, projector, _ := billingHistory(t, cs)
+	log, projector, _ := historicalBillingHistory(t, cs)
 	leaf := billingMintedCertificate(t, "issued", "material-leaf")
 	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
@@ -102,5 +103,48 @@ func TestResponderFactsRequireLeafMaterialAndExactBackfill(t *testing.T) {
 	}
 	if restored != "mint" {
 		t.Errorf("exact retained source restored %s, want mint", restored)
+	}
+}
+
+// Older logs retain incomplete CA evidence and same-lifetime rename records.
+// The serving source must reject both before either can affect today's count.
+func TestResponderIssuanceRefusesInvalidNewHistory(t *testing.T) {
+	pg, cs := newBillingStoreOn(t, "billing_responder_admission")
+	log, projector, _ := billingHistory(t, cs)
+	ctx := t.Context()
+	leaf := billingMintedCertificate(t, "issued", "responder-admission")
+	payload := projections.CAIssuedCertificate{CAID: uuid.NewString(), Serial: leaf.Serial, Fingerprint: leaf.Fingerprint}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := events.Event{Type: projections.EventCAIssuedCertificate, SchemaVersion: projections.CAIssuedCertificateEvidenceSchemaVersion, TenantID: quotaTenant, Data: data}
+	if _, err := log.Append(ctx, event); err == nil || !strings.Contains(err.Error(), "required object field /certificate_der is missing") {
+		t.Fatalf("incomplete issuance admission: %v", err)
+	}
+	if _, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: quotaTenant, Data: []byte(`{"name":"renamed-customer"}`)}); !errors.Is(err, corestore.ErrTenantRegistrationConflict) {
+		t.Fatalf("conflicting registration admission: %v", err)
+	}
+	if seq, err := log.LastSequence(ctx); err != nil || seq != before {
+		t.Fatalf("rejected input changed source sequence from %d to %d: %v", before, seq, err)
+	}
+	payload.CertificateDER = leaf.CertificateDER
+	event.Data, err = json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := log.Append(ctx, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := projector.Apply(ctx, issued); err != nil {
+		t.Fatal(err)
+	}
+	if n, known, err := pg.IssuedInPeriod(ctx, quotaTenant, issued.Time.Add(-time.Second), issued.Time.Add(time.Second)); err != nil || !known || n != 1 {
+		t.Fatalf("confirmed issuance count=%d known=%t error=%v", n, known, err)
 	}
 }

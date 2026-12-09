@@ -10,11 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	_ "trstctl.com/trstctl/ee" // registers the licensed event privacy catalog
 	"trstctl.com/trstctl/ee/governance/misuse"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/projections"
@@ -98,11 +96,7 @@ func (f *usageFixture) alerts() []string {
 func TestMisuseDetectionAlertsOnceWithEvidenceM2(t *testing.T) {
 	ctx := context.Background()
 	st := newMisuseTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openMisuseSource(t, st)
 	f := &usageFixture{t: t, ctx: ctx, st: st, log: log, proj: projections.New(st)}
 	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
 	if err != nil {
@@ -210,11 +204,7 @@ func TestMisuseDetectionAlertsOnceWithEvidenceM2(t *testing.T) {
 func TestC0079SecretReadBurstSumsEveryNetwork(t *testing.T) {
 	ctx := context.Background()
 	st := newMisuseTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openMisuseSource(t, st)
 	f := &usageFixture{t: t, ctx: ctx, st: st, log: log, proj: projections.New(st)}
 	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
 	if err != nil {
@@ -250,11 +240,7 @@ func TestC0079SecretReadBurstSumsEveryNetwork(t *testing.T) {
 func TestC0079ReplicasAddUpAndANewNetworkSecretReadIsFound(t *testing.T) {
 	ctx := context.Background()
 	st := newMisuseTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openMisuseSource(t, st)
 	f := &usageFixture{t: t, ctx: ctx, st: st, log: log, proj: projections.New(st)}
 	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
 	if err != nil {
@@ -298,11 +284,7 @@ func TestC0079ReplicasAddUpAndANewNetworkSecretReadIsFound(t *testing.T) {
 func TestC0113DetectorSeesUsageGaps(t *testing.T) {
 	ctx := context.Background()
 	st := newMisuseTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openMisuseSource(t, st)
 	f := &usageFixture{t: t, ctx: ctx, st: st, log: log, proj: projections.New(st)}
 	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
 	if err != nil {

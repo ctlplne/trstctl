@@ -15,13 +15,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/projections"
@@ -58,12 +58,11 @@ func isolatedTemplateFixture(t *testing.T) (*corestore.Store, *events.Log, *Even
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	return st, log, NewEventMutationSink(log, NewAuthorityProjection(st))
+	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
+	projection := NewAuthorityProjection(st)
+	log, _ := serving.NewLocalSource(t, st, nats).Open(t, projections.WithEventProjection(projection))
+	projection.log = log
+	return st, log, NewEventMutationSink(log, projection)
 }
 
 func templateRequest(t *testing.T, h http.Handler, method, path, key string, body any) *httptest.ResponseRecorder {

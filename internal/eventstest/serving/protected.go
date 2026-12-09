@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -55,9 +56,9 @@ func NewLocalSource(t testing.TB, st *store.Store, nats config.NATS) *LocalSourc
 
 // Open begins a source lifetime. Close it before opening another against the
 // same directories. Test cleanup also closes the most recent lifetime.
-func (s *LocalSource) Open(t testing.TB) (*events.Log, func()) {
+func (s *LocalSource) Open(t testing.TB, options ...projections.Option) (*events.Log, func()) {
 	t.Helper()
-	d := server.Deps{Store: s.store}
+	d := server.Deps{Store: s.store, LicensedProjectionOptions: options}
 	closeSource := s.OpenForServer(t, &d)
 	return d.Log, closeSource
 }

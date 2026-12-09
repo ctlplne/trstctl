@@ -19,6 +19,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/ee/governance/misuse"
+	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 )
@@ -154,4 +159,11 @@ func newMisuseTestStore(t *testing.T) *store.Store {
 		t.Fatalf("migrate: %v", err)
 	}
 	return st
+}
+
+func openMisuseSource(t *testing.T, st *store.Store) *events.Log {
+	t.Helper()
+	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
+	log, _ := serving.NewLocalSource(t, st, nats).Open(t, projections.WithEventProjection(misuse.NewProjection(st)))
+	return log
 }
