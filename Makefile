@@ -293,9 +293,12 @@ test-large-manifest: ## The 1,536-dependent sealed rotation, uninstrumented (too
 	@echo ">> go test internal/server large sealed manifest execution (uninstrumented)"
 	@log="$${TMPDIR:-/tmp}/trstctl-large-manifest.log"; status=0; \
 	$(GO) test -count=1 -p=1 -run '$(SERVER_LARGE_MANIFEST_TEST)' -timeout=55m -v ./internal/server > "$$log" 2>&1 || status=$$?; \
-	grep -E '^(--- |ok|FAIL|PASS)|A267_LARGE' "$$log"; \
+	grep -E '^(--- |ok|FAIL|PASS)|A267_LARGE|A267_REPORT_RPC' "$$log"; \
 	if [ $$status -ne 0 ] || ! grep -q -- '^--- PASS: TestServedLargeSealedManifestExecutesEveryDependentA267' "$$log"; then \
 		echo "FAIL: the large sealed manifest test did not pass (exit $$status); last output:"; tail -n 200 "$$log"; exit 1; \
+	fi; \
+	if ! grep -Eq 'A267_REPORT_RPC action=all count=6656 p50=[^ ]+ p95=[^ ]+ max=[^ ]+' "$$log"; then \
+		echo "FAIL: the served report latency receipt for all 6,656 effects is missing"; exit 1; \
 	fi
 
 .PHONY: test-extra
