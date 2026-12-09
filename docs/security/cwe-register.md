@@ -2843,10 +2843,10 @@ not this file.
 | `cmd/trstctl/main.go:594` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
-| `cmd/trstctl/nats_key_test.go:28` | read the test-owned secret path to prove restart stability (CWE-22) |
-| `cmd/trstctl/nats_key_test.go:33` | task-owned event MAC fixture (CWE-22) |
-| `cmd/trstctl/nats_key_test.go:41` | read the same test-owned secret path (CWE-22) |
-| `cmd/trstctl/nats_key_test.go:46` | task-owned event MAC fixture (CWE-22) |
+| `cmd/trstctl/nats_key_test.go:33` | read the test-owned secret path to prove restart stability (CWE-22) |
+| `cmd/trstctl/nats_key_test.go:38` | task-owned event MAC fixture (CWE-22) |
+| `cmd/trstctl/nats_key_test.go:46` | read the same test-owned secret path (CWE-22) |
+| `cmd/trstctl/nats_key_test.go:51` | task-owned event MAC fixture (CWE-22) |
 | `cmd/trstctl/server_certificate.go:33` | configured public listener certificate, parsed before export (CWE-22) |
 | `cmd/trstctl/ssh.go:196` | operator-selected local proof file is matched to the checked private regular inode before reading |
 | `deploy/demo/aud66_test.go:105` | fixed repository test path (CWE-22) |

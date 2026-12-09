@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -60,16 +61,33 @@ func TestScheduledReportProducerBindsAllAdvertisedTypesToTenantRunAndDue(t *test
 	}
 	const tenantID = "11111111-1111-1111-1111-111111111111"
 	const otherTenantID = "22222222-2222-2222-2222-222222222222"
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "scheduled-test", CreatedAt: time.Now().UTC()}); err != nil {
-		t.Fatal(err)
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, _ := source.Open(t)
+	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	for _, tenant := range []string{tenantID, otherTenantID} {
+		if err := orch.RegisterTenant(ctx, tenant, "Compliance customer", "register"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	engine, err := policy.New(policy.Config{Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = log.Close() })
-	due := time.Date(2026, 10, 4, 16, 0, 0, 0, time.UTC)
-	if _, err := log.Append(ctx, events.Event{TenantID: tenantID, Type: "policy.decision", Time: due.Add(-time.Minute), Data: []byte(`{"result":"allow"}`)}); err != nil {
+	// Registration is outside this one-hour report window. Both tenants make
+	// real decisions inside the window, so only the intended one may appear.
+	due := time.Now().UTC().Add(time.Hour)
+	if _, err := engine.Evaluate(ctx, policy.Input{TenantID: tenantID, Action: policy.ActionRevoke}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, found, err := log.EventAtSequence(ctx, head)
+	if err != nil || !found || decision.TenantID != tenantID || decision.Type != "policy.decision" {
+		t.Fatalf("missing policy decision at %d: found=%t err=%v", head, found, err)
+	}
+	if _, err := engine.Evaluate(ctx, policy.Input{TenantID: otherTenantID, Action: policy.ActionRevoke}); err != nil {
 		t.Fatal(err)
 	}
 	signer, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
@@ -119,7 +137,7 @@ func TestScheduledReportProducerBindsAllAdvertisedTypesToTenantRunAndDue(t *test
 				SourceHeadSequence uint64 `json:"source_head_sequence"`
 			}
 			if err := json.Unmarshal(manifest.Payload, &summary); err != nil || summary.RecordCount != 1 ||
-				summary.FirstEventID == "" || summary.SourceHeadSequence == 0 {
+				summary.FirstEventID != decision.ID || summary.SourceHeadSequence != 2 {
 				t.Fatalf("audit summary = %s, %v", manifest.Payload, err)
 			}
 		}

@@ -5,6 +5,7 @@ package ee_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 	"trstctl.com/trstctl/internal/eventstest"
@@ -12,18 +13,21 @@ import (
 	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/privacyref"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
+var workforceDB serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(workforceDB.Run(m)) }
+
 func TestProviderWorkforceEventsPassRequiredPrivacyBoundary(t *testing.T) {
-	log, err := eventstest.OpenFixture(t.Context(), config.NATS{
-		Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true,
-	}, events.WithRequiredPrivacyEventPolicies())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	st := workforceDB.Open(t)
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, _ := source.Open(t, projections.WithEventProjection(provider.NewAuthorityProjection(st)))
+	runtime := provider.NewAuthorityRuntime(st, log)
 	const subject = "workforce@example.test"
 	for _, typ := range []string{provider.EventOperatorUpserted, provider.EventOperatorOffboarded, provider.EventOperatorRoleRevoked} {
 		t.Run(typ, func(t *testing.T) {
@@ -51,8 +55,17 @@ func TestProviderWorkforceEventsPassRequiredPrivacyBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := log.Append(t.Context(), events.Event{TenantID: store.ZeroUUID, Type: typ, Data: raw}); err != nil {
+			receipt, err := runtime.Mutations.Append(t.Context(), "workforce-"+typ, typ, store.ZeroUUID, payload)
+			if err != nil {
 				t.Fatalf("production-required privacy boundary rejected workforce event: %v", err)
+			}
+			retained, found, err := log.EventByID(t.Context(), receipt.ID)
+			if err != nil || !found || retained.Sequence != receipt.Sequence || retained.Type != typ || retained.TenantID != store.ZeroUUID {
+				t.Fatalf("workforce receipt lost its source position: found=%t sequence=%d want=%d err=%v", found, retained.Sequence, receipt.Sequence, err)
+			}
+			again, err := runtime.Mutations.Append(t.Context(), "workforce-"+typ, typ, store.ZeroUUID, payload)
+			if err != nil || again.ID != receipt.ID || again.Sequence != receipt.Sequence {
+				t.Fatalf("workforce retry differs from its first receipt: %v", err)
 			}
 			rewritten, changed, err := events.PseudonymizeEventDataForSubject(raw, store.ZeroUUID, subject, typ, 1)
 			if err != nil || !changed || bytes.Contains(rewritten, []byte(subject)) {

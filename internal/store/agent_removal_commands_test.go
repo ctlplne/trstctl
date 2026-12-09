@@ -10,20 +10,28 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	googleuuid "github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
 func TestAgentRemovalFirstWriterAndCompletedDenial(t *testing.T) {
 	ctx := context.Background()
-	st := newOperationApprovalStore(t)
+	st := newStore(t)
+	tenant := googleuuid.NewString()
+	source := serving.NewLocalSource(t, st, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	log, closeSource := source.Open(t)
+	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	if err := orch.RegisterTenant(ctx, tenant, "Removal operator", "register"); err != nil {
+		t.Fatal(err)
+	}
 	agentID := googleuuid.NewString()
 	issuedAt := time.Now().UTC().Truncate(time.Microsecond)
 	type result struct {
@@ -47,8 +55,8 @@ func TestAgentRemovalFirstWriterAndCompletedDenial(t *testing.T) {
 			}
 			results[i].command, results[i].created, results[i].err = st.ClaimAgentRemovalCommand(
 				ctx, store.AgentRemovalCommand{
-					TenantID: tenantA, AgentID: agentID, Kind: "offboard",
-					Event: events.Event{ID: googleuuid.NewString(), TenantID: tenantA,
+					TenantID: tenant, AgentID: agentID, Kind: "offboard",
+					Event: events.Event{ID: googleuuid.NewString(), TenantID: tenant,
 						Type:          projections.EventAgentOffboarded,
 						SchemaVersion: events.DefaultSchemaVersion, Time: issuedAt,
 						Data: payload},
@@ -66,38 +74,39 @@ func TestAgentRemovalFirstWriterAndCompletedDenial(t *testing.T) {
 		!bytes.Equal(results[0].command.Event.Data, results[1].command.Event.Data) {
 		t.Fatalf("contenders did not receive the same canonical event")
 	}
-	if denied, err := st.AgentOffboarded(ctx, tenantA, agentID); err != nil || !denied {
+	if denied, err := st.AgentOffboarded(ctx, tenant, agentID); err != nil || !denied {
 		t.Fatalf("pending removal admitted agent: denied=%t err=%v", denied, err)
 	}
 	canonical := results[0].command.Event
-	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+	if err := st.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
 		return st.CompleteAgentRemovalCommandTx(ctx, tx, canonical)
 	}); err == nil {
 		t.Fatal("pre-append completion erased the only recovery payload")
 	}
-	pending, err := st.ListPendingAgentRemovals(ctx, tenantA, 100)
+	pending, err := st.ListPendingAgentRemovals(ctx, tenant, 100)
 	if err != nil || len(pending) != 1 || pending[0].Event.ID != canonical.ID {
 		t.Fatalf("pre-append refusal lost pending recovery event: count=%d err=%v", len(pending), err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
 	retained, err := log.Append(ctx, canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+	closeSource()
+	log, _ = source.Open(t)
+	reread, found, err := log.EventByID(ctx, canonical.ID)
+	if err != nil || !found || reread.Sequence != retained.Sequence || reread.TenantID != tenant || !bytes.Equal(reread.Data, canonical.Data) {
+		t.Fatalf("cold source lost the original removal: found=%t err=%v", found, err)
+	}
+	if err := st.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
 		return st.CompleteAgentRemovalCommandTx(ctx, tx, retained)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if denied, err := st.AgentOffboarded(ctx, tenantA, agentID); err != nil || !denied {
+	if denied, err := st.AgentOffboarded(ctx, tenant, agentID); err != nil || !denied {
 		t.Fatalf("completed command lifted denial: denied=%t err=%v", denied, err)
 	}
 	other := store.AgentRemovalCommand{
-		TenantID: tenantA, AgentID: googleuuid.NewString(), Kind: "offboard", Event: canonical,
+		TenantID: tenant, AgentID: googleuuid.NewString(), Kind: "offboard", Event: canonical,
 	}
 	if _, _, err := st.ClaimAgentRemovalCommand(ctx, other); !errors.Is(err, store.ErrIdempotencyConflict) {
 		t.Fatalf("event reused for another agent: %v, want conflict", err)

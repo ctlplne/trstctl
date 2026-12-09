@@ -15,8 +15,13 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
+
+var evaluationBrokerDB serving.Databases
+
+func TestMain(m *testing.M) { os.Exit(evaluationBrokerDB.Run(m)) }
 
 func TestC0012EvaluationBrokerRequiresProvisionedNKey(t *testing.T) {
 	dir := t.TempDir()
@@ -66,16 +71,29 @@ func TestC0012EvaluationBrokerRequiresProvisionedNKey(t *testing.T) {
 		attacker.Close()
 		t.Fatal("anonymous peer connected to the shipped broker configuration")
 	}
-	log, err := eventstest.OpenFixture(t.Context(), config.NATS{
-		Mode: config.NATSExternal, URL: srv.ClientURL(), Replicas: 1,
+	st := evaluationBrokerDB.Open(t)
+	source := serving.NewLocalSource(t, st, config.NATS{
+		Mode: config.NATSExternal, URL: srv.ClientURL(), StoreDir: options.StoreDir, Replicas: 1,
 		AllowSingleReplica: true, AllowPlaintextDev: true, NKeySeedFile: seedPath,
 		EventAuthKeyFile: authPath,
 	})
-	if err != nil {
-		t.Fatalf("NKey-authenticated control plane could not connect: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log, closeSource := source.Open(t)
 	if err := log.Ping(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	const tenant = "11111111-1111-4111-8111-111111111111"
+	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	if err := orch.RegisterTenant(t.Context(), tenant, "Evaluation operator", "register"); err != nil {
+		t.Fatal(err)
+	}
+	registered, err := orchestrator.ResolveLiveTenantRegistrationAuthority(t.Context(), log, st, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeSource()
+	log, _ = source.Open(t)
+	reopened, err := orchestrator.ResolveLiveTenantRegistrationAuthority(t.Context(), log, st, tenant)
+	if err != nil || reopened != registered {
+		t.Fatalf("reopened authenticated source lost its registration: before=%+v after=%+v err=%v", registered, reopened, err)
 	}
 }
