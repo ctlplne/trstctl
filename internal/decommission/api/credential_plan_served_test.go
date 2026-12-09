@@ -9,16 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	eedecommission "trstctl.com/trstctl/internal/decommission"
@@ -37,14 +34,7 @@ import (
 func TestReprotectionOperatorRegistersOnlyCurrentCertificateHostAndSuccessor(t *testing.T) {
 	ctx := context.Background()
 	st := openStoreOn(t, "vdec_api_credential_plan_served")
-	if err := st.UpsertTenant(ctx, corestore.Tenant{TenantID: tenantA, Name: "CA re-protection QA"}); err != nil {
-		t.Fatal(err)
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openDecommissionAPILog(t, st)
 	outbox := orchestrator.NewOutbox(st)
 	fixtureOrch := orchestrator.NewOrchestrator(log, st, outbox)
 	setSelectedPolicy := func(suffix string) {

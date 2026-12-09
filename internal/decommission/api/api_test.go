@@ -23,12 +23,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
@@ -38,6 +36,7 @@ import (
 	eedecommission "trstctl.com/trstctl/internal/decommission"
 	decapi "trstctl.com/trstctl/internal/decommission/api"
 	"trstctl.com/trstctl/internal/decommission/depstate"
+	_ "trstctl.com/trstctl/internal/decommission/depstate/eventpolicy" // installed control-plane policy for VDEC dependency events
 	"trstctl.com/trstctl/internal/decommission/gate"
 	"trstctl.com/trstctl/internal/decommission/reprotect"
 	"trstctl.com/trstctl/internal/decommission/retirement"
@@ -45,6 +44,7 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/orchestrator"
 	corestore "trstctl.com/trstctl/internal/store"
 )
@@ -115,6 +115,22 @@ func openStoreOn(t *testing.T, dbName string) *corestore.Store {
 	}
 	t.Cleanup(cs.Close)
 	return cs
+}
+
+func openDecommissionAPILog(t *testing.T, st *corestore.Store) *events.Log {
+	t.Helper()
+	runtime, err := eedecommission.NewRuntime(eedecommission.RuntimeConfig{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
+	log, _ := serving.NewLocalSource(t, st, cfg).Open(t, runtime.ProjectionOptions...)
+	runtime.DependencyProjection.WithEventLookup(log)
+	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	if err := orch.RegisterTenant(t.Context(), tenantA, "CA re-protection QA", "register-vdec-tenant"); err != nil {
+		t.Fatal(err)
+	}
+	return log
 }
 
 var vdecRole = authz.Role{Name: "vdec-operator", Permissions: []authz.Permission{authz.KeysRead, authz.KeysWrite, authz.ConnectorsRead}}
@@ -358,13 +374,7 @@ func TestReprotection_CredentialStartRequiresCurrentReviewedPlanBeforeOutbox(t *
 		t.Fatal(err)
 	}
 	outbox := orchestrator.NewOutbox(cs)
-	log, err := eventstest.OpenFixture(context.Background(), config.NATS{
-		Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openDecommissionAPILog(t, cs)
 	served := newServedAPI(t, cs, outbox, log)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/ca/keys/qa-old-ca/reprotect", nil)
 	req.Header.Set("Idempotency-Key", "qa-planless-start")
