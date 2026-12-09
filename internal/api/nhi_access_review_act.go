@@ -625,6 +625,7 @@ func (a *API) reconcileNHIReviewBatch(ctx context.Context, tenantID string, item
 // closed.
 func (a *API) reconcileNHIReviewItem(ctx context.Context, tenantID string, item store.NHIReviewItem, now time.Time, note func(error)) int {
 	if item.RevocationStatus == "" {
+		var closed bool
 		// Q1-L10: act only under the item's act claim. A held claim is
 		// the decision's own request still acting; the next pass reads
 		// what it recorded. Under the claim the item is read again, since
@@ -636,6 +637,14 @@ func (a *API) reconcileNHIReviewItem(ctx context.Context, tenantID string, item 
 			}
 			if current.RevocationStatus == "" {
 				status, detail := a.RevokeReviewedCredential(ctx, tenantID, current.CampaignID, current)
+				if status == store.NHIReviewRevocationRequested && strings.HasPrefix(current.NHIID, "token:") {
+					state, evidence, readErr := a.nhiReviewTargetState(ctx, tenantID, current.NHIID, now)
+					if readErr == nil && state == nhiReviewTargetRevoked {
+						err := a.orch.RecordObservedNHIReviewRevocation(ctx, tenantID, current.CampaignID, current.ItemID, detail, evidence)
+						closed = err == nil
+						return err
+					}
+				}
 				if err := a.orch.RecordNHIReviewRevocation(ctx, tenantID, current.CampaignID, current.ItemID, status, detail); err != nil {
 					return err
 				}
@@ -650,6 +659,9 @@ func (a *API) reconcileNHIReviewItem(ctx context.Context, tenantID string, item 
 		}
 		if !acquired {
 			return 0
+		}
+		if closed {
+			return 1
 		}
 	}
 	state, detail, err := a.nhiReviewTargetState(ctx, tenantID, item.NHIID, now)

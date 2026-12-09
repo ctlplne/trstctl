@@ -110,16 +110,12 @@ func nhiReviewActClaimName(tenantID, campaignID, itemID string) string {
 // the item's act claim before it acts (Q1-L10).
 func (s *Store) GetNHIReviewItem(ctx context.Context, tenantID, campaignID, itemID string) (NHIReviewItem, error) {
 	var out NHIReviewItem
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		item, err := scanNHIReviewItem(tx.QueryRow(ctx,
-			`SELECT `+nhiReviewItemColumns+`
-			   FROM nhi_access_review_items
-			  WHERE tenant_id = $1
-			    AND campaign_id = $2
-			    AND item_id = $3`,
-			tenantID, campaignID, itemID))
-		out = item
-		return err
-	})
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT `+nhiReviewItemColumns+`
+		FROM nhi_access_review_items WHERE tenant_id = $1 AND campaign_id = $2 AND item_id = $3`,
+		[]any{tenantID, campaignID, itemID}, func(row pgx.Row) error {
+			var err error
+			out, err = scanNHIReviewItem(row)
+			return err
+		})
 	return out, err
 }

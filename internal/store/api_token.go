@@ -336,13 +336,13 @@ func (s *Store) ApplyAPITokensRevokedForSubjectTx(ctx context.Context, tx pgx.Tx
 // GetAPIToken loads one token row in its tenant context.
 func (s *Store) GetAPIToken(ctx context.Context, tenantID, id string) (APITokenRecord, error) {
 	var r APITokenRecord
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
+	err := s.tenantQueryRow(ctx, tenantID,
+		`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
 			        revoked_at, revoked_by, revocation_reason, minted_by, minted_via, origin
 			   FROM api_tokens WHERE tenant_id = $1 AND id = $2`,
-			tenantID, id).Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia, &r.Origin)
-	})
+		[]any{tenantID, id}, func(row pgx.Row) error {
+			return row.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia, &r.Origin)
+		})
 	return r, err
 }
 

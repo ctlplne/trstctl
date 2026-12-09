@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // TestServedAccessReviewActsOnADiedDecisionAtTheNextPassQ1L10 is Q1-L10's
@@ -182,5 +185,69 @@ func TestServedAccessReviewActsOnADiedDecisionAtTheNextPassQ1L10(t *testing.T) {
 	if got := q1GetItem(t, h, bob, campaign.ID, liveItem); got.RevocationStatus != "closed" || revocations(liveID) != 1 {
 		t.Fatalf("the API decision's item %+v with %d revocations; want closed after exactly one", got, revocations(liveID))
 	}
+	var outcomeEvents []string
+	if err := h.log.Replay(ctx, 0, func(e events.Event) error {
+		if e.TenantID != h.tenant || (e.Type != projections.EventNHIAccessReviewItemRevocationRecorded && e.Type != projections.EventNHIAccessReviewItemClosed) {
+			return nil
+		}
+		var item struct {
+			CampaignID string `json:"campaign_id"`
+			ItemID     string `json:"item_id"`
+		}
+		if err := json.Unmarshal(e.Data, &item); err != nil {
+			return err
+		}
+		if item.CampaignID == campaign.ID && item.ItemID == diedItem {
+			outcomeEvents = append(outcomeEvents, e.Type)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(outcomeEvents, []string{projections.EventNHIAccessReviewItemRevocationRecorded, projections.EventNHIAccessReviewItemClosed}) {
+		t.Fatalf("recovered item's audit events %v, want recorded and closed exactly once in order", outcomeEvents)
+	}
 	t.Logf("Q1L10_OK died=%s held=%s live=%s", diedItem, heldItem, liveItem)
+}
+
+func TestServedAccessReviewKeepsRequestedOutcomeWhenClosingFails(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := events.ContextWithActor(t.Context(), events.Actor{Subject: nhiReviewReconcileActor})
+	lead := seedScopedTokenSubject(t, h.store, h.tenant, "review-lead", "access:read", "access:write")
+	seedScopedTokenSubject(t, h.store, h.tenant, "review-bob", "access:read", "access:write")
+	_, tokenID := seedM1Token(t, h, "review-close-retry", "certs:read")
+	const itemID = "8a000000-0000-4000-8000-000000000005"
+	campaign := q1l4Campaign(t, h, lead, "record-before-close", []map[string]any{{
+		"item_id": itemID, "nhi_id": "token:" + tokenID, "nhi_kind": "api_token", "resource": "trstctl api", "entitlement": "certs:read",
+	}})
+	pool := h.store.SystemPool()
+	const remove = `DROP TRIGGER IF EXISTS review_close_test ON nhi_access_review_items; DROP FUNCTION IF EXISTS review_close_test()`
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION review_close_test() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'test interrupted the review close'; END $$;
+		CREATE TRIGGER review_close_test BEFORE UPDATE OF revocation_status ON nhi_access_review_items
+		FOR EACH ROW WHEN (NEW.revocation_status='closed') EXECUTE FUNCTION review_close_test()`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), remove); err != nil {
+			t.Error(err)
+		}
+	})
+	if n, err := h.srv.api.ReconcileNHIReviewRevocations(ctx, h.tenant, time.Now().UTC()); n != 0 || err == nil {
+		t.Fatalf("interrupted close finished %d items, error %v", n, err)
+	}
+	item, err := h.store.GetNHIReviewItem(ctx, h.tenant, campaign.ID, itemID)
+	if err != nil || item.RevocationStatus != store.NHIReviewRevocationRequested || item.ClosingEvidence != "" {
+		t.Fatalf("interrupted review status %q, closing evidence %q, error %v", item.RevocationStatus, item.ClosingEvidence, err)
+	}
+	if _, err := pool.Exec(ctx, remove); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.srv.api.ReconcileNHIReviewRevocations(ctx, h.tenant, time.Now().UTC()); n != 1 || err != nil {
+		t.Fatalf("resumed close finished %d items, error %v", n, err)
+	}
+	item, err = h.store.GetNHIReviewItem(ctx, h.tenant, campaign.ID, itemID)
+	if err != nil || item.RevocationStatus != store.NHIReviewRevocationClosed || !strings.HasPrefix(item.ClosingEvidence, "API token revoked") {
+		t.Fatalf("resumed review status %q, closing evidence %q, error %v", item.RevocationStatus, item.ClosingEvidence, err)
+	}
 }
