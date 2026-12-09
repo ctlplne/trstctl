@@ -3,69 +3,22 @@
 package reprotect
 
 import (
-	"context"
 	"errors"
-	"fmt"
-	"io"
-	"math"
-	"net"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
-	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
-
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/decommission/depstate"
 	"trstctl.com/trstctl/internal/events"
 	corestore "trstctl.com/trstctl/internal/store"
 )
 
-func TestReprotect_CompletionEventOneAcrossWorkersAndColdRestart(t *testing.T) {
-	ctx := context.Background()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = listener.Close()
-	if port <= 0 || port > math.MaxUint16 {
-		t.Fatalf("invalid embedded PostgreSQL port %d", port)
-	}
-	pgPort := uint32(port) // #nosec G115 -- port was checked against the uint16 maximum above.
-	pgDir := filepath.Join(t.TempDir(), "postgres")
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V16).Port(pgPort).
-		RuntimePath(filepath.Join(pgDir, "rt")).DataPath(filepath.Join(pgDir, "data")).
-		BinariesPath(filepath.Join(pgDir, "bin")).Logger(io.Discard).StartTimeout(60 * time.Second))
-	if err := pg.Start(); err != nil {
-		t.Fatalf("start PostgreSQL: %v", err)
-	}
-	t.Cleanup(func() { _ = pg.Stop() })
-	st, err := corestore.Open(ctx, fmt.Sprintf("postgres://postgres:postgres@127.0.0.1:%d/postgres", port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatalf("migrate PostgreSQL: %v", err)
-	}
-	cfg := config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")}
-	log, err := eventstest.OpenFixture(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-
-	ev := depstate.ReprotectionCompletedV1{
-		TenantID: "11111111-1111-4111-8111-111111111111", KeyID: "ca-a", JobID: "job-a",
-		Dependent:              depstate.Dependent{Class: depstate.DependentCredential, ID: "leaf-a"},
-		SuccessorKeyID:         "ca-b",
-		CredentialSupersession: &depstate.CredentialSupersessionV1{OldCredentialID: "leaf-a", NewCredentialID: "leaf-b"},
-	}
+// CheckDurableWorkerRedelivery exercises the worker's private writers against
+// successive lifetimes of the installed source assembled by the external test.
+func CheckDurableWorkerRedelivery(t *testing.T, st *corestore.Store, ev depstate.ReprotectionCompletedV1, open func() (*events.Log, func())) {
+	t.Helper()
+	ctx := t.Context()
+	log, closeSource := open()
 	first := eventSink{log: log, store: st}
 	var group sync.WaitGroup
 	errorsSeen := make(chan error, 2)
@@ -117,13 +70,8 @@ func TestReprotect_CompletionEventOneAcrossWorkersAndColdRestart(t *testing.T) {
 	if err := firstSupersession.RecordCredentialSupersession(ctx, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	log, err = eventstest.OpenFixture(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	closeSource()
+	log, closeSource = open()
 	second := eventSink{log: log, store: st}
 	if newEvent, err := second.AppendReprotectionCompleted(ctx, ev); err != nil || newEvent {
 		t.Fatalf("cold replay of exact completion: %v", err)
@@ -187,13 +135,8 @@ func TestReprotect_CompletionEventOneAcrossWorkersAndColdRestart(t *testing.T) {
 	if recorded, err := ledger.Record(ctx, plan); err != nil || !recorded {
 		t.Fatalf("first credential plan recorded=%t: %v", recorded, err)
 	}
-	if err := log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	log, err = eventstest.OpenFixture(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	closeSource()
+	log, _ = open()
 	ledger = NewCredentialPlanLedger(log, st)
 	if recorded, err := ledger.Record(ctx, plan); err != nil || recorded {
 		t.Fatalf("cold exact plan replay recorded=%t: %v", recorded, err)
