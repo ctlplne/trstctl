@@ -240,7 +240,8 @@ func (g *Graph) execCypher(ctx context.Context, cq cypherQuery) ([]Row, error) {
 		toPat := cq.nodes[i+1]
 		var next []binding
 		for _, b := range bindings {
-			for _, e := range g.out[b[fromVar]] {
+			for _, at := range g.out[b[fromVar]] {
+				e := g.edges[at]
 				edgeVisits++
 				if edgeVisits > maxCypherEdgeVisits {
 					return nil, fmt.Errorf("graph: query exceeds the maximum %d edge visits", maxCypherEdgeVisits)

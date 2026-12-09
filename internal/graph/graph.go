@@ -142,23 +142,30 @@ type EvidencePath struct {
 // concurrent mutation; queries over a built graph are read-only.
 type Graph struct {
 	nodes map[string]Node
-	out   map[string][]Edge // adjacency by source node ID
-	in    map[string][]Edge // reverse adjacency by destination node ID
+	out   map[string][]int // adjacency by source node ID
+	in    map[string][]int // reverse adjacency by destination node ID
 	// asserted holds relationships one party claimed without the record that
 	// would bind the claim to it (ConfidenceAgentAsserted). They are kept for
 	// display and never enter the adjacency a traversal walks.
-	asserted map[string]Edge
-	edges    []Edge         // insertion-deduplicated edge list
-	seen     map[string]int // dedup key "From|Type|To" → index in edges
+	asserted map[relationship]Edge
+	edges    []Edge               // insertion-deduplicated edge list
+	seen     map[relationship]int // relationship → index in edges
+}
+
+// relationship keeps each endpoint opaque, including IDs containing separators.
+type relationship struct {
+	from string
+	kind EdgeType
+	to   string
 }
 
 // New returns an empty graph.
 func New() *Graph {
 	return &Graph{
 		nodes: map[string]Node{},
-		out:   map[string][]Edge{},
-		in:    map[string][]Edge{},
-		seen:  map[string]int{},
+		out:   map[string][]int{},
+		in:    map[string][]int{},
+		seen:  map[relationship]int{},
 	}
 }
 
@@ -198,12 +205,12 @@ func (g *Graph) AssertedEdges() []Edge {
 // A duplicate's actions join the edge's (Q4-L3): two scopes on one tool grant
 // both actions, and a grant that names no action keeps the edge unnarrowed.
 func (g *Graph) AddEdge(e Edge) {
-	key := e.From + "|" + string(e.Type) + "|" + e.To
+	key := relationship{from: e.From, kind: e.Type, to: e.To}
 	e.Actions = joinActions(nil, e.Actions)
 	if e.Confidence == ConfidenceAgentAsserted {
 		if _, established := g.seen[key]; !established {
 			if g.asserted == nil {
-				g.asserted = map[string]Edge{}
+				g.asserted = map[relationship]Edge{}
 			}
 			if _, dup := g.asserted[key]; !dup {
 				g.asserted[key] = e
@@ -222,25 +229,23 @@ func (g *Graph) AddEdge(e Edge) {
 		if len(e.Actions) == 0 {
 			merged = nil
 		}
-		g.setActions(e, merged)
+		g.edges[at].Actions = merged
 		return
 	}
-	g.seen[key] = len(g.edges)
+	at := len(g.edges)
+	g.seen[key] = at
 	g.edges = append(g.edges, e)
-	g.out[e.From] = append(g.out[e.From], e)
-	g.in[e.To] = append(g.in[e.To], e)
+	g.out[e.From] = append(g.out[e.From], at)
+	g.in[e.To] = append(g.in[e.To], at)
 }
 
-// setActions replaces the actions of the (From,Type,To) edge everywhere the
-// graph keeps a copy of it.
-func (g *Graph) setActions(e Edge, actions []string) {
-	for _, list := range [][]Edge{g.edges, g.out[e.From], g.in[e.To]} {
-		for i := range list {
-			if list[i].From == e.From && list[i].Type == e.Type && list[i].To == e.To {
-				list[i].Actions = actions
-			}
-		}
+// adjacentEdges copies a neighbor list for traversals that sort their own view.
+func (g *Graph) adjacentEdges(indices []int) []Edge {
+	edges := make([]Edge, len(indices))
+	for i, at := range indices {
+		edges[i] = g.edges[at]
 	}
+	return edges
 }
 
 // joinActions returns the sorted union of two action lists, nil when empty.
@@ -304,7 +309,8 @@ func allows(types []EdgeType, t EdgeType) bool {
 func (g *Graph) Neighbors(id string, types ...EdgeType) []Node {
 	var out []Node
 	seen := map[string]bool{}
-	for _, e := range g.out[id] {
+	for _, at := range g.out[id] {
+		e := g.edges[at]
 		if !allows(types, e.Type) || seen[e.To] {
 			continue
 		}
@@ -325,7 +331,8 @@ func (g *Graph) Neighbors(id string, types ...EdgeType) []Node {
 func (g *Graph) IncomingNeighbors(id string, types ...EdgeType) []Node {
 	var out []Node
 	seen := map[string]bool{}
-	for _, e := range g.in[id] {
+	for _, at := range g.in[id] {
+		e := g.edges[at]
 		if !allows(types, e.Type) || seen[e.From] {
 			continue
 		}
@@ -354,7 +361,7 @@ func (g *Graph) EvidencePaths(from string, types ...EdgeType) []EvidencePath {
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		outgoing := append([]Edge(nil), g.out[cur]...)
+		outgoing := g.adjacentEdges(g.out[cur])
 		sort.Slice(outgoing, func(i, j int) bool {
 			if outgoing[i].To != outgoing[j].To {
 				return outgoing[i].To < outgoing[j].To
@@ -456,7 +463,8 @@ func (g *Graph) Reach(id string) Impact {
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		for _, e := range g.out[cur] {
+		for _, at := range g.out[cur] {
+			e := g.edges[at]
 			if !allows(nil, e.Type) || visited[e.To] {
 				continue
 			}

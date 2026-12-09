@@ -287,7 +287,8 @@ func (g *Graph) trustStoresForIssuerEdge(issuerNodeID string, edgeType EdgeType,
 		}
 		matches := false
 		exact := false
-		for _, e := range g.out[n.ID] {
+		for _, at := range g.out[n.ID] {
+			e := g.edges[at]
 			if e.To != issuerNodeID {
 				continue
 			}

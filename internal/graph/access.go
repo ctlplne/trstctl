@@ -117,7 +117,7 @@ func (g *Graph) reverseEvidencePaths(to, action string, types ...EdgeType) []Evi
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		incoming := append([]Edge(nil), g.in[cur]...)
+		incoming := g.adjacentEdges(g.in[cur])
 		sort.Slice(incoming, func(i, j int) bool { return edgeLess(incoming[i], incoming[j]) })
 		for _, e := range incoming {
 			if !allows(types, e.Type) || visited[e.From] || !grantsAction(e, action) {
@@ -263,7 +263,8 @@ func (g *Graph) delegationLinks(holders []AccessLink) []AccessLink {
 // types, each with its edge, ordered by node ID and then edge.
 func (g *Graph) incomingLinks(id string, types ...EdgeType) []AccessLink {
 	out := []AccessLink{}
-	for _, e := range g.in[id] {
+	for _, at := range g.in[id] {
+		e := g.edges[at]
 		if !allows(types, e.Type) {
 			continue
 		}
