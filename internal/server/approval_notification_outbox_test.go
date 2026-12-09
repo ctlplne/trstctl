@@ -11,12 +11,10 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -68,10 +66,9 @@ func TestRequestIssuanceQueuesNotificationAtomically(t *testing.T) {
 		resource = "identity-approval-notification"
 		action   = "issue"
 	)
+	log := openServedTestSource(t, st).Log
 	for _, tenant := range []string{tenantA, tenantB} {
-		if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenant, Name: tenant}); err != nil {
-			t.Fatalf("seed tenant %s: %v", tenant, err)
-		}
+		registerServerTestTenant(t, st, log, tenant, tenant)
 	}
 
 	// PostgreSQL assigns next_attempt_at from its real clock. Keep the injected
@@ -83,11 +80,6 @@ func TestRequestIssuanceQueuesNotificationAtomically(t *testing.T) {
 		orchestrator.WithBackoff(func(int) time.Duration { return time.Minute }),
 		orchestrator.WithRetryJitter(func(d time.Duration) time.Duration { return d }),
 	)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
 	orch := orchestrator.NewOrchestrator(log, st, outbox)
 	checker := storeApprovalChecker{store: st, orch: orch, required: 1}
 	intentFor := func(tenantID, requester string) api.ApprovalIntent {
@@ -169,14 +161,8 @@ func TestStoreApprovalCheckerReportsStableRequesterTerminalReasons(t *testing.T)
 	ctx := context.Background()
 	st := newServerTestStore(t)
 	const tenantID = "11111111-1111-1111-1111-111111111111"
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "approval-terminal-reasons"}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
-	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := openServedTestSource(t, st).Log
+	registerServerTestTenant(t, st, log, tenantID, "approval-terminal-reasons")
 	orch := orchestrator.NewOrchestrator(log, st, nil)
 	checker := storeApprovalChecker{store: st, orch: orch, required: 1}
 	for _, name := range []string{"expired", "superseded", "denied", "consumed"} {

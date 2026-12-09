@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
@@ -434,11 +433,8 @@ func buildServer(t *testing.T, ctx context.Context, dsn string, oidc config.OIDC
 	if err != nil {
 		t.Fatalf("open served store: %v", err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
-	if err != nil {
-		phaseStore.Close()
-		t.Fatalf("open event log: %v", err)
-	}
+	t.Cleanup(phaseStore.Close)
+	deps := openServedTestSource(t, phaseStore)
 	storeServerTestProfile(t, phaseStore, "11111111-1111-1111-1111-111111111111", "tls-server", profile.CertificateProfile{
 		Name: "tls-server", AllowedEKUs: []string{"serverAuth"},
 		MaxValidity: profile.Duration(365 * 24 * time.Hour), AllowedProtocols: []string{"api"},
@@ -448,19 +444,14 @@ func buildServer(t *testing.T, ctx context.Context, dsn string, oidc config.OIDC
 	// GATE's RA split, not merely the route RBAC. This is what proves the served RA
 	// separation for a session principal (RED-004), mirroring gate_served_test.go.
 	requesterRole := authz.Role{Name: "requester", Permissions: []authz.Permission{authz.IdentitiesWrite, authz.CertsRequest}}
-	srv, err := Build(ctx, Deps{
-		Store:            phaseStore,
-		Log:              log,
-		DefaultProfile:   "tls-server",
-		EnablePolicyGate: true,
-		RequireApproval:  true,
-		OIDC:             oidc,
-		AuthHTTPClient:   &http.Client{Timeout: 5 * time.Second},
-		APIOptions:       []api.Option{api.WithRoles(requesterRole)},
-	})
+	deps.DefaultProfile = "tls-server"
+	deps.EnablePolicyGate = true
+	deps.RequireApproval = true
+	deps.OIDC = oidc
+	deps.AuthHTTPClient = &http.Client{Timeout: 5 * time.Second}
+	deps.APIOptions = []api.Option{api.WithRoles(requesterRole)}
+	srv, err := Build(ctx, deps)
 	if err != nil {
-		_ = log.Close()
-		phaseStore.Close()
 		t.Fatalf("build control plane: %v", err)
 	}
 	return srv

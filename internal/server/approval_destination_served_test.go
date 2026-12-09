@@ -12,10 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
-	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
@@ -43,17 +41,13 @@ func TestServedChangedDestinationSupersedesTheIssuanceApprovalA244(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	deps := openServedTestSource(t, st)
+	registerServerTestTenant(t, st, deps.Log, tenantID, "A244 destination approval tenant")
+	deps.DefaultProfile = profileName
+	deps.RequiredApprovals = 1
+	deps.APIOptions = []api.Option{api.WithInsecureHeaderResolver()}
+	srv, err := Build(ctx, deps)
 	if err != nil {
-		t.Fatal(err)
-	}
-	registerServerTestTenant(t, st, log, tenantID, "A244 destination approval tenant")
-	srv, err := Build(ctx, Deps{
-		Store: st, Log: log, DefaultProfile: profileName, RequiredApprovals: 1,
-		APIOptions: []api.Option{api.WithInsecureHeaderResolver()},
-	})
-	if err != nil {
-		_ = log.Close()
 		t.Fatal(err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()
@@ -177,17 +171,13 @@ func TestServedOldApprovalCannotAuthorizeAChangedIssuerOrVersionA245(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	deps := openServedTestSource(t, st)
+	registerServerTestTenant(t, st, deps.Log, tenantID, "A245 issuer and version approval tenant")
+	deps.DefaultProfile = profileName
+	deps.RequiredApprovals = 1
+	deps.APIOptions = []api.Option{api.WithInsecureHeaderResolver()}
+	srv, err := Build(ctx, deps)
 	if err != nil {
-		t.Fatal(err)
-	}
-	registerServerTestTenant(t, st, log, tenantID, "A245 issuer and version approval tenant")
-	srv, err := Build(ctx, Deps{
-		Store: st, Log: log, DefaultProfile: profileName, RequiredApprovals: 1,
-		APIOptions: []api.Option{api.WithInsecureHeaderResolver()},
-	})
-	if err != nil {
-		_ = log.Close()
 		t.Fatal(err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()
