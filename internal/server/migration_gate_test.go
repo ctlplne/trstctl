@@ -3,7 +3,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -18,6 +20,37 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/store"
 )
+
+func TestInvalidStoreStartupDoesNotLaunchBundledPostgres(t *testing.T) {
+	for _, tc := range []struct {
+		name, statement, acquire, want string
+		canceled                       bool
+	}{
+		{name: "statement timeout", statement: "broken", want: "postgres statement timeout"},
+		{name: "acquire timeout", acquire: "broken", want: "postgres acquire timeout"},
+		{name: "canceled context", canceled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Postgres = config.Postgres{Mode: config.PostgresBundled, DataDir: t.TempDir(),
+				StatementTimeout: tc.statement, AcquireTimeout: tc.acquire, Port: -1}
+			// Even a regression cannot launch a real orphan with this port.
+			var log bytes.Buffer
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.canceled {
+				cancel()
+			}
+			_, _, err := OpenMigratedStore(ctx, cfg, slog.New(slog.NewTextHandler(&log, nil)))
+			if err == nil || (tc.canceled && !errors.Is(err, context.Canceled)) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("startup returned %v", err)
+			}
+			if strings.Contains(log.String(), "starting bundled") {
+				t.Error("startup attempted to launch PostgreSQL before checking its inputs")
+			}
+		})
+	}
+}
 
 // freshServerTestDatabase creates an empty database in the shared test cluster.
 func freshServerTestDatabase(t *testing.T) string {

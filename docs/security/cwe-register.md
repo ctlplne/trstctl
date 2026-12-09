@@ -1616,7 +1616,7 @@ not this file.
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
 | `internal/server/restore_outbox_pairs.go:109` | positive int64 is representable. |
 | `internal/server/revocation.go:560` | value reduced modulo the shard count before conversion (CWE-190) |
-| `internal/server/run.go:391` | bounded small ints from config (CWE-190) |
+| `internal/server/run.go:394` | bounded small ints from config (CWE-190) |
 | `internal/server/secret_integrations_outbox.go:1365` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_integrations_outbox.go:1369` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_sync_source_sequence_test.go:69` | this fixture appends exactly two events. |
@@ -3480,10 +3480,10 @@ not this file.
 | `internal/server/response_buffer_guard_test.go:63` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
 | `internal/server/restore_consistency.go:123` | the restored issuing CA certificate under the isolated target (CWE-22) |
-| `internal/server/run.go:813` | operator-configured public recovery kit (CWE-22) |
-| `internal/server/run.go:1511` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:1704` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:2224` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:816` | operator-configured public recovery kit (CWE-22) |
+| `internal/server/run.go:1514` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1707` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:2227` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run_connectors_test.go:92` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |
@@ -4225,7 +4225,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:783` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
-| `internal/server/run.go:1511` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1514` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/secret_dynamic_lease_rotation_served_test.go:59` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/secret_render_served_test.go:69` | the test's own temp file or the lab directory the runner created (CWE-22) |
 | `internal/server/secret_render_served_test.go:146` | the test's own temp file or the lab directory the runner created (CWE-22) |

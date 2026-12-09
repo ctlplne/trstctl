@@ -372,8 +372,7 @@ func applyEditionAttachers(ctx context.Context, cfg *config.Config, logger *slog
 }
 
 func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Logger, extraMigrations []fs.FS, opts ...store.OpenOption) (*store.Store, func() error, error) {
-	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
 	stmtTimeout, err := cfg.Postgres.StatementTimeoutDuration()
@@ -383,6 +382,10 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 	acquireTimeout, err := cfg.Postgres.AcquireTimeoutDuration()
 	if err != nil {
 		return nil, nil, fmt.Errorf("postgres acquire timeout: %w", err)
+	}
+	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
+	if err != nil {
+		return nil, nil, err
 	}
 	reqConns, probeConns, reservedConns, bookkeepingConns, lockConns, restoreConns, _ := cfg.Postgres.ConnectionBudget()
 	st, err := store.Open(ctx, dsn, append([]store.OpenOption{store.WithStatementTimeout(stmtTimeout), store.WithAcquireTimeout(acquireTimeout),

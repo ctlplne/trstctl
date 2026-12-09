@@ -220,7 +220,7 @@ func liveLoadPhases(samples int) []LoadPhase {
 
 // startLiveEvalStack boots the eval stack; options adjust its server
 // dependencies (the scale harness sets the renewal scheduler's horizon).
-func startLiveEvalStack(ctx context.Context, options ...func(*server.Deps)) (*liveEvalStack, error) {
+func startLiveEvalStack(ctx context.Context, options ...func(*server.Deps)) (_ *liveEvalStack, err error) {
 	dir, err := os.MkdirTemp("", "trstctl-perf-live-")
 	if err != nil {
 		return nil, err

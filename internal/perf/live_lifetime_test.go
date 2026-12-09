@@ -4,9 +4,52 @@ package perf
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/server"
+	"trstctl.com/trstctl/internal/signing"
 )
+
+// Cancel startup after the signer and database are running, before the first
+// readiness probe. No caller receives a stack to close on this path.
+func TestCanceledLiveReadinessCleansUpItsInstallation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var installDir string
+	var signer *signing.Supervisor
+	var db *pgx.ConnConfig
+	stack, err := startLiveEvalStack(ctx, func(deps *server.Deps) {
+		installDir = filepath.Dir(deps.CACertFile)
+		signer, _ = deps.Signer.(*signing.Supervisor)
+		db = deps.Store.SystemPool().Config().ConnConfig
+		cancel()
+	})
+	if stack != nil {
+		defer stack.Close()
+		t.Fatal("canceled startup returned a live stack")
+	}
+	if installDir == "" || !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation after starting the signer and database, got %v", err)
+	}
+	if signer == nil || signer.Pid() != 0 {
+		t.Error("the failed installation did not stop its supervised signer")
+	}
+	check, stop := context.WithTimeout(t.Context(), 2*time.Second)
+	defer stop()
+	if conn, err := pgx.ConnectConfig(check, db); err == nil {
+		_ = conn.Close(check)
+		t.Error("bundled PostgreSQL still accepts fresh connections after failed startup")
+	}
+	if _, err := os.Stat(installDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed startup retained its installation directory: stat error = %v", err)
+	}
+}
 
 // The stack outlives its startup deadline: the signer child and the server run
 // until Close. Bound to the startup context, the supervisor interrupted the
