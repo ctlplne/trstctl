@@ -51,43 +51,47 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 // each transaction-local reference map stays bounded and ordinary certificates
 // can share one join over the evidence tables.
 func (s *Store) WalkInventoryCertificateBindings(ctx context.Context, tenantID string, visit func(certificateID, identityID string) error) error {
-	const maxRefs = 1000
 	return s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		after := ZeroUUID
-		for {
-			rows, err := tx.Query(ctx, `SELECT id::text, issuance_idempotency_key FROM certificates
+		return walkInventoryCertificateBindingsTx(ctx, tx, tenantID, visit)
+	})
+}
+
+func walkInventoryCertificateBindingsTx(ctx context.Context, tx pgx.Tx, tenantID string, visit func(string, string) error) error {
+	const maxRefs = 1000
+	after := ZeroUUID
+	for {
+		rows, err := tx.Query(ctx, `SELECT id::text, issuance_idempotency_key FROM certificates
                 WHERE tenant_id=$1 AND id>$2 AND issuance_idempotency_key LIKE 'agentcsr:v2:%'
                 ORDER BY certificates.id LIMIT $3`, tenantID, after, maxRefs)
-			if err != nil {
-				return err
-			}
-			var last string
-			keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
-				var key string
-				err := row.Scan(&last, &key)
-				return key, err
-			})
-			if err != nil {
-				return err
-			}
-			if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
-				return err
-			}
-			// A partial reference page covers the rest of the inventory,
-			// including certificates after the last host CSR.
-			var through *string
-			if len(keys) == maxRefs {
-				through = &last
-			}
-			if err := visitCertificateBindings(ctx, tx, `id>$2::uuid AND ($3::uuid IS NULL OR id<=$3::uuid)`, visit, tenantID, after, through); err != nil {
-				return err
-			}
-			if through == nil {
-				return nil
-			}
-			after = last
+		if err != nil {
+			return err
 		}
-	})
+		var last string
+		keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+			var key string
+			err := row.Scan(&last, &key)
+			return key, err
+		})
+		if err != nil {
+			return err
+		}
+		if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
+			return err
+		}
+		// A partial reference page covers the rest of the inventory,
+		// including certificates after the last host CSR.
+		var through *string
+		if len(keys) == maxRefs {
+			through = &last
+		}
+		if err := visitCertificateBindings(ctx, tx, `id>$2::uuid AND ($3::uuid IS NULL OR id<=$3::uuid)`, visit, tenantID, after, through); err != nil {
+			return err
+		}
+		if through == nil {
+			return nil
+		}
+		after = last
+	}
 }
 
 // Both selections are fixed SQL predicates. The tenant, requested IDs and

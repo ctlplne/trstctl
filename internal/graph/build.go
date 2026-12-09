@@ -139,12 +139,23 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		})
 	}
 
-	// Identities carry real owner and issuer foreign keys.
-	idents, err := st.ListIdentities(ctx, tenantID)
+	findings, err := allDiscoveryFindings(ctx, st, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	for _, it := range idents {
+	needDER := false
+	for _, finding := range findings {
+		if storedPrivateKeySPKI(finding) != "" {
+			needDER = true
+			break
+		}
+	}
+	inventory, err := st.ReadGraphCredentialInventory(ctx, tenantID, needDER, !opts.OmitAccess)
+	if err != nil {
+		return nil, err
+	}
+	// Identities carry real owner and issuer foreign keys.
+	for _, it := range inventory.Identities {
 		nid := credentialID("id", it.ID)
 		g.AddNode(Node{
 			ID:    nid,
@@ -164,21 +175,7 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		}
 	}
 
-	findings, err := allDiscoveryFindings(ctx, st, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	needDER := false
-	for _, finding := range findings {
-		if storedPrivateKeySPKI(finding) != "" {
-			needDER = true
-			break
-		}
-	}
-	certs, err := st.GraphCertificates(ctx, tenantID, needDER, !opts.OmitAccess)
-	if err != nil {
-		return nil, err
-	}
+	certs := inventory.Certificates
 	for _, c := range certs {
 		nid := credentialID("cert", c.ID)
 		node := certificateNode(c)
@@ -196,10 +193,9 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		}
 	}
 
-	if len(certs) > 0 {
-		if err := addCertificateIdentityBindings(ctx, st, tenantID, g); err != nil {
-			return nil, err
-		}
+	for _, binding := range inventory.Bindings {
+		g.AddEdge(Edge{From: credentialID("cert", binding.CertificateID), To: credentialID("id", binding.IdentityID),
+			Type: EdgeBoundToIdentity, Source: "retained certificate issuance or delivery identity binding", Confidence: "authoritative"})
 	}
 
 	keys, err := allSSHKeys(ctx, st, tenantID)
@@ -622,26 +618,4 @@ func allDiscoveryFindings(ctx context.Context, st *store.Store, tenantID string)
 		}
 		after = page[len(page)-1].ID
 	}
-}
-
-// Stream binding edges in inventory order, retaining only certificates and
-// identities that this graph actually read.
-func addCertificateIdentityBindings(ctx context.Context, st *store.Store, tenantID string, g *Graph) error {
-	err := st.WalkInventoryCertificateBindings(ctx, tenantID, func(certificate, identity string) error {
-		source := credentialID("cert", certificate)
-		if _, ok := g.Node(source); !ok {
-			// A newly issued certificate can appear after the inventory read.
-			return nil
-		}
-		target := credentialID("id", identity)
-		if _, ok := g.Node(target); !ok {
-			return fmt.Errorf("identity inventory changed while resolving certificate bindings; reload the graph")
-		}
-		g.AddEdge(Edge{From: source, To: target, Type: EdgeBoundToIdentity, Source: "retained certificate issuance or delivery identity binding", Confidence: "authoritative"})
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("graph: resolve certificate identity bindings: %w", err)
-	}
-	return nil
 }

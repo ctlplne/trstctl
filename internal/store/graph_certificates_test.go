@@ -58,6 +58,10 @@ func TestGraphCertificatePageSelectsCustodyAndRequestedEvidence(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(inventory, rows) {
 				t.Fatalf("whole graph inventory differs from the tenant page for DER=%t access=%t: %v", der, access, err)
 			}
+			snapshot, err := st.ReadGraphCredentialInventory(ctx, tenantA, der, access)
+			if err != nil || !reflect.DeepEqual(snapshot.Certificates, rows) {
+				t.Fatalf("graph snapshot differs from the tenant page for DER=%t access=%t: %v", der, access, err)
+			}
 			c := rows[0]
 			full, err := st.GetCertificate(ctx, tenantA, c.ID)
 			if err != nil || c.Subject != full.Subject || c.Fingerprint != full.Fingerprint || c.Issuer != full.Issuer ||

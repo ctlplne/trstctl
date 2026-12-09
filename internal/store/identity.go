@@ -313,31 +313,38 @@ func (s *Store) FindIdentityByName(ctx context.Context, tenantID, name string) (
 func (s *Store) ListIdentities(ctx context.Context, tenantID string) ([]Identity, error) {
 	var out []Identity
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
-			        status, not_before, not_after, attributes, created_at
-			   FROM identities WHERE tenant_id = $1 ORDER BY created_at, id`, tenantID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				it    Identity
-				kind  string
-				attrs []byte
-			)
-			if err := rows.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
-				&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt); err != nil {
-				return err
-			}
-			it.Kind = IdentityKind(kind)
-			it.Attributes = attrs
-			out = append(out, it)
-		}
-		return rows.Err()
+		var err error
+		out, err = listIdentitiesTx(ctx, tx, tenantID)
+		return err
 	})
 	return out, err
+}
+
+func listIdentitiesTx(ctx context.Context, tx pgx.Tx, tenantID string) ([]Identity, error) {
+	var out []Identity
+	rows, err := tx.Query(ctx,
+		`SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
+		        status, not_before, not_after, attributes, created_at
+		   FROM identities WHERE tenant_id = $1 ORDER BY created_at, id`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			it    Identity
+			kind  string
+			attrs []byte
+		)
+		if err := rows.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
+			&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt); err != nil {
+			return out, err
+		}
+		it.Kind = IdentityKind(kind)
+		it.Attributes = attrs
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 // ListRevocableIdentitiesByIssuer returns active identity candidates with a
