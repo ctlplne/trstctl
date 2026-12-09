@@ -269,6 +269,34 @@ func TestShippedCensusWeightsLeaveRunnerSetupTime(t *testing.T) {
 	}
 }
 
+// Building both the static and PKCS#11 runners on one hosted VM consumed
+// the full job deadline even when every proof succeeded.
+func TestManagedKeyShardBuildsOneRuntimeProfile(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	manifest, err := loadManifest(filepath.Join(repo, shippedManifestPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	weights, err := loadShardWeights(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, _, err := shardOwners(manifest, weights, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := owners["hsm_kms.runtime"]
+	for _, entry := range manifest.Entries {
+		if !runtimeConfigured(entry.Runtime) {
+			continue
+		}
+		profile, _ := resolvedProfile(manifest, entry)
+		if (profile == "pkcs11_cgo") != (owners[entry.ID] == managed) {
+			t.Fatalf("runtime proof %s (%s) assigned to shard %d; managed-key runner owns %d", entry.ID, profile, owners[entry.ID], managed)
+		}
+	}
+}
+
 // Two shards each run only their own runtime group and mark the other row not
 // evaluated; merging their receipts gives the receipt a whole run writes.
 func TestShardedCensusMergesToTheWholeRunReceipt(t *testing.T) {

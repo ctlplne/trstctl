@@ -27,8 +27,9 @@ import (
 const shardWeightsPath = "tools/dodcensus/shard-weights.json"
 
 type shardWeights struct {
-	Source  string             `json:"source"`
-	Seconds map[string]float64 `json:"seconds"`
+	Source          string             `json:"source"`
+	IsolatedProfile string             `json:"isolated_profile,omitempty"`
+	Seconds         map[string]float64 `json:"seconds"`
 }
 
 // reportShard is a shard receipt's own part; a full or merged receipt has none.
@@ -74,9 +75,13 @@ func shardOwners(manifest Manifest, weights shardWeights, shards int) (map[strin
 		return nil, nil, errors.New("the shard count must be at least 1")
 	}
 	members := map[string][]string{}
+	isolated := map[string]bool{}
 	for _, entry := range manifest.Entries {
 		key := shardGroupKey(manifest, entry)
 		members[key] = append(members[key], entry.ID)
+		if profile, _ := resolvedProfile(manifest, entry); weights.IsolatedProfile != "" && profile == weights.IsolatedProfile && runtimeConfigured(entry.Runtime) {
+			isolated[key] = true
+		}
 	}
 	keys := make([]string, 0, len(members))
 	var known []float64
@@ -106,14 +111,23 @@ func shardOwners(manifest Manifest, weights shardWeights, shards int) (map[strin
 		}
 		return keys[i] < keys[j]
 	})
+	// An isolated runner builds a different toolchain image. Sharing its VM
+	// with even one static proof charges both cold builds to the same job.
+	sharedShards := shards
+	if shards > 1 && len(isolated) > 0 && len(isolated) < len(members) {
+		sharedShards--
+	}
 	loads := make([]float64, shards)
 	owners := map[string]int{}
 	for _, key := range keys {
 		target := 0
-		for i := 1; i < shards; i++ {
+		for i := 1; i < sharedShards; i++ {
 			if loads[i] < loads[target] {
 				target = i
 			}
+		}
+		if sharedShards < shards && isolated[key] {
+			target = sharedShards
 		}
 		loads[target] += weight(key)
 		for _, id := range members[key] {
