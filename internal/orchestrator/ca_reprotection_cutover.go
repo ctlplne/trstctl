@@ -41,9 +41,11 @@ func (o *Orchestrator) RecordCertificateReprotectionCutover(ctx context.Context,
 		next := events.Event{ID: id, TenantID: tenantID, Type: projections.EventCertificateReprotectionCutover,
 			SchemaVersion: version, Data: raw}
 		matches := func(ev events.Event) bool {
-			return ev.ID == id && ev.TenantID == tenantID && ev.Type == next.Type &&
-				(ev.SchemaVersion == version || ev.SchemaVersion == 1) &&
-				sameCertificateReprotectionObservation(tenantID, ev.SchemaVersion, ev.Data, cut, version)
+			if ev.ID != id || ev.TenantID != tenantID || ev.Type != next.Type ||
+				(ev.SchemaVersion != version && ev.SchemaVersion != 1) {
+				return false
+			}
+			return sameCertificateReprotectionObservation(tenantID, ev.SchemaVersion, ev.Data, cut, version)
 		}
 		prior, found, err := o.log.EventByID(fenced, id)
 		if err != nil {
