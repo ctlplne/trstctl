@@ -3664,6 +3664,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7  # per-run service receipts
 
+      # These steps observe the same native repair. Their hosted timeline
+      # survives a lost VM, including when the live MSI log does not.
+      - name: Observe the native repair stopping the agent service
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior') -RepairOperation ('service-stop')
+
+      - name: Observe the native repair copying the agent executable
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior') -RepairOperation ('file-copy')
+
+      - name: Observe the native repair starting the agent service
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior') -RepairOperation ('service-start')
+
       - name: Repair the installed MSI
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh

@@ -27,6 +27,22 @@ try {
             Start-Sleep -Milliseconds 25
         }
         if ($p -eq '03-repair-prior' -and [IO.File]::Exists((Join-Path $EvidenceDirectory 'fail-at-repair'))) { return }
+        if ($p -eq '03-repair-prior') {
+            $log = Join-Path $EvidenceDirectory '03-repair-prior.log'
+            $prefix = 'MSI (s) (D0:C8) [20:39:05:060]: Executing op: '
+            foreach ($item in @(
+                @('service-stop', 'ServiceControl(,Name=trstctl-agent,Action=2,Wait=1,)'),
+                @('file-copy', 'FileCopy(SourceName=short.exe|trstctl-agent.exe,SourceCabKey=AgentExe,DestName=trstctl-agent.exe,)'),
+                @('service-start', 'ServiceControl(,Name=trstctl-agent,Action=1,Wait=1,)')
+            )) {
+                Add-Content -LiteralPath $log -Encoding Unicode -Value ($prefix + $item[1])
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                while (-not [IO.File]::Exists((Join-Path $EvidenceDirectory ('observed-' + $item[0])))) {
+                    if ($timer.Elapsed.TotalSeconds -gt 12) { throw "the foreground did not observe $($item[0]) while the worker was running" }
+                    Start-Sleep -Milliseconds 25
+                }
+            }
+        }
         Add-Content -LiteralPath (Join-Path $EvidenceDirectory 'executed') -Value $p
     }
     @{result='passed'} | ConvertTo-Json | Set-Content (Join-Path $EvidenceDirectory 'windows-msi-lifecycle-summary.json')
@@ -61,7 +77,15 @@ try {
             throw 'the foreground preparation step did not finish successfully'
         }
         $drained = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 3000)
-        foreach ($phase in ($phases | Select-Object -Skip 1)) { & $phaseScript -Phase $phase -EvidenceDirectory $success }
+        foreach ($phase in ($phases | Select-Object -Skip 1)) {
+            if ($phase -eq '03-repair-prior') {
+                foreach ($op in @('service-stop', 'file-copy', 'service-start')) {
+                    & $phaseScript -Phase $phase -EvidenceDirectory $success -RepairOperation $op
+                    [IO.File]::WriteAllText((Join-Path $success "observed-$op"), '')
+                }
+            }
+            & $phaseScript -Phase $phase -EvidenceDirectory $success
+        }
         if (-not $drained) { throw 'the installer worker retained the foreground output pipe between steps' }
         $workerConsole = Get-Content -LiteralPath (Join-Path $success 'worker-console.log') -Raw
         if ($workerConsole -notmatch 'installer fixture started' -or $stderr.Result -match 'installer fixture started') {
@@ -69,6 +93,16 @@ try {
         }
     } finally { $foreground.Dispose() }
     & $verifier @inputs -EvidenceDirectory $success -Mode verify
+    # A scheduled action, another service and an installer property containing
+    # similar text are all distinct from the agent's native stop operation.
+    @('Action start 20:39:05: StopServices.',
+      'MSI (s) (D0:C8) [20:39:05:060]: Executing op: ServiceControl(,Name=other,Action=2,Wait=1,)',
+      'Property(S): Note = MSI (s) (D0:C8) [20:39:05:060]: Executing op: ServiceControl(,Name=trstctl-agent,Action=2,Wait=1,)') |
+        Set-Content -LiteralPath (Join-Path $success '03-repair-prior.log') -Encoding Unicode
+    $refused = $false
+    try { & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'service-stop' }
+    catch { $refused = $_.Exception.Message -match 'without the native service-stop record' }
+    if (-not $refused) { throw 'a log without the native agent stop satisfied the repair observation' }
     if ((Get-Content (Join-Path $success 'executed')) -join ',' -ne ($phases -join ',')) {
         throw 'the coordinated run omitted or reordered installer work'
     }

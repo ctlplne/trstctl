@@ -339,6 +339,8 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	phases := []string{"prepare-state", "01-install-prior", "02-scm-stop-start", "03-repair-prior", "03-verify-repair",
 		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current", "07-verify-removal"}
 	var seen []string
+	var repairOperations []string
+	wantRepairOperations := []string{"service-stop", "file-copy", "service-start"}
 	verified := false
 	beforeRepair := false
 	priorEvidence := false
@@ -367,6 +369,15 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 				})
 		}
 		if strings.Contains(run, "windows-msi-phase.ps1") {
+			if base, op, ok := strings.Cut(run, " -RepairOperation ('"); ok {
+				if base != `.\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior')` ||
+					!strings.HasSuffix(op, "')") || !beforeRepair || !slices.Equal(seen, phases[:3]) {
+					t.Fatalf("unexpected native repair observation %q", run)
+				}
+				repairOperations = append(repairOperations, strings.TrimSuffix(op, "')"))
+				checkWindowsProofStep(t, "windows", job, i, "native repair operation")
+				continue
+			}
 			const prefix = `.\scripts\ci\windows-msi-phase.ps1 -Phase ('`
 			phase, ok := strings.CutPrefix(run, prefix)
 			if !ok || !strings.HasSuffix(phase, "')") || verified {
@@ -384,6 +395,9 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	}
 	if !verified {
 		t.Fatal("missing terminal installer proof")
+	}
+	if !slices.Equal(repairOperations, wantRepairOperations) {
+		t.Fatalf("native repair operations on the hosted timeline = %v, want %v", repairOperations, wantRepairOperations)
 	}
 	if !upgradedEvidence {
 		t.Fatal("the upgraded executable and resumed service receipts must survive a runner loss during removal")
