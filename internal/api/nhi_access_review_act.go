@@ -500,7 +500,7 @@ func nhiReviewReadError(err error, what string) (string, string, error) {
 // a failed revocation is retried once its backoff passes (Q1-L2), and an item
 // closes when its credential reads revoked or is gone (Q1-L3). It pages
 // through every open item in one pass (Q1-L4), within the tenant's budget; a
-// pass that runs out stops after the item it was on, and the next pass
+// pass that runs out finishes its admitted items, and the next pass
 // resumes just past it, reaching the rest before it wraps to the start. It
 // returns how many items closed.
 func (a *API) ReconcileNHIReviewRevocations(ctx context.Context, tenantID string, now time.Time) (int, error) {
@@ -512,6 +512,8 @@ func (a *API) ReconcileNHIReviewRevocations(ctx context.Context, tenantID string
 		budget = nhiReviewReconcileBudget
 	}
 	deadline := time.Now().Add(budget)
+	sizes := a.store.Sizes()
+	maxTokenWorkers := min(3, int(sizes.Lock)/2, int(sizes.Request)/2)
 	start := a.nhiReviewResume.load(tenantID)
 	cursor, wrapped := start, start.IsZero()
 	closed := 0
@@ -527,7 +529,8 @@ func (a *API) ReconcileNHIReviewRevocations(ctx context.Context, tenantID string
 			a.nhiReviewResume.save(tenantID, cursor)
 			return closed, err
 		}
-		for _, item := range items {
+		for i := 0; i < len(items); {
+			item := items[i]
 			at := store.NHIReviewAwaitingCursorAt(item)
 			if wrapped && !start.IsZero() && !at.Before(start) {
 				// The wrapped read reached where this pass began: every
@@ -539,8 +542,26 @@ func (a *API) ReconcileNHIReviewRevocations(ctx context.Context, tenantID string
 				a.nhiReviewResume.save(tenantID, cursor)
 				return closed, err
 			}
-			closed += a.reconcileNHIReviewItem(ctx, tenantID, item, now, note)
-			cursor = at
+			// Distinct bearer revocations have independent durable command and
+			// item claims. Overlap their SQL and broker waits while leaving
+			// spare sessions for interactive requests. Other credentials
+			// retain their visit order and may require external work.
+			batch := items[i : i+1]
+			if time.Now().Before(deadline) {
+				for len(batch) < maxTokenWorkers && i+len(batch) < len(items) {
+					next := items[i+len(batch)]
+					if wrapped && !start.IsZero() && !store.NHIReviewAwaitingCursorAt(next).Before(start) {
+						break
+					}
+					if !independentReviewToken(batch, next) {
+						break
+					}
+					batch = items[i : i+len(batch)+1]
+				}
+			}
+			closed += a.reconcileNHIReviewBatch(ctx, tenantID, batch, now, note)
+			i += len(batch)
+			cursor = store.NHIReviewAwaitingCursorAt(batch[len(batch)-1])
 			if time.Now().After(deadline) {
 				a.nhiReviewResume.save(tenantID, cursor)
 				return closed, firstErr
@@ -556,6 +577,48 @@ func (a *API) ReconcileNHIReviewRevocations(ctx context.Context, tenantID string
 			cursor, wrapped = store.NHIReviewAwaitingCursor{}, true
 		}
 	}
+}
+
+func independentReviewToken(items []store.NHIReviewItem, next store.NHIReviewItem) bool {
+	if !strings.HasPrefix(next.NHIID, "token:") {
+		return false
+	}
+	for _, item := range items {
+		if !strings.HasPrefix(item.NHIID, "token:") || strings.EqualFold(item.NHIID, next.NHIID) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *API) reconcileNHIReviewBatch(ctx context.Context, tenantID string, items []store.NHIReviewItem, now time.Time, note func(error)) int {
+	if len(items) == 1 {
+		return a.reconcileNHIReviewItem(ctx, tenantID, items[0], now, note)
+	}
+	type result struct {
+		closed int
+		err    error
+	}
+	results := make([]result, len(items))
+	var wg sync.WaitGroup
+	for i, item := range items {
+		wg.Go(func() {
+			results[i].closed = a.reconcileNHIReviewItem(ctx, tenantID, item, now, func(err error) {
+				if results[i].err == nil {
+					results[i].err = err
+				}
+			})
+		})
+	}
+	wg.Wait()
+	var closed int
+	for _, r := range results {
+		closed += r.closed
+		if r.err != nil {
+			note(r.err)
+		}
+	}
+	return closed
 }
 
 // reconcileNHIReviewItem visits one open revoke decision and returns 1 when it

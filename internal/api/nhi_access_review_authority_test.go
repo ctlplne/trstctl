@@ -16,6 +16,21 @@ type reviewTargetAuthorityFixture struct {
 	disabled bool
 }
 
+func TestReviewOnlyOverlapsIndependentAPITokens(t *testing.T) {
+	tokenA := store.NHIReviewItem{NHIID: "token:aa"}
+	tokenB := store.NHIReviewItem{NHIID: "token:bb"}
+	pam := store.NHIReviewItem{NHIID: "pam:session"}
+	if !independentReviewToken([]store.NHIReviewItem{tokenA}, tokenB) {
+		t.Fatal("two distinct bearer tokens could not share a batch")
+	}
+	if independentReviewToken([]store.NHIReviewItem{tokenA, tokenB}, store.NHIReviewItem{NHIID: "token:AA"}) {
+		t.Fatal("two references to the same token shared a batch")
+	}
+	if independentReviewToken([]store.NHIReviewItem{tokenA}, pam) || independentReviewToken([]store.NHIReviewItem{pam}, tokenA) {
+		t.Fatal("a PAM decision shared a token batch")
+	}
+}
+
 func (f *reviewTargetAuthorityFixture) DisablePAMTarget(context.Context, string, string, string, string, string) (PAMTarget, error) {
 	f.disabled = true
 	return PAMTarget{}, nil
