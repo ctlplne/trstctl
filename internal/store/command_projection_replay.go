@@ -9,6 +9,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// ProjectionReplayNeedsHistory checks both reasons a direct apply may need
+// the canonical source. Its caller holds key-state admission through apply.
+// A positive result leaves all verification and token settlement to the
+// regular replay path, including exclusion of the caller's own operation.
+func (s *Store) ProjectionReplayNeedsHistory(ctx context.Context, tenantID, eventID string) (bool, error) {
+	var needed bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT
+		    EXISTS (SELECT 1 FROM application_secret_rewrap_gates
+		             WHERE tenant_id=$1 AND (rewrap_in_progress OR generation<>0))
+		    OR EXISTS (SELECT 1 FROM trstctl_recovery.restore_activity_tokens
+		                WHERE tenant_id=$1 AND event_id=$2 AND activity_kind='projection'
+		                  AND lane='command-apply' AND phase='started')`, tenantID, eventID).Scan(&needed)
+	})
+	return needed, err
+}
+
 // PendingCommandProjectionOperations snapshots only the exact older attempts
 // visible before a canonical replay starts. A same-ID attempt that starts
 // later must keep its own token until its outcome is independently checked.

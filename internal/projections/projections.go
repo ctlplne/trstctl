@@ -5863,33 +5863,48 @@ func (p *Projector) Apply(ctx context.Context, e events.Event) error {
 	}
 	return p.store.WithRestoreProjectionAdmission(ctx, activityTenant, e.ID, func(restored context.Context) error {
 		return p.store.WithGlobalKeyStateAdmission(restored, mode, func(admitted context.Context) error {
+			if activityTenant == e.TenantID {
+				needsHistory, err := p.store.ProjectionReplayNeedsHistory(admitted, activityTenant, e.ID)
+				if err != nil {
+					return err
+				}
+				if !needsHistory {
+					return p.applyAndSettleReplay(admitted, e, activityTenant, nil)
+				}
+			}
 			return p.withCurrentCanonicalEvent(admitted, e, func(current context.Context) error {
 				pending, err := p.store.PendingCommandProjectionOperations(current, activityTenant, e.ID)
 				if err != nil {
 					return err
 				}
-				if len(pending) > 0 {
-					if err := p.requireCurrentCanonicalEvent(current, e); err != nil {
-						return err
-					}
-				}
-				if err := p.applyCore(current, e); err != nil {
-					return err
-				}
-				if err := p.applyEventProjections(current, e); err != nil {
-					return err
-				}
-				if len(pending) == 0 {
-					return nil
-				}
-				return p.canonicalEventSource.WithHistoryRead(current, func(readCtx context.Context) error {
-					if err := p.requireCurrentCanonicalEvent(readCtx, e); err != nil {
-						return err
-					}
-					return p.store.SettleReplayedCommandProjection(readCtx, activityTenant, e.ID, pending)
-				})
+				return p.applyAndSettleReplay(current, e, activityTenant, pending)
 			})
 		})
+	})
+}
+
+// applyAndSettleReplay runs under restore and key-state admission. Only the
+// command attempts observed before projection may be settled on success.
+func (p *Projector) applyAndSettleReplay(ctx context.Context, e events.Event, activityTenant string, pending []string) error {
+	if len(pending) > 0 {
+		if err := p.requireCurrentCanonicalEvent(ctx, e); err != nil {
+			return err
+		}
+	}
+	if err := p.applyCore(ctx, e); err != nil {
+		return err
+	}
+	if err := p.applyEventProjections(ctx, e); err != nil {
+		return err
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	return p.canonicalEventSource.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		if err := p.requireCurrentCanonicalEvent(readCtx, e); err != nil {
+			return err
+		}
+		return p.store.SettleReplayedCommandProjection(readCtx, activityTenant, e.ID, pending)
 	})
 }
 
