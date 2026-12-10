@@ -19,34 +19,24 @@ func (s *Store) MintACMENonce(ctx context.Context, tenantID, digest string, expi
 		return fmt.Errorf("store: MintACMENonce requires a tenant, digest and expiry (AN-1)")
 	}
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('acme-nonce:' || $1, 0))`, tenantID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM acme_nonces
-			WHERE ctid IN (SELECT ctid FROM acme_nonces WHERE tenant_id = $1 AND expires_at <= now() LIMIT 100)`, tenantID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM acme_finalize_claims
-			WHERE ctid IN (SELECT ctid FROM acme_finalize_claims WHERE tenant_id = $1 AND claimed_until <= now() LIMIT 100)`, tenantID); err != nil {
-			return err
-		}
+		batch := &pgx.Batch{}
+		batch.Queue("SELECT pg_advisory_xact_lock(hashtextextended('acme-nonce:' || $1, 0))", tenantID)
+		batch.Queue(`DELETE FROM acme_nonces
+			WHERE ctid IN (SELECT ctid FROM acme_nonces WHERE tenant_id = $1 AND expires_at <= now() LIMIT 100)`, tenantID)
+		batch.Queue(`DELETE FROM acme_finalize_claims
+			WHERE ctid IN (SELECT ctid FROM acme_finalize_claims WHERE tenant_id = $1 AND claimed_until <= now() LIMIT 100)`, tenantID)
 		if limit > 0 {
-			var live int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM acme_nonces
-				WHERE tenant_id = $1 AND expires_at > now()`, tenantID).Scan(&live); err != nil {
-				return err
-			}
-			if live >= limit {
-				if _, err := tx.Exec(ctx, `DELETE FROM acme_nonces WHERE tenant_id = $1 AND nonce_digest IN
-					(SELECT nonce_digest FROM acme_nonces WHERE tenant_id = $1 AND expires_at > now()
-					 ORDER BY expires_at, nonce_digest LIMIT $2)`, tenantID, live-limit+1); err != nil {
-					return err
-				}
-			}
+			// Count in the database so the expiry index need only return the oldest
+			// excess nonces. The following insert consumes the reserved slot.
+			batch.Queue(`DELETE FROM acme_nonces WHERE tenant_id = $1 AND nonce_digest IN
+				(SELECT nonce_digest FROM acme_nonces WHERE tenant_id = $1 AND expires_at > now()
+				 ORDER BY expires_at, nonce_digest
+				 LIMIT (SELECT greatest(count(*) - $2::bigint, 0) FROM acme_nonces
+				        WHERE tenant_id = $1 AND expires_at > now()))`, tenantID, limit-1)
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO acme_nonces (tenant_id, nonce_digest, expires_at) VALUES ($1, $2, $3)
+		batch.Queue(`INSERT INTO acme_nonces (tenant_id, nonce_digest, expires_at) VALUES ($1, $2, $3)
 			ON CONFLICT (tenant_id, nonce_digest) DO NOTHING`, tenantID, digest, expires.UTC())
-		return err
+		return tx.SendBatch(ctx, batch).Close()
 	})
 }
 

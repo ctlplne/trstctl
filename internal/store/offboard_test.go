@@ -99,6 +99,7 @@ func newStore(t *testing.T) *store.Store {
 		          install_state, setup_secrets, local_credentials, local_signin_attempts, local_credential_recovery_receipts,
 		          tenant_setup_preferences, tenant_local_signin_policy, webauthn_challenges, administrator_invitations, local_passkey_revocations, local_passkeys, local_passkey_accounts,
 		          tenants, tenant_key_domains, projection_tenant_quarantines, deployment_kek_domain, idempotency_keys, outbox, rate_limits,
+		          acme_nonces, acme_finalize_claims,
 		          enrollment_diagnostic_observations, enrollment_diagnostics, migration_runs,
 		          audit_feed_deliveries, audit_feed_destinations,
 		          owners, issuers, identities, identity_transitions, deployment_targets,
