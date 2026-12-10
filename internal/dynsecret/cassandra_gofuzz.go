@@ -16,9 +16,14 @@ import (
 
 var errCassandraFuzzBuild = errors.New("dynsecret cassandra: the driver is not part of fuzz builds")
 
-func cassandraAlreadyMember(error) bool { return false }
+// Challenge returns a continuation when a mechanism requires another step.
+// Keep the same method contract when the native session driver is absent.
+type cassandraNextAuth interface {
+	Challenge([]byte) ([]byte, cassandraNextAuth, error)
+	Success([]byte) error
+}
 
-func cassandraErrorCode(error) string { return "not built" }
+const cassandraInvalidQuery = 0x2200
 
 func (b *CassandraBackend) dialAdmin(context.Context) (cassandraAdmin, error) {
 	return nil, errCassandraFuzzBuild

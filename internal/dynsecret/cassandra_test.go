@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	gocql "github.com/apache/cassandra-gocql-driver/v2"
-
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
@@ -36,6 +34,13 @@ func (f *fakeCassandra) Exec(_ context.Context, statement string) error {
 }
 
 func (f *fakeCassandra) Close() { f.closed++ }
+
+// Native protocol ERROR frame codes supplied by the simulated node.
+const (
+	wireSyntax       = 0x2000
+	wireUnauthorized = 0x2100
+	wireInvalidQuery = 0x2200
+)
 
 // cassandraRequestError is a server error frame as gocql reports it.
 type cassandraRequestError struct {
@@ -103,7 +108,7 @@ func TestCassandraLeaseIsAHashedLoginRoleWithOnlyItsRoles(t *testing.T) {
 	}
 
 	// The retry of an uncertain issue meets the grant it already made.
-	retry := &fakeCassandra{fail: map[string]error{"GRANT": cassandraRequestError{code: gocql.ErrCodeInvalid, message: credential.Username + " is a member of orders_reader"}}}
+	retry := &fakeCassandra{fail: map[string]error{"GRANT": cassandraRequestError{code: wireInvalidQuery, message: credential.Username + " is a member of orders_reader"}}}
 	b.connect = func(context.Context) (cassandraAdmin, error) { return retry, nil }
 	again, _, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-1", PrincipalSuffix: testPrincipalSuffix("lease-1")})
 	if err != nil || again != ref {
@@ -114,7 +119,7 @@ func TestCassandraLeaseIsAHashedLoginRoleWithOnlyItsRoles(t *testing.T) {
 // A239: a grant the node refuses drops the new role again, and the error
 // carries Cassandra's code, not its message (which can quote CQL).
 func TestCassandraFailedGrantDropsTheNewRole(t *testing.T) {
-	fake := &fakeCassandra{fail: map[string]error{`GRANT "audit_reader"`: cassandraRequestError{code: gocql.ErrCodeUnauthorized,
+	fake := &fakeCassandra{fail: map[string]error{`GRANT "audit_reader"`: cassandraRequestError{code: wireUnauthorized,
 		message: "User lab_admin has no AUTHORIZE permission on <role audit_reader> HASHED PASSWORD = '$2a$10$...'"}}}
 	b := newTestCassandra(t, fake)
 	_, _, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-2", PrincipalSuffix: testPrincipalSuffix("lease-2")})
@@ -247,7 +252,7 @@ func TestCassandraTransportAndAuthenticatorRules(t *testing.T) {
 
 // A239: a connection failure names no server detail.
 func TestCassandraErrorCodeNamesOnlyTheCode(t *testing.T) {
-	if got := cassandraErrorCode(cassandraRequestError{code: gocql.ErrCodeSyntax, message: "line 1:20 HASHED PASSWORD"}); got != "Cassandra error 0x2000" {
+	if got := cassandraErrorCode(cassandraRequestError{code: wireSyntax, message: "line 1:20 HASHED PASSWORD"}); got != "Cassandra error 0x2000" {
 		t.Fatalf("got %q", got)
 	}
 	if got := cassandraErrorCode(errors.New("dial tcp 10.0.0.5:9042: secret detail")); got != "connection error" {
