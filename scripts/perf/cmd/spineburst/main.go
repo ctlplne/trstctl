@@ -428,9 +428,17 @@ func captureBurstSample(ctx context.Context, state *captureState, cfg profileCon
 	if err != nil {
 		return perf.SoakSample{}, 0, 0, 0, err
 	}
-	dbInUse, err := dbConnections(ctx, state.store)
+	dbInUse, databaseBytes, err := databaseUsage(ctx, state.store)
 	if err != nil {
 		return perf.SoakSample{}, 0, 0, 0, err
+	}
+	stream, err := state.log.StreamStats(ctx)
+	if err != nil {
+		return perf.SoakSample{}, 0, 0, 0, err
+	}
+	rss, _, err := perf.ProcessMemoryBytes(os.Getpid())
+	if err != nil || rss == 0 {
+		return perf.SoakSample{}, 0, 0, 0, fmt.Errorf("read burst resident memory: bytes=%d error=%v", rss, err)
 	}
 	state.queueRejects += int64(phase.QueueRejects())
 	var m runtime.MemStats
@@ -438,7 +446,7 @@ func captureBurstSample(ctx context.Context, state *captureState, cfg profileCon
 	p95, p99 := percentile(latencies, 0.95), percentile(latencies, 0.99)
 	return perf.SoakSample{
 		T:                   sampleTime,
-		RSSBytes:            float64(m.Sys),
+		RSSBytes:            float64(rss),
 		HeapBytes:           float64(m.HeapInuse),
 		Goroutines:          float64(runtime.NumGoroutine()),
 		OpenFDs:             float64(openFDCount()),
@@ -448,7 +456,7 @@ func captureBurstSample(ctx context.Context, state *captureState, cfg profileCon
 		SignerRestarts:      0,
 		ProjectionLagEvents: float64(projectionLag),
 		OutboxLagItems:      float64(outboxPending),
-		StorageBytes:        float64(m.HeapInuse + m.StackInuse),
+		StorageBytes:        float64(databaseBytes) + float64(stream.Bytes),
 		P95MS:               p95,
 		P99MS:               p99,
 	}, appended, replayed, queued, nil
@@ -729,12 +737,12 @@ func pendingOutbox(ctx context.Context, state *captureState) (int, error) {
 	return n, nil
 }
 
-func dbConnections(ctx context.Context, st *store.Store) (int, error) {
-	var n int
-	if err := st.SystemPool().QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()`).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count db connections: %w", err)
+func databaseUsage(ctx context.Context, st *store.Store) (connections int, storageBytes int64, err error) {
+	if err := st.SystemPool().QueryRow(ctx, `SELECT count(*), pg_database_size(current_database())
+		FROM pg_stat_activity WHERE datname = current_database()`).Scan(&connections, &storageBytes); err != nil {
+		return 0, 0, fmt.Errorf("read database connections and size: %w", err)
 	}
-	return n, nil
+	return connections, storageBytes, nil
 }
 
 func drainBatch(ctx context.Context, st *store.Store, batch *pgx.Batch, expected int) error {

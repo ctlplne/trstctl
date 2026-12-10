@@ -87,6 +87,40 @@ func TestSpineBurstProfileOverridesAndValidation(t *testing.T) {
 	}
 }
 
+func TestBurstStorageMeasuresTheDatabaseAndRetainedEvents(t *testing.T) {
+	ctx := t.Context()
+	cfg := defaultProfile("cap-small")
+	st, stopPG, err := startPostgres(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopPG()
+	log, stopLog, err := startJetStream(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopLog()
+	state := &captureState{store: st, log: log, runKey: "storage-test", dbPoolSize: 100}
+	if err := seedTenantsAndAgents(ctx, state, cfg); err != nil {
+		t.Fatal(err)
+	}
+	sample, _, _, _, err := captureBurstSample(ctx, state, cfg, time.Now(), 0, 8, 6, 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var databaseBytes int64
+	if err := st.SystemPool().QueryRow(ctx, `SELECT pg_database_size(current_database())`).Scan(&databaseBytes); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := log.StreamStats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := float64(databaseBytes) + float64(stream.Bytes); stream.Bytes == 0 || sample.StorageBytes != want {
+		t.Fatalf("reported %.0f storage bytes, PostgreSQL and JetStream contain %.0f", sample.StorageBytes, want)
+	}
+}
+
 func TestSpineBurstCapacityProfilesPinExternalDatastores(t *testing.T) {
 	cases := []struct {
 		name      string

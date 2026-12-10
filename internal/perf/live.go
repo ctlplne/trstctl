@@ -935,7 +935,7 @@ func captureProcessResourceMetrics(pid int, projectionLagHint int) (*ResourceMet
 	if pid == os.Getpid() {
 		return captureSelfProcessResourceMetrics(projectionLagHint), nil
 	}
-	rss, virt, err := processMemoryBytes(pid)
+	rss, virt, err := ProcessMemoryBytes(pid)
 	if err != nil {
 		return nil, err
 	}
@@ -960,7 +960,7 @@ func annotateProcessMemory(m *ResourceMetrics, pid int) {
 	if m == nil {
 		return
 	}
-	rss, virt, err := processMemoryBytes(pid)
+	rss, virt, err := ProcessMemoryBytes(pid)
 	if err != nil {
 		return
 	}
@@ -968,7 +968,8 @@ func annotateProcessMemory(m *ResourceMetrics, pid int) {
 	m.VirtualBytes = virt
 }
 
-func processMemoryBytes(pid int) (rss uint64, virt uint64, err error) {
+// ProcessMemoryBytes reads resident and virtual memory from the operating system.
+func ProcessMemoryBytes(pid int) (rss uint64, virt uint64, err error) {
 	if pid <= 0 {
 		return 0, 0, fmt.Errorf("pid must be positive")
 	}
