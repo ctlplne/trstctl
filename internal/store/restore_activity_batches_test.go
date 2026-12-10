@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,7 +36,8 @@ func terminateRestoreLease(t *testing.T, s *store.Store) {
 
 // A restore activity's start and settlement are one batch each: BEGIN, the
 // shared commit lock, the marker probe and the insert keep their order and
-// travel together; the lease session's liveness probe and COMMIT follow.
+// travel together. The final batch result proves the lease session is live.
+// The caller checks every result before sending COMMIT as a separate request.
 func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 	_ = newStore(t)
 	tracer := &setupTracer{}
@@ -52,7 +54,7 @@ func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 	err = s.WithRestoreActivity(t.Context(), tenant, op, "worker", "batch-shape", func(context.Context) error {
 		start = tracer.take()
 		startBatched := tracer.takeBatched()
-		wantStart := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "restore_markers", "set_config", "INSERT INTO trstctl_recovery.restore_activity_tokens"}
+		wantStart := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "restore_markers", "set_config", "INSERT INTO trstctl_recovery.restore_activity_tokens", "SELECT 1"}
 		if len(startBatched) != len(wantStart) {
 			t.Fatalf("start batched %q; want %d statements", startBatched, len(wantStart))
 		}
@@ -69,17 +71,16 @@ func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 	settle = tracer.take()
 	settleBatched := tracer.takeBatched()
 	// lease lock release and the lease session's own statements are outside the token transactions.
-	if got := countOf(start, "[batch]"); got != 1 {
-		t.Fatalf("start sent %q; want exactly one batch", start)
+	for label, sent := range map[string][]string{"start": start, "settle": settle} {
+		batch := slices.Index(sent, "[batch]")
+		if batch == -1 || batch+1 >= len(sent) || sent[batch+1] != "commit" ||
+			countOf(sent, "[batch]") != 1 || countOf(sent, "commit") != 1 ||
+			countOf(sent, "begin") != 0 || countOf(sent, "SELECT 1") != 0 {
+			t.Fatalf("%s sent %q; want a single batch immediately followed by its commit", label, sent)
+		}
 	}
-	if !containsInOrder(start, "[batch]", "SELECT 1", "commit") {
-		t.Fatalf("start sent %q; want batch, liveness probe, commit in that order", start)
-	}
-	if !containsInOrder(settle, "[batch]", "SELECT 1", "commit") || countOf(settle, "begin") != 0 {
-		t.Fatalf("settlement sent %q; want one batch, liveness probe, commit and no separate begin", settle)
-	}
-	wantSettle := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "UPDATE trstctl_recovery.restore_activity_tokens"}
-	if len(settleBatched) < len(wantSettle) {
+	wantSettle := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "UPDATE trstctl_recovery.restore_activity_tokens", "SELECT 1"}
+	if len(settleBatched) != len(wantSettle) {
 		t.Fatalf("settle batched %q", settleBatched)
 	}
 	for i, w := range wantSettle {
@@ -266,17 +267,6 @@ func countOf(list []string, want string) int {
 		}
 	}
 	return n
-}
-
-// containsInOrder reports whether want appears in list as a subsequence.
-func containsInOrder(list []string, want ...string) bool {
-	i := 0
-	for _, s := range list {
-		if i < len(want) && s == want[i] {
-			i++
-		}
-	}
-	return i == len(want)
 }
 
 // The owner-role projection transaction starts like a tenant transaction does:

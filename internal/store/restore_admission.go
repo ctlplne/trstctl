@@ -996,27 +996,6 @@ func withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Conn,
 			SET phase='terminal',terminal_at=now()
 			WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind=$3 AND lane=$4 AND event_id=$5 AND phase='started'`,
 			tenantID, operationID, kind, lane, eventID)
-		var rows int64
-		results := conn.SendBatch(ctx, batch)
-		err := func() error {
-			for i := 0; i < 3; i++ {
-				if _, err := results.Exec(); err != nil {
-					return err
-				}
-			}
-			tag, err := results.Exec()
-			rows = tag.RowsAffected()
-			return err
-		}()
-		if closeErr := results.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return err
-		}
-		if rows != 1 {
-			return ErrRestoreActivityUnresolved
-		}
 	} else {
 		// The marker decision stays before the token insert: the restore-control
 		// probe is read before the insert's result, and a marker that is present
@@ -1034,42 +1013,57 @@ func withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Conn,
 			(tenant_id,operation_id,activity_kind,lane,event_id) VALUES ($1,$2,$3,$4,$5)`,
 				tenantID, extra.operationID, extra.kind, extra.lane, eventID)
 		}
-		var present bool
-		results := conn.SendBatch(ctx, batch)
-		err := func() error {
-			for i := 0; i < 3; i++ {
-				if _, err := results.Exec(); err != nil {
-					return err
-				}
-			}
-			return results.QueryRow().Scan(&present)
-		}()
-		if err == nil && present {
-			_ = results.Close() // the unread insert is rolled back with the transaction
-			return ErrRestoreInProgress
-		}
-		if err == nil {
-			if _, err = results.Exec(); err == nil {
-				_, err = results.Exec()
-			}
-			for i := 0; err == nil && i < len(companions); i++ {
-				_, err = results.Exec()
-			}
-			if err != nil {
-				err = fmt.Errorf("%w: %v", ErrRestoreActivityUnresolved, err)
-			}
-		}
-		if closeErr := results.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
+	}
+	// The lease belongs to this same connection. Its last statement must
+	// succeed after every token write. Send COMMIT only after validating
+	// the marker, affected rows, liveness response and batch completion.
+	batch.Queue("SELECT 1")
+	results := conn.SendBatch(ctx, batch)
+	err = checkRestoreTokenResults(results, terminal, len(companions))
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return commitSession(ctx, conn)
+}
+
+func checkRestoreTokenResults(results pgx.BatchResults, terminal bool, companions int) error {
+	// BEGIN, the shared admission lock and the first tenant partition.
+	for range 3 {
+		if _, err := results.Exec(); err != nil {
 			return err
 		}
 	}
-	if _, err := conn.Exec(ctx, `SELECT 1`); err != nil {
+	if terminal {
+		tag, err := results.Exec()
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrRestoreActivityUnresolved
+		}
+	} else {
+		var present bool
+		if err := results.QueryRow().Scan(&present); err != nil {
+			return err
+		}
+		if present {
+			return ErrRestoreInProgress
+		}
+		// Switch to the tenant partition, insert this token and any
+		// companion projection starts for the same event.
+		for range 2 + companions {
+			if _, err := results.Exec(); err != nil {
+				return fmt.Errorf("%w: %v", ErrRestoreActivityUnresolved, err)
+			}
+		}
+	}
+	if _, err := results.Exec(); err != nil {
 		return fmt.Errorf("%w: %v", ErrRestoreAdmissionLost, err)
 	}
-	return commitSession(ctx, conn)
+	return nil
 }
 
 // Losing the lease during any statement invalidates admission, including when
