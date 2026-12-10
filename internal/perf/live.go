@@ -39,6 +39,7 @@ import (
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantseal"
 )
 
 const (
@@ -299,7 +300,19 @@ func startLiveEvalStack(ctx context.Context, options ...func(*server.Deps)) (_ *
 		return nil, err
 	}
 	stack.log = deps.Log
-	if err := registerLiveTenant(ctx, stack.log, stack.store); err != nil {
+	// Use the same tenant key domain for protected events and retry results.
+	// Both registration and served mutations write durable retry records.
+	protector, err := tenantseal.NewResultProtector(deps.TenantCrypto)
+	if err != nil {
+		return nil, err
+	}
+	deps.IdempotencyResultProtector = protector
+	deps.IdempotencyResultFleetReady = cfg.Secrets.IdempotencyResultFleetReady
+	deps.IdempotencyResultMigrator, err = tenantseal.NewResultMigrator(stack.store, protector, 0, deps.IdempotencyResultFleetReady)
+	if err != nil {
+		return nil, err
+	}
+	if err := registerLiveTenant(ctx, deps); err != nil {
 		return nil, err
 	}
 	stack.replayEvent, err = latestEvent(ctx, stack.log)
@@ -381,8 +394,8 @@ func (s *liveEvalStack) waitReady(ctx context.Context) error {
 	}
 }
 
-func registerLiveTenant(ctx context.Context, log *events.Log, st *store.Store) error {
-	svc := app.New(log, st, nil)
+func registerLiveTenant(ctx context.Context, deps server.Deps) error {
+	svc := app.New(deps.Log, deps.Store, deps.IdempotencyResultProtector)
 	defer svc.Close()
 	return svc.RegisterTenant(ctx, liveTenantID, "perf-live", "perf-live-tenant")
 }

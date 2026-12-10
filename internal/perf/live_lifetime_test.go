@@ -99,10 +99,22 @@ func TestLiveIssuanceWaitsForItsOwnCompletedCertificate(t *testing.T) {
 	}
 	defer stack.Close()
 
+	before, err := stack.store.IdempotencyResultProtectionStatus(ctx, liveTenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for range 5 {
 		if err := stack.issueOverServedAPI(); err != nil {
 			t.Fatalf("live issuance did not produce its exact certificate: %v", err)
 		}
+	}
+	after, err := stack.store.IdempotencyResultProtectionStatus(ctx, liveTenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.RemainingLegacy() != 0 || after.SealedRowV1-before.SealedRowV1 < 5 {
+		t.Errorf("five served issuances must create sealed retry results: sealed before=%d after=%d, legacy=%d",
+			before.SealedRowV1, after.SealedRowV1, after.RemainingLegacy())
 	}
 	missing, stop := context.WithTimeout(context.Background(), 40*time.Millisecond)
 	defer stop()
