@@ -100,7 +100,11 @@ func walkInventoryCertificateBindingsTx(ctx context.Context, tx pgx.Tx, tenantID
 // selected certificate so PostgreSQL can seek each matching job and transition
 // by its indexed key, even before a new installation has table statistics.
 // An issuance job and its transition often attest the same pair. Match each
-// distinct pair to the tenant’s canonical X.509 identity only once.
+// distinct pair to the tenant’s canonical X.509 identity only once. Convert
+// canonical UUID text before the lookup, so a malformed historical job names
+// no identity. OFFSET 0 keeps the kind and text checks outside the primary-key
+// lookup. Before ANALYZE, pushing those checks inside can make PostgreSQL scan
+// all X.509 identities once per certificate based on an empty tenant estimate.
 func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, visit func(string, string) error, args ...any) error {
 	rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
             SELECT id, fingerprint, issuance_idempotency_key,
@@ -133,10 +137,17 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, 
 			 OR (r.destination='connector.rollback' AND r.status='rolled_back'))
 			UNION ALL
 			SELECT j.certificate_id, convert_from(j.payload,'UTF8')::jsonb->>'identity_id' FROM matching_jobs j
+		), exact_references AS MATERIALIZED (
+			SELECT DISTINCT certificate_id, identity_id,
+				CASE WHEN identity_id COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+				     THEN identity_id::uuid END AS reference
+			FROM bindings
 		)
-		SELECT b.certificate_id, i.id::text
-		FROM (SELECT DISTINCT certificate_id, identity_id FROM bindings) b
-		JOIN identities i ON i.tenant_id=$1 AND i.kind IN ('x509_certificate','x509') AND i.id::text=b.identity_id
+		SELECT b.certificate_id, i.id::text FROM exact_references b
+		CROSS JOIN LATERAL (
+			SELECT id, kind FROM identities WHERE tenant_id=$1 AND id=b.reference OFFSET 0
+		) i
+		WHERE i.kind IN ('x509_certificate','x509') AND i.id::text=b.identity_id
 		ORDER BY b.certificate_id, i.id::text`, args...)
 	if err != nil {
 		return err

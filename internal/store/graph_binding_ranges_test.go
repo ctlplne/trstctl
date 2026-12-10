@@ -148,3 +148,76 @@ func TestGraphHostReferenceLookupSkipsOrdinaryCertificates(t *testing.T) {
 	}
 	t.Fatal("missing host reference query")
 }
+
+// Immediately after import, PostgreSQL can estimate a handful of identities in
+// a tenant containing thousands. Measure the actual comparisons inside that
+// import transaction, before autovacuum can collect statistics on the new rows.
+func TestGraphBindingColdImportDoesNotRescanTenantPerCertificate(t *testing.T) {
+	ctx := t.Context()
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	rec := &queryRecorder{from: "certificates"}
+	reader, err := store.Open(ctx, testDSN, store.WithQueryTracer(rec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := reader.WalkInventoryCertificateBindings(ctx, tenantA, func(string, string) error { return errors.New("unexpected binding before import") }); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range rec.calls {
+		if !strings.Contains(q.sql, "WITH selected AS MATERIALIZED") {
+			continue
+		}
+		var raw []byte
+		err = s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			for _, sql := range []string{
+				"INSERT INTO owners(tenant_id,id,kind,name) VALUES($1,'eaca0000-0000-4000-8000-000000000001','Service','bulk import')",
+				"INSERT INTO identities(tenant_id,id,kind,name,owner_id) SELECT $1,md5('identity'||n)::uuid,'x509_certificate','identity-'||n,'eaca0000-0000-4000-8000-000000000001' FROM generate_series(1,2048)n",
+				"INSERT INTO certificates(tenant_id,id,subject,fingerprint,issuance_idempotency_key) SELECT $1,md5('cert'||n)::uuid,'bulk','fingerprint-'||n,'issue:transition:bulk-'||n FROM generate_series(1,2048)n",
+				"INSERT INTO identity_transitions(tenant_id,identity_id,seq,event_type,from_state,to_state,occurred_at,idempotency_key) SELECT $1,md5('identity'||n)::uuid,1,'identity.issued','requested','issued',now(),'bulk-'||n FROM generate_series(1,2048)n",
+			} {
+				if _, e := tx.Exec(ctx, sql, tenantA); e != nil {
+					return e
+				}
+			}
+			return tx.QueryRow(ctx, "EXPLAIN (ANALYZE,FORMAT JSON) "+q.sql, q.args...).Scan(&raw)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result []struct{ Plan bindingPlanNode }
+		if err := json.Unmarshal(raw, &result); err != nil || len(result) != 1 {
+			t.Fatalf("invalid binding plan: %v", err)
+		}
+		const imported = 2048
+		if got := result[0].Plan.Rows; got != imported {
+			t.Fatalf("returned %d bindings for %d issued identities", got, imported)
+		}
+		// This allows 32 discarded candidates per certificate across the whole
+		// plan. Comparing each binding to every identity rejects over 4 million.
+		discarded := result[0].Plan.discarded()
+		if discarded > 32*imported {
+			t.Fatalf("discarded %d candidates for %d exact bindings", discarded, imported)
+		}
+		t.Logf("returned %d exact bindings, discarded %d candidates", imported, discarded)
+		return
+	}
+	t.Fatal("missing full-inventory binding query")
+}
+
+type bindingPlanNode struct {
+	Rows         int64 `json:"Actual Rows"`
+	Loops        int64 `json:"Actual Loops"`
+	Filtered     int64 `json:"Rows Removed by Filter"`
+	JoinFiltered int64 `json:"Rows Removed by Join Filter"`
+	Plans        []bindingPlanNode
+}
+
+func (n bindingPlanNode) discarded() int64 {
+	total := n.Loops * (n.Filtered + n.JoinFiltered)
+	for _, child := range n.Plans {
+		total += child.discarded()
+	}
+	return total
+}
