@@ -290,16 +290,29 @@ func (s *Store) ApplyEnrollmentDiagnosticObservedTx(ctx context.Context, tx pgx.
 		   )`, diagnostic.TenantID, EnrollmentDiagnosticRetentionLimit); err != nil {
 		return fmt.Errorf("store: enforce enrollment diagnostic retention: %w", err)
 	}
+	// Seek to the next distinct diagnosis using the tenant/diagnosis index.
+	// One diagnosis may have 10,000 observations. When every diagnosis is
+	// still present, the one-time EXISTS check avoids scanning those rows.
 	if _, err := tx.Exec(ctx,
-		`DELETE FROM enrollment_diagnostic_observations AS observation
-		 WHERE observation.tenant_id = $1
-		   AND NOT EXISTS (
-		       SELECT 1
-		         FROM enrollment_diagnostics AS diagnostic
-		        WHERE diagnostic.tenant_id = $1
-		          AND diagnostic.tenant_id = observation.tenant_id
-		          AND diagnostic.diagnostic_id = observation.diagnostic_id
-		   )`, diagnostic.TenantID); err != nil {
+		`WITH RECURSIVE observed(diagnostic_id) AS (
+		       (SELECT diagnostic_id FROM enrollment_diagnostic_observations
+		         WHERE tenant_id=$1 ORDER BY diagnostic_id LIMIT 1)
+		       UNION ALL
+		       SELECT next_key.diagnostic_id FROM observed
+		       CROSS JOIN LATERAL (
+		           SELECT diagnostic_id FROM enrollment_diagnostic_observations
+		            WHERE tenant_id=$1 AND diagnostic_id > observed.diagnostic_id
+		            ORDER BY diagnostic_id LIMIT 1
+		       ) next_key
+		   ), orphaned AS MATERIALIZED (
+		       SELECT observed.diagnostic_id FROM observed WHERE NOT EXISTS (
+		           SELECT 1 FROM enrollment_diagnostics diagnostic
+		            WHERE diagnostic.tenant_id=$1 AND diagnostic.diagnostic_id=observed.diagnostic_id
+		       )
+		   )
+		   DELETE FROM enrollment_diagnostic_observations AS observation USING orphaned
+		   WHERE observation.tenant_id=$1 AND observation.diagnostic_id=orphaned.diagnostic_id
+		     AND EXISTS (SELECT 1 FROM orphaned)`, diagnostic.TenantID); err != nil {
 		return fmt.Errorf("store: prune evicted enrollment diagnostic observations: %w", err)
 	}
 	if _, err := tx.Exec(ctx,

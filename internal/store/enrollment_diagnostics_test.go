@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -194,5 +195,73 @@ func TestEnrollmentDiagnosticRetentionIsBoundedPerTenant(t *testing.T) {
 	}
 	if len(gotB) != 3 {
 		t.Fatalf("tenant A retention evicted tenant B rows: %+v", gotB)
+	}
+}
+
+func TestEnrollmentObservationPruningSkipsRetainedGroups(t *testing.T) {
+	ctx := t.Context()
+	st, trace := tracedStore(t)
+	seedTwoTenants(t, st)
+	diagnosis := store.EnrollmentDiagnostic{TenantID: tenantA, DiagnosticID: "retained", Protocol: "acme",
+		Step: "finalize", Cause: "retry", Summary: "retry", ObservedAt: time.Now().UTC(), SourceEventID: "first", EventSequence: 1}
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		if err := st.ApplyEnrollmentDiagnosticObservedTx(ctx, tx, diagnosis); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO enrollment_diagnostic_observations
+		    (tenant_id,source_event_id,event_sequence,diagnostic_id,protocol,step,cause,observed_at)
+		    SELECT $1,'obs-'||n,n,CASE WHEN n<=8192 THEN 'retained' ELSE 'removed' END,
+		           'acme','finalize','retry',now() FROM generate_series(2,8194) n`, tenantA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WithTenant(ctx, tenantB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO enrollment_diagnostic_observations
+		    (tenant_id,source_event_id,event_sequence,diagnostic_id,protocol,step,cause,observed_at)
+		    VALUES ($1,'obs-8194',8194,'removed','acme','finalize','retry',now())`, tenantB)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SystemPool().Exec(ctx, "ANALYZE enrollment_diagnostic_observations"); err != nil {
+		t.Fatal(err)
+	}
+	diagnosis.SourceEventID = "next"
+	diagnosis.EventSequence = 8195
+	trace.take()
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return st.ApplyEnrollmentDiagnosticObservedTx(ctx, tx, diagnosis)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var query capturedQuery
+	for _, stmt := range trace.take() {
+		if strings.Contains(stmt, "DELETE FROM enrollment_diagnostic_observations AS observation") {
+			query = capturedQuery{sql: stmt, args: []any{tenantA}}
+		}
+	}
+	if query.sql == "" {
+		t.Fatal("no query pruned evicted observation groups")
+	}
+	for _, want := range []struct {
+		tenant        string
+		kept, removed int
+	}{{tenantA, 8193, 0}, {tenantB, 0, 1}} {
+		var kept, removed int
+		if err := st.WithTenant(ctx, want.tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE diagnostic_id='retained'),count(*) FILTER(WHERE diagnostic_id='removed')
+			FROM enrollment_diagnostic_observations WHERE tenant_id=$1`, want.tenant).Scan(&kept, &removed)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if kept != want.kept || removed != want.removed {
+			t.Fatalf("tenant %s has %d retained and %d orphan observations, want %d and %d", want.tenant, kept, removed, want.kept, want.removed)
+		}
+	}
+	pages := genericTenantPlanBuffers(t, st, query)
+	t.Logf("pruning one retained group with 8,193 observations touched %d buffers", pages)
+	if pages > 32 {
+		t.Fatalf("pruning retained observations touched %d buffers, want at most 32", pages)
 	}
 }
