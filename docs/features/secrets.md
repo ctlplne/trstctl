@@ -1771,7 +1771,10 @@ TTLV. Unsupported operations get a KMIP failure response, not an unframed TCP cl
 One RequestMessage may contain at most 32 batch items and at most one Create Key
 Pair item; a larger request receives Invalid Message before tenant key access.
 Each served frame has at most 30 seconds, with no more than two active frames per
-tenant on one listener. A full tenant lane returns a retryable capacity response
+tenant on one listener. If a Get times out while a history cutover holds the read
+lock, reconnect and send the Get again after the cutover. The listener applies
+outstanding key changes, including revocations, before answering the new request.
+A full tenant lane returns a retryable capacity response
 and closes that connection. Each tenant may retain at most 10,000 KMIP managed
 objects, including destroyed object records; further Create, Register, and Create
 Key Pair requests fail while existing objects remain readable and manageable.

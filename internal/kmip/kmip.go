@@ -711,8 +711,13 @@ func (s *Server) catchUpLocked(ctx context.Context) error {
 	}
 	if head > s.through {
 		if err := s.replay(ctx, s.through+1); err != nil {
-			s.catchUpErr = fmt.Errorf("kmip: shared state replay failed closed: %w", err)
-			return s.catchUpErr
+			replayErr := fmt.Errorf("kmip: shared state replay failed closed: %w", err)
+			// A request deadline can interrupt a valid replay. Its successor
+			// must finish from the last applied event before serving an object.
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				s.catchUpErr = replayErr
+			}
+			return replayErr
 		}
 	}
 	s.settleOrphansLocked(ctx)

@@ -324,6 +324,9 @@ func dodKMIPFailureCause(logs, message string) string {
 			"conditional append position changed", "context deadline exceeded", "datastore busy",
 			"key-state admission is unavailable", "restore admission session was lost",
 			"shared state replay failed closed", "observe shared state head", "append state event", "persist state key",
+			"read shared state head", "audit record could not be written", "open managed object", "wrap key material",
+			"managed AES key has invalid length", "cryptographic boundary returned a truncated AES-GCM value",
+			"tenant service is suspended or offboarded",
 		} {
 			if strings.Contains(record.Error, cause) {
 				return cause
@@ -337,9 +340,15 @@ func dodKMIPFailureCause(logs, message string) string {
 func TestDODKMIPFailureCauseMatchesOnlyTheReferencedServerRecord(t *testing.T) {
 	logs := `{"msg":"KMIP operation failed","reference":"earlier","error":"context deadline exceeded"}
 {"msg":"KMIP operation failed","reference":"current","error":"kmip: persist state key: events: conditional append position changed: private fixture detail"}
-{"msg":"KMIP operation failed","reference":"another","error":"private fixture detail"}`
+{"msg":"KMIP operation failed","reference":"another","error":"private fixture detail"}
+{"msg":"KMIP operation failed","reference":"audit","error":"kmip: audit record could not be written"}
+{"msg":"KMIP operation failed","reference":"cipher","error":"kmip: open managed object: private fixture detail"}
+{"msg":"KMIP operation failed","reference":"head","error":"kmip: read shared state head: private fixture detail"}
+{"msg":"KMIP operation failed","reference":"wrap","error":"kmip: wrap key material: private fixture detail"}`
 	for ref, want := range map[string]string{
 		"current": "conditional append position changed", "another": "unclassified server error", "absent": "server reference missing",
+		"audit": "audit record could not be written", "cipher": "open managed object",
+		"head": "read shared state head", "wrap": "wrap key material",
 	} {
 		got := dodKMIPFailureCause(logs, "the operation could not be completed; reference "+ref)
 		if got != want {
