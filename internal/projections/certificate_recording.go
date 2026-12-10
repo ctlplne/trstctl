@@ -212,7 +212,7 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 		if !bytes.Equal(stagedDigest, currentDigest) {
 			return store.ErrProjectionStagedEventMismatch
 		}
-		return p.store.SettleCommandProjectionTx(ctx, tx, e.TenantID, e.ID)
+		return p.settleAppliedCommandProjection(ctx, tx, e.TenantID, e.ID)
 	}
 	if isKeyStateMutationEventType(e.Type) {
 		if err := p.store.RequireKeyStateOwnerTx(ctx, tx, e.TenantID, store.KeyStateExclusive); err != nil {
@@ -259,7 +259,17 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 	}); err != nil {
 		return err
 	}
-	return p.store.SettleCommandProjectionTx(ctx, tx, projectionTenant, e.ID)
+	return p.settleAppliedCommandProjection(ctx, tx, projectionTenant, e.ID)
+}
+
+func (p *Projector) settleAppliedCommandProjection(ctx context.Context, tx pgx.Tx, tenantID, eventID string) error {
+	// Staging runs before the broker acknowledgement. A refused extension
+	// or a changed stream position settles the token on the restore session.
+	// Updating it here would lock that row in the producer's open transaction.
+	if ctx.Value(preappendPreviewContextKey{}) == true {
+		return nil
+	}
+	return p.store.SettleCommandProjectionTx(ctx, tx, tenantID, eventID)
 }
 
 func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.Tx, e events.Event) error {

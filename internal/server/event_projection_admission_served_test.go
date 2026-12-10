@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pqcmigration"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
 
@@ -605,6 +606,8 @@ func TestAttachedProjectorValidatesDirectEvent(t *testing.T) {
 
 type admissionExtensionPreview struct{ applied int }
 
+var errRefusedOwnerPreview = errors.New("extension projection refused owner data")
+
 type admissionWithoutTransaction struct{ applied int }
 
 type admissionReadOnlyFold struct{ validated, applied int }
@@ -799,7 +802,7 @@ func (*admissionExtensionPreview) ApplyTx(ctx context.Context, tx pgx.Tx, event 
 		return err
 	}
 	if created.Name == "Refused" {
-		return errors.New("extension projection refused owner data")
+		return errRefusedOwnerPreview
 	}
 	var previewName string
 	return tx.QueryRow(ctx, `UPDATE owners SET name = $3 WHERE tenant_id = $1 AND id = $2 RETURNING name`,
@@ -827,13 +830,16 @@ func TestStagedIngressValidatesTransactionalExtensionsBeforePublish(t *testing.T
 		if err != nil {
 			return err
 		}
-		_, err = log.Append(ctx, events.Event{Type: projections.EventOwnerCreated,
+		_, err = log.Append(ctx, events.Event{ID: id, Type: projections.EventOwnerCreated,
 			TenantID: h.tenant, Data: data})
 		return err
 	}
 	rejectedID := uuid.NewString()
-	if err := appendOwner(rejectedID, "Refused"); err == nil {
-		t.Fatal("transactional extension validation accepted a refused event")
+	if err := appendOwner(rejectedID, "Refused"); !errors.Is(err, errRefusedOwnerPreview) || errors.Is(err, store.ErrRestoreAdmissionLost) {
+		t.Fatalf("extension refusal must preserve the restore session: %v", err)
+	}
+	if pending, err := h.store.PendingCommandProjectionOperations(ctx, h.tenant, rejectedID); err != nil || len(pending) != 0 {
+		t.Fatalf("projection operations after refusal = %v, err=%v", pending, err)
 	}
 	if head, err := log.LastSequence(ctx); err != nil || head != 0 {
 		t.Fatalf("source head after extension refusal = %d, err=%v, want 0", head, err)
