@@ -24,6 +24,67 @@ type GraphInventoryVersion struct {
 	lower, upper   int64
 	schema         []byte
 	relations      []graphRelationVersion
+	otherBackends  []graphBackendCut
+}
+
+type graphBackendCut struct {
+	origin       string
+	lower, upper int64
+}
+
+// For each backend, validate row ages against the cut at which that backend
+// independently read this listing. A new or recycled session has no such cut.
+func (v *GraphInventoryVersion) backendCut(origin string) (graphBackendCut, bool) {
+	if v == nil || origin == "" {
+		return graphBackendCut{}, false
+	}
+	if v.origin == origin {
+		return graphBackendCut{origin, v.lower, v.upper}, true
+	}
+	for _, cut := range v.otherBackends {
+		if cut.origin == origin {
+			return cut, true
+		}
+	}
+	return graphBackendCut{}, false
+}
+
+// WithEquivalentListing remembers a second session only after it independently
+// read the complete tenant inventory. The caller compares everything it retains
+// from that read, including the data used to enrich later authorized requests.
+// The snapshots must also describe the same store, tenant, schema, physical
+// relations and visible tuples. Each subsequent read still proves membership
+// under RLS and uses its own backend's original transaction horizon.
+func (v *GraphInventoryVersion) WithEquivalentListing(previous *GraphInventoryVersion, sameListing func() bool) *GraphInventoryVersion {
+	if v == nil || previous == nil || sameListing == nil || v.store != previous.store ||
+		v.tenant != previous.tenant || v.origin == "" || previous.origin == "" || v.origin == previous.origin ||
+		!bytes.Equal(v.schema, previous.schema) || len(v.relations) != len(previous.relations) {
+		return v
+	}
+	for i, row := range v.relations {
+		old := previous.relations[i]
+		if row.oid != old.oid || row.file != old.file || !sameGraphMembers(old.members, row.members) {
+			return v
+		}
+	}
+	if !sameListing() {
+		return v
+	}
+
+	// Retain one inventory and at most eight session cuts. Evicting a cut
+	// costs one fresh authorized read when that backend is next used.
+	const maxBackendCuts = 8
+	next := *v
+	next.otherBackends = []graphBackendCut{{previous.origin, previous.lower, previous.upper}}
+	for _, cut := range previous.otherBackends {
+		if len(next.otherBackends) == maxBackendCuts-1 {
+			break
+		}
+		if cut.origin != v.origin {
+			next.otherBackends = append(next.otherBackends, cut)
+		}
+	}
+	return &next
 }
 
 type graphRelationVersion struct {
@@ -193,11 +254,8 @@ func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID s
 		return nil, err
 	}
 	v.schema = crypto.SHA256Sum(descriptor)
-	var oldLower int64
-	if previous != nil {
-		oldLower = previous.lower
-	}
-	rows, err := tx.Query(ctx, graphMembershipSQL, tenantID, strconv.FormatInt(oldLower, 10), maxListingRelationRows+1)
+	prior, _ := previous.backendCut(v.origin)
+	rows, err := tx.Query(ctx, graphMembershipSQL, tenantID, strconv.FormatInt(prior.lower, 10), maxListingRelationRows+1)
 	if err != nil {
 		return nil, err
 	}
@@ -240,8 +298,12 @@ func (v *GraphInventoryVersion) retainGraphMembers(ordinal int, current []byte) 
 // in-progress writers (including subtransactions) to have settled. Limit the
 // interval to half the 32-bit XID space so modular age ordering is unambiguous.
 func (old *GraphInventoryVersion) matches(now *GraphInventoryVersion) bool {
-	if now == nil || old.origin != now.origin || old.tenant != now.tenant || old.store != now.store ||
-		now.lower < old.upper || now.upper < old.lower || now.upper-old.lower >= 1<<31 || !bytes.Equal(old.schema, now.schema) || len(old.relations) != len(now.relations) {
+	if now == nil {
+		return false
+	}
+	cut, ok := old.backendCut(now.origin)
+	if !ok || old.tenant != now.tenant || old.store != now.store ||
+		now.lower < cut.upper || now.upper < cut.lower || now.upper-cut.lower >= 1<<31 || !bytes.Equal(old.schema, now.schema) || len(old.relations) != len(now.relations) {
 		return false
 	}
 	for i, row := range now.relations {

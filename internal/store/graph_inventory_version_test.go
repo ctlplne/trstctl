@@ -3,14 +3,111 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/graph"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
 )
+
+func TestGraphListingRotatesVerifiedPostgresSessions(t *testing.T) {
+	ctx := t.Context()
+	fixture := newStore(t)
+	seedTwoTenants(t, fixture)
+	err := fixture.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO certificates(tenant_id,id,subject,fingerprint)
+			SELECT $1,gen_random_uuid(),'session-certificate-' || n,'session-fingerprint-' || n
+			FROM generate_series(1,520) n`, tenantA)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer := &setupTracer{}
+	reader, err := store.Open(ctx, testDSN, store.WithPoolSizes(store.PoolSizes{Request: 2}), store.WithQueryTracer(tracer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	pool := reader.SystemPool()
+	held, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { held.Release() }()
+	rotate := func() {
+		t.Helper()
+		next, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held.Release()
+		held = next
+	}
+	var cache graph.ListingCache
+	read := func() (body []byte, rebuilt bool) {
+		t.Helper()
+		tracer.take()
+		listing, err := cache.Build(ctx, reader, tenantA, graph.BuildOptions{OmitAccess: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output bytes.Buffer
+		if err := listing.WriteJSON(&output); err != nil {
+			t.Fatal(err)
+		}
+		for _, sql := range tracer.take() {
+			if strings.Contains(sql, "matching_jobs AS MATERIALIZED") {
+				rebuilt = true
+			}
+		}
+		return output.Bytes(), rebuilt
+	}
+	first, _ := read()
+	if !bytes.Contains(first, []byte("session-fingerprint-42\"")) {
+		t.Fatal("fixture certificate missing from the original graph")
+	}
+	for i := range 8 {
+		rotate()
+		body, rebuilt := read()
+		if !bytes.Equal(body, first) || (i >= 4 && rebuilt) {
+			t.Fatalf("read %d: same full listing=%v, rebuilt=%v", i, bytes.Equal(body, first), rebuilt)
+		}
+	}
+
+	// Both backends have established their own cuts. Change visibility only
+	// on one session, leaving the heap, row count and other connection intact.
+	const policy = "graph_backend_session_visibility"
+	_, err = fixture.SystemPool().Exec(ctx, `CREATE POLICY `+policy+` ON certificates AS RESTRICTIVE FOR SELECT TO trstctl_app
+		USING (fingerprint <> 'session-fingerprint-42' OR current_setting('trstctl.graph_hide_one',true) IS DISTINCT FROM 'yes')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, err := fixture.SystemPool().Exec(context.Background(), "DROP POLICY "+policy+" ON certificates")
+		if err != nil {
+			t.Errorf("remove graph fixture policy: %v", err)
+		}
+	})
+	if _, err := held.Exec(ctx, "SELECT set_config('trstctl.graph_hide_one','yes',false)"); err != nil {
+		t.Fatal(err)
+	}
+	rotate()
+	restricted, rebuilt := read()
+	if !rebuilt || bytes.Contains(restricted, []byte("session-fingerprint-42\"")) {
+		t.Fatal("the restricted backend returned its earlier visibility")
+	}
+	rotate()
+	ordinary, _ := read()
+	if !bytes.Equal(ordinary, first) {
+		t.Fatal("the ordinary backend lost its visible certificate")
+	}
+}
 
 func TestGraphListingUsesCurrentTenantInventory(t *testing.T) {
 	ctx := t.Context()

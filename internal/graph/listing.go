@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -34,7 +35,14 @@ const (
 )
 
 type frozenInventory struct {
-	version      *store.GraphInventoryVersion
+	version *store.GraphInventoryVersion
+	frozenListingData
+}
+
+// Everything reusable across requests is compared before two independently
+// authorized database sessions may share this listing. Discovery, broker and
+// access evidence remain request-local.
+type frozenListingData struct {
 	references   exportReferences
 	index        listingIndex
 	ids          []string
@@ -134,6 +142,14 @@ func (c *ListingCache) prepareInventory(ctx context.Context, base exportBase, ve
 		return nil, err
 	}
 	entry.version = version
+	if old := c.snapshot(); old != nil {
+		combined := version.WithEquivalentListing(old.version, func() bool {
+			return reflect.DeepEqual(&entry.frozenListingData, &old.frozenListingData)
+		})
+		if combined != version {
+			entry = &frozenInventory{version: combined, frozenListingData: old.frozenListingData}
+		}
+	}
 	c.publish(entry, listingLifetime)
 	return entry, nil
 }
@@ -149,7 +165,11 @@ func freezeInventory(ctx context.Context, base exportBase, byteLimit int) (*froz
 	if g.Order() > maxListingNodes || g.Size() > maxListingEdges || len(g.asserted) > 0 {
 		return nil, nil
 	}
-	f := &frozenInventory{references: base.exportReferences, ids: make([]string, 0, g.Order()), offsets: make([]int, 0, g.Order())}
+	f := &frozenInventory{frozenListingData: frozenListingData{
+		references: base.exportReferences,
+		ids:        make([]string, 0, g.Order()),
+		offsets:    make([]int, 0, g.Order()),
+	}}
 	size := 0
 	var block bytes.Buffer
 	encoder := json.NewEncoder(&block)

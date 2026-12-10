@@ -4,8 +4,59 @@ package store
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 )
+
+func TestGraphInventoryUsesEachVerifiedBackendsOwnCut(t *testing.T) {
+	version := func(origin string, lower, upper int64) *GraphInventoryVersion {
+		return &GraphInventoryVersion{tenant: "one", origin: origin, lower: lower, upper: upper, schema: []byte("catalog"),
+			relations: []graphRelationVersion{{oid: 10, file: 20, members: []byte("aaaa01"), allBefore: true}}}
+	}
+	a, b := version("first", 10, 12), version("second", 100, 102)
+	yes := func() bool { return true }
+	both := b.WithEquivalentListing(a, yes)
+	if !both.matches(version("first", 12, 20)) || !both.matches(version("second", 102, 104)) {
+		t.Fatal("an independently verified backend lost its original horizon")
+	}
+	for _, unsafe := range []*GraphInventoryVersion{
+		version("first", 11, 20), version("second", 90, 103),
+		version("replacement backend", 110, 112), version("first", 12, 10+1<<31),
+	} {
+		if both.matches(unsafe) {
+			t.Fatalf("accepted backend %q at [%d,%d)", unsafe.origin, unsafe.lower, unsafe.upper)
+		}
+	}
+	different := b.WithEquivalentListing(a, func() bool { return false })
+	if different.matches(version("first", 110, 112)) || b.matches(version("first", 110, 112)) {
+		t.Fatal("an unequal listing or its unmodified input inherited another backend")
+	}
+	for _, change := range []func(*GraphInventoryVersion){
+		func(v *GraphInventoryVersion) { v.tenant = "other" },
+		func(v *GraphInventoryVersion) { v.store = &Store{} },
+		func(v *GraphInventoryVersion) { v.schema = []byte("new catalog") },
+		func(v *GraphInventoryVersion) { v.relations[0].file++ },
+		func(v *GraphInventoryVersion) { v.relations[0].oid++ },
+		func(v *GraphInventoryVersion) { v.relations[0].members = []byte("aaaa02") },
+	} {
+		foreign := version("third", 102, 105)
+		change(foreign)
+		if foreign.WithEquivalentListing(both, func() bool { t.Fatal("compared contents across different inventory evidence"); return true }) != foreign {
+			t.Fatal("combined different inventory versions")
+		}
+	}
+	young := version("first", 12, 20)
+	young.relations[0].allBefore = false
+	if both.matches(young) {
+		t.Fatal("retained backend ignored a changed row")
+	}
+	for i := range 20 {
+		both = version(fmt.Sprint(i), 110, 112).WithEquivalentListing(both, yes)
+	}
+	if both.matches(version("first", 120, 121)) || !both.matches(version("18", 120, 121)) || len(both.otherBackends) != 7 {
+		t.Fatal("the bounded backend history did not retain the most recent cuts")
+	}
+}
 
 func TestGraphInventoryMatchesPhysicalScanRotation(t *testing.T) {
 	// tidsend encodes a fixed six-byte (block, slot) tuple for each row.
