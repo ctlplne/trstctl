@@ -47,6 +47,7 @@ func TestCertificateBindingsPreserveCanonicalIdentityText(t *testing.T) {
 		{"foreign_tenant", identity, tenantB, false},
 		{"other_credential_kind", otherKind, tenantA, false},
 	}
+	var canonicalCert string
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			key := "canonical-text-" + tc.name
@@ -69,6 +70,7 @@ func TestCertificateBindingsPreserveCanonicalIdentityText(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.want {
+				canonicalCert = cert.ID
 				if fmt.Sprint(got[cert.ID]) != fmt.Sprint([]string{identity}) {
 					t.Fatalf("canonical binding=%v", got)
 				}
@@ -76,5 +78,15 @@ func TestCertificateBindingsPreserveCanonicalIdentityText(t *testing.T) {
 				t.Fatalf("noncanonical or unauthorized identity gained binding: %v", got)
 			}
 		})
+	}
+	// The complete graph also resolves malformed, foreign and wrong-kind
+	// evidence. Its dense inventory uses the bulk identity comparison.
+	inventory, err := s.ReadGraphCredentialInventory(ctx, tenantA, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := store.GraphCertificateBinding{CertificateID: canonicalCert, IdentityID: identity}
+	if len(inventory.Bindings) != 1 || inventory.Bindings[0] != want {
+		t.Fatalf("full inventory returned %+v, want only %+v", inventory.Bindings, want)
 	}
 }

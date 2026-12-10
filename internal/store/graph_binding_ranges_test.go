@@ -207,10 +207,13 @@ func TestGraphBindingColdImportDoesNotRescanTenantPerCertificate(t *testing.T) {
 }
 
 type bindingPlanNode struct {
-	Rows         int64 `json:"Actual Rows"`
-	Loops        int64 `json:"Actual Loops"`
-	Filtered     int64 `json:"Rows Removed by Filter"`
-	JoinFiltered int64 `json:"Rows Removed by Join Filter"`
+	Relation     string `json:"Relation Name"`
+	Hits         int64  `json:"Shared Hit Blocks"`
+	Reads        int64  `json:"Shared Read Blocks"`
+	Rows         int64  `json:"Actual Rows"`
+	Loops        int64  `json:"Actual Loops"`
+	Filtered     int64  `json:"Rows Removed by Filter"`
+	JoinFiltered int64  `json:"Rows Removed by Join Filter"`
 	Plans        []bindingPlanNode
 }
 
@@ -218,6 +221,96 @@ func (n bindingPlanNode) discarded() int64 {
 	total := n.Loops * (n.Filtered + n.JoinFiltered)
 	for _, child := range n.Plans {
 		total += child.discarded()
+	}
+	return total
+}
+
+func TestGraphInventoryBindingReadsScaleWithTheCertificateSet(t *testing.T) {
+	ctx := t.Context()
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	const identities = 4096
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO owners(tenant_id,id,kind,name)
+			VALUES ($1,'21800100-0000-4000-8000-000000000001','Service','graph owner')`, tenantA); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO identities(tenant_id,id,kind,name,owner_id)
+			SELECT $1, ('21800101-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+				'x509_certificate','identity-' || n,'21800100-0000-4000-8000-000000000001'
+			FROM generate_series(1,$2::int) n`, tenantA, identities)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := &queryRecorder{from: "certificates"}
+	reader, err := store.Open(ctx, testDSN, store.WithQueryTracer(rec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	first := 1
+	for _, count := range []int{1, identities / 4, identities} {
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			for _, query := range []string{
+				`INSERT INTO certificates(tenant_id,id,subject,fingerprint,issuance_idempotency_key)
+				 SELECT $1, ('21800102-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+				 'graph certificate','graph-fp-' || n,'issue:transition:graph-' || n FROM generate_series($2::int,$3::int) n`,
+				`INSERT INTO identity_transitions(tenant_id,identity_id,seq,event_type,from_state,to_state,occurred_at,idempotency_key)
+				 SELECT $1, ('21800101-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,1,
+				 'identity.issued','requested','issued',now(),'graph-' || n FROM generate_series($2::int,$3::int) n`,
+			} {
+				if _, err := tx.Exec(ctx, query, tenantA, first, count); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		first = count + 1
+		if _, err := s.SystemPool().Exec(ctx, "ANALYZE identities; ANALYZE certificates; ANALYZE identity_transitions"); err != nil {
+			t.Fatal(err)
+		}
+		inventory, err := reader.ReadGraphCredentialInventory(ctx, tenantA, false, false)
+		if err != nil || len(inventory.Bindings) != count {
+			t.Fatalf("graph with %d certificates returned %d bindings: %v", count, len(inventory.Bindings), err)
+		}
+		for i, binding := range inventory.Bindings {
+			suffix := fmt.Sprintf("-0000-4000-8000-%012d", i+1)
+			if binding.CertificateID != "21800102"+suffix || binding.IdentityID != "21800101"+suffix {
+				t.Fatalf("binding %d in graph with %d certificates: %+v", i, count, binding)
+			}
+		}
+		q := rec.take(t)
+		var raw []byte
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+q.sql, q.args...).Scan(&raw)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var plans []struct{ Plan bindingPlanNode }
+		if err := json.Unmarshal(raw, &plans); err != nil || len(plans) != 1 {
+			t.Fatalf("invalid binding plan: %v", err)
+		}
+		// A single certificate can use one index descent. A full inventory
+		// should read the identity pages together. A page allowance per
+		// certificate leaves room for different PostgreSQL heap layouts.
+		pages := plans[0].Plan.identityPages()
+		if pages > int64(max(16, count)) {
+			t.Fatalf("identity lookup touched %d pages with certificate count %d and identity count %d", pages, count, identities)
+		}
+		t.Logf("identity lookup touched %d pages with certificate count %d and identity count %d", pages, count, identities)
+	}
+}
+
+func (n bindingPlanNode) identityPages() int64 {
+	if n.Relation == "identities" {
+		return n.Hits + n.Reads
+	}
+	var total int64
+	for _, child := range n.Plans {
+		total += child.identityPages()
 	}
 	return total
 }

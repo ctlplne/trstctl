@@ -37,7 +37,7 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 		if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
 			return err
 		}
-		return visitCertificateBindings(ctx, tx, `id=ANY($2::uuid[])`, func(cert, identity string) error {
+		return visitCertificateBindings(ctx, tx, `id=ANY($2::uuid[])`, pointBindingIdentitySQL, func(cert, identity string) error {
 			result[cert] = append(result[cert], identity)
 			return nil
 		}, tenantID, certificateIDs)
@@ -52,11 +52,11 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 // can share one join over the evidence tables.
 func (s *Store) WalkInventoryCertificateBindings(ctx context.Context, tenantID string, visit func(certificateID, identityID string) error) error {
 	return s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		return walkInventoryCertificateBindingsTx(ctx, tx, tenantID, visit)
+		return walkInventoryCertificateBindingsTx(ctx, tx, tenantID, false, visit)
 	})
 }
 
-func walkInventoryCertificateBindingsTx(ctx context.Context, tx pgx.Tx, tenantID string, visit func(string, string) error) error {
+func walkInventoryCertificateBindingsTx(ctx context.Context, tx pgx.Tx, tenantID string, bulkIdentities bool, visit func(string, string) error) error {
 	const maxRefs = 1000
 	after := ZeroUUID
 	for {
@@ -84,7 +84,13 @@ func walkInventoryCertificateBindingsTx(ctx context.Context, tx pgx.Tx, tenantID
 		if len(keys) == maxRefs {
 			through = &last
 		}
-		if err := visitCertificateBindings(ctx, tx, `id>$2::uuid AND ($3::uuid IS NULL OR id<=$3::uuid)`, visit, tenantID, after, through); err != nil {
+		// A host-CSR range covers only part of the inventory. Reuse the
+		// point lookup for every such range to avoid rereading all identities.
+		identitySQL := pointBindingIdentitySQL
+		if bulkIdentities && after == ZeroUUID && through == nil {
+			identitySQL = bulkBindingIdentitySQL
+		}
+		if err := visitCertificateBindings(ctx, tx, `id>$2::uuid AND ($3::uuid IS NULL OR id<=$3::uuid)`, identitySQL, visit, tenantID, after, through); err != nil {
 			return err
 		}
 		if through == nil {
@@ -99,13 +105,7 @@ func walkInventoryCertificateBindingsTx(ctx context.Context, tx pgx.Tx, tenantID
 // and canonical identity-text joins. Compute the receiver lane and key once per
 // selected certificate so PostgreSQL can seek each matching job and transition
 // by its indexed key, even before a new installation has table statistics.
-// An issuance job and its transition often attest the same pair. Match each
-// distinct pair to the tenant’s canonical X.509 identity only once. Convert
-// canonical UUID text before the lookup, so a malformed historical job names
-// no identity. OFFSET 0 keeps the kind and text checks outside the primary-key
-// lookup. Before ANALYZE, pushing those checks inside can make PostgreSQL scan
-// all X.509 identities once per certificate based on an empty tenant estimate.
-func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, visit func(string, string) error, args ...any) error {
+func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection, identitySQL string, visit func(string, string) error, args ...any) error {
 	rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
             SELECT id, fingerprint, issuance_idempotency_key,
                    CASE WHEN starts_with(issuance_idempotency_key,'issue:') THEN 'ca.issue'
@@ -137,7 +137,21 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, 
 			 OR (r.destination='connector.rollback' AND r.status='rolled_back'))
 			UNION ALL
 			SELECT j.certificate_id, convert_from(j.payload,'UTF8')::jsonb->>'identity_id' FROM matching_jobs j
-		), exact_references AS MATERIALIZED (
+		), `+identitySQL, args...)
+	if err != nil {
+		return err
+	}
+	var cert, identity string
+	_, err = pgx.ForEachRow(rows, []any{&cert, &identity}, func() error {
+		return visit(cert, identity)
+	})
+	return err
+}
+
+// The bounded path validates each distinct reference through the identity primary
+// key. Keep the kind and canonical spelling checks outside that lookup so a cold
+// import cannot turn a single probe into a scan of every X.509 identity.
+const pointBindingIdentitySQL = `exact_references AS MATERIALIZED (
 			SELECT DISTINCT certificate_id, identity_id,
 				CASE WHEN identity_id COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 				     THEN identity_id::uuid END AS reference
@@ -148,13 +162,17 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, 
 			SELECT id, kind FROM identities WHERE tenant_id=$1 AND id=b.reference OFFSET 0
 		) i
 		WHERE i.kind IN ('x509_certificate','x509') AND i.id::text=b.identity_id
-		ORDER BY b.certificate_id, i.id::text`, args...)
-	if err != nil {
-		return err
-	}
-	var cert, identity string
-	_, err = pgx.ForEachRow(rows, []any{&cert, &identity}, func() error {
-		return visit(cert, identity)
-	})
-	return err
-}
+		ORDER BY b.certificate_id, i.id::text`
+
+// A dense inventory can read the tenant-visible X.509 identities once. Compare
+// the untrusted reference byte for byte with PostgreSQL’s canonical UUID text.
+// Deduplicate evidence in this same collation and retain the original output order.
+const bulkBindingIdentitySQL = `eligible AS MATERIALIZED (
+			SELECT id::text AS identity_id FROM identities
+			WHERE tenant_id=$1 AND kind IN ('x509_certificate','x509')
+		), exact_bindings AS (
+			SELECT DISTINCT certificate_id, identity_id COLLATE "C" AS identity_id FROM bindings
+		)
+		SELECT b.certificate_id, i.identity_id FROM exact_bindings b
+		JOIN eligible i ON i.identity_id COLLATE "C"=b.identity_id
+		ORDER BY b.certificate_id, i.identity_id`

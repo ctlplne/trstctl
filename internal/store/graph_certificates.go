@@ -148,7 +148,12 @@ func (inventory *GraphCredentialInventory) read(ctx context.Context, tx pgx.Tx, 
 	if err != nil || len(inventory.Certificates) == 0 {
 		return err
 	}
-	return walkInventoryCertificateBindingsTx(ctx, tx, tenantID, func(certificateID, identityID string) error {
+	// Both counts came from this tenant's current snapshot. A sparse inventory
+	// can probe a few identity keys. Once certificates cover at least a quarter
+	// of the identity count, read the eligible set in one pass. Below that
+	// density a few index probes avoid scanning unrelated identities.
+	bulkIdentities := 4*len(inventory.Certificates) >= len(inventory.Identities)
+	return walkInventoryCertificateBindingsTx(ctx, tx, tenantID, bulkIdentities, func(certificateID, identityID string) error {
 		inventory.Bindings = append(inventory.Bindings, GraphCertificateBinding{CertificateID: certificateID, IdentityID: identityID})
 		return nil
 	})
