@@ -906,6 +906,20 @@ func (s *Store) FinalizeApplicationSecretMutationFence(
 	var canonical ApplicationSecretMutationFence
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
+		if use == nil {
+			// PostgreSQL locks and finalizes a fresh ungated intent in one
+			// statement. A retry or a gated intent uses the locked checks below.
+			canonical, err = scanApplicationSecretMutationFence(tx.QueryRow(ctx, `
+				UPDATE application_secret_mutation_fences
+				   SET event_time = $4
+				 WHERE tenant_id = $1 AND secret_name = $2 AND event_id::text = $3
+				   AND event_time IS NULL AND NOT approval_required AND approval IS NULL
+				   AND requester_ref IS NULL AND requester_sealed IS NULL
+				 RETURNING `+applicationSecretMutationFenceColumns, tenantID, name, eventID, now.UTC()))
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		canonical, err = scanApplicationSecretMutationFence(tx.QueryRow(ctx,
 			`SELECT `+applicationSecretMutationFenceColumns+`
 			   FROM application_secret_mutation_fences
@@ -949,17 +963,11 @@ func (s *Store) FinalizeApplicationSecretMutationFence(
 			return fmt.Errorf("%w: application-secret fence requires approval", ErrIdempotencyConflict)
 		}
 		if canonical.EventTime.IsZero() {
-			if _, err := tx.Exec(ctx, `
+			canonical, err = scanApplicationSecretMutationFence(tx.QueryRow(ctx, `
 				UPDATE application_secret_mutation_fences
 				   SET event_time = $4, approval = $5::jsonb, requester_sealed = NULL, requester_ref = NULL
-				 WHERE tenant_id = $1 AND secret_name = $2 AND event_id = $3`,
-				tenantID, name, eventID, now.UTC(), approvalJSON); err != nil {
-				return err
-			}
-			canonical, err = scanApplicationSecretMutationFence(tx.QueryRow(ctx,
-				`SELECT `+applicationSecretMutationFenceColumns+`
-				   FROM application_secret_mutation_fences
-				  WHERE tenant_id = $1 AND secret_name = $2`, tenantID, name))
+				 WHERE tenant_id = $1 AND secret_name = $2 AND event_id = $3
+				 RETURNING `+applicationSecretMutationFenceColumns, tenantID, name, eventID, now.UTC(), approvalJSON))
 			return err
 		}
 		return nil

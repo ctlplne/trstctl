@@ -419,6 +419,48 @@ func TestApplicationSecretRecoveryBindsExactSourceAndRejectsTargetDrift(t *testi
 	}
 }
 
+func TestApplicationSecretFinalizationReadsBackTheLockedIntent(t *testing.T) {
+	s := newOperationApprovalStore(t)
+	ctx := t.Context()
+	intent := store.ApplicationSecretMutationFence{
+		TenantID: tenantA, Name: "finalize/rotation", Operation: "rotate",
+		EventID: "77500000-0000-4000-8000-000000000003", EventType: projections.EventApplicationSecretRotated,
+		SchemaVersion: projections.ApplicationSecretMutationSchemaVersion, RequestBinding: strings.Repeat("3", 64),
+		Payload: []byte(`{"action":"rotate","sealed":"fixture"}`),
+	}
+	if _, err := s.ClaimApplicationSecretMutationFence(ctx, intent); err != nil {
+		t.Fatal(err)
+	}
+	tracer := &setupTracer{}
+	reader, err := store.Open(ctx, testDSN, store.WithQueryTracer(tracer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := reader.FinalizeApplicationSecretMutationFence(ctx, tenantA, intent.Name, "wrong-event", nil, at); !errors.Is(err, store.ErrIdempotencyConflict) {
+		t.Fatalf("different event finalized: %v", err)
+	}
+	tracer.take()
+	got, err := reader.FinalizeApplicationSecretMutationFence(ctx, tenantA, intent.Name, intent.EventID, nil, at)
+	if err != nil || !got.EventTime.Equal(at) || !bytes.Equal(got.Payload, intent.Payload) {
+		t.Fatalf("finalized intent time=%v payload match=%t: %v", got.EventTime, bytes.Equal(got.Payload, intent.Payload), err)
+	}
+	statements := 0
+	for _, query := range tracer.take() {
+		if strings.Contains(query, "application_secret_mutation_fences") {
+			statements++
+		}
+	}
+	if statements != 1 {
+		t.Errorf("fresh intent took %d fence statements, want one atomic write and readback", statements)
+	}
+	retry, err := reader.FinalizeApplicationSecretMutationFence(ctx, tenantA, intent.Name, intent.EventID, nil, at.Add(time.Hour))
+	if err != nil || !retry.EventTime.Equal(at) {
+		t.Fatalf("retry time=%v, want %v: %v", retry.EventTime, at, err)
+	}
+}
+
 func TestApplicationSecretMutationFenceOutlivesBrokerDuplicateWindow(t *testing.T) {
 	s := newOperationApprovalStore(t)
 	ctx := context.Background()
