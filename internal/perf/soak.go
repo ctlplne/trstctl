@@ -52,6 +52,9 @@ type SoakSample struct {
 	// (owner note 2026-11-03, CI-L37): no threshold reads them.
 	IssuanceRequests      int     `json:"issuance_requests,omitempty"`
 	IssuanceRatePerSecond float64 `json:"issuance_rate_per_second,omitempty"`
+	// SlowestIssuance records one completed request. Work on other goroutines
+	// can overlap its wall time, including the durable projection consumer.
+	SlowestIssuance *IssuanceRequest `json:"slowest_issuance,omitempty"`
 }
 
 // SoakThresholds is the committed soak contract: the ceiling each metric may not

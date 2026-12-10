@@ -143,7 +143,9 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 			previousStart = time.Now()
 			sampleTime = previousStart.UTC()
 		}
+		stack.breakdown.startWindow()
 		sample, queueRejects, err := captureOneSoakSample(sampleTime, ops, opts.LoadSamples, sampler, opts.BacklogProbe)
+		sample.SlowestIssuance = stack.breakdown.finishWindow()
 		if err != nil {
 			return SoakSeries{}, fmt.Errorf("window %d/%d: %w", i+1, opts.Samples, err)
 		}

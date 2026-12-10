@@ -49,6 +49,11 @@ func TestCaptureSoakSeriesFeedsAnalyzer(t *testing.T) {
 		t.Fatalf("captured samples = %d, want 3", len(series.Samples))
 	}
 	for i, sample := range series.Samples {
+		if sample.SlowestIssuance == nil || sample.SlowestIssuance.TotalMS <= 0 ||
+			sample.SlowestIssuance.SignerRPCs < 1 || sample.SlowestIssuance.JetStreamAppends < 1 ||
+			sample.SlowestIssuance.PGRoundTrips < 1 {
+			t.Fatalf("sample %d missing measured issuance work: %+v", i, sample.SlowestIssuance)
+		}
 		if sample.T.IsZero() {
 			t.Fatalf("sample %d has zero timestamp", i)
 		}

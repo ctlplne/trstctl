@@ -87,3 +87,53 @@ func TestTimeWriteFsync(t *testing.T) {
 		t.Fatalf("write+fsync = %s, %d bytes, %v", d, n, err)
 	}
 }
+
+func TestBatchTimingOnlyFormatsStatementsForTheOptionalSQLReport(t *testing.T) {
+	batch := &pgx.Batch{}
+	batch.Queue("SET LOCAL ROLE trstctl_app")
+	batch.Queue("SELECT id FROM idempotency_keys WHERE tenant_id=$1")
+	for _, report := range []string{"", "requested"} {
+		t.Setenv("TRSTCTL_PERF_SQL_TOP", report)
+		tracer := breakdownTracer{rec: newIssuanceRecorder()}
+		ctx := tracer.TraceBatchStart(t.Context(), nil, pgx.TraceBatchStartData{Batch: batch})
+		start := ctx.Value(batchTraceKey{}).(tracedStart)
+		want := "BATCH"
+		if report != "" {
+			want += " | SELECT id FROM idempotency_keys WHERE tenant_id=$1"
+		}
+		if start.kind != kindIdempotency || start.sql != want {
+			t.Fatalf("report %q: kind=%d sql=%q", report, start.kind, start.sql)
+		}
+	}
+}
+
+func TestSlowestSoakIssuanceResetsAtEachWindow(t *testing.T) {
+	rec := newIssuanceRecorder()
+	request := func(d time.Duration) {
+		rec.begin()
+		rec.add(kindSignerRPC, d/2)
+		rec.end(d)
+	}
+	rec.startWindow()
+	request(time.Hour)
+	request(10 * time.Millisecond)
+	request(21 * time.Millisecond)
+	request(time.Millisecond)
+	first := rec.finishWindow()
+	if first == nil || first.TotalMS != 21 || first.SignerRPCMS != 10.5 || first.SignerRPCs != 1 {
+		t.Fatalf("first window = %+v", first)
+	}
+	request(time.Hour)
+	rec.startWindow()
+	request(time.Hour)
+	request(7 * time.Millisecond)
+	second := rec.finishWindow()
+	if second == nil || second.TotalMS != 7 || first.TotalMS != 21 || len(rec.phases()) != 0 {
+		t.Fatalf("first=%+v second=%+v live phases=%v", first, second, rec.phases())
+	}
+	rec.startWindow()
+	request(time.Hour)
+	if got := rec.finishWindow(); got != nil {
+		t.Fatalf("warm-up alone produced a measured request: %+v", got)
+	}
+}

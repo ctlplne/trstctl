@@ -103,6 +103,7 @@ type issuanceRecorder struct {
 	d       [numBreakdownKinds]time.Duration
 	n       [numBreakdownKinds]int
 	byPhase map[string][]IssuanceRequest
+	window  *IssuanceRequest
 	order   []string
 	// stmts counts statements by their leading text across measured requests;
 	// filled only when TRSTCTL_PERF_SQL_TOP names a file to write the list to.
@@ -117,9 +118,13 @@ type statementTotal struct {
 
 // addStatement counts one statement of a measured request by its leading text.
 func (r *issuanceRecorder) addStatement(sql string, d time.Duration) {
+	// The optional statement report is enabled once at construction.
+	if r.stmts == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.inReq || r.warm || r.stmts == nil {
+	if !r.inReq || r.warm {
 		return
 	}
 	key := strings.Join(strings.Fields(sql), " ")
@@ -182,10 +187,30 @@ func (r *issuanceRecorder) stopPhase() {
 	r.phase = ""
 }
 
+// startWindow records only the slowest measured issuance. The first call is
+// the same unmeasured warm-up used by the live load gate.
+func (r *issuanceRecorder) startWindow() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.window = new(IssuanceRequest)
+	r.warm = true
+}
+
+func (r *issuanceRecorder) finishWindow() *IssuanceRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result := r.window
+	r.window = nil
+	if result == nil || result.TotalMS == 0 {
+		return nil
+	}
+	return result
+}
+
 func (r *issuanceRecorder) begin() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.phase == "" {
+	if r.phase == "" && r.window == nil {
 		return
 	}
 	r.inReq = true
@@ -229,6 +254,12 @@ func (r *issuanceRecorder) end(total time.Duration) {
 	}
 	if rest := total - accounted; rest > 0 {
 		req.HTTPJSONMS = ms(rest)
+	}
+	if r.window != nil {
+		if req.TotalMS > r.window.TotalMS {
+			*r.window = req
+		}
+		return
 	}
 	r.byPhase[r.phase] = append(r.byPhase[r.phase], req)
 }
@@ -357,7 +388,7 @@ func (t *breakdownTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data
 		}
 	}
 	sql := "BATCH"
-	if data.Batch != nil {
+	if data.Batch != nil && t.rec.stmts != nil {
 		for _, q := range data.Batch.QueuedQueries {
 			first := strings.Join(strings.Fields(q.SQL), " ")
 			lower := strings.ToLower(first)
