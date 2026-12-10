@@ -32,11 +32,14 @@ func SHA256Sum(data []byte) []byte {
 	return sum[:]
 }
 
+// NewSHA256 returns an incremental digest for a stream that is also being parsed.
+func NewSHA256() hash.Hash { return sha256.New() }
+
 // SHA256ReaderHex streams r through SHA-256 and returns the lowercase hex digest
 // plus the byte count. It keeps file/artifact digesting inside the crypto
 // boundary (AN-3) without requiring callers to buffer large backups in memory.
 func SHA256ReaderHex(r io.Reader) (string, int64, error) {
-	h := sha256.New()
+	h := NewSHA256()
 	n, err := io.Copy(h, r)
 	if err != nil {
 		return "", n, fmt.Errorf("sha256 stream: %w", err)

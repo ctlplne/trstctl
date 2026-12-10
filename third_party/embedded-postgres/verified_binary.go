@@ -223,7 +223,7 @@ func (ep *EmbeddedPostgres) prepareVerifiedBinary() error {
 	if err != nil {
 		return errors.Join(err, ep.cleanupVerifiedBinary())
 	}
-	err = extractVerifiedArchive(archive, binaries)
+	err = extractAuthenticatedArchive(archive, ep.archiveIdentity.SHA256, binaries)
 	closeErr := binaries.Close()
 	if err != nil || closeErr != nil {
 		return errors.Join(err, closeErr, ep.cleanupVerifiedBinary())

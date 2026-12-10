@@ -36,6 +36,13 @@ Version/digest cache identity and verified publication prevent stale extracted
 binaries from being accepted on a later start. Existing data and legacy caches
 are preserved. Failure cleanup removes only resources created by this path.
 
+On macOS ARM64 the authenticated 16.16.0 archive uses Apple's system XZ
+decoder when available. Its pinned compressed bytes specify an 8 MiB
+dictionary. The private tree is published only after the decoder exits
+successfully and its complete output matches the verified TAR size and
+SHA-256. File types, paths, modes and expansion limits use the same rooted
+extractor. Other archive identities use the dictionary-bounded Go reader.
+
 The legacy `NewDatabase` API remains separately scoped to existing test fixtures
 and developer performance tools, including explicit `V16` (16.16.0) users. It
 does not acquire the served path's provenance guarantee by sharing this source
