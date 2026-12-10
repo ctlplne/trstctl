@@ -3,7 +3,30 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from clusterfuzz_artifacts import find_named_artifact
+from clusterfuzz_artifacts import find_named_artifact, run_with_target_budget
+
+
+class TargetBudgetTest(unittest.TestCase):
+    def test_every_selected_target_gets_positive_time(self):
+        selected = list(range(295))
+        for seconds, expected in ((180, 295), (900, 900)):
+            with self.subTest(seconds=seconds):
+                runner = SimpleNamespace(config=SimpleNamespace(fuzz_seconds=seconds), fuzz_target_paths=selected)
+
+                def run(instance):
+                    self.assertIs(instance.fuzz_target_paths, selected)
+                    self.assertEqual(instance.config.fuzz_seconds, expected)
+                    self.assertGreaterEqual(instance.config.fuzz_seconds // len(selected), 1)
+                    return "upstream result"
+
+                self.assertEqual(run_with_target_budget(runner, run), "upstream result")
+                self.assertEqual(runner.config.fuzz_seconds, seconds)
+
+    def test_upstream_error_survives_budget_adjustment(self):
+        runner = SimpleNamespace(config=SimpleNamespace(fuzz_seconds=1), fuzz_target_paths=["a", "b"])
+        with self.assertRaisesRegex(RuntimeError, "upstream error"):
+            run_with_target_budget(runner, Mock(side_effect=RuntimeError("upstream error")))
+        self.assertEqual(runner.config.fuzz_seconds, 1)
 
 
 class ArtifactLookupTest(unittest.TestCase):
