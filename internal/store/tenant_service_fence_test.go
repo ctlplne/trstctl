@@ -176,3 +176,39 @@ func TestTenantServiceFenceReleasesCanceledOperation(t *testing.T) {
 		t.Fatalf("canceled operation retained its lock: %v", err)
 	}
 }
+
+// Admission and release each touch two separate advisory resources. Both must
+// be held by one backend for the operation and both must be free afterward.
+func TestSharedTenantServiceFenceWireCostAndOwnership(t *testing.T) {
+	s, trace := tracedStore(t)
+	ctx := t.Context()
+	requireLocks := func(wantLocks, wantSessions int) {
+		t.Helper()
+		var locks, sessions int
+		if err := s.SystemPool().QueryRow(ctx, `SELECT count(*), count(DISTINCT pid) FROM pg_locks
+			WHERE locktype='advisory' AND mode='ShareLock' AND granted AND objsubid=1
+			AND ((classid::bigint << 32) | objid::bigint) IN
+			   (hashtextextended($1,0),hashtextextended($2,0))`,
+			"tenant-service\x1f"+tenantA, "tenant-service-commit\x1f"+tenantA).Scan(&locks, &sessions); err != nil {
+			t.Fatal(err)
+		}
+		if locks != wantLocks || sessions != wantSessions {
+			t.Fatalf("got %d locks on %d sessions, want %d on %d", locks, sessions, wantLocks, wantSessions)
+		}
+	}
+	trace.take()
+	_, release, err := s.BeginTenantService(ctx, tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	start := trace.take()
+	requireLocks(2, 1)
+	trace.take()
+	release()
+	end := trace.take()
+	requireLocks(0, 0)
+	if len(start) != 1 || len(end) != 1 {
+		t.Fatalf("tenant service made %d acquire and %d release round trips, want one each", len(start), len(end))
+	}
+}

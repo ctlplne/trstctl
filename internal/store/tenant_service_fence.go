@@ -134,41 +134,33 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 		return ctx, nil, fmt.Errorf("%w: acquire tenant service session: %v", ErrDatastoreBusy, err)
 	}
 	name := "tenant-service\x1f" + tenantID
-	query := `SELECT pg_try_advisory_lock_shared(hashtextextended($1,0))`
-	unlock := `SELECT pg_advisory_unlock_shared(hashtextextended($1,0))`
+	commitName := "tenant-service-commit\x1f" + tenantID
+	var serviceHeld, commitHeld bool
 	if exclusive {
-		query = `SELECT pg_try_advisory_lock(hashtextextended($1,0))`
-		unlock = `SELECT pg_advisory_unlock(hashtextextended($1,0))`
+		err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, name).Scan(&serviceHeld)
+	} else {
+		// Only try the commit lock after acquiring the service lock. A
+		// materialized row evaluates the session lock exactly once.
+		err = conn.QueryRow(ctx, `WITH first_lock AS MATERIALIZED (
+			SELECT pg_try_advisory_lock_shared(hashtextextended($1,0)) AS held)
+			SELECT held, CASE WHEN held THEN pg_try_advisory_lock_shared(hashtextextended($2,0))
+				ELSE false END FROM first_lock`, name, commitName).Scan(&serviceHeld, &commitHeld)
 	}
-	var acquired bool
-	if err := conn.QueryRow(ctx, query, name).Scan(&acquired); err != nil {
-		// A canceled query may have acquired a session lock before losing its
-		// result. Never return that ambiguous session to another borrower.
+	if err != nil || serviceHeld && !exclusive && !commitHeld {
+		// A failed or partially answered acquire can leave a lock behind.
+		// Closing this connection releases every lock it acquired.
 		cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 		_ = conn.Conn().Close(cleanup)
 		stop()
 		conn.Release()
-		return ctx, nil, fmt.Errorf("store: acquire tenant service fence: %w", err)
-	}
-	if !acquired {
-		conn.Release()
+		if err != nil {
+			return ctx, nil, fmt.Errorf("store: acquire tenant service fence: %w", err)
+		}
 		return ctx, nil, ErrTenantServiceBusy
 	}
-	if !exclusive {
-		// This second shared lock protects against a lifecycle write whose
-		// outer session was lost. Acquire both before returning admission.
-		err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock_shared(hashtextextended($1,0))`,
-			"tenant-service-commit\x1f"+tenantID).Scan(&acquired)
-		if err != nil || !acquired {
-			cleanup, stop := context.WithTimeout(context.Background(), time.Second)
-			_ = conn.Conn().Close(cleanup)
-			stop()
-			conn.Release()
-			if err != nil {
-				return ctx, nil, fmt.Errorf("store: acquire service commit session: %w", err)
-			}
-			return ctx, nil, ErrTenantServiceBusy
-		}
+	if !serviceHeld {
+		conn.Release()
+		return ctx, nil, ErrTenantServiceBusy
 	}
 	fence := &tenantServiceFence{store: s, tenantID: tenantID, exclusive: exclusive, conn: conn}
 	fence.active.Store(true)
@@ -188,13 +180,15 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 				return
 			}
 			var released bool
-			if !exclusive {
-				if err := conn.QueryRow(cleanup, `SELECT pg_advisory_unlock_shared(hashtextextended($1,0))`,
-					"tenant-service-commit\x1f"+tenantID).Scan(&released); err != nil || !released {
-					_ = conn.Conn().Close(cleanup)
-				}
+			var row pgx.Row
+			if exclusive {
+				row = conn.QueryRow(cleanup, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, name)
+			} else {
+				// Release in reverse order, on the same physical session.
+				row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
+					THEN pg_advisory_unlock_shared(hashtextextended($2,0)) ELSE false END`, commitName, name)
 			}
-			if err := conn.QueryRow(cleanup, unlock, name).Scan(&released); err != nil || !released {
+			if err := row.Scan(&released); err != nil || !released {
 				_ = conn.Conn().Close(cleanup)
 			}
 			conn.Release()
