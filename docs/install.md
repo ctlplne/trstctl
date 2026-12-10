@@ -46,8 +46,7 @@ against the same key store, then keeps serving; set
 is never re-provisioned: startup stops and names the manual command. On a non-Linux host the signer
 also needs `TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true` (and
 `--allow-insecure-dev-nonlinux` for the one-shot), a development-only override
-for evaluation. The exact commands, the first token (`--scopes '*'` for a lone
-operator) and the first certificate are in
+for evaluation. For the browser claim, first certificate and optional CLI token, see
 [Getting started](getting-started.md#bare-binary-first-boot).
 
 On a fresh install with no identity provider, the first start also registers a

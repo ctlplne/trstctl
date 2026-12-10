@@ -178,13 +178,22 @@ make build                              # binaries in ./bin; trstctl-signer must
 BIN="$PWD/bin"
 mkdir trstctl-eval && cd trstctl-eval   # all state is written under ./data
 
-# macOS and other non-Linux hosts only. The signer refuses to start there without
-# this development override (no process hardening, no locked memory): never use it
-# for anything but evaluation. On Linux, leave it out.
-export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
+# Non-Linux evaluation only. This override starts the signer without Linux
+# process hardening, socket peer UID checks or locked key memory.
+if [ "$(uname -s)" != Linux ]; then
+  export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
+fi
 
-"$BIN/trstctl"   # first boot serves; stop it with Ctrl-C or SIGTERM to create the first token
+"$BIN/trstctl"
 ```
+
+Keep the control plane running while you claim the first administrator and issue
+your first certificate in the browser. Trust the public certificate at
+`data/tls/internal-server.crt` in your evaluation browser, then open the setup
+link printed in the terminal. For a background service, the source build above
+lets you run `../bin/trstctl setup-link` from `trstctl-eval` in a second terminal.
+The wizard uses your administrator session to issue the certificate.
+See [Claim the install](#claim-the-install).
 
 With `TRSTCTL_SIGNER_AUTO_TRUST=off` the first start stops with `AGID verdict key
 must be provisioned locally by the signer operator`. Review
@@ -195,24 +204,28 @@ once per keystore and start again:
 printf '{"kind":"reachability_key","key_id":"agentid-reach-verdict","public_key_pem":"%s"}\n' \
   "$(awk '{printf "%s\\n", $0}' data/signer/keys/agid-control-plane/reachability-verdict-v1.pub)" \
   > agid-binding.json
-"$BIN/trstctl-signer" --keystore data/signer/keys --agid-provision-trust=agid-binding.json \
-  --allow-insecure-dev-nonlinux   # non-Linux only; omit on Linux
+signer_args=(--keystore data/signer/keys --agid-provision-trust=agid-binding.json)
+if [ "$(uname -s)" != Linux ]; then
+  signer_args+=(--allow-insecure-dev-nonlinux)
+fi
+"$BIN/trstctl-signer" "${signer_args[@]}"
 ```
 
 #### The one-time setup link
 
 On a fresh install with no identity provider configured, the control plane also
 registers one default organization, named **My organization**, and issues a one-time
-setup secret for the first administrator. Only a hash of the secret is stored: the
-secret is never written to the log, an event or a support bundle. How you get it
-depends on where the service runs:
+setup secret for the first administrator. The database stores its hash. Events
+and support bundles omit the secret. How you receive the link depends on where
+the service runs.
 
 - **A terminal.** (Not a container's pseudo-terminal: a log driver captures that, so a
   container writes the link file below unless `TRSTCTL_SETUP_PRINT_LINK=always`.)
   The service prints `https://<host>:<port>/setup#code=<secret>`
   to the terminal, the server certificate's SHA-256 fingerprint, and a note that
-  the browser warning is expected for the built-in certificate. The secret sits in
-  the URL fragment, so a browser never sends it to the server.
+  the browser warning is expected for the built-in certificate. The URL fragment
+  keeps the secret out of the initial HTTP request. The claim form submits the
+  secret when you create the administrator.
 - **No terminal** (a service manager, a container). The service writes the link to
   `data/setup/first-admin-link.txt` (directory `0700`, file `0600`) and logs only
   that path. Run `trstctl setup-link` on the same host, or
@@ -301,8 +314,12 @@ plane's certificate (the link shows its fingerprint), claim the install, and
 sign in. The wizard can issue a certificate for your organization. The enrollment
 protocol step reports the evaluation profile unavailable and lets you continue.
 
-With the built-in event store the first token must be created while the service
-is stopped. A lone evaluator needs `--scopes '*'`: the default scopes exclude
+#### Optional CLI token for the bare binary
+
+To create a CLI token, stop the running control plane with Ctrl-C or SIGTERM.
+The token command needs exclusive access to the built-in event store. Run it
+from the same evaluation directory and restart the control plane there.
+A lone evaluator needs `--scopes '*'`: the default scopes exclude
 `certs:issue`, so a default token cannot issue a certificate or approve its own
 request.
 
