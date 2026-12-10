@@ -277,3 +277,31 @@ func TestEventIDLookupPinsAgainWhenAnotherIndexedPastItsHead(t *testing.T) {
 		t.Fatalf("the later event = %+v, %t, %v", got, found, err)
 	}
 }
+
+func TestEventIDLookupRefusesRetentionChangeAfterPin(t *testing.T) {
+	ctx := t.Context()
+	log := openBackupHistoryTestLog(t)
+	for _, id := range []string{"first", "retained"} {
+		if _, err := log.Append(ctx, Event{ID: id, Type: "test.index", TenantID: "tenant-a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, source, err := log.resolveActiveStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The broker trims the prefix after we pin it. The head and the event
+	// being looked up survive, but the source's retention epoch has changed.
+	log.eventIDLookupPinnedTestHook = func() {
+		if err := source.DeleteMsg(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, found, err := log.EventByID(ctx, "retained"); !errors.Is(err, ErrGenerationChanged) || found || got.ID != "" {
+		t.Fatalf("lookup across retention change = %+v, %t, %v", got, found, err)
+	}
+	log.eventIDLookupPinnedTestHook = nil
+	if got, found, err := log.EventByID(ctx, "retained"); err != nil || !found || got.Sequence != 2 {
+		t.Fatalf("lookup on the new prefix = %+v, %t, %v", got, found, err)
+	}
+}

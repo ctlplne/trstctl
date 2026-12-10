@@ -26,6 +26,10 @@ func (l *Log) schedulerSafetySnapshot(ctx context.Context) (schedulerSafetyState
 	if err != nil {
 		return schedulerSafetyState{}, err
 	}
+	return schedulerSafetyForResolvedStream(name, stream)
+}
+
+func schedulerSafetyForResolvedStream(name string, stream jetstream.Stream) (schedulerSafetyState, error) {
 	info, err := cachedInfoForResolvedStream(stream)
 	if err != nil {
 		return schedulerSafetyState{}, err

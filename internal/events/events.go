@@ -1032,15 +1032,15 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 		if err != nil {
 			return err
 		}
-		if l.eventIDLookupPinnedTestHook != nil {
-			l.eventIDLookupPinnedTestHook()
-		}
-		state, err := l.schedulerSafetySnapshot(ctx)
+		// Bind the initial generation and retention state to the very handle
+		// that supplied the pinned head. The final snapshot queries the broker
+		// again before any result can leave this read.
+		state, err := schedulerSafetyForResolvedStream(name, stream)
 		if err != nil {
 			return err
 		}
-		if state.Name != name || state.LastSequence < head {
-			return ErrGenerationChanged
+		if l.eventIDLookupPinnedTestHook != nil {
+			l.eventIDLookupPinnedTestHook()
 		}
 		l.idIndexMu.Lock()
 		index, epoch, err := l.eventIDIndexFor(ctx, state)
