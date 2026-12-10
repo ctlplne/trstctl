@@ -651,11 +651,8 @@ func (s *Store) SettleCommandProjectionTx(ctx context.Context, tx pgx.Tx, tenant
 	if operationID == "" {
 		return nil
 	}
-	if err := s.RequireKeyStateOwnerTx(ctx, tx, tenantID, KeyStateShared); err != nil {
-		return err
-	}
-	var originalRole string
-	if err := tx.QueryRow(ctx, `SELECT current_role`).Scan(&originalRole); err != nil {
+	originalRole, err := s.keyStateOwnerRoleTx(ctx, tx, tenantID, KeyStateShared)
+	if err != nil {
 		return err
 	}
 	// Recovery tokens are owner-write only. Briefly switch this already proven

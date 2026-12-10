@@ -384,36 +384,46 @@ func (s *Store) BindKeyStateOwnerTx(
 func (s *Store) RequireKeyStateOwnerTx(
 	ctx context.Context, tx pgx.Tx, tenantID string, required KeyStateAdmissionMode,
 ) error {
+	_, err := s.keyStateOwnerRoleTx(ctx, tx, tenantID, required)
+	return err
+}
+
+// keyStateOwnerRoleTx returns the SQL role observed by the same statement
+// that proves transaction ownership. A nested projection restores that role
+// after updating its recovery token.
+func (s *Store) keyStateOwnerRoleTx(
+	ctx context.Context, tx pgx.Tx, tenantID string, required KeyStateAdmissionMode,
+) (string, error) {
 	if replay, ok := ctx.Value(keyStateReplayContextKey{}).(*keyStateReplayGrant); ok {
 		if replay == nil || replay.store != s || replay.tx != tx || tenantID == "" {
-			return ErrKeyStateOwnerUnavailable
+			return "", ErrKeyStateOwnerUnavailable
 		}
 		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
-			return err
+			return "", err
 		}
-		var marker string
-		if err := tx.QueryRow(ctx, `SELECT current_setting('trstctl.key_state_replay_owner', true)`).Scan(&marker); err != nil || marker != replay.marker {
-			return ErrKeyStateOwnerUnavailable
+		var marker, role string
+		if err := tx.QueryRow(ctx, `SELECT current_setting('trstctl.key_state_replay_owner', true), current_role`).Scan(&marker, &role); err != nil || marker != replay.marker {
+			return "", ErrKeyStateOwnerUnavailable
 		}
-		return nil
+		return role, nil
 	}
 	owner, ok := ctx.Value(keyStateOwnerContextKey{}).(*keyStateOwner)
 	if !ok || owner == nil || owner.store != s || owner.tx != tx ||
 		owner.tenantID != tenantID || required == KeyStateExclusive && owner.mode != KeyStateExclusive ||
 		owner.mode != KeyStateShared && owner.mode != KeyStateExclusive {
-		return ErrKeyStateOwnerUnavailable
+		return "", ErrKeyStateOwnerUnavailable
 	}
 	if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
-		return err
+		return "", err
 	}
-	var marker string
-	if err := tx.QueryRow(ctx, `SELECT current_setting('trstctl.key_state_owner', true)`).Scan(&marker); err != nil {
-		return fmt.Errorf("%w: transaction marker unavailable: %v", ErrKeyStateOwnerUnavailable, err)
+	var marker, role string
+	if err := tx.QueryRow(ctx, `SELECT current_setting('trstctl.key_state_owner', true), current_role`).Scan(&marker, &role); err != nil {
+		return "", fmt.Errorf("%w: transaction marker unavailable: %v", ErrKeyStateOwnerUnavailable, err)
 	}
 	if marker != owner.marker {
-		return ErrKeyStateOwnerUnavailable
+		return "", ErrKeyStateOwnerUnavailable
 	}
-	return nil
+	return role, nil
 }
 
 func (s *Store) keyStateReplayContext(ctx context.Context, tx pgx.Tx) (context.Context, error) {

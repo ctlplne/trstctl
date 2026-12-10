@@ -187,7 +187,11 @@ func TestSettleCommandProjectionIsOneBatchAndRestoresRole(t *testing.T) {
 				return err
 			}
 			sent := tracer.take()
-			// the owner re-check (probe + marker read), the role read, then one batch
+			// The marker and the role to restore must come from the same
+			// statement on the already-admitted tenant transaction.
+			if !strings.Contains(strings.Join(sent, "\n"), "current_setting('trstctl.key_state_owner', true), current_role") {
+				t.Fatalf("settlement did not read the owner marker and role together: %q", sent)
+			}
 			if len(sent) < 1 || sent[len(sent)-1] != "[batch]" {
 				t.Fatalf("settlement sent %q; want it to end in one batch", sent)
 			}
