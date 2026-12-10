@@ -390,3 +390,21 @@ func TestVerifiedArchiveRejectsSymlinksAndWritableCache(t *testing.T) {
 		t.Fatal("writable cache accepted")
 	}
 }
+
+func TestReadBoundedRegularFileKeepsOnlyTheObservedSize(t *testing.T) {
+	dir := t.TempDir()
+	data := bytes.Repeat([]byte{0x42}, (1<<20)+17)
+	if err := os.WriteFile(filepath.Join(dir, "archive"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readBoundedRegularFile(dir, "archive", int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) || cap(got) != len(data) {
+		t.Fatalf("read length %d, capacity %d, want the exact %d bytes", len(got), cap(got), len(data))
+	}
+	if _, err := readBoundedRegularFile(dir, "archive", int64(len(data)-1)); err == nil {
+		t.Fatal("accepted a file larger than the limit")
+	}
+}

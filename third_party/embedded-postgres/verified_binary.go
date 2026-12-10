@@ -292,15 +292,22 @@ func readBoundedRegularFile(dir, name string, maximum int64) ([]byte, error) {
 	}
 	defer file.Close()
 	opened, err := file.Stat()
-	if err != nil || !os.SameFile(before, opened) || !opened.Mode().IsRegular() {
+	if err != nil || !os.SameFile(before, opened) || !opened.Mode().IsRegular() ||
+		opened.Size() != before.Size() || opened.Size() < 0 || opened.Size() > maximum {
 		return nil, errors.New("postgres archive changed while opening")
 	}
-	data, err := readBounded(file, maximum)
-	if err != nil {
+	// The descriptor gives us the size. Read into one allocation and check
+	// EOF separately so a file that grows during the read is still refused.
+	data := make([]byte, opened.Size())
+	if _, err := io.ReadFull(file, data); err != nil {
 		return nil, err
 	}
+	var extra [1]byte
+	if n, err := file.Read(extra[:]); n != 0 || err != io.EOF {
+		return nil, errors.New("postgres archive changed while reading")
+	}
 	after, err := root.Lstat(name)
-	if err != nil || !after.Mode().IsRegular() || !os.SameFile(opened, after) || int64(len(data)) != opened.Size() {
+	if err != nil || !after.Mode().IsRegular() || !os.SameFile(opened, after) || after.Size() != opened.Size() {
 		return nil, errors.New("postgres archive changed while reading")
 	}
 	return data, nil
