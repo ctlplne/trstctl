@@ -145,7 +145,7 @@ type EvidencePath struct {
 type Graph struct {
 	// baseInventory is set only on the request-local graph used to render a listing.
 	// Traversals receive standalone graphs. The shared inventory is immutable.
-	baseInventory *Graph
+	baseInventory *listingIndex
 	nodes         map[string]Node
 	out           map[string][]int // adjacency by source node ID
 	in            map[string][]int // reverse adjacency by destination node ID
@@ -219,7 +219,7 @@ func (g *Graph) AddEdge(e Edge) {
 	if g.baseInventory != nil {
 		// Cached inventory edges are established and actionless. As in the
 		// standalone graph, a duplicate grant cannot narrow one.
-		if _, ok := g.baseInventory.seen[key]; ok {
+		if g.baseInventory.hasEdge(key) {
 			return
 		}
 	}
@@ -279,7 +279,7 @@ func joinActions(a, b []string) []string {
 func (g *Graph) Node(id string) (Node, bool) {
 	n, ok := g.nodes[id]
 	if !ok && g.baseInventory != nil {
-		n, ok = g.baseInventory.Node(id)
+		n, ok = g.baseInventory.nodes[id]
 		n.Attrs = maps.Clone(n.Attrs)
 	}
 	return n, ok
@@ -361,22 +361,24 @@ func allows(types []EdgeType, t EdgeType) bool {
 func (g *Graph) Neighbors(id string, types ...EdgeType) []Node {
 	var out []Node
 	seen := map[string]bool{}
-	collect := func(source *Graph) {
-		for _, at := range source.out[id] {
-			e := source.edges[at]
-			if !allows(types, e.Type) || seen[e.To] {
-				continue
-			}
-			if n, ok := g.Node(e.To); ok {
-				seen[e.To] = true
-				out = append(out, n)
-			}
+	collect := func(to string, kind EdgeType) {
+		if !allows(types, kind) || seen[to] {
+			return
+		}
+		if n, ok := g.Node(to); ok {
+			seen[to] = true
+			out = append(out, n)
 		}
 	}
 	if g.baseInventory != nil {
-		collect(g.baseInventory)
+		for _, target := range g.baseInventory.out[id] {
+			collect(target.to, target.kind)
+		}
 	}
-	collect(g)
+	for _, at := range g.out[id] {
+		e := g.edges[at]
+		collect(e.To, e.Type)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }

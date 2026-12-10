@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -27,7 +28,7 @@ func TestListingMergesFrozenInventoryInWireOrder(t *testing.T) {
 		t.Fatalf("freeze: %v", err)
 	}
 	dynamic := New()
-	dynamic.baseInventory = base
+	dynamic.baseInventory = &entry.index
 	for _, id := range []string{"a", "node-0000", "node-0127", "node-0127a", "node-0128", "node-0256", "z"} {
 		n := Node{ID: id, Kind: KindResource, Name: "<authorized> & fresh"}
 		full.AddNode(n)
@@ -112,5 +113,56 @@ func TestListingLimitsAndIdleExpiration(t *testing.T) {
 			t.Fatal("idle API retained inventory")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestListingNeighborsMatchStandaloneAfterRequestEdits(t *testing.T) {
+	base, full := New(), New()
+	source := "workload:billing"
+	for i := 257; i >= 0; i-- {
+		id := fmt.Sprintf("credential:%03d/leaf", i)
+		n := Node{ID: id, Kind: KindCredential, Attrs: map[string]string{"issuer": "regional"}}
+		base.AddNode(n)
+		full.AddNode(n)
+		for _, kind := range []EdgeType{EdgeIssued, EdgeOwns, EdgeTrustCandidate} {
+			e := Edge{From: source, To: id, Type: kind, Source: "inventory", Confidence: "authoritative"}
+			base.AddEdge(e)
+			full.AddEdge(e)
+		}
+	}
+	unresolved := Edge{From: source, To: "not-yet-observed", Type: EdgeOwns}
+	base.AddEdge(unresolved)
+	full.AddEdge(unresolved)
+	entry, err := freezeInventory(t.Context(), exportBase{g: base}, maxListingBytes)
+	if err != nil || entry == nil {
+		t.Fatalf("freeze: %v", err)
+	}
+	request := New()
+	request.baseInventory = &entry.index
+	for _, g := range []*Graph{request, full} {
+		g.AddNode(Node{ID: "credential:128/leaf", Kind: KindResource, Name: "fresh evidence"})
+		g.AddNode(Node{ID: unresolved.To, Kind: KindCredential})
+		g.AddNode(Node{ID: "request-only", Kind: KindResource})
+		g.AddEdge(Edge{From: source, To: "request-only", Type: EdgeGrantsAccess, Actions: []string{"read"}})
+		g.AddEdge(Edge{From: source, To: "credential:128/leaf", Type: EdgeOwns, Actions: []string{"read"}})
+		g.AddEdge(Edge{From: source, To: "credential:128/leaf", Type: EdgeIssued, Confidence: ConfidenceAgentAsserted})
+		g.AddEdge(Edge{From: source, To: "credential:128/leaf", Type: EdgeGrantsAccess})
+	}
+	for _, filter := range [][]EdgeType{nil, {EdgeIssued}, {EdgeOwns, EdgeGrantsAccess}, {EdgeTrustCandidate}, {EdgeHolds}} {
+		got, want := request.Neighbors(source, filter...), full.Neighbors(source, filter...)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("neighbors differ for %v", filter)
+		}
+	}
+	if request.Size() != 2 || len(request.AssertedEdges()) != 0 {
+		t.Fatalf("request retained %d established and %d asserted edges", request.Size(), len(request.AssertedEdges()))
+	}
+	for _, n := range request.Neighbors(source, EdgeOwns) {
+		if n.Attrs != nil {
+			n.Attrs["issuer"] = "request-only"
+		}
+	}
+	if n, ok := base.Node("credential:127/leaf"); !ok || n.Attrs["issuer"] != "regional" {
+		t.Fatal("neighbor lookup changed shared inventory")
 	}
 }

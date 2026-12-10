@@ -86,7 +86,7 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		return nil, err
 	}
 	base := makeExportBase(&inventory)
-	err = addExportEvidence(ctx, st, tenantID, opts, findings, base.g, inventory.Certificates, base)
+	err = addExportEvidence(ctx, st, tenantID, opts, findings, base.g, inventory.Certificates, base.exportReferences)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,11 @@ func needsCertificateDER(findings []store.DiscoveryFinding) bool {
 // exportBase contains only credential inventory and public issuer indexes.
 // Discovery, operator access and deployment configuration are added per request.
 type exportBase struct {
-	g           *Graph
+	g *Graph
+	exportReferences
+}
+
+type exportReferences struct {
 	ownerByName map[string]string
 	anchors     issuerAnchorIndex
 }
@@ -209,11 +213,11 @@ func makeExportBase(inventory *store.GraphCredentialInventory) exportBase {
 			Type: EdgeBoundToIdentity, Source: "retained certificate issuance or delivery identity binding", Confidence: "authoritative"})
 	}
 
-	return exportBase{g: g, ownerByName: ownerByName, anchors: issuerAnchors}
+	return exportBase{g: g, exportReferences: exportReferences{ownerByName: ownerByName, anchors: issuerAnchors}}
 }
 
-func addExportEvidence(ctx context.Context, st *store.Store, tenantID string, opts BuildOptions, findings []store.DiscoveryFinding, g *Graph, certs []store.GraphCertificate, base exportBase) error {
-	ownerByName, issuerAnchors := base.ownerByName, base.anchors
+func addExportEvidence(ctx context.Context, st *store.Store, tenantID string, opts BuildOptions, findings []store.DiscoveryFinding, g *Graph, certs []store.GraphCertificate, refs exportReferences) error {
+	ownerByName, issuerAnchors := refs.ownerByName, refs.anchors
 	keys, err := allSSHKeys(ctx, st, tenantID)
 	if err != nil {
 		return err

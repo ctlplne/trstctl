@@ -4,6 +4,7 @@ package graph
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -34,7 +35,8 @@ const (
 
 type frozenInventory struct {
 	version      *store.GraphInventoryVersion
-	base         exportBase
+	references   exportReferences
+	index        listingIndex
 	ids          []string
 	offsets      []int
 	nodes, edges [][]byte
@@ -94,12 +96,15 @@ func (c *ListingCache) Build(ctx context.Context, st *store.Store, tenantID stri
 	if err != nil {
 		return nil, err
 	}
-	var base exportBase
+	var target *Graph
+	var references exportReferences
 	certificates := data.Broker
 	if data.Reused {
-		base = entry.base
+		references = entry.references
 	} else {
-		base = makeExportBase(&data.Inventory)
+		base := makeExportBase(&data.Inventory)
+		target = base.g
+		references = base.exportReferences
 		certificates = data.Inventory.Certificates
 		entry = nil
 		if data.Version != nil && c.prepare.TryLock() {
@@ -109,12 +114,11 @@ func (c *ListingCache) Build(ctx context.Context, st *store.Store, tenantID stri
 			}
 		}
 	}
-	target := base.g
 	if entry != nil {
 		target = New()
-		target.baseInventory = base.g
+		target.baseInventory = &entry.index
 	}
-	if err := addExportEvidence(ctx, st, tenantID, opts, findings, target, certificates, base); err != nil {
+	if err := addExportEvidence(ctx, st, tenantID, opts, findings, target, certificates, references); err != nil {
 		return nil, err
 	}
 	return &Listing{base: entry, graph: target, omitAccess: opts.OmitAccess}, nil
@@ -145,7 +149,7 @@ func freezeInventory(ctx context.Context, base exportBase, byteLimit int) (*froz
 	if g.Order() > maxListingNodes || g.Size() > maxListingEdges || len(g.asserted) > 0 {
 		return nil, nil
 	}
-	f := &frozenInventory{base: base, ids: make([]string, 0, g.Order()), offsets: make([]int, 0, g.Order())}
+	f := &frozenInventory{references: base.exportReferences, ids: make([]string, 0, g.Order()), offsets: make([]int, 0, g.Order())}
 	size := 0
 	var block bytes.Buffer
 	encoder := json.NewEncoder(&block)
@@ -191,7 +195,50 @@ func freezeInventory(ctx context.Context, base exportBase, byteLimit int) (*froz
 		}
 		f.edges = append(f.edges, data[1:len(data)-1])
 	}
+	f.index = newListingIndex(g)
 	return f, nil
+}
+
+// Once encoded, a listing needs the original nodes for request-local enrichment,
+// outgoing neighbors and an exact duplicate-edge check. Traversals use their own
+// full graph. The index shares nodes and keeps just the two fields used by both
+// relationship lookups.
+type listingIndex struct {
+	nodes map[string]Node
+	out   map[string][]listingTarget
+}
+
+type listingTarget struct {
+	to   string
+	kind EdgeType
+}
+
+func compareListingTargets(a, b listingTarget) int {
+	if order := cmp.Compare(a.to, b.to); order != 0 {
+		return order
+	}
+	return cmp.Compare(a.kind, b.kind)
+}
+
+func newListingIndex(g *Graph) listingIndex {
+	index := listingIndex{nodes: g.nodes, out: make(map[string][]listingTarget, len(g.out))}
+	remaining := make([]listingTarget, len(g.edges))
+	for from, indices := range g.out {
+		targets := remaining[:len(indices):len(indices)]
+		remaining = remaining[len(indices):]
+		for i, at := range indices {
+			e := g.edges[at]
+			targets[i] = listingTarget{to: e.To, kind: e.Type}
+		}
+		slices.SortFunc(targets, compareListingTargets)
+		index.out[from] = targets
+	}
+	return index
+}
+
+func (index *listingIndex) hasEdge(key relationship) bool {
+	_, found := slices.BinarySearchFunc(index.out[key.from], listingTarget{to: key.to, kind: key.kind}, compareListingTargets)
+	return found
 }
 
 // WriteJSON reports short writes even at a JSON delimiter. It visits cached
