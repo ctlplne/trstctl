@@ -3,10 +3,30 @@
 package perf
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestSoakWindowOwnsItsIssuanceMeasurement(t *testing.T) {
+	var sample SoakSample
+	if err := json.Unmarshal([]byte(`{"slowest_issuance":{"total_ms":12,"pg_round_trips":8}}`), &sample); err != nil {
+		t.Fatal(err)
+	}
+	window := SoakWindow{Serving: sample}
+	window.Serving.SlowestIssuance.TotalMS = 20
+	if sample.SlowestIssuance.TotalMS != 12 {
+		t.Fatal("modifying a window changed the recorded series")
+	}
+	data, err := json.Marshal(SoakSample{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "slowest_issuance") {
+		t.Fatal("an unmeasured window emitted an issuance measurement")
+	}
+}
 
 // TestSoakHealthySeriesPasses is the PERF-004 healthy half: a flat, steady-state
 // endurance series (GC sawtooth, stable goroutines/FDs/lag, bounded storage growth)

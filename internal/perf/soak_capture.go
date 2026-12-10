@@ -145,7 +145,9 @@ func CaptureSoakSeries(opts SoakCaptureOptions) (SoakSeries, error) {
 		}
 		stack.breakdown.startWindow()
 		sample, queueRejects, err := captureOneSoakSample(sampleTime, ops, opts.LoadSamples, sampler, opts.BacklogProbe)
-		sample.SlowestIssuance = stack.breakdown.finishWindow()
+		if slowest := stack.breakdown.finishWindow(); slowest != nil {
+			sample.SlowestIssuance = *slowest
+		}
 		if err != nil {
 			return SoakSeries{}, fmt.Errorf("window %d/%d: %w", i+1, opts.Samples, err)
 		}

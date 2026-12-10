@@ -54,7 +54,7 @@ type SoakSample struct {
 	IssuanceRatePerSecond float64 `json:"issuance_rate_per_second,omitempty"`
 	// SlowestIssuance records one completed request. Work on other goroutines
 	// can overlap its wall time, including the durable projection consumer.
-	SlowestIssuance *IssuanceRequest `json:"slowest_issuance,omitempty"`
+	SlowestIssuance IssuanceRequest `json:"slowest_issuance,omitzero"`
 }
 
 // SoakThresholds is the committed soak contract: the ceiling each metric may not
