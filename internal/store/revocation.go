@@ -455,11 +455,13 @@ func (s *Store) TenantsWithIssuedCerts(ctx context.Context, caID string) ([]stri
 // serials in one tenant snapshot. A missing or expiring list is due. A newer
 // revocation or a count mismatch also requires repair, including a revocation
 // committed during publication with an earlier timestamp (C0529).
+// The explicit non-null predicate keeps the time comparison on the partial
+// revocation index even when a CA has issued thousands of unrevoked serials.
 func (s *Store) CRLDueForRegeneration(ctx context.Context, tenantID, caID string, now time.Time, lead time.Duration) (bool, error) {
 	var due bool
 	err := s.tenantQueryRow(ctx, tenantID, `SELECT CASE WHEN latest.next_update <= $3 THEN true
 		ELSE EXISTS (SELECT 1 FROM ca_issued_certs
-			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at > latest.this_update)
+			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL AND revoked_at > latest.this_update)
 		OR (SELECT count(*) FROM ca_issued_certs
 			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL) <> COALESCE(latest.revoked_count, 0)
 		END

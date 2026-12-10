@@ -4,11 +4,52 @@ package store_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/store"
 )
+
+func TestCRLFreshnessSkipsUnrevokedLedgerRows(t *testing.T) {
+	s, tracer := tracedStore(t)
+	seedTwoTenants(t, s)
+	ctx := t.Context()
+	const caID = "49200000-0000-4000-8000-000000000004"
+	at := time.Now().UTC()
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO ca_issued_certs (tenant_id,ca_id,serial)
+			SELECT $1,$2,n::text FROM generate_series(1,16384) n`, tenantA, caID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SystemPool().Exec(ctx, "ANALYZE ca_issued_certs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCRL(ctx, store.CRL{TenantID: tenantA, CAID: caID, Number: 1,
+		DER: []byte{1}, ThisUpdate: at, NextUpdate: at.Add(24 * time.Hour), CreatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	tracer.takeBatched()
+	due, err := s.CRLDueForRegeneration(ctx, tenantA, caID, at, time.Hour)
+	if err != nil || due {
+		t.Fatalf("fresh CRL with no revoked serials: due=%v err=%v", due, err)
+	}
+	for _, sql := range tracer.takeBatched() {
+		if strings.Contains(sql, "FROM ca_issued_certs") {
+			pages := genericTenantPlanBuffers(t, s, capturedQuery{sql: sql, args: []any{tenantA, caID, at.Add(time.Hour)}})
+			t.Logf("CRL freshness with 16,384 unrevoked serials touched %d buffers", pages)
+			if pages > 32 {
+				t.Fatalf("freshness check touched %d buffers, want at most 32", pages)
+			}
+			return
+		}
+	}
+	t.Fatal("freshness check did not read the issuance ledger")
+}
 
 func TestCRLDueForRegenerationRepairsRevocationAfterPublicationCrash(t *testing.T) {
 	s := newStore(t)
