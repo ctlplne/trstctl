@@ -292,8 +292,9 @@ func personReads(g *Graph, principals principalIndex, subject string, readerRole
 	if !ok || !strings.HasPrefix(id, "person:") {
 		return false
 	}
-	for _, e := range g.edges {
-		if e.From == id && e.Type == EdgeHasRole && readerRoles[strings.TrimPrefix(e.To, "role:")] {
+	for _, at := range g.out[id] {
+		e := g.edges[at]
+		if e.Type == EdgeHasRole && readerRoles[strings.TrimPrefix(e.To, "role:")] {
 			return true
 		}
 	}

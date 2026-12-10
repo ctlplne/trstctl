@@ -31,6 +31,10 @@ func TestSecretScopesShowWhoMayReadG1L4(t *testing.T) {
 	person("ben", "viewer")         // no secrets:read
 	person("cy", "viewer", "vault") // reads by a custom role
 	person("dee", "viewer")         // a member without secrets:read
+	// Only an established role held by Dee can grant her a secret scope.
+	g.AddEdge(Edge{From: "person:dee", To: "role:vault", Type: EdgeHasRole, Confidence: ConfidenceAgentAsserted})
+	g.AddEdge(Edge{From: "person:dee", To: "role:operator", Type: EdgeCanRead})
+	g.AddEdge(Edge{From: "role:operator", To: "person:dee", Type: EdgeHasRole})
 	g.AddNode(Node{ID: "token:t1", Kind: KindCredential})
 	g.AddNode(Node{ID: "token:t2", Kind: KindCredential})
 	in := secretReaders{
