@@ -46,7 +46,8 @@ async function verifyFirstCertificateHistory(page: Page, name: string, leaf: X50
     await expect(data).toBeVisible();
     const event = JSON.parse(await data.innerText());
     if (event.fingerprint === fingerprint) {
-      expect(event.serial.toLowerCase()).toBe(leaf.serialNumber.toLowerCase());
+      // Node formats whole bytes. The event records the serial as a hexadecimal integer.
+      expect(event.serial).toBe(BigInt("0x" + leaf.serialNumber).toString(16));
       expect(event.sans).toContain(name);
       return;
     }
