@@ -66,7 +66,7 @@ func TestDODConnectorRightSizeProductionAssembly(t *testing.T) {
 	cfg.Postgres.Mode = config.PostgresExternal
 	cfg.Postgres.DSN = postgresDSN
 	cfg.NATS.Mode = config.NATSEmbedded
-	cfg.NATS.StoreDir = filepath.Join(root, "nats")
+	cfg.NATS.StoreDir = dodEmbeddedStoreDir(t)
 	cfg.License.File = licenseFile
 	cfg.Migrate.Auto = true
 	cfg.RateLimit.Enabled = false
@@ -274,6 +274,20 @@ func TestDODConnectorRightSizeBridgeTargetIsClosed(t *testing.T) {
 			t.Errorf("unsafe bridge target %q passed", invalid)
 		}
 	}
+}
+
+// The embedded store also owns the host administration socket. The runner's
+// receipt bind mount on Docker Desktop cannot chmod a Unix socket to 0600.
+// Keep the JetStream files on the runner's native filesystem for the entire
+// test, including control-process restarts. Receipts stay on their own mount.
+func dodEmbeddedStoreDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "trstctl-dod-nats-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 func dodFreePort(t *testing.T) int {

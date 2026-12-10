@@ -1592,10 +1592,18 @@ func (p *ShippedProcess) Start(directory string, environment []string) {
 	p.mu.Unlock()
 	witness, err := waitForLiveProcess(command.Process.Pid, p.build, p.expect, p.done)
 	if err != nil {
+		if !processRunning(p.done) {
+			p.t.Fatalf("DOD-CENSUS: control exited with status %d during executable verification (%s): %v",
+				command.ProcessState.ExitCode(), startupErrorClass(p.Logs()), err)
+		}
 		_ = command.Process.Kill()
 		p.t.Fatalf("DOD-CENSUS: %s launched process executable mismatch: %v", p.expect.ID, err)
 	}
 	if err := waitForExclusiveProcessSockets(command.Process.Pid, p.build, p.expect, p.done); err != nil {
+		if !processRunning(p.done) {
+			p.t.Fatalf("DOD-CENSUS: control exited with status %d during socket ownership verification (%s): %v",
+				command.ProcessState.ExitCode(), startupErrorClass(p.Logs()), err)
+		}
 		_ = command.Process.Kill()
 		p.t.Fatalf("DOD-CENSUS: launched process inherited a foreign-owned socket: %v", err)
 	}
@@ -1607,6 +1615,21 @@ func (p *ShippedProcess) Start(directory string, environment []string) {
 	p.witness = witness
 	p.mu.Unlock()
 	p.t.Cleanup(p.Stop)
+}
+
+// A listener can exit before the proof takes its first sample. Expose only
+// fixed diagnostics: the original error can include private configuration.
+func startupErrorClass(logs string) string {
+	for _, line := range strings.Split(logs, "\n") {
+		detail, ok := strings.CutPrefix(line, "trstctl: start host administration: ")
+		if ok {
+			if strings.HasPrefix(detail, "chmodat admin.sock: ") {
+				return "host administration could not set the Unix socket permissions"
+			}
+			return "host administration failed to start"
+		}
+	}
+	return "unclassified startup error"
 }
 
 // shippedProcessCommand keeps the audit capabilities in the gate test only.

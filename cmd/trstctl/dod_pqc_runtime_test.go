@@ -112,7 +112,7 @@ func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, 
 	cfg.Postgres.Mode = config.PostgresExternal
 	cfg.Postgres.DSN = postgresDSN
 	cfg.NATS.Mode = config.NATSEmbedded
-	cfg.NATS.StoreDir = filepath.Join(root, "nats")
+	cfg.NATS.StoreDir = dodEmbeddedStoreDir(t)
 	cfg.License.File = licenseFile
 	cfg.Migrate.Auto = true
 	cfg.RateLimit.Enabled = false

@@ -88,6 +88,18 @@ func TestValidateObservedSocketOwnersAllowsOnlyParentOrClosedRace(t *testing.T) 
 	}
 }
 
+func TestControlStartupDiagnosticKeepsPrivateDetailsOutOfReceipts(t *testing.T) {
+	for input, want := range map[string]string{
+		"trstctl: start host administration: chmodat admin.sock: invalid argument": "host administration could not set the Unix socket permissions",
+		"trstctl: start host administration: private directory /private/fixture":   "host administration failed to start",
+		"unrelated log: trstctl: start host administration: private detail":        "unclassified startup error",
+	} {
+		if got := startupErrorClass(input); got != want {
+			t.Errorf("startup diagnostic = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestSocketOwnershipReadinessRetriesOnlyVerifiedTransientSamples(t *testing.T) {
 	done := make(chan struct{})
 	attempts := 0
