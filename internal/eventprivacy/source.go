@@ -93,22 +93,18 @@ func (policy SourcePolicy) LatestLifetime(ctx context.Context, tenantID string) 
 }
 
 func (policy SourcePolicy) replayLifetimes(ctx context.Context, tenantID string, visit func(Lifetime) error) error {
-	reader := policy.sourceReader()
-	if reader == nil {
-		return ErrSource
-	}
-	return reader.WithHistoryRead(ctx, func(read context.Context) error {
-		head, err := reader.LastSequence(read)
-		if err != nil {
-			return err
-		}
-		return policy.replayLifetimesThrough(read, tenantID, head, visit)
-	})
+	return policy.replayLifetimeCut(ctx, tenantID, nil, visit)
 }
 
 // replayLifetimesThrough keeps every tenant fold inside the same captured cut,
 // even when another writer appends within the retained history generation.
 func (policy SourcePolicy) replayLifetimesThrough(ctx context.Context, tenantID string, head uint64, visit func(Lifetime) error) error {
+	return policy.replayLifetimeCut(ctx, tenantID, &head, visit)
+}
+
+// A nil cut selects the head inside the same generation that serves the fold.
+// A supplied cut, including zero, is the caller's exact finite boundary.
+func (policy SourcePolicy) replayLifetimeCut(ctx context.Context, tenantID string, cut *uint64, visit func(Lifetime) error) error {
 	reader := policy.sourceReader()
 	if reader == nil || tenantID == "" || visit == nil {
 		return ErrSource
@@ -117,6 +113,16 @@ func (policy SourcePolicy) replayLifetimesThrough(ctx context.Context, tenantID 
 		tenantID = parsed.String()
 	}
 	return reader.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		var head uint64
+		if cut == nil {
+			var err error
+			head, err = reader.LastSequence(readCtx)
+			if err != nil {
+				return err
+			}
+		} else {
+			head = *cut
+		}
 		var current *Lifetime
 		var lifetimes []*Lifetime
 		byKey := make(map[string]*Lifetime)

@@ -185,3 +185,46 @@ func TestSourceAuthorityRefusesUnsignedCompletion(t *testing.T) {
 		t.Fatalf("unsigned completion gained source authority: %v", err)
 	}
 }
+
+type lifetimeReadProbe struct {
+	eventprivacy.HistoryReader
+	views      int
+	finalError error
+}
+type lifetimeReadProbeKey struct{}
+
+func (p *lifetimeReadProbe) WithHistoryRead(ctx context.Context, visit func(context.Context) error) error {
+	p.views++
+	return p.HistoryReader.WithHistoryRead(ctx, func(read context.Context) error {
+		if err := visit(context.WithValue(read, lifetimeReadProbeKey{}, p)); err != nil {
+			return err
+		}
+		return p.finalError
+	})
+}
+func (p *lifetimeReadProbe) LastSequence(ctx context.Context) (uint64, error) {
+	if ctx.Value(lifetimeReadProbeKey{}) != p {
+		return 0, errors.New("head read outside the selected history view")
+	}
+	return p.HistoryReader.LastSequence(ctx)
+}
+func (p *lifetimeReadProbe) ReplayTenantMetadataTypesThrough(ctx context.Context, tenant string, from, through uint64, types []string, visit func(events.EnvelopeMetadata) error) error {
+	if ctx.Value(lifetimeReadProbeKey{}) != p {
+		return errors.New("tenant replay outside the selected history view")
+	}
+	return p.HistoryReader.ReplayTenantMetadataTypesThrough(ctx, tenant, from, through, types, visit)
+}
+func TestLatestLifetimeUsesOneHistoryViewAndHonorsItsFinalResult(t *testing.T) {
+	policy, log, registration, _ := sourceFixture(t, nil)
+	reader := &lifetimeReadProbe{HistoryReader: log}
+	policy.Reader = reader
+	got, err := policy.LatestLifetime(t.Context(), sourceTenant)
+	if err != nil || got.Registration.ID != registration.ID || reader.views != 1 {
+		t.Fatalf("latest lifetime chose registration %q in %d views: %v", got.Registration.ID, reader.views, err)
+	}
+	reader.finalError = errors.New("history view invalidated")
+	got, err = policy.LatestLifetime(t.Context(), sourceTenant)
+	if !errors.Is(err, reader.finalError) || got.Registration.ID != "" || got.Activation != nil {
+		t.Fatalf("failed history view returned registration %q: %v", got.Registration.ID, err)
+	}
+}

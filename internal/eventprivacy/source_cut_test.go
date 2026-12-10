@@ -27,6 +27,12 @@ func TestLifetimeFoldUsesExactFiniteCutBeforeLaterMalformedControl(t *testing.T)
 		}
 	}
 	policy := SourcePolicy{Log: log}
+	if err := policy.replayLifetimesThrough(t.Context(), tenant, 0, func(Lifetime) error {
+		t.Fatal("an exact zero cut included an event")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var atTwo []Lifetime
 	if err := policy.replayLifetimesThrough(t.Context(), tenant, 2, func(life Lifetime) error { atTwo = append(atTwo, life); return nil }); err != nil {
 		t.Fatal(err)
