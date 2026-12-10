@@ -3547,14 +3547,6 @@ jobs:
           GOFIPS140: v1.0.0
         run: go test ./internal/crypto/ -run 'TestPowerOnSelfTest|TestSelfTestKAT|TestFIPSStatus' -count=1 -v
 
-      # make fips-image runs make docker-context-check first, whose audit
-      # (scripts/ci/docker-context-audit.sh) needs ripgrep; ubuntu-latest has none.
-      - name: Install ripgrep for the Docker build-context audit
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ripgrep
-          rg --version
-
       - name: FIPS-capable release image (control plane and signer)
         run: |
           make fips-image VERSION=ci

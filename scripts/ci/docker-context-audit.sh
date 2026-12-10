@@ -7,10 +7,6 @@ command -v docker >/dev/null 2>&1 || {
   echo "docker-context-audit: docker is required" >&2
   exit 1
 }
-command -v rg >/dev/null 2>&1 || {
-  echo "docker-context-audit: rg is required" >&2
-  exit 1
-}
 command -v jq >/dev/null 2>&1 || {
   echo "docker-context-audit: jq is required to check capability evidence" >&2
   exit 1
@@ -50,10 +46,7 @@ if [ -e "$scratch/export/context/.sandbox-build" ]; then
   echo "docker-context-audit: ignored .sandbox-build entered the filtered context" >&2
   exit 1
 fi
-if rg -a -q --fixed-strings "$canary" "$scratch/export"; then
-  echo "docker-context-audit: planted secret canary entered a Docker stage" >&2
-  exit 1
-fi
+bash "$root/scripts/ci/docker-context-canary.sh" "$scratch/export" "$canary"
 
 # The console's capability-contract build checks existence of cited tests.
 # Keep precisely those test witnesses while excluding all other Go tests from

@@ -61,9 +61,11 @@ coverage*
 cover.out*
 **/cover.out*
 /trstctl
+/trstctl-cli
 /trstctl-agent
 /trstctl-signer
 /trstctl-operator
+/trstctl*.exe
 **/*.go.[0-9]*
 **/*.go.stale*
 **/*.go.old*
