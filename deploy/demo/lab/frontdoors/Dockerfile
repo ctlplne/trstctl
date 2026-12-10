@@ -14,7 +14,7 @@ RUN apk add --no-cache \
     ssl_client=1.37.0-r32 \
     libexpat=2.11.0-r0 \
     libxml2=2.13.9-r5 \
-    nginx=1.30.8-r2 \
+    nginx=1.30.9-r0 \
     haproxy=3.4.9-r0 \
     caddy=2.11.9-r0 \
     traefik=3.7.1-r2 \
