@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package store
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
+)
+
+// GraphInventoryVersion describes one tenant's visible rows in a committed
+// read-only transaction. Its contents can be compared only by this store.
+type GraphInventoryVersion struct {
+	store          *Store
+	tenant, origin string
+	lower, upper   int64
+	schema         []byte
+	relations      []graphRelationVersion
+}
+
+type graphRelationVersion struct {
+	oid, file uint32
+	members   []byte
+	allBefore bool
+}
+
+// GraphListingInventory supplies either a complete fresh inventory or proof
+// that the caller can use its previous credential nodes and binding edges.
+// Access evidence is read in the current snapshot even when Reused is true.
+type GraphListingInventory struct {
+	Inventory GraphCredentialInventory
+	Broker    []GraphCertificate
+	Version   *GraphInventoryVersion
+	Reused    bool
+}
+
+const (
+	minListingCredentials  = 512
+	maxListingCredentials  = 192 * 1024
+	maxListingRelationRows = 512 * 1024
+)
+
+// ReadGraphListingInventory is for full HTTP exports without private-key DER
+// matching. The ordinary inventory reader remains authoritative if the database
+// lacks the features required to compare snapshots.
+func (s *Store) ReadGraphListingInventory(ctx context.Context, tenantID string, includeAccess bool, previous *GraphInventoryVersion) (GraphListingInventory, error) {
+	var result GraphListingInventory
+	var optionalReadFailed bool
+	if previous != nil && (previous.store != s || previous.tenant != tenantID) {
+		previous = nil
+	}
+	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if previous != nil {
+			var err error
+			result.Version, err = s.graphInventoryVersion(ctx, tx, tenantID, previous.lower)
+			optionalReadFailed = err != nil
+			if err != nil {
+				return err
+			}
+			if previous.matches(result.Version) {
+				result.Reused = true
+				if includeAccess {
+					result.Broker, err = currentGraphBrokerEvidence(ctx, tx, tenantID)
+				}
+				return err
+			}
+		}
+		if err := result.Inventory.read(ctx, tx, tenantID, false, includeAccess); err != nil {
+			return err
+		}
+		n := len(result.Inventory.Identities) + len(result.Inventory.Certificates)
+		if n < minListingCredentials || n > maxListingCredentials {
+			result.Version = nil
+		} else if previous == nil {
+			var err error
+			result.Version, err = s.graphInventoryVersion(ctx, tx, tenantID, 0)
+			optionalReadFailed = err != nil
+			return err
+		}
+		return nil
+	})
+	if err == nil {
+		return result, nil
+	}
+	if !optionalReadFailed {
+		return GraphListingInventory{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return GraphListingInventory{}, err
+	}
+	// A transaction pooler can reject holdable cursors. A custom schema may
+	// use a view or grant access to individual columns. Start a fresh ordinary
+	// tenant transaction so a failed optional probe cannot poison the read.
+	inventory, err := s.ReadGraphCredentialInventory(ctx, tenantID, false, includeAccess)
+	return GraphListingInventory{Inventory: inventory}, err
+}
+
+func currentGraphBrokerEvidence(ctx context.Context, tx pgx.Tx, tenantID string) ([]GraphCertificate, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text, status, not_after, broker_issuance FROM certificates
+		WHERE tenant_id=$1 AND id>$2 AND broker_issuance IS NOT NULL ORDER BY id`, tenantID, ZeroUUID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (GraphCertificate, error) {
+		var c GraphCertificate
+		err := row.Scan(&c.ID, &c.Status, &c.NotAfter, &c.BrokerIssuance)
+		return c, err
+	})
+}
+
+// A materialized random UUID belongs to one physical PostgreSQL session. A
+// fresh backend, clone, restart or DISCARD loses that identity. The cursor is
+// never read until after its declaring transaction has committed. It contains
+// one random row, no tenant data, and takes no locks between transactions.
+const graphOriginStatement = "DECLARE trstctl_graph_inventory_origin SCROLL CURSOR WITH HOLD FOR SELECT pg_catalog.gen_random_uuid()"
+
+func graphBackendOrigin(ctx context.Context, tx pgx.Tx, statement string) (string, error) {
+	if statement == "" {
+		_, err := tx.Exec(ctx, graphOriginStatement)
+		return "", err
+	}
+	if statement != graphOriginStatement {
+		return "", nil
+	}
+	var origin string
+	err := tx.QueryRow(ctx, "FETCH ABSOLUTE 1 FROM trstctl_graph_inventory_origin").Scan(&origin)
+	return origin, err
+}
+
+// These are exactly the heap relations read by graph credentials, their
+// references and visitCertificateBindings. Other graph sources are read fresh.
+var graphInventoryRelations = [...]string{"owners", "issuers", "deployment_targets", "identities", "certificates", "outbox", "identity_transitions", "connector_delivery_receipts"}
+
+var graphMembershipSQL = buildGraphMembershipSQL()
+
+func buildGraphMembershipSQL() string {
+	var parts []string
+	for i, name := range graphInventoryRelations {
+		// Identifiers come only from the fixed relation list. The LIMIT bounds
+		// each aggregate and a truncated relation makes the version unusable.
+		// Equal sequences of fixed-width tuple locations prove equal membership.
+		// A changed scan order simply calls for a fresh inventory. Sorting every
+		// visible tenant row again would add work to each full export.
+		parts = append(parts, fmt.Sprintf(`SELECT %d AS ordinal, '%s'::regclass::oid AS oid,
+			pg_catalog.pg_relation_filenode('%s'::regclass) AS file,
+			COALESCE(pg_catalog.string_agg(pg_catalog.tidsend(ctid),''::bytea),''::bytea) AS members,
+			COALESCE(bool_and(tableoid='%s'::regclass AND pg_catalog.age(xmin)>pg_catalog.age($2::xid8::xid)),true) AS older
+			FROM (SELECT ctid, tableoid, xmin FROM %s WHERE tenant_id=$1 LIMIT $3) visible`, i, name, name, name, name))
+	}
+	return strings.Join(parts, " UNION ALL ") + " ORDER BY ordinal"
+}
+
+func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID string, oldLower int64) (*GraphInventoryVersion, error) {
+	v := &GraphInventoryVersion{store: s, tenant: tenantID}
+
+	// Only ordinary permanent heaps with the complete table grant can take
+	// this shortcut. The row membership query below runs under active RLS.
+	// Catalog defaults can change the values read from old heap tuples.
+	var eligible bool
+	var descriptor []byte
+	var cursorStatement string
+	err := tx.QueryRow(ctx, `WITH cut AS (SELECT pg_catalog.pg_current_snapshot() AS snapshot),
+		shape AS (SELECT count(DISTINCT c.oid)=cardinality($2::text[]) AND bool_and(c.relkind='r' AND c.relpersistence='p' AND am.amname='heap'
+				AND NOT c.relhassubclass AND pg_catalog.row_security_active(c.oid)
+				AND pg_catalog.has_table_privilege(c.oid,'SELECT')
+				AND (a.attisdropped OR (t.typnamespace='pg_catalog'::regnamespace AND a.attgenerated=''))) AS supported,
+			pg_catalog.string_agg(pg_catalog.record_send(ROW(c.oid,c.relnamespace,c.reltoastrelid,
+				a.attnum,a.attname,a.atttypid,a.atttypmod,a.attcollation,a.attisdropped,a.atthasmissing,a.attmissingval::text)),
+				''::bytea ORDER BY c.oid,a.attnum) AS signature
+			FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_am am ON am.oid=c.relam
+			JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum>0
+			LEFT JOIN pg_catalog.pg_type t ON t.oid=a.atttypid
+			WHERE c.oid=ANY($2::text[]::regclass[]))
+		SELECT pg_catalog.pg_snapshot_xmin(snapshot)::text::bigint,pg_catalog.pg_snapshot_xmax(snapshot)::text::bigint,
+			CASE WHEN pg_catalog.octet_length(signature)<=262144 THEN signature END, supported AND NOT EXISTS (SELECT 1 FROM certificates
+			WHERE tenant_id=$1 AND issuance_idempotency_key LIKE 'agentcsr:v2:%'),
+			COALESCE((SELECT statement FROM pg_catalog.pg_cursors
+				WHERE name='trstctl_graph_inventory_origin' AND is_holdable AND is_scrollable),'')
+		FROM cut,shape`, tenantID, graphInventoryRelations[:]).Scan(&v.lower, &v.upper, &descriptor, &eligible, &cursorStatement)
+	defer secret.Wipe(descriptor)
+	if err != nil || !eligible || len(descriptor) == 0 {
+		return nil, err
+	}
+	v.origin, err = graphBackendOrigin(ctx, tx, cursorStatement)
+	if err != nil || v.origin == "" {
+		return nil, err
+	}
+	v.schema = crypto.SHA256Sum(descriptor)
+	rows, err := tx.Query(ctx, graphMembershipSQL, tenantID, strconv.FormatInt(oldLower, 10), maxListingRelationRows+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ordinal int
+		var row graphRelationVersion
+		if err := rows.Scan(&ordinal, &row.oid, &row.file, &row.members, &row.allBefore); err != nil {
+			return nil, err
+		}
+		if ordinal != len(v.relations) || len(row.members) > 6*maxListingRelationRows {
+			return nil, nil
+		}
+		v.relations = append(v.relations, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(v.relations) != len(graphInventoryRelations) {
+		return nil, nil
+	}
+	return v, nil
+}
+
+// An unchanged physical location alone cannot prove an unchanged row. A later
+// writer can reuse space left by a deleted row. Every visible row must also
+// predate the original snapshot's oldest open transaction. Wait for the old
+// in-progress writers (including subtransactions) to have settled. Limit the
+// interval to half the 32-bit XID space so modular age ordering is unambiguous.
+func (old *GraphInventoryVersion) matches(now *GraphInventoryVersion) bool {
+	if now == nil || old.origin != now.origin || old.tenant != now.tenant || old.store != now.store ||
+		now.lower < old.upper || now.upper < old.lower || now.upper-old.lower >= 1<<31 || !bytes.Equal(old.schema, now.schema) || len(old.relations) != len(now.relations) {
+		return false
+	}
+	for i, row := range now.relations {
+		prior := old.relations[i]
+		if !row.allBefore || row.oid != prior.oid || row.file != prior.file || !bytes.Equal(row.members, prior.members) {
+			return false
+		}
+	}
+	return true
+}

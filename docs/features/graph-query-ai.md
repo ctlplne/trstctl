@@ -37,6 +37,14 @@ database layer, so a traversal can never escape the tenant boundary. On top: `Re
 (breadth-first reach), `BlastRadius` (compromise impact by kind), and a minimal
 Cypher-style `Query`.
 
+A full export (`GET /api/v1/graph`) checks which credential and issuance rows
+PostgreSQL lets this tenant read. Repeated exports can reuse the encoded credential
+inventory after verifying those rows still have the same contents. Each request reads
+discovery evidence, broker credentials and the caller's permitted access sources
+again, so a new grant or an expired session appears as soon as the source reports it.
+Each API process can retain one inventory for up to one minute. When it cannot verify
+that inventory or the encoded data would exceed 128 MiB, it builds the full result.
+
 `Reachable` and `BlastRadius` return more than a flat list. For every affected node,
 the server returns one deterministic shortest evidence path: the ordered nodes and the
 exact edges, including each relationship's source and confidence when reported. The

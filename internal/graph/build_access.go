@@ -94,12 +94,13 @@ func addAccessSources(ctx context.Context, st *store.Store, tenantID string, g *
 func addStaticPAMTargets(g *Graph, targets []PAMTargetRef) {
 	for _, t := range targets {
 		id := pamTargetResourceID(t.TargetType, t.ID)
-		if _, ok := g.nodes[id]; !ok {
+		if prior, ok := g.Node(id); !ok {
 			g.AddNode(Node{ID: id, Kind: KindResource, Name: t.ID, Attrs: map[string]string{
 				"resource_kind": "pam_target", "target_type": t.TargetType, "provider_id": t.ProviderID, "configured": "static",
 			}})
-		} else if attrs := g.nodes[id].Attrs; attrs != nil {
+		} else if attrs := prior.Attrs; attrs != nil {
 			attrs["provider_id"], attrs["configured"] = t.ProviderID, "static"
+			g.AddNode(prior)
 		}
 		if t.ProviderID != "" {
 			ensureDynamicSecretBackend(g, t.ProviderID)

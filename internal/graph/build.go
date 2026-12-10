@@ -81,24 +81,43 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 	if err != nil {
 		return nil, err
 	}
-	needDER := false
-	for _, finding := range findings {
-		if storedPrivateKeySPKI(finding) != "" {
-			needDER = true
-			break
-		}
-	}
-	inventory, err := st.ReadGraphCredentialInventory(ctx, tenantID, needDER, !opts.OmitAccess)
+	inventory, err := st.ReadGraphCredentialInventory(ctx, tenantID, needsCertificateDER(findings), !opts.OmitAccess)
 	if err != nil {
 		return nil, err
 	}
+	base := makeExportBase(&inventory)
+	err = addExportEvidence(ctx, st, tenantID, opts, findings, base.g, inventory.Certificates, base)
+	if err != nil {
+		return nil, err
+	}
+	return base.g, nil
+}
+
+func needsCertificateDER(findings []store.DiscoveryFinding) bool {
+	for _, finding := range findings {
+		if storedPrivateKeySPKI(finding) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// exportBase contains only credential inventory and public issuer indexes.
+// Discovery, operator access and deployment configuration are added per request.
+type exportBase struct {
+	g           *Graph
+	ownerByName map[string]string
+	anchors     issuerAnchorIndex
+}
+
+func makeExportBase(inventory *store.GraphCredentialInventory) exportBase {
 	issuerByName := make(map[string]string, len(inventory.Issuers))
 	for _, issuer := range inventory.Issuers {
 		issuerByName[issuer.Name] = issuerID(issuer.ID)
 	}
 	nodes := len(inventory.Owners) + len(inventory.Issuers) + len(inventory.Targets) +
 		len(inventory.Identities) + len(inventory.Certificates)
-	g := newGraph(nodes, inventoryEdgeCapacity(&inventory, issuerByName))
+	g := newGraph(nodes, inventoryEdgeCapacity(inventory, issuerByName))
 
 	ownerByName := make(map[string]string, len(inventory.Owners))
 	for _, o := range inventory.Owners {
@@ -190,9 +209,14 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 			Type: EdgeBoundToIdentity, Source: "retained certificate issuance or delivery identity binding", Confidence: "authoritative"})
 	}
 
+	return exportBase{g: g, ownerByName: ownerByName, anchors: issuerAnchors}
+}
+
+func addExportEvidence(ctx context.Context, st *store.Store, tenantID string, opts BuildOptions, findings []store.DiscoveryFinding, g *Graph, certs []store.GraphCertificate, base exportBase) error {
+	ownerByName, issuerAnchors := base.ownerByName, base.anchors
 	keys, err := allSSHKeys(ctx, st, tenantID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, k := range keys {
 		nid := credentialID("ssh", k.ID)
@@ -226,7 +250,7 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 	// node, linked to the resource that exhibits it.
 	assets, err := st.ListCryptoAssets(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, a := range assets {
 		nid := "crypto:" + a.ID
@@ -271,15 +295,15 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 
 	cloudFindings, err := addCloudMachineAssessments(ctx, st, tenantID, g, findings, time.Now().UTC())
 	if err != nil {
-		return nil, err
+		return err
 	}
 	gcpFindings, err := addGCPMachineIdentities(ctx, st, tenantID, g, findings)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	azureFindings, err := addAzureMachineIdentities(ctx, st, tenantID, g, findings)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	agentEvidence := newAgentFindingEvidence(st, tenantID)
 	for _, f := range findings {
@@ -293,7 +317,7 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		if f.Kind == serviceDependencyFindingKind || f.Kind == trustStoreFindingKind {
 			verified, err := agentEvidence.verified(ctx, f)
 			if err != nil {
-				return nil, fmt.Errorf("graph: agent finding %s: %w", f.ID, err)
+				return fmt.Errorf("graph: agent finding %s: %w", f.ID, err)
 			}
 			if verified {
 				dependency, err := addServiceDependencyFinding(g, f, ownerByName)
@@ -349,10 +373,10 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 
 	if !opts.OmitAccess {
 		if err := addAccessSources(ctx, st, tenantID, g, certs, time.Now().UTC(), opts); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return g, nil
+	return nil
 }
 
 // Reserve space for relationships present in this snapshot. A large import

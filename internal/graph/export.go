@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-package api
+package graph
 
 import (
 	"bytes"
@@ -9,31 +9,35 @@ import (
 	"iter"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/graph"
 )
 
-// writeGraphExport sends the canonical inventory in batches of at most 128 nodes or
+// WriteExport sends the canonical inventory in batches of at most 128 nodes or
 // edges. A single large row can still determine the size of a batch.
-func writeGraphExport(w io.Writer, nodes iter.Seq[graph.Node], edges iter.Seq[graph.Edge], omitAccess bool) error {
+func WriteExport(w io.Writer, nodes iter.Seq[Node], edges iter.Seq[Edge], omitAccess bool) error {
 	var batch bytes.Buffer
 	encoder := json.NewEncoder(&batch)
+	return writeGraphDocument(w, omitAccess,
+		func(parts *listingParts) error { return writeGraphItems(parts, encoder, &batch, nodes) },
+		func(parts *listingParts) error { return writeGraphItems(parts, encoder, &batch, edges) })
+}
+
+func writeGraphDocument(w io.Writer, omitAccess bool, nodes, edges func(*listingParts) error) error {
 	if err := writeGraphDelimiter(w, `{"nodes":[`); err != nil {
 		return err
 	}
-	if err := writeGraphItems(w, encoder, &batch, nodes); err != nil {
+	if err := nodes(&listingParts{w: w}); err != nil {
 		return err
 	}
 	if err := writeGraphDelimiter(w, `],"edges":[`); err != nil {
 		return err
 	}
-	if err := writeGraphItems(w, encoder, &batch, edges); err != nil {
+	if err := edges(&listingParts{w: w}); err != nil {
 		return err
 	}
-	end := `]}`
 	if omitAccess {
-		end = `],"access_omitted":true}`
+		return writeGraphDelimiter(w, `],"access_omitted":true}`)
 	}
-	return writeGraphDelimiter(w, end)
+	return writeGraphDelimiter(w, `]}`)
 }
 
 func writeGraphDelimiter(w io.Writer, delimiter string) error {
@@ -44,18 +48,30 @@ func writeGraphDelimiter(w io.Writer, delimiter string) error {
 	return err
 }
 
+type listingParts struct {
+	w     io.Writer
+	wrote bool
+}
+
+func (p *listingParts) write(data []byte) error {
+	if p.wrote {
+		if err := writeGraphDelimiter(p.w, ","); err != nil {
+			return err
+		}
+	}
+	p.wrote = true
+	n, err := p.w.Write(data)
+	if err == nil && n != len(data) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 const graphExportBatchSize = 128
 
-func writeGraphItems[T any](w io.Writer, encoder *json.Encoder, batch *bytes.Buffer, values iter.Seq[T]) error {
+func writeGraphItems[T any](parts *listingParts, encoder *json.Encoder, batch *bytes.Buffer, values iter.Seq[T]) error {
 	var items []T
-	first := true
 	flush := func() error {
-		if !first {
-			if err := writeGraphDelimiter(w, ","); err != nil {
-				return err
-			}
-		}
-		first = false
 		batch.Reset()
 		if err := encoder.Encode(items); err != nil {
 			secret.Wipe(batch.Bytes())
@@ -65,11 +81,8 @@ func writeGraphItems[T any](w io.Writer, encoder *json.Encoder, batch *bytes.Buf
 		// response supplies its own brackets and commas between batches.
 		full := batch.Bytes()
 		body := full[1 : len(full)-2]
-		n, err := w.Write(body)
+		err := parts.write(body)
 		secret.Wipe(full)
-		if err == nil && n != len(body) {
-			return io.ErrShortWrite
-		}
 		return err
 	}
 	for value := range values {

@@ -38,14 +38,21 @@ type queryResponse struct {
 // getGraph returns the entire credential graph for the tenant, built fresh from
 // the inventory (F21).
 func (a *API) getGraph(w http.ResponseWriter, r *http.Request) {
-	g, tenantOK := a.buildGraph(w, r)
-	if !tenantOK {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	tenantID, _ := a.tenant(r)
+	ctx, cancel := context.WithTimeout(r.Context(), costlyReadTimeout)
+	defer cancel()
+	listing, err := a.graphListings.Build(ctx, a.store, tenantID, a.requestGraphOptions(r, tenantID))
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if err := writeGraphExport(w, g.OrderedNodes(), g.ListedEdges(), graphOmitsAccess(r, tenantID)); err != nil {
+	if err := listing.WriteJSON(w); err != nil {
 		// A partial inventory must not finish as a successful HTTP body.
 		panic(http.ErrAbortHandler)
 	}
@@ -126,13 +133,17 @@ func (a *API) buildGraph(w http.ResponseWriter, r *http.Request) (*graph.Graph, 
 	// N0224: the whole-inventory build runs under a deadline.
 	ctx, cancel := context.WithTimeout(r.Context(), costlyReadTimeout)
 	defer cancel()
-	g, err := graph.BuildWith(ctx, a.store, tenantID, a.graphOptions(tenantID, graph.BuildOptions{
-		OmitAccess: graphOmitsAccess(r, tenantID), IncludeSecrets: graphIncludesSecrets(r, tenantID)}))
+	g, err := graph.BuildWith(ctx, a.store, tenantID, a.requestGraphOptions(r, tenantID))
 	if err != nil {
 		a.writeError(w, err)
 		return nil, false
 	}
 	return g, true
+}
+
+func (a *API) requestGraphOptions(r *http.Request, tenantID string) graph.BuildOptions {
+	return a.graphOptions(tenantID, graph.BuildOptions{
+		OmitAccess: graphOmitsAccess(r, tenantID), IncludeSecrets: graphIncludesSecrets(r, tenantID)})
 }
 
 // graphOmitsAccess reports whether the caller may not see the graph's access

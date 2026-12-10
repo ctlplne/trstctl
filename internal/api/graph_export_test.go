@@ -26,7 +26,7 @@ type graphResponse struct {
 }
 
 func (r graphResponse) writeTo(w io.Writer) error {
-	return writeGraphExport(w, slices.Values(r.Nodes), slices.Values(r.Edges), r.AccessOmitted)
+	return graph.WriteExport(w, slices.Values(r.Nodes), slices.Values(r.Edges), r.AccessOmitted)
 }
 
 type graphExportRecorder struct {
@@ -128,7 +128,7 @@ func TestGraphExportListsEstablishedThenAssertedRelationships(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got bytes.Buffer
-		if err := writeGraphExport(&got, g.OrderedNodes(), g.ListedEdges(), omit); err != nil || !bytes.Equal(got.Bytes(), want) {
+		if err := graph.WriteExport(&got, g.OrderedNodes(), g.ListedEdges(), omit); err != nil || !bytes.Equal(got.Bytes(), want) {
 			t.Fatalf("omitted=%v: export differs from the complete inventory: %v", omit, err)
 		}
 	}

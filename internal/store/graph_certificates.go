@@ -123,29 +123,33 @@ func (inventory *GraphCredentialInventory) readReferences(ctx context.Context, t
 func (s *Store) ReadGraphCredentialInventory(ctx context.Context, tenantID string, includeDER, includeAccess bool) (GraphCredentialInventory, error) {
 	var inventory GraphCredentialInventory
 	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := inventory.readReferences(ctx, tx, tenantID); err != nil {
-			return err
-		}
-		var err error
-		inventory.Identities, err = listGraphIdentitiesTx(ctx, tx, tenantID)
-		if err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, graphCertificateQuery, tenantID, ZeroUUID, nil, includeDER, includeAccess)
-		if err != nil {
-			return err
-		}
-		inventory.Certificates, err = collectGraphCertificates(rows)
-		if err != nil || len(inventory.Certificates) == 0 {
-			return err
-		}
-		return walkInventoryCertificateBindingsTx(ctx, tx, tenantID, func(certificateID, identityID string) error {
-			inventory.Bindings = append(inventory.Bindings, GraphCertificateBinding{CertificateID: certificateID, IdentityID: identityID})
-			return nil
-		})
+		return inventory.read(ctx, tx, tenantID, includeDER, includeAccess)
 	})
 	if err != nil {
 		return GraphCredentialInventory{}, err
 	}
 	return inventory, nil
+}
+
+func (inventory *GraphCredentialInventory) read(ctx context.Context, tx pgx.Tx, tenantID string, includeDER, includeAccess bool) error {
+	if err := inventory.readReferences(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	var err error
+	inventory.Identities, err = listGraphIdentitiesTx(ctx, tx, tenantID)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, graphCertificateQuery, tenantID, ZeroUUID, nil, includeDER, includeAccess)
+	if err != nil {
+		return err
+	}
+	inventory.Certificates, err = collectGraphCertificates(rows)
+	if err != nil || len(inventory.Certificates) == 0 {
+		return err
+	}
+	return walkInventoryCertificateBindingsTx(ctx, tx, tenantID, func(certificateID, identityID string) error {
+		inventory.Bindings = append(inventory.Bindings, GraphCertificateBinding{CertificateID: certificateID, IdentityID: identityID})
+		return nil
+	})
 }

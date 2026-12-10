@@ -143,9 +143,12 @@ type EvidencePath struct {
 // per query (cheaply, from the tenant's inventory) and is not safe for
 // concurrent mutation; queries over a built graph are read-only.
 type Graph struct {
-	nodes map[string]Node
-	out   map[string][]int // adjacency by source node ID
-	in    map[string][]int // reverse adjacency by destination node ID
+	// baseInventory is set only on the request-local graph used to render a listing.
+	// Traversals receive standalone graphs. The shared inventory is immutable.
+	baseInventory *Graph
+	nodes         map[string]Node
+	out           map[string][]int // adjacency by source node ID
+	in            map[string][]int // reverse adjacency by destination node ID
 	// asserted holds relationships one party claimed without the record that
 	// would bind the claim to it (ConfidenceAgentAsserted). They are kept for
 	// display and never enter the adjacency a traversal walks.
@@ -213,6 +216,13 @@ func (g *Graph) AssertedEdges() []Edge {
 // both actions, and a grant that names no action keeps the edge unnarrowed.
 func (g *Graph) AddEdge(e Edge) {
 	key := relationship{from: e.From, kind: e.Type, to: e.To}
+	if g.baseInventory != nil {
+		// Cached inventory edges are established and actionless. As in the
+		// standalone graph, a duplicate grant cannot narrow one.
+		if _, ok := g.baseInventory.seen[key]; ok {
+			return
+		}
+	}
 	e.Actions = joinActions(nil, e.Actions)
 	if e.Confidence == ConfidenceAgentAsserted {
 		if _, established := g.seen[key]; !established {
@@ -268,6 +278,10 @@ func joinActions(a, b []string) []string {
 // Node returns the node with the given ID.
 func (g *Graph) Node(id string) (Node, bool) {
 	n, ok := g.nodes[id]
+	if !ok && g.baseInventory != nil {
+		n, ok = g.baseInventory.Node(id)
+		n.Attrs = maps.Clone(n.Attrs)
+	}
 	return n, ok
 }
 
@@ -347,16 +361,22 @@ func allows(types []EdgeType, t EdgeType) bool {
 func (g *Graph) Neighbors(id string, types ...EdgeType) []Node {
 	var out []Node
 	seen := map[string]bool{}
-	for _, at := range g.out[id] {
-		e := g.edges[at]
-		if !allows(types, e.Type) || seen[e.To] {
-			continue
-		}
-		if n, ok := g.nodes[e.To]; ok {
-			seen[e.To] = true
-			out = append(out, n)
+	collect := func(source *Graph) {
+		for _, at := range source.out[id] {
+			e := source.edges[at]
+			if !allows(types, e.Type) || seen[e.To] {
+				continue
+			}
+			if n, ok := g.Node(e.To); ok {
+				seen[e.To] = true
+				out = append(out, n)
+			}
 		}
 	}
+	if g.baseInventory != nil {
+		collect(g.baseInventory)
+	}
+	collect(g)
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
