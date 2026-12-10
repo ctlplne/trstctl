@@ -118,13 +118,22 @@ func (s *Store) ReadGraphListingInventory(ctx context.Context, tenantID string, 
 	if previous != nil && (previous.store != s || previous.tenant != tenantID) {
 		previous = nil
 	}
-	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	repeatAfterCommit := false
+	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	read := func(tx pgx.Tx) error {
 		if previous != nil {
 			var err error
-			result.Version, err = s.graphInventoryVersion(ctx, tx, tenantID, previous)
+			var declared bool
+			result.Version, declared, err = s.graphInventoryVersion(ctx, tx, tenantID, previous)
 			optionalReadFailed = err != nil
 			if err != nil {
 				return err
+			}
+			if declared && !repeatAfterCommit {
+				// The cursor's random identity becomes stable at commit. Take one
+				// new snapshot so a fresh inventory can carry its backend's cut.
+				repeatAfterCommit = true
+				return nil
 			}
 			if previous.matches(result.Version) {
 				result.Reused = true
@@ -142,12 +151,16 @@ func (s *Store) ReadGraphListingInventory(ctx context.Context, tenantID string, 
 			result.Version = nil
 		} else if previous == nil {
 			var err error
-			result.Version, err = s.graphInventoryVersion(ctx, tx, tenantID, nil)
+			result.Version, _, err = s.graphInventoryVersion(ctx, tx, tenantID, nil)
 			optionalReadFailed = err != nil
 			return err
 		}
 		return nil
-	})
+	}
+	err := s.withTenantTxOptions(ctx, tenantID, options, read)
+	if err == nil && repeatAfterCommit {
+		err = s.withTenantTxOptions(ctx, tenantID, options, read)
+	}
 	if err == nil {
 		return result, nil
 	}
@@ -183,19 +196,6 @@ func currentGraphBrokerEvidence(ctx context.Context, tx pgx.Tx, tenantID string)
 // one random row, no tenant data, and takes no locks between transactions.
 const graphOriginStatement = "DECLARE trstctl_graph_inventory_origin SCROLL CURSOR WITH HOLD FOR SELECT pg_catalog.gen_random_uuid()"
 
-func graphBackendOrigin(ctx context.Context, tx pgx.Tx, statement string) (string, error) {
-	if statement == "" {
-		_, err := tx.Exec(ctx, graphOriginStatement)
-		return "", err
-	}
-	if statement != graphOriginStatement {
-		return "", nil
-	}
-	var origin string
-	err := tx.QueryRow(ctx, "FETCH ABSOLUTE 1 FROM trstctl_graph_inventory_origin").Scan(&origin)
-	return origin, err
-}
-
 // These are exactly the heap relations read by graph credentials, their
 // references and visitCertificateBindings. Other graph sources are read fresh.
 var graphInventoryRelations = [...]string{"owners", "issuers", "deployment_targets", "identities", "certificates", "outbox", "identity_transitions", "connector_delivery_receipts"}
@@ -218,7 +218,9 @@ func buildGraphMembershipSQL() string {
 	return strings.Join(parts, " UNION ALL ") + " ORDER BY ordinal"
 }
 
-func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID string, previous *GraphInventoryVersion) (*GraphInventoryVersion, error) {
+// The boolean reports that this transaction declared a new session cursor.
+// Its origin can first be read by a transaction after this one commits.
+func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID string, previous *GraphInventoryVersion) (*GraphInventoryVersion, bool, error) {
 	v := &GraphInventoryVersion{store: s, tenant: tenantID}
 
 	// Only ordinary permanent heaps with the complete table grant can take
@@ -247,17 +249,24 @@ func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID s
 		FROM cut,shape`, tenantID, graphInventoryRelations[:]).Scan(&v.lower, &v.upper, &descriptor, &eligible, &cursorStatement)
 	defer secret.Wipe(descriptor)
 	if err != nil || !eligible || len(descriptor) == 0 {
-		return nil, err
+		return nil, false, err
 	}
-	v.origin, err = graphBackendOrigin(ctx, tx, cursorStatement)
+	if cursorStatement == "" {
+		_, err := tx.Exec(ctx, graphOriginStatement)
+		return nil, err == nil, err
+	}
+	if cursorStatement != graphOriginStatement {
+		return nil, false, nil
+	}
+	err = tx.QueryRow(ctx, "FETCH ABSOLUTE 1 FROM trstctl_graph_inventory_origin").Scan(&v.origin)
 	if err != nil || v.origin == "" {
-		return nil, err
+		return nil, false, err
 	}
 	v.schema = crypto.SHA256Sum(descriptor)
 	prior, _ := previous.backendCut(v.origin)
 	rows, err := tx.Query(ctx, graphMembershipSQL, tenantID, strconv.FormatInt(prior.lower, 10), maxListingRelationRows+1)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -265,21 +274,21 @@ func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID s
 		var row graphRelationVersion
 		var current pgtype.DriverBytes
 		if err := rows.Scan(&ordinal, &row.oid, &row.file, &current, &row.allBefore); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if ordinal != len(v.relations) || len(current) > 6*maxListingRelationRows {
-			return nil, nil
+			return nil, false, nil
 		}
 		row.members = previous.retainGraphMembers(ordinal, current)
 		v.relations = append(v.relations, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(v.relations) != len(graphInventoryRelations) {
-		return nil, nil
+		return nil, false, nil
 	}
-	return v, nil
+	return v, false, nil
 }
 
 // DriverBytes expires as soon as pgx advances to the next row. An equivalent

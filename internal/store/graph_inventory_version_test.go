@@ -5,6 +5,7 @@ package store_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -72,6 +73,21 @@ func TestGraphListingRotatesVerifiedPostgresSessions(t *testing.T) {
 	if !bytes.Contains(first, []byte("session-fingerprint-42\"")) {
 		t.Fatal("fixture certificate missing from the original graph")
 	}
+	// The first backend has committed its origin and published a full listing.
+	read()
+	body, rebuilt := read()
+	if !bytes.Equal(body, first) || rebuilt {
+		t.Fatal("first backend failed to reuse its own inventory")
+	}
+	rotate()
+	body, rebuilt = read()
+	if !bytes.Equal(body, first) || !rebuilt {
+		t.Fatal("new backend must independently read the inventory")
+	}
+	body, rebuilt = read()
+	if !bytes.Equal(body, first) || rebuilt {
+		t.Fatalf("new backend read the same full inventory twice: rebuilt=%v", rebuilt)
+	}
 	for i := range 8 {
 		rotate()
 		body, rebuilt := read()
@@ -107,6 +123,40 @@ func TestGraphListingRotatesVerifiedPostgresSessions(t *testing.T) {
 	if !bytes.Equal(ordinary, first) {
 		t.Fatal("the ordinary backend lost its visible certificate")
 	}
+	t.Run("pooler discards the cursor between transactions", func(t *testing.T) {
+		prior, err := reader.ReadGraphListingInventory(ctx, tenantA, false, nil)
+		if err != nil || prior.Version == nil {
+			t.Fatalf("obtain a version on the ordinary backend: %v", err)
+		}
+		original := tenancy.CurrentRouter()
+		router := &graphDiscardRouter{reader: reader}
+		tenancy.SetRouter(router)
+		defer tenancy.SetRouter(original)
+		fresh, err := reader.ReadGraphListingInventory(ctx, tenantA, false, prior.Version)
+		if err != nil || fresh.Reused || fresh.Version != nil || len(fresh.Inventory.Certificates) != 520 || router.transactions != 2 {
+			t.Fatalf("inventory after cursor loss: rows=%d reused=%v version=%v transactions=%d err=%v",
+				len(fresh.Inventory.Certificates), fresh.Reused, fresh.Version != nil, router.transactions, err)
+		}
+	})
+}
+
+// One connection is held by the test. Reset the other before each tenant
+// transaction, as a transaction pooler can when returning a connection.
+type graphDiscardRouter struct {
+	tenancy.PooledRouter
+	reader       *store.Store
+	transactions int
+}
+
+func (r *graphDiscardRouter) TargetsFor(ctx context.Context, tenantID string) (tenancy.Targets, error) {
+	r.transactions++
+	if r.transactions > 2 {
+		return tenancy.Targets{}, errors.New("graph read kept retrying after cursor loss")
+	}
+	if _, err := r.reader.SystemPool().Exec(ctx, "CLOSE ALL"); err != nil {
+		return tenancy.Targets{}, err
+	}
+	return r.PooledRouter.TargetsFor(ctx, tenantID)
 }
 
 func TestGraphListingUsesCurrentTenantInventory(t *testing.T) {
