@@ -15,6 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/signing"
 )
@@ -153,5 +155,48 @@ func TestLiveReadsRequireTheCompleteServedBody(t *testing.T) {
 		if err := read(); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("partial served response: got %v, want unexpected EOF", err)
 		}
+	}
+}
+
+func TestLiveSecretRotationUsesProtectedProjectionReceipt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	stack, err := startLiveEvalStack(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stack.Close()
+	head, err := stack.log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.rotateSecretOverServedAPI(); err != nil {
+		t.Fatal(err)
+	}
+	var rotated events.Event
+	var rotations int
+	if err := stack.log.Replay(ctx, head, func(event events.Event) error {
+		if event.Sequence > head && event.TenantID == liveTenantID && event.Type == projections.EventApplicationSecretRotated {
+			rotations++
+			rotated = event
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rotations != 1 {
+		t.Fatalf("one rotation request produced %d rotation events", rotations)
+	}
+	if err := stack.store.WithTenant(ctx, liveTenantID, func(tx pgx.Tx) error {
+		_, staged, err := stack.store.StagedProjectionEventReceiptTx(ctx, tx, liveTenantID, rotated.ID, rotated.Sequence)
+		if err == nil && !staged {
+			t.Errorf("protected rotation event %s at %d has no staged receipt", rotated.Type, rotated.Sequence)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.projector.Apply(ctx, rotated); err != nil {
+		t.Fatalf("replay of the exact protected rotation: %v", err)
 	}
 }

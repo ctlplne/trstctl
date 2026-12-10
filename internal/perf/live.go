@@ -33,7 +33,6 @@ import (
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secrettext"
@@ -56,6 +55,7 @@ type liveEvalStack struct {
 	store        *store.Store
 	log          *events.Log
 	stopPG       func() error
+	closeSource  func() error
 	signer       *signing.Supervisor
 	signAuthz    interface{ Destroy() }
 	kek          *seal.LocalKEK
@@ -260,20 +260,6 @@ func startLiveEvalStack(ctx context.Context, options ...func(*server.Deps)) (_ *
 	if err != nil {
 		return nil, err
 	}
-	stack.log, err = serving.OpenForLiveMeasurements(ctx, cfg.NATS, stack.store, stack.kek,
-		func(d time.Duration) { stack.breakdown.add(kindJetStreamAppend, d) })
-	if err != nil {
-		return nil, err
-	}
-	if err := registerLiveTenant(ctx, stack.log, stack.store); err != nil {
-		return nil, err
-	}
-	stack.replayEvent, err = latestEvent(ctx, stack.log)
-	if err != nil {
-		return nil, err
-	}
-	stack.projector = projections.New(stack.store, projections.WithCanonicalEventSource(stack.log))
-
 	authSecret := filepath.Join(dir, "signer-auth.bin")
 	authzProvider, err := signing.LoadOrCreateAuthorizer(authSecret)
 	if err != nil {
@@ -300,15 +286,27 @@ func startLiveEvalStack(ctx context.Context, options ...func(*server.Deps)) (_ *
 
 	deps := server.Deps{
 		Store:             stack.store,
-		Log:               stack.log,
 		Signer:            stack.signer,
 		SignTokenProvider: authzProvider,
 		CACertFile:        cfg.CA.CertFile,
-		KEK:               stack.kek,
 		EnableSecretsAPI:  true,
 		Protocols:         cfg.Protocols,
 		Logger:            logger,
 	}
+	stack.projector, stack.closeSource, err = deps.OpenMeasuredProjectionSource(ctx, cfg, stack.kek,
+		func(d time.Duration) { stack.breakdown.add(kindJetStreamAppend, d) })
+	if err != nil {
+		return nil, err
+	}
+	stack.log = deps.Log
+	if err := registerLiveTenant(ctx, stack.log, stack.store); err != nil {
+		return nil, err
+	}
+	stack.replayEvent, err = latestEvent(ctx, stack.log)
+	if err != nil {
+		return nil, err
+	}
+
 	for _, option := range options {
 		option(&deps)
 	}
@@ -817,7 +815,6 @@ func (s *liveEvalStack) Close() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		_ = s.srv.Shutdown(ctx)
 		cancel()
-		s.log = nil
 		s.store = nil
 	}
 	if s.signer != nil {
@@ -826,14 +823,14 @@ func (s *liveEvalStack) Close() {
 	if s.signAuthz != nil {
 		s.signAuthz.Destroy()
 	}
-	if s.kek != nil {
-		s.kek.Destroy()
-	}
 	if len(s.token) > 0 {
 		secret.Wipe(s.token)
 	}
-	if s.log != nil {
-		_ = s.log.Close()
+	if s.closeSource != nil {
+		_ = s.closeSource()
+	}
+	if s.kek != nil {
+		s.kek.Destroy()
 	}
 	if s.store != nil {
 		s.store.Close()

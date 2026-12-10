@@ -122,38 +122,62 @@ func openConfiguredEventSource(ctx context.Context, cfg *config.Config, st *stor
 // A zero duplicate window uses the normal JetStream duration. Conformance
 // tests can shorten it to exercise recovery after broker deduplication expires.
 func (d *Deps) OpenLocalProjectionSource(ctx context.Context, cfg *config.Config, deployment *seal.LocalKEK, duplicateWindow time.Duration) (func() error, error) {
-	if cfg == nil || d.Store == nil || d.AuditSigningKey == nil || deployment == nil {
+	if d.AuditSigningKey == nil {
 		return nil, errors.New("local projection source requires configuration, store and custody keys")
 	}
+	_, closeSource, err := d.openLocalProjectionSource(ctx, cfg, deployment, events.WithDuplicateWindowForTesting(duplicateWindow))
+	return closeSource, err
+}
+
+// OpenMeasuredProjectionSource records append latency on the installed server's
+// coordinated log. The replay projector uses the same custody keys and checks
+// the same event receipts as the admission projector.
+func (d *Deps) OpenMeasuredProjectionSource(ctx context.Context, cfg *config.Config, deployment *seal.LocalKEK, observe func(time.Duration)) (*projections.Projector, func() error, error) {
+	return d.openLocalProjectionSource(ctx, cfg, deployment, events.WithAppendObserver(observe))
+}
+
+func (d *Deps) openLocalProjectionSource(ctx context.Context, cfg *config.Config, deployment *seal.LocalKEK, option events.OpenOption) (*projections.Projector, func() error, error) {
+	if cfg == nil || d.Store == nil || deployment == nil {
+		return nil, nil, errors.New("local projection source requires configuration, store and deployment key")
+	}
 	if d.Log != nil || d.eventProtection != nil {
-		return nil, errors.New("local projection source already configured")
+		return nil, nil, errors.New("local projection source already configured")
+	}
+	auditKey := d.AuditSigningKey
+	if auditKey == nil {
+		key, err := loadRunAuditSigningKey(ctx, d.Signer, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		auditKey = key
 	}
 	core, err := newRunTenantCustodyCore(cfg, d.Store, deployment, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	options, err := recoveryProjectionOptionsWithCustody(ctx, cfg, d.Store, nil, d.AuditSigningKey, core, nil, d.LicensedProjectionOptions...)
+	options, err := recoveryProjectionOptionsWithCustody(ctx, cfg, d.Store, nil, auditKey, core, nil, d.LicensedProjectionOptions...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	log, protection, err := openConfiguredEventSourceWithCustodyBeforeOpen(ctx, cfg, d.Store, d.AuditSigningKey,
+	log, protection, err := openConfiguredEventSourceWithCustodyBeforeOpen(ctx, cfg, d.Store, auditKey,
 		true, nil, core, func(runtime *eventProtectionRuntime) error {
 			runtime.attachAdmissionProjector(projections.New(d.Store, append(runtime.projectionOptions(), options...)...))
 			return nil
-		}, events.WithDuplicateWindowForTesting(duplicateWindow))
+		}, option)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	options = append(options, protection.projectionOptions()...)
 	options = append(options, projections.WithCanonicalEventSource(log))
-	protection.attachAdmissionProjector(projections.New(d.Store, options...))
-	d.Log, d.eventProtection = log, protection
+	projector := projections.New(d.Store, options...)
+	protection.attachAdmissionProjector(projector)
+	d.Log, d.eventProtection, d.AuditSigningKey = log, protection, auditKey
 	// A consumer that has not supplied its own key domain uses the same pair
 	// that validates its sealed events. Keep an explicitly supplied domain intact.
 	if d.KEK == nil && d.TenantCrypto == nil {
 		d.KEK, d.TenantCrypto = core.keyring, core.access
 	}
-	return func() error { return errors.Join(log.Close(), protection.Close()) }, nil
+	return projector, func() error { return errors.Join(log.Close(), protection.Close()) }, nil
 }
 
 // Maintenance and recovery must load the deployment KEK that already belongs
