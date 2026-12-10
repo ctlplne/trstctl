@@ -143,6 +143,34 @@ func TestTenantReadIsOneRoundTripUnderTheTenantFenceAndRole(t *testing.T) {
 	noSessionInTransaction(t, s)
 }
 
+// A new rotation looks for a receipt and a fence before reading the secret.
+// Each standalone lookup keeps its missing-row contract in one round trip.
+func TestSecretRotationLookupsUseOneBatchEach(t *testing.T) {
+	s, tracer := tracedStore(t)
+	ctx := t.Context()
+	const absent = "unused/pipeline-probe"
+	const eventID = "92e31ef6-b440-4b99-b7e3-75ac78078ce5"
+	read := func() {
+		t.Helper()
+		if _, err := s.GetApplicationSecretMutationReceipt(ctx, tenantA, eventID); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("absent rotation receipt: %v", err)
+		}
+		if _, err := s.GetApplicationSecretMutationFence(ctx, tenantA, absent); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("absent rotation fence: %v", err)
+		}
+		if _, err := s.GetSecret(ctx, tenantA, absent); !errors.Is(err, store.ErrSecretNotFound) {
+			t.Fatalf("absent secret: %v", err)
+		}
+	}
+	read()
+	tracer.take()
+	read()
+	if sent := tracer.take(); len(sent) != 3 || sent[0] != "[batch]" || sent[1] != "[batch]" || sent[2] != "[batch]" {
+		t.Fatalf("receipt, fence and secret reads sent %q; want one batch each", sent)
+	}
+	noSessionInTransaction(t, s)
+}
+
 // A failed statement, a setup that cannot finish, and a write slipped into a
 // read commit nothing, leave no connection checked out and no session inside a
 // transaction, and the pool serves the next read.

@@ -213,17 +213,17 @@ type ApplicationSecretMutationReceipt struct {
 // tenant RLS context. A missing receipt returns an error matching IsNotFound.
 func (s *Store) GetApplicationSecretMutationReceipt(ctx context.Context, tenantID, eventID string) (ApplicationSecretMutationReceipt, error) {
 	var receipt ApplicationSecretMutationReceipt
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx,
-			`SELECT tenant_id::text, event_id::text, semantic_sha256, coalesce(semantic_sha256_v2, ''), request_binding,
-			        secret_name, action, result_version, coalesce(result_owner_id::text, ''),
-			        result_created_at, result_updated_at
-			   FROM application_secret_mutation_receipts
-			  WHERE tenant_id = $1 AND event_id = $2`, tenantID, eventID).
-			Scan(&receipt.TenantID, &receipt.EventID, &receipt.SemanticDigest, &receipt.SemanticDigestV2,
+	err := s.tenantQueryRow(ctx, tenantID,
+		`SELECT tenant_id::text, event_id::text, semantic_sha256, coalesce(semantic_sha256_v2, ''), request_binding,
+		        secret_name, action, result_version, coalesce(result_owner_id::text, ''),
+		        result_created_at, result_updated_at
+		   FROM application_secret_mutation_receipts
+		  WHERE tenant_id = $1 AND event_id = $2`, []any{tenantID, eventID},
+		func(row pgx.Row) error {
+			return row.Scan(&receipt.TenantID, &receipt.EventID, &receipt.SemanticDigest, &receipt.SemanticDigestV2,
 				&receipt.RequestBinding, &receipt.Name, &receipt.Action,
 				&receipt.ResultVersion, &receipt.ResultOwnerID, &receipt.ResultCreatedAt, &receipt.ResultUpdatedAt)
-	})
+		})
 	return receipt, err
 }
 
@@ -377,14 +377,15 @@ const applicationSecretMutationFenceColumns = `
 // tenant/name. Missing uses the store's standard not-found shape.
 func (s *Store) GetApplicationSecretMutationFence(ctx context.Context, tenantID, name string) (ApplicationSecretMutationFence, error) {
 	var out ApplicationSecretMutationFence
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var err error
-		out, err = scanApplicationSecretMutationFence(tx.QueryRow(ctx,
-			`SELECT `+applicationSecretMutationFenceColumns+`
-			   FROM application_secret_mutation_fences
-			  WHERE tenant_id = $1 AND secret_name = $2`, tenantID, name))
-		return err
-	})
+	err := s.tenantQueryRow(ctx, tenantID,
+		`SELECT `+applicationSecretMutationFenceColumns+`
+		   FROM application_secret_mutation_fences
+		  WHERE tenant_id = $1 AND secret_name = $2`, []any{tenantID, name},
+		func(row pgx.Row) error {
+			var err error
+			out, err = scanApplicationSecretMutationFence(row)
+			return err
+		})
 	return out, err
 }
 
@@ -1061,14 +1062,14 @@ func (s *Store) ConsumeSecretShare(ctx context.Context, tenantID, tokenHash stri
 // ErrSecretNotFound when absent. Tenant-scoped under RLS (AN-1).
 func (s *Store) GetSecret(ctx context.Context, tenantID, name string) (Secret, error) {
 	var out Secret
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, name, coalesce(owner_id::text, ''), sealed, version, created_at, updated_at
-			   FROM secret_store
-			  WHERE tenant_id = $1 AND name = $2`,
-			tenantID, name).
-			Scan(&out.ID, &out.TenantID, &out.Name, &out.OwnerID, &out.Sealed, &out.Version, &out.CreatedAt, &out.UpdatedAt)
-	})
+	err := s.tenantQueryRow(ctx, tenantID,
+		`SELECT id::text, tenant_id::text, name, coalesce(owner_id::text, ''), sealed, version, created_at, updated_at
+		   FROM secret_store
+		  WHERE tenant_id = $1 AND name = $2`,
+		[]any{tenantID, name},
+		func(row pgx.Row) error {
+			return row.Scan(&out.ID, &out.TenantID, &out.Name, &out.OwnerID, &out.Sealed, &out.Version, &out.CreatedAt, &out.UpdatedAt)
+		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Secret{}, ErrSecretNotFound
 	}
