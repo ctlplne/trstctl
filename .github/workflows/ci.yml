@@ -2208,6 +2208,10 @@ jobs:
         id: cflite-build
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
+          # A PR uses the image's original entrypoint. On a publishing run the
+          # checked-out revision can upload its tar while native validation runs.
+          entrypoint: python3
+          args: ${{ github.event_name == 'pull_request' && '/opt/oss-fuzz/infra/cifuzz/build_fuzzers_entrypoint.py' || '-I /github/workspace/scripts/ci/clusterfuzz_build.py' }}
           language: go
           sanitizer: address
           github-token: ${{ secrets.GITHUB_TOKEN }}
