@@ -54,6 +54,39 @@ func tracedStore(t *testing.T) (*store.Store, *setupTracer) {
 	return s, tracer
 }
 
+func TestTenantStatementsRecheckLiveKeyStateAdmissionBeforeCommit(t *testing.T) {
+	s, tracer := tracedStore(t)
+	checkCommit := func() {
+		t.Helper()
+		sent := tracer.take()
+		if len(sent) < 2 || sent[len(sent)-2] != "SELECT 1" || sent[len(sent)-1] != "commit" {
+			t.Fatalf("tenant transaction must check its admission session immediately before commit, got %q", sent)
+		}
+	}
+	err := s.WithGlobalKeyStateAdmission(t.Context(), store.KeyStateShared, func(ctx context.Context) error {
+		tracer.take()
+		err := s.WithTenantFirst(ctx, tenantA, insertOwner, []any{tenantA, "admitted-owner"},
+			func(_ pgconn.CommandTag, err error, _ store.TxStatements) error { return err })
+		if err != nil {
+			return err
+		}
+		checkCommit()
+		var name string
+		err = s.TenantQueryRowForTest(ctx, tenantA, "SELECT name FROM owners WHERE tenant_id=$1 AND name=$2",
+			[]any{tenantA, "admitted-owner"}, func(row pgx.Row) error { return row.Scan(&name) })
+		if err == nil {
+			checkCommit()
+			if name != "admitted-owner" {
+				t.Errorf("read back owner %q", name)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // ownerNamed counts the owners called name in every tenant.
 func ownerNamed(t *testing.T, s *store.Store, name string) int {
 	t.Helper()

@@ -60,7 +60,10 @@ func queueTenantSetup(batch *pgx.Batch, begin, tenantID string) {
 // pipelinesTenant reports whether a transaction for tenantID may start as one
 // batch in ctx, resolving the tenant's route as WithTenant does.
 func (s *Store) pipelinesTenant(ctx context.Context, tenantID string) (bool, error) {
-	if underBackupWriteFence(ctx, s) {
+	// WithTenant checks the live key-state admission on its owning session
+	// immediately before COMMIT. A batch on a different connection cannot
+	// do that check between its statement and its commit.
+	if ctx.Value(keyStateAdmissionContextKey{}) != nil || underBackupWriteFence(ctx, s) {
 		return false, nil
 	}
 	schema, err := tenancy.PostgresSchema(ctx, tenantID)
