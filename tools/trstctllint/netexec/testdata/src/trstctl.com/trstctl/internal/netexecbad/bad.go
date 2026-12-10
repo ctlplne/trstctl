@@ -10,6 +10,10 @@ import (
 
 var client = nethttp.DefaultClient // want `http.DefaultClient is not allowed in new outbound surfaces`
 
+// A native implementation has a Go declaration without a body. The analyzer
+// still has to visit and diagnose the functions that follow it.
+func nativeAvailable() bool
+
 func shellReload() error {
 	return run.Command("sh", "-c", "reload").Run() // want `direct shell interpreter execution is not allowed`
 }

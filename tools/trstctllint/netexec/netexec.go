@@ -357,20 +357,12 @@ func checkFile(pass *analysis.Pass, file *ast.File) {
 		return true
 	}
 	for _, decl := range file.Decls {
+		var funcName string
 		if fn, ok := decl.(*ast.FuncDecl); ok {
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if n == nil {
-					return true
-				}
-				return checkNode(fn.Name.Name, n)
-			})
-			continue
+			funcName = fn.Name.Name
 		}
 		ast.Inspect(decl, func(n ast.Node) bool {
-			if n == nil {
-				return true
-			}
-			return checkNode("", n)
+			return checkNode(funcName, n)
 		})
 	}
 }
