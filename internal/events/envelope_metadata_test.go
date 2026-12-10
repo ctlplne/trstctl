@@ -336,3 +336,61 @@ func TestTenantIndexedTypesOpenOnlyTheTenantsSelectedEvents(t *testing.T) {
 		t.Fatalf("protected body was not opened: %+v", opened)
 	}
 }
+
+func TestTypedTenantReplayReadsSourceStateAtBothBoundaries(t *testing.T) {
+	ctx := t.Context()
+	log, err := openFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	event, err := log.Append(ctx, Event{ID: "typed-read", TenantID: "tenant-a", Type: "test.typed-read", Data: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.EnforceLegacySchedulerWriteFloor()
+	replay := func(visit func(EnvelopeMetadata) error) error {
+		return log.ReplayTenantMetadataTypesThrough(ctx, event.TenantID, 1, event.Sequence, []string{event.Type}, visit)
+	}
+	// Warm the tenant index and legacy-event preflight before observing steady-state reads.
+	if err := replay(func(EnvelopeMetadata) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	name, err := log.activeStreamName(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer, err := log.nc.SubscribeSync("$JS.API.STREAM.INFO." + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = observer.Unsubscribe() })
+	requests := func() int {
+		t.Helper()
+		if err := log.nc.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		n, _, err := observer.Pending()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	visited := 0
+	atVisit := -1
+	err = replay(func(meta EnvelopeMetadata) error {
+		if meta.ID != event.ID || meta.Sequence != event.Sequence {
+			t.Fatalf("unexpected replay position %d for %q", meta.Sequence, meta.ID)
+		}
+		visited++
+		atVisit = requests()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := requests()
+	if visited != 1 || atVisit != 1 || after != 2 {
+		t.Fatalf("visits=%d, source snapshots before callback=%d, after replay=%d, want one visit with one initial and one final snapshot", visited, atVisit, after)
+	}
+}

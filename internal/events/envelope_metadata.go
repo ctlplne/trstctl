@@ -83,12 +83,11 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 		if through > head {
 			return errors.New("events: metadata cut exceeds source head")
 		}
-		state, err := l.schedulerSafetySnapshot(readCtx)
+		// The head and the retention state must describe the same broker reply.
+		// A fresh read after the last callback verifies that the prefix survived.
+		state, err := schedulerSafetyForResolvedStream(name, source)
 		if err != nil {
 			return err
-		}
-		if state.Name != name || state.LastSequence < through {
-			return ErrGenerationChanged
 		}
 		l.tenantIndexMu.Lock()
 		index, epoch, err := l.tenantIndexFor(readCtx, state)
@@ -114,7 +113,7 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 			return ErrTenantIndexBehind
 		}
 		if l.rejectLegacySchedulerRuns.Load() {
-			if err := l.preflightLegacySchedulerHistory(readCtx, source, through); err != nil {
+			if err := l.preflightPinnedSchedulerPrefix(readCtx, source, through, state); err != nil {
 				return err
 			}
 		}
