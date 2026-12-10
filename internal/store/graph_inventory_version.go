@@ -145,9 +145,8 @@ func buildGraphMembershipSQL() string {
 	for i, name := range graphInventoryRelations {
 		// Identifiers come only from the fixed relation list. The LIMIT bounds
 		// each aggregate and a truncated relation makes the version unusable.
-		// Equal sequences of fixed-width tuple locations prove equal membership.
-		// A changed scan order simply calls for a fresh inventory. Sorting every
-		// visible tenant row again would add work to each full export.
+		// Keep the fixed-width tuple locations in scan order. A synchronized
+		// sequential scan may start on another block and wrap to the beginning.
 		parts = append(parts, fmt.Sprintf(`SELECT %d AS ordinal, '%s'::regclass::oid AS oid,
 			pg_catalog.pg_relation_filenode('%s'::regclass) AS file,
 			COALESCE(pg_catalog.string_agg(pg_catalog.tidsend(ctid),''::bytea),''::bytea) AS members,
@@ -230,9 +229,32 @@ func (old *GraphInventoryVersion) matches(now *GraphInventoryVersion) bool {
 	}
 	for i, row := range now.relations {
 		prior := old.relations[i]
-		if !row.allBefore || row.oid != prior.oid || row.file != prior.file || !bytes.Equal(row.members, prior.members) {
+		if !row.allBefore || row.oid != prior.oid || row.file != prior.file || !sameGraphMembers(prior.members, row.members) {
 			return false
 		}
 	}
 	return true
+}
+
+// sameGraphMembers accepts the same complete scan starting at a different
+// tuple. PostgreSQL tidsend emits six bytes per (block, slot). An ordinary
+// heap has only one visible row at each location in a snapshot.
+func sameGraphMembers(previous, current []byte) bool {
+	if len(previous) != len(current) {
+		return false
+	}
+	if bytes.Equal(previous, current) {
+		return true
+	}
+	const tupleBytes = 6
+	if len(previous)%tupleBytes != 0 {
+		return false
+	}
+	for start := tupleBytes; start < len(previous); start += tupleBytes {
+		if bytes.Equal(previous[start:start+tupleBytes], current[:tupleBytes]) {
+			tail := len(previous) - start
+			return bytes.Equal(previous[start:], current[:tail]) && bytes.Equal(previous[:start], current[tail:])
+		}
+	}
+	return false
 }
