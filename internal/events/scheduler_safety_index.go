@@ -76,6 +76,18 @@ func (l *Log) preflightSchedulerPrefix(ctx context.Context, stream jetstream.Str
 	if err != nil {
 		return err
 	}
+	return l.checkSchedulerPrefixLocked(ctx, stream, through, before)
+}
+
+// An identity lookup has already pinned the stream and checks its retention
+// state again before returning. Reuse its initial cut for the sanitation pass.
+func (l *Log) preflightPinnedSchedulerPrefix(ctx context.Context, stream jetstream.Stream, through uint64, pinned schedulerSafetyState) error {
+	l.legacySafetyMu.Lock()
+	defer l.legacySafetyMu.Unlock()
+	return l.checkSchedulerPrefixLocked(ctx, stream, through, pinned)
+}
+
+func (l *Log) checkSchedulerPrefixLocked(ctx context.Context, stream jetstream.Stream, through uint64, before schedulerSafetyState) error {
 	readInfo, err := cachedInfoForResolvedStream(stream)
 	if err != nil {
 		return err

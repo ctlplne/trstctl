@@ -1079,7 +1079,7 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 		if err != nil {
 			return err
 		}
-		if err := l.preflightLegacySchedulerHistory(ctx, stream, head); err != nil {
+		if err := l.preflightPinnedSchedulerPrefix(ctx, stream, head, state); err != nil {
 			if entry.Conflict {
 				return errors.Join(err, ErrConflictingEventIdentity)
 			}
