@@ -820,6 +820,11 @@ jobs:
       # Agent delegation over PostgreSQL/RLS, embedded NATS, the outbox and the real
       # signer process, including the agent framework reference integrations
       # (test/interop/agentframeworks, built from their own pinned module).
+      - name: Prefetch the reference agents' pinned Go modules
+        working-directory: test/interop/agentframeworks
+        env:
+          GOWORK: "off"
+        run: ../../../scripts/ci/go-mod-download.sh
       - name: Core agent delegation wire integration
         run: go test -tags integration ./internal/agentid/intwire/... -count=1 -timeout=15m
 

@@ -471,6 +471,27 @@ func TestCIModuleDownloadsRetryTransientProxyFailures(t *testing.T) {
 	}
 }
 
+// The reference agent is a standalone Go module. Downloading the root
+// module cannot prepare the pinned ADK and MCP binaries for the wire test.
+func TestDelegationWirePrefetchesReferenceModule(t *testing.T) {
+	steps := readCIWorkflow(t).Jobs["core-integration-wire"].Steps
+	const module = "test/interop/agentframeworks"
+	prefetched := false
+	for _, step := range steps {
+		if step.WorkingDirectory == module && step.Env["GOWORK"] == "off" &&
+			filepath.ToSlash(filepath.Clean(filepath.Join(module, strings.TrimSpace(step.Run)))) == "scripts/ci/go-mod-download.sh" {
+			prefetched = true
+		}
+		if strings.Contains(step.Run, "go test -tags integration ./internal/agentid/intwire/") {
+			if !prefetched {
+				t.Fatal("the real delegation wire test builds reference binaries before their standalone module is prefetched")
+			}
+			return
+		}
+	}
+	t.Fatal("delegation wire integration step is missing")
+}
+
 // TestImageBuildsRetryTransientProxyFailures holds the image builds to the same
 // rule: a bare `RUN go mod download` failed the restore rehearsal's image build
 // on one HTTP/2 stream reset from the module proxy (CI 41661778120).
