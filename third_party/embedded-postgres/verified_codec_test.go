@@ -14,6 +14,51 @@ import (
 	boundarycrypto "trstctl.com/trstctl/internal/crypto"
 )
 
+func TestPinnedPostgresXZReadsTheCompleteArchive(t *testing.T) {
+	ref, err := xz.NewReader(bytes.NewReader(verifiedFixtureArchive), maxPostgresDictionaryBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := io.ReadAll(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := openPinnedPostgresXZ(verifiedFixtureArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := reader.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	got := make([]byte, len(want))
+	for start := 0; start < len(got); start += 17 {
+		if _, err := io.ReadFull(reader, got[start:min(start+17, len(got))]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var final [1]byte
+	if n, err := reader.Read(final[:]); n != 0 || err != io.EOF || !bytes.Equal(want, got) {
+		t.Fatalf("decoded TAR differs or has trailing output: n=%d, err=%v", n, err)
+	}
+}
+
+func TestPinnedPostgresXZRejectsTruncatedInput(t *testing.T) {
+	reader, err := openPinnedPostgresXZ(verifiedFixtureArchive[:len(verifiedFixtureArchive)/2])
+	if err != nil {
+		return
+	}
+	defer func() {
+		if err := reader.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := io.Copy(io.Discard, reader); err == nil {
+		t.Fatal("decoder accepted a truncated XZ stream")
+	}
+}
+
 func TestDecodedPostgresTarChecksAllBytesBeforePublication(t *testing.T) {
 	z, err := xz.NewReader(bytes.NewReader(verifiedFixtureArchive), maxPostgresDictionaryBytes)
 	if err != nil {
