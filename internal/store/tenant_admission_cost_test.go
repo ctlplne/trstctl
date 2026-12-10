@@ -66,12 +66,20 @@ func TestTenantAdmissionDoesNotScanOrdinaryRequestReceipts(t *testing.T) {
 		t.Fatalf("retained completed receiver must still block tenant B: pending=%v err=%v", pending, err)
 	}
 
+	if pages := genericTenantPlanBuffers(t, s, q); pages > 64 {
+		t.Fatalf("checking five tenant admission conditions read %d buffers with 16,384 unrelated receipt keys, want at most 64", pages)
+	}
+}
+
+func genericTenantPlanBuffers(t *testing.T, s *store.Store, q capturedQuery) int {
+	t.Helper()
+	ctx := t.Context()
 	var raw []byte
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode=force_generic_plan"); err != nil {
 			return err
 		}
-		const name = "admission_cost_test"
+		const name = "tenant_cost_test"
 		if _, err := tx.Conn().Prepare(ctx, name, q.sql); err != nil {
 			return err
 		}
@@ -92,9 +100,7 @@ func TestTenantAdmissionDoesNotScanOrdinaryRequestReceipts(t *testing.T) {
 		}
 	}
 	if err := json.Unmarshal(raw, &plan); err != nil || len(plan) != 1 {
-		t.Fatalf("invalid admission plan: %v", err)
+		t.Fatalf("invalid query plan: %v", err)
 	}
-	if pages := plan[0].Plan.Hits + plan[0].Plan.Reads; pages > 64 {
-		t.Fatalf("checking five tenant admission conditions read %d buffers with 16,384 unrelated receipt keys, want at most 64", pages)
-	}
+	return plan[0].Plan.Hits + plan[0].Plan.Reads
 }

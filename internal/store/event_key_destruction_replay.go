@@ -27,7 +27,7 @@ func (s *Store) PendingEventKeyDestructionAfter(ctx context.Context, tenantID st
 		rows, err := tx.Query(ctx, `SELECT payload,idempotency_key,destination,
 			COALESCE(NULLIF(effect_lane,''),destination),required_agent_role,
 			COALESCE(required_agent_id::text,'') FROM outbox
-			WHERE tenant_id=$1 AND destination=$2`, tenantID, EventKeyDestructionDestination)
+			WHERE tenant_id=$1 AND destination='`+EventKeyDestructionDestination+`'`, tenantID)
 		if err != nil {
 			return err
 		}
