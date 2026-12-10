@@ -2207,6 +2207,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
+      - name: Verify all registered targets reach the build context
+        run: bash scripts/ci/clusterfuzz-context.sh
+
       - name: Build ClusterFuzzLite fuzzers (address)
         id: cflite-build
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1

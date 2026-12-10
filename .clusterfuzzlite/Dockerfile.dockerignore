@@ -4,6 +4,7 @@
 !go.sum
 !.clusterfuzzlite/build.sh
 !.clusterfuzzlite/go-package-lookup.patch
+!.clusterfuzzlite/go-package-list.patch
 !internal/**/*.go
 !ee/**/*.go
 !third_party/**/*.go

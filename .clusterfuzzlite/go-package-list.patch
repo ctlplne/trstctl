@@ -1,0 +1,18 @@
+--- a/main.go
++++ b/main.go
+@@ -140 +140 @@
+-	err = walker.getAbsPathOfFuzzFile(fuzzerPackage.PkgPath, *flagFunc, buildFlags)
++	err = walker.getAbsPathOfFuzzFile(fuzzerPackage.PkgPath, *flagFunc, pkgs)
+--- a/file_walker.go
++++ b/file_walker.go
+@@ -611,9 +611 @@
+-func (walker *FileWalker) getAbsPathOfFuzzFile(pkgPath, fuzzerName string, buildFlags []string) error {
+-	pkgs, err := packages.Load(&packages.Config{
+-		Mode:       LoadMode,
+-		BuildFlags: buildFlags,
+-		Tests:      true,
+-	}, "pattern="+pkgPath)
+-	if err != nil {
+-		return err
+-	}
++func (walker *FileWalker) getAbsPathOfFuzzFile(pkgPath, fuzzerName string, pkgs []*packages.Package) error {
