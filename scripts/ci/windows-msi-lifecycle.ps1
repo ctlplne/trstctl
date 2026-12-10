@@ -218,7 +218,7 @@ function Assert-ServiceContract {
         throw "${Stage}: SCM is not configured to recover from non-crash error exits: $failureFlag"
     }
 
-    [ordered]@{
+    $receipt = [ordered]@{
         stage = $Stage
         state = (Get-Service -Name $serviceName).Status.ToString()
         startMode = $service.StartMode
@@ -226,7 +226,23 @@ function Assert-ServiceContract {
         tokenValueInCommandLine = $false
         restartActions = 3
         binarySha256 = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash.ToLowerInvariant()
-    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceDirectory "$Stage.json")
+    }
+    if ($Stage -eq '02-scm-stop-start') {
+        # Bind the next repair to the process that SCM actually restarted.
+        $running = Get-AgentService
+        if ($running.State -ne 'Running' -or $running.ProcessId -le 0) {
+            throw 'The restarted service has no running process'
+        }
+        $agent = [Diagnostics.Process]::GetProcessById($running.ProcessId)
+        try {
+            if ($agent.Path -ne $installedExe -or $agent.HasExited) {
+                throw 'The restarted service process does not match the installed agent'
+            }
+            $receipt.processId = $agent.Id
+            $receipt.processStartUtcTicks = [string]$agent.StartTime.ToUniversalTime().Ticks
+        } finally { $agent.Dispose() }
+    }
+    $receipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceDirectory "$Stage.json")
 }
 
 try {

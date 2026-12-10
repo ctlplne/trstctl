@@ -6,7 +6,7 @@
 param(
     [Parameter(Mandatory)][string]$Phase,
     [string]$EvidenceDirectory = (Join-Path $env:RUNNER_TEMP 'windows-msi-lifecycle'),
-    [ValidateSet('service-stop', 'install-files', 'file-copy', 'service-start')][string]$RepairOperation
+    [ValidateSet('service-stop', 'service-exit', 'install-files', 'file-copy', 'service-start')][string]$RepairOperation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +19,7 @@ if ($RepairOperation -and $Phase -ne '03-repair-prior') { throw 'A repair operat
 # Action start: StopServices schedules work. Only the installer server's
 # execution record says it reached the stop, copy or start of this agent.
 $repairPattern = switch ($RepairOperation) {
-    'service-stop'  { 'ServiceControl\(,Name=trstctl-agent,Action=2,Wait=1[,)]' }
+    { $_ -in @('service-stop', 'service-exit') } { 'ServiceControl\(,Name=trstctl-agent,Action=2,Wait=1[,)]' }
     'install-files' { 'ActionStart\(Name=InstallFiles[,)]' }
     'file-copy'     { 'FileCopy\([^\r\n]*,SourceCabKey=AgentExe,DestName=trstctl-agent\.exe[,)]' }
     'service-start' { 'ServiceControl\(,Name=trstctl-agent,Action=1,Wait=1[,)]' }
@@ -27,6 +27,30 @@ $repairPattern = switch ($RepairOperation) {
 if ($repairPattern) {
     $repairPattern = '^MSI \(s\) \([0-9A-Fa-f]+:[0-9A-Fa-f]+\) \[[0-9:.]+\]: Executing op: ' + $repairPattern
     $repairLog = Join-Path $EvidenceDirectory '03-repair-prior.log'
+}
+if ($RepairOperation -eq 'service-exit') {
+    $prior = Get-Content -LiteralPath (Join-Path $EvidenceDirectory '02-scm-stop-start.json') -Raw | ConvertFrom-Json -AsHashtable
+    if ($prior['stage'] -ne '02-scm-stop-start' -or $prior['state'] -ne 'Running' -or
+        [int]$prior['processId'] -le 0 -or [long]$prior['processStartUtcTicks'] -le 0) {
+        throw 'The restarted service receipt is missing its process identity'
+    }
+}
+
+function Test-PriorServiceExited {
+    param([int]$ProcessId, [long]$StartedTicks)
+    try { $process = [Diagnostics.Process]::GetProcessById($ProcessId) }
+    catch [ArgumentException] { return $true } # The positive PID is no longer assigned.
+    try {
+        if ($process.HasExited) { return $true }
+        try { $actual = $process.StartTime.ToUniversalTime().Ticks }
+        catch {
+            if ($process.HasExited) { return $true }
+            throw
+        }
+        if ($actual -lt $StartedTicks) { throw 'The prior service receipt is newer than the live process' }
+        # A later process with the same PID proves the prior process exited.
+        return $actual -gt $StartedTicks
+    } finally { $process.Dispose() }
 }
 
 $pidFile = Join-Path $EvidenceDirectory 'worker-pid.txt'
@@ -76,7 +100,8 @@ while ($true) {
     # following scan includes its last log writes. Emit only the operation name.
     $advanced = $next -and [IO.File]::Exists($next)
     if ($repairPattern -and [IO.File]::Exists($repairLog) -and
-        (Select-String -LiteralPath $repairLog -Pattern $repairPattern -CaseSensitive -Quiet -ErrorAction SilentlyContinue)) {
+        (Select-String -LiteralPath $repairLog -Pattern $repairPattern -CaseSensitive -Quiet -ErrorAction SilentlyContinue) -and
+        ($RepairOperation -ne 'service-exit' -or (Test-PriorServiceExited $prior.processId $prior.processStartUtcTicks))) {
         Write-Host "Native MSI repair reached $RepairOperation"
         return
     }

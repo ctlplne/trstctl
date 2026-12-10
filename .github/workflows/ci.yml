@@ -3727,6 +3727,11 @@ jobs:
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior') -RepairOperation ('service-stop')
 
+      - name: Verify the prior agent process exited after the native repair stop request
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior') -RepairOperation ('service-exit')
+
       - name: Observe the native repair entering the file installation action
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh

@@ -107,6 +107,38 @@ try {
     if ($notice -ne '::notice::Installer checkpoint: latest complete stage') {
         throw "the phase did not observe exactly the latest complete checkpoint: $notice"
     }
+    # A stop request may still be waiting on the service process. Observe the
+    # actual process lifetime using the identity retained before repair.
+    $originalService = (Get-Process -Id $PID)
+    $startedTicks = $originalService.StartTime.ToUniversalTime().Ticks
+    $serviceReceipt = Join-Path $success '02-scm-stop-start.json'
+    @{stage='02-scm-stop-start'; state='Running'; processId=$PID; processStartUtcTicks="$startedTicks"} |
+        ConvertTo-Json | Set-Content -LiteralPath $serviceReceipt
+    $refused = $false
+    try { & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'service-exit' }
+    catch { $refused = $_.Exception.Message -match 'without the native service-exit record' }
+    if (-not $refused) { throw 'the stop record alone claimed the original process had exited' }
+    # The operating system can reuse a PID for a later process.
+    @{stage='02-scm-stop-start'; state='Running'; processId=$PID; processStartUtcTicks="$($startedTicks - 1)"} |
+        ConvertTo-Json | Set-Content -LiteralPath $serviceReceipt
+    & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'service-exit'
+    # A real exited child must also be accepted once its PID has disappeared.
+    $childStart = [Diagnostics.ProcessStartInfo]::new()
+    $childStart.FileName = $originalService.Path
+    foreach ($arg in @('-NoProfile', '-NonInteractive', '-Command', 'exit 0')) { $childStart.ArgumentList.Add($arg) }
+    $child = [Diagnostics.Process]::Start($childStart)
+    try {
+        $ticks = $child.StartTime.ToUniversalTime().Ticks
+        @{stage='02-scm-stop-start'; state='Running'; processId=$child.Id; processStartUtcTicks="$ticks"} |
+            ConvertTo-Json | Set-Content -LiteralPath $serviceReceipt
+        if (-not $child.WaitForExit(10000)) { throw 'the process lifetime fixture did not terminate' }
+    } finally { $child.Dispose() }
+    & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'service-exit'
+    @{stage='02-scm-stop-start'; state='Running'} | ConvertTo-Json | Set-Content -LiteralPath $serviceReceipt
+    $refused = $false
+    try { & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'service-exit' }
+    catch { $refused = $_.Exception.Message -match 'missing its process identity' }
+    if (-not $refused) { throw 'missing pre-repair process identity was accepted as an exit' }
     # A scheduled action, another service and an installer property containing
     # similar text are all distinct from the agent's native stop operation.
     @('Action start 20:39:05: StopServices.',
@@ -117,6 +149,12 @@ try {
     try { & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'service-stop' }
     catch { $refused = $_.Exception.Message -match 'without the native service-stop record' }
     if (-not $refused) { throw 'a log without the native agent stop satisfied the repair observation' }
+    @{stage='02-scm-stop-start'; state='Running'; processId=$PID; processStartUtcTicks="$($startedTicks - 1)"} |
+        ConvertTo-Json | Set-Content -LiteralPath $serviceReceipt
+    $refused = $false
+    try { & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'service-exit' }
+    catch { $refused = $_.Exception.Message -match 'without the native service-exit record' }
+    if (-not $refused) { throw 'an exited process satisfied the observation without the native agent stop' }
     # Scheduling InstallFiles is distinct from executing it on the installer server.
     @('Action start 20:39:06: InstallFiles.',
       'MSI (c) (D0:C8) [20:39:06:060]: Executing op: ActionStart(Name=InstallFiles,)',
