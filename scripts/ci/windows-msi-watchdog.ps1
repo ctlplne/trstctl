@@ -48,16 +48,17 @@ try {
         # now so the runner can publish it while the installer is still working.
         $stage = Get-InstallerCheckpoint
         if ($stage -and $stage -ne $lastStage) {
+            # Publish a complete file. An observer can finish reading the
+            # previous checkpoint while the next step opens the new one.
+            $temp = Join-Path $EvidenceDirectory 'checkpoint.tmp'
+            [IO.File]::WriteAllText($temp, $stage)
+            [IO.File]::Move($temp, (Join-Path $EvidenceDirectory 'checkpoint.txt'), $true)
             $lastStage = $stage
-            Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'checkpoint.txt') -Value $lastStage
             Write-Host "::notice::Installer checkpoint: $lastStage"
         }
         if ($clock.ElapsedMilliseconds -lt $budgetMs) { continue }
         $receipt = "Installer deadline exceeded after $TimeoutSeconds seconds. PID $($process.Id). Last stage: $lastStage"
         Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'watchdog.txt') -Value $receipt
-        # Terminate only this invocation and its descendants. Never ask the SCM
-        # or WMI for diagnostics here: either may be the service that is stuck.
-        if (-not $process.HasExited) { $process.Kill($true) }
         throw $receipt
     }
     $drained = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 3000)
@@ -66,5 +67,12 @@ try {
     if ($stderr.Result) { Write-Host $stderr.Result.TrimEnd() }
     if ($process.ExitCode -ne 0) { throw "Installer lifecycle failed with exit code $($process.ExitCode)" }
 } finally {
-    $process.Dispose()
+    try {
+        # A supervision error also ends this run. A detached installer must
+        # not advance phases after the watchdog has recorded a failure.
+        if (-not $process.HasExited) {
+            $process.Kill($true)
+            if (-not $process.WaitForExit(3000)) { throw 'Installer process did not exit after termination' }
+        }
+    } finally { $process.Dispose() }
 }

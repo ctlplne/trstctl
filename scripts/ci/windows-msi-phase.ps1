@@ -55,8 +55,18 @@ $age = [DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($grant)
 $budget = [TimeSpan]::FromMinutes(15) - [TimeSpan]::FromMilliseconds([Math]::Max(0, $age.TotalMilliseconds))
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $last = ''
+$checkpointPath = Join-Path $EvidenceDirectory 'checkpoint.txt'
 while ($true) {
-    $checkpoint = Get-Content -LiteralPath (Join-Path $EvidenceDirectory 'checkpoint.txt') -Tail 1 -ErrorAction SilentlyContinue
+    $checkpoint = ''
+    if ([IO.File]::Exists($checkpointPath)) {
+        # Sharing delete lets the watchdog atomically replace this snapshot
+        # on Windows even while this reader has the old file open.
+        $stream = [IO.File]::Open($checkpointPath, 'Open', 'Read', [IO.FileShare]'Read, Delete')
+        try {
+            $reader = [IO.StreamReader]::new($stream)
+            try { $checkpoint = $reader.ReadLine() } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+    }
     if ($checkpoint -and $checkpoint -ne $last) {
         Write-Host "::notice::Installer checkpoint: $checkpoint"
         $last = $checkpoint

@@ -10,7 +10,9 @@ try {
     @'
 param([string]$EvidenceDirectory, [string]$Mode)
 $ErrorActionPreference = 'Stop'
-Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value $Mode
+if ($Mode -ne 'checkpoint-error') {
+    Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value $Mode
+}
 switch ($Mode) {
     'complete' { Write-Output 'installer completed' }
     'failed' { exit 23 }
@@ -28,7 +30,7 @@ switch ($Mode) {
         }
         throw 'installer progress never reached the observer'
     }
-    'pending' {
+    { $_ -in @('pending', 'checkpoint-error') } {
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = (Get-Process -Id $PID).Path
         foreach ($arg in @('-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 60')) {
@@ -36,6 +38,10 @@ switch ($Mode) {
         }
         $child = [Diagnostics.Process]::Start($start)
         Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'owned-pids.txt') -Value @($PID, $child.Id)
+        if ($Mode -eq 'checkpoint-error') {
+            New-Item -ItemType Directory -Path (Join-Path $EvidenceDirectory 'checkpoint.txt') | Out-Null
+            Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'progress.log') -Value $Mode
+        }
         Start-Sleep -Seconds 60
     }
 }
@@ -43,6 +49,14 @@ switch ($Mode) {
 
     foreach ($mode in @('complete', 'failed', 'live-stage', 'pending')) {
         $observed = ''
+        $previous = $null
+        if ($mode -eq 'live-stage') {
+            # Keep the previous complete checkpoint open while the watchdog
+            # publishes its successor, as a foreground observer can on NTFS.
+            $checkpoint = Join-Path $directory 'checkpoint.txt'
+            [IO.File]::WriteAllText($checkpoint, 'previous complete stage')
+            $previous = [IO.File]::Open($checkpoint, 'Open', 'Read', [IO.FileShare]'Read, Delete')
+        }
         try {
             & $watchdog -ScriptPath $fixture -ScriptArguments @('-EvidenceDirectory', $directory, '-Mode', $mode) -EvidenceDirectory $directory -TimeoutSeconds 15 6>&1 | ForEach-Object {
                 if ("$_" -match '04-upgrade-current \(last MSI action: StartServices\)$') {
@@ -53,6 +67,17 @@ switch ($Mode) {
             }
         } catch {
             $observed = $_.Exception.Message
+        } finally {
+            if ($null -ne $previous) {
+                try {
+                    $reader = [IO.StreamReader]::new($previous)
+                    try {
+                        if ($reader.ReadToEnd() -ne 'previous complete stage') {
+                            throw 'publishing a checkpoint changed a snapshot already open in an observer'
+                        }
+                    } finally { $reader.Dispose() }
+                } finally { $previous.Dispose() }
+            }
         }
         switch ($mode) {
             'complete' {
@@ -74,6 +99,17 @@ switch ($Mode) {
                 }
             }
         }
+    }
+    $failureDir = Join-Path $directory 'checkpoint failure'
+    New-Item -ItemType Directory -Path $failureDir | Out-Null
+    $failure = ''
+    try {
+        & $watchdog -ScriptPath $fixture -ScriptArguments @('-EvidenceDirectory', $failureDir, '-Mode', 'checkpoint-error') -EvidenceDirectory $failureDir -TimeoutSeconds 15
+    } catch { $failure = $_.Exception.Message }
+    if (-not $failure -or $failure -match 'deadline') { throw 'checkpoint publication error did not stop the watchdog' }
+    foreach ($ownedId in (Get-Content -LiteralPath (Join-Path $failureDir 'owned-pids.txt'))) {
+        $p = Get-Process -Id $ownedId -ErrorAction SilentlyContinue
+        if ($null -ne $p -and -not $p.WaitForExit(3000)) { throw "checkpoint error left fixture process $ownedId running" }
     }
 } finally {
     Remove-Item -LiteralPath $directory -Recurse -Force
