@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
@@ -16,6 +17,28 @@ import (
 	"trstctl.com/trstctl/internal/connector/envoy/envoytest"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 )
+
+// Observe the claim and its first extension while using the stock relay loop
+// and the served, signed mTLS channel for every operation.
+type envoyNetworkRelayChannel struct {
+	*servedHostRelayChannel
+	jobs       []relay.Job
+	extensions int
+}
+
+func (c *envoyNetworkRelayChannel) ClaimJobs(ctx context.Context, kinds []string, limit, leaseSeconds int) ([]relay.Job, error) {
+	jobs, err := c.servedHostRelayChannel.ClaimJobs(ctx, kinds, limit, leaseSeconds)
+	c.jobs = jobs
+	return jobs, err
+}
+
+func (c *envoyNetworkRelayChannel) ExtendJobClaim(ctx context.Context, jobID int64, attempt int) (time.Time, error) {
+	until, err := c.servedHostRelayChannel.ExtendJobClaim(ctx, jobID, attempt)
+	if err == nil {
+		c.extensions++
+	}
+	return until, err
+}
 
 // A61: an Envoy target that declares vantage network needs no host
 // assignment, its deploy is stamped for the network role, the control plane
@@ -111,35 +134,26 @@ func TestServedRemoteEnvoyTargetDeploysThroughTheNetworkRelayWhenDeclared(t *tes
 		t.Fatal("the control plane pushed to the remote SDS endpoint; host-family rows never execute there")
 	}
 
-	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{"connector.deploy"}, Limit: 1, LeaseSeconds: 120})
-	if err != nil {
-		t.Fatalf("claim: %v", err)
+	channel := &envoyNetworkRelayChannel{servedHostRelayChannel: &servedHostRelayChannel{client: h.client, identity: h.identity}}
+	executed, err := relay.RunOnceWithRoles(ctx, channel, sds.Client(), connector.LocalOpsConfig{}, nil, nil, nil, []string{mtls.AgentRoleNetwork}, 1, 120)
+	if err != nil || len(channel.jobs) != 1 {
+		t.Fatalf("relay claimed %d jobs, want the remote Envoy deploy: %v", len(channel.jobs), err)
 	}
-	if len(claimed.Jobs) != 1 {
-		t.Fatalf("network relay claimed %d jobs, want the remote envoy deploy", len(claimed.Jobs))
-	}
-	job := claimed.Jobs[0]
+	job := channel.jobs[0]
 	var intent relay.DeployIntent
-	if err := json.Unmarshal(job.Payload, &intent); err != nil || intent.Connector != "envoy" || intent.Fingerprint == "" {
-		t.Fatalf("claimed intent = %+v %v", intent, err)
+	if err := json.Unmarshal(job.Payload, &intent); err != nil || intent.Connector != "envoy" || intent.Fingerprint == "" ||
+		intent.IdentityID != ident.ID || intent.TargetID != target.ID {
+		t.Fatalf("claimed deploy for connector %q identity %q target %q fingerprint %q: %v",
+			intent.Connector, intent.IdentityID, intent.TargetID, intent.Fingerprint, err)
 	}
-	redeemed, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: job.JobID, Attempt: job.Attempt})
-	if err != nil {
-		t.Fatalf("redeem: %v", err)
-	}
-	material := relay.Material{}
-	for _, item := range redeemed.Items {
-		material[item.Name] = item.Value
-	}
-	if _, err := relay.Execute(ctx, sds.Client(), intent, material); err != nil {
-		t.Fatalf("relay deploy to the remote envoy: %v", err)
+	if executed != 1 || channel.lastRedeemErr != nil || channel.lastReportErr != nil || !channel.lastAccepted ||
+		channel.lastOutcome != transport.JobOutcomeExecuted || channel.extensions == 0 {
+		t.Fatalf("relay executed=%d lease extensions=%d redemption=%v report=%v accepted=%v outcome=%q",
+			executed, channel.extensions, channel.lastRedeemErr, channel.lastReportErr, channel.lastAccepted, channel.lastOutcome)
 	}
 	got, ok := sds.Secret("server_cert")
 	if !ok || got.Fingerprint != intent.Fingerprint || !bytes.Contains(got.CertPEM, []byte("BEGIN CERTIFICATE")) {
-		t.Fatalf("remote SDS holds %+v ok=%v, want the issued certificate", got, ok)
-	}
-	if _, err := h.client.ReportJobResult(ctx, h.report(t, job.JobID, job.Attempt, transport.JobOutcomeExecuted, "", "")); err != nil {
-		t.Fatalf("report: %v", err)
+		t.Fatalf("remote SDS secret found=%v fingerprint=%q, want %q and the issued certificate", ok, got.Fingerprint, intent.Fingerprint)
 	}
 	deliveries := connectorDeliveriesForIdentity(t, h.servedHarness, tok, ident.ID)
 	if len(deliveries.Items) != 1 || deliveries.Items[0].Status != "delivered" || deliveries.Items[0].Connector != "envoy" {

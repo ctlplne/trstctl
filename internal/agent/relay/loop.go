@@ -514,11 +514,14 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 		failDeploy(ctx, ch, job, intent, DeployStepIntent, "host deploy is missing target or fingerprint rollback identity", nil, nil)
 		return false
 	}
-	if hostJob {
+	// A network deploy can spend its initial lease compiling the connector
+	// sandbox or waiting for the appliance. Keep the exact attempt current
+	// through redemption, the external write, readback and the signed report.
+	if hostJob || job.Kind == "connector.deploy" {
 		if maintainer, ok := ch.(JobLeaseMaintainer); ok {
 			claim, err := maintainHostRenewClaim(ctx, maintainer, job)
 			if err != nil {
-				failDeploy(ctx, ch, job, intent, DeployStepRedeem, "the host deploy job claim could not be maintained", err, nil)
+				failDeploy(ctx, ch, job, intent, DeployStepRedeem, "the deploy job claim could not be maintained", err, nil)
 				return false
 			}
 			defer claim.stop()

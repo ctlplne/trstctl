@@ -424,6 +424,9 @@ clock (`lease_remaining_ms`); the agent counts that down on its own monotonic cl
 host whose wall clock is minutes off the server's therefore neither gives up fresh
 authority early nor keeps working past the lease. An agent talking to a server that
 sends no remaining time keeps using the expiry.
+For a network connector deployment, the relay confirms the same job and attempt
+before redeeming credentials. It extends that lease while the connector sandbox
+starts, the appliance applies the update, and the relay reports the result.
 If an operator withdraws that allowlist entry after accepting a command, the
 existing host job remains queued; restore the entry to let the enrolled host
 claim it, then verify the signed receipt and listener independently.

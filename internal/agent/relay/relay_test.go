@@ -150,6 +150,27 @@ func TestShortHostDeployLeaseAction(t *testing.T) {
 	time.Sleep(350 * time.Millisecond)
 }
 
+// A network relay must confirm that this attempt can still act before
+// redeeming its credential or contacting the target.
+func TestNetworkDeployRefusedLeaseStopsBeforeRedemption(t *testing.T) {
+	ch := &shortHostLeaseChannel{refuse: true, fakeChannel: fakeChannel{jobs: []relay.Job{
+		intentJob(t, 91, relay.DeployIntent{
+			Connector: "envoy", Target: "edge/envoy", Fingerprint: "test-fingerprint",
+			TargetConfig: mustJSON(t, relay.TargetConfig{
+				Endpoint: "https://envoy.example.test", SecretName: "server_cert", Vantage: "network",
+			}),
+		}),
+	}}}
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("network request after the server refused the lease")
+		return nil, relay.ErrJobClaimLost
+	})}
+	executed, err := relay.RunOnce(t.Context(), ch, client, 1, 1)
+	if err != nil || executed != 0 || ch.redeemed != 0 || len(ch.reports) != 1 || ch.reports[0].outcome != transport.JobOutcomeFailed {
+		t.Fatalf("refused lease: executed=%d redemptions=%d reports=%v err=%v", executed, ch.redeemed, ch.reports, err)
+	}
+}
+
 // A slow local reload must keep its original claim while work is in progress.
 // The server refuses terminal receipts after expiry, even if the effect landed.
 func TestHostDeployMaintainsClaimThroughSlowReload(t *testing.T) {
