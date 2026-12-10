@@ -29,7 +29,7 @@ comment-only adaptations do not change parser behavior.
 The full patched upstream source, tests, examples, and fixtures are retained in
 `../r2/evidence/crewjamsaml-v0.5.1-patched-tests.tar.gz` (SHA-256
 `012307ea4e17f01a6cff5fb45c477f7cb6f7536dc3569e3f6facfa90e6912414`).
-The upstream suite passed in that complete tree. Its tests and fixtures stay in
+The upstream suite passed with the source and dependencies in that archive. Its tests and fixtures stay in
 the workspace archive because they include published example private keys and
 token strings that the repository's Gitleaks gate correctly detects. The
 shipped source copy contains the runtime packages and upstream license; no
@@ -39,9 +39,11 @@ files have trailing spaces removed for `git diff --check`.
 The root regressions `TestCR651*` send signed assertions and malformed encrypted
 responses through `internal/crypto/samlsp`. They fail against the untouched
 v0.5.1 source and pass against this module. Run
-`go test ./internal/crypto/samlsp` from the repository root, and extract the
-retained archive into a private temporary directory to rerun its full upstream
-`go test ./...` suite.
+`go test ./internal/crypto/samlsp` from the repository root. The root and
+nested modules both select etree v1.7.1 and goxmldsig v1.6.1. In the
+historical suite two signature-rejection tests compare the verifier's exact
+error wording, which changed in the newer dependency. The archived tests
+also predate the current decryption helper's signed-response argument.
 `make vuln` remains enabled without exclusions. A local module replacement has
 no upstream fixed-version metadata for govulncheck, so the direct regression
 tests and the parser source diff are required alongside its scan result.
