@@ -595,11 +595,18 @@ func TestEveryPostgresArchiveRestoreSeedsTheBundledSource(t *testing.T) {
 	// The fuzz lanes start an embedded PostgreSQL too (internal/query's
 	// FuzzPlanQuestion); fetching it mid-run failed a lane (CI 41578461348).
 	// The chaos, PQC proof and Core edition broker tests also start PostgreSQL.
-	for _, id := range []string{"fuzz-shards", "chaos", "pqc-dodproof", "build-lint"} {
+	for _, id := range []string{"fuzz-shards", "chaos", "pqc-dodproof", "build-lint", "spine-burst", "captured-soak", "perf-live"} {
 		restored := false
 		for _, step := range wf.Jobs[id].Steps {
 			if strings.TrimSpace(step.Run) == "make editions-gate-tests" && !restored {
 				t.Error("the Core edition broker test must start with the pinned PostgreSQL archive available")
+			}
+			if strings.HasPrefix(step.Run, "scripts/perf/run-spine-burst.sh ") ||
+				strings.HasPrefix(step.Run, "scripts/perf/capture-soak-series.sh ") ||
+				step.Name == "Live load gate (realistic + peak phases)" {
+				if !restored {
+					t.Errorf("job %s starts its performance capture before restoring PostgreSQL", id)
+				}
 			}
 			restored = restored || step.Name == "Restore the pinned embedded PostgreSQL archive"
 		}
