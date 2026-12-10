@@ -35,6 +35,9 @@ func TestGraphIdentityKeepsResourceLinksAlongsideOpaqueMetadata(t *testing.T) {
 		if err := st.UpsertIdentity(ctx, store.Identity{TenantID: tenant, ID: id, OwnerID: owner, Kind: store.KindX509Certificate, Name: "ingress", Status: "requested", Attributes: attrs}); err != nil {
 			t.Fatal(err)
 		}
+		if err := st.UpsertIdentity(ctx, store.Identity{TenantID: tenant, ID: uuid(tenant, 184), OwnerID: owner, Kind: store.KindX509Certificate, Name: "unassigned", Status: "requested"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	g, err := graph.BuildWith(ctx, st, tenantA, graph.BuildOptions{OmitAccess: true})
 	if err != nil {
@@ -42,6 +45,9 @@ func TestGraphIdentityKeepsResourceLinksAlongsideOpaqueMetadata(t *testing.T) {
 	}
 	var targets []string
 	for _, e := range g.Edges() {
+		if e.From == "id:"+uuid(tenantA, 184) && e.Type == graph.EdgeDeployedTo {
+			t.Fatalf("unassigned identity inherited deployment target %s", e.To)
+		}
 		if e.From == "id:"+uuid(tenantA, 183) && e.Type == graph.EdgeDeployedTo {
 			targets = append(targets, e.To)
 		}

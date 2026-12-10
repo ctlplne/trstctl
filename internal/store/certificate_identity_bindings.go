@@ -141,15 +141,9 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection string, 
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var cert, identity string
-		if err := rows.Scan(&cert, &identity); err != nil {
-			return err
-		}
-		if err := visit(cert, identity); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
+	var cert, identity string
+	_, err = pgx.ForEachRow(rows, []any{&cert, &identity}, func() error {
+		return visit(cert, identity)
+	})
+	return err
 }

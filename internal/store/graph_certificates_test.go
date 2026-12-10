@@ -104,4 +104,20 @@ func TestGraphCertificatePageSelectsCustodyAndRequestedEvidence(t *testing.T) {
 			t.Fatalf("out-of-order, duplicate or foreign certificate %s at %d", c.ID, i)
 		}
 	}
+	evidence, err := st.GraphCertificates(ctx, tenantA, true, true)
+	if err != nil || len(evidence) != len(inventory) {
+		t.Fatalf("read complete certificate evidence: rows=%d want=%d err=%v", len(evidence), len(inventory), err)
+	}
+	for i, c := range evidence {
+		if c.ID != inventory[i].ID {
+			t.Fatalf("certificate order changed at row %d", i)
+		}
+		if c.ID == firstID {
+			if !bytes.Equal(c.CertificateDER, publicDER) || !reflect.DeepEqual(c.BrokerIssuance, broker) {
+				t.Fatal("subsequent rows overwrote the original certificate evidence")
+			}
+		} else if !reflect.DeepEqual(c.CertificateDER, []byte{}) || c.BrokerIssuance != nil {
+			t.Fatalf("certificate %s inherited another row's evidence", c.ID)
+		}
+	}
 }

@@ -47,18 +47,27 @@ func (s *Store) graphCertificates(ctx context.Context, tenantID, after string, l
 	var certificates []GraphCertificate
 	err := s.tenantQuery(ctx, tenantID, graphCertificateQuery, []any{tenantID, after, limit, includeDER, includeAccess}, func(rows pgx.Rows) error {
 		var err error
-		certificates, err = pgx.AppendRows(certificates, rows, scanGraphCertificate)
+		certificates, err = collectGraphCertificates(rows)
 		return err
 	})
 	return certificates, err
 }
 
-func scanGraphCertificate(rows pgx.CollectableRow) (GraphCertificate, error) {
+func collectGraphCertificates(rows pgx.Rows) ([]GraphCertificate, error) {
+	var certificates []GraphCertificate
 	var c GraphCertificate
-	err := rows.Scan(&c.ID, &c.Subject, &c.Fingerprint, &c.Issuer, &c.Serial, &c.Status, &c.OwnerID,
+	_, err := pgx.ForEachRow(rows, []any{&c.ID, &c.Subject, &c.Fingerprint, &c.Issuer, &c.Serial, &c.Status, &c.OwnerID,
 		&c.DeploymentLocation, &c.KeyOrigin, &c.KeyStorage, &c.KeyExportable, &c.KeyGeneratedBy,
-		&c.NotAfter, &c.CertificateDER, &c.BrokerIssuance)
-	return c, err
+		&c.NotAfter, &c.CertificateDER, &c.BrokerIssuance}, func() error {
+		certificates = append(certificates, c)
+		// The next scan owns its nullable evidence and byte slices.
+		c = GraphCertificate{}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return certificates, nil
 }
 
 // GraphOwner and GraphDeploymentTarget carry the attributes the graph publishes.
@@ -126,7 +135,7 @@ func (s *Store) ReadGraphCredentialInventory(ctx context.Context, tenantID strin
 		if err != nil {
 			return err
 		}
-		inventory.Certificates, err = pgx.AppendRows(inventory.Certificates, rows, scanGraphCertificate)
+		inventory.Certificates, err = collectGraphCertificates(rows)
 		if err != nil || len(inventory.Certificates) == 0 {
 			return err
 		}
