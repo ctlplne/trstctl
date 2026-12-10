@@ -2,7 +2,10 @@
 
 package store
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestGraphInventoryMatchesPhysicalScanRotation(t *testing.T) {
 	// tidsend encodes a fixed six-byte (block, slot) tuple for each row.
@@ -31,5 +34,30 @@ func TestGraphInventoryMatchesPhysicalScanRotation(t *testing.T) {
 				t.Fatalf("cache reuse = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestGraphMembershipOutlivesDriverRow(t *testing.T) {
+	const rows = "aaaa01aaaa02bbbb01cccc01"
+	var initial *GraphInventoryVersion
+	driver := []byte(rows)
+	owned := initial.retainGraphMembers(0, driver)
+	if &owned[0] == &driver[0] {
+		t.Fatal("first inventory retained the driver's row")
+	}
+	v := &GraphInventoryVersion{relations: []graphRelationVersion{{members: owned}}}
+	for _, cut := range []int{0, 6, 18} {
+		copy(driver, rows[cut:]+rows[:cut])
+		got := v.retainGraphMembers(0, driver)
+		if &got[0] != &owned[0] {
+			t.Fatalf("rotation at byte %d allocated another membership", cut)
+		}
+	}
+	copy(driver, "aaaa01aaaa02bbbb02cccc01")
+	replacement := v.retainGraphMembers(0, driver)
+	other := v.retainGraphMembers(1, driver)
+	clear(driver)
+	if string(owned) != rows || string(replacement) != "aaaa01aaaa02bbbb02cccc01" || !bytes.Equal(other, replacement) {
+		t.Fatal("advancing the driver corrupted an inventory version")
 	}
 }

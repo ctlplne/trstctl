@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -59,7 +60,7 @@ func (s *Store) ReadGraphListingInventory(ctx context.Context, tenantID string, 
 	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if previous != nil {
 			var err error
-			result.Version, err = s.graphInventoryVersion(ctx, tx, tenantID, previous.lower)
+			result.Version, err = s.graphInventoryVersion(ctx, tx, tenantID, previous)
 			optionalReadFailed = err != nil
 			if err != nil {
 				return err
@@ -80,7 +81,7 @@ func (s *Store) ReadGraphListingInventory(ctx context.Context, tenantID string, 
 			result.Version = nil
 		} else if previous == nil {
 			var err error
-			result.Version, err = s.graphInventoryVersion(ctx, tx, tenantID, 0)
+			result.Version, err = s.graphInventoryVersion(ctx, tx, tenantID, nil)
 			optionalReadFailed = err != nil
 			return err
 		}
@@ -156,7 +157,7 @@ func buildGraphMembershipSQL() string {
 	return strings.Join(parts, " UNION ALL ") + " ORDER BY ordinal"
 }
 
-func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID string, oldLower int64) (*GraphInventoryVersion, error) {
+func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID string, previous *GraphInventoryVersion) (*GraphInventoryVersion, error) {
 	v := &GraphInventoryVersion{store: s, tenant: tenantID}
 
 	// Only ordinary permanent heaps with the complete table grant can take
@@ -192,6 +193,10 @@ func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID s
 		return nil, err
 	}
 	v.schema = crypto.SHA256Sum(descriptor)
+	var oldLower int64
+	if previous != nil {
+		oldLower = previous.lower
+	}
 	rows, err := tx.Query(ctx, graphMembershipSQL, tenantID, strconv.FormatInt(oldLower, 10), maxListingRelationRows+1)
 	if err != nil {
 		return nil, err
@@ -200,12 +205,14 @@ func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID s
 	for rows.Next() {
 		var ordinal int
 		var row graphRelationVersion
-		if err := rows.Scan(&ordinal, &row.oid, &row.file, &row.members, &row.allBefore); err != nil {
+		var current pgtype.DriverBytes
+		if err := rows.Scan(&ordinal, &row.oid, &row.file, &current, &row.allBefore); err != nil {
 			return nil, err
 		}
-		if ordinal != len(v.relations) || len(row.members) > 6*maxListingRelationRows {
+		if ordinal != len(v.relations) || len(current) > 6*maxListingRelationRows {
 			return nil, nil
 		}
+		row.members = previous.retainGraphMembers(ordinal, current)
 		v.relations = append(v.relations, row)
 	}
 	if err := rows.Err(); err != nil {
@@ -215,6 +222,16 @@ func (s *Store) graphInventoryVersion(ctx context.Context, tx pgx.Tx, tenantID s
 		return nil, nil
 	}
 	return v, nil
+}
+
+// DriverBytes expires as soon as pgx advances to the next row. An equivalent
+// prior sequence is already owned and immutable. Copy a new sequence before
+// advancing, including when even one tuple differs.
+func (v *GraphInventoryVersion) retainGraphMembers(ordinal int, current []byte) []byte {
+	if v != nil && ordinal < len(v.relations) && sameGraphMembers(v.relations[ordinal].members, current) {
+		return v.relations[ordinal].members
+	}
+	return bytes.Clone(current)
 }
 
 // An unchanged physical location alone cannot prove an unchanged row. A later
