@@ -96,6 +96,16 @@ try {
         }
     } finally { $foreground.Dispose() }
     & $verifier @inputs -EvidenceDirectory $success -Mode verify
+    # A fresh phase reader sees the last complete publication, even with
+    # an unfinished write beside it.
+    [IO.File]::WriteAllText((Join-Path $success 'checkpoint.txt'), 'old stage')
+    [IO.File]::WriteAllText((Join-Path $success 'checkpoint.txt.000001'), 'intermediate stage')
+    [IO.File]::WriteAllText((Join-Path $success 'checkpoint.txt.000002'), 'latest complete stage')
+    [IO.File]::WriteAllText((Join-Path $success 'checkpoint.tmp'), 'incomplete stage')
+    $notice = (& $phaseScript -Phase '07-cleanup' -EvidenceDirectory $success 6>&1 | Out-String).Trim()
+    if ($notice -ne '::notice::Installer checkpoint: latest complete stage') {
+        throw "the phase did not observe exactly the latest complete checkpoint: $notice"
+    }
     # A scheduled action, another service and an installer property containing
     # similar text are all distinct from the agent's native stop operation.
     @('Action start 20:39:05: StopServices.',

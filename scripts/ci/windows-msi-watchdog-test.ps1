@@ -88,6 +88,14 @@ switch ($Mode) {
             }
             'live-stage' {
                 if ($observed) { throw "installer stage was unavailable while it was running: $observed" }
+                if ([IO.File]::ReadAllText($checkpoint) -ne 'previous complete stage') {
+                    throw 'a published checkpoint path was replaced while its observer held it open'
+                }
+                $latest = Get-ChildItem -LiteralPath $directory -File -Filter 'checkpoint.txt.*' |
+                    Sort-Object Name -Descending | Select-Object -First 1
+                if (-not $latest -or [IO.File]::ReadAllText($latest.FullName) -notmatch '04-upgrade-current \(last MSI action: StartServices\)$') {
+                    throw 'the current checkpoint was not independently readable after publication'
+                }
             }
             'pending' {
                 if ($observed -notmatch 'deadline') { throw "installer timeout was lost: $observed" }

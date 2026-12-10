@@ -39,6 +39,9 @@ try {
     $stdout = $process.StandardOutput.ReadToEndAsync()
     $stderr = $process.StandardError.ReadToEndAsync()
     $lastStage = ''
+    $checkpointBase = Join-Path $EvidenceDirectory 'checkpoint.txt'
+    $checkpointPath = $checkpointBase
+    $revision = 0
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $budgetMs = $TimeoutSeconds * 1000
     while ($true) {
@@ -48,11 +51,15 @@ try {
         # now so the runner can publish it while the installer is still working.
         $stage = Get-InstallerCheckpoint
         if ($stage -and $stage -ne $lastStage) {
-            # Publish a complete file. An observer can finish reading the
-            # previous checkpoint while the next step opens the new one.
+            # Windows can refuse to replace an open destination even when the
+            # observer shares deletion. Publish each complete checkpoint once.
+            while ([IO.File]::Exists($checkpointPath)) {
+                $revision++
+                $checkpointPath = $checkpointBase + ('.{0:D6}' -f $revision)
+            }
             $temp = Join-Path $EvidenceDirectory 'checkpoint.tmp'
             [IO.File]::WriteAllText($temp, $stage)
-            [IO.File]::Move($temp, (Join-Path $EvidenceDirectory 'checkpoint.txt'), $true)
+            [IO.File]::Move($temp, $checkpointPath)
             $lastStage = $stage
             Write-Host "::notice::Installer checkpoint: $lastStage"
         }
