@@ -69,7 +69,14 @@ grep -rE '^func Fuzz[A-Za-z0-9_]+\(' --include='*_test.go' ./internal ./ee | whi
 	# Native Go fuzz functions live in *_test.go. compile_go_fuzzer is the legacy
 	# helper for production-package entrypoints and cannot resolve them; v2 is the
 	# OSS-Fuzz helper specifically for func FuzzXxx(*testing.F).
+	# The coverage helper resolves the source directory against its current
+	# module. A checked-in replacement module has its own root and import path.
 	pkg="trstctl.com/trstctl/${dir#./}"
+	module_file="$(cd "${dir}" && go env GOMOD)"
+	module_dir="${module_file%/*}"
+	if [[ "${module_dir}" != "${PWD}" ]]; then
+		pkg="$(cd "${dir}" && go list -tags gofuzz -find -f '{{.ImportPath}}' .)"
+	fi
 	# Fuzz function names are not repository-wide unique (for example several
 	# packages intentionally expose FuzzDecode). Include the package path in the
 	# artifact name so a later target cannot overwrite an earlier binary while
@@ -84,12 +91,18 @@ grep -rE '^func Fuzz[A-Za-z0-9_]+\(' --include='*_test.go' ./internal ./ee | whi
 	fi
 	printf '%s\n' "${target}" >>"${fuzz_target_manifest}"
 	echo "compiling ${pkg} ${fn} -> ${target}"
-	compile_native_go_fuzzer_v2 "${pkg}" "${fn}" "${target}"
+	(cd "${module_dir}" && compile_native_go_fuzzer_v2 "${pkg}" "${fn}" "${target}")
 	if [[ ! -x "${OUT}/${target}" ]]; then
 		echo "ClusterFuzz helper did not produce executable ${OUT}/${target}" >&2
 		exit 1
 	fi
 done
 
+# The Go helper writes the test-parameter map with execute permission. The
+# coverage recorder treats each executable in OUT as a test program and
+# requests a corpus for it. Keep the map readable as compiler metadata.
+if [[ -f "${OUT}/fuzzer-parameters.json" ]]; then
+	chmod a-x "${OUT}/fuzzer-parameters.json"
+fi
 target_count="$(wc -l <"${fuzz_target_manifest}" | tr -d '[:space:]')"
 echo "built ${target_count} unique ClusterFuzz executables"

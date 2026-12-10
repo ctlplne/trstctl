@@ -22,6 +22,11 @@ RUN GOBIN=/root/go/bin go install "github.com/AdamKorcz/go-118-fuzz-build@${TRST
     && cp /root/go/bin/go-118-fuzz-build /root/go/bin/go-118-fuzz-build_v2 \
     && go version -m /root/go/bin/go-118-fuzz-build_v2 | grep -F 'go1.26.12'
 
+# A Go subdirectory is a different package. The pinned wrapper searches its
+# children too and rejects the two independent FuzzParseCRL declarations.
+COPY .clusterfuzzlite/go-package-lookup.patch /tmp/trstctl-go-package-lookup.patch
+RUN patch --batch --fuzz=0 "$(command -v compile_native_go_fuzzer_v2)" /tmp/trstctl-go-package-lookup.patch
+
 COPY . $SRC/trstctl
 WORKDIR $SRC/trstctl
 COPY .clusterfuzzlite/build.sh $SRC/build.sh

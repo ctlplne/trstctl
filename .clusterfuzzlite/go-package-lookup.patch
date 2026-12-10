@@ -1,0 +1,5 @@
+--- compile_native_go_fuzzer_v2
++++ compile_native_go_fuzzer_v2
+@@ -29 +29 @@
+-export fuzzer_filename=$(grep -r -l --include='*.go' "func ${function}(.*testing\.F" "${abs_file_dir}")
++export fuzzer_filename=$(grep -l "func ${function}(.*testing\.F" "${abs_file_dir}"/*.go)

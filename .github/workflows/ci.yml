@@ -2282,6 +2282,9 @@ jobs:
           sanitizer: coverage
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify the complete coverage build against the checkout
+        run: python3 scripts/ci/check-coverage-build.py build-out
+
       - name: Record coverage for code-change fuzzing
         uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
