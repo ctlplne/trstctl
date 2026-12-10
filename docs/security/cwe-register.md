@@ -1550,10 +1550,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8656` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8673` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8686` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8721` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8671` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8688` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8701` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8736` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1731,7 +1731,7 @@ not this file.
 | `internal/store/enrollment_diagnostics.go:95` | JetStream sequence fits positive bigint (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:234` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:275` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |
-| `internal/store/enrollment_diagnostics.go:372` | constrained positive bigint written from a JetStream sequence (CWE-190) |
+| `internal/store/enrollment_diagnostics.go:385` | constrained positive bigint written from a JetStream sequence (CWE-190) |
 | `internal/store/event_ingress_journal.go:168` | sequence was bounded to MaxInt64 before the transaction |
 | `internal/store/external_ca_held.go:62` | bounded above (CWE-190) |
 | `internal/store/external_observation.go:98` | event sequences fit int64 (CWE-190) |
@@ -4138,7 +4138,7 @@ not this file.
 | `internal/dynsecret/windows_accounts_lab_test.go:45` | runner-provided lab path (CWE-22) |
 | `internal/kmip/pykmip_client_test.go:111` | test-named files in the test's temp dir, readable by the container user (CWE-22, CWE-276) |
 | `internal/kmip/pykmip_tenants_test.go:61` | test-named files in the test's temp dir, readable by the container user (CWE-22, CWE-276) |
-| `internal/perf/breakdown.go:156` | the operator running the perf harness names this report file in TRSTCTL_PERF_SQL_TOP (CWE-22) |
+| `internal/perf/breakdown.go:161` | the operator running the perf harness names this report file in TRSTCTL_PERF_SQL_TOP (CWE-22) |
 | `internal/pluginhost/raw_api_boundary_test.go:34` | writes fixed manifest name only under the owned t.TempDir (CWE-22). |
 | `internal/protocols/acme/certbot_client_test.go:275` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/protocols/acme/certbot_client_test.go:291` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
