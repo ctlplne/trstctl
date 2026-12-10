@@ -245,10 +245,10 @@ func (s *Store) WithTenantKeyDomainShared(
 // lifecycle command takes the matching advisory lock first, then calls this
 // method so validation and event append observe one fenced state.
 func (s *Store) GetTenantKeyDomainTx(ctx context.Context, tx pgx.Tx, tenantID string) (TenantKeyDomain, error) {
-	var out TenantKeyDomain
-	var transitionSequence int64
-	err := tx.QueryRow(ctx,
-		`SELECT tenant_id::text, domain_id::text, generation, protection_mode, state,
+	return scanTenantKeyDomain(tx.QueryRow(ctx, tenantKeyDomainSQL, tenantID))
+}
+
+const tenantKeyDomainSQL = `SELECT tenant_id::text, domain_id::text, generation, protection_mode, state,
 		        wrapper_kind, wrapper_id, wrapped_domain_kek,
 		        operation_id::text, operation_kind, operation_status, migration_stage,
 		        progress_completed, progress_total, progress_cursor, retryable,
@@ -260,8 +260,12 @@ func (s *Store) GetTenantKeyDomainTx(ctx context.Context, tx pgx.Tx, tenantID st
 		        next_generation, next_wrapper_kind, next_wrapper_id,
 		        next_wrapped_domain_kek, rotated_at
 		   FROM tenant_key_domains
-		  WHERE tenant_id = $1`,
-		tenantID).Scan(
+		  WHERE tenant_id = $1`
+
+func scanTenantKeyDomain(row pgx.Row) (TenantKeyDomain, error) {
+	var out TenantKeyDomain
+	var transitionSequence int64
+	err := row.Scan(
 		&out.TenantID, &out.DomainID, &out.Generation, &out.ProtectionMode,
 		&out.State, &out.WrapperKind, &out.WrapperID, &out.WrappedDomainKEK,
 		&out.OperationID, &out.OperationKind, &out.OperationStatus,

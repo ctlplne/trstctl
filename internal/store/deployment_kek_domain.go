@@ -192,18 +192,20 @@ func scanDeploymentKEKDomain(row pgx.Row) (DeploymentKEKDomain, bool, error) {
 	return d, true, nil
 }
 
+const deploymentKEKDomainSQL = `SELECT ` + deploymentKEKColumns + ` FROM public.deployment_kek_domain WHERE singleton`
+
 // DeploymentKEKDomain reads the deployment KEK state. found is false while the
 // deployment KEK has never rotated (generation 0, the local key file).
 func (s *Store) DeploymentKEKDomain(ctx context.Context) (DeploymentKEKDomain, bool, error) {
 	return scanDeploymentKEKDomain(s.pool.QueryRow(ctx,
-		`SELECT `+deploymentKEKColumns+` FROM public.deployment_kek_domain WHERE singleton`))
+		deploymentKEKDomainSQL))
 }
 
 // DeploymentKEKDomainTx reads the deployment KEK state on an open transaction,
 // typically a tenant's, so a seal uses the generation that transaction sees.
 func (s *Store) DeploymentKEKDomainTx(ctx context.Context, tx pgx.Tx) (DeploymentKEKDomain, bool, error) {
 	return scanDeploymentKEKDomain(tx.QueryRow(ctx,
-		`SELECT `+deploymentKEKColumns+` FROM public.deployment_kek_domain WHERE singleton`))
+		deploymentKEKDomainSQL))
 }
 
 // LockDeploymentKEKTx serializes deployment KEK transitions across replicas
@@ -244,20 +246,9 @@ func (s *Store) WithTenantKeyDomainSharedDeployment(
 		var domain *TenantKeyDomain
 		var deployment *DeploymentKEKDomain
 		if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-			if d, found, err := s.DeploymentKEKDomainTx(ctx, tx); err != nil {
-				return fmt.Errorf("store: read the deployment KEK under the tenant fence: %w", err)
-			} else if found {
-				deployment = &d
-			}
-			got, err := s.GetTenantKeyDomainTx(ctx, tx, tenantID)
-			if errors.Is(err, ErrTenantKeyDomainNotFound) {
-				return nil
-			}
-			if err != nil {
-				return fmt.Errorf("store: read tenant key domain under shared fence: %w", err)
-			}
-			domain = &got
-			return nil
+			var err error
+			domain, deployment, err = readFencedKeyDomains(ctx, tx, tenantID)
+			return err
 		}); err != nil {
 			return err
 		}
@@ -267,21 +258,41 @@ func (s *Store) WithTenantKeyDomainSharedDeployment(
 		if err := s.LockTenantKeyDomainSharedTx(ctx, tx, tenantID); err != nil {
 			return err
 		}
-		var deployment *DeploymentKEKDomain
-		if d, found, err := s.DeploymentKEKDomainTx(ctx, tx); err != nil {
-			return fmt.Errorf("store: read the deployment KEK under the tenant fence: %w", err)
-		} else if found {
-			deployment = &d
-		}
-		domain, err := s.GetTenantKeyDomainTx(ctx, tx, tenantID)
-		if errors.Is(err, ErrTenantKeyDomainNotFound) {
-			return fn(nil, deployment)
-		}
+		domain, deployment, err := readFencedKeyDomains(ctx, tx, tenantID)
 		if err != nil {
-			return fmt.Errorf("store: read tenant key domain under shared fence: %w", err)
+			return err
 		}
-		return fn(&domain, deployment)
+		return fn(domain, deployment)
 	})
+}
+
+// The shared fence covers both reads. PostgreSQL can run them in order without
+// waiting for a separate request from the client between the two results.
+func readFencedKeyDomains(ctx context.Context, tx pgx.Tx, tenantID string) (*TenantKeyDomain, *DeploymentKEKDomain, error) {
+	batch := &pgx.Batch{}
+	batch.Queue(deploymentKEKDomainSQL)
+	batch.Queue(tenantKeyDomainSQL, tenantID)
+	results := tx.SendBatch(ctx, batch)
+	deployment, found, err := scanDeploymentKEKDomain(results.QueryRow())
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: read the deployment KEK under the tenant fence: %w", errors.Join(err, results.Close()))
+	}
+	domain, err := scanTenantKeyDomain(results.QueryRow())
+	missing := errors.Is(err, ErrTenantKeyDomainNotFound)
+	if err != nil && !missing {
+		return nil, nil, fmt.Errorf("store: read tenant key domain under shared fence: %w", errors.Join(err, results.Close()))
+	}
+	if err := results.Close(); err != nil {
+		return nil, nil, err
+	}
+	var tenant *TenantKeyDomain
+	if !missing {
+		tenant = &domain
+	}
+	if !found {
+		return tenant, nil, nil
+	}
+	return tenant, &deployment, nil
 }
 
 // TenantsWithMigratedKeyDomainHistory lists the tenants whose key-domain
