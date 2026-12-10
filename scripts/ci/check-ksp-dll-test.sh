@@ -40,4 +40,31 @@ if "$checker" "$scratch/foreign-import" > "$scratch/output" 2>&1; then
   exit 1
 fi
 
+# Binutils 2.40 prints the export address and name in separate tables. The
+# same ordinal must bind the named entry to an actual address in this DLL.
+cat > "$scratch/split" <<'EOF'
+DLL Name: KERNEL32.dll
+DLL Name: msvcrt.dll
+Export Address Table -- Ordinal Base 1
+	[   4] +base[   5] 2c3f40 Export RVA
+
+[Ordinal/Name Pointer] Table
+	[   4] GetKeyStorageInterface
+EOF
+"$checker" "$scratch/split" > "$scratch/output" || {
+  echo 'valid split PE export tables were rejected' >&2
+  exit 1
+}
+sed 's/\[   4\] GetKeyStorageInterface/[   3] GetKeyStorageInterface/' "$scratch/split" > "$scratch/unbound"
+sed 's/2c3f40 Export RVA/000000 Export RVA/' "$scratch/split" > "$scratch/zero-address"
+sed 's/2c3f40 Export RVA/2c3f40 Forwarder RVA -- other.export/' "$scratch/split" > "$scratch/forwarder"
+sed 's/DLL Name: msvcrt.dll/DLL Name: foreign.dll/' "$scratch/split" > "$scratch/split-foreign-import"
+awk '/GetKeyStorageInterface$/ { print "The Function Table" } { print }' "$scratch/split" > "$scratch/outside-names"
+for invalid in unbound zero-address forwarder outside-names split-foreign-import; do
+  if "$checker" "$scratch/$invalid" > "$scratch/output" 2>&1; then
+    echo "invalid split PE export passed: $invalid" >&2
+    exit 1
+  fi
+done
+
 echo 'KSP PE export and import checker self-test passed'

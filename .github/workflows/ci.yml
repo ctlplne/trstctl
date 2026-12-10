@@ -1197,10 +1197,10 @@ jobs:
       - name: Install MinGW-w64
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
-          dpkg-query -W gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev
+          sudo apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
+          dpkg-query -W gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev
       - name: Cross-compile trstctl-ksp.dll and check its exports and imports
-        run: make signing-ksp-windows
+        run: make signing-ksp-windows MINGW_CC=x86_64-w64-mingw32-gcc-win32
       - name: Upload the provider and its registration tool
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

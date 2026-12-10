@@ -12,8 +12,18 @@ set -euo pipefail
 
 listing="${1:?usage: check-ksp-dll.sh <objdump -p listing of trstctl-ksp.dll>}"
 if ! awk '
-  /\[Ordinal\/Name Pointer\] Table/ { exports=1; next }
-  exports && /^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]+\+base\[[[:space:]]*[0-9]+\][[:space:]]+[[:xdigit:]]+[[:space:]]+GetKeyStorageInterface[[:space:]]*$/ { found=1 }
+  function ordinal(line) {
+    sub(/^[[:space:]]*\[[[:space:]]*/, "", line)
+    sub(/\].*/, "", line)
+    return line + 0
+  }
+  /^Export Address Table -- Ordinal Base [0-9]+[[:space:]]*$/ { table="addresses"; next }
+  /^[[:space:]]*\[Ordinal\/Name Pointer\] Table([[:space:]]|$)/ { table="names"; next }
+  table == "names" && /^[[:space:]]*Ordinal[[:space:]]/ { next }
+  !/^[[:space:]]*\[/ { table=""; next }
+  table == "addresses" && /^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]+\+base\[[[:space:]]*[0-9]+\][[:space:]]+[[:xdigit:]]*[1-9a-fA-F][[:xdigit:]]*[[:space:]]+Export RVA[[:space:]]*$/ { address[ordinal($0)]=1 }
+  table == "names" && /^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]+\+base\[[[:space:]]*[0-9]+\][[:space:]]+[[:xdigit:]]+[[:space:]]+GetKeyStorageInterface[[:space:]]*$/ { found=1 }
+  table == "names" && /^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]+GetKeyStorageInterface[[:space:]]*$/ && address[ordinal($0)] { found=1 }
   END { exit !found }
 ' "$listing"; then
   echo "trstctl-ksp.dll does not export GetKeyStorageInterface" >&2
