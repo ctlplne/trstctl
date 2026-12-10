@@ -38,6 +38,9 @@ The committed live receipt is
 `scripts/perf/artifacts/live-load-baseline.json`. Each SLO row must have both
 `realistic` and `peak` phase measurements with p50, p95, p99, max latency,
 throughput, error count, queue saturation, projection lag, and resource metrics.
+Each measurement starts with one warm-up operation. A failed warm-up appears in
+the error count and fails the workload. Latency and throughput use the timed
+samples that follow it.
 The receipt also carries an `event_spine_burst` reference to the CAP-SMALL
 PostgreSQL/JetStream replay and bounded-outbox gate so live review does not lose
 the heavier spine evidence.

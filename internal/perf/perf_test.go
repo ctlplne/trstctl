@@ -5,6 +5,7 @@ package perf
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
@@ -56,6 +57,24 @@ func TestPerfSmokeGateCoversEveryHotPath(t *testing.T) {
 		if !result.Met {
 			t.Fatalf("%s failed smoke SLO: %+v", result.HotPath, result)
 		}
+	}
+}
+
+func TestMeasureReportsFailureBeforeTimedSamples(t *testing.T) {
+	const samples = 3
+	calls := 0
+	result := measure(HotPaths()[0], func() error {
+		calls++
+		if calls == 1 {
+			return errors.New("first request failed")
+		}
+		return nil
+	}, samples, Observation{})
+	if calls != samples+1 || result.Samples != samples {
+		t.Fatalf("made %d calls and measured %d samples", calls, result.Samples)
+	}
+	if result.Met || result.Errors != 1 || !containsFailure(result.Failures, "warm-up: first request failed") {
+		t.Fatalf("lost the warm-up failure: errors=%d met=%t failures=%v", result.Errors, result.Met, result.Failures)
 	}
 }
 

@@ -213,10 +213,14 @@ func capacityTierIDs() []string {
 }
 
 func measure(slo HotPathSLO, op operation, samples int, observation Observation) Result {
-	_ = op() // warm the path before measuring.
+	// The warm-up is a real operation. Its latency is outside the measured
+	// sample, but a failed first request must still fail the workload.
+	failures := []string{}
+	if err := op(); err != nil {
+		failures = append(failures, "warm-up: "+err.Error())
+	}
 	durations := make([]float64, 0, samples)
 	startAll := time.Now()
-	failures := []string{}
 	for i := 0; i < samples; i++ {
 		start := time.Now()
 		if err := op(); err != nil {
