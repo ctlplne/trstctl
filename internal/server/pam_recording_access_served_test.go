@@ -7,18 +7,24 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 )
 
 // recordingOutput is what a page of frames shows: the bytes the client saw.
 func recordingOutput(t *testing.T, frames []json.RawMessage) string {
+	return recordingStream(t, frames, "out")
+}
+
+func recordingStream(t *testing.T, frames []json.RawMessage, stream string) string {
 	t.Helper()
 	var out strings.Builder
 	for _, raw := range frames {
@@ -29,8 +35,11 @@ func recordingOutput(t *testing.T, frames []json.RawMessage) string {
 		if err := json.Unmarshal(raw, &f); err != nil {
 			t.Fatalf("frame %s: %v", raw, err)
 		}
-		if f.Stream == "out" {
-			b, _ := base64.StdEncoding.DecodeString(f.Data)
+		if f.Stream == stream {
+			b, err := base64.StdEncoding.DecodeString(f.Data)
+			if err != nil {
+				t.Fatalf("invalid %s recording frame: %v", stream, err)
+			}
 			out.Write(b)
 		}
 	}
@@ -70,7 +79,9 @@ func TestServedRecordingPlaybackWatchExportRetentionA255(t *testing.T) {
 	held := f.openSSH("a255-play-held", 120)
 	command, stop := f.sshTunnel(held)
 	defer stop()
-	shell := startLiveShell(t, command(liveShellScript))
+	// Consume one marker without answering. The input and the next reply
+	// must then occupy different recording pages, whatever the flush timing.
+	shell := startLiveShell(t, command(`read first && echo "got $first" && read marker && `+liveShellScript))
 	shell.echo("first")
 	if status, _ := read(f.requester, held.ID, 0, 0); status != http.StatusForbidden {
 		t.Fatalf("the requester read a recording: %d", status)
@@ -86,22 +97,46 @@ func TestServedRecordingPlaybackWatchExportRetentionA255(t *testing.T) {
 		next = p.Next
 		return strings.Contains(seen, "got first")
 	})
-	watched := make(chan string, 1)
+	watchCtx, stopWatch := context.WithTimeout(t.Context(), 40*time.Second)
+	var watched, watchErrors lockedBuffer
+	watchDone := make(chan struct{})
 	go func() {
-		// A long poll that starts before the session writes anything more.
-		_, p := read(f.auditor, held.ID, next, 25)
-		watched <- recordingOutput(t, p.Frames)
+		defer close(watchDone)
+		cli.Run(watchCtx, []string{"access", "sessions", "watch", held.ID},
+			cli.Env{Server: f.api.URL, Token: f.auditor, Tenant: h.tenant, HTTPClient: f.api.Client()},
+			strings.NewReader(""), &watched, &watchErrors)
 	}()
-	time.Sleep(500 * time.Millisecond)
-	shell.echo("second")
-	select {
-	case got := <-watched:
-		if !strings.Contains(got, "got second") {
-			t.Fatalf("the live watch returned %q", got)
+	defer func() { stopWatch(); <-watchDone }()
+	awaitWatched := func(want string) {
+		t.Helper()
+		for !strings.Contains(watched.String(), want) {
+			select {
+			case <-watchDone:
+				t.Fatalf("live watch ended before %q: %s", want, watchErrors.String())
+			case <-watchCtx.Done():
+				t.Fatalf("live watch missed %q within 40 seconds", want)
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
-	case <-time.After(40 * time.Second):
-		t.Fatal("the live watch did not return the session's new output")
 	}
+	awaitWatched("got first")
+	if _, err := io.WriteString(shell.stdin, "watch-marker\n"); err != nil {
+		t.Fatal(err)
+	}
+	var input string
+	for !strings.Contains(input, "watch-marker\n") {
+		status, p := read(f.auditor, held.ID, next, 25)
+		if status != http.StatusOK || p.Status != "recording" || p.Next <= next || len(p.Frames) == 0 {
+			t.Fatalf("live input page HTTP %d status %q cursor %d -> %d frames %d", status, p.Status, next, p.Next, len(p.Frames))
+		}
+		if out := recordingOutput(t, p.Frames); out != "" {
+			t.Fatalf("the shell wrote %q before receiving the second command", out)
+		}
+		input += recordingStream(t, p.Frames, "in")
+		next = p.Next
+	}
+	shell.echo("second")
+	awaitWatched("got second")
 
 	// The session ends; its recording seals and exports with a signed
 	// manifest.
