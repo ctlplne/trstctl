@@ -28,11 +28,7 @@ func (s *Store) StageEventIngressProducer(ctx context.Context, commitment EventI
 		commitment.EventType == "" || commitment.KeyID == "" || len(commitment.MAC) != 32 {
 		return ErrRestoreAdmissionLost
 	}
-	token, ok := ctx.Value(restoreActivityTokenContextKey{}).(*restoreActivityToken)
-	if !ok || token == nil || token.origin != s || token.lease == nil ||
-		!token.active.Load() || !token.lease.active.Load() || token.kind != "ingress" ||
-		token.lane != "event-append" || token.eventID != commitment.EventID ||
-		ctx.Value(restoreIngressEventTypeContextKey{}) != commitment.EventType ||
+	if ctx.Value(restoreIngressEventTypeContextKey{}) != commitment.EventType ||
 		ctx.Value(restoreIngressTenantScopeContextKey{}) != commitment.TenantScope {
 		return ErrRestoreAdmissionLost
 	}
@@ -40,49 +36,32 @@ func (s *Store) StageEventIngressProducer(ctx context.Context, commitment EventI
 	if _, err := uuid.Parse(activityTenant); err != nil {
 		activityTenant = RestoreControlTenantID
 	}
-	if token.tenantID != activityTenant {
-		return ErrRestoreAdmissionLost
-	}
-	token.lease.mu.Lock()
-	defer token.lease.mu.Unlock()
-	if !token.active.Load() || !token.lease.active.Load() {
-		return ErrRestoreAdmissionLost
-	}
-	tx, err := s.begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey); err != nil {
-		return err
-	}
-	if err := s.SetTenantGUCTx(ctx, tx, activityTenant); err != nil {
-		return err
-	}
-	tag, err := tx.Exec(ctx, `INSERT INTO trstctl_recovery.event_ingress_journal
+	return s.withActiveEventIngressJournalTx(ctx, func(ctx context.Context, tx pgx.Tx, token *restoreActivityToken) error {
+		if token.eventID != commitment.EventID || token.tenantID != activityTenant {
+			return ErrRestoreAdmissionLost
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO trstctl_recovery.event_ingress_journal
 		(tenant_id,operation_id,event_id,event_type,producer_tenant_scope,
 		producer_key_id,producer_mac,explicit_time)
 		SELECT a.tenant_id,a.operation_id,a.event_id,$3,$4,$5,$6,$7
 		FROM trstctl_recovery.restore_activity_tokens AS a
 		WHERE a.tenant_id=$1 AND a.operation_id=$2 AND a.event_id=$8
 		AND a.activity_kind='ingress' AND a.lane='event-append' AND a.phase='started'`,
-		activityTenant, token.operationID, commitment.EventType, commitment.TenantScope,
-		commitment.KeyID, commitment.MAC, commitment.ExplicitTime, commitment.EventID)
-	if err != nil {
-		return fmt.Errorf("%w: stage exact ingress producer commitment: %v", ErrRestoreActivityUnresolved, err)
-	}
-	if tag.RowsAffected() != 1 {
-		return errors.New("store: ingress producer commitment has no active start")
-	}
-	if _, err := token.lease.conn.Exec(ctx, `SELECT 1`); err != nil {
-		return fmt.Errorf("%w: %v", ErrRestoreAdmissionLost, err)
-	}
-	return tx.Commit(ctx)
+			token.tenantID, token.operationID, commitment.EventType, commitment.TenantScope,
+			commitment.KeyID, commitment.MAC, commitment.ExplicitTime, commitment.EventID)
+		if err != nil {
+			return fmt.Errorf("%w: stage exact ingress producer commitment: %v", ErrRestoreActivityUnresolved, err)
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("store: ingress producer commitment has no active start")
+		}
+		return nil
+	})
 }
 
 func (s *Store) withActiveEventIngressJournalTx(ctx context.Context,
 	fn func(context.Context, pgx.Tx, *restoreActivityToken) error,
-) error {
+) (err error) {
 	if s == nil || fn == nil {
 		return ErrRestoreAdmissionLost
 	}
@@ -97,7 +76,11 @@ func (s *Store) withActiveEventIngressJournalTx(ctx context.Context,
 	if !token.active.Load() || !token.lease.active.Load() {
 		return ErrRestoreAdmissionLost
 	}
-	tx, err := s.begin(ctx)
+	// This journal commits independently of the producer's request transaction.
+	// The lease mutex gives this transaction sole use of the restore session.
+	conn := token.lease.conn
+	defer func() { err = restoreSessionError(conn, err) }()
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -111,7 +94,7 @@ func (s *Store) withActiveEventIngressJournalTx(ctx context.Context,
 	if err := fn(ctx, tx, token); err != nil {
 		return err
 	}
-	if _, err := token.lease.conn.Exec(ctx, `SELECT 1`); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
 		return fmt.Errorf("%w: %v", ErrRestoreAdmissionLost, err)
 	}
 	return tx.Commit(ctx)

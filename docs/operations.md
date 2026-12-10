@@ -215,9 +215,9 @@ them:
 | request | 16 | `TRSTCTL_POSTGRES_MAX_CONNS` / `postgres.max_conns` | client commands and their transactions |
 | probe | 2 | `TRSTCTL_POSTGRES_PROBE_CONNS` / `postgres.probe_conns` | the readiness `db` check |
 | reserved | 2 | `TRSTCTL_POSTGRES_RESERVED_CONNS` / `postgres.reserved_conns` | the durable projection tail (apply and checkpoint) |
-| bookkeeping | 4 | `TRSTCTL_POSTGRES_BOOKKEEPING_CONNS` / `postgres.bookkeeping_conns` | idempotency claim, record and release statements |
-| lock | 8 | `TRSTCTL_POSTGRES_LOCK_CONNS` / `postgres.lock_conns` | sessions holding projection, lifecycle issuance/revocation, host-result, and compliance report advisory locks |
-| restore | 8 | `TRSTCTL_POSTGRES_RESTORE_CONNS` / `postgres.restore_conns` | restore admission sessions around mutation, projection, backup and maintenance work |
+| bookkeeping | 4 | `TRSTCTL_POSTGRES_BOOKKEEPING_CONNS` / `postgres.bookkeeping_conns` | idempotency claim, record and release statements, plus the check for a pending or completed revoke or retire command during a transition |
+| lock | 8 | `TRSTCTL_POSTGRES_LOCK_CONNS` / `postgres.lock_conns` | projection, lifecycle issuance/revocation, host-result and compliance report locks. An issuance worker also uses its held session for shared history checks and CRL generation for its CA. |
+| restore | 8 | `TRSTCTL_POSTGRES_RESTORE_CONNS` / `postgres.restore_conns` | restore admission sessions around mutation, projection, backup and maintenance work, including durable event ingress records |
 
 The default budget is **40 connections per replica** (each small pool keeps one
 connection warm, so an idle replica holds about six). Size PostgreSQL so that

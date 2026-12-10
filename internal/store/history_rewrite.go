@@ -286,54 +286,34 @@ func (c *PostgresHistoryRewriteCoordinator) withLock(
 	shared bool,
 	label string,
 	fn func(context.Context) error,
-) (retErr error) {
+) error {
 	if c == nil || c.store == nil || c.store.pool == nil {
 		return fmt.Errorf("store: %s coordinator is not configured", label)
 	}
 	if fn == nil {
 		return fmt.Errorf("store: %s callback is nil", label)
 	}
+	// The issuing worker already owns a session for its entire sequential
+	// callback. Certificate recording and first-use CRL recovery both take
+	// shared history locks and then need a request connection to read state.
+	// Exclusive rewrites always acquire an independent session.
+	if fence, _ := ctx.Value(identityIssuanceFenceKey{}).(*identityIssuanceFence); shared && fence != nil {
+		return fence.withSession(ctx, c.store, func(conn *pgxpool.Conn) error {
+			return withHistoryLockOnSession(ctx, conn, key, true, label, fn)
+		})
+	}
 
 	conn, err := c.store.pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("store: acquire %s connection: %w", label, err)
 	}
-	locked := false
-	acquireUncertain := false
-	defer func() {
-		if acquireUncertain {
-			// QueryRow may return a canceled transport error after PostgreSQL
-			// granted a session lock but before we received the boolean. Never
-			// return that ambiguous session to the pool: the next borrower could
-			// inherit an exclusive grant and block every privacy reader.
-			if err := discardHistoryRewriteSession(conn); err != nil {
-				retErr = errors.Join(retErr, fmt.Errorf("store: discard ambiguous %s session: %w", label, err))
-			}
-			return
-		}
-		if !locked {
-			conn.Release()
-			return
-		}
-		if err := releaseHistoryRewriteLock(conn, key, shared); err != nil {
-			// Returning a session to the pool with a live advisory lock would make
-			// a future, unrelated borrower inherit the grant. Destroy the session
-			// instead; PostgreSQL releases every session lock when it closes.
-			closeErr := discardHistoryRewriteSession(conn)
-			unlockErr := err
-			if closeErr != nil {
-				unlockErr = errors.Join(unlockErr, fmt.Errorf("close poisoned history-lock session: %w", closeErr))
-			}
-			if retErr == nil {
-				retErr = fmt.Errorf("store: release %s: %w", label, unlockErr)
-			} else {
-				retErr = errors.Join(retErr, fmt.Errorf("store: release %s: %w", label, unlockErr))
-			}
-			return
-		}
-		conn.Release()
-	}()
+	defer conn.Release()
+	return withHistoryLockOnSession(ctx, conn, key, shared, label, fn)
+}
 
+// The caller owns the session and releases it after this lock has been removed.
+// Closing a poisoned session also releases any locks held by its outer owner.
+func withHistoryLockOnSession(ctx context.Context, conn *pgxpool.Conn, key int64, shared bool, label string, fn func(context.Context) error) (retErr error) {
 	var waitLimit time.Duration
 	if shared && key == HistoryRewriteOperationAdvisoryLockKey {
 		waitLimit, _ = ctx.Value(historyOperationWaitLimitContextKey{}).(time.Duration)
@@ -343,10 +323,15 @@ func (c *PostgresHistoryRewriteCoordinator) withLock(
 			// The last try answered false: this session holds nothing.
 			return fmt.Errorf("store: %s: %w", label, ErrPrivacyHistoryOperationActive)
 		}
-		acquireUncertain = true
-		return fmt.Errorf("store: acquire %s: %w", label, err)
+		// The server may have granted the lock before the response was lost.
+		// Close the raw session so its owner cannot reuse an uncertain grant.
+		return errors.Join(fmt.Errorf("store: acquire %s: %w", label, err), closeAdvisoryLockSession(conn))
 	}
-	locked = true
+	defer func() {
+		if err := releaseHistoryRewriteLock(conn, key, shared); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("store: release %s: %w", label, err), closeAdvisoryLockSession(conn))
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return context.Cause(ctx)
 	}

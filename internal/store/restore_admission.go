@@ -463,10 +463,7 @@ func (s *Store) withOwnerCommandProjectionActivity(ctx context.Context, lease *r
 		owner.projectionActivities[eventID] = operationID
 	} else if !exists {
 		operationID = uuid.NewString()
-		lease.mu.Lock()
-		err := s.withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID,
-			"projection", "command-apply", eventID, false)
-		lease.mu.Unlock()
+		err := lease.writeProjectionToken(ctx, tenantID, operationID, eventID, false)
 		if err != nil {
 			owner.mu.Unlock()
 			return RestoreActivityNoEffect(err) // the publication callback has not run
@@ -479,10 +476,7 @@ func (s *Store) withOwnerCommandProjectionActivity(ctx context.Context, lease *r
 	if !exists && errors.As(callbackErr, &noEffect) {
 		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		lease.mu.Lock()
-		settleErr := s.withRestoreActivityTokenTx(settleCtx, lease.conn, tenantID, operationID,
-			"projection", "command-apply", eventID, true)
-		lease.mu.Unlock()
+		settleErr := lease.writeProjectionToken(settleCtx, tenantID, operationID, eventID, true)
 		if settleErr != nil {
 			// The callback proved no effect, and that proof belongs to the ingress
 			// start too, so keep the classification; only this projection settle
@@ -835,16 +829,18 @@ func (s *Store) withRestoreActivitySession(ctx context.Context,
 		_ = discardHistoryRewriteSession(conn)
 		return err
 	}
+	lease := &restoreActivityLease{origin: s, conn: conn}
+	lease.active.Store(true)
 	defer func() {
+		lease.mu.Lock()
+		defer lease.mu.Unlock()
+		lease.active.Store(false)
 		if err := releaseHistoryRewriteLock(conn, restoreAdmissionSessionKey, true); err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("store: release restore activity admission: %w", err), discardHistoryRewriteSession(conn))
 		} else {
 			conn.Release()
 		}
 	}()
-	lease := &restoreActivityLease{origin: s, conn: conn}
-	lease.active.Store(true)
-	defer lease.active.Store(false)
 	return fn(context.WithValue(ctx, restoreActivityContextKey{}, lease), lease)
 }
 
@@ -884,7 +880,7 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 		companions = append(companions, restoreTokenRow{operationID: pre.operationID,
 			kind: "projection", lane: "command-apply"})
 	}
-	err := s.withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID, kind, lane, eventID, false, companions...)
+	err := withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID, kind, lane, eventID, false, companions...)
 	lease.mu.Unlock()
 	if err != nil {
 		return err
@@ -913,7 +909,7 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	if !lease.active.Load() {
 		return ErrRestoreAdmissionLost
 	}
-	if err := s.withRestoreActivityTokenTx(settleCtx, lease.conn, tenantID, operationID, kind, lane, eventID, true); err != nil {
+	if err := withRestoreActivityTokenTx(settleCtx, lease.conn, tenantID, operationID, kind, lane, eventID, true); err != nil {
 		// The outcome is proven; only recording it failed. Retry the exact
 		// settle so the start cannot block a restore or key rotation forever.
 		s.retryTokenSettle(tenantID, operationID, kind, lane, eventID)
@@ -960,7 +956,7 @@ func (s *Store) retryTokenSettle(tenantID, operationID, kind, lane, eventID stri
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			conn, err := s.restorePool.Acquire(ctx)
 			if err == nil {
-				err = s.withRestoreActivityTokenTx(ctx, conn, tenantID, operationID, kind, lane, eventID, true)
+				err = withRestoreActivityTokenTx(ctx, conn, tenantID, operationID, kind, lane, eventID, true)
 				conn.Release()
 			}
 			cancel()
@@ -975,19 +971,24 @@ func (s *Store) retryTokenSettle(tenantID, operationID, kind, lane, eventID stri
 // token start: same tenant and event, its own operation, kind and lane.
 type restoreTokenRow struct{ operationID, kind, lane string }
 
-func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Conn,
-	tenantID, operationID, kind, lane, eventID string, terminal bool, companions ...restoreTokenRow,
-) error {
-	// BEGIN, the shared commit lock and the statements that follow travel as one
-	// batch on a pooled session, in the order they always ran. COMMIT is sent
-	// only after the lease session has answered the liveness probe below, which
-	// is still the last check before it.
-	tx, err := s.acquireTenantConn(ctx)
-	if err != nil {
-		return err
+func (lease *restoreActivityLease) writeProjectionToken(ctx context.Context, tenantID, operationID, eventID string, terminal bool) error {
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	if !lease.active.Load() {
+		return ErrRestoreAdmissionLost
 	}
-	defer tx.Release()
-	defer rollbackSession(tx) // a no-op once the transaction has committed
+	return withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID, "projection", "command-apply", eventID, terminal)
+}
+
+func withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Conn,
+	tenantID, operationID, kind, lane, eventID string, terminal bool, companions ...restoreTokenRow,
+) (err error) {
+	// An event producer may already hold the last request connection. The
+	// restore session is locked by the caller, so it can own this independent
+	// transaction as well as the session lock. Losing it rolls back a pending
+	// token write. Check it immediately before COMMIT in both phases.
+	defer func() { err = restoreSessionError(conn, err) }()
+	defer rollbackSession(conn)
 	batch := &pgx.Batch{}
 	batch.Queue(`begin`)
 	batch.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
@@ -999,7 +1000,7 @@ func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Co
 			WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind=$3 AND lane=$4 AND event_id=$5 AND phase='started'`,
 			tenantID, operationID, kind, lane, eventID)
 		var rows int64
-		results := tx.SendBatch(ctx, batch)
+		results := conn.SendBatch(ctx, batch)
 		err := func() error {
 			for i := 0; i < 3; i++ {
 				if _, err := results.Exec(); err != nil {
@@ -1037,7 +1038,7 @@ func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Co
 				tenantID, extra.operationID, extra.kind, extra.lane, eventID)
 		}
 		var present bool
-		results := tx.SendBatch(ctx, batch)
+		results := conn.SendBatch(ctx, batch)
 		err := func() error {
 			for i := 0; i < 3; i++ {
 				if _, err := results.Exec(); err != nil {
@@ -1071,7 +1072,16 @@ func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Co
 	if _, err := conn.Exec(ctx, `SELECT 1`); err != nil {
 		return fmt.Errorf("%w: %v", ErrRestoreAdmissionLost, err)
 	}
-	return commitSession(ctx, tx)
+	return commitSession(ctx, conn)
+}
+
+// Losing the lease during any statement invalidates admission, including when
+// the backend disappears before the final liveness probe.
+func restoreSessionError(conn *pgxpool.Conn, err error) error {
+	if err != nil && conn.Conn().IsClosed() {
+		return errors.Join(ErrRestoreAdmissionLost, err)
+	}
+	return err
 }
 
 // BeginFullRestore commits a destination-local marker only after every active

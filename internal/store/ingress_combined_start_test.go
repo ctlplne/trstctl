@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -49,6 +50,55 @@ func ownerIngress(t *testing.T, s *store.Store, tenant string, fn func(owned con
 			return fn(owned, tx)
 		})
 	})
+}
+
+// The producer can already hold the last request connection when it appends.
+// The restore journal must still commit both starts before the callback and
+// preserve the separate ingress and command-projection settlements.
+func TestIngressWithLastRequestConnectionCommitsBothTokens(t *testing.T) {
+	observer := newStore(t)
+	s, err := store.Open(t.Context(), testDSN, store.WithPoolSizes(store.PoolSizes{Request: 1, Restore: 1}), store.WithAcquireTimeout(250*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const tenant = "49900000-0000-4000-8000-0000000000c8"
+	const eventID = "last-request-connection"
+	t.Cleanup(func() {
+		_, _ = observer.SystemPool().Exec(context.Background(), `DELETE FROM trstctl_recovery.event_ingress_journal WHERE tenant_id=$1 AND event_id=$2`, tenant, eventID)
+		_, _ = observer.SystemPool().Exec(context.Background(), `DELETE FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1 AND event_id=$2`, tenant, eventID)
+	})
+	checkPhases := func(ingress, projection string) {
+		t.Helper()
+		rows := tokenRows(t, observer, tenant, eventID)
+		if len(rows) != 2 || rows["ingress/event-append"] != ingress || rows["projection/command-apply"] != projection {
+			t.Fatalf("visible tokens %v; want ingress %q and projection %q", rows, ingress, projection)
+		}
+	}
+	err = ownerIngress(t, s, tenant, func(owned context.Context, tx pgx.Tx) error {
+		if err := s.WithRestoreEventIngress(owned, tenant, eventID, "tenant.registered", func(ingress context.Context) error {
+			checkPhases("started", "started")
+			if err := s.StageEventIngressProducer(ingress, store.EventIngressProducerCommitment{
+				TenantScope: tenant, EventID: eventID, EventType: "tenant.registered",
+				KeyID: "journal-test", MAC: make([]byte, 32),
+			}); err != nil {
+				return err
+			}
+			wire := strings.Repeat("a", 64)
+			if err := s.StageEventIngressCandidateWire(ingress, wire); err != nil {
+				return err
+			}
+			return s.VerifyEventIngressCanonical(ingress, wire, 7, false)
+		}); err != nil {
+			return err
+		}
+		checkPhases("terminal", "started")
+		return s.SettleCommandProjectionTx(owned, tx, tenant, eventID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPhases("terminal", "terminal")
 }
 
 func TestIngressStartCommitsIngressAndProjectionTokensInOneTransaction(t *testing.T) {

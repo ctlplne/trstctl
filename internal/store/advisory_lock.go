@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // WithPAMRecordingLock runs fn while holding a PostgreSQL advisory lock for one
@@ -21,7 +23,16 @@ func (s *Store) WithPAMRecordingLock(ctx context.Context, tenantID, sessionID st
 // (tenant, CA), so replicas generate that CA's CRL one at a time and never
 // allocate the same CRL number (C0468).
 func (s *Store) WithCRLGenerationLock(ctx context.Context, tenantID, caID string, fn func(context.Context) error) error {
-	return s.withAdvisoryKey(ctx, "crl-generation\x1f"+tenantID+"\x1f"+caID, fn)
+	key := "crl-generation\x1f" + tenantID + "\x1f" + caID
+	if fence, _ := ctx.Value(identityIssuanceFenceKey{}).(*identityIssuanceFence); fence != nil {
+		if fence.tenantID != tenantID {
+			return errors.New("store: CRL generation does not match the issuing tenant")
+		}
+		return fence.withSession(ctx, s, func(conn *pgxpool.Conn) error {
+			return withAdvisoryKeyOnSession(ctx, conn, key, fn)
+		})
+	}
+	return s.withAdvisoryKey(ctx, key, fn)
 }
 
 // WithFactoryDeviceLock runs fn while holding a PostgreSQL advisory lock for one
@@ -31,39 +42,34 @@ func (s *Store) WithFactoryDeviceLock(ctx context.Context, tenantID, batchID, se
 	return s.withAdvisoryKey(ctx, "factory-device\x1f"+tenantID+"\x1f"+batchID+"\x1f"+serial, fn)
 }
 
-func (s *Store) withAdvisoryKey(ctx context.Context, key string, fn func(context.Context) error) (retErr error) {
+func (s *Store) withAdvisoryKey(ctx context.Context, key string, fn func(context.Context) error) error {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("store: advisory lock connection: %w", err)
 	}
-	locked := false
-	defer func() {
-		if locked {
-			uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			var released bool
-			err := conn.QueryRow(uctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`,
-				key).Scan(&released)
-			cancel()
-			if err != nil || !released {
-				// Closing the session makes PostgreSQL drop the lock.
-				raw := conn.Hijack()
-				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = raw.Close(cctx)
-				ccancel()
-				retErr = errors.Join(retErr, errors.New("store: release advisory lock"))
-				return
-			}
-		}
-		conn.Release()
-	}()
+	defer conn.Release()
+	return withAdvisoryKeyOnSession(ctx, conn, key, fn)
+}
+
+func withAdvisoryKeyOnSession(ctx context.Context, conn *pgxpool.Conn, key string, fn func(context.Context) error) (retErr error) {
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, key); err != nil {
 		// The grant may have happened before the error: drop the session.
-		raw := conn.Hijack()
-		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = raw.Close(cctx)
-		cancel()
-		return fmt.Errorf("store: acquire advisory lock: %w", err)
+		return errors.Join(fmt.Errorf("store: acquire advisory lock: %w", err), closeAdvisoryLockSession(conn))
 	}
-	locked = true
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var released bool
+		err := conn.QueryRow(uctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&released)
+		if err != nil || !released {
+			retErr = errors.Join(retErr, errors.New("store: release advisory lock"), err, closeAdvisoryLockSession(conn))
+		}
+	}()
 	return fn(ctx)
+}
+
+func closeAdvisoryLockSession(conn *pgxpool.Conn) error {
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return conn.Conn().Close(closeCtx)
 }

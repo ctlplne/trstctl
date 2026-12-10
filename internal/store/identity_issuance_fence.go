@@ -31,6 +31,27 @@ func (s *Store) IdentityIssuanceFenceHeld(ctx context.Context, tenantID, identit
 	return fence != nil && fence.active.Load() && fence.store == s && fence.tenantID == tenantID && fence.identityID == identityID
 }
 
+// withSession borrows the issuing worker's session for a nested lock. If
+// PostgreSQL loses that session, none of its advisory grants still protects
+// the callback. The identity owner serializes use of the connection.
+func (f *identityIssuanceFence) withSession(ctx context.Context, s *Store, fn func(*pgxpool.Conn) error) error {
+	if f.store != s || !f.active.Load() {
+		return errors.New("store: identity issuance session has ended or belongs to another store")
+	}
+	if err := ctx.Err(); err != nil {
+		return context.Cause(ctx)
+	}
+	defer func() {
+		if f.conn.Conn().IsClosed() {
+			f.active.Store(false)
+			if service, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence); service != nil && service.conn == f.conn {
+				service.active.Store(false)
+			}
+		}
+	}()
+	return fn(f.conn)
+}
+
 // WithIdentityIssuanceFence orders signing and accepted revocation across
 // replicas. Contention refuses promptly; a slow issuer does not hold waiting
 // database transactions. The callback must perform its commands sequentially.

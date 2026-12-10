@@ -852,7 +852,10 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 				return &TransitionError{IdentityID: identityID, From: State(locked.Status), To: to}
 			}
 			if !terminal {
-				if _, _, found, err := o.store.IdentityTerminalState(ctx, tenantID, identityID); err != nil {
+				// A revoke or retire claim can commit independently of this
+				// transaction. Read its receipt in a fresh snapshot, even if
+				// the producer holds the last request connection.
+				if _, _, found, err := o.store.IdentityTerminalState(store.WithBookkeepingPool(ctx), tenantID, identityID); err != nil {
 					return err
 				} else if found {
 					return fmt.Errorf("%w: identity has terminal authority", store.ErrIdempotencyConflict)

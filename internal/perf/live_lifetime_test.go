@@ -109,6 +109,30 @@ func TestLiveIssuanceWaitsForItsOwnCompletedCertificate(t *testing.T) {
 	}
 }
 
+// A producer may hold the last available request connection when it records
+// an event. Its independent journal and terminal-command checks must still
+// let the request reach a delivered certificate.
+func TestLiveIssuanceWithOneAvailableRequestConnection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	stack, err := startLiveEvalStack(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stack.Close()
+	pool := stack.store.SystemPool()
+	for range pool.Config().MaxConns - 1 {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+	}
+	if err := stack.issueOverServedAPI(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLiveReadsRequireTheCompleteServedBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "128")

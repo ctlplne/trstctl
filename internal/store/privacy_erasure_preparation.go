@@ -684,34 +684,29 @@ func (s *Store) WithPrivacyRecoveryBarrier(
 	if fn == nil {
 		return errors.New("store: privacy recovery barrier callback is nil")
 	}
-	if lease, ok := ctx.Value(privacyReadModelBarrierContextKey{}).(*privacyReadModelBarrierLease); ok &&
-		lease.acquire(s) {
-		defer lease.release()
-		if err := ctx.Err(); err != nil {
-			return context.Cause(ctx)
-		}
-		active, err := s.hasPrivacySubjectErasurePreparation(ctx, tenantID)
+	checkPreparation := func(readCtx context.Context) error {
+		active, err := s.hasPrivacySubjectErasurePreparation(readCtx, tenantID)
 		if err != nil {
 			return err
 		}
 		if active {
 			return ErrPrivacySubjectErasurePreparationActive
 		}
-		return fn(ctx)
+		return fn(readCtx)
 	}
-	return NewHistoryRewriteCoordinator(s).withLock(
-		ctx, HistoryRewriteOperationAdvisoryLockKey, true, label,
-		func(barrierCtx context.Context) error {
-			active, err := s.hasPrivacySubjectErasurePreparation(barrierCtx, tenantID)
-			if err != nil {
-				return err
-			}
-			if active {
-				return ErrPrivacySubjectErasurePreparationActive
-			}
-			return fn(barrierCtx)
-		},
-	)
+	if lease, ok := ctx.Value(privacyReadModelBarrierContextKey{}).(*privacyReadModelBarrierLease); ok &&
+		lease.acquire(s) {
+		defer lease.release()
+		if err := ctx.Err(); err != nil {
+			return context.Cause(ctx)
+		}
+		return checkPreparation(ctx)
+	}
+	if fence, _ := ctx.Value(identityIssuanceFenceKey{}).(*identityIssuanceFence); fence != nil &&
+		(fence.store != s || fence.tenantID != tenantID || !fence.active.Load()) {
+		return errors.New("store: privacy recovery requires a live issuance fence for the same tenant")
+	}
+	return NewHistoryRewriteCoordinator(s).withLock(ctx, HistoryRewriteOperationAdvisoryLockKey, true, label, checkPreparation)
 }
 
 // WithPrivacyHistoryProjection keeps the history operation and generation

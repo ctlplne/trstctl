@@ -71,10 +71,10 @@ type Store struct {
 	// touches it, so a tenant burst that saturates the request pool cannot starve
 	// the tail into a retry loop that reports the projection as failed (DP2-056).
 	reservedPool *pgxpool.Pool
-	// bookkeepingPool carries only the idempotency claim/record/release
-	// statements (WithBookkeepingPool). They are tiny transactions whose failure
-	// walls a completed command as indeterminate, so they must not compete with
-	// the commands themselves for request-pool headroom (DP2-060).
+	// bookkeepingPool carries idempotency claim, record and release statements
+	// plus the indexed terminal-command check during an identity transition.
+	// These short transactions can need a fresh snapshot or durable receipt
+	// while the producer still holds a request connection (DP2-060).
 	bookkeepingPool *pgxpool.Pool
 	// lockPool holds only the session connections that carry the projection
 	// advisory lock (WithProjectionLock). A command waiting for that lock must not
@@ -510,8 +510,8 @@ type reservedPoolKey struct{}
 type bookkeepingPoolKey struct{}
 
 // WithBookkeepingPool marks ctx so the store serves its transactions from the
-// idempotency bookkeeping pool. Only the claim/record/release statements of the
-// idempotency protocol opt in; the commands they bracket keep the request pool.
+// bookkeeping pool for short receipt operations. The command itself keeps
+// the request pool, including its event and outbox transaction.
 func WithBookkeepingPool(ctx context.Context) context.Context {
 	return context.WithValue(ctx, bookkeepingPoolKey{}, true)
 }

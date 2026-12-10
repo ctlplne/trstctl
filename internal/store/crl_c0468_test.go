@@ -5,12 +5,45 @@ package store_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/store"
 )
+
+func TestFirstIssuanceUsesSameCRLGenerationLockAsAnotherReplica(t *testing.T) {
+	worker := newStore(t)
+	peer := openHistoryRewritePeer(t)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	const identityID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	const caID = "46800000-0000-4000-8000-000000000001"
+	err := worker.WithIdentityIssuanceFence(ctx, tenantA, identityID, func(fenced context.Context) error {
+		return worker.WithCRLGenerationLock(fenced, tenantA, caID, func(context.Context) error {
+			wait, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+			defer cancel()
+			refuse := func(context.Context) error {
+				t.Error("second generator entered the same tenant and CA")
+				return nil
+			}
+			if err := peer.WithCRLGenerationLock(wait, tenantA, caID, refuse); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("concurrent generation returned %v", err)
+			}
+			if err := worker.WithCRLGenerationLock(fenced, tenantB, caID, refuse); err == nil {
+				t.Fatal("issuer used its session for a different tenant")
+			}
+			return peer.WithCRLGenerationLock(ctx, tenantB, caID, func(context.Context) error { return nil })
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.WithCRLGenerationLock(ctx, tenantA, caID, func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("another replica could not generate the next CRL: %v", err)
+	}
+}
 
 // C0468: a different CRL at an already published number never replaces it,
 // the identical one replays cleanly, and the generation lock admits one holder
