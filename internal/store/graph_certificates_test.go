@@ -104,6 +104,12 @@ func TestGraphCertificatePageSelectsCustodyAndRequestedEvidence(t *testing.T) {
 			t.Fatalf("out-of-order, duplicate or foreign certificate %s at %d", c.ID, i)
 		}
 	}
+	for _, limit := range []int{255, 256, 257, 512, 513} {
+		page, err := st.GraphCertificatesPage(ctx, tenantA, store.ZeroUUID, limit, false, false)
+		if err != nil || !reflect.DeepEqual(page, inventory[:limit]) {
+			t.Fatalf("page of %d differs from the ordered inventory: %v", limit, err)
+		}
+	}
 	evidence, err := st.GraphCertificates(ctx, tenantA, true, true)
 	if err != nil || len(evidence) != len(inventory) {
 		t.Fatalf("read complete certificate evidence: rows=%d want=%d err=%v", len(evidence), len(inventory), err)

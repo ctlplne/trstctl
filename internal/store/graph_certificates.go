@@ -54,12 +54,12 @@ func (s *Store) graphCertificates(ctx context.Context, tenantID, after string, l
 }
 
 func collectGraphCertificates(rows pgx.Rows) ([]GraphCertificate, error) {
-	var certificates []GraphCertificate
+	var certificates graphRows[GraphCertificate]
 	var c GraphCertificate
 	_, err := pgx.ForEachRow(rows, []any{&c.ID, &c.Subject, &c.Fingerprint, &c.Issuer, &c.Serial, &c.Status, &c.OwnerID,
 		&c.DeploymentLocation, &c.KeyOrigin, &c.KeyStorage, &c.KeyExportable, &c.KeyGeneratedBy,
 		&c.NotAfter, &c.CertificateDER, &c.BrokerIssuance}, func() error {
-		certificates = append(certificates, c)
+		certificates.add(c)
 		// The next scan owns its nullable evidence and byte slices.
 		c = GraphCertificate{}
 		return nil
@@ -67,7 +67,7 @@ func collectGraphCertificates(rows pgx.Rows) ([]GraphCertificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	return certificates, nil
+	return certificates.rows(), nil
 }
 
 // GraphOwner and GraphDeploymentTarget carry the attributes the graph publishes.

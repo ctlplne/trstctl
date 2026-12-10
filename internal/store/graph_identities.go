@@ -36,7 +36,7 @@ func listGraphIdentitiesTx(ctx context.Context, tx pgx.Tx, tenantID string) ([]G
 	if err != nil {
 		return nil, err
 	}
-	identities := []GraphIdentity{}
+	identities := graphRows[GraphIdentity]{tail: []GraphIdentity{}}
 	var identity GraphIdentity
 	var attributes []byte
 	_, err = pgx.ForEachRow(rows, []any{&identity.ID, &identity.Kind, &identity.Name, &identity.OwnerID,
@@ -48,7 +48,7 @@ func listGraphIdentitiesTx(ctx context.Context, tx pgx.Tx, tenantID string) ([]G
 			}
 			identity.ResourceRefs = refs
 		}
-		identities = append(identities, identity)
+		identities.add(identity)
 		// The SQL NULL for a row with no deployment attributes must leave
 		// its resource list empty, even after a row that supplied one.
 		identity = GraphIdentity{}
@@ -57,7 +57,7 @@ func listGraphIdentitiesTx(ctx context.Context, tx pgx.Tx, tenantID string) ([]G
 	if err != nil {
 		return nil, err
 	}
-	return identities, nil
+	return identities.rows(), nil
 }
 
 func graphIdentityResourceRefs(attributes []byte) ([]string, error) {
