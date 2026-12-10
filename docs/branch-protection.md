@@ -122,7 +122,9 @@ To run the full endurance check on the current `main` commit, use
 `gh workflow run ci.yml --ref main -f release_gates=true`. GitHub records the
 selected commit on the CI run. The hosted service issues 160 certificates in
 each of 480 windows and the analyzer checks the complete series. A manual
-run with the option omitted uses 24 windows of eight issuances each.
+run with the option omitted uses 24 windows of eight issuances each. The full
+manual run has its own queue for each Git ref, so a new push can proceed while
+the selected commit finishes qualification.
 
 `definition of done / arm64 proof profile` runs on every push, on GitHub's native
 `ubuntu-24.04-arm` runner: `make dod-gate-arm64` proves the managed-key production

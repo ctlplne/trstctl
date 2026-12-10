@@ -51,8 +51,10 @@ env:
 # one and a started run is never thrown away.
 # Scheduled (nightly) runs have their own group, so a nightly and a push run never
 # cancel or replace each other (owner decision 2026-11-02).
+# An explicit full endurance dispatch also needs a pending slot of its own.
+# Otherwise a push while the previous CI is running can displace the request.
 concurrency:
-  group: ci-${{ github.event_name == 'schedule' && 'schedule-' || '' }}${{ github.ref }}
+  group: ci-${{ github.event_name == 'schedule' && 'schedule-' || github.event_name == 'workflow_dispatch' && inputs.release_gates && 'full-release-' || '' }}${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every actions/setup-go step sets GOTOOLCHAIN=local for itself only: setup-go

@@ -367,7 +367,8 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 // nightly and a push run never cancel each other. Since 2026-12-07 only pull
 // request runs are cancelled by a newer run: a push to main never cancels a run
 // that has started (GitHub keeps only the newest pending run), so the newest
-// commit on main always reaches a verdict.
+// commit on main always reaches a verdict. A manually requested full endurance
+// run also needs its own pending slot while the ordinary push gate runs.
 func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
 	var wf struct {
 		Concurrency struct {
@@ -378,8 +379,8 @@ func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/ci.yml")), &wf); err != nil {
 		t.Fatalf("parse .github/workflows/ci.yml: %v", err)
 	}
-	if want := "ci-${{ github.event_name == 'schedule' && 'schedule-' || '' }}${{ github.ref }}"; wf.Concurrency.Group != want {
-		t.Errorf("ci.yml concurrency group is %q, want %q: scheduled runs need a group of their own", wf.Concurrency.Group, want)
+	if want := "ci-${{ github.event_name == 'schedule' && 'schedule-' || github.event_name == 'workflow_dispatch' && inputs.release_gates && 'full-release-' || '' }}${{ github.ref }}"; wf.Concurrency.Group != want {
+		t.Errorf("ci.yml concurrency group is %q, want %q: pushes, nightly runs and full manual qualifications need independent pending slots", wf.Concurrency.Group, want)
 	}
 	if want := "${{ github.event_name == 'pull_request' }}"; wf.Concurrency.CancelInProgress != want {
 		t.Errorf("ci.yml cancel-in-progress is %q, want %q: only pull request runs are cancelled; a started run on main or the nightly schedule is never cancelled", wf.Concurrency.CancelInProgress, want)
