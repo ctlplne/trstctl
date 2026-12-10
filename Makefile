@@ -253,6 +253,7 @@ test: ## Run all tests (race + coverage) and enforce the coverage minimum
 
 .PHONY: test-selftests
 test-selftests: ## The test lanes' own self-tests (server slices, package shards, live baseline)
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/clusterfuzz_artifacts_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/server-test-shards_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/demo-seed-convergence_test.py
 	@bash scripts/ci/seed-bundled-pg-archive_selftest.sh

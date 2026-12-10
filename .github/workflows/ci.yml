@@ -2215,10 +2215,27 @@ jobs:
           # runs could select by name (C0189); only push/schedule runs upload.
           upload-build: ${{ github.event_name != 'pull_request' }}
 
+      # The API client runs with the action's credentials. A PR must use the
+      # base revision's client, even when it changes this file in its checkout.
+      - name: Read the artifact client from the trusted revision
+        id: artifact-client
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLIENT_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          client_dir=$(mktemp -d "$GITHUB_WORKSPACE/.artifact-client.XXXXXXXX")
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/scripts/ci/clusterfuzz_artifacts.py?ref=$CLIENT_SHA" > "$client_dir/client.py"
+          echo "directory=/github/workspace/${client_dir##*/}" >> "$GITHUB_OUTPUT"
+
       - name: Run ClusterFuzzLite fuzzers (address)
         id: cflite-run
         uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
+          entrypoint: python3
+          args: -I ${{ steps.artifact-client.outputs.directory }}/client.py
           github-token: ${{ secrets.GITHUB_TOKEN }}
           language: go
           sanitizer: address
@@ -2288,6 +2305,8 @@ jobs:
       - name: Record coverage for code-change fuzzing
         uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
+          entrypoint: python3
+          args: -I /github/workspace/scripts/ci/clusterfuzz_artifacts.py
           github-token: ${{ secrets.GITHUB_TOKEN }}
           language: go
           sanitizer: coverage
