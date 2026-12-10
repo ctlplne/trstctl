@@ -71,8 +71,8 @@ if (-not $LifecycleChild) {
 
 $serviceName = 'trstctl-agent'
 $stateDirectory = Join-Path $env:ProgramData 'trstctl'
-$tokenPath = Join-Path $stateDirectory 'bootstrap-token.txt'
-$caPath = Join-Path $stateDirectory 'ca-bundle.pem'
+$tokenPath = Join-Path $stateDirectory 'bootstrap token.txt'
+$caPath = Join-Path $stateDirectory 'ca bundle.pem'
 $installedExe = Join-Path $env:ProgramFiles 'trstctl\trstctl-agent.exe'
 $sink = $null
 $testCertificate = $null
@@ -200,6 +200,10 @@ function Assert-ServiceContract {
     if ($service.PathName -match 'qa-bootstrap-token-file-only') {
         throw "${Stage}: bootstrap token value leaked into the service command line"
     }
+    if ($service.PathName -notmatch [regex]::Escape("--bootstrap-token-file `"$tokenPath`"") -or
+        $service.PathName -notmatch [regex]::Escape("--ca-bundle `"$caPath`"")) {
+        throw "${Stage}: the registered service did not preserve both file paths as individual arguments"
+    }
     # A repair takes no properties from its command line; the remembered
     # settings must keep the enrollment URL and server in the arguments.
     if ($service.PathName -notmatch [regex]::Escape('--enroll-url https://127.0.0.1:18443') -or
@@ -268,7 +272,7 @@ try {
     Assert-ServiceContract -Stage '02-scm-stop-start'
 
     Start-LifecyclePhase '03-repair-prior'
-    Invoke-Msi -Arguments "/fa `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '03-repair-prior' | Out-Null
+    Invoke-Msi -Arguments "/fa `"$PriorMsi`" /qn /norestart" -ReceiptName '03-repair-prior' | Out-Null
     Start-LifecyclePhase '03-verify-repair'
     Assert-ServiceContract -Stage '03-repaired-prior'
 

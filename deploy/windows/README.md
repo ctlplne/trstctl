@@ -92,6 +92,7 @@ the file must be owned by the service account, Local System or Administrators,
 and no other account may be able to write to, delete from or re-permission the
 directories above it.
 
+The MSI preserves spaces in the configured CA bundle and bootstrap token file paths when it registers the service.
 The installer remembers these settings under `HKLM\Software\trstctl\agent` (the
 token file's path, never the token), because a repair (`msiexec /f`) takes no
 properties from its command line: a repair or a later upgrade re-registers the

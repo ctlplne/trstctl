@@ -420,7 +420,7 @@ func TestOPS008DeploymentStrengthGuardsStayWired(t *testing.T) {
 	requireTestDeclares(t, root, filepath.Join("deploy", "windows", "windows_test.go"), "TestAgentBootstrapWindowsDocsUseTokenFile")
 	requireFileContains(t, root, filepath.Join("deploy", "windows", "trstctl-agent.wxs"),
 		"BOOTSTRAPTOKENFILE",
-		"--bootstrap-token-file [BOOTSTRAPTOKENFILE]")
+		"--bootstrap-token-file &quot;[BOOTSTRAPTOKENFILE]&quot;")
 
 	// The shared deploycheck pattern itself must stay alive: manifest flags are
 	// reconciled against binary --help, TRSTCTL_* env keys against the config loader,

@@ -101,7 +101,7 @@
                         Start="auto"
                         ErrorControl="normal"
                         Account="LocalSystem"
-                        Arguments="--service=run --enroll-url [ENROLLURL] --bootstrap-token-file [BOOTSTRAPTOKENFILE] --ca-bundle [CABUNDLE] --server [SERVER] --server-name [SERVERNAME] --name [ComputerName] --key [CommonAppDataFolder]trstctl\agent.key --cert [CommonAppDataFolder]trstctl\agent.crt">
+                        Arguments="--service=run --enroll-url [ENROLLURL] --bootstrap-token-file &quot;[BOOTSTRAPTOKENFILE]&quot; --ca-bundle &quot;[CABUNDLE]&quot; --server [SERVER] --server-name [SERVERNAME] --name [ComputerName] --key &quot;[CommonAppDataFolder]trstctl\agent.key&quot; --cert &quot;[CommonAppDataFolder]trstctl\agent.crt&quot;">
           <ServiceConfig Id="AgentFailureClassification"
                          FailureActionsWhen="failedToStopOrReturnedError"
                          OnInstall="yes"
