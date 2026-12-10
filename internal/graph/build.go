@@ -77,8 +77,6 @@ type PAMTargetRef struct {
 
 // BuildWith is Build with options.
 func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts BuildOptions) (*Graph, error) {
-	g := New()
-
 	findings, err := allDiscoveryFindings(ctx, st, tenantID)
 	if err != nil {
 		return nil, err
@@ -94,6 +92,13 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 	if err != nil {
 		return nil, err
 	}
+	issuerByName := make(map[string]string, len(inventory.Issuers))
+	for _, issuer := range inventory.Issuers {
+		issuerByName[issuer.Name] = issuerID(issuer.ID)
+	}
+	nodes := len(inventory.Owners) + len(inventory.Issuers) + len(inventory.Targets) +
+		len(inventory.Identities) + len(inventory.Certificates)
+	g := newGraph(nodes, inventoryEdgeCapacity(&inventory, issuerByName))
 
 	ownerByName := make(map[string]string, len(inventory.Owners))
 	for _, o := range inventory.Owners {
@@ -112,7 +117,6 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		ownerByName[o.Name] = o.ID
 	}
 
-	issuerByName := make(map[string]string, len(inventory.Issuers)) // issuer name → node ID
 	issuerAnchors := newIssuerAnchorIndex(inventory.Issuers)
 	for _, is := range inventory.Issuers {
 		nid := issuerID(is.ID)
@@ -129,7 +133,6 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 			Name:  is.Name,
 			Attrs: attrs,
 		})
-		issuerByName[is.Name] = nid
 	}
 
 	// Deployment targets first, so their richer attributes win over the bare
@@ -350,6 +353,36 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		}
 	}
 	return g, nil
+}
+
+// Reserve space for relationships present in this snapshot. A large import
+// of unowned certificates can have no edges, while the same number of issued
+// certificates can have several each. AddEdge still decides which edges exist.
+func inventoryEdgeCapacity(inventory *store.GraphCredentialInventory, issuerByName map[string]string) int {
+	edges := len(inventory.Bindings)
+	for i := range inventory.Identities {
+		identity := &inventory.Identities[i]
+		if identity.OwnerID != "" {
+			edges++
+		}
+		if identity.IssuerID != nil {
+			edges++
+		}
+		edges += len(identity.ResourceRefs)
+	}
+	for i := range inventory.Certificates {
+		cert := &inventory.Certificates[i]
+		if cert.OwnerID != nil {
+			edges++
+		}
+		if cert.DeploymentLocation != "" {
+			edges++
+		}
+		if _, known := issuerByName[cert.Issuer]; known {
+			edges++
+		}
+	}
+	return edges
 }
 
 // agentFindingEvidence caches the tenant-scoped source/run joins needed for

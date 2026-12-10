@@ -161,11 +161,16 @@ type relationship struct {
 
 // New returns an empty graph.
 func New() *Graph {
+	return newGraph(0, 0)
+}
+
+func newGraph(nodes, edges int) *Graph {
 	return &Graph{
-		nodes: map[string]Node{},
+		nodes: make(map[string]Node, nodes),
 		out:   map[string][]int{},
 		in:    map[string][]int{},
-		seen:  map[relationship]int{},
+		seen:  make(map[relationship]int, edges),
+		edges: make([]Edge, 0, edges),
 	}
 }
 
