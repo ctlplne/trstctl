@@ -102,7 +102,7 @@ func (c *ListingCache) Build(ctx context.Context, st *store.Store, tenantID stri
 	if data.Reused {
 		references = entry.references
 	} else {
-		base := makeExportBase(&data.Inventory)
+		base := makeExportBase(&data.Inventory, newListingGraph)
 		target = base.g
 		references = base.exportReferences
 		certificates = data.Inventory.Certificates
@@ -115,7 +115,7 @@ func (c *ListingCache) Build(ctx context.Context, st *store.Store, tenantID stri
 		}
 	}
 	if entry != nil {
-		target = New()
+		target = newListingGraph(0, 0)
 		target.baseInventory = &entry.index
 	}
 	if err := addExportEvidence(ctx, st, tenantID, opts, findings, target, certificates, references); err != nil {

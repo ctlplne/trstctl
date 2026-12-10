@@ -170,10 +170,17 @@ func New() *Graph {
 }
 
 func newGraph(nodes, edges int) *Graph {
+	g := newListingGraph(nodes, edges)
+	g.in = make(map[string][]int)
+	return g
+}
+
+// A complete HTTP listing writes edges in order and enriches outgoing
+// relationships. Only traversal queries need a reverse index.
+func newListingGraph(nodes, edges int) *Graph {
 	return &Graph{
 		nodes: make(map[string]Node, nodes),
 		out:   map[string][]int{},
-		in:    map[string][]int{},
 		seen:  make(map[relationship]int, edges),
 		edges: make([]Edge, 0, edges),
 	}
@@ -253,7 +260,9 @@ func (g *Graph) AddEdge(e Edge) {
 	g.seen[key] = at
 	g.edges = append(g.edges, e)
 	g.out[e.From] = append(g.out[e.From], at)
-	g.in[e.To] = append(g.in[e.To], at)
+	if g.in != nil {
+		g.in[e.To] = append(g.in[e.To], at)
+	}
 }
 
 // adjacentEdges copies a neighbor list for traversals that sort their own view.

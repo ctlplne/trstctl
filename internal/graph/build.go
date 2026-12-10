@@ -85,7 +85,7 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 	if err != nil {
 		return nil, err
 	}
-	base := makeExportBase(&inventory)
+	base := makeExportBase(&inventory, newGraph)
 	err = addExportEvidence(ctx, st, tenantID, opts, findings, base.g, inventory.Certificates, base.exportReferences)
 	if err != nil {
 		return nil, err
@@ -114,14 +114,14 @@ type exportReferences struct {
 	anchors     issuerAnchorIndex
 }
 
-func makeExportBase(inventory *store.GraphCredentialInventory) exportBase {
+func makeExportBase(inventory *store.GraphCredentialInventory, createGraph func(int, int) *Graph) exportBase {
 	issuerByName := make(map[string]string, len(inventory.Issuers))
 	for _, issuer := range inventory.Issuers {
 		issuerByName[issuer.Name] = issuerID(issuer.ID)
 	}
 	nodes := len(inventory.Owners) + len(inventory.Issuers) + len(inventory.Targets) +
 		len(inventory.Identities) + len(inventory.Certificates)
-	g := newGraph(nodes, inventoryEdgeCapacity(inventory, issuerByName))
+	g := createGraph(nodes, inventoryEdgeCapacity(inventory, issuerByName))
 
 	ownerByName := make(map[string]string, len(inventory.Owners))
 	for _, o := range inventory.Owners {
