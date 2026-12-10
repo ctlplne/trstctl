@@ -8,6 +8,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_gates:
+        description: Run the full 480-window release endurance test
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       # The release workflow sets this so the load-sensitive gates (captured
@@ -1741,15 +1746,13 @@ jobs:
     name: captured soak / leak gate
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates
     runs-on: ubuntu-latest
-    # Nightly runs the REAL multi-hour sustained-load soak (OPS-SOAK-REAL-001);
-    # workflow_dispatch keeps the short profile for on-demand smoke.
+    # Nightly, release and explicitly requested manual runs use the full soak.
     timeout-minutes: 180
     env:
       SOAK_CAPTURE_PROFILE: nightly-captured-soak
-      # 480 x 15s = 2h of real sustained load on the nightly schedule and in a
-      # release (OPS-SOAK-REAL-001). Inside a called workflow github.event_name
-      # is the caller's event (push), so a release is told apart by
-      # inputs.release_gates; dispatch keeps the 6-minute smoke shape.
+      # Each full run takes at least two hours. A release caller sets
+      # release_gates because its event is a tag push. Manual CI uses
+      # the same input to request full length and defaults to six minutes.
       SOAK_CAPTURE_SAMPLES: ${{ (github.event_name == 'schedule' || inputs.release_gates) && '480' || '24' }}
       SOAK_CAPTURE_STEP_SECONDS: "15"
       SOAK_CAPTURE_LOAD_SAMPLES: ${{ (github.event_name == 'schedule' || inputs.release_gates) && '160' || '8' }}

@@ -43,8 +43,17 @@ var jobNameRe = regexp.MustCompile(`(?m)^    name:\s*(.+?)\s*$`)
 // no per-change job may stand in for them by reading another commit's run.
 func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	var workflow struct {
+		On struct {
+			Dispatch struct {
+				Inputs map[string]struct {
+					Type    string `yaml:"type"`
+					Default *bool  `yaml:"default"`
+				} `yaml:"inputs"`
+			} `yaml:"workflow_dispatch"`
+		} `yaml:"on"`
 		Jobs map[string]struct {
-			If string `yaml:"if"`
+			If  string            `yaml:"if"`
+			Env map[string]string `yaml:"env"`
 		} `yaml:"jobs"`
 	}
 	ci := read(t, "../.github/workflows/ci.yml")
@@ -52,6 +61,21 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates"
+	manual := workflow.On.Dispatch.Inputs
+	full := manual["release_gates"]
+	if full.Type != "boolean" || full.Default == nil || *full.Default {
+		t.Fatal("manual CI must offer the full endurance profile and default to the short profile")
+	}
+	if _, ok := manual["release_gates_only"]; ok {
+		t.Fatal("manual endurance qualification must retain the complete CI suite")
+	}
+	env := workflow.Jobs["captured-soak"].Env
+	const shape = "${{ (github.event_name == 'schedule' || inputs.release_gates) && '%s' || '%s' }}"
+	if env["SOAK_CAPTURE_SAMPLES"] != fmt.Sprintf(shape, "480", "24") ||
+		env["SOAK_CAPTURE_LOAD_SAMPLES"] != fmt.Sprintf(shape, "160", "8") ||
+		env["SOAK_CAPTURE_STEP_SECONDS"] != "15" {
+		t.Fatalf("unexpected hosted endurance profile: %v", env)
+	}
 	for _, id := range []string{"captured-soak", "spine-burst", "perf-live"} {
 		job, ok := workflow.Jobs[id]
 		if !ok {
