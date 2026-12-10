@@ -6,7 +6,7 @@
 param(
     [Parameter(Mandatory)][string]$Phase,
     [string]$EvidenceDirectory = (Join-Path $env:RUNNER_TEMP 'windows-msi-lifecycle'),
-    [ValidateSet('service-stop', 'file-copy', 'service-start')][string]$RepairOperation
+    [ValidateSet('service-stop', 'install-files', 'file-copy', 'service-start')][string]$RepairOperation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +20,7 @@ if ($RepairOperation -and $Phase -ne '03-repair-prior') { throw 'A repair operat
 # execution record says it reached the stop, copy or start of this agent.
 $repairPattern = switch ($RepairOperation) {
     'service-stop'  { 'ServiceControl\(,Name=trstctl-agent,Action=2,Wait=1[,)]' }
+    'install-files' { 'ActionStart\(Name=InstallFiles[,)]' }
     'file-copy'     { 'FileCopy\([^\r\n]*,SourceCabKey=AgentExe,DestName=trstctl-agent\.exe[,)]' }
     'service-start' { 'ServiceControl\(,Name=trstctl-agent,Action=1,Wait=1[,)]' }
 }
@@ -50,7 +51,7 @@ $resultPath = Join-Path $EvidenceDirectory 'worker-result.txt'
 $next = if ($index + 1 -lt $phases.Count) { Join-Path $EvidenceDirectory ('ready-' + $phases[$index + 1]) }
 $grant = Join-Path $EvidenceDirectory "allow-$Phase"
 if (-not [IO.File]::Exists($grant)) { [IO.File]::WriteAllText($grant, '') }
-# The three observations and the final wait share the original phase deadline.
+# The repair observations and the final wait share the original phase deadline.
 $age = [DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($grant)
 $budget = [TimeSpan]::FromMinutes(15) - [TimeSpan]::FromMilliseconds([Math]::Max(0, $age.TotalMilliseconds))
 $clock = [Diagnostics.Stopwatch]::StartNew()

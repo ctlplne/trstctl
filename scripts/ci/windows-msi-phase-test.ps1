@@ -32,6 +32,7 @@ try {
             $prefix = 'MSI (s) (D0:C8) [20:39:05:060]: Executing op: '
             foreach ($item in @(
                 @('service-stop', 'ServiceControl(,Name=trstctl-agent,Action=2,Wait=1,)'),
+                @('install-files', 'ActionStart(Name=InstallFiles,Description=Copying files,)'),
                 @('file-copy', 'FileCopy(SourceName=short.exe|trstctl-agent.exe,SourceCabKey=AgentExe,DestName=trstctl-agent.exe,)'),
                 @('service-start', 'ServiceControl(,Name=trstctl-agent,Action=1,Wait=1,)')
             )) {
@@ -82,7 +83,7 @@ try {
         $drained = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 3000)
         foreach ($phase in ($phases | Select-Object -Skip 1)) {
             if ($phase -eq '03-repair-prior') {
-                foreach ($op in @('service-stop', 'file-copy', 'service-start')) {
+                foreach ($op in @('service-stop', 'install-files', 'file-copy', 'service-start')) {
                     & $phaseScript -Phase $phase -EvidenceDirectory $success -RepairOperation $op
                     [IO.File]::WriteAllText((Join-Path $success "observed-$op"), '')
                 }
@@ -116,6 +117,15 @@ try {
     try { & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'service-stop' }
     catch { $refused = $_.Exception.Message -match 'without the native service-stop record' }
     if (-not $refused) { throw 'a log without the native agent stop satisfied the repair observation' }
+    # Scheduling InstallFiles is distinct from executing it on the installer server.
+    @('Action start 20:39:06: InstallFiles.',
+      'MSI (c) (D0:C8) [20:39:06:060]: Executing op: ActionStart(Name=InstallFiles,)',
+      'MSI (s) (D0:C8) [20:39:06:060]: Executing op: ActionStart(Name=InstallFilesExtra,)') |
+        Set-Content -LiteralPath (Join-Path $success '03-repair-prior.log') -Encoding Unicode
+    $refused = $false
+    try { & $phaseScript -Phase '03-repair-prior' -EvidenceDirectory $success -RepairOperation 'install-files' }
+    catch { $refused = $_.Exception.Message -match 'without the native install-files record' }
+    if (-not $refused) { throw 'the foreground accepted an unrelated or scheduled file install action' }
     if ((Get-Content (Join-Path $success 'executed')) -join ',' -ne ($phases -join ',')) {
         throw 'the coordinated run omitted or reordered installer work'
     }

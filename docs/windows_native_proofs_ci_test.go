@@ -340,7 +340,7 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current", "07-verify-removal", "07-cleanup"}
 	var seen []string
 	var repairOperations []string
-	wantRepairOperations := []string{"service-stop", "file-copy", "service-start"}
+	wantRepairOperations := []string{"service-stop", "install-files", "file-copy", "service-start"}
 	verified := false
 	beforeRepair := false
 	priorEvidence := false

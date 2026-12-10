@@ -3712,6 +3712,11 @@ jobs:
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior') -RepairOperation ('service-stop')
 
+      - name: Observe the native repair entering the file installation action
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('03-repair-prior') -RepairOperation ('install-files')
+
       - name: Observe the native repair copying the agent executable
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh
