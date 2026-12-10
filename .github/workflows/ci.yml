@@ -443,6 +443,19 @@ jobs:
       - name: Editions gate (core-only build and dependency graph)
         run: make editions-gate-build
 
+      # The Core evaluation-broker test starts the same pinned PostgreSQL
+      # used by the integration lanes. A Maven 429 stopped it before NATS
+      # registration and reopen could be checked.
+      - name: Restore the pinned embedded PostgreSQL archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            /tmp/trstctl-pg-archives
+          key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/server/bundled_pg_pins.go', 'third_party/embedded-postgres/version_strategy.go') }}
+      - name: Offer the restored PostgreSQL archive to the bundled server
+        run: scripts/ci/seed-bundled-pg-archive.sh
+
       # The tests of the packages the trstctl_core tag changes, and every package
       # and test compiled under it (owner decision 2026-11-02).
       - name: Editions gate (trstctl_core tests of the tagged packages, go vet under the tag)
