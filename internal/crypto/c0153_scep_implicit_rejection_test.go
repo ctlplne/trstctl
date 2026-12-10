@@ -5,6 +5,8 @@ package crypto
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -31,8 +33,22 @@ func TestSCEPKeyTransportUsesImplicitRejectionC0153(t *testing.T) {
 		}
 		return signer, certDER, pkcs8
 	}
-	_, raCertDER, raKeyPKCS8 := newRSA("SCEP RA")
-	_, _, otherKeyPKCS8 := newRSA("SCEP other")
+	_, raCertDER, raKeyPKCS8 := newRSA("SCEP recipient A")
+	_, otherCertDER, otherKeyPKCS8 := newRSA("SCEP recipient B")
+	publicKey := func(certDER []byte) *rsa.PublicKey {
+		t.Helper()
+		cert, err := x509.ParseCertificate(certDER)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cert.PublicKey.(*rsa.PublicKey)
+	}
+	// Encrypt to the smaller modulus. Every ciphertext produced for that
+	// recipient is then also in range for the other RSA-2048 key.
+	if publicKey(raCertDER).N.Cmp(publicKey(otherCertDER).N) > 0 {
+		raCertDER = otherCertDER
+		raKeyPKCS8, otherKeyPKCS8 = otherKeyPKCS8, raKeyPKCS8
+	}
 	clientSigner, clientCertDER, clientKeyPKCS8 := newRSA("SCEP client")
 	csrDER, err := CreateCertificateRequest(CertificateRequestTemplate{CommonName: "device-c0153"}, clientSigner)
 	if err != nil {
@@ -54,24 +70,12 @@ func TestSCEPKeyTransportUsesImplicitRejectionC0153(t *testing.T) {
 		t.Fatalf("content key length = %d, want 32 (AES-256-CBC)", got)
 	}
 
-	// The same request opened with another RSA key: the block decrypts to
-	// bytes that are not valid padding.
-	// A block that, read as a number, is not below the other key's modulus is
-	// refused by the RSA operation itself. That check reads public values only
-	// and is not the padding oracle, but which key hits it is chance (about one
-	// in four), so a fresh key is tried until the block is in range.
-	for attempt := 0; ; attempt++ {
-		_, err = ParseSCEPRequest(requestDER, raCertDER, otherKeyPKCS8)
-		if err == nil {
-			t.Fatal("a request for another key was accepted")
-		}
-		if !strings.Contains(err.Error(), "crypto/rsa") {
-			break
-		}
-		if attempt == 15 {
-			t.Fatalf("the refusal came from the RSA operation for 16 different keys: %v", err)
-		}
-		_, _, otherKeyPKCS8 = newRSA("SCEP other")
+	_, err = ParseSCEPRequest(requestDER, raCertDER, otherKeyPKCS8)
+	if err == nil {
+		t.Fatal("a request for another key was accepted")
+	}
+	if strings.Contains(err.Error(), "crypto/rsa") {
+		t.Fatalf("an in-range request for another key failed at RSA key transport: %v", err)
 	}
 
 	// The wrapper itself: a block with invalid padding gives a key, not an error.
@@ -79,15 +83,20 @@ func TestSCEPKeyTransportUsesImplicitRejectionC0153(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := make([]byte, raKey.Size())
-	if _, err := rand.Read(block[1:]); err != nil {
-		t.Fatal(err)
+	opts := &rsa.PKCS1v15DecryptOptions{} //nolint:staticcheck // RFC 8894 key transport under test.
+	wrapped := scepImplicitRejectionKey{key: raKey, sessionKeyLen: 32}
+	// The modulus itself is outside the public range [0, N). Zero is
+	// inside that range and decrypts to zero, which has no valid padding.
+	outside := raKey.N.FillBytes(make([]byte, raKey.Size()))
+	if _, err := wrapped.Decrypt(rand.Reader, outside, opts); !errors.Is(err, rsa.ErrDecryption) {
+		t.Fatalf("out-of-range RSA block: got %v, want ErrDecryption", err)
 	}
-	key, err := scepImplicitRejectionKey{key: raKey, sessionKeyLen: 32}.Decrypt(rand.Reader, block, &rsa.PKCS1v15DecryptOptions{}) //nolint:staticcheck // RFC 8894 key transport under test.
+	block := make([]byte, raKey.Size())
+	key, err := wrapped.Decrypt(rand.Reader, block, opts)
 	if err != nil || len(key) != 32 {
 		t.Fatalf("implicit rejection = (%d bytes, %v), want a 32-byte key", len(key), err)
 	}
-	if _, err := (scepImplicitRejectionKey{key: raKey}).Decrypt(rand.Reader, block, &rsa.PKCS1v15DecryptOptions{}); err == nil { //nolint:staticcheck // RFC 8894 key transport under test.
+	if _, err := (scepImplicitRejectionKey{key: raKey}).Decrypt(rand.Reader, block, opts); err == nil {
 		t.Fatal("with no known key length the padding error must still surface")
 	}
 }
