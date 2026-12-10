@@ -38,7 +38,8 @@ func TestTailWorkerConfinesRejectedTenantEvent(t *testing.T) {
 	go func() { done <- worker.Run(ctx) }()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if count := ownerCount(t, st, tenantB); count == 1 {
+		// The owner row commits before the tail advances its durable checkpoint.
+		if count := ownerCount(t, st, tenantB); count == 1 && worker.Applied() == healthy.Sequence {
 			break
 		}
 		select {
@@ -99,7 +100,7 @@ func TestTailWorkerConfinesTenantIdentityConflict(t *testing.T) {
 	go func() { done <- worker.Run(ctx) }()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if count := ownerCount(t, st, tenantB); count == 1 {
+		if count := ownerCount(t, st, tenantB); count == 1 && worker.Applied() == last.Sequence {
 			break
 		}
 		select {
