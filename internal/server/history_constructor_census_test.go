@@ -20,8 +20,7 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 	allowed := map[string]bool{
 		"internal/eventstest/fixture.go":     true, // explicit test-only fixture adapter
 		"internal/server/history_rewrite.go": true, // central production constructor
-		// Integration tests and the live measurements use this shared
-		// store-backed custody admission constructor (counted below).
+		// Integration tests use this store-backed custody admission constructor.
 		"internal/eventstest/serving/serving.go": true,
 	}
 	found := make(map[string]bool)
@@ -33,6 +32,8 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 	fixtureFound := make(map[string]int)
 	fixtureOptionFound := make(map[string]int)
 	servingImports := map[string]int{}
+	const liveHarnessPath = "internal/perf/live.go"
+	liveSourceCalls := 0
 	productionOptionFound := make(map[string]int)
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -81,18 +82,18 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 				}
 			}
 		}
-		if alias == "" && fixtureAlias == "" {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if alias == "" && fixtureAlias == "" && rel != liveHarnessPath {
 			return nil
 		}
 		file, err = parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
 		ast.Inspect(file, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok {
@@ -101,6 +102,9 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 			selector, ok := call.Fun.(*ast.SelectorExpr)
 			if !ok {
 				return true
+			}
+			if rel == liveHarnessPath && selector.Sel.Name == "OpenMeasuredProjectionSource" {
+				liveSourceCalls++
 			}
 			pkg, ok := selector.X.(*ast.Ident)
 			if !ok {
@@ -150,9 +154,13 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 	if len(fixtureOptionFound) != 1 || fixtureOptionFound["internal/eventstest/fixture.go"] != 1 {
 		t.Errorf("test-only fixture admission options moved outside the explicit fixture helper: %v", fixtureOptionFound)
 	}
-	// The shared test source must stay out of every shipped entry point.
-	if len(servingImports) != 1 || servingImports["internal/perf/live.go"] != 1 {
+	// Keep the integration source exclusive to tests. Live measurements must
+	// open the production source with its real admission and replay receipts.
+	if len(servingImports) != 0 {
 		t.Errorf("unexpected non-test import of the integration source: %v", servingImports)
+	}
+	if liveSourceCalls != 1 {
+		t.Errorf("%s opened the measured production source %d times, want 1", liveHarnessPath, liveSourceCalls)
 	}
 	// The serving source has two distinct append ingress paths: ordinary
 	// mutations and restored wire history. The offline provider command has
