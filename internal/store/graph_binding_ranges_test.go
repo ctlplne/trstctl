@@ -3,8 +3,10 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -85,4 +87,64 @@ func TestGraphBindingRangesReadOneSnapshotAcrossHostReferences(t *testing.T) {
 	if !errors.Is(err, interrupted) || seen != 1003 {
 		t.Fatalf("next read saw %d bindings and returned %v, want 1003 and consumer error", seen, err)
 	}
+}
+
+// Sparse host references must be discoverable without reading every ordinary
+// certificate again. Measure the production query under the tenant's RLS role.
+func TestGraphHostReferenceLookupSkipsOrdinaryCertificates(t *testing.T) {
+	ctx := t.Context()
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO certificates (id,tenant_id,subject,fingerprint,issuance_idempotency_key)
+			SELECT gen_random_uuid(),$1,'ordinary.example','ordinary-' || n,'issue:transition:ordinary-' || n
+			FROM generate_series(1,8192) n`, tenantA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SystemPool().Exec(ctx, "ANALYZE certificates"); err != nil {
+		t.Fatal(err)
+	}
+	rec := &queryRecorder{from: "certificates"}
+	reader, err := store.Open(ctx, testDSN, store.WithQueryTracer(rec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := reader.WalkInventoryCertificateBindings(ctx, tenantA, func(cert, identity string) error {
+		return fmt.Errorf("unexpected binding for ordinary certificate %s to %s", cert, identity)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range rec.calls {
+		if !strings.Contains(q.sql, "issuance_idempotency_key LIKE") {
+			continue
+		}
+		var raw []byte
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+q.sql, q.args...).Scan(&raw)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var result []struct {
+			Plan struct {
+				Rows  int `json:"Actual Rows"`
+				Hits  int `json:"Shared Hit Blocks"`
+				Reads int `json:"Shared Read Blocks"`
+			}
+		}
+		if err := json.Unmarshal(raw, &result); err != nil || len(result) != 1 {
+			t.Fatalf("read host reference plan: %v", err)
+		}
+		plan := result[0].Plan
+		// One empty lookup needs only the index descent. Allow ample room
+		// for different page layouts while rejecting a scan of the inventory.
+		if blocks := plan.Hits + plan.Reads; plan.Rows != 0 || blocks > 32 {
+			t.Fatalf("lookup of absent host references returned %d rows and touched %d blocks", plan.Rows, blocks)
+		}
+		t.Logf("lookup of absent host references touched %d blocks", plan.Hits+plan.Reads)
+		return
+	}
+	t.Fatal("missing host reference query")
 }
