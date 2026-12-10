@@ -8,10 +8,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"testing"
 
 	"trstctl.com/trstctl/internal/graph"
 )
+
+// graphResponse is the full credential graph for a tenant.
+type graphResponse struct {
+	Nodes []graph.Node `json:"nodes"`
+	Edges []graph.Edge `json:"edges"`
+	// AccessOmitted (G1-L2): the caller holds graph:read but not access:read,
+	// so the access side — people, roles, AI agents and the tokens, sessions
+	// and leases they hold — is left out of this graph and of every graph
+	// route's answer.
+	AccessOmitted bool `json:"access_omitted,omitempty"`
+}
+
+func (r graphResponse) writeTo(w io.Writer) error {
+	return writeGraphExport(w, slices.Values(r.Nodes), slices.Values(r.Edges), r.AccessOmitted)
+}
 
 type graphExportRecorder struct {
 	bytes.Buffer
@@ -56,5 +72,64 @@ func TestGraphExportStopsOnWriterFailure(t *testing.T) {
 	err := (graphResponse{Nodes: []graph.Node{{ID: "certificate", Kind: graph.KindCredential}}}).writeTo(w)
 	if !errors.Is(err, io.ErrClosedPipe) || json.Valid(w.Bytes()) {
 		t.Fatalf("broken stream reported a complete graph: %v", err)
+	}
+}
+
+type graphShortWriter struct {
+	calls   int
+	shortAt int
+}
+
+func (w *graphShortWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls == w.shortAt {
+		return len(p) - 1, nil
+	}
+	return len(p), nil
+}
+
+func TestGraphExportDetectsShortFramingWrites(t *testing.T) {
+	for _, size := range []int{0, 129} {
+		response := graphResponse{Nodes: make([]graph.Node, size), Edges: make([]graph.Edge, size)}
+		for _, omitted := range []bool{false, true} {
+			response.AccessOmitted = omitted
+			var complete graphShortWriter
+			if err := response.writeTo(&complete); err != nil {
+				t.Fatal(err)
+			}
+			for call := 1; call <= complete.calls; call++ {
+				w := &graphShortWriter{shortAt: call}
+				if err := response.writeTo(w); !errors.Is(err, io.ErrShortWrite) || w.calls != call {
+					t.Errorf("size=%d omitted=%v short write %d: got %d writes and %v", size, omitted, call, w.calls, err)
+				}
+			}
+		}
+	}
+}
+
+func TestGraphExportListsEstablishedThenAssertedRelationships(t *testing.T) {
+	g := graph.New()
+	for _, id := range []string{"z", "a", "m"} {
+		g.AddNode(graph.Node{ID: id, Kind: graph.KindResource, Name: id})
+	}
+	for _, e := range []graph.Edge{
+		{From: "z", To: "a", Type: graph.EdgeConnectsTo, Confidence: graph.ConfidenceAgentAsserted},
+		{From: "m", To: "a", Type: graph.EdgeConnectsTo, Confidence: graph.ConfidenceAgentAsserted},
+		{From: "a", To: "z", Type: graph.EdgeConnectsTo, Confidence: graph.ConfidenceAgentAsserted},
+		{From: "m", To: "a", Type: graph.EdgeConnectsTo, Confidence: "observed"},
+		{From: "z", To: "m", Type: graph.EdgeGrantsAccess, Actions: []string{"read", "audit"}},
+	} {
+		g.AddEdge(e)
+	}
+	for _, omit := range []bool{false, true} {
+		expected := graphResponse{Nodes: g.Nodes(), Edges: append(g.Edges(), g.AssertedEdges()...), AccessOmitted: omit}
+		want, err := json.Marshal(expected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		if err := writeGraphExport(&got, g.OrderedNodes(), g.ListedEdges(), omit); err != nil || !bytes.Equal(got.Bytes(), want) {
+			t.Fatalf("omitted=%v: export differs from the complete inventory: %v", omit, err)
+		}
 	}
 }

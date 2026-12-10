@@ -18,17 +18,6 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
-// graphResponse is the full credential graph for a tenant.
-type graphResponse struct {
-	Nodes []graph.Node `json:"nodes"`
-	Edges []graph.Edge `json:"edges"`
-	// AccessOmitted (G1-L2): the caller holds graph:read but not access:read,
-	// so the access side — people, roles, AI agents and the tokens, sessions
-	// and leases they hold — is left out of this graph and of every graph
-	// route's answer.
-	AccessOmitted bool `json:"access_omitted,omitempty"`
-}
-
 // reachableResponse lists the nodes reachable from a starting node.
 type reachableResponse struct {
 	From  string               `json:"from"`
@@ -54,13 +43,9 @@ func (a *API) getGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenantID, _ := a.tenant(r)
-	// Agent-asserted relationships are listed with their label so a reader sees
-	// the claim; no reachability or impact answer is computed from them (N0156).
-	edges := append(g.Edges(), g.AssertedEdges()...)
-	response := graphResponse{Nodes: g.Nodes(), Edges: edges, AccessOmitted: graphOmitsAccess(r, tenantID)}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if err := response.writeTo(w); err != nil {
+	if err := writeGraphExport(w, g.OrderedNodes(), g.ListedEdges(), graphOmitsAccess(r, tenantID)); err != nil {
 		// A partial inventory must not finish as a successful HTTP body.
 		panic(http.ErrAbortHandler)
 	}

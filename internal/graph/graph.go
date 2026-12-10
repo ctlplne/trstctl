@@ -3,6 +3,8 @@
 package graph
 
 import (
+	"iter"
+	"maps"
 	"slices"
 	"sort"
 )
@@ -283,6 +285,37 @@ func (g *Graph) Nodes() []Node {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// OrderedNodes visits the inventory by ID. Sorting only the keys lets the
+// export send bounded batches without holding a second copy of every node.
+func (g *Graph) OrderedNodes() iter.Seq[Node] {
+	return func(yield func(Node) bool) {
+		ids := slices.AppendSeq(make([]string, 0, len(g.nodes)), maps.Keys(g.nodes))
+		slices.Sort(ids)
+		for _, id := range ids {
+			if !yield(g.nodes[id]) {
+				return
+			}
+		}
+	}
+}
+
+// ListedEdges visits established relationships in insertion order, followed by
+// sorted agent assertions. Only the full inventory listing includes both.
+func (g *Graph) ListedEdges() iter.Seq[Edge] {
+	return func(yield func(Edge) bool) {
+		for _, edge := range g.edges {
+			if !yield(edge) {
+				return
+			}
+		}
+		for _, edge := range g.AssertedEdges() {
+			if !yield(edge) {
+				return
+			}
+		}
+	}
 }
 
 // Edges returns every edge in insertion order.
