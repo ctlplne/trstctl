@@ -64,6 +64,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
   const context = await browser.newContext({ baseURL: origin });
   const work = await mkdtemp(join(tmpdir(), "trstctl-first-admin-"));
   const name = "first-workload.example.test";
+  const passphrase = randomBytes(36).toString("base64url");
   try {
     const page = await context.newPage();
     await page.goto("/setup");
@@ -71,7 +72,6 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
     // Do not include the setup fragment in navigation or a traced browser context.
     // Keep the credential fields out of Playwright failure diagnostics.
     try {
-      const passphrase = randomBytes(36).toString("base64url");
       await page.getByLabel("Setup code", { exact: true }).fill(code);
       await page.getByLabel("Administrator user name", { exact: true }).fill("first-admin");
       await page.getByLabel("Passphrase", { exact: true }).fill(passphrase);
@@ -171,6 +171,30 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
       setup_issuer_source: "deferred",
     });
     await verifyFirstCertificateHistory(page, name, certificate);
+
+    const returning = await browser.newContext({ baseURL: origin });
+    try {
+      const signIn = await returning.newPage();
+      await signIn.goto("/login");
+      expect(await signIn.evaluate(async () => (await fetch("/auth/me")).status)).toBe(401);
+      try {
+        await signIn.getByLabel("User name", { exact: true }).fill("first-admin");
+        await signIn.getByLabel("Passphrase", { exact: true }).fill(passphrase);
+        await signIn.getByRole("button", { name: "Sign in with passphrase" }).click();
+        await signIn.waitForURL((url) => url.pathname !== "/login");
+      } catch {
+        throw new Error("The returning administrator could not sign in with the claimed passphrase.");
+      }
+      await expect(signIn.getByRole("button", { name: "Account and preferences" })).toBeVisible();
+      const me = await signIn.evaluate(async () => {
+        const response = await fetch("/auth/me");
+        return { status: response.status, subject: (await response.json()).subject };
+      });
+      expect(me).toEqual({ status: 200, subject: "first-admin" });
+      await verifyFirstCertificateHistory(signIn, name, certificate);
+    } finally {
+      await returning.close();
+    }
   } finally {
     await context.close();
     await rm(work, { recursive: true, force: true });
