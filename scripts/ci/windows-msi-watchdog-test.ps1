@@ -82,3 +82,7 @@ switch ($Mode) {
 & (Join-Path $PSScriptRoot 'windows-msi-phase-test.ps1')
 
 & (Join-Path $PSScriptRoot 'windows-msi-deadline-test.ps1')
+
+$python = if ($IsWindows) { 'python' } else { 'python3' }
+& $python (Join-Path $PSScriptRoot 'windows_msi_removal_test.py')
+if ($LASTEXITCODE -ne 0) { throw 'MSI removal verifier tests failed' }

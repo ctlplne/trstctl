@@ -5,7 +5,7 @@ $dir = [IO.Directory]::CreateTempSubdirectory('trstctl MSI phase test ').FullNam
 $phaseScript = Join-Path $dir 'windows-msi-phase.ps1'
 $verifier = Join-Path $PSScriptRoot 'windows-msi-lifecycle.ps1'
 $phases = @('prepare-state', '01-install-prior', '02-scm-stop-start', '03-repair-prior', '03-verify-repair',
-    '04-upgrade-current', '04-verify-current', '05-downgrade-refused', '06-resume-simulation', '07-uninstall-current','07-verify-removal')
+    '04-upgrade-current', '04-verify-current', '05-downgrade-refused', '06-resume-simulation', '07-uninstall-current', '07-verify-removal', '07-cleanup')
 Push-Location $dir
 try {
     Copy-Item (Join-Path $PSScriptRoot 'windows-msi-phase.ps1') $phaseScript
@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 $outcome = 'failed'
 try {
     [Console]::Error.WriteLine('installer fixture started')
-    foreach ($p in @('prepare-state','01-install-prior','02-scm-stop-start','03-repair-prior','03-verify-repair','04-upgrade-current','04-verify-current','05-downgrade-refused','06-resume-simulation','07-uninstall-current','07-verify-removal')) {
+    foreach ($p in @('prepare-state','01-install-prior','02-scm-stop-start','03-repair-prior','03-verify-repair','04-upgrade-current','04-verify-current','05-downgrade-refused','06-resume-simulation','07-uninstall-current','07-verify-removal','07-cleanup')) {
         [IO.File]::WriteAllText((Join-Path $EvidenceDirectory "ready-$p"), '')
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while (-not [IO.File]::Exists((Join-Path $EvidenceDirectory "allow-$p"))) {
@@ -42,6 +42,9 @@ try {
                     Start-Sleep -Milliseconds 25
                 }
             }
+        }
+        if ($p -eq '07-verify-removal') {
+            @{serviceQueryExitCode=1060; installedExecutableRemoved=$true} | ConvertTo-Json | Set-Content (Join-Path $EvidenceDirectory '07-verified-removal.json')
         }
         Add-Content -LiteralPath (Join-Path $EvidenceDirectory 'executed') -Value $p
     }
@@ -115,6 +118,19 @@ try {
         catch { $refused = $_.Exception.Message -like "*$stage*current executable*" }
         if (-not $refused) { throw "terminal proof accepted the wrong executable after $stage" }
         Set-Content -LiteralPath $receipt -Value $original
+    }
+
+    $receipt = Join-Path $success '07-verified-removal.json'
+    foreach ($invalid in @(
+        @{serviceQueryExitCode=5; installedExecutableRemoved=$true}
+        @{serviceQueryExitCode=1060; installedExecutableRemoved=$false}
+        @{serviceQueryExitCode=1060; installedExecutableRemoved='false'}
+    )) {
+        $invalid | ConvertTo-Json | Set-Content -LiteralPath $receipt
+        $refused = $false
+        try { & $verifier @inputs -EvidenceDirectory $success -Mode verify }
+        catch { $refused = $_.Exception.Message -match 'native removal receipt' }
+        if (-not $refused) { throw 'terminal proof accepted an invalid removal receipt' }
     }
 
     $failure = Join-Path $dir 'failure'

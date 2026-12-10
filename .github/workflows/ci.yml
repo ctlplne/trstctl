@@ -3745,10 +3745,24 @@ jobs:
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('07-uninstall-current')
 
-      - name: Verify native removal and service cleanup
+      - name: Verify the service and installed executable were removed
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh
         run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('07-verify-removal')
+
+      - name: Retain native removal evidence before fixture cleanup
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-msi-after-uninstall
+          path: ${{ runner.temp }}/windows-msi-lifecycle/07-verified-removal.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Clean up the Windows installer fixture
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
+        shell: pwsh
+        run: .\scripts\ci\windows-msi-phase.ps1 -Phase ('07-cleanup')
 
       - name: Exercise MSI and Windows service lifecycle
         if: ${{ !cancelled() && steps.msi.outcome == 'success' }}

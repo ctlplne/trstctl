@@ -337,7 +337,7 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	}
 	job := wf.Jobs["windows"]
 	phases := []string{"prepare-state", "01-install-prior", "02-scm-stop-start", "03-repair-prior", "03-verify-repair",
-		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current", "07-verify-removal"}
+		"04-upgrade-current", "04-verify-current", "05-downgrade-refused", "06-resume-simulation", "07-uninstall-current", "07-verify-removal", "07-cleanup"}
 	var seen []string
 	var repairOperations []string
 	wantRepairOperations := []string{"service-stop", "file-copy", "service-start"}
@@ -345,6 +345,7 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	beforeRepair := false
 	priorEvidence := false
 	upgradedEvidence := false
+	removalEvidence := false
 	for i, step := range job.Steps {
 		run := strings.TrimSpace(step.Run)
 		if step.With.Name == "windows-msi-before-repair" {
@@ -386,6 +387,10 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 			seen = append(seen, strings.TrimSuffix(phase, "')"))
 			checkWindowsProofStep(t, "windows", job, i, "MSI phase")
 		}
+		if step.With.Name == "windows-msi-after-uninstall" {
+			removalEvidence = slices.Equal(seen, phases[:len(phases)-1]) && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
+				step.With.Path == "${{ runner.temp }}/windows-msi-lifecycle/07-verified-removal.json"
+		}
 		if strings.Contains(run, "windows-msi-lifecycle.ps1") {
 			verified = slices.Equal(seen, phases) && strings.Contains(run, "-Mode ('verify')")
 			if !verified {
@@ -401,6 +406,9 @@ func TestWindowsMSIRecordsEachInstallerPhaseBeforeItsTerminalProof(t *testing.T)
 	}
 	if !upgradedEvidence {
 		t.Fatal("the upgraded executable and resumed service receipts must survive a runner loss during removal")
+	}
+	if !removalEvidence {
+		t.Fatal("the verified service and executable removal receipt must survive a runner loss during fixture cleanup")
 	}
 	if !beforeRepair {
 		t.Fatal("the prior install and restarted service receipts must survive a runner loss during native repair")

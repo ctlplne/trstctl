@@ -28,6 +28,11 @@ if ($Mode -eq 'verify') {
     if ($outcome.Trim() -ne 'passed' -or $summary.result -ne 'passed') {
         throw 'The supervised installer did not finish all seven stages and cleanup'
     }
+    $removal = Get-Content -LiteralPath (Join-Path $EvidenceDirectory '07-verified-removal.json') -Raw | ConvertFrom-Json
+    if ($removal.serviceQueryExitCode -ne 1060 -or $removal.installedExecutableRemoved -isnot [bool] -or
+        -not $removal.installedExecutableRemoved) {
+        throw 'The native removal receipt must confirm both the missing service and executable'
+    }
     $expectedHash = (Get-FileHash -LiteralPath $CurrentExe -Algorithm SHA256).Hash
     foreach ($stage in @('04-upgraded-current', '05-current-preserved-after-downgrade', '06-resume-simulation')) {
         $receipt = Get-Content -LiteralPath (Join-Path $EvidenceDirectory "$stage.json") -Raw | ConvertFrom-Json
@@ -71,6 +76,7 @@ $caPath = Join-Path $stateDirectory 'ca-bundle.pem'
 $installedExe = Join-Path $env:ProgramFiles 'trstctl\trstctl-agent.exe'
 $sink = $null
 $testCertificate = $null
+$serviceRemovalVerified = $false
 
 $MsiTimeoutSeconds = 300
 
@@ -275,12 +281,10 @@ try {
     Start-LifecyclePhase '07-uninstall-current'
     Invoke-Msi -Arguments "/x `"$CurrentMsi`" /qn /norestart" -ReceiptName '07-uninstall-current' | Out-Null
     Start-LifecyclePhase '07-verify-removal'
-    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
-        throw "uninstall left Windows service $serviceName registered"
-    }
-    if (Test-Path -LiteralPath $installedExe) {
-        throw "uninstall left $installedExe behind"
-    }
+    & python (Join-Path $PSScriptRoot 'windows_msi_removal.py') $serviceName $installedExe (Join-Path $EvidenceDirectory '07-verified-removal.json')
+    if ($LASTEXITCODE -ne 0) { throw 'Native verification of service and executable removal failed' }
+    $serviceRemovalVerified = $true
+    Start-LifecyclePhase '07-cleanup'
 
     [ordered]@{
         result = 'passed'
@@ -296,7 +300,7 @@ try {
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'windows-msi-lifecycle-summary.json')
 } finally {
     Write-Stage 'cleanup'
-    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+    if (-not $serviceRemovalVerified -and (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) {
         # Bounded cleanup: Stop-Service waits on a pending stop for as long
         # as it lasts, which would run out the job's clock and lose the
         # evidence upload.
