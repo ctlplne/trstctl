@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/testutil/tokentest"
 )
 
 const (
@@ -20,7 +22,6 @@ const (
 	agentSoftHSMDockerProbeTimeout = 60 * time.Second
 	agentSoftHSMDockerBuildTimeout = 10 * time.Minute
 	agentSoftHSMDockerRunTimeout   = 10 * time.Minute
-	agentSoftHSMImage              = "trstctl-softhsm-go:aud-26-edge-custody"
 	agentPKCS11ImageTag            = "trstctl-agent-pkcs11:a18-test"
 )
 
@@ -35,7 +36,8 @@ func TestPKCS11SoftHSMContainerAgentInventory(t *testing.T) {
 	requireDockerForAgentSoftHSM(t)
 	repoRoot := agentRepoRoot(t)
 	goModCache := agentHostGoModCache(t)
-	ensureAgentSoftHSMImage(t, repoRoot)
+	build := tokentest.PrepareImage(t, repoRoot, "softhsm")
+	image := build.ImageID(agentSoftHSMDockerOutput(t, agentSoftHSMDockerBuildTimeout, build.Args...))
 
 	script := strings.Join([]string{
 		"set -euo pipefail",
@@ -67,7 +69,7 @@ func TestPKCS11SoftHSMContainerAgentInventory(t *testing.T) {
 		"-v", repoRoot+":/work:ro",
 		"-v", goModCache+":/gomodcache:ro",
 		"-w", "/work",
-		agentSoftHSMImage,
+		image,
 		"bash", "-lc", script,
 	)
 	if err != nil {
@@ -128,17 +130,6 @@ func TestAgentPKCS11ImageShipsModuleLoading(t *testing.T) {
 		"run", "--rm", "--entrypoint", "sh", agentPKCS11ImageTag, "-c", script)
 	if err != nil || !strings.Contains(string(out), "AGENT_PKCS11_IMAGE_OK") {
 		t.Fatalf("agent-pkcs11 image check failed: %v\n%s", err, out)
-	}
-}
-
-func ensureAgentSoftHSMImage(t *testing.T, repoRoot string) {
-	t.Helper()
-	if _, err := agentSoftHSMDockerOutput(t, agentSoftHSMDockerProbeTimeout, "image", "inspect", agentSoftHSMImage); err == nil {
-		return
-	}
-	context := filepath.Join(repoRoot, "internal", "kms", "pkcs11", "testdata", "softhsm")
-	if out, err := agentSoftHSMDockerOutput(t, agentSoftHSMDockerBuildTimeout, "build", "-t", agentSoftHSMImage, context); err != nil {
-		t.Fatalf("build SoftHSM test image: %v\n%s", err, out)
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/tokentest"
 )
 
 // The ML-DSA token journey against a real PKCS #11 3.2 module: Kryoptic, the
@@ -25,7 +27,8 @@ func TestPKCS11KryopticContainerMLDSA(t *testing.T) {
 		t.Fatalf("repo root: %v", err)
 	}
 	goModCache := hostGoModCache(t)
-	image := buildTokenTestImage(t, "kryoptic")
+	build := tokentest.PrepareImage(t, repoRoot, "kryoptic")
+	image := build.ImageID(softHSMDockerOutput(t, softHSMDockerBuildTimeout, build.Args...))
 
 	script := strings.Join([]string{
 		"set -euo pipefail",

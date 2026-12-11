@@ -2092,7 +2092,7 @@ not this file.
 | `clients/signing/pkcs11/module_test.go:88` | compiles the in-repo check program |
 | `clients/signing/pkcs11/module_test.go:91` | runs the program just built |
 | `clients/terraform/internal/terraformprovider/provider_tls_test.go:169` | fixed arguments to this test's own executable (CWE-78) |
-| `cmd/trstctl-agent/edgeca_pkcs11_softhsm_container_test.go:31` | fixed docker invocation for the acceptance test (CWE-78) |
+| `cmd/trstctl-agent/edgeca_pkcs11_softhsm_container_test.go:33` | fixed docker invocation for the acceptance test (CWE-78) |
 | `cmd/trstctl-agent/edgeca_pkcs11_softhsm_real_test.go:76` | fixed pkcs11-tool invocation inside the SoftHSM test container (CWE-78) |
 | `cmd/trstctl-agent/selfrestart_unix.go:23` | re-exec of this process's OWN executable path with its own args; the staged binary was publisher-signature-verified and digest-verified before replacement (CWE-78) |
 | `cmd/trstctl-agent/sshtrust.go:179` | operator-configured sshd reload command; running it is the feature (CWE-78) |
@@ -2159,7 +2159,7 @@ not this file.
 | `ee/enterpriseauth/cr071_ldap_distrust_test.go:25` | this test reruns its own fixed binary with a fixed test selector, no shell or untrusted argument (CWE-78) |
 | `ee/enterpriseauth/ldap_writeback_test.go:89` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `ee/enterpriseauth/ntlm.go:116` | operator-pinned absolute helper path from deployment configuration, validated at startup (CWE-78) |
-| `ee/managedkeys/signerwiring/softhsm_container_test.go:83` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
+| `ee/managedkeys/signerwiring/softhsm_container_test.go:81` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `ee/provider/oidc_login_keycloak_test.go:36` | pinned image, local docker client (CWE-78) |
 | `ee/provider/oidc_login_keycloak_test.go:81` | pinned image, fixed arguments (CWE-78) |
 | `ee/provider/oidc_login_keycloak_test.go:85` | removes the container this test started (CWE-78) |
@@ -2169,7 +2169,7 @@ not this file.
 | `internal/agent/decoy/watch_linux_test.go:38` | the test's own decoy path (CWE-78) |
 | `internal/agent/desktop/stock_served_test.go:85` | fixed viewer binary and loopback port allocated by this owned listener, no shell or credential arguments (CWE-78) |
 | `internal/agent/desktop/stock_served_test.go:92` | test-built public keyboard/window arguments, fixed tool with no shell or upstream credential (CWE-78) |
-| `internal/agent/discovery/pkcs11_softhsm_container_test.go:189` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
+| `internal/agent/discovery/pkcs11_softhsm_container_test.go:180` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/agent/discovery/pkcs11_softhsm_real_test.go:41` | fixed test-harness invocation of the OpenSC tool; the module path, token label and PIN come from the container harness environment, not from a request (CWE-78) |
 | `internal/agent/relay/adcs_restrictions_windows.go:46` | CWE-78: the Windows SDK supplies System32, certutil.exe and command switches are fixed, and the bounded validated CA selector is one argv value; no shell or credentials are used. |
 | `internal/agent/relay/adcsdatabase.go:364` | reviewed SEC-005 argv: fixed action flags built here; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
@@ -2231,7 +2231,7 @@ not this file.
 | `internal/dynsecret/active_directory_signin_lab_test.go:91` | the lab runner's own container, stock OpenLDAP tool, a deliberately wrong lab password (CWE-78) |
 | `internal/kmip/independent_verifier_test.go:119` | python is LookPath-resolved and module is a fixed repository verifier path (CWE-78). |
 | `internal/kmip/pykmip_client_test.go:63` | test-owned Docker image and fixed client arguments (CWE-78) |
-| `internal/kms/pkcs11/softhsm_container_test.go:240` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
+| `internal/kms/pkcs11/softhsm_container_test.go:187` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/kms/tpm/swtpm_container_test.go:110` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/kms/tpm/swtpm_host_key_provider_test.go:92` | fixed tool and test paths (CWE-78) |
 | `internal/kms/tpm/swtpm_host_key_provider_test.go:112` | fixed tool and arguments (CWE-78) |
@@ -2249,7 +2249,7 @@ not this file.
 | `internal/kms/wrapadapter/localstack_signer_test.go:187` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/kms/wrapadapter/localstack_signer_test.go:206` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/kms/wrapadapter/localstack_signer_test.go:224` | builds the repository's own command (CWE-78) |
-| `internal/kms/wrapadapter/softhsm_signer_container_test.go:30` | fixed docker invocation for the acceptance test (CWE-78) |
+| `internal/kms/wrapadapter/softhsm_signer_container_test.go:32` | fixed docker invocation for the acceptance test (CWE-78) |
 | `internal/kms/wrapadapter/softhsm_signer_real_test.go:114` | fixed SoftHSM tool inside the test container (CWE-78) |
 | `internal/netconfine/netconfine_linux.go:62` | re-executes this exact binary with validated helper arguments inside the new namespaces (CWE-78). |
 | `internal/netconfine/netconfine_linux.go:140` | runs the launcher's own command line verbatim, without a shell, inside the confined network (CWE-78) |
@@ -2952,7 +2952,7 @@ not this file.
 | `internal/agent/discovery/cryptopolicy.go:120` | the host's own crypto policy files under a fixed root (CWE-22) |
 | `internal/agent/discovery/keystore_jceks_test.go:22` | the test reads its own fixtures (CWE-22) |
 | `internal/agent/discovery/mcpconfig.go:136` | the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367) |
-| `internal/agent/discovery/pkcs11_softhsm_container_test.go:93` | the repository's own go.mod under the test's computed repo root (CWE-22) |
+| `internal/agent/discovery/pkcs11_softhsm_container_test.go:95` | the repository's own go.mod under the test's computed repo root (CWE-22) |
 | `internal/agent/discovery/special_files_unix_test.go:31` | test-owned FIFO opened only to unblock a failed regression |
 | `internal/agent/discovery/special_files_unix_test.go:134` | test-owned FIFO opened only to unblock a failed regression |
 | `internal/agent/drift/drift_test.go:127` | test reads its own fixture/tempdir path (CWE-22) |

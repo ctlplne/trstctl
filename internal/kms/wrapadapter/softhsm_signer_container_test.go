@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/testutil/tokentest"
 )
 
 // A200: the SoftHSM proof runs in the SoftHSM test image, where the adapter is
@@ -40,12 +42,8 @@ func TestSoftHSMContainerSealsTheSignerCAKeyThroughTheAdapter(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(modCache)) == "" {
 		t.Skipf("go env GOMODCACHE is required for the offline module cache mount: %v", err)
 	}
-	image := "trstctl-softhsm-go:aud-26-edge-custody"
-	if out, err := docker(15*time.Second, "image", "inspect", image); err != nil {
-		if buildOut, buildErr := docker(5*time.Minute, "build", "-t", image, filepath.Join(repoRoot, "internal", "kms", "pkcs11", "testdata", "softhsm")); buildErr != nil {
-			t.Fatalf("build the SoftHSM test image after inspect failed (%v, %s): %v\n%s", err, out, buildErr, buildOut)
-		}
-	}
+	build := tokentest.PrepareImage(t, repoRoot, "softhsm")
+	image := build.ImageID(docker(5*time.Minute, build.Args...))
 	script := strings.Join([]string{
 		"set -euo pipefail",
 		"export PATH=/usr/local/go/bin:$PATH",
