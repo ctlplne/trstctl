@@ -31,8 +31,8 @@ func TestServedPrivilegedAccountImportA260(t *testing.T) {
 	if testing.Short() {
 		t.Skip("container acceptance test")
 	}
-	if out, err := exec.Command("docker", "image", "inspect", a260PostgresImage).CombinedOutput(); err != nil { // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-		t.Skipf("the pinned image %s is not present locally: %v\n%s", a260PostgresImage, err, out)
+	if out, err := exec.Command("docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil { // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+		t.Skipf("Docker is required for the PostgreSQL import target: %v\n%s", err, out)
 	}
 	pgID, pgAddr := a201Container(t, "5432", "-e", "POSTGRES_PASSWORD=a260-import-admin", a260PostgresImage)
 	a256AwaitLog(t, pgID, "PostgreSQL init process complete")

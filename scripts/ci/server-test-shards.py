@@ -49,6 +49,18 @@ REQUIRED_ACCESS_CASES = frozenset({
     "TestServedSecretStoreCreateReadRotate",
     "TestServedStaticSecretRotationRunsThroughDurableWorker",
     "TestServedSecretRenderKeepsAnApplicationServingThroughRotationsA238",
+    "TestServedPrivilegedAccountImportA260",
+    "TestServedBreakGlassEmergencyCheckoutA272",
+    "TestServedDrainedUpgradeLosesNoRecordingA278",
+    "TestServedSecretMigrationJourneyA243",
+    "TestServedPromotionIntoARestrictedEnvironmentNeedsFourEyesA236L1",
+    "TestServedSecretFolderRestoreIsAtomicAndRefusesRetiredCredentialsA236",
+    "TestServedFolderRestoreBringsBackSecretsDeletedSinceA236L5",
+    "TestServedDynamicSecretLeasesIssueRenewRevokeAndExpire",
+    "TestServedScheduledDynamicLeaseRotationRevokesTheOldLeaseA201L1",
+    "TestServedVaultShimResponseWrappingAndCubbyhole",
+    "TestServedVaultShimKVMetadataListDeleteAndTokenPaths",
+    "TestServedSecretSyncReconcilesLostReceiverResultAndReleasesSuccessor",
 })
 
 

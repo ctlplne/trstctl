@@ -30,7 +30,12 @@ The rotation rate measures completed writes to the vault. CI also runs the
 operator workflows against PostgreSQL and OpenSSH. It checks approval before
 access, expiry and early revocation, session termination, and password rotation
 after check-in. A separate application check uses the replacement password and
-tries the retired one. The release requires these tests to pass on its commit.
+tries the retired one. The release also exercises reviewed account import,
+emergency checkout and recording continuity during a gateway upgrade. Secrets
+checks cover migration, approval to promote a secret, folder restore, timed
+leases, scheduled replacement, reconciliation after a lost sync reply, and
+the supported Vault versioning and one-time delivery routes. These tests
+must pass on the release commit.
 A skipped required test or subtest fails the combined server check.
 
 ## Served live-load gate

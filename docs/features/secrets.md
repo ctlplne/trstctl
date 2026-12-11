@@ -3377,13 +3377,14 @@ curl -fsS -H "Authorization: Bearer $TRSTCTL_TOKEN" \
 A scanned repository's own `.gitleaks.toml` keeps its rules and their own allowlists but cannot drop the default rules, add a global allowlist or disable rules, a `.gitleaksignore` in it is not read, a process runs at most four repository clones at once, a clone that grows past 2 GiB is stopped, a service account key larger than 16 KiB is not checked for validity, and an artifact whose signature was verified can be re-checked after the scan with `ArtifactSignatureEvidence.ConfirmUnchanged`.
 
 - **Scope and bounds (C0347, C0349, C0355, C0356, C0359, C0384):** restricted environments also hide rotation commands, secret-sync jobs and scoped-sync definitions from non-members, applying a promotion or scoped sync needs secrets:read as well as secrets:write, served scans run at most four at a time, and Vault-compatible stock-client writes key off the secret's head version.
-- **Serving status:** rotation serves worker-queued connector-backed manual and
-  scheduled variants and durable static-provider commands for PostgreSQL, MySQL and
-  AWS IAM providers that opt in with `allow_static_rotation` (AWS IAM verification
-  is recorded as not available). Dynamic-lease rotation still fails closed before
-  provider effects. An unconfigured
-  secret-sync target fails closed with `503` instead of dropping the write; a missing
-  Gitleaks binary fails scanning closed with `503` too.
+- **Rotation and delivery:** manual and scheduled rotations run through durable
+  commands. Static rotation requires a provider that supports it and permits the
+  selected account. AWS IAM reports that verification is unavailable. For dynamic
+  leases, choose a provider that can issue and verify the role, supply a TTL within
+  its limit and identify the current lease. Each successful scheduled rotation
+  publishes the verified successor and retires the predecessor at the provider.
+  An unconfigured secret-sync target returns `503`. Secret scanning also returns
+  `503` when Gitleaks is missing.
 - **Machine login tenant binding:** token credentials MAC-bind the tenant, the
   `machine-login` audience, principal, and expiry. `X-Tenant-ID` is a lookup hint on
   the public login route; a token for tenant A is rejected if presented with tenant B.
