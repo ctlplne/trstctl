@@ -306,8 +306,22 @@ test-large-manifest: ## The 1,536-dependent sealed rotation, uninstrumented (too
 
 .PHONY: test-extra
 test-extra: ## The internal/server row-501 fairness shard and the live perf correctness lane (race + coverage)
+	@$(MAKE) --no-print-directory test-extra-fairness
+	@$(MAKE) --no-print-directory test-extra-live
+
+.PHONY: test-extra-fairness
+test-extra-fairness: ## Run the row-501 fairness proof with its complete atomic coverage profile
 	@echo ">> go test internal/server row-501 fairness shard (race + merged first-party coverage)"
+ifneq ($(strip $(SERVER_TEST_BINARY)),)
+	@set -euo pipefail; cd internal/server; \
+	'$(abspath $(SERVER_TEST_BINARY))' -test.list '$(SERVER_ROTATION_CURSOR_TEST)' | grep -Ex '$(SERVER_ROTATION_CURSOR_TEST)'; \
+	'$(abspath $(SERVER_TEST_BINARY))' -test.v -test.count=1 -test.paniconexit0 -test.run '$(SERVER_ROTATION_CURSOR_TEST)' -test.timeout=10m -test.coverprofile='$(abspath $(COVERPROFILE_SERVER_ROTATION_CURSOR))'
+else
 	@$(GO) test -race -count=1 -p=1 -covermode=atomic -coverpkg=$(GO_COVER_PACKAGES) -coverprofile=$(COVERPROFILE_SERVER_ROTATION_CURSOR) -run '$(SERVER_ROTATION_CURSOR_TEST)' -timeout=10m ./internal/server
+endif
+
+.PHONY: test-extra-live
+test-extra-live: ## Run the serial live performance correctness packages with race and coverage
 	@echo ">> go test live perf packages (serial race + coverage correctness lane)"
 	@mkdir -p $(BIN_DIR)
 	@$(GO_BUILD) -o $(PERF_SIGNER_BIN) ./cmd/trstctl-signer

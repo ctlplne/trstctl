@@ -306,8 +306,62 @@ jobs:
           if-no-files-found: error
           retention-days: 1  # per-run artifact (CI-L32: keeps the repository artifact list short)
 
+  go-test-fairness:
+    name: go test / rotation fairness
+    if: ${{ !inputs.release_gates_only }}
+    needs: go-test-server-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # TEST-004
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        env:
+          GOTOOLCHAIN: local # see the note at the top of this workflow
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: true
+
+      # The pinned embedded PostgreSQL archive (checksum-verified on use) is
+      # restored instead of fetched: each Go test job downloading it from the
+      # Maven mirror at once drew HTTP 429 for minutes (CI 41439816582).
+      - name: Restore the pinned embedded PostgreSQL archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            /tmp/trstctl-pg-archives
+          key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/server/bundled_pg_pins.go', 'third_party/embedded-postgres/version_strategy.go') }}
+
+      - name: Offer the restored PostgreSQL archive to the bundled server
+        run: scripts/ci/seed-bundled-pg-archive.sh
+      - name: Download the server test binary
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: server-test-binary
+
+      - name: Prefetch dependencies for offline build tests
+        run: scripts/ci/go-mod-download.sh
+
+      - name: Test row-501 fairness on the shared race and coverage build
+        env:
+          TRSTCTL_REQUIRE_OPENSSH: "1"
+        run: |
+          chmod +x server.test
+          make test-extra-fairness SERVER_TEST_BINARY="${GITHUB_WORKSPACE}/server.test"
+
+      - name: Upload fairness coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-fairness
+          path: cover.out.server-rotation-cursor
+          if-no-files-found: error
+          retention-days: 1
+
   go-test-extra:
-    name: go test / fairness + live perf
+    name: go test / live perf
     if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
@@ -343,18 +397,16 @@ jobs:
       - name: Prefetch dependencies for offline build tests
         run: scripts/ci/go-mod-download.sh
 
-      - name: Test (row-501 fairness shard and live perf lanes)
+      - name: Test (live perf correctness)
         env:
           TRSTCTL_REQUIRE_OPENSSH: "1"
-        run: make test-extra
+        run: make test-extra-live
 
-      - name: Upload fairness and live perf coverage
+      - name: Upload live perf coverage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-extra
-          path: |
-            cover.out.server-rotation-cursor
-            cover.out.liveperf
+          path: cover.out.liveperf
           if-no-files-found: error
           retention-days: 1  # per-run artifact (CI-L32: keeps the repository artifact list short)
 
@@ -1440,7 +1492,7 @@ jobs:
 
   build-test-lint:
     name: build / test / lint
-    needs: [go-test-packages, go-test-server-build, go-test-server, go-test-extra, build-lint, source-lint, sdk-terraform, os-package-checks, perf-gates, core-integration-succession, core-integration-wire, a239-x86-labs, a239-x86-hana, a240-windows-accounts, a268-windows-native, a267-windows-dependents, p9-ksp-windows-build, p9-windows-signtool, x5-session-observer, a266-scale-smoke, a267-large-manifest, a271-device-labs]
+    needs: [go-test-packages, go-test-server-build, go-test-server, go-test-fairness, go-test-extra, build-lint, source-lint, sdk-terraform, os-package-checks, perf-gates, core-integration-succession, core-integration-wire, a239-x86-labs, a239-x86-hana, a240-windows-accounts, a268-windows-native, a267-windows-dependents, p9-ksp-windows-build, p9-windows-signtool, x5-session-observer, a266-scale-smoke, a267-large-manifest, a271-device-labs]
     # Always run, so a failed or skipped lane fails this required check instead of
     # leaving it skipped (a skipped required check would read as passing).
     if: ${{ always() && !inputs.release_gates_only }}

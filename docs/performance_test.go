@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -336,8 +338,32 @@ func TestMakeTestShardsRow501ServerProofWithoutDroppingCoverage(t *testing.T) {
 			t.Errorf("Makefile test target can lose the row-501 server proof or its coverage: missing %q", want)
 		}
 	}
-	if got := strings.Count(testBlock, "$(SERVER_ROTATION_CURSOR_TEST)"); got != 2 {
-		t.Errorf("row-501 proof selector appears in %d test commands, want one complementary skip plus one dedicated run", got)
+	if got := strings.Count(testBlock, "--skip '$(SERVER_ROTATION_CURSOR_TEST)'"); got != 1 {
+		t.Errorf("row-501 complementary exclusions = %d, want one", got)
+	}
+	// Inspect each executable recipe. The prebuilt path also lists the test
+	// before execution so a missing test cannot silently produce green CI.
+	for _, binary := range []string{"", filepath.Join(t.TempDir(), "server.test")} {
+		profile := filepath.Join(t.TempDir(), "fairness.cover")
+		cmd := exec.Command("make", "--no-print-directory", "-n", "test-extra-fairness", "SERVER_TEST_BINARY="+binary, "COVERPROFILE_SERVER_ROTATION_CURSOR="+profile)
+		cmd.Dir = ".."
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("print fairness recipe: %v\n%s", err, out)
+		}
+		recipe := string(out)
+		selector := "'^" + proof + "$'"
+		if got := strings.Count(recipe, " -run "+selector) + strings.Count(recipe, " -test.run "+selector); got != 1 {
+			t.Errorf("dedicated fairness executions = %d, want one:\n%s", got, recipe)
+		}
+		if binary == "" {
+			if !strings.Contains(recipe, "-coverprofile="+profile+" -run "+selector+" -timeout=10m ./internal/server") {
+				t.Errorf("source fairness recipe lost its coverage, selector or deadline:\n%s", recipe)
+			}
+		} else if !strings.Contains(recipe, "'"+binary+"' -test.list "+selector) ||
+			!strings.Contains(recipe, "'"+binary+"' -test.v -test.count=1 -test.paniconexit0 -test.run "+selector+" -test.timeout=10m -test.coverprofile='"+profile+"'") {
+			t.Errorf("prebuilt fairness recipe lost its binary, census, coverage, selector or deadline:\n%s", recipe)
+		}
 	}
 	if got := strings.Count(testBlock, "--timeout=$(SERVER_COMPLEMENTARY_TIMEOUT) --package ./internal/server"); got != 1 {
 		t.Errorf("internal/server complementary shard using its measured budget = %d, want 1", got)

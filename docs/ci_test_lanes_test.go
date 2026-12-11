@@ -232,7 +232,8 @@ func TestCIRunsEveryTestLaneAndGatesOnAll(t *testing.T) {
 	for job, want := range map[string]string{
 		"go-test-packages": fmt.Sprintf("make test-packages TEST_SHARD=${{ matrix.shard }} TEST_SHARDS=%d", shards),
 		"go-test-server":   fmt.Sprintf("make test-server SERVER_SLICE=${{ matrix.slice }} SERVER_SLICES=%d SERVER_TEST_BINARY=", slicesN),
-		"go-test-extra":    "make test-extra",
+		"go-test-extra":    "make test-extra-live",
+		"go-test-fairness": "make test-extra-fairness SERVER_TEST_BINARY=",
 	} {
 		if !strings.Contains(ciJobRuns(wf.Jobs[job]), want) {
 			t.Errorf("CI lane %s must run %q", job, want)
@@ -260,6 +261,32 @@ func TestCIRunsEveryTestLaneAndGatesOnAll(t *testing.T) {
 			downloaded = true
 		}
 	}
+	fairness := wf.Jobs["go-test-fairness"]
+	mk := read(t, "../Makefile")
+	if !strings.Contains(mk, "\t@$(MAKE) --no-print-directory test-extra-fairness\n\t@$(MAKE) --no-print-directory test-extra-live\n") ||
+		!strings.Contains(mk, "-test.run '$(SERVER_ROTATION_CURSOR_TEST)' -test.timeout=10m -test.coverprofile='$(abspath $(COVERPROFILE_SERVER_ROTATION_CURSOR))'") {
+		t.Error("local test-extra must run both CI lanes, and the prebuilt server must run the exact ten-minute fairness proof with coverage")
+	}
+	if !slices.Contains(fairness.Needs, "go-test-server-build") {
+		t.Error("the row-501 fairness test must wait for the shared race and coverage binary")
+	}
+	fairnessBinary, fairnessProfile, liveProfile := false, false, false
+	for _, step := range fairness.Steps {
+		if strings.HasPrefix(step.Uses, "actions/download-artifact@") && step.With["name"] == "server-test-binary" {
+			fairnessBinary = true
+		}
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.With["path"] == "cover.out.server-rotation-cursor" && step.With["if-no-files-found"] == "error" {
+			fairnessProfile = true
+		}
+	}
+	for _, step := range wf.Jobs["go-test-extra"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.With["path"] == "cover.out.liveperf" && step.With["if-no-files-found"] == "error" {
+			liveProfile = true
+		}
+	}
+	if !fairnessBinary || !fairnessProfile || !liveProfile {
+		t.Error("fairness must download the built server binary, and both it and live perf must publish the required atomic coverage files")
+	}
 	if !uploaded || !downloaded {
 		t.Error("the server test binary must be uploaded by the build job and downloaded by every slice")
 	}
@@ -271,7 +298,7 @@ func TestCIRunsEveryTestLaneAndGatesOnAll(t *testing.T) {
 	if !ciRunsAlways(umbrella.If) {
 		t.Errorf("%s must run with if: always(), so a failed or skipped lane fails it instead of skipping it", ciUmbrellaCheck)
 	}
-	for _, lane := range []string{"go-test-packages", "go-test-server-build", "go-test-server", "go-test-extra"} {
+	for _, lane := range []string{"go-test-packages", "go-test-server-build", "go-test-server", "go-test-fairness", "go-test-extra"} {
 		if !slices.Contains(umbrella.Needs, lane) {
 			t.Errorf("%s must need lane %s", ciUmbrellaCheck, lane)
 		}
