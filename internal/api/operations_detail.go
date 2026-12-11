@@ -257,19 +257,20 @@ func (a *API) operationChain(r *http.Request, tenantID string, row store.Operati
 
 func (a *API) operationActions(r *http.Request, tenantID string, row store.OperationLedgerRow, item operationLedgerItem) ([]operationAction, error) {
 	actions := []operationAction{}
-	targetID, identityStatus := "", ""
+	targetID, identityStatus, rotationRunID := "", "", ""
 	if row.SubjectID != "" && (row.Source == "connector_delivery" || row.Source == "certificate_rotation") {
 		identity, err := a.store.GetIdentity(r.Context(), tenantID, row.SubjectID)
 		if err != nil && !store.IsNotFound(err) {
 			return nil, err
 		}
 		var attrs struct {
-			Target string `json:"deployment_target_id"`
+			Target      string `json:"deployment_target_id"`
+			RotationRun string `json:"remediation_rotate_run_id"`
 		}
 		if err == nil && len(identity.Attributes) > 0 {
 			_ = json.Unmarshal(identity.Attributes, &attrs)
 		}
-		targetID = attrs.Target
+		targetID, rotationRunID = attrs.Target, attrs.RotationRun
 		if err == nil {
 			identityStatus = identity.Status
 		}
@@ -281,12 +282,14 @@ func (a *API) operationActions(r *http.Request, tenantID string, row store.Opera
 		switch {
 		case !failed:
 			retry.Reason = "the delivery did not fail"
+		case identityStatus == "issued":
+			reason, err := a.issuedDeliveryRecoveryReason(r, tenantID, row, rotationRunID)
+			if err != nil {
+				return nil, err
+			}
+			retry.Reason = reason
 		case targetID == "":
 			retry.Reason = "the identity is no longer bound to a destination"
-		case identityStatus == "issued":
-			// Never delivered: its first deployment can still be sent.
-			retry.Available, retry.Method, retry.Path = true, http.MethodPost, "/api/v1/connectors/targets/"+targetID+"/deploy"
-			retry.Body = operationActionBody(map[string]any{"identity_id": row.SubjectID, "reason": "retry of operation " + item.ID})
 		case identityStatus == "deployed" || identityStatus == "renewal_failed":
 			// A delivery can't be repeated: no private key is kept to deliver
 			// again. The retry renews through the bound issuer and delivers the
@@ -296,7 +299,7 @@ func (a *API) operationActions(r *http.Request, tenantID string, row store.Opera
 			retry.PreviewPath = "/api/v1/identities/" + row.SubjectID + "/transitions/preview"
 			retry.Body = operationActionBody(map[string]any{"to": "renewing", "reason": "retry of operation " + item.ID})
 		default:
-			retry.Reason = "the identity is " + firstNonEmpty(identityStatus, "gone") + "; only an issued, deployed or renewal-failed identity is retried"
+			retry.Reason = "the identity is " + firstNonEmpty(identityStatus, "gone") + "; review its current lifecycle before retrying this delivery"
 		}
 		rollback := operationAction{Action: "rollback", Scope: fmt.Sprintf("restore the certificate %s held before this delivery", row.Target)}
 		switch {

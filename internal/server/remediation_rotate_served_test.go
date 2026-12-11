@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Owner decision (batch 14): the credential-rotate playbook waits for the
@@ -149,6 +151,66 @@ func readRotateRun(t *testing.T, h *roleHarness, runID string) rotateRunView {
 		t.Fatal(err)
 	}
 	return view
+}
+
+func TestServedFailedReplacementDeliveryShowsOwningRun(t *testing.T) {
+	h, original, run := rotateHostFixture(t, map[string]any{"reason": "replace the host certificate"})
+	reportHostDelivery(t, h, transport.JobOutcomeVerifyFailed)
+	replacement := run.ScopeDelta.Replacement
+	receipts, err := h.store.ListConnectorDeliveryReceiptsPage(t.Context(), h.tenant, replacement, store.ZeroUUID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opID string
+	for _, receipt := range receipts {
+		if receipt.Status == "verify_failed" {
+			opID = "connector_delivery:" + receipt.ID
+		}
+	}
+	if opID == "" {
+		t.Fatal("missing the enrolled host's failed endpoint verification")
+	}
+	read := func(token string) string {
+		t.Helper()
+		code, body := secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/operations/ledger/"+opID, token, nil)
+		var detail struct {
+			Actions []struct {
+				Action, Path, Method, Reason string
+				Body                         json.RawMessage
+				Available                    bool
+			} `json:"actions"`
+		}
+		if code != http.StatusOK || json.Unmarshal(body, &detail) != nil {
+			t.Fatal("cannot read the affected delivery", code)
+		}
+		for _, action := range detail.Actions {
+			if action.Action == "retry" {
+				if action.Available || action.Method != "" || action.Path != "" || len(action.Body) != 0 || action.Reason == "" {
+					t.Fatal("a failed host verification offered a separate deployment")
+				}
+				return action.Reason
+			}
+		}
+		t.Fatal("missing delivery recovery guidance")
+		return ""
+	}
+	full := seedScopedTokenSubject(t, h.store, h.tenant, "incident-reviewer", "lifecycle:read", "connectors:read", "incidents:read")
+	limited := seedScopedTokenSubject(t, h.store, h.tenant, "delivery-reviewer", "lifecycle:read", "connectors:read")
+	if reason := read(full); !strings.Contains(reason, run.ID) || !strings.Contains(reason, "waiting") {
+		t.Fatalf("pending replacement guidance = %q", reason)
+	}
+	dueRotation(t, h, run.ID)
+	if err := h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if reason := read(full); !strings.Contains(reason, run.ID) || !strings.Contains(reason, "kept the original") {
+		t.Fatalf("failed replacement guidance = %q", reason)
+	}
+	if reason := read(limited); strings.Contains(reason, run.ID) || !strings.Contains(reason, "served fingerprint") {
+		t.Fatalf("connector reader's guidance = %q", reason)
+	}
+	assertIdentityStatus(t, h, original, orchestrator.StateDeployed)
+	assertNoRevocationIntent(t, h, original)
 }
 
 func TestServedCredentialRotateRevokesOnlyAfterSignedVerification(t *testing.T) {

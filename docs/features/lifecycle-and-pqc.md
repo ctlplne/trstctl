@@ -718,6 +718,13 @@ Each shows only to a caller who may read its domain (`agents:read`, `access:read
 `agent_job:<number>`, `managed_key_operation:<operation id>` or
 `ssh_certificate_revocation:<event id>`.
 
+When the CA has issued a replacement but the endpoint check fails, open the
+delivery in **Operations**. An operator with incident-read access can see the
+rotation run ID and whether verification is still pending. When the run says
+it kept the original credential, inspect the signed receipt in **Incidents**,
+correct the target, and start a reviewed rotation from the original identity.
+The failed delivery receipt retains its history throughout recovery.
+
 The CA facet names a CRL only when that full or shard CRL lists the serial; a delta CRL or a later list that omits it is never named (M0089).
 
 ### Revocation report: an external CA's own status (A245-L3)
