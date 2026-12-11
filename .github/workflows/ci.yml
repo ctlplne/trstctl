@@ -2030,6 +2030,11 @@ jobs:
           TRSTCTL_OPENSSL_ACCEPT_CACHED: "1"
         run: scripts/ci/install-openssl-pqc.sh
 
+      - name: Fetch the pinned OpenLDAP authentication fixture
+        run: |
+          read -r image < ee/enterpriseauth/testdata/openldap-image.txt
+          scripts/ci/retry-registry-errors.sh docker pull "$image"
+
       - name: ee/ unit tests (coverage floor)
         run: make ee-test
 

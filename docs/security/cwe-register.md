@@ -2150,12 +2150,12 @@ not this file.
 | `ee/auditcompliance/protected_archive_minio_fixture_test.go:42` | test runs a fixed local tool with the image the operator named (CWE-78) |
 | `ee/auditcompliance/protected_archive_minio_fixture_test.go:47` | test removes the container it started (CWE-78) |
 | `ee/auditcompliance/protected_archive_minio_fixture_test.go:48` | test inspects the container it started (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:142` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:147` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:153` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:170` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:181` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `ee/enterpriseauth/auth_ldap_served_test.go:187` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:146` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:151` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:157` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:174` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:185` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `ee/enterpriseauth/auth_ldap_served_test.go:191` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `ee/enterpriseauth/cr071_ldap_distrust_test.go:25` | this test reruns its own fixed binary with a fixed test selector, no shell or untrusted argument (CWE-78) |
 | `ee/enterpriseauth/ldap_writeback_test.go:89` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `ee/enterpriseauth/ntlm.go:116` | operator-pinned absolute helper path from deployment configuration, validated at startup (CWE-78) |

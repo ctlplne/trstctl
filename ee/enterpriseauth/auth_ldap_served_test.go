@@ -5,6 +5,7 @@ package enterpriseauth
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"io"
 	"net"
@@ -111,6 +112,9 @@ func openLDAPContainerName(t *testing.T) string {
 	return lastOpenLDAPContainer
 }
 
+//go:embed testdata/openldap-image.txt
+var openLDAPImage string
+
 func startOpenLDAPContainer(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("docker"); err != nil {
@@ -136,7 +140,7 @@ func startOpenLDAPContainer(t *testing.T) string {
 		"-e", "LDAP_TLS=false",
 		"-e", "LDAP_CUSTOM_LDIF_DIR=/container/service/slapd/assets/config/bootstrap/ldif/custom",
 		"-v", ldifDir + ":/container/service/slapd/assets/config/bootstrap/ldif/custom:ro",
-		"osixia/openldap:1.5.0",
+		strings.TrimSpace(openLDAPImage),
 		"--copy-service",
 	}
 	out, err := exec.Command("docker", args...).CombinedOutput() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
