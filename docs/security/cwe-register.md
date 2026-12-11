@@ -2518,8 +2518,8 @@ not this file.
 | `internal/server/ssh_trust_fleet_openssh_test.go:64` | fixed operations on one owned SSH test container, with allowlisted public paths (CWE-78). |
 | `internal/server/ssh_trust_fleet_openssh_test.go:81` | stock SSH against the owned container, with an exact host-key pin and public certificate (CWE-78). |
 | `internal/server/ssh_trust_fleet_openssh_test.go:206` | stock reference signing with a disposable fixture key in a private test directory (CWE-78). |
-| `internal/server/sshcollection_openssh_test.go:272` | stock client against an exact owned container with strict host identity and a disposable private test key (CWE-78). |
-| `internal/server/sshcollection_openssh_test.go:282` | stock-client refusal probe forwards only toward the owned SSH test container, with the same strict host pin (CWE-78). |
+| `internal/server/sshcollection_openssh_test.go:277` | stock client against an exact owned container with strict host identity and a disposable private test key (CWE-78). |
+| `internal/server/sshcollection_openssh_test.go:287` | stock-client refusal probe forwards only toward the owned SSH test container, with the same strict host pin (CWE-78). |
 | `internal/server/sts_deny_policy_served_test.go:35` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/tenant_approval_command.go:45` | operator-configured messenger command (CWE-78) |
 | `internal/server/thirdparty_collect_served_test.go:154` | test executes a fixed local tool or fixture it built itself (CWE-78) |
