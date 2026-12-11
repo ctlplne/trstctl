@@ -28,11 +28,11 @@ import (
 const cbomScanOutputLimit = 64 << 20
 
 func cbomScanSourceUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl cbom scan-source <directory> [--out <file>]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli cbom scan-source <directory> [--out <file>]")
 	_, _ = fmt.Fprintln(w, "\nFinds where a repository's code uses cryptography (Go through its syntax tree; Java and Python through the")
 	_, _ = fmt.Fprintln(w, "JCA and pyca/cryptography calls): RSA and its key size, ECDH and ECDSA curves, 3DES, RC4, MD5, SHA-1 and more,")
 	_, _ = fmt.Fprintln(w, "each with its file and line. Writes a CycloneDX CBOM; nothing is executed or sent.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl cbom scan-source ./payments --out payments.cdx.json")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli cbom scan-source ./payments --out payments.cdx.json")
 	_, _ = fmt.Fprintln(w, "         trstctl cbom import --source source:payments -f payments.cdx.json")
 }
 
@@ -65,11 +65,11 @@ func runCBOMScanSource(ctx context.Context, args []string, stdout, stderr io.Wri
 }
 
 func cbomScanImageUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl cbom scan-image --scanner <cbomkit-theia> [--out <file>] -- <scanner arguments>")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli cbom scan-image --scanner <cbomkit-theia> [--out <file>] -- <scanner arguments>")
 	_, _ = fmt.Fprintln(w, "\nRuns the CBOM scanner you installed against an image, a directory or an archive, offline, checks that what it")
 	_, _ = fmt.Fprintln(w, "wrote is a CycloneDX CBOM with crypto in it, and writes it for 'cbom import --source image:<reference>'.")
 	_, _ = fmt.Fprintln(w, "trstctl never downloads the scanner; the arguments after -- go to it unchanged.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl cbom scan-image --scanner /usr/local/bin/cbomkit-theia --out app.cdx.json -- dir ./rootfs")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli cbom scan-image --scanner /usr/local/bin/cbomkit-theia --out app.cdx.json -- dir ./rootfs")
 	_, _ = fmt.Fprintln(w, "         trstctl cbom import --source image:registry.example/app:1.4 -f app.cdx.json")
 }
 

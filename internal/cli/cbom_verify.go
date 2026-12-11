@@ -26,13 +26,13 @@ import (
 const cbomVerifyFileLimit = 64 << 20
 
 func cbomVerifyCycloneDXUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl cbom verify-cyclonedx (--export <file> | --bom <file>) --audit-jwks <file> [--bom-out <file>]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli cbom verify-cyclonedx (--export <file> | --bom <file>) --audit-jwks <file> [--bom-out <file>]")
 	_, _ = fmt.Fprintln(w, "\nVerifies a file saved from 'cbom export-cyclonedx' offline: the signature over the CycloneDX BOM with the")
 	_, _ = fmt.Fprintln(w, "audit evidence keys in --audit-jwks (from 'audit verification-keys', pinned separately; the export's own")
 	_, _ = fmt.Fprintln(w, "public_jwks is never trusted), that the export's bom is the signed document, and the BOM's own embedded")
 	_, _ = fmt.Fprintln(w, "signature. --bom verifies a BOM saved on its own (the console's CycloneDX CBOM download) by its embedded")
 	_, _ = fmt.Fprintln(w, "signature, whatever its formatting. --bom-out writes the verified BOM. Nothing is sent anywhere.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl cbom verify-cyclonedx --export cbom-export.json --audit-jwks audit.jwks.json --bom-out cbom.cdx.json")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli cbom verify-cyclonedx --export cbom-export.json --audit-jwks audit.jwks.json --bom-out cbom.cdx.json")
 	_, _ = fmt.Fprintln(w, "         trstctl cbom verify-cyclonedx --bom trstctl-cbom.cdx.json --audit-jwks audit.jwks.json")
 }
 

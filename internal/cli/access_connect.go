@@ -53,7 +53,7 @@ func runAccessConnect(ctx context.Context, args []string, env Env, stdout, stder
 		sessionID = ""
 	}
 	if sessionID == "" || *ticketFile == "" {
-		_, _ = fmt.Fprintln(stderr, "usage: trstctl access sessions connect <session-id> --ticket-file FILE [--listen 127.0.0.1:PORT]")
+		_, _ = fmt.Fprintln(stderr, "usage: trstctl-cli access sessions connect <session-id> --ticket-file FILE [--listen 127.0.0.1:PORT]")
 		return 2
 	}
 	host, _, err := net.SplitHostPort(*listen)

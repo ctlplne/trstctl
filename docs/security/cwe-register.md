@@ -2207,7 +2207,7 @@ not this file.
 | `internal/ca/shellca/shellca.go:120` | the shell-CA backend exists to run the operator's configured signing command (CWE-78) |
 | `internal/cli/access_tunnel_cap_cr037_test.go:88` | fixed stock-client command and this test's private kubeconfig (CWE-78) |
 | `internal/cli/cbom_scan.go:91` | the operator names the scanner and its arguments; running it is the command's purpose (CWE-78) |
-| `internal/cli/cli_test.go:2637` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/cli/cli_test.go:2665` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/connector/localops.go:553` | operator-configured local-ops action command; running it is the feature (CWE-78) |
 | `internal/connector/wasm/host/host_test.go:44` | fixed toolchain and package; output confined to the temp dir (CWE-78). |
 | `internal/crypto/kmswrap/external_kms.go:217` | operator-configured external KMS helper command (CWE-78) |
@@ -3151,10 +3151,10 @@ not this file.
 | `internal/cli/certificate_new_request_test.go:57` | test reads its own file under t.TempDir (CWE-22) |
 | `internal/cli/ci_templates_test.go:111` | test reads the repo's own shipped templates (CWE-22) |
 | `internal/cli/ci_templates_test.go:161` | test reads the repo's own shipped template (CWE-22) |
-| `internal/cli/cli.go:102` | the operator names their own token file (CWE-22) |
-| `internal/cli/cli.go:355` | the operator explicitly names the public trust-bundle path (CWE-22) |
-| `internal/cli/cli.go:796` | operator-passed local file argument on their own command line (CWE-22) |
-| `internal/cli/cli_test.go:2179` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/cli/cli.go:103` | the operator names their own token file (CWE-22) |
+| `internal/cli/cli.go:371` | the operator explicitly names the public trust-bundle path (CWE-22) |
+| `internal/cli/cli.go:812` | operator-passed local file argument on their own command line (CWE-22) |
+| `internal/cli/cli_test.go:2207` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/cli/doctor/doctor_test.go:98` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/doctor/probes_objectstore_test.go:50` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/evaluate/cmd.go:93` | operator-named token file (CWE-22) |
@@ -3176,7 +3176,7 @@ not this file.
 | `internal/cli/report_verify_test.go:90` | the test's own temporary file (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:48` | the operator names their own secret file (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:57` | the operator names their own payload file (CWE-22) |
-| `internal/cli/switching_import.go:42` | the operator names the export file to read (CWE-22 not applicable) |
+| `internal/cli/switching_import.go:43` | the operator names the export file to read (CWE-22 not applicable) |
 | `internal/cloudauth/aws_credential_chain.go:164` | operator- or platform-configured projected token path (CWE-22) |
 | `internal/cloudauth/aws_credential_chain.go:223` | platform-configured Pod Identity token path (CWE-22) |
 | `internal/cloudauth/azure_token_source.go:83` | operator-configured projected token path (CWE-22) |
@@ -3746,7 +3746,7 @@ not this file.
 | `internal/cli/access_tunnel_cap_cr037_test.go:24` | intentionally public old file proves the new kubeconfig is replaced with private mode (CWE-732) |
 | `internal/cli/cbom_scan_test.go:24` | the stand-in scanner must be executable (CWE-276) |
 | `internal/cli/cbom_scan_test.go:41` | executable stand-in (CWE-276) |
-| `internal/cli/cli_test.go:2667` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `internal/cli/cli_test.go:2695` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/cli/secret_scan_local.go:137` | a git hook must be executable; 0755 is the working minimum (CWE-276) |
 | `internal/connector/localops_test.go:159` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/connector/wasm/host/gen/main.go:52` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
@@ -3925,7 +3925,7 @@ not this file.
 | `cmd/trstctl-agent/rotation_schedule_test.go:88` | jitter spread (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:105` | jitter spread (CWE-338) |
 | `internal/agent/k8s/informer.go:269` | reconnect jitter, not a security decision (CWE-338) |
-| `internal/cli/cli.go:804` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
+| `internal/cli/cli.go:827` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
 | `internal/crypto/scep_property_test.go:176` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/scep_property_test.go:215` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/sshkeys/property_test.go:100` | deterministic property-test stream, not security randomness (CWE-338) |

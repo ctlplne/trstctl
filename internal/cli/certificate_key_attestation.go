@@ -23,13 +23,13 @@ import (
 // sent anywhere.
 
 func certificateVerifyKeyAttestationUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl certificates verify-key-attestation --evidence <file> --roots <file> [--certificate <file>]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli certificates verify-key-attestation --evidence <file> --roots <file> [--certificate <file>]")
 	_, _ = fmt.Fprintln(w, "\nRe-checks a certificate's device-bound custody claim offline. --evidence is the JSON 'certificates")
 	_, _ = fmt.Fprintln(w, "key-attestation' printed; --roots is a PEM bundle of the TPM attestation roots you trust; --certificate")
 	_, _ = fmt.Fprintln(w, "checks a certificate file instead of the one the evidence carries. It verifies the TPM attestation under your")
 	_, _ = fmt.Fprintln(w, "roots at the time it was first verified, that it and its binding name the certificate's key, and that the")
 	_, _ = fmt.Fprintln(w, "TPM generated the key and will not release it. Nothing is sent anywhere.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl certificates verify-key-attestation --evidence evidence.json --roots tpm-roots.pem")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli certificates verify-key-attestation --evidence evidence.json --roots tpm-roots.pem")
 }
 
 func runCertificateVerifyKeyAttestation(args []string, stdout, stderr io.Writer) int {

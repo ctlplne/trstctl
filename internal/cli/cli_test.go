@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1029,18 +1030,15 @@ func TestDestructiveCommandSucceedsWithForce(t *testing.T) {
 
 func TestCommandHelpIncludesExampleForEveryAPIOperation(t *testing.T) {
 	for _, cmd := range cli.Commands() {
-		if strings.Join(cmd.Name, " ") == "run" {
-			continue
-		}
 		args := append(append([]string{}, cmd.Name...), "--help")
 		code, stdout, stderr := run(t, args, cli.Env{}, "")
 		if code != 0 {
 			t.Fatalf("%s --help exit = %d, stderr = %q", strings.Join(cmd.Name, " "), code, stderr)
 		}
-		if !strings.Contains(stdout, "Usage: trstctl "+strings.Join(cmd.Name, " ")) {
+		if !strings.Contains(stdout, "Usage: trstctl-cli "+strings.Join(cmd.Name, " ")) {
 			t.Errorf("%s --help missing usage: %q", strings.Join(cmd.Name, " "), stdout)
 		}
-		if !strings.Contains(stdout, "Example: trstctl "+strings.Join(cmd.Name, " ")) {
+		if !strings.Contains(stdout, "Example: trstctl-cli "+strings.Join(cmd.Name, " ")) {
 			t.Errorf("%s --help missing example: %q", strings.Join(cmd.Name, " "), stdout)
 		}
 		if cmd.Destructive() && !strings.Contains(stdout, "--force") {
@@ -1102,11 +1100,41 @@ func TestRootHelpIsSuccessfulAndScriptFriendly(t *testing.T) {
 		if code != 0 {
 			t.Errorf("%v exit = %d, want 0; stderr = %q", args, code, stderr)
 		}
-		if !strings.Contains(stdout, "Usage: trstctl") {
+		if !strings.Contains(stdout, "Usage: trstctl-cli ") {
 			t.Errorf("%v stdout does not contain root usage: %q", args, stdout)
 		}
 		if stderr != "" {
 			t.Errorf("%v wrote successful help to stderr: %q", args, stderr)
+		}
+	}
+}
+
+func TestGroupedHelpFindsCommandsAtEachLevel(t *testing.T) {
+	code, root, stderr := run(t, []string{"--help"}, cli.Env{}, "")
+	if code != 0 || stderr != "" || strings.Contains(root, "  switching imports list") {
+		t.Fatalf("root should show groups: %d %q %q", code, root, stderr)
+	}
+	code, all, stderr := run(t, []string{"help", "--all"}, cli.Env{}, "")
+	if code != 0 || stderr != "" {
+		t.Fatalf("full command list: %d %q", code, stderr)
+	}
+	rootWords := strings.Fields(root)
+	for _, command := range cli.Commands() {
+		if !slices.Contains(rootWords, command.Name[0]) || !strings.Contains(all, strings.Join(command.Name, " ")) {
+			t.Errorf("command missing from help hierarchy: %q", command.Name)
+		}
+	}
+	for _, command := range [][]string{{"switching"}, {"switching", "--help"}, {"switching", "imports", "--help"}} {
+		code, out, errOut := run(t, command, cli.Env{}, "")
+		if code != 0 || errOut != "" || !strings.Contains(out, "Usage: trstctl-cli switching") {
+			t.Fatalf("group %q: %d %q %q", command, code, out, errOut)
+		}
+		if slices.Contains(command, "imports") {
+			if !strings.Contains(out, "  rows ") || strings.Contains(out, "  waves ") {
+				t.Errorf("wrong import subcommands: %q", out)
+			}
+		} else if !strings.Contains(out, "  imports ") || !strings.Contains(out, "  waves ") {
+			t.Errorf("missing switching groups: %q", out)
 		}
 	}
 }

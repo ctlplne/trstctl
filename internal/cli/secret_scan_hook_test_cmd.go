@@ -27,9 +27,9 @@ import (
 // configuration end to end; the secret never leaves this machine.
 
 func secretScanHookTestUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl secrets scans hooks test --hook <id> --secret-file <path> [--push-file <payload.json>]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli secrets scans hooks test --hook <id> --secret-file <path> [--push-file <payload.json>]")
 	_, _ = fmt.Fprintln(w, "\nSends a signed ping (or the push payload) to POST /api/v1/secrets/scans/hooks/{id}, as GitHub would.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl secrets scans hooks test --hook gh-payments --secret-file ./hook-secret")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli secrets scans hooks test --hook gh-payments --secret-file ./hook-secret")
 }
 
 func runSecretScanHookTest(ctx context.Context, args []string, env Env, stdout, stderr io.Writer, server, caFile string) int {

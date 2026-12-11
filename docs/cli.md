@@ -11,6 +11,12 @@ The running control plane also publishes its full **OpenAPI 3.1** specification 
 `/api/v1/openapi.json` — fetch it to generate clients or import the API into your
 tooling.
 
+Start with `trstctl-cli --help` to see command groups. Open a group with
+`trstctl-cli certificates --help`, then an operation with
+`trstctl-cli certificates list --help`. For nested groups, use the same
+pattern, for example `trstctl-cli switching imports --help`. Run
+`trstctl-cli help --all` for the full command list.
+
 Prefer a typed library? trstctl ships supported **client SDKs for Go and
 TypeScript** (with auth, `Idempotency-Key`, cursor iterators, problem+json
 errors, and retries) pinned to that same served contract. See

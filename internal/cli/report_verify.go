@@ -19,13 +19,13 @@ import (
 const customerAssuranceReportType = "customer_assurance"
 
 func complianceReportRunVerifyUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl compliance report-runs verify --report <file> --public-key <file> [--html <file>]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli compliance report-runs verify --report <file> --public-key <file> [--html <file>]")
 	_, _ = fmt.Fprintln(w, "\nVerifies a file saved from 'compliance report-runs download' offline: the signature over the run's manifest")
 	_, _ = fmt.Fprintln(w, "with the key in --public-key (the PEM or DER key from 'compliance report-signing-key', pinned separately; the")
 	_, _ = fmt.Fprintln(w, "file's own public_key_der is never trusted), and that the manifest binds a complete run. For a customer")
 	_, _ = fmt.Fprintln(w, "assurance report it also checks the HTML rendering against its digest; --html then writes that rendering")
 	_, _ = fmt.Fprintln(w, "to a file. Nothing is sent anywhere.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl compliance report-runs verify --report signed-report.json --public-key report-signing-key.pem --html report.html")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli compliance report-runs verify --report signed-report.json --public-key report-signing-key.pem --html report.html")
 }
 
 func runComplianceReportRunVerify(args []string, stdout, stderr io.Writer) int {

@@ -12,6 +12,8 @@ you preserve the error and inspect service health.
 
 New to the product? Read the [six-tool product map](product-map.md) first.
 
+Already responsible for certificates? After sign-in, [bring your existing inventory](#bring-your-existing-certificates) to see which records lack an owner or endpoint. Your current service keeps renewing them during the evaluation.
+
 One Compose command builds and starts the blank evaluation services; the signer trust step happens by itself. You then trust
 one certificate-only file, sign in through the loopback-only local identity
 provider, and follow the in-product wizard. The control plane is usually ready
@@ -916,6 +918,34 @@ under an existing issuance key. See [First-certificate recovery](journeys/first-
 How the API, CLI, and UI fit together is described in
 [Platform & API](features/platform-and-api.md); the single issuance path and
 its guarantees in [Issuance & CAs](features/issuance-and-cas.md).
+
+## Bring your existing certificates
+
+Export certificate metadata from your current system to CSV or JSON. Each row needs a public certificate (`certificate_pem`) or its SHA-256 fingerprint (`fingerprint_sha256`). Include the expiry (`not_after`), owner (`owner_email`), application and endpoints when you have them. Keep private keys out of the export. Use a private directory for the files below because they identify your services and their owners.
+
+Use an authenticated `trstctl-cli` with the server and CA file for your installation. Preview requires `certs:write`. Applying a preview that creates owners also requires `owners:write`. If the export uses different column headings, create a JSON file such as `{"Thumbprint":"fingerprint_sha256","Valid To":"not_after"}` and pass `--column-map map.json` to both commands.
+
+```bash
+umask 077
+trstctl-cli switching import preview --file inventory.csv > preview.json
+jq '{rows,counts,gap_counts,known,items_truncated}' preview.json
+jq '.items[] | {row,outcome,gaps,reason}' preview.json
+```
+
+Preview leaves the inventory untouched. Review the counts and rows before continuing. Each row has an outcome, including duplicates and unreadable entries. `items_truncated` means the preview shows only a sample of the rows that need attention. Keep the preview and export together. Generate a retry key once for this import; if the connection drops, reuse the file and repeat the same apply command.
+
+```bash
+# Run once for this reviewed import.
+uuidgen > import-retry-key
+trstctl-cli --idempotency-key "$(cat import-retry-key)" switching import apply \
+  --file inventory.csv --name "Existing certificate inventory" \
+  --digest "$(jq -er .digest preview.json)" > import.json
+
+trstctl-cli switching imports get "$(jq -er .id import.json)"
+trstctl-cli switching imports rows "$(jq -er .id import.json)" --outcome mapped_with_gaps
+```
+
+Read the import until its status is `completed`. Then open **Certificates** to inspect the imported records. They are watch-only. Your existing service keeps issuing and deploying renewals until you review and start a cutover wave. If the server reports that the inventory changed, preview it again and review the differences. The [switching guide](features/discovery-and-inventory.md#switching-from-another-certificate-management-product-a265) covers column mapping, endpoint comparison, cutover and rollback.
 
 ## Next steps
 

@@ -18,12 +18,12 @@ import (
 // separately. Nothing is sent anywhere.
 
 func certificateVerifyAssuranceRecordUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl certificates verify-assurance-record --record <file> --audit-jwks <file>")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli certificates verify-assurance-record --record <file> --audit-jwks <file>")
 	_, _ = fmt.Fprintln(w, "\nVerifies a saved 'certificates assurance-record' response offline: the signature over the record, under the")
 	_, _ = fmt.Fprintln(w, "credential-assurance-record artifact domain, with keys from --audit-jwks (an audit JWK set you pinned")
 	_, _ = fmt.Fprintln(w, "separately; the file's own public_jwks is never trusted), and that the record beside the signature is exactly")
 	_, _ = fmt.Fprintln(w, "the signed record. Prints which stages were independently observed. Nothing is sent anywhere.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl certificates verify-assurance-record --record record.json --audit-jwks audit-jwks.json")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli certificates verify-assurance-record --record record.json --audit-jwks audit-jwks.json")
 }
 
 func runCertificateVerifyAssuranceRecord(args []string, stdout, stderr io.Writer) int {

@@ -31,7 +31,7 @@ import (
 // that root to a paired record that names exactly this key.
 
 func pcasKEMEnvelopeUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl pcas kem envelope --public-key <file> --chain <file> --trust-root-sha256 <hex> --dek-file <file> --target-ref <ref> [--stage <name>] [--out <file>]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli pcas kem envelope --public-key <file> --chain <file> --trust-root-sha256 <hex> --dek-file <file> --target-ref <ref> [--stage <name>] [--out <file>]")
 	_, _ = fmt.Fprintln(w, "\nBuilds a KEM-wrapped data-key envelope offline. --public-key is the JSON that 'pcas kem public-key' printed")
 	_, _ = fmt.Fprintln(w, "(identity_id, epoch, kem_algorithm, public_key_der); --dek-file holds the raw data key (1 to 256 bytes).")
 	_, _ = fmt.Fprintln(w, "--chain is the JSON that 'pcas chain get' printed for the same identity, and --trust-root-sha256 is the")
@@ -39,7 +39,7 @@ func pcasKEMEnvelopeUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "only when the chain verifies from that root to a signed record naming it.")
 	_, _ = fmt.Fprintln(w, "The data key is encapsulated and sealed locally and never sent to the control plane; the printed JSON is")
 	_, _ = fmt.Fprintln(w, "the request body for 'pcas kem data-keys register'.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl pcas kem envelope --public-key epoch2.json --chain chain.json --trust-root-sha256 9f2c... --dek-file backup.dek --target-ref backup:2026-10 --out register.json")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli pcas kem envelope --public-key epoch2.json --chain chain.json --trust-root-sha256 9f2c... --dek-file backup.dek --target-ref backup:2026-10 --out register.json")
 }
 
 func runPCASKEMEnvelope(args []string, stdout, stderr io.Writer) int {

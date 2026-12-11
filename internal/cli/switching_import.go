@@ -21,20 +21,21 @@ const switchingExportLimit = 20 << 20
 // switchingImportUsage prints the usage of one mode, or of both.
 func switchingImportUsage(w io.Writer, mode string) {
 	if mode != "apply" {
-		_, _ = fmt.Fprintln(w, "Usage: trstctl switching import preview --file EXPORT [--column-map MAP.json]")
+		_, _ = fmt.Fprintln(w, "Usage: trstctl-cli switching import preview --file EXPORT [--column-map MAP.json]")
 	}
 	if mode != "preview" {
-		_, _ = fmt.Fprintln(w, "Usage: trstctl switching import apply --file EXPORT [--column-map MAP.json] --name NAME --digest DIGEST")
+		_, _ = fmt.Fprintln(w, "Usage: trstctl-cli switching import apply --file EXPORT [--column-map MAP.json] --name NAME --digest DIGEST")
 	}
 	_, _ = fmt.Fprintln(w, "\nEXPORT is the export's CSV (with a header row) or JSON text. MAP.json renames the export's own column names")
 	_, _ = fmt.Fprintln(w, "to the switching fields, such as {\"Thumbprint\": \"fingerprint_sha256\", \"Valid To\": \"not_after\"}.")
 	_, _ = fmt.Fprintln(w, "preview changes nothing: it prints every row's outcome counts, the rows worth reading, and the digest.")
 	_, _ = fmt.Fprintln(w, "apply records exactly what that digest reviewed; a changed export or inventory refuses it.")
 	if mode != "apply" {
-		_, _ = fmt.Fprintln(w, "\nExample: trstctl switching import preview --file export.csv --column-map map.json")
+		_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli switching import preview --file export.csv --column-map map.json")
 	}
 	if mode != "preview" {
-		_, _ = fmt.Fprintln(w, "\nExample: trstctl switching import apply --file export.csv --column-map map.json --name \"region rollout\" --digest sha256:<digest>")
+		_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli switching import apply --file export.csv --column-map map.json --name \"region rollout\" --digest DIGEST")
+		_, _ = fmt.Fprintln(w, "Use the digest from your preview. To retry safely, put --idempotency-key KEY before switching or set TRSTCTL_IDEMPOTENCY_KEY. Reuse that key with the same reviewed import.")
 	}
 }
 
@@ -54,7 +55,7 @@ func readSwitchingFile(path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func runSwitchingImport(ctx context.Context, args []string, env Env, stdout, stderr io.Writer, server, token, tenant, caFile string) int {
+func runSwitchingImport(ctx context.Context, args []string, env Env, stdout, stderr io.Writer, server, token, tenant, caFile, requestedKey string) int {
 	if len(args) == 0 || (args[0] != "preview" && args[0] != "apply") {
 		switchingImportUsage(stderr, "")
 		return 2
@@ -100,7 +101,7 @@ func runSwitchingImport(ctx context.Context, args []string, env Env, stdout, std
 	path, idem, want := "/api/v1/switching/imports/preview", "", http.StatusOK
 	if mode == "apply" {
 		request["name"], request["preview_digest"] = *name, *digest
-		path, idem, want = "/api/v1/switching/imports", generateIdempotencyKey(), http.StatusCreated
+		path, idem, want = "/api/v1/switching/imports", mutationIdempotencyKey(requestedKey), http.StatusCreated
 	}
 	body, err := json.Marshal(request)
 	if err != nil {

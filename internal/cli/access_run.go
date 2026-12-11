@@ -40,11 +40,11 @@ func (f *accessRunFlags) Set(value string) error {
 }
 
 func accessRunUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl access run --bundle NAME_OR_ID [--bundle ...] [--permission P ...] [--ttl 10m] [--label TEXT] [--keep] -- <cmd> [args]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli access run --bundle NAME_OR_ID [--bundle ...] [--permission P ...] [--ttl 10m] [--label TEXT] [--keep] -- <cmd> [args]")
 	_, _ = fmt.Fprintln(w, "\nMints a short-lived run credential under your live grants of the bundles, runs the command with it as TRSTCTL_TOKEN")
 	_, _ = fmt.Fprintln(w, "(your own token is not passed on), and revokes the run when the command exits unless --keep is given.")
 	_, _ = fmt.Fprintln(w, "On Linux, the launcher also blocks the command from reading its process environment. On other systems, use only commands trusted as your OS user.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl access run --bundle deploy --ttl 10m --label \"job 42\" -- ./deploy.sh")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli access run --bundle deploy --ttl 10m --label \"job 42\" -- ./deploy.sh")
 }
 
 func runAccessRun(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, stderr io.Writer, server, token, tenant, caFile string) int {

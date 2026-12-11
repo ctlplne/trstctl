@@ -24,7 +24,7 @@ import (
 // RFC 10073 composite ML-DSA request.
 
 func certificateNewRequestUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl certificates new-request --key-out <file> --csr-out <file> [--key-algorithm <name>]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli certificates new-request --key-out <file> --csr-out <file> [--key-algorithm <name>]")
 	_, _ = fmt.Fprintln(w, "         [--common-name <name>] [--dns <name>]... [--ip <address>]... [--uri <uri>]... [--email <address>]...")
 	_, _ = fmt.Fprintln(w, "\nCreates a post-quantum key and a certificate request (PKCS#10) for it on this machine. The private key is")
 	_, _ = fmt.Fprintln(w, "written to --key-out (PKCS#8 PEM, mode 0600) and is never sent anywhere; send only --csr-out to the control")
@@ -36,7 +36,7 @@ func certificateNewRequestUsage(w io.Writer) {
 	}
 	_, _ = fmt.Fprintln(w, "  ML-DSA-44, ML-DSA-65, ML-DSA-87 (RFC 9881)")
 	_, _ = fmt.Fprintln(w, "\nA composite certificate needs software that understands composite keys; TLS servers and browsers do not yet.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl certificates new-request --dns signer.example.com --key-out key.pem --csr-out request.pem")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli certificates new-request --dns signer.example.com --key-out key.pem --csr-out request.pem")
 }
 
 type repeatedFlag []string

@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -60,7 +61,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		usage(stdout)
 		return 0
 	}
-	fs := flag.NewFlagSet("trstctl", flag.ContinueOnError)
+	fs := flag.NewFlagSet("trstctl-cli", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", env.Server, "control-plane base URL (env TRSTCTL_SERVER)")
 	token := fs.String("token", env.Token, "API token (env TRSTCTL_TOKEN)")
@@ -124,6 +125,12 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		usage(stderr)
 		return 2
 	}
+	if slices.Equal(rest, []string{"help", "--all"}) {
+		for _, c := range helpCommands() {
+			_, _ = fmt.Fprintf(stdout, "  %-26s %s\n", strings.Join(c.Name, " "), c.Summary)
+		}
+		return 0
+	}
 	if rest[0] == "version" {
 		_, _ = fmt.Fprintln(stdout, buildinfo.String("trstctl-cli"))
 		return 0
@@ -133,6 +140,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		return 2
 	}
 	if rest[0] == "run" {
+		if commandHelpRequested(rest[1:]) {
+			runUsage(stdout)
+			return 0
+		}
 		return runWithSecrets(ctx, rest[1:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
 	}
 	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "sessions", "connect"}) {
@@ -164,7 +175,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			switchingImportUsage(stdout, rest[2])
 			return 0
 		}
-		return runSwitchingImport(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile)
+		return runSwitchingImport(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile, *idem)
 	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"mcp", "serve"}) {
 		return runMCPServe(ctx, rest[2:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
@@ -277,11 +288,19 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 
 	cmd, cmdArgs, ok := matchCommand(rest)
 	if !ok {
-		_, _ = fmt.Fprintf(stderr, "error: unknown command %q (try 'trstctl version' or --help)\n", strings.Join(rest, " "))
+		group := rest
+		if commandHelpRequested(rest[len(rest)-1:]) {
+			group = rest[:len(rest)-1]
+		}
+		if len(group) > 0 && printGroupUsage(stdout, group) {
+			return 0
+		}
+		_, _ = fmt.Fprintf(stderr, "error: unknown command %q (try 'trstctl-cli version' or --help)\n", strings.Join(rest, " "))
 		return 2
 	}
 	if commandHelpRequested(cmdArgs) {
 		commandUsage(stdout, cmd)
+		printGroupUsage(stdout, cmd.Name)
 		return 0
 	}
 	if *server == "" {
@@ -303,10 +322,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	// invocation unless the caller supplies a stable key for safe retries.
 	idemKey := ""
 	if cmd.Method != http.MethodGet && !cmd.ReadOnly {
-		idemKey = *idem
-		if idemKey == "" {
-			idemKey = generateIdempotencyKey()
-		}
+		idemKey = mutationIdempotencyKey(*idem)
 	}
 
 	client, err := httpClientForEnv(env, *caFile, cmd.RequestTimeout)
@@ -364,7 +380,7 @@ func httpClientForEnv(env Env, caFile string, minimumTimeout ...time.Duration) (
 }
 
 func runWithSecrets(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, stderr io.Writer, server, token, tenant, caFile string) int {
-	fs := flag.NewFlagSet("trstctl run", flag.ContinueOnError)
+	fs := flag.NewFlagSet("trstctl-cli run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var secretFlags runSecretFlags
 	fs.Var(&secretFlags, "secret", "secret mapping in ENV=secret/path form (repeatable)")
@@ -380,7 +396,7 @@ func runWithSecrets(ctx context.Context, args []string, env Env, stdin io.Reader
 		return 2
 	}
 	if len(secretFlags) == 0 {
-		_, _ = fmt.Fprintln(stderr, "error: trstctl run needs at least one --secret ENV=secret/path mapping")
+		_, _ = fmt.Fprintln(stderr, "error: trstctl-cli run needs at least one --secret ENV=secret/path mapping")
 		return 2
 	}
 	if server == "" {
@@ -797,6 +813,13 @@ func readBody(path string, stdin io.Reader) ([]byte, error) {
 }
 
 // do performs the HTTP request and returns the status and response body.
+func mutationIdempotencyKey(requested string) string {
+	if requested != "" {
+		return requested
+	}
+	return generateIdempotencyKey()
+}
+
 // generateIdempotencyKey returns a fresh key. It needs uniqueness, not
 // unpredictability, so math/rand/v2 (not crypto/*) keeps this outside the crypto
 // boundary (AN-3).
@@ -868,14 +891,59 @@ func writeJSON(w io.Writer, body []byte) {
 }
 
 func usage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "trstctl — command-line interface for the trstctl control plane")
-	_, _ = fmt.Fprintln(w, "\nUsage: trstctl [--server URL] [--token TOKEN] [--tenant ID] [--ca-file PATH] <command> [args]")
-	_, _ = fmt.Fprintln(w, "\nCommands:")
-	for _, c := range Commands() {
-		_, _ = fmt.Fprintf(w, "  %-26s %s\n", strings.Join(c.Name, " "), c.Summary)
+	_, _ = fmt.Fprintln(w, "trstctl-cli — command-line interface for the trstctl control plane")
+	_, _ = fmt.Fprintln(w, "\nUsage: trstctl-cli [--server URL] [--token TOKEN] [--tenant ID] [--ca-file PATH] <command> [args]")
+	_, _ = fmt.Fprintln(w, "\nStart with 'trstctl-cli certificates --help' to browse certificate commands.")
+	_, _ = fmt.Fprintln(w, "Use 'trstctl-cli help --all' to list every command.")
+	printGroupUsage(w, nil)
+}
+
+// helpCommands includes client-side verbs that do not represent a REST operation.
+func helpCommands() []Command {
+	return append(Commands(),
+		Command{Name: []string{"version"}, Summary: "Print client version information"},
+		Command{Name: []string{"mcp", "serve"}, Summary: "Serve MCP requests over standard input and output"},
+		Command{Name: []string{"access", "sessions", "connect"}, Summary: "Connect to an authorized session"},
+		Command{Name: []string{"access", "sessions", "watch"}, Summary: "Watch an authorized session"},
+		Command{Name: []string{"trust-bundle"}, Summary: "Filter, probe, list or audit a trust bundle offline"})
+}
+
+func printGroupUsage(w io.Writer, prefix []string) bool {
+	children := make(map[string]string)
+	for _, cmd := range helpCommands() {
+		if len(cmd.Name) <= len(prefix) || !hasPrefix(cmd.Name, prefix) {
+			continue
+		}
+		next := cmd.Name[len(prefix)]
+		if len(cmd.Name) == len(prefix)+1 {
+			children[next] = cmd.Summary
+		} else if _, exists := children[next]; !exists {
+			children[next] = ""
+		}
 	}
-	_, _ = fmt.Fprintln(w, "  version                    Print version information")
-	_, _ = fmt.Fprintln(w, "\nRun 'trstctl <command> --help' for command-specific arguments and an example.")
+	if len(children) == 0 {
+		return false
+	}
+	names := slices.Sorted(maps.Keys(children))
+	if len(prefix) == 0 {
+		_, _ = fmt.Fprintln(w, "\nCommand groups and local commands:")
+		for len(names) > 0 {
+			n := min(4, len(names))
+			_, _ = fmt.Fprintln(w, "  "+strings.Join(names[:n], "   "))
+			names = names[n:]
+		}
+		return true
+	}
+	_, _ = fmt.Fprintf(w, "Usage: trstctl-cli %s <command> [args]\n\n", strings.Join(prefix, " "))
+	for _, name := range names {
+		description := children[name]
+		if description == "" {
+			description = "Command group"
+		}
+		_, _ = fmt.Fprintf(w, "  %-22s %s\n", name, description)
+	}
+	_, _ = fmt.Fprintf(w, "\nRun 'trstctl-cli %s <command> --help' for arguments and examples.\n", strings.Join(prefix, " "))
+	return true
 }
 
 func commandHelpRequested(args []string) bool {
@@ -884,7 +952,7 @@ func commandHelpRequested(args []string) bool {
 
 func commandUsage(w io.Writer, cmd Command) {
 	name := strings.Join(cmd.Name, " ")
-	_, _ = fmt.Fprintf(w, "Usage: trstctl %s", name)
+	_, _ = fmt.Fprintf(w, "Usage: trstctl-cli %s", name)
 	for _, p := range cmd.pathParams() {
 		_, _ = fmt.Fprintf(w, " <%s>", p)
 	}
@@ -931,7 +999,7 @@ func commandUsage(w io.Writer, cmd Command) {
 }
 
 func commandExample(cmd Command) string {
-	parts := []string{"trstctl"}
+	parts := []string{"trstctl-cli"}
 	parts = append(parts, cmd.Name...)
 	for _, p := range cmd.pathParams() {
 		parts = append(parts, "<"+p+">")
@@ -984,7 +1052,8 @@ func commandExample(cmd Command) string {
 }
 
 func runUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl [--server URL] [--tenant ID] run --secret ENV=secret/path [--secret ENV2=path] [--resolve] -- <cmd> [args]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli run --secret ENV=secret/path [--secret ENV2=path] [--resolve] -- <cmd> [args]")
+	_, _ = fmt.Fprintln(w, "Example: trstctl-cli run --secret APP_TOKEN=apps/reporter/token -- ./report")
 	_, _ = fmt.Fprintln(w, "\nFetches named secrets from /api/v1/secrets/store/{name} and injects them only into the child process environment.")
 	_, _ = fmt.Fprintln(w, "Use TRSTCTL_TOKEN for the caller credential. On Linux the launcher blocks the command from reading its process environment; on other systems, use only commands trusted as your OS user.")
 }

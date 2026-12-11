@@ -57,7 +57,7 @@ func parseAgentAccount(spec string) (agentAccount, error) {
 func (a agentAccount) String() string { return a.TargetType + "/" + a.TargetID + " as " + a.Role }
 
 func accessAgentUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl access agent --account TYPE/ID:ROLE [--account ...] --reason TEXT --method METHOD --payload-file FILE")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli access agent --account TYPE/ID:ROLE [--account ...] --reason TEXT --method METHOD --payload-file FILE")
 	_, _ = fmt.Fprintln(w, "         [--ttl 15m] [--ssh-principal NAME] [--approval-wait 30m] [--instructions FILE] [--keep]")
 	_, _ = fmt.Fprintln(w, "         [--confine-network] -- <cmd> [args]")
 	_, _ = fmt.Fprintln(w, "\nRequests a reviewed session for each account with your token (in CI, an access bundle run's token that acts as the")
@@ -66,7 +66,7 @@ func accessAgentUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "command gets no credential: your token is removed from its environment and the gateway signs in for it. Its sessions")
 	_, _ = fmt.Fprintln(w, "are revoked when it exits unless --keep is given. METHOD and FILE are the attestation the sessions are opened with.")
 	_, _ = fmt.Fprintln(w, "On Linux, the launcher also blocks the command from reading its process environment. On other systems, use only commands trusted as your OS user.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl access agent --account postgres/orders-db:readonly --reason \"nightly report\" \\")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli access agent --account postgres/orders-db:readonly --reason \"nightly report\" \\")
 	_, _ = fmt.Fprintln(w, "           --method github_oidc --payload-file \"$OIDC_TOKEN_FILE\" -- ./report-agent")
 }
 

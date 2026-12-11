@@ -186,13 +186,13 @@ func shellQuote(value string) string {
 }
 
 func secretScanStagedDiffUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl secrets scans staged-diff [--repo path] [--base ref --head ref] [--gitleaks-bin path] [--advisory]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli secrets scans staged-diff [--repo path] [--base ref --head ref] [--gitleaks-bin path] [--advisory]")
 	_, _ = fmt.Fprintln(w, "\nScans only staged Git blobs, or the Head-side files in a CI base/head diff, and prints redacted JSON findings.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl secrets scans staged-diff --repo .")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli secrets scans staged-diff --repo .")
 }
 
 func secretScanPreCommitInstallUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl secrets scans pre-commit install [--repo path] [--command trstctl-cli] [--gitleaks-bin path] [--force]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli secrets scans pre-commit install [--repo path] [--command trstctl-cli] [--gitleaks-bin path] [--force]")
 	_, _ = fmt.Fprintln(w, "\nInstalls a Git pre-commit hook that blocks commits when the staged-diff scanner detects a secret.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl secrets scans pre-commit install --repo .")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli secrets scans pre-commit install --repo .")
 }

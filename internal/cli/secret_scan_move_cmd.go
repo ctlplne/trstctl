@@ -33,10 +33,10 @@ import (
 // use instead. The value is wiped and never printed.
 
 func secretScanMoveUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl secrets scans move <finding-id> (--repo <checkout> | --export <path>) --name <secret-name> [--gitleaks-bin path]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli secrets scans move <finding-id> (--repo <checkout> | --export <path>) --name <secret-name> [--gitleaks-bin path]")
 	_, _ = fmt.Fprintln(w, "\nRe-finds a leaked-secret finding's value in your checkout of the scanned repository (--repo) or in your copy of the scanned third-party export (--export: the directory or file the scan read), stores it as a native secret and links the finding to it. The value goes only to the secret store and is never printed.")
-	_, _ = fmt.Fprintln(w, "\nExample: trstctl secrets scans move 3f2a9c1e-0000-4000-8000-000000000000 --repo ./payments --name payments/slack-bot-token")
-	_, _ = fmt.Fprintln(w, "Example: trstctl secrets scans move 7b1d0c4e-0000-4000-8000-000000000000 --export ./slack-export --name deploys/slack-bot-token")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli secrets scans move 3f2a9c1e-0000-4000-8000-000000000000 --repo ./payments --name payments/slack-bot-token")
+	_, _ = fmt.Fprintln(w, "Example: trstctl-cli secrets scans move 7b1d0c4e-0000-4000-8000-000000000000 --export ./slack-export --name deploys/slack-bot-token")
 }
 
 // thirdPartyCapability marks a finding from a third-party scan (A174).

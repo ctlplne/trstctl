@@ -45,19 +45,19 @@ type pcasKEMRewrapIntent struct {
 }
 
 func pcasSuccessionApprovalUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl pcas succession approval prepare -f intent.json --out payload.json")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli pcas succession approval prepare -f intent.json --out payload.json")
 	_, _ = fmt.Fprintln(w, "       trstctl pcas succession approval assemble -f intent.json --payload payload.json --signature signature.bin --public-key authority.pem --out request.json")
 	_, _ = fmt.Fprintln(w, "Prepare the exact request-bound payload for an independent Ed25519 approval authority; assemble verifies its detached signature and writes the body for 'pcas succession request -f'. The authority private key never enters trstctl.")
 }
 
 func pcasSuccessionApprovalModeUsage(w io.Writer, mode string) {
 	if mode == "prepare" {
-		_, _ = fmt.Fprintln(w, "Usage: trstctl pcas succession approval prepare -f intent.json --out payload.json")
-		_, _ = fmt.Fprintln(w, "Example: trstctl pcas succession approval prepare -f reviewed-intent.json --out exact-payload.json")
+		_, _ = fmt.Fprintln(w, "Usage: trstctl-cli pcas succession approval prepare -f intent.json --out payload.json")
+		_, _ = fmt.Fprintln(w, "Example: trstctl-cli pcas succession approval prepare -f reviewed-intent.json --out exact-payload.json")
 		return
 	}
-	_, _ = fmt.Fprintln(w, "Usage: trstctl pcas succession approval assemble -f intent.json --payload payload.json --signature signature.bin --public-key authority.pem --out request.json")
-	_, _ = fmt.Fprintln(w, "Example: trstctl pcas succession approval assemble -f reviewed-intent.json --payload exact-payload.json --signature approval.bin --public-key authority.pem --out request.json")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli pcas succession approval assemble -f intent.json --payload payload.json --signature signature.bin --public-key authority.pem --out request.json")
+	_, _ = fmt.Fprintln(w, "Example: trstctl-cli pcas succession approval assemble -f reviewed-intent.json --payload exact-payload.json --signature approval.bin --public-key authority.pem --out request.json")
 }
 
 func runPCASSuccessionApproval(args []string, tenant string, stdout, stderr io.Writer) int {
