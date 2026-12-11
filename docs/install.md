@@ -39,12 +39,13 @@ command).
 
 The release workflow packages four executables together so the control plane can start its sibling signer and agent. Choose Linux or macOS on Intel/AMD64 or ARM64. Windows has separate agent MSI and CLI downloads. On macOS these archives have GitHub build provenance and are not Apple-notarized.
 
-Use GitHub CLI and the [SLSA verifier](supply-chain.md#signed-reproducible-releases) on your installation host. This example finds the latest published version, downloads the archive and its verification files into a new directory, and checks them before extraction. A tag whose Assets list contains only source code has no standalone build to download.
+Use `curl`, `jq` and the [SLSA verifier](supply-chain.md#signed-reproducible-releases) on your installation host. The public downloads work without a GitHub account. These commands find the latest published version, check that the archive and verification files are available, and verify them before extraction.
 
 ```bash
 set -eu
 repo=ctlplne/trstctl
-tag="$(gh release view --repo "$repo" --json tagName --jq .tagName)"
+release="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest")"
+tag="$(printf '%s' "$release" | jq -er '.tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9.+-]+)?$"))')"
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) platform=linux_amd64 ;;
   Linux/aarch64|Linux/arm64) platform=linux_arm64 ;;
@@ -55,9 +56,12 @@ esac
 prefix="trstctl_${tag#v}_${platform}"
 install_dir="$(mktemp -d)"
 cd "$install_dir"
-gh release download "$tag" --repo "$repo" --pattern "${prefix}.tar.gz" \
-  --pattern "${prefix}.cdx.json" --pattern "${prefix}_SHA256SUMS" \
-  --pattern trstctl-standalone.intoto.jsonl
+for asset in "${prefix}.tar.gz" "${prefix}.cdx.json" "${prefix}_SHA256SUMS" trstctl-standalone.intoto.jsonl; do
+  if ! curl -fLsS -o "$asset" "https://github.com/$repo/releases/download/$tag/$asset"; then
+    echo "Could not download $asset. Check https://github.com/$repo/releases/tag/$tag for available files." >&2
+    exit 1
+  fi
+done
 curl --fail --location --silent --show-error --output verify-release-artifact.sh \
   https://raw.githubusercontent.com/ctlplne/trstctl/95fbd9ddb849ea4f61e190260d7bb5792bcbda8b/scripts/verify-release-artifact.sh
 bash verify-release-artifact.sh "$tag" trstctl-standalone.intoto.jsonl \

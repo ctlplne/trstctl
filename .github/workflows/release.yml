@@ -2018,7 +2018,16 @@ jobs:
           set -euo pipefail
           : "${WINDOWS_DISTRIBUTION:?}" "${TERRAFORM_DISTRIBUTION:?}" "${PYTHON_DISTRIBUTION:?}"
           existing="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""')"
-          notes="$(printf '%s\n\n- %s\n- %s\n- %s' "$existing" "$WINDOWS_DISTRIBUTION" "$TERRAFORM_DISTRIBUTION" "$PYTHON_DISTRIBUTION")"
+          project="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          downloads="${project}/releases/download/${GITHUB_REF_NAME}"
+          archive="trstctl_${GITHUB_REF_NAME#v}"
+          notes="$(printf '%s\n\n' "$existing"
+            printf '## Standalone downloads\n\n'
+            printf '| Platform | AMD64 (Intel or AMD) | ARM64 |\n| --- | --- | --- |\n'
+            printf '| Linux | [Download](%s/%s_linux_amd64.tar.gz) | [Download](%s/%s_linux_arm64.tar.gz) |\n' "$downloads" "$archive" "$downloads" "$archive"
+            printf '| macOS | [Download](%s/%s_darwin_amd64.tar.gz) | [Download](%s/%s_darwin_arm64.tar.gz) |\n\n' "$downloads" "$archive" "$downloads" "$archive"
+            printf '[Verify and install](%s/blob/%s/docs/install.md#download-the-standalone-bundle) · [Signed build provenance](%s/trstctl-standalone.intoto.jsonl)\n' "$project" "$GITHUB_REF_NAME" "$downloads"
+            printf '\n- %s\n- %s\n- %s' "$WINDOWS_DISTRIBUTION" "$TERRAFORM_DISTRIBUTION" "$PYTHON_DISTRIBUTION")"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false -f body="$notes" >/dev/null
           [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.draft')" = "false" ]
           echo "Published ${GITHUB_REF_NAME}: $(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.html_url')" >> "$GITHUB_STEP_SUMMARY"

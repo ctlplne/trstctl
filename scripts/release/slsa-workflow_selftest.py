@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from textwrap import dedent
 
 
 repo = Path(__file__).resolve().parents[2]
@@ -58,6 +59,45 @@ for omitted in [None, *expected]:
         assert proc.returncode == 0, proc.stderr
     else:
         assert proc.returncode != 0 and omitted in proc.stderr, omitted
+
+# Exercise the final shell step against a local release. Each link in the
+# published notes must address an exact file checked above, including the tag.
+publish = jobs["publish-release"].split("      - name: Publish the release\n", 1)[1]
+command = dedent(publish.split("        run: |\n", 1)[1])
+with tempfile.TemporaryDirectory() as temp:
+    work = Path(temp)
+    gh = work / "gh"
+    gh.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import os, sys
+args = sys.argv[1:]
+if "-X" in args:
+    assert args[args.index("-X")+1] == "PATCH" and "draft=false" in args
+    Path(os.environ["NOTES"]).write_text(next(a[5:] for a in args if a.startswith("body=")))
+elif args[-1] == '.body // ""':
+    print("Existing draft notes")
+elif args[-1] == ".draft":
+    print("false")
+elif args[-1] == ".html_url":
+    print("release")
+else:
+    raise SystemExit(1)
+""")
+    gh.chmod(0o755)
+    env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], NOTES=str(work/"notes"),
+               GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="ctlplne/trstctl",
+               GITHUB_REF_NAME="v1.2.3", RELEASE_ID="42", GITHUB_STEP_SUMMARY=str(work/"summary"),
+               WINDOWS_DISTRIBUTION="Windows distribution", TERRAFORM_DISTRIBUTION="Terraform distribution",
+               PYTHON_DISTRIBUTION="Python distribution")
+    subprocess.run(["bash", "-c", command], env=env, check=True)
+    notes = (work/"notes").read_text()
+    base = "https://github.com/ctlplne/trstctl/releases/download/v1.2.3/"
+    for name in expected:
+        if name.endswith(".tar.gz"):
+            assert f"]({base}{name})" in notes, name
+    assert f"]({base}trstctl-standalone.intoto.jsonl)" in notes
+    for text in ("Existing draft notes", "Windows distribution", "Terraform distribution", "Python distribution"):
+        assert text in notes, text
 
 assert len(builders) == 1, "release jobs must agree on the generator that consumers trust"
 builder, = builders
