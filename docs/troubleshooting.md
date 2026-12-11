@@ -22,6 +22,27 @@ problem. The most common causes:
   telemetry with a non-`https` endpoint. Use an `https://` URL or leave telemetry
   off.
 
+If bundled PostgreSQL reports a cache permission error, the path in the error
+is where trstctl tried to store its verified archive. For a fresh install, run
+the following as the service account under its private home directory:
+
+```sh
+mkdir -m 0700 "$HOME/trstctl-pg-cache"
+export TRSTCTL_BUNDLED_PG_CACHE_ROOT="$HOME/trstctl-pg-cache"
+```
+
+Restart trstctl with that setting. The cache must be writable by the service.
+An offline archive can live in a separate readable directory.
+[Offline bundled PostgreSQL](configuration.md#offline-bundled-postgresql)
+
+If startup reports `provision credential KEK` and `parent directory … has unsafe
+mode`, another user can write to the named directory. For a dedicated service
+directory you own, remove group and other write permission with
+`chmod go-w /path/to/the/named/directory`, then retry. On a shared directory,
+retain the existing key bytes, move the key securely to an owner-only service
+directory beneath trusted parents, and set `TRSTCTL_SECRETS_KEK_FILE` to the
+complete file path. Existing encrypted credentials require that same key.
+
 Run `trstctl -check-config` to see exactly what was resolved.
 
 ## `docker compose up` starts Postgres/NATS but trstctl restarts

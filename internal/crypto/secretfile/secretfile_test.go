@@ -111,8 +111,14 @@ func TestLoadRejectsUnsafeParentDirectory(t *testing.T) {
 	if err := os.WriteFile(path, []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := secretfile.Load(path); err == nil {
+	_, err := secretfile.Load(path)
+	if err == nil {
 		t.Fatal("Load accepted a secret below a group/world-writable directory")
+	}
+	for _, want := range []string{dir, "777", "group and other write access"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("parent error lacks %q: %v", want, err)
+		}
 	}
 }
 

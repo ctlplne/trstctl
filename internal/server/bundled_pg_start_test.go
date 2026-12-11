@@ -35,6 +35,11 @@ func TestBundledPostgresCacheRootOverrideStillChecksAnchor(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "postgres cache anchor must be private or a trusted sticky temporary directory") {
 		t.Fatalf("unsafe override anchor accepted: %v", err)
 	}
+	for _, want := range []string{root, "TRSTCTL_BUNDLED_PG_CACHE_ROOT", "0700"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("cache error lacks %q: %v", want, err)
+		}
+	}
 }
 
 // The archive and local pin in these tests are synthetic. No PostgreSQL server

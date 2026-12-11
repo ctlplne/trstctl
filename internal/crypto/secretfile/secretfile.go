@@ -171,7 +171,7 @@ func validateParentMode(path string, info os.FileInfo) error {
 		if isTrustedStickyParent(info) {
 			return nil
 		}
-		return fmt.Errorf("secretfile: parent directory %s has unsafe mode %o", path, perm)
+		return fmt.Errorf("secretfile: parent directory %s has unsafe mode %o. Remove group and other write access if this directory is dedicated to the service, or use a private location for the same key", path, perm)
 	}
 	own, ok := fileOwner(info)
 	if !ok {

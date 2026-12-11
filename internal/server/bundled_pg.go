@@ -91,11 +91,12 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 		// that directory; a private per-user root is used instead of failing
 		// every start.
 		if private, privateErr := bundledPGPrivateCacheRoot(); privateErr == nil {
-			cache, err = embeddedpostgres.OpenVerifiedCache(private, "trstctl-pg-archives", cacheChild)
+			cacheRoot = private
+			cache, err = embeddedpostgres.OpenVerifiedCache(cacheRoot, "trstctl-pg-archives", cacheChild)
 		}
 	}
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, fmt.Errorf("open bundled PostgreSQL cache at %q: %w. Set TRSTCTL_BUNDLED_PG_CACHE_ROOT to an existing writable directory owned by the service account, with mode 0700", cacheRoot, err)
 	}
 	defer func() {
 		if closeErr := cache.Close(); closeErr != nil {
