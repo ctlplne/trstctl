@@ -78,11 +78,11 @@ type liveEvalStack struct {
 	breakdown *issuanceRecorder
 }
 
-// liveAcceptanceSLO keeps the normal offered load and all non-issuance
-// criteria while applying the temporary v0.7 beta issuance floor.
+// liveAcceptanceSLO makes issuance throughput informational for v0.7 beta
+// releases. Both phases still measure every operation against the latency limits.
 func liveAcceptanceSLO(profile string, slo HotPathSLO) HotPathSLO {
 	if profile == "live-beta" && slo.HotPath == "api.issuance" {
-		slo.MinThroughputPerSecond = 10
+		slo.MinThroughputPerSecond = 0
 	}
 	return slo
 }

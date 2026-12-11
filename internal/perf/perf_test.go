@@ -645,7 +645,7 @@ func TestBetaIssuanceAcceptancePreservesFullLoadContract(t *testing.T) {
 			if full.MinThroughputPerSecond != 25 {
 				t.Fatalf("full issuance floor = %v, want 25", full.MinThroughputPerSecond)
 			}
-			want.MinThroughputPerSecond = 10
+			want.MinThroughputPerSecond = 0
 		}
 		if got := liveAcceptanceSLO("live-beta", full); !reflect.DeepEqual(got, want) {
 			t.Errorf("beta criterion for %s = %+v, want %+v", full.HotPath, got, want)

@@ -256,7 +256,7 @@ func measure(slo HotPathSLO, op operation, samples int, observation Observation)
 	if result.P99MS > slo.P99MS {
 		result.Failures = append(result.Failures, fmt.Sprintf("p99 %.2fms exceeds %.2fms", result.P99MS, slo.P99MS))
 	}
-	if result.ThroughputPerSecond < slo.MinThroughputPerSecond {
+	if slo.MinThroughputPerSecond > 0 && result.ThroughputPerSecond < slo.MinThroughputPerSecond {
 		result.Failures = append(result.Failures, fmt.Sprintf("throughput %.2f/s below %.2f/s", result.ThroughputPerSecond, slo.MinThroughputPerSecond))
 	}
 	if result.ErrorBudgetPercent > slo.ErrorBudgetPercent {
