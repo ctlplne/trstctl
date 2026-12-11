@@ -2233,6 +2233,9 @@ func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop fu
 		}
 		return pg.DSN, nil, nil
 	case config.PostgresBundled:
+		if err := checkBundledPostgresUser(os.Geteuid()); err != nil {
+			return "", nil, err
+		}
 		logger.Info("starting bundled single-node PostgreSQL for evaluation",
 			slog.String("data_dir", pg.DataDir),
 			slog.String("note", "production should run TRSTCTL_POSTGRES_MODE=external against a managed cluster"))

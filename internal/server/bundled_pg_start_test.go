@@ -299,3 +299,13 @@ func bundledPGTestTopology(t *testing.T, root *os.Root) string {
 	}
 	return strings.Join(names, "\n")
 }
+
+func TestBundledPostgresExplainsUserBeforeFetchingArchive(t *testing.T) {
+	err := checkBundledPostgresUser(0)
+	if err == nil || !strings.Contains(err.Error(), "non-root user") || !strings.Contains(err.Error(), "TRSTCTL_POSTGRES_MODE=external") {
+		t.Fatalf("root needs an actionable startup error: %v", err)
+	}
+	if err := checkBundledPostgresUser(1000); err != nil {
+		t.Fatalf("ordinary service user: %v", err)
+	}
+}

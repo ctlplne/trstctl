@@ -28,6 +28,14 @@ import (
 // Production runs TRSTCTL_POSTGRES_MODE=external.
 const defaultBundledPGPort = 5432
 
+// PostgreSQL checks the effective user before it will initialize a cluster.
+func checkBundledPostgresUser(euid int) error {
+	if euid == 0 {
+		return errors.New("bundled PostgreSQL cannot run as root: start trstctl as a non-root user in a writable directory owned by that user, or use TRSTCTL_POSTGRES_MODE=external with TRSTCTL_POSTGRES_DSN")
+	}
+	return nil
+}
+
 // bundledPort returns the configured bundled Postgres port, or the default.
 func bundledPort(cfg config.Postgres) int {
 	if cfg.Port > 0 {
@@ -150,7 +158,7 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 	}
 	if !verified {
 		if err := db.AcquireArchive(); err != nil {
-			return "", "", nil, err
+			return "", "", nil, fmt.Errorf("acquire bundled PostgreSQL: %w (for an offline install, place the pinned %s in a readable directory and set TRSTCTL_BUNDLED_PG_ARCHIVE_DIR to that directory)", err, filepath.Base(legacyArchive))
 		}
 	}
 	verified, err = verifyArchiveFileAgainst(archivePath, identity.SHA256)
@@ -171,7 +179,7 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 	// these wrapper checks never grant trust to a later pathname reopen.
 	if err := db.Start(); err != nil {
 		removeSocket = !db.StartOwnershipUncertain()
-		return "", "", nil, fmt.Errorf("start bundled postgres on port %d: %w (set TRSTCTL_POSTGRES_PORT to a free port, or use TRSTCTL_POSTGRES_MODE=external)", port, err)
+		return "", "", nil, fmt.Errorf("start bundled postgres on port %d: %w", port, err)
 	}
 	query := url.Values{"host": {socketDir}, "port": {strconv.Itoa(port)}, "sslmode": {"disable"}}
 	dsn = (&url.URL{Scheme: "postgres", User: url.User("postgres"), Path: "/postgres", RawQuery: query.Encode()}).String()

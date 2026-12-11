@@ -1583,7 +1583,7 @@ not this file.
 | `internal/server/audit_archive_download_served_test.go:70` | a test fixture count (CWE-190) |
 | `internal/server/backup.go:308` | record counts bounded by the event log (CWE-190) |
 | `internal/server/backup.go:490` | record counts bounded by the event log (CWE-190) |
-| `internal/server/bundled_pg.go:135` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
+| `internal/server/bundled_pg.go:143` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
 | `internal/server/c0543_slice_views_test.go:71` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/server/crypto_risk_report_served_test.go:58` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/ct_inclusion.go:166` | a log timestamp after 1970 (CWE-190) |
@@ -3382,7 +3382,7 @@ not this file.
 | `internal/server/breakglass.go:187` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/breakglass_material_test.go:67` | test-owned public kit under t.TempDir (CWE-22) |
 | `internal/server/breakglass_material_test.go:224` | test-owned public kit under t.TempDir (CWE-22) |
-| `internal/server/bundled_pg.go:219` | fixed files in the owned private socket directory (CWE-22) |
+| `internal/server/bundled_pg.go:227` | fixed files in the owned private socket directory (CWE-22) |
 | `internal/server/bundled_pg_dependency_test.go:32` | fixed repository source path (CWE-22) |
 | `internal/server/bundled_pg_dependency_test.go:46` | fixed repository source path (CWE-22) |
 | `internal/server/bundled_pg_stop_test.go:73` | the pid file of the scratch data directory this test created (CWE-22) |
@@ -3478,7 +3478,7 @@ not this file.
 | `internal/server/run.go:828` | operator-configured public recovery kit (CWE-22) |
 | `internal/server/run.go:1526` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run.go:1719` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:2264` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:2267` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run_connectors_test.go:92` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |

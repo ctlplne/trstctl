@@ -49,6 +49,8 @@ also needs `TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true` (and
 for evaluation. For the browser claim, first certificate and optional CLI token, see
 [Getting started](getting-started.md#bare-binary-first-boot).
 
+Run the standalone server as a non-root user from a writable directory owned by that user. Bundled PostgreSQL refuses to initialize as root. On a restricted network, supply its verified archive before the first start. [Offline archive filenames and checksums](configuration.md#offline-bundled-postgresql)
+
 On a fresh install with no identity provider, the first start also registers a
 default organization and issues a one-time setup link for the first administrator.
 The service prints the link when it runs in a terminal, and otherwise writes it

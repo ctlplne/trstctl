@@ -136,6 +136,18 @@ data directory. The socket directory is removed after a clean stop.
 | `TRSTCTL_NATS_SYNC_INTERVAL` | `1s` | How often the **embedded** JetStream fsyncs the stream to stable storage (RESIL-001). nats-server's own default is ~2 minutes; trstctl tightens it so a single-node power loss loses at most ~1s of acked events. Only affects embedded mode; an external cluster manages its own durability. |
 | `TRSTCTL_NATS_SYNC_ALWAYS` | `false` | Fsyncs the **embedded** JetStream on every append (`O_SYNC`) instead of on the interval, for a near-zero single-node RPO at a throughput cost. Only affects embedded mode. |
 
+### Offline bundled PostgreSQL
+
+On a connected machine, open the release's [PostgreSQL archive manifest](https://github.com/ctlplne/trstctl/blob/main/deploy/supply-chain/embedded-postgres.json) at the same tag as the binary. Choose the row for the evaluation host. Download its `jarUrl`, verify the JAR against `jar_sha256`, and extract the `txz_name` member. Verify the extracted bytes against `txz_sha256`. The following filenames apply to PostgreSQL 16.16.0.
+
+| Evaluation host | Member inside the JAR | Filename trstctl looks for |
+| --- | --- | --- |
+| Linux x86-64 | `postgres-linux-x86_64.txz` | `embedded-postgres-binaries-linux-amd64-16.16.0.txz` |
+| Linux ARM64 | `postgres-linux-arm_64.txz` | `embedded-postgres-binaries-linux-arm64v8-16.16.0.txz` |
+| macOS Apple silicon | `postgres-darwin-arm_64.txz` | `embedded-postgres-binaries-darwin-arm64v8-16.16.0.txz` |
+
+Copy the verified file to the evaluation machine under the name in the last column. Set `TRSTCTL_BUNDLED_PG_ARCHIVE_DIR` to its containing directory. The service user must be able to traverse that directory and read the file. For a private cache, create a separate directory you own with mode `0700` on an executable filesystem and set `TRSTCTL_BUNDLED_PG_CACHE_ROOT` to it. Start trstctl as that user. The server checks the archive digest before extracting or executing PostgreSQL.
+
 ### External datastores
 
 To point trstctl at managed PostgreSQL and NATS, switch both to external mode and
