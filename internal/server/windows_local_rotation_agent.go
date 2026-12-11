@@ -16,12 +16,12 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-func (a *agentService) boundWindowsLocalRotation(ctx context.Context, tenantID, agentID, key string, raw []byte) (hostaccounts.RotationIntent, error) {
+func (a *agentService) boundWindowsLocalRotation(ctx context.Context, tenantID, agentID, destination, key string, raw []byte) (hostaccounts.RotationIntent, error) {
 	i, e := hostaccounts.DecodeRotationIntent(raw)
 	if e != nil {
 		return i, e
 	}
-	if i.TenantID != tenantID || i.AgentID != agentID {
+	if i.TenantID != tenantID || i.AgentID != agentID || i.Destination() != destination {
 		return i, errors.New("native local rotation has another host")
 	}
 	v, cmd, e := projections.CanonicalWindowsLocalRotation(ctx, a.store, a.log, tenantID, i.RotationID)
@@ -31,14 +31,14 @@ func (a *agentService) boundWindowsLocalRotation(ctx context.Context, tenantID, 
 	// A268-O1: the recovery delivery exists only while the outcome is
 	// uncertain; a settled generation (succeeded or not applied) takes no work.
 	recovery := key == store.WindowsLocalRotationRecoveryOutboxKey(cmd.TenantEpoch, i.RotationID) && v.Observation != nil && v.Observation.Report.Status == "uncertain"
-	if v.Intent != i || key != store.WindowsLocalRotationOutboxKey(cmd.TenantEpoch, i.RotationID) && !recovery || cmd.Terminal() || cmd.Phase != store.SecretStaticRotationPrepared ||
+	if v.Intent != i || key != store.WindowsLocalRotationOutboxKey(cmd.TenantEpoch, i.RotationID) && !recovery || cmd.Terminal() || !store.WindowsLocalGenerationPending(i, cmd.Phase) ||
 		v.Observation != nil && (v.Observation.Report.Status == "succeeded" || v.Observation.Report.Status == "not_applied") {
 		return i, errors.New("native local rotation has no active exact generation")
 	}
 	return i, nil
 }
 func (a *agentService) projectWindowsLocalRotationClaim(ctx context.Context, job store.AgentJob, agentID string) ([]byte, error) {
-	i, e := a.boundWindowsLocalRotation(ctx, job.TenantID, agentID, job.IdempotencyKey, job.Payload)
+	i, e := a.boundWindowsLocalRotation(ctx, job.TenantID, agentID, job.Destination, job.IdempotencyKey, job.Payload)
 	if e != nil {
 		return nil, e
 	}
@@ -73,7 +73,7 @@ func (a *agentService) ingestWindowsLocalRotation(ctx context.Context, info mtls
 	if !agentHasRole(info.Roles, mtls.AgentRoleHost) {
 		return errors.New("native local report requires host role")
 	}
-	i, e := a.boundWindowsLocalRotation(ctx, info.TenantID, agentID, claim.IdempotencyKey, claim.Payload)
+	i, e := a.boundWindowsLocalRotation(ctx, info.TenantID, agentID, claim.Destination, claim.IdempotencyKey, claim.Payload)
 	if e != nil {
 		return e
 	}
@@ -113,7 +113,7 @@ func (r *relayCredentialResolver) resolveWindowsLocalRotation(ctx context.Contex
 	if e != nil {
 		return redeemedMaterial{}, e
 	}
-	if i.TenantID != tenantID || i.AgentID != job.RequiredAgentID {
+	if i.TenantID != tenantID || i.AgentID != job.RequiredAgentID || i.Destination() != job.Destination {
 		return redeemedMaterial{}, errors.New("native local credential has another host")
 	}
 	old, next, e := r.windowsLocalRotationCredentials(ctx, tenantID, i, job.ID, job.ClaimAttempts)

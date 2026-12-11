@@ -140,6 +140,15 @@ func TestNativeWindowsLocalAdministratorRotationA268(t *testing.T) {
 		if sid, err := native.Authenticate(ctx, item.binding, item.next); err != nil || sid != item.binding.Account.SID {
 			t.Fatal("native successor stopped authenticating after old-password refusal", err)
 		}
+		restoreGeneration := uuid.NewString()
+		restored, err := NewRotator().Restore(ctx, item.binding, restoreGeneration, proof, item.next, item.old.Bytes(), &rotationFence{})
+		if err != nil || restored.Binding != item.binding || restored.GenerationID != restoreGeneration || !restored.NewAuthenticated || !restored.OldRefused {
+			t.Fatal("native conditional restore needs a host permitting this owned password's reuse and both logon checks", err)
+		}
+		if sid, err := native.Authenticate(ctx, item.binding, item.old.Bytes()); err != nil || sid != item.binding.Account.SID {
+			t.Fatal("restored password did not authenticate as the original SID", err)
+		}
 	}
+	t.Log("A268_WINDOWS_LOCAL_RESTORE_OK: both owned local accounts proved the restored password, refused the replaced password and retained their original SIDs.")
 	t.Log("A268_WINDOWS_LOCAL_ROTATION_OK: two owned local SAM account contexts, distinct prepared passwords, exact network-logon token SIDs and predecessor refusal; no account/lockout policy relaxation. Native API fixture only: enrolled-host durable journal and fleet orchestration remain separate proofs.")
 }

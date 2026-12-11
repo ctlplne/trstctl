@@ -62,6 +62,9 @@ func (s *Store) WithStaticRotationPublicationLock(ctx context.Context, tenantID,
 // The caller owns the exact command's publication lock.
 func (s *Store) AuthorizeStaticRollbackPublication(ctx context.Context, command SecretStaticRotationCommand, eventID, binding string) error {
 	return s.WithTenant(ctx, command.TenantID, func(tx pgx.Tx) error {
+		if err := requireWindowsLocalRollbackTx(ctx, tx, command.TenantID, command.ID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `UPDATE application_secret_mutation_fences AS f
 			SET rollback_publication_authorized = true
 			WHERE f.tenant_id = $1 AND f.secret_name = $2 AND f.event_id = $3

@@ -1796,8 +1796,14 @@ account's lockout threshold:
 
 A later refusal cannot prove that an earlier unknown attempt left the password
 unchanged, so generic rollback cannot publish the predecessor without that proof.
-Setting the predecessor back on the host (inverse recovery) is not yet available
-through this transport.
+If Windows accepted the change and the vault operation subsequently needs to roll back, enable
+`host.windows_local_accounts.restore` alongside `host.windows_local_accounts.rotate` on the control plane.
+The enrolled agent must have acknowledged the forward proof for that same local account SID.
+It asks Windows to change the current password back, using the original credential retained by that rotation.
+Windows checks the current password and its password-history policy. A later password change prevents rollback.
+The vault publishes the restored version after the host proves the old password signs in and the replaced one is refused.
+An offline host leaves the rollback pending. A lost reply triggers a read-only check on the same account.
+If Windows refuses the change, inspect the rotation result and reconcile the stored reference with the live account.
 
 #### Desktop clipboard policy
 

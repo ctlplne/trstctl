@@ -77,11 +77,35 @@ func (r relayChannel) ReplayLocalAccountRotation(ctx context.Context, job int64,
 	}
 	return r.pending.ReplayLocalAccountRotation(ctx, job, i.Native, i.RotationID, i.PredecessorGenerationID)
 }
+
+type localAccountRestore struct {
+	host     *reportstate.Store
+	previous string
+	native   winaccounts.Rotator
+}
+
+func (r localAccountRestore) Rotate(ctx context.Context, b winaccounts.RotationBinding, generation string, current, retained []byte, fence winaccounts.RotationFence) (winaccounts.RotationProof, error) {
+	forward, err := r.host.AcknowledgedLocalAccountProof(ctx, b, r.previous)
+	if err != nil {
+		return winaccounts.RotationProof{}, err
+	}
+	return r.native.Restore(ctx, b, generation, forward, current, retained, fence)
+}
+
+func (r localAccountRestore) Recover(ctx context.Context, b winaccounts.RotationBinding, generation string, current, retained []byte, fence winaccounts.RotationFence) (winaccounts.RotationProof, error) {
+	return r.native.RecoverRestore(ctx, b, generation, current, retained, fence)
+}
+
 func (r relayChannel) ExecuteLocalAccountRotation(ctx context.Context, job int64, i hostaccounts.RotationIntent, old, next []byte) (winaccounts.RotationProof, error) {
 	if e := r.AuthorizeLocalAccountRotation(ctx, i); e != nil {
 		return winaccounts.RotationProof{}, e
 	}
-	return r.pending.ExecuteLocalAccountRotationOnce(ctx, job, i.Native, i.RotationID, i.PredecessorGenerationID, old, next, winaccounts.NewRotator())
+	native := winaccounts.NewRotator()
+	var operation reportstate.LocalAccountRotator = native
+	if i.ForwardReceiptID != "" {
+		operation = localAccountRestore{r.pending, i.PredecessorGenerationID, native}
+	}
+	return r.pending.ExecuteLocalAccountRotationOnce(ctx, job, i.Native, i.RotationID, i.PredecessorGenerationID, old, next, operation)
 }
 
 // RecoverLocalAccountRotation settles a begun generation whose outcome was
@@ -90,7 +114,12 @@ func (r relayChannel) RecoverLocalAccountRotation(ctx context.Context, job int64
 	if e := r.AuthorizeLocalAccountRotation(ctx, i); e != nil {
 		return winaccounts.RotationProof{}, e
 	}
-	return r.pending.RecoverLocalAccountRotationOnce(ctx, job, i.Native, i.RotationID, i.PredecessorGenerationID, old, next, winaccounts.NewRotator())
+	native := winaccounts.NewRotator()
+	var operation reportstate.LocalAccountRecoverer = native
+	if i.ForwardReceiptID != "" {
+		operation = localAccountRestore{r.pending, i.PredecessorGenerationID, native}
+	}
+	return r.pending.RecoverLocalAccountRotationOnce(ctx, job, i.Native, i.RotationID, i.PredecessorGenerationID, old, next, operation)
 }
 
 func (r relayChannel) ReportLocalAccountRotation(ctx context.Context, job int64, attempt int, i hostaccounts.RotationIntent, result hostaccounts.RotationReport) (bool, error) {

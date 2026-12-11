@@ -12,6 +12,7 @@ import (
 )
 
 const KindWindowsLocalAccountRotation = hostaccounts.RotationDestination
+const KindWindowsLocalAccountRestore = hostaccounts.RestoreDestination
 
 var localAccountRotationSlots = make(chan struct{}, 1)
 var errLocalAccountMaterial = errors.New("relay: local account credential adoption refused")
@@ -51,7 +52,7 @@ func validateLocalAccountWriteProfile(grants []hostaccounts.RotationGrant) error
 }
 func runWindowsLocalAccountRotation(ctx context.Context, ch Channel, profile connector.LocalOpsConfig, job Job) bool {
 	intent, err := hostaccounts.DecodeRotationIntent(job.Payload)
-	if err != nil || job.JobID <= 0 || job.Attempt <= 0 {
+	if err != nil || job.Kind != intent.Destination() || job.JobID <= 0 || job.Attempt <= 0 {
 		report(ctx, ch, job, OutcomeFailed, "Local account rotation authority is invalid")
 		return false
 	}
@@ -128,7 +129,7 @@ func runWindowsLocalAccountRotation(ctx context.Context, ch Channel, profile con
 			secret.Wipe(value)
 		}
 	}()
-	if err != nil || !expires.After(time.Now()) || len(raw) != 2 || len(raw[hostaccounts.RotationOldCredentialName]) == 0 || len(raw[hostaccounts.RotationOldCredentialName]) > 4096 || len(raw[hostaccounts.RotationNewCredentialName]) == 0 || len(raw[hostaccounts.RotationNewCredentialName]) > 256 {
+	if err != nil || !expires.After(time.Now()) || !validLocalAccountMaterial(intent, raw) {
 		for _, value := range raw {
 			secret.Wipe(value)
 		}
@@ -173,6 +174,17 @@ func runWindowsLocalAccountRotation(ctx context.Context, ch Channel, profile con
 		return emit("uncertain", "native_operation_failed", nil)
 	}
 	return emit("succeeded", "", &proof)
+}
+
+// The generated password has a 256-byte limit. An operator's existing
+// password can occupy more bytes in UTF-8. Restoring it reverses the two
+// wire fields, while the native boundary still checks the UTF-16 length.
+func validLocalAccountMaterial(intent hostaccounts.RotationIntent, raw map[string][]byte) bool {
+	retained, generated := raw[hostaccounts.RotationOldCredentialName], raw[hostaccounts.RotationNewCredentialName]
+	if intent.ForwardReceiptID != "" {
+		retained, generated = generated, retained
+	}
+	return len(raw) == 2 && len(retained) > 0 && len(retained) <= 4096 && len(generated) > 0 && len(generated) <= 256
 }
 
 // recoverLocalAccountRotationMaterial settles a begun generation with the

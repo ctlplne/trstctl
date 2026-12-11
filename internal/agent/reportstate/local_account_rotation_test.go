@@ -110,6 +110,9 @@ func TestLocalAccountRotationJournalRetainsExactProofAcrossRestartA268(t *testin
 		t.Fatal("name change reused old native authority", e)
 	}
 	report := accountObservation(71, p)
+	if _, err := s.AcknowledgedLocalAccountProof(t.Context(), b, accountGeneration); err == nil {
+		t.Fatal("unacknowledged forward result authorized a password restore")
+	}
 	if e = s.Put(report); e != nil {
 		t.Fatal(e)
 	}
@@ -130,12 +133,22 @@ func TestLocalAccountRotationJournalRetainsExactProofAcrossRestartA268(t *testin
 		t.Fatal(e)
 	}
 	s = openAccountStore(t, root)
+	parent, err := s.AcknowledgedLocalAccountProof(t.Context(), b, accountGeneration)
+	if err != nil || !sameAccountRotationProof(parent, p) {
+		t.Fatal("restore lost the exact acknowledged forward proof across restart", err)
+	}
+	if _, err := s.AcknowledgedLocalAccountProof(t.Context(), changed, accountGeneration); err == nil {
+		t.Fatal("a renamed host or account reused a retained forward proof")
+	}
 	if _, e = s.ExecuteLocalAccountRotationOnce(t.Context(), 71, b, accountGeneration, "", nil, nil, f); e != nil || f.calls != 1 {
 		t.Fatal("accepted result forgot its replay fence", e)
 	}
 	second, e := s.ExecuteLocalAccountRotationOnce(t.Context(), 72, changed, nextAccountGeneration, accountGeneration, old, next, f)
 	if e != nil || f.resets != 2 || second.Binding != changed {
 		t.Fatal("acknowledged account could not rotate its next generation", e)
+	}
+	if _, err := s.AcknowledgedLocalAccountProof(t.Context(), b, accountGeneration); err == nil {
+		t.Fatal("an older generation authorized a restore after the account changed again")
 	}
 	if _, e = s.ExecuteLocalAccountRotationOnce(t.Context(), 71, b, accountGeneration, "", old, next, f); e == nil || f.resets != 2 {
 		t.Fatal("older job reset a newer native generation", e)

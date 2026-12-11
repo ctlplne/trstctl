@@ -163,6 +163,24 @@ func rotationJob(t *testing.T, i hostaccounts.RotationIntent) Job {
 	}
 	return Job{JobID: 589, Attempt: 1, Kind: KindWindowsLocalAccountRotation, LeaseExpiresUnix: time.Now().Add(time.Minute).Unix(), Payload: raw}
 }
+func TestLocalAccountRotationMaterialBoundsFollowThePasswordThroughRestore(t *testing.T) {
+	forward := localRotationIntent(t)
+	restore, err := hostaccounts.NewRestoreIntent(forward, "58910000-0000-4000-8000-000000000009")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := bytes.Repeat([]byte("界"), 110)
+	generated := bytes.Repeat([]byte{'x'}, 48)
+	forwardValues := map[string][]byte{hostaccounts.RotationOldCredentialName: retained, hostaccounts.RotationNewCredentialName: generated}
+	restoreValues := map[string][]byte{hostaccounts.RotationOldCredentialName: generated, hostaccounts.RotationNewCredentialName: retained}
+	if !validLocalAccountMaterial(forward, forwardValues) || !validLocalAccountMaterial(restore, restoreValues) {
+		t.Fatal("the host cannot restore the same admissible Unicode password it rotated")
+	}
+	if validLocalAccountMaterial(restore, forwardValues) || validLocalAccountMaterial(forward, restoreValues) {
+		t.Fatal("the larger allowance was applied to the generated password")
+	}
+}
+
 func TestLocalAccountRotationTransportUsesExactGrantAndReplaysWithoutRedemptionA268(t *testing.T) {
 	i := localRotationIntent(t)
 	c := newLocalRotationChannel(t, i)

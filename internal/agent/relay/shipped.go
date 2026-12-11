@@ -48,6 +48,7 @@ type ShippedJobKind struct {
 func ShippedJobKinds() []ShippedJobKind {
 	return []ShippedJobKind{
 		{Kind: KindWindowsLocalAccountRotation, Flags: []string{"--relay-claim", "--host-exec-profile"}, Roles: []string{mtls.AgentRoleHost}},
+		{Kind: KindWindowsLocalAccountRestore, Flags: []string{"--relay-claim", "--host-exec-profile"}, Roles: []string{mtls.AgentRoleHost}},
 		{Kind: KindWindowsLocalAccountsInventory, Flags: []string{"--relay-claim", "--host-exec-profile"}, Roles: []string{mtls.AgentRoleHost}},
 		{Kind: KindWindowsDependentRotation, Flags: []string{"--relay-claim", "--host-exec-profile"}, Roles: []string{mtls.AgentRoleHost}},
 		{Kind: KindWindowsDependentInventory, Flags: []string{"--relay-claim", "--host-exec-profile"}, Roles: []string{mtls.AgentRoleHost}},

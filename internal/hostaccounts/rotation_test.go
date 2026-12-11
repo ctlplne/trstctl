@@ -155,3 +155,27 @@ func FuzzLocalAccountRotationWireA268(f *testing.F) {
 		}
 	})
 }
+
+func TestRestoreIntentBindsOneForwardReceiptAndCannotBeReadAsAReset(t *testing.T) {
+	i := rotationFixture(t)
+	const receipt = "d392bab9-30b2-4def-82a3-c1df4fbf08e9"
+	restore, err := NewRestoreIntent(i, receipt)
+	if err != nil || restore.Destination() != RestoreDestination || restore.CommandID() != i.RotationID || restore.AgentID != i.AgentID || restore.Native != i.Native || restore.RotationID == i.RotationID {
+		t.Fatalf("restore lost its host, account or command: %v", err)
+	}
+	raw, err := json.Marshal(restore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := DecodeRotationIntent(raw)
+	if err != nil || reopened != restore {
+		t.Fatal("restore did not survive transport", err)
+	}
+	if _, err := NewRestoreIntent(restore, receipt); err == nil {
+		t.Fatal("accepted a restore of a restore")
+	}
+	restore.ForwardReceiptID = "d1f2f642-fb6f-4f2a-9b6f-797505a04f12"
+	if _, err := NewRotationIntent(restore); err == nil {
+		t.Fatal("changed forward receipt reused an existing inverse generation")
+	}
+}

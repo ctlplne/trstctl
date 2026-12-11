@@ -429,6 +429,30 @@ func (f localAccountFence) Complete(ctx context.Context, p winaccounts.RotationP
 	return s.storeLocalAccountRotation(*record)
 }
 
+// AcknowledgedLocalAccountProof reopens the sealed forward proof on this
+// host. A restored database, a queue payload or a matching name cannot
+// authorize switching an account back to an earlier password.
+func (s *Store) AcknowledgedLocalAccountProof(ctx context.Context, b winaccounts.RotationBinding, generation string) (winaccounts.RotationProof, error) {
+	if err := ctx.Err(); err != nil {
+		return winaccounts.RotationProof{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	root, err := s.localAccountDirectory(false)
+	if err != nil {
+		return winaccounts.RotationProof{}, err
+	}
+	defer func() { _ = root.Close() }()
+	r, err := s.readLocalAccountRotation(root, localAccountRotationName(b))
+	if err != nil {
+		return winaccounts.RotationProof{}, err
+	}
+	if r == nil || r.Phase != "acknowledged" || r.Binding != b || r.GenerationID != generation || r.Proof == nil {
+		return winaccounts.RotationProof{}, ErrInvalidPending
+	}
+	return *r.Proof, nil
+}
+
 // ExecuteLocalAccountRotationOnce persists the start fence before native reset.
 // Any started attempt without its exact retained proof stays uncertain, including
 // after a failed report is acknowledged. Completed proof is replayed without keys.

@@ -73,6 +73,7 @@ var agentJobKindAllowlist = map[string]bool{
 	relay.KindWindowsDependentInventory:     true,
 	relay.KindWindowsLocalAccountsInventory: true,
 	relay.KindWindowsLocalAccountRotation:   true,
+	relay.KindWindowsLocalAccountRestore:    true,
 	relay.KindWindowsDependentRotation:      true,
 	sshcollection.Destination:               true,
 	sshtrustrollout.Destination:             true,
@@ -300,7 +301,7 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 		switch job.Destination {
 		case relay.KindWindowsDependentRotation:
 			payload, projectErr = a.projectServiceDependentRotationClaim(ctx, job, agentRowID(info.TenantID, info.CommonName))
-		case relay.KindWindowsLocalAccountRotation:
+		case relay.KindWindowsLocalAccountRotation, relay.KindWindowsLocalAccountRestore:
 			payload, projectErr = a.projectWindowsLocalRotationClaim(ctx, job, agentRowID(info.TenantID, info.CommonName))
 		case relay.KindWindowsLocalAccountsInventory:
 			payload, projectErr = a.projectWindowsLocalInventoryClaim(ctx, job, agentRowID(info.TenantID, info.CommonName))
@@ -1010,7 +1011,7 @@ func (a *agentService) ingestExecutedReport(
 	switch claim.Destination {
 	case relay.KindWindowsDependentRotation:
 		return a.ingestServiceDependentRotation(ctx, info, agentID, claim, req)
-	case relay.KindWindowsLocalAccountRotation:
+	case relay.KindWindowsLocalAccountRotation, relay.KindWindowsLocalAccountRestore:
 		return a.ingestWindowsLocalRotation(ctx, info, agentID, claim, req)
 	case relay.KindWindowsLocalAccountsInventory:
 		return a.ingestWindowsLocalInventory(ctx, info, agentID, claim, req)
@@ -1274,7 +1275,7 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	}
 	// A268-O1: a host's uncertain, refused or not-applied rotation report is a
 	// failed outcome and carries the signed observation the generation needs.
-	if claim.Destination == relay.KindWindowsLocalAccountRotation {
+	if claim.Destination == relay.KindWindowsLocalAccountRotation || claim.Destination == relay.KindWindowsLocalAccountRestore {
 		if err := a.ingestWindowsLocalRotation(ctx, info, agentID, claim, req); err != nil {
 			return nil, status.Error(codes.Unavailable, "native local rotation observation could not be retained")
 		}
@@ -1533,7 +1534,7 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// generation's one recovery delivery itself, and a generation that was
 	// never applied is settled. A refusal is released, so a busy or
 	// interrupted host tries again.
-	if claim.Destination == relay.KindWindowsLocalAccountRotation {
+	if claim.Destination == relay.KindWindowsLocalAccountRotation || claim.Destination == relay.KindWindowsLocalAccountRestore {
 		if report, err := hostaccounts.DecodeRotationReport([]byte(req.Detail)); err == nil {
 			switch report.Status {
 			case "uncertain":
@@ -2157,7 +2158,7 @@ func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job 
 	if job.Destination == sshtrustrollout.Destination {
 		return a.projectSSHTrustFleetClaim(ctx, job)
 	}
-	if job.Destination == relay.KindWindowsLocalAccountRotation || job.Destination == relay.KindWindowsLocalAccountsInventory || job.Destination == relay.KindWindowsDependentInventory || job.Destination == relay.KindWindowsDependentRotation {
+	if job.Destination == relay.KindWindowsLocalAccountRotation || job.Destination == relay.KindWindowsLocalAccountRestore || job.Destination == relay.KindWindowsLocalAccountsInventory || job.Destination == relay.KindWindowsDependentInventory || job.Destination == relay.KindWindowsDependentRotation {
 		return nil, errors.New("native inventory claim requires a certificate-bound host identity")
 	}
 

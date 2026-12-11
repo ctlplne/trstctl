@@ -3671,7 +3671,7 @@ all have shipped executors. Enabling a kind exposes that already-built executor;
 does not turn a placeholder into work.
 
 The native Windows jobs are `host.windows_local_accounts.inventory`,
-`host.windows_local_accounts.rotate`, `host.windows_dependents.inventory`, and
+`host.windows_local_accounts.rotate`, `host.windows_local_accounts.restore`, `host.windows_dependents.inventory`, and
 `host.windows_dependents.rotation`. The first pair reads and rotates an exact
 local SAM account; the second inventories and updates the services, tasks, and
 IIS pools bound to that account. Their operator-owned host profile names the

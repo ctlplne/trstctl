@@ -707,11 +707,14 @@ func (a *API) rollbackStaticRotation(ctx context.Context, cmd store.SecretStatic
 	if found, err := a.recoverStaticRotationAdvance(ctx, cmd, store.SecretStaticRotationRolledBack); err != nil || found {
 		return err
 	}
-	if _, host := provider.(dynsecret.PreparedHostStaticRotationProvider); host && len(cmd.SealedPreparation) > 0 {
+	_, hostRestore := provider.(dynsecret.PreparedHostStaticRotationProvider)
+	if hostRestore && len(cmd.SealedPreparation) > 0 {
 		if done, err := a.endNotAppliedHostGeneration(ctx, cmd, provider); done || err != nil {
 			return err
 		}
-		return orchestrator.DeferDelivery(errors.New("native local rotation requires exact generation proof; sealed generations retained"))
+		if _, err := a.provenWindowsForward(ctx, cmd); err != nil {
+			return err
+		}
 	}
 	if cmd.DependentChangeID != "" && cmd.Phase == store.SecretStaticRotationPrepared {
 		parent, err := a.dependentRotationParent(ctx, cmd)
@@ -763,7 +766,14 @@ func (a *API) rollbackStaticRotation(ctx context.Context, cmd store.SecretStatic
 		}
 		directoryAlreadyRestored = parent.DirectoryRestored
 	}
-	if nativeRestore && intent.ResultVersion == 0 && !directoryAlreadyRestored {
+	if hostRestore && intent.ResultVersion == 0 {
+		if err := a.restoreWindowsHostBeforePublication(ctx, cmd); err != nil {
+			if errors.Is(err, errWindowsRestoreNotApplied) {
+				return a.settleFailedStaticRotationRollback(ctx, cmd)
+			}
+			return err
+		}
+	} else if nativeRestore && intent.ResultVersion == 0 && !directoryAlreadyRestored {
 		var err error
 		if len(cmd.SealedPreparation) > 0 {
 			err = a.restorePreparedNativeRotation(ctx, cmd, provider, old)

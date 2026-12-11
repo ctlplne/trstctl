@@ -83,7 +83,7 @@ func (r *relayCredentialResolver) resolveJobCredential(
 	job store.AgentJobForRedemption,
 ) (redeemedMaterial, error) {
 	switch job.Destination {
-	case hostaccounts.RotationDestination:
+	case hostaccounts.RotationDestination, hostaccounts.RestoreDestination:
 		return r.resolveWindowsLocalRotation(ctx, tenantID, job)
 	case servicedependents.RotationDestination:
 		return r.resolveServiceDependentRotation(ctx, tenantID, job)

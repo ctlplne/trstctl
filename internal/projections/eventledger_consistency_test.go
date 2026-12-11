@@ -186,6 +186,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventServiceDependentStepObserved:             "EventServiceDependentStepObserved",
 	projections.EventServiceDependentHostSaved:                "EventServiceDependentHostSaved",
 	projections.EventWindowsLocalRotationObserved:             "EventWindowsLocalRotationObserved",
+	projections.EventWindowsLocalRestoreQueued:                "EventWindowsLocalRestoreQueued",
 	projections.EventWindowsLocalAccountScanQueued:            "EventWindowsLocalAccountScanQueued",
 	projections.EventWindowsLocalAccountScanObserved:          "EventWindowsLocalAccountScanObserved",
 	projections.EventWindowsLocalAccountScanFailed:            "EventWindowsLocalAccountScanFailed",

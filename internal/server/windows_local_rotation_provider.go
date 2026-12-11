@@ -88,9 +88,9 @@ func (p *configuredWindowsLocalRotationProvider) PrepareStaticCredential(ctx con
 			return nil, err
 		}
 		switch {
-		case last.Observation != nil && last.Observation.Report.Status == "succeeded" && cmd.Phase == store.SecretStaticRotationCompleted:
+		case last.Observation != nil && last.Observation.Report.Status == "succeeded" && (last.Intent.ForwardReceiptID == "" && cmd.Phase == store.SecretStaticRotationCompleted || last.Intent.ForwardReceiptID != "" && cmd.Phase == store.SecretStaticRotationRolledBack):
 			previous = last.Intent.RotationID
-		case last.Observation != nil && last.Observation.Report.Status == "not_applied" && cmd.Terminal():
+		case last.Intent.ForwardReceiptID == "" && last.Observation != nil && last.Observation.Report.Status == "not_applied" && cmd.Terminal():
 			// A268-O1: a generation the host proved it never applied left its
 			// predecessor current.
 			previous = last.Intent.PredecessorGenerationID

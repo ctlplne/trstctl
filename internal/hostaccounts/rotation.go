@@ -12,6 +12,7 @@ import (
 )
 
 const RotationDestination = "host.windows_local_accounts.rotate"
+const RestoreDestination = "host.windows_local_accounts.restore"
 const RotationOldCredentialName = "windows_local_account_old_password"
 const RotationNewCredentialName = "windows_local_account_new_password"
 const MaxRotationIntentBytes = 16 << 10
@@ -29,6 +30,39 @@ type RotationIntent struct {
 	PredecessorGenerationID string                      `json:"predecessor_generation_id"`
 	Native                  winaccounts.RotationBinding `json:"native"`
 	BindingDigest           string                      `json:"binding_digest"`
+	ForwardReceiptID        string                      `json:"forward_receipt_id,omitempty"`
+}
+
+// A restore follows exactly one acknowledged native change. Its generation
+// also binds the signed receipt that proved which account accepted that change.
+func (i RotationIntent) Destination() string {
+	if i.ForwardReceiptID != "" {
+		return RestoreDestination
+	}
+	return RotationDestination
+}
+
+// CommandID identifies the static secret command that sealed both generations.
+func (i RotationIntent) CommandID() string {
+	if i.ForwardReceiptID != "" {
+		return i.PredecessorGenerationID
+	}
+	return i.RotationID
+}
+
+func restoreGeneration(tenant, forward, receipt string) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("trstctl/windows-local-account/restore/v1/"+tenant+"/"+forward+"/"+receipt)).String()
+}
+
+func NewRestoreIntent(forward RotationIntent, receipt string) (RotationIntent, error) {
+	if forward.Validate() != nil || forward.ForwardReceiptID != "" || !canonicalID(receipt) {
+		return RotationIntent{}, errors.New("host accounts: restoring a password requires its original forward intent and receipt")
+	}
+	i := forward
+	i.ForwardReceiptID = receipt
+	i.PredecessorGenerationID = forward.RotationID
+	i.RotationID = restoreGeneration(i.TenantID, forward.RotationID, receipt)
+	return NewRotationIntent(i)
 }
 
 func (i RotationIntent) digest() string {
@@ -41,6 +75,10 @@ func NewRotationIntent(i RotationIntent) (RotationIntent, error) {
 	return i, i.Validate()
 }
 func (i RotationIntent) Validate() error {
+	if i.ForwardReceiptID != "" && (!canonicalID(i.ForwardReceiptID) || !canonicalID(i.PredecessorGenerationID) ||
+		i.RotationID != restoreGeneration(i.TenantID, i.PredecessorGenerationID, i.ForwardReceiptID)) {
+		return errors.New("host accounts: restore generation differs from its forward receipt")
+	}
 	if !canonicalID(i.RotationID) || !canonicalID(i.AccountID) || !canonicalID(i.TenantID) || !canonicalID(i.AgentID) || !canonicalID(i.InventoryRunID) || i.PredecessorGenerationID == i.RotationID || i.PredecessorGenerationID != "" && !canonicalID(i.PredecessorGenerationID) || i.Native.Validate() != nil || i.BindingDigest != i.digest() {
 		return errors.New("host accounts: exact enrolled-host native rotation authority required")
 	}

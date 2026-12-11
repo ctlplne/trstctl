@@ -100,7 +100,7 @@ const (
 // refuses a connector it cannot run.
 func ClaimableKinds() []string {
 	return []string{
-		"connector.deploy", "connector.test", KindConnectorRollback, KindWindowsLocalAccountsInventory, KindWindowsLocalAccountRotation, KindWindowsDependentInventory, KindWindowsDependentRotation,
+		"connector.deploy", "connector.test", KindConnectorRollback, KindWindowsLocalAccountsInventory, KindWindowsLocalAccountRotation, KindWindowsLocalAccountRestore, KindWindowsDependentInventory, KindWindowsDependentRotation,
 		KindRevocationProbe, KindDiscoveryRun, KindADCSInventory, KindADCSNestedGroups, KindADCSEndpointProbe, KindSSHTrustCollect, KindEndpointVerify,
 		// I2: the CMDB read. Network-vantage work like the sweeps above; the
 		// server's role gate refuses it to host agents.
@@ -297,7 +297,7 @@ func RunOnceWithRoles(
 		// still answers its post-upgrade self-check (A71).
 		kinds = []string{KindPQCPosture, KindPQCPostureRollback, KindAgentSelfCheck}
 		if len(hostProfile.WindowsLocalAccountWrites) > 0 {
-			kinds = append(kinds, KindWindowsLocalAccountRotation)
+			kinds = append(kinds, KindWindowsLocalAccountRotation, KindWindowsLocalAccountRestore)
 		}
 		if hostProfile.WindowsLocalAccountsInventory {
 			kinds = append(kinds, KindWindowsLocalAccountsInventory)
@@ -349,7 +349,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	if job.Kind == KindWindowsDependentRotation {
 		return runWindowsDependentRotation(ctx, ch, hostProfile, job)
 	}
-	if job.Kind == KindWindowsLocalAccountRotation {
+	if job.Kind == KindWindowsLocalAccountRotation || job.Kind == KindWindowsLocalAccountRestore {
 		return runWindowsLocalAccountRotation(ctx, ch, hostProfile, job)
 	}
 	if job.Kind == KindWindowsLocalAccountsInventory {

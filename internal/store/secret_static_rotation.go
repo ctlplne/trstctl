@@ -293,7 +293,12 @@ func (s *Store) ApplySecretStaticRotationAdvancedTx(ctx context.Context, tx pgx.
 		if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM windows_local_account_rotations WHERE tenant_id=$1 AND id=$2),EXISTS(SELECT 1 FROM windows_local_account_rotations WHERE tenant_id=$1 AND id=$2 AND observation->'report'->>'status'='succeeded')`, adv.TenantID, adv.ID).Scan(&native, &proven); e != nil {
 			return e
 		}
-		if native && (!proven || adv.Phase == SecretStaticRotationRolledBack) {
+		if native && adv.Phase == SecretStaticRotationRolledBack {
+			if err := requireWindowsLocalRollbackTx(ctx, tx, adv.TenantID, adv.ID); err != nil {
+				return err
+			}
+		}
+		if native && !proven {
 			return errors.New("store: local native generation has no exact successful publication proof or inverse")
 		}
 	}

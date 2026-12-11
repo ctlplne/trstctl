@@ -1058,6 +1058,7 @@ jobs:
           $a268RotationOutput | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw 'Native local administrator rotation failed' }
           if (($a268RotationOutput -join "`n") -notmatch 'A268_WINDOWS_LOCAL_ROTATION_OK') { throw 'Required native rotation proof marker missing' }
+          if (($a268RotationOutput -join "`n") -notmatch 'A268_WINDOWS_LOCAL_RESTORE_OK') { throw 'Required native restore proof marker missing' }
       - name: Durable local account rotation journal
         if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
         shell: pwsh

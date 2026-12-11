@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4000 annotated sites across 35 rules. Each row is
+4001 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1040,7 +1040,7 @@ not this file.
 | `internal/store/secret_scoped_sync.go:21` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/store/secret_scoped_sync.go:395` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/store/secret_scoped_sync.go:437` | SQL column list, no credential (CWE-798) |
-| `internal/store/secret_static_rotation.go:429` | SQL column list, no credential (CWE-798) */ `tenant_id::text, id::text, tenant_epoch, provider, provider_type, secret_key, old_ref, new_ref, |
+| `internal/store/secret_static_rotation.go:434` | SQL column list, no credential (CWE-798) */ `tenant_id::text, id::text, tenant_epoch, provider, provider_type, secret_key, old_ref, new_ref, |
 | `internal/store/secret_store.go:369` | SQL column identifiers only; this constant contains no credential material. |
 | `internal/store/secret_sync_workload_identity.go:236` | SQL column list matching the secret-name heuristic; a query, not a credential (CWE-798) |
 | `internal/store/tenant_name_held.go:43` | table names and read queries, not credentials (CWE-798) |
@@ -1068,7 +1068,7 @@ not this file.
 | `internal/netconfine/netconfine_linux_test.go:165` | the outside listener answers on every address so the test proves the confined command reaches none of them |
 | `internal/server/spire_jwt_authorities_container_test.go:262` | the test's containers reach the served API through the Docker host gateway (CWE-200) |
 
-### G103 — CWE-? (unmapped rule) (83 sites)
+### G103 — CWE-? (unmapped rule) (84 sites)
 
 | Location | Reason |
 |---|---|
@@ -1112,9 +1112,10 @@ not this file.
 | `internal/crypto/winaccounts/rotation_windows.go:51` | local-only public lockout policy result with SDK level 3 and owned output pointer (CWE-242) |
 | `internal/crypto/winaccounts/rotation_windows.go:59` | exact USER_MODALS_INFO_3 prefix fits the checked allocation; read-only scalar fields (CWE-242) |
 | `internal/crypto/winaccounts/rotation_windows.go:113` | exact USER_INFO_4 ABI in checked allocation; only public identity/flags/counters are accessed, never Password (CWE-242) |
-| `internal/crypto/winaccounts/rotation_windows.go:160` | aligned locked UTF-16 byte buffer, terminated and borrowed through Use for the synchronous SDK call (CWE-242) |
-| `internal/crypto/winaccounts/rotation_windows.go:162` | local-only password field, fixed SDK level, exact preflighted public account name; no flags, membership, shell or remote target (CWE-242) |
-| `internal/crypto/winaccounts/rotation_windows.go:195` | one bounded local-SAM LOGON_NETWORK authentication, which does not cache credentials; live locked password bytes only (CWE-242) |
+| `internal/crypto/winaccounts/rotation_windows.go:174` | synchronous Windows call with two locked, terminated UTF-16 buffers and verified local names (CWE-242) |
+| `internal/crypto/winaccounts/rotation_windows.go:205` | aligned locked UTF-16 byte buffer, terminated and borrowed through Use for the synchronous SDK call (CWE-242) |
+| `internal/crypto/winaccounts/rotation_windows.go:207` | local-only password field, fixed SDK level, exact preflighted public account name; no flags, membership, shell or remote target (CWE-242) |
+| `internal/crypto/winaccounts/rotation_windows.go:240` | one bounded local-SAM LOGON_NETWORK authentication, which does not cache credentials; live locked password bytes only (CWE-242) |
 | `internal/crypto/windependents/automation_native_windows_test.go:47` | exact PSAPI output for the current process and live locked owned BSTR, no material is copied (CWE-242) |
 | `internal/crypto/windependents/automation_windows.go:53` | owned native BSTR allocator length, wiped in views no larger than 1 MiB before SysFreeString; no password string (CWE-242) |
 | `internal/crypto/windependents/automation_windows.go:92` | owned SysAllocStringLen or COM BSTR, native length capped below 1 Mi UTF-16 units and locked before private use (CWE-242) |
@@ -1550,10 +1551,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8696` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8713` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8726` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8761` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8697` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8714` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8727` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8762` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -2185,7 +2186,7 @@ not this file.
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:151` | fixed tool and arguments (CWE-78) |
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:468` | the lab's own postfix (CWE-78) |
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:470` | the lab's own dovecot (CWE-78) |
-| `internal/agent/reportstate/local_account_rotation_test.go:290` | current Go test executable with one fixed test selector and an owned public temp root; no shell or credentials (CWE-78) |
+| `internal/agent/reportstate/local_account_rotation_test.go:303` | current Go test executable with one fixed test selector and an owned public temp root; no shell or credentials (CWE-78) |
 | `internal/agent/reportstate/task_execution_test.go:337` | the current Go test executable and one fixed test name, public owned fixture root only, no shell or credential (CWE-78) |
 | `internal/agent/secretrender/secretrender.go:750` | operator-configured reload argv from the renderer's own configuration; running it is the feature (CWE-78) |
 | `internal/agent/sessionobserve/observer_linux_test.go:101` | the proof's own traffic script, named by the proof runner (CWE-78) |

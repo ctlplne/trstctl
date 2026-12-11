@@ -139,6 +139,51 @@ func (nativeRotationDriver) Inspect(ctx context.Context, b RotationBinding) (Rot
 	}
 	return RotationState{Binding: RotationBinding{Machine: after, Account: current}, MinimumPasswordLength: minimum, LockoutThreshold: threshold, BadPasswordCount: data.BadPasswordCount}, nil
 }
+
+// ChangePassword directs the native password-change operation at this
+// machine only. Windows compares the current credential as part of the
+// change and applies its own password history and complexity restrictions.
+func (d nativeRotationDriver) ChangePassword(ctx context.Context, b RotationBinding, current, retained []byte) error {
+	state, err := d.Inspect(ctx, b)
+	if err != nil || state.Binding != b || !rotationBudget(state) {
+		return ErrRotationInvalid
+	}
+	machine, err := windows.UTF16PtrFromString(`\\` + state.Binding.Machine.Name)
+	if err != nil {
+		return ErrRotationInvalid
+	}
+	account, err := windows.UTF16PtrFromString(state.Binding.Account.Name)
+	if err != nil {
+		return ErrRotationInvalid
+	}
+	oldWide, err := lockedPasswordUTF16(current)
+	if err != nil {
+		return err
+	}
+	defer oldWide.Destroy()
+	newWide, err := lockedPasswordUTF16(retained)
+	if err != nil {
+		return err
+	}
+	defer newWide.Destroy()
+	return oldWide.Use(func(old []byte) error {
+		return newWide.Use(func(next []byte) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			code, _, _ := netapi.NewProc("NetUserChangePassword").Call(uintptr(unsafe.Pointer(machine)), uintptr(unsafe.Pointer(account)), uintptr(unsafe.Pointer(&old[0])), uintptr(unsafe.Pointer(&next[0]))) // #nosec G103 -- synchronous Windows call with two locked, terminated UTF-16 buffers and verified local names (CWE-242)
+			runtime.KeepAlive(machine)
+			runtime.KeepAlive(account)
+			runtime.KeepAlive(old)
+			runtime.KeepAlive(next)
+			if code != 0 {
+				return ErrRotationInvalid
+			}
+			return nil
+		})
+	})
+}
+
 func (d nativeRotationDriver) SetPassword(ctx context.Context, b RotationBinding, value []byte) error {
 	state, err := d.Inspect(ctx, b)
 	if err != nil || !rotationBudget(state) {

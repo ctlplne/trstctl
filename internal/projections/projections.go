@@ -6628,6 +6628,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventServiceDependentHostSaved:                {1: true},
 	EventServiceDependentScanQueued:               {1: true},
 	EventWindowsLocalRotationObserved:             {1: true},
+	EventWindowsLocalRestoreQueued:                {1: true},
 	EventWindowsLocalAccountScanQueued:            {1: true},
 	EventWindowsLocalAccountScanObserved:          {1: true},
 	EventWindowsLocalAccountScanFailed:            {1: true},
