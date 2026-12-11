@@ -14,6 +14,7 @@ import (
 	googleuuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/ca/digicert"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -62,7 +63,7 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
 }
 
-func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID, dnsName, issuerSource string, requirement orchestrator.ProfileApprovalRequirement, subjectAlgorithm ...string) error {
+func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID, dnsName string, issuer endpointIssuerSummary, requirement orchestrator.ProfileApprovalRequirement, subjectAlgorithm ...string) error {
 	if requirement.ProfileName == "" {
 		return nil
 	}
@@ -90,7 +91,12 @@ func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID, dns
 	if err := validate(request); err != nil {
 		return errStatus(http.StatusUnprocessableEntity, err.Error()+"; choose a certificate profile that permits this endpoint before authorizing issuance; nothing was queued")
 	}
-	return validateProfileSigningLifetime(record.Name, time.Duration(policy.MaxValidity), issuerSource)
+	if issuer.Source == endpointIssuerExternal && issuer.Type == "digicert" {
+		if err := digicert.ValidateValidity(request.TTL); err != nil {
+			return errStatus(http.StatusUnprocessableEntity, err.Error())
+		}
+	}
+	return validateProfileSigningLifetime(record.Name, time.Duration(policy.MaxValidity), issuer.Source)
 }
 
 func requireEndpointIssuancePermission(ctx context.Context, tenantID string) error {

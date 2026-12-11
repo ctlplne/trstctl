@@ -4,7 +4,10 @@ package digicert_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,6 +72,26 @@ func TestPluginIssuesEndToEnd(t *testing.T) {
 	}
 	if !info.NotAfter.After(time.Now()) {
 		t.Errorf("issued cert already expired: %s", info.NotAfter)
+	}
+}
+
+func TestSubdayValidityIsRefusedBeforeSubmittingAnOrder(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+	p := digicert.New("digicert", srv.URL, []byte("test"), digicert.WithHTTPClient(srv.Client()))
+	name := "svc.digicert.test"
+	_, err := p.Issue(context.Background(), ca.IssueRequest{
+		TenantID: "t1", CSR: digicertCSR(t, name), DNSNames: []string{name}, TTL: 6 * time.Hour,
+	})
+	if !errors.Is(err, ca.ErrIssuanceNotSubmitted) {
+		t.Fatalf("Issue returned %v, want ErrIssuanceNotSubmitted", err)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("CertCentral received %d requests for a six-hour policy, want zero", got)
 	}
 }
 

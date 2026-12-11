@@ -13168,12 +13168,12 @@ export interface SwitchingWavePreview {
   issuer?: EndpointIssuer;
   issuer_id?: string;
   name: string;
-  rows: { application?: string; common_name: string; folder?: string; identity_exists: boolean; identity_id: string; imported_fingerprint_sha256: string; issuer_id?: string; owner_id: string; row_number: number; target: { connector: string; id: string; name: string }; watch_status?: string }[];
+  rows: { application?: string; approval_required: boolean; common_name: string; folder?: string; identity_exists: boolean; identity_id: string; imported_fingerprint_sha256: string; issuance: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; issuer_id?: string; owner_id: string; proposed_profile?: string; row_number: number; target: { connector: string; id: string; name: string }; watch_status?: string }[];
   stop_renewing: string[];
 }
 
 export interface SwitchingWaveRequest {
-  assignments: { row_number: number; target_id: string }[];
+  assignments: { profile_name?: string; row_number: number; target_id: string }[];
   issuer?: EndpointIssuer;
   issuer_id?: string;
   name: string;

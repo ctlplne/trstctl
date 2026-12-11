@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 type endpointAuthoritySelection struct {
@@ -74,6 +76,7 @@ func (d *issuanceDispatcher) issueEndpointCSR(
 	ttl time.Duration,
 	leafProfile crypto.LeafProfile,
 	keyOrigin custody.KeyOrigin,
+	binding *store.OperationApprovalIssuanceBinding,
 ) (leafPEM, chainPEM []byte, caID, source string, anchor *time.Time, err error) {
 	if err := refuseCompromisedCSRKey(ctx, d.store, tenantID, csrDER); err != nil {
 		return nil, nil, "", "", nil, err
@@ -95,7 +98,7 @@ func (d *issuanceDispatcher) issueEndpointCSR(
 			return nil, nil, "", "", nil, errors.New("server: selected private CA returned a different authority; no certificate was accepted")
 		}
 	case "external":
-		leafPEM, chainPEM, caID, source, err = d.issueEndpointCSRExternal(ctx, tenantID, selection.ID, issueKey, csrDER, dnsNames, ttl)
+		leafPEM, chainPEM, caID, source, err = d.issueEndpointCSRExternal(ctx, tenantID, selection.ID, issueKey, csrDER, dnsNames, ttl, binding)
 		return leafPEM, chainPEM, caID, source, nil, err
 	default:
 		return nil, nil, "", "", nil, errors.New("server: unsupported endpoint issuing authority; no CA was substituted")
@@ -115,6 +118,7 @@ func (d *issuanceDispatcher) issueEndpointCSRExternal(
 	csrDER []byte,
 	dnsNames []string,
 	ttl time.Duration,
+	binding *store.OperationApprovalIssuanceBinding,
 ) (leafPEM, chainPEM []byte, caID, source string, err error) {
 	if d.externalCAs == nil {
 		return nil, nil, "", "", errors.New("server: selected external CA is unavailable; no CA was substituted")
@@ -123,21 +127,32 @@ func (d *issuanceDispatcher) issueEndpointCSRExternal(
 	if issueKey == "" {
 		return nil, nil, "", "", errors.New("server: selected external CA issuance has no idempotency key")
 	}
+	profileRecord, profileName, profiled, err := servedIssuanceProfile(ctx, d.store, d.defaultProfile, tenantID, binding)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	var revision *ca.ExternalProfileRevision
+	if profiled {
+		revision = &ca.ExternalProfileRevision{Version: profileRecord.Version, Digest: store.ProfileSpecDigest(profileRecord.Spec)}
+	}
 	bindingBody, marshalErr := json.Marshal(struct {
-		Operation   string   `json:"operation"`
-		TenantID    string   `json:"tenant_id"`
-		AuthorityID string   `json:"authority_id"`
-		IssueKey    string   `json:"issue_key"`
-		CSRDER      []byte   `json:"csr_der"`
-		DNSNames    []string `json:"dns_names"`
-		TTLNanos    int64    `json:"ttl_nanos"`
-	}{"endpoint-binding.issue", tenantID, authorityID, issueKey, csrDER, dnsNames, int64(ttl)})
+		Operation       string                      `json:"operation"`
+		TenantID        string                      `json:"tenant_id"`
+		AuthorityID     string                      `json:"authority_id"`
+		IssueKey        string                      `json:"issue_key"`
+		CSRDER          []byte                      `json:"csr_der"`
+		DNSNames        []string                    `json:"dns_names"`
+		TTLNanos        int64                       `json:"ttl_nanos"`
+		ProfileName     string                      `json:"profile_name,omitempty"`
+		ProfileRevision *ca.ExternalProfileRevision `json:"profile_revision,omitempty"`
+	}{"endpoint-binding.issue", tenantID, authorityID, issueKey, csrDER, dnsNames, int64(ttl), profileName, revision})
 	if marshalErr != nil {
 		return nil, nil, "", "", marshalErr
 	}
 	defer secret.Wipe(bindingBody)
 	issued, issueErr := d.externalCAs.IssueExternalCA(ctx, tenantID, authorityID, issueKey,
 		crypto.SHA256Hex(bindingBody), api.ExternalCAIssueRequest{
+			ProfileName: profileName, ProfileRevision: revision,
 			CSRDER: append([]byte(nil), csrDER...), DNSNames: append([]string(nil), dnsNames...), TTLSeconds: int64(ttl / time.Second),
 		})
 	if issueErr != nil {

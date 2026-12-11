@@ -29992,13 +29992,24 @@ export interface components {
             name: string;
             rows: {
                 application?: string;
+                approval_required: boolean;
                 common_name: string;
                 folder?: string;
                 identity_exists: boolean;
                 identity_id: string;
                 imported_fingerprint_sha256: string;
+                issuance: {
+                    effective_ttl_seconds: number;
+                    /** Format: uuid */
+                    profile_id?: string;
+                    profile_name?: string;
+                    profile_spec_digest?: string;
+                    profile_version?: number;
+                    requested_ttl_seconds: number;
+                };
                 issuer_id?: string;
                 owner_id: string;
+                proposed_profile?: string;
                 row_number: number;
                 target: {
                     connector: string;
@@ -30011,6 +30022,7 @@ export interface components {
         };
         SwitchingWaveRequest: {
             assignments: {
+                profile_name?: string;
                 row_number: number;
                 target_id: string;
             }[];

@@ -79,7 +79,7 @@ func (d *issuanceDispatcher) mintServedLeafMaterialFromTemplate(
 	if err != nil {
 		return issuedLeafMaterial{}, err
 	}
-	leafPEM, chainPEM, caID, source, anchor, err := d.issueEndpointCSR(ctx, tenantID, selection, issueKey, csrDER, dnsNames, ttl, leafProfile, custody.OriginControlPlane)
+	leafPEM, chainPEM, caID, source, anchor, err := d.issueEndpointCSR(ctx, tenantID, selection, issueKey, csrDER, dnsNames, ttl, leafProfile, custody.OriginControlPlane, binding)
 	if err != nil {
 		return issuedLeafMaterial{}, err
 	}

@@ -178,8 +178,8 @@ func nextExternalIssuePoll(d time.Duration) time.Duration {
 	return d
 }
 
-// An intent pins the tenant profile version and its canonical specification digest.
-type externalProfileRevision struct {
+// ExternalProfileRevision pins the tenant profile version and its canonical specification digest.
+type ExternalProfileRevision struct {
 	Version int    `json:"version"`
 	Digest  string `json:"digest"`
 }
@@ -190,7 +190,7 @@ var ErrExternalProfileRefused = errors.New("ca: certificate profile refused issu
 // issuance. It carries the full provider request so the outbox worker, not the
 // request handler, owns issue/poll/download side effects.
 type ExternalIssuePayload struct {
-	ProfileRevision        *externalProfileRevision `json:"profile_revision,omitempty"`
+	ProfileRevision        *ExternalProfileRevision `json:"profile_revision,omitempty"`
 	AuthorityID            string                   `json:"authority_id"`
 	TenantID               string                   `json:"tenant_id"`
 	CSR                    []byte                   `json:"csr_der"`
@@ -699,10 +699,13 @@ func (s *IssuanceService) resumeProfiledIntent(ctx context.Context, req IssueReq
 		return Certificate{}, false, store.ErrIdempotencyConflict
 	}
 	var pinned struct {
-		Revision *externalProfileRevision `json:"profile_revision"`
+		Revision *ExternalProfileRevision `json:"profile_revision"`
 	}
 	if err := json.Unmarshal(stored, &pinned); err != nil {
 		return Certificate{}, false, err
+	}
+	if expected := req.ReviewedProfileRevision; expected != nil && (pinned.Revision == nil || *expected != *pinned.Revision) {
+		return Certificate{}, false, store.ErrIdempotencyConflict
 	}
 	cmd := newExternalIssuePayload(s.outboxAuthorityID, req)
 	cmd.ProfileRevision = pinned.Revision
@@ -724,9 +727,18 @@ func (s *IssuanceService) admitProfile(ctx context.Context, req *IssueRequest) e
 	if req.ProfileName == "" {
 		return nil
 	}
-	record, err := s.store.GetActiveProfile(ctx, req.TenantID, req.ProfileName)
+	var record store.ProfileRecord
+	var err error
+	if pinned := req.ReviewedProfileRevision; pinned != nil {
+		record, err = s.store.GetProfileVersion(ctx, req.TenantID, req.ProfileName, pinned.Version)
+		if err == nil && store.ProfileSpecDigest(record.Spec) != pinned.Digest {
+			return fmt.Errorf("%w: reviewed external CA profile revision differs", ErrExternalProfileRefused)
+		}
+	} else {
+		record, err = s.store.GetActiveProfile(ctx, req.TenantID, req.ProfileName)
+	}
 	if err == nil {
-		req.profileRevision = &externalProfileRevision{Version: record.Version, Digest: store.ProfileSpecDigest(record.Spec)}
+		req.profileRevision = &ExternalProfileRevision{Version: record.Version, Digest: store.ProfileSpecDigest(record.Spec)}
 		err = resolveExternalProfile(req, record)
 	} else if store.IsNotFound(err) {
 		err = fmt.Errorf("%w: profile %q not found", ErrExternalProfileRefused, req.ProfileName)

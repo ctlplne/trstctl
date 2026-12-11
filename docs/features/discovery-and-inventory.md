@@ -2035,6 +2035,17 @@ The older `issuer_id` field names an inventory record. Supply one of these
 fields per request. On a resumed row, a selection that conflicts with the
 retained identity excludes the row. Keep its previous renewal in place.
 
+Each assignment can also select a certificate profile, for example
+`{"row_number": 2, "target_id": "...", "profile_name": "orders-tls"}`.
+Review `issuance.profile_name`, its version, `effective_ttl_seconds` and
+`approval_required` before handing over renewal. The source folder's proposed
+profile is a suggestion. An omitted selection uses the identity's policy or
+the configured default. A changed policy requires a fresh preview. A row whose
+profile conflicts with its identity or issuing authority stays with the
+previous manager and the preview explains why. For example, the DigiCert
+CertCentral adapter orders certificates in whole days. A six-hour limit
+requires a different issuing authority or a policy change reviewed by the owner.
+
 If the server stops during a cutover, resend the same file and idempotency
 key. The server checks the reviewed rows, owner, destination and CA again
 before finishing the move. Rolling the wave back also releases rows whose

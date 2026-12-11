@@ -5,8 +5,11 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/ca/digicert"
 	"trstctl.com/trstctl/internal/ca/digicert/digicertfake"
@@ -24,7 +27,7 @@ import (
 // The buyer brings a public certificate from another manager. Inspect the
 // receiving provider after each issuance, including two scheduled renewals.
 func TestImportedWaveRenewsAtSelectedExternalAuthority(t *testing.T) {
-	for _, path := range []string{"fresh cutover", "interrupted cutover", "rollback before enrollment"} {
+	for _, path := range []string{"fresh cutover", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy"} {
 		t.Run(path, func(t *testing.T) { verifyImportedAuthority(t, path) })
 	}
 }
@@ -48,6 +51,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	reg := connector.NewRegistry(func(string) connector.Ops { return connector.NewHTTPOps(target.Client()) })
 	reg.Register(acm.New("us-east-1", acm.Credentials{AccessKeyID: "test-access", SecretAccessKey: []byte("test-fixture")}, acm.WithEndpoint(target.URL())))
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.RequireApproval = path == "reviewed issuance policy"
 		d.LifecycleRenewBefore = 31 * 24 * time.Hour
 		d.ConnectorRegistry = reg
 		d.ExternalCAs = []ExternalCA{{ID: authority, Type: "digicert", Name: "Orders CA",
@@ -86,7 +90,6 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	waves := imports + "/" + batch["id"].(string) + "/waves"
 	cutover := map[string]any{"name": "Orders cutover", "issuer": map[string]string{"source": "external", "id": authority},
 		"assignments": []map[string]any{{"row_number": 1, "target_id": dest["id"]}}}
-	plan := post(waves+"/preview", "", cutover)
 	checkReceiptIssuer := func(receipt map[string]any) {
 		t.Helper()
 		issuer, ok := receipt["issuer"].(map[string]any)
@@ -94,52 +97,100 @@ func verifyImportedAuthority(t *testing.T, path string) {
 			t.Fatalf("wave receipt has issuer %v", receipt["issuer"])
 		}
 	}
-	checkReceiptIssuer(plan)
-	if stops, ok := plan["stop_renewing"].([]any); !ok || len(stops) != 1 || stops[0] != imported.SHA256Fingerprint {
-		t.Fatalf("preview named the wrong certificate: %v", plan["stop_renewing"])
-	}
-	cutover["preview_digest"] = plan["digest"]
-	cutover["issuer"] = map[string]string{"source": "external", "id": "unconfigured-orders-ca"}
-	if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "orders-unknown-ca", cutover); code != http.StatusUnprocessableEntity {
-		t.Fatalf("cutover with unconfigured CA returned %d", code)
-	}
-	cutover["issuer"] = map[string]string{"source": "platform", "id": "trstctl-issuing-ca"}
-	if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "orders-stale-ca", cutover); code != http.StatusConflict {
-		t.Fatalf("cutover with a different CA than the preview returned %d", code)
-	}
-	cutover["issuer"] = map[string]string{"source": "external", "id": authority}
-	if path != "fresh cutover" {
-		// Persist exactly the first event of a cutover, as if the process had
-		// stopped before creating the identity or returning an HTTP result.
-		importID := batch["id"].(string)
-		digest := plan["digest"].(string)
-		row := store.SwitchingWaveRow{Row: 1, IdentityID: orchestrator.SwitchingRowIdentityID(h.tenant, importID, 1),
-			TargetID: dest["id"].(string), ImportedFingerprint: imported.SHA256Fingerprint}
-		started := projections.SwitchingWaveCutOver{
-			WaveID: orchestrator.SwitchingWaveID(h.tenant, importID, "orders-cutover\x00"+digest), ImportID: importID,
-			Name: "Orders cutover", PreviewDigest: digest, CreatedBy: "import-operator", Rows: []store.SwitchingWaveRow{row},
+	waveKey := "orders-cutover"
+	if path == "reviewed issuance policy" {
+		const profile = "orders-short"
+		post("/api/v1/profiles", "orders-subday", map[string]any{"name": "six-hours", "spec": map[string]any{"max_validity": "6h"}})
+		cutover["assignments"].([]map[string]any)[0]["profile_name"] = "six-hours"
+		incompatible := post(waves+"/preview", "", cutover)
+		excluded := incompatible["excluded"].([]any)
+		if len(excluded) != 1 || !strings.Contains(excluded[0].(map[string]any)["reason"].(string), "whole days") ||
+			len(incompatible["rows"].([]any)) != 0 || len(incompatible["stop_renewing"].([]any)) != 0 {
+			t.Fatal("the six-hour policy must keep this certificate with its existing manager and explain the CA's limit")
 		}
-		if err := h.srv.orch.RecordSwitchingWaveCutOver(ctx, h.tenant, started, &store.SwitchingWaveAuthority{Source: "external", ID: authority}); err != nil {
-			t.Fatal(err)
+		post("/api/v1/profiles", "orders-profile", map[string]any{"name": profile, "spec": map[string]any{
+			"max_validity": "72h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"import.example.test"},
+		}})
+		cutover["assignments"].([]map[string]any)[0]["profile_name"] = profile
+		plan := post(waves+"/preview", "", cutover)
+		row := plan["rows"].([]any)[0].(map[string]any)
+		issuance, ok := row["issuance"].(map[string]any)
+		if !ok || row["approval_required"] != true || issuance["profile_name"] != profile || issuance["profile_version"] != float64(1) || issuance["effective_ttl_seconds"] != float64(72*3600) {
+			t.Fatalf("operator preview did not identify the profile, validity and required approval: %v", row)
 		}
-		if path == "rollback before enrollment" {
-			rolled := post("/api/v1/switching/waves/"+started.WaveID+"/rollback", "orders-rollback", map[string]string{"reason": "operator kept previous manager"})
-			checkReceiptIssuer(rolled)
-			if rolled["status"] != "rolled_back" {
-				t.Fatalf("rollback status=%v", rolled["status"])
+		cutover["preview_digest"] = plan["digest"]
+		post("/api/v1/profiles", "orders-profile-revision", map[string]any{"name": profile, "spec": map[string]any{
+			"max_validity": "36h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"import.example.test"},
+		}})
+		if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "stale-orders-policy", cutover); code != http.StatusConflict {
+			t.Fatalf("changed certificate policy accepted the old preview: HTTP %d", code)
+		}
+		plan = post(waves+"/preview", "", cutover)
+		row = plan["rows"].([]any)[0].(map[string]any)
+		issuance = row["issuance"].(map[string]any)
+		if issuance["profile_version"] != float64(2) || issuance["effective_ttl_seconds"] != float64(36*3600) || row["approval_required"] != true {
+			t.Fatalf("fresh preview did not show the new policy: %v", row)
+		}
+		cutover["preview_digest"] = plan["digest"]
+		if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "endpoint-authority-attempt", cutover); code != http.StatusForbidden {
+			t.Fatalf("initial cutover requiring approval: HTTP %d", code)
+		}
+		proveEndpointApprovalContinuation(t, h, token, cutover, waves, http.StatusCreated, false)
+		id := orchestrator.SwitchingRowIdentityID(h.tenant, batch["id"].(string), 1)
+		requirement, err := h.srv.orch.ProfileApprovalRequirement(ctx, h.tenant, id)
+		if err != nil || requirement.ProfileName != profile || requirement.ProfileVersion != 2 || requirement.EffectiveTTLSeconds != 36*3600 {
+			t.Fatalf("approved identity lost its reviewed certificate policy: %+v %v", requirement, err)
+		}
+		waveKey = "endpoint-authority-attempt"
+	} else {
+		plan := post(waves+"/preview", "", cutover)
+		checkReceiptIssuer(plan)
+		if stops, ok := plan["stop_renewing"].([]any); !ok || len(stops) != 1 || stops[0] != imported.SHA256Fingerprint {
+			t.Fatalf("preview named the wrong certificate: %v", plan["stop_renewing"])
+		}
+		cutover["preview_digest"] = plan["digest"]
+		cutover["issuer"] = map[string]string{"source": "external", "id": "unconfigured-orders-ca"}
+		if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "orders-unknown-ca", cutover); code != http.StatusUnprocessableEntity {
+			t.Fatalf("cutover with unconfigured CA returned %d", code)
+		}
+		cutover["issuer"] = map[string]string{"source": "platform", "id": "trstctl-issuing-ca"}
+		if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "orders-stale-ca", cutover); code != http.StatusConflict {
+			t.Fatalf("cutover with a different CA than the preview returned %d", code)
+		}
+		cutover["issuer"] = map[string]string{"source": "external", "id": authority}
+		if path != "fresh cutover" {
+			// Persist exactly the first event of a cutover, as if the process had
+			// stopped before creating the identity or returning an HTTP result.
+			importID := batch["id"].(string)
+			digest := plan["digest"].(string)
+			row := store.SwitchingWaveRow{Row: 1, IdentityID: orchestrator.SwitchingRowIdentityID(h.tenant, importID, 1),
+				TargetID: dest["id"].(string), ImportedFingerprint: imported.SHA256Fingerprint}
+			started := projections.SwitchingWaveCutOver{
+				WaveID: orchestrator.SwitchingWaveID(h.tenant, importID, "orders-cutover\x00"+digest), ImportID: importID,
+				Name: "Orders cutover", PreviewDigest: digest, CreatedBy: "import-operator", Rows: []store.SwitchingWaveRow{row},
 			}
-			if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "orders-cutover", cutover); code != http.StatusConflict {
-				t.Fatalf("retry after rollback returned %d", code)
+			if err := h.srv.orch.RecordSwitchingWaveCutOver(ctx, h.tenant, started, &store.SwitchingWaveAuthority{Source: "external", ID: authority}); err != nil {
+				t.Fatal(err)
 			}
-			if _, err := h.store.GetIdentity(ctx, h.tenant, row.IdentityID); !store.IsNotFound(err) {
-				t.Fatalf("rollback before enrollment created an identity or could not read inventory: %v", err)
+			if path == "rollback before enrollment" {
+				rolled := post("/api/v1/switching/waves/"+started.WaveID+"/rollback", "orders-rollback", map[string]string{"reason": "operator kept previous manager"})
+				checkReceiptIssuer(rolled)
+				if rolled["status"] != "rolled_back" {
+					t.Fatalf("rollback status=%v", rolled["status"])
+				}
+				if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "orders-cutover", cutover); code != http.StatusConflict {
+					t.Fatalf("retry after rollback returned %d", code)
+				}
+				if _, err := h.store.GetIdentity(ctx, h.tenant, row.IdentityID); !store.IsNotFound(err) {
+					t.Fatalf("rollback before enrollment created an identity or could not read inventory: %v", err)
+				}
+				return
 			}
-			return
 		}
 	}
-	wave := post(waves, "orders-cutover", cutover)
+	wave := post(waves, waveKey, cutover)
 	checkReceiptIssuer(wave)
-	replayed := post(waves, "orders-cutover", cutover)
+	replayed := post(waves, waveKey, cutover)
 	checkReceiptIssuer(replayed)
 	if replayed["id"] != wave["id"] {
 		t.Fatalf("retry returned a different wave")
@@ -149,6 +200,13 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		t.Fatalf("cutover recorded %d rows", len(rows))
 	}
 	identityID := rows[0].(map[string]any)["identity_id"].(string)
+	if path == "reviewed issuance policy" {
+		// An approved command is already queued under v2. A later profile
+		// edit must not silently change that command at the external CA.
+		post("/api/v1/profiles", "later-orders-policy", map[string]any{"name": "orders-short", "spec": map[string]any{
+			"max_validity": "36h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"another.example.test"},
+		}})
+	}
 	seen := map[string]bool{imported.SHA256Fingerprint: true}
 	for round := 0; round < 3; round++ {
 		if err := h.srv.Drain(ctx); err != nil {
@@ -167,6 +225,24 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		if !ok || err != nil || leaf.SHA256Fingerprint != view.Certificate.Fingerprint || seen[leaf.SHA256Fingerprint] {
 			t.Fatalf("round %d: provider has the expected new leaf=%t issuer=%q fingerprint=%q err=%v", round, ok, leaf.Issuer, leaf.SHA256Fingerprint, err)
 		}
+		if path == "reviewed issuance policy" {
+			version, count := 2, 1
+			if round > 0 {
+				version, count = 4, round
+			}
+			var matching int
+			err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND destination='external-ca.issue'
+					AND convert_from(payload,'UTF8')::jsonb @> jsonb_build_object('authority_id',$2::text,'profile_name','orders-short',
+					'profile_revision',jsonb_build_object('version',$3::int))`, h.tenant, authority, version).Scan(&matching)
+			})
+			if err != nil || matching != count {
+				t.Fatalf("round %d: %d CA commands pinned profile v%d, want %d: %v", round, matching, version, count, err)
+			}
+			if validity := leaf.NotAfter.Sub(leaf.NotBefore); validity <= 0 || validity > 36*time.Hour {
+				t.Fatalf("round %d: delivered validity %v exceeds the reviewed 36-hour limit", round, validity)
+			}
+		}
 		der, err := crypto.NormalizeCertificateDER(got.Certificate)
 		if err != nil {
 			t.Fatal(err)
@@ -175,6 +251,13 @@ func verifyImportedAuthority(t *testing.T, path string) {
 			t.Fatalf("round %d: receiving provider's leaf does not verify against the selected issuer: %v", round, err)
 		}
 		seen[leaf.SHA256Fingerprint] = true
+		if path == "reviewed issuance policy" && round == 0 {
+			// Future renewals use the identity's current policy. Restore the
+			// approved DNS scope in v4 before starting those renewals.
+			post("/api/v1/profiles", "renewable-orders-policy", map[string]any{"name": "orders-short", "spec": map[string]any{
+				"max_validity": "36h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"import.example.test"},
+			}})
+		}
 		if round < 2 {
 			window := leaf.NotAfter.Add(-leaf.NotAfter.Sub(leaf.NotBefore) / 3)
 			if queued, err := h.srv.runLifecycleOnceAt(ctx, window.Add(time.Second)); err != nil || queued != 1 {

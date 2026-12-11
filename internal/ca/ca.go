@@ -33,16 +33,17 @@ type IssueRequest struct {
 	ProviderIdempotencyKey string
 
 	// Profile binding (S8.1). When ProfileName is set, the issuance service
-	// validates the request against that tenant's active profile version before
+	// validates the request against the reviewed revision or the tenant's active profile before
 	// signing. Protocol names the enrollment path ("api"/"acme"/"est"/...), which a
 	// profile may restrict; RequestedEKUs are the extended key usages the caller
 	// asks for, checked against the profile's allow-list.
-	profileRevision *externalProfileRevision
-	resolvedProfile *profile.CertificateProfile
-	resolvedEKUs    []string
-	ProfileName     string
-	Protocol        string
-	RequestedEKUs   []string
+	ReviewedProfileRevision *ExternalProfileRevision `json:"-"`
+	profileRevision         *ExternalProfileRevision
+	resolvedProfile         *profile.CertificateProfile
+	resolvedEKUs            []string
+	ProfileName             string
+	Protocol                string
+	RequestedEKUs           []string
 
 	// RequestBinding is a non-secret digest of the authenticated principal and
 	// canonical external-CA command. The durable certificate projection retains

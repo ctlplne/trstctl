@@ -266,7 +266,7 @@ func (d *issuanceDispatcher) mintServedLeafFromCSRForSelectionAtTTLWithPurpose(
 	if err != nil {
 		return issuedLeafMaterial{}, err
 	}
-	leafPEM, chainPEM, caID, source, anchor, err := d.issueEndpointCSR(ctx, tenantID, selection, issueKey, csrDER, dnsNames, ttl, leafProfile, keyOrigin)
+	leafPEM, chainPEM, caID, source, anchor, err := d.issueEndpointCSR(ctx, tenantID, selection, issueKey, csrDER, dnsNames, ttl, leafProfile, keyOrigin, binding)
 	if err != nil {
 		return issuedLeafMaterial{}, err
 	}

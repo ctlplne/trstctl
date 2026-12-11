@@ -62925,6 +62925,9 @@
                 "application": {
                   "type": "string"
                 },
+                "approval_required": {
+                  "type": "boolean"
+                },
                 "common_name": {
                   "type": "string"
                 },
@@ -62940,10 +62943,41 @@
                 "imported_fingerprint_sha256": {
                   "type": "string"
                 },
+                "issuance": {
+                  "properties": {
+                    "effective_ttl_seconds": {
+                      "type": "integer"
+                    },
+                    "profile_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "profile_name": {
+                      "type": "string"
+                    },
+                    "profile_spec_digest": {
+                      "type": "string"
+                    },
+                    "profile_version": {
+                      "type": "integer"
+                    },
+                    "requested_ttl_seconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "requested_ttl_seconds",
+                    "effective_ttl_seconds"
+                  ],
+                  "type": "object"
+                },
                 "issuer_id": {
                   "type": "string"
                 },
                 "owner_id": {
+                  "type": "string"
+                },
+                "proposed_profile": {
                   "type": "string"
                 },
                 "row_number": {
@@ -62979,7 +63013,9 @@
                 "identity_id",
                 "identity_exists",
                 "target",
-                "imported_fingerprint_sha256"
+                "imported_fingerprint_sha256",
+                "issuance",
+                "approval_required"
               ],
               "type": "object"
             },
@@ -63007,6 +63043,9 @@
           "assignments": {
             "items": {
               "properties": {
+                "profile_name": {
+                  "type": "string"
+                },
                 "row_number": {
                   "type": "integer"
                 },

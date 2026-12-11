@@ -50,8 +50,9 @@ func (a *API) switchingWaveRoutes() []route {
 // switchingWaveAssignment assigns an imported row the deployment target its
 // replacement goes to.
 type switchingWaveAssignment struct {
-	Row      int    `json:"row_number"`
-	TargetID string `json:"target_id"`
+	Row         int    `json:"row_number"`
+	TargetID    string `json:"target_id"`
+	ProfileName string `json:"profile_name,omitempty"`
 }
 
 type switchingWaveRequest struct {
@@ -63,6 +64,10 @@ type switchingWaveRequest struct {
 }
 
 type switchingWaveRowPlan struct {
+	ProposedProfile     string                                  `json:"proposed_profile,omitempty"`
+	Issuance            *store.OperationApprovalIssuanceBinding `json:"issuance"`
+	ApprovalRequired    bool                                    `json:"approval_required"`
+	selectedProfile     string
 	Row                 int                 `json:"row_number"`
 	CommonName          string              `json:"common_name"`
 	OwnerID             string              `json:"owner_id"`
@@ -123,6 +128,7 @@ func decodeSwitchingWaveRequest(r *http.Request) (switchingWaveRequest, error) {
 	}
 	for i := range req.Assignments {
 		req.Assignments[i].TargetID = strings.TrimSpace(req.Assignments[i].TargetID)
+		req.Assignments[i].ProfileName = strings.TrimSpace(req.Assignments[i].ProfileName)
 		if req.Assignments[i].Row <= 0 || req.Assignments[i].TargetID == "" {
 			return req, errStatus(http.StatusBadRequest, "each assignment names a row_number and a target_id")
 		}
@@ -254,7 +260,23 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			exclude("trstctl already manages " + row.CommonName + " as identity " + existing.ID)
 			continue
 		}
+		var existing *identityResponse
+		rowIssuer := endpointIssuerSummary{Source: store.PlatformIssuerSource, ID: store.PlatformIssuerID}
+		if out.Issuer != nil {
+			rowIssuer = *out.Issuer
+		}
 		if ident, err := a.store.GetIdentity(ctx, tenantID, identityID); err == nil {
+			response := toIdentityResponse(ident)
+			existing = &response
+			if out.Issuer == nil && len(ident.Attributes) > 0 {
+				var attrs identityApplicationAttributes
+				if err := json.Unmarshal(ident.Attributes, &attrs); err != nil {
+					return switchingWavePreview{}, nil, err
+				}
+				if attrs.Source != "" {
+					rowIssuer.Source, rowIssuer.ID = attrs.Source, attrs.IssuerID
+				}
+			}
 			// A row moved before keeps its identity and that identity's issuer.
 			plan.IdentityExists = true
 			plan.IssuerID = ""
@@ -281,6 +303,26 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 				return switchingWavePreview{}, nil, err
 			}
 		}
+		requirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existing, as.ProfileName)
+		if err == nil && requirement.ProfileName != "" && out.Issuer == nil && rowIssuer.Source == endpointIssuerExternal {
+			rowIssuer, err = a.resolveEndpointIssuer(ctx, tenantID, endpointIssuerRequest{Source: rowIssuer.Source, ID: rowIssuer.ID})
+		}
+		if err == nil {
+			err = a.validateEndpointProfileMetadata(ctx, tenantID, row.CommonName, rowIssuer, requirement)
+		}
+		if err != nil {
+			var inactive *orchestrator.ProfileNotActiveError
+			var refusal *apiError
+			if errors.As(err, &inactive) || (errors.As(err, &refusal) && (refusal.status == http.StatusConflict || refusal.status == http.StatusUnprocessableEntity)) {
+				exclude(err.Error())
+				continue
+			}
+			return switchingWavePreview{}, nil, err
+		}
+		plan.ProposedProfile = row.Profile
+		plan.selectedProfile = as.ProfileName
+		plan.Issuance = requirement.IssuanceBinding()
+		plan.ApprovalRequired = a.gate.RequireApproval || requirement.RequiresApproval
 		seenTarget[target.ID] = row.Row
 		out.Rows = append(out.Rows, plan)
 	}
@@ -296,6 +338,14 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 	for _, p := range out.Rows {
 		h = append(h, strconv.Itoa(p.Row), p.IdentityID, p.Target.ID, targets[p.Target.ID].RevisionID, p.ImportedFingerprint,
 			p.CommonName, p.OwnerID, p.IssuerID)
+		// Unprofiled, single-operator waves keep their existing digest so an
+		// interrupted legacy cutover using the default lifetime can resume.
+		if p.selectedProfile != "" || p.Issuance.ProfileName != "" || p.ApprovalRequired {
+			h = append(h, "issuance_policy", p.selectedProfile, p.Issuance.ProfileName,
+				p.Issuance.ProfileID, strconv.Itoa(p.Issuance.ProfileVersion), p.Issuance.ProfileSpecDigest,
+				strconv.FormatInt(p.Issuance.RequestedTTLSeconds, 10), strconv.FormatInt(p.Issuance.EffectiveTTLSeconds, 10),
+				strconv.FormatBool(p.ApprovalRequired))
+		}
 	}
 	out.Digest = "sha256:" + crypto.SHA256Hex([]byte(strings.Join(h, "\x00")))
 	return out, targets, nil
@@ -379,7 +429,7 @@ func (a *API) applySwitchingWave(ctx context.Context, tenantID, importID, key st
 		return 0, nil, err
 	}
 	if plan.Digest != req.PreviewDigest {
-		return 0, nil, errStatus(http.StatusConflict, "the rows, live waves, identities, targets or issuer changed since the preview; preview again")
+		return 0, nil, errStatus(http.StatusConflict, "the rows, live waves, identities, targets, issuer or issuance policy changed since the preview; preview again")
 	}
 	if len(plan.Rows) == 0 {
 		return 0, nil, errStatus(http.StatusBadRequest, "the wave moves no rows; every selected row is excluded")
@@ -406,6 +456,9 @@ func (a *API) applySwitchingWave(ctx context.Context, tenantID, importID, key st
 			issuer = &id
 		}
 		attrs := map[string]any{"switching_import_id": importID, "switching_row": p.Row}
+		if p.selectedProfile != "" {
+			attrs["profile_name"] = p.selectedProfile
+		}
 		if plan.Issuer != nil {
 			attrs["issuing_authority_source"] = plan.Issuer.Source
 			attrs["issuing_authority_id"] = plan.Issuer.ID
@@ -438,7 +491,8 @@ func (a *API) applySwitchingWave(ctx context.Context, tenantID, importID, key st
 			// The ordinary issuance command: its approval gate and profile
 			// policy apply to a wave exactly as to any other issuance.
 			status, body, err := a.executeIdentityTransition(ctx, tenantID, principal, ident.ID,
-				transitionRequest{To: string(orchestrator.StateIssued), Reason: reason}, key+":row:"+strconv.Itoa(p.Row))
+				transitionRequest{To: string(orchestrator.StateIssued), Reason: reason}, key+":row:"+strconv.Itoa(p.Row),
+				endpointBindingPreviewResponse{Issuance: p.Issuance, ApprovalRequired: p.ApprovalRequired})
 			if err != nil {
 				return 0, nil, err
 			}
@@ -690,8 +744,12 @@ func switchingWaveSchemas() map[string]*Schema {
 	target := object(map[string]*Schema{"id": str(), "name": str(), "connector": str()}, "id", "name", "connector")
 	plan := object(map[string]*Schema{"row_number": integer(), "common_name": str(), "owner_id": str(), "identity_id": str(),
 		"identity_exists": boolean(), "target": target, "issuer_id": str(), "imported_fingerprint_sha256": str(), "folder": str(),
-		"application": str(), "watch_status": str()},
-		"row_number", "common_name", "owner_id", "identity_id", "identity_exists", "target", "imported_fingerprint_sha256")
+		"application": str(), "watch_status": str(), "proposed_profile": str(), "approval_required": boolean(),
+		"issuance": object(map[string]*Schema{
+			"profile_name": str(), "profile_id": {Type: "string", Format: "uuid"}, "profile_version": integer(),
+			"profile_spec_digest": str(), "requested_ttl_seconds": integer(), "effective_ttl_seconds": integer(),
+		}, "requested_ttl_seconds", "effective_ttl_seconds")},
+		"row_number", "common_name", "owner_id", "identity_id", "identity_exists", "target", "imported_fingerprint_sha256", "issuance", "approval_required")
 	excluded := object(map[string]*Schema{"row_number": integer(), "reason": str()}, "row_number", "reason")
 	row := object(map[string]*Schema{"row_number": integer(), "identity_id": str(), "target_id": str(), "identity_status": str(),
 		"renewal_paused":              boolean(),
@@ -705,7 +763,7 @@ func switchingWaveSchemas() map[string]*Schema {
 		"id", "import_id", "name", "status", "preview_digest", "created_by", "created_at", "rows")
 	return map[string]*Schema{
 		"SwitchingWaveRequest": object(map[string]*Schema{"name": str(),
-			"assignments": list(object(map[string]*Schema{"row_number": integer(), "target_id": str()}, "row_number", "target_id")),
+			"assignments": list(object(map[string]*Schema{"row_number": integer(), "target_id": str(), "profile_name": str()}, "row_number", "target_id")),
 			"issuer_id":   str(), "issuer": ref("EndpointIssuer"), "preview_digest": str()}, "name", "assignments"),
 		"SwitchingWavePreview": object(map[string]*Schema{"import_id": str(), "name": str(), "issuer_id": str(), "issuer": ref("EndpointIssuer"),
 			"rows": list(plan), "excluded": list(excluded), "stop_renewing": list(str()), "digest": str()},

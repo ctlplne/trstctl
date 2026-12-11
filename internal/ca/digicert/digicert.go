@@ -168,6 +168,14 @@ func (b *backend) validateEndpoint() error {
 	return ca.ValidateExternalCAEndpoint("digicert", b.baseURL, ca.HTTPClientConfig{AllowPrivateCIDRs: b.privateCIDRs})
 }
 
+// ValidateValidity checks that CertCentral can express a requested lifetime in whole days.
+func ValidateValidity(ttl time.Duration) error {
+	if ttl > 0 && ttl < 24*time.Hour {
+		return fmt.Errorf("DigiCert CertCentral orders use whole days and cannot request a %s certificate; select a compatible profile or issuing authority", ttl)
+	}
+	return nil
+}
+
 // submitOrder POSTs the order with the CSR (PEM) and returns the order and (if
 // the order is issued without approval) certificate ids.
 func (b *backend) submitOrder(ctx context.Context, req ca.IssueRequest) (orderID, certID int, dcvRandom string, err error) {
@@ -175,10 +183,10 @@ func (b *backend) submitOrder(ctx context.Context, req ca.IssueRequest) (orderID
 	if ttl <= 0 {
 		ttl = defaultTTL
 	}
-	days := int(ttl / (24 * time.Hour))
-	if days < 1 {
-		days = 1
+	if err := ValidateValidity(ttl); err != nil {
+		return 0, 0, "", fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, err)
 	}
+	days := int(ttl / (24 * time.Hour))
 	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: req.CSR})
 	payload := map[string]any{
 		"certificate": map[string]any{

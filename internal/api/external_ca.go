@@ -75,11 +75,13 @@ type ExternalCA struct {
 }
 
 type ExternalCAIssueRequest struct {
-	CSRDER        []byte
-	DNSNames      []string
-	TTLSeconds    int64
-	ProfileName   string
-	RequestedEKUs []string
+	// ProfileRevision is supplied by a reviewed internal command.
+	ProfileRevision *ca.ExternalProfileRevision
+	CSRDER          []byte
+	DNSNames        []string
+	TTLSeconds      int64
+	ProfileName     string
+	RequestedEKUs   []string
 	// KeyOrigin is the custody origin of the CSR's key, stated by the caller
 	// that built this request: the served route sets requester (it takes only
 	// the caller's CSR); a control-plane caller records its own custody and

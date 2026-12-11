@@ -333,14 +333,15 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 		return api.ExternalCAIssuedCertificate{}, err
 	}
 	cert, err := entry.svc.Issue(ctx, ca.IssueRequest{
-		TenantID:       tenantID,
-		CSR:            req.CSRDER,
-		DNSNames:       req.DNSNames,
-		TTL:            ttl,
-		ProfileName:    req.ProfileName,
-		Protocol:       firstNonEmpty(req.Protocol, "api"),
-		RequestedEKUs:  req.RequestedEKUs,
-		RequestBinding: requestBinding,
+		TenantID:                tenantID,
+		CSR:                     req.CSRDER,
+		DNSNames:                req.DNSNames,
+		TTL:                     ttl,
+		ProfileName:             req.ProfileName,
+		ReviewedProfileRevision: req.ProfileRevision,
+		Protocol:                firstNonEmpty(req.Protocol, "api"),
+		RequestedEKUs:           req.RequestedEKUs,
+		RequestBinding:          requestBinding,
 		// The caller states the CSR key's origin (the served route: requester);
 		// a control-plane caller leaves it empty and records its own (A121).
 		KeyOrigin: req.KeyOrigin,
