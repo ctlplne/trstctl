@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BUSL-1.1
+"""Build the four standalone evaluation binaries and run them from the archive."""
+
+import argparse
+import gzip
+import os
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import tempfile
+
+
+PROGRAMS = ("trstctl", "trstctl-signer", "trstctl-agent", "trstctl-cli")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("tag")
+    parser.add_argument("platform", choices=("linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"))
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?", args.tag):
+        parser.error("use a version tag such as v1.2.3")
+    goos, goarch = args.platform.split("_")
+    native = subprocess.check_output(["go", "env", "GOHOSTOS", "GOHOSTARCH"], text=True).splitlines()
+    if native != [goos, goarch]:
+        parser.error(f"{args.platform} requires a native runner, got {'/'.join(native)}")
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    date = subprocess.check_output(["git", "show", "-s", "--format=%cI", "HEAD"], text=True).strip()
+    ldflags = (f"-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version={args.tag} "
+               f"-X trstctl.com/trstctl/internal/buildinfo.commit={commit} "
+               f"-X trstctl.com/trstctl/internal/buildinfo.date={date} "
+               f"-X trstctl.com/trstctl/internal/license.builtinPubKeysB64={os.getenv('LICENSE_KEYS_B64', '')}")
+    args.output.mkdir(parents=True, exist_ok=True)
+    archive = args.output / f"trstctl_{args.tag[1:]}_{args.platform}.tar.gz"
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp, "build")
+        stage.mkdir()
+        subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", ldflags,
+                        "-o", str(stage), *(f"./cmd/{name}" for name in PROGRAMS)],
+                       env=dict(os.environ, CGO_ENABLED="0", GOOS=goos, GOARCH=goarch), check=True)
+        with archive.open("wb") as raw, gzip.GzipFile(fileobj=raw, filename="", mode="wb", mtime=0) as gz:
+            with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+                for name in PROGRAMS:
+                    exe = stage / name
+                    entry = tarfile.TarInfo(name)
+                    entry.mode, entry.size = 0o755, exe.stat().st_size
+                    with exe.open("rb") as binary:
+                        tar.addfile(entry, binary)
+        extracted = Path(tmp, "install")
+        with tarfile.open(archive) as tar:
+            if tar.getnames() != list(PROGRAMS):
+                raise ValueError("unexpected standalone archive contents")
+        extracted.mkdir()
+        subprocess.run(["tar", "-xzf", archive, "-C", extracted], check=True)
+        for name in PROGRAMS:
+            version = subprocess.check_output([extracted / name, "--version"], text=True).strip()
+            if not version.startswith(f"{name} {args.tag} (commit {commit}, built {date}, {goos}/{goarch}, "):
+                raise ValueError(f"{name} did not report the requested release identity: {version}")
+            print(version)
+
+
+if __name__ == "__main__":
+    main()

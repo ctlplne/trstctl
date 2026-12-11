@@ -176,6 +176,8 @@ SBOM, and only then add the version tag and `latest` with
 `docker buildx imagetools create`; `agent-pkcs11-image` pushes by digest alone.
 A signing failure therefore never leaves an unsigned `latest`.
 
+To cut a version, create and push one new `vX.Y.Z` Git tag on the green main commit. GitHub starts the Release workflow automatically. Leave publication to the workflow. Clicking **Publish release** yourself exposes the page immediately, even if the build is still running. Each standalone runner builds all four executables, extracts them, and runs their version checks. The final job checks the uploaded archive, component inventory, and checksum files for every supported platform before making the draft public.
+
 To re-run a failed release, fix the cause and use **Re-run failed jobs** (or
 re-run all jobs) on the same workflow run. The draft is reused, and a
 `concurrency` group per tag stops two runs for one tag from interleaving. Expect

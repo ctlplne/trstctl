@@ -245,6 +245,127 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/npm-audit-dependency-surfaces.json --clobber
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/embedded-postgres-security-linux-amd64.tar.gz --clobber
 
+  # Start native builds as soon as the tag arrives. Only the later upload job
+  # can modify the draft, after the existing release checks have passed.
+  standalone-build:
+    name: standalone / build and run ${{ matrix.platform }}
+    if: ${{ github.ref_type == 'tag' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux_amd64
+            runner: ubuntu-24.04
+          - platform: linux_arm64
+            runner: ubuntu-24.04-arm
+          - platform: darwin_amd64
+            runner: macos-15-intel
+          - platform: darwin_arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        env:
+          GOTOOLCHAIN: local
+        with:
+          go-version: "1.26.12"
+          cache: false
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+      - name: Build and run the four packaged programs
+        id: bundle
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          LICENSE_KEYS_B64: ${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/standalone-bundle.py "$GITHUB_REF_NAME" "$PLATFORM" dist/standalone
+          prefix="trstctl_${GITHUB_REF_NAME#v}_${PLATFORM}"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/standalone-inventory"
+          tar -xzf "dist/standalone/${prefix}.tar.gz" -C "$RUNNER_TEMP/standalone-inventory"
+      - name: Inventory the extracted binaries
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          path: ${{ runner.temp }}/standalone-inventory
+          format: cyclonedx-json
+          output-file: dist/standalone/${{ steps.bundle.outputs.prefix }}.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Check the inventory and checksum the downloadable files
+        working-directory: dist/standalone
+        env:
+          PREFIX: ${{ steps.bundle.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' "${PREFIX}.cdx.json"
+          shasum -a 256 "${PREFIX}.tar.gz" "${PREFIX}.cdx.json" > "${PREFIX}_SHA256SUMS"
+      - name: Stage the standalone downloads
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: standalone-${{ matrix.platform }}
+          path: dist/standalone/*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  standalone-upload:
+    name: standalone / verify and attach downloads
+    if: ${{ github.ref_type == 'tag' }}
+    needs: [standalone-build, test, required-checks, release-evidence]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      slsa_subjects: ${{ steps.upload.outputs.encoded }}
+    steps:
+      - name: Checkout release verification scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Collect the four native builds
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: standalone-*
+          path: dist/standalone
+          merge-multiple: true
+      - name: Verify, hash and upload to the draft
+        id: upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist/standalone && printf '%s\n' * | ../../scripts/release/check-standalone-downloads.sh "$GITHUB_REF_NAME"
+           for sums in *_SHA256SUMS; do sha256sum -c "$sums"; done)
+          subjects="$RUNNER_TEMP/standalone.subjects"
+          scripts/release/slsa-subjects.sh files "$subjects" dist/standalone/*
+          echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subjects")" >> "$GITHUB_OUTPUT"
+          gh release upload "$GITHUB_REF_NAME" dist/standalone/* --clobber
+
+  standalone-provenance:
+    name: slsa / standalone binary provenance
+    needs: [standalone-upload]
+    if: ${{ github.ref_type == 'tag' }}
+    permissions:
+      contents: write
+      id-token: write
+      actions: read
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
+    with:
+      compile-generator: true
+      base64-subjects: ${{ needs.standalone-upload.outputs.slsa_subjects }}
+      provenance-name: trstctl-standalone.intoto.jsonl
+      upload-assets: true
+      draft-release: "true"
+      upload-tag-name: ${{ github.ref_name }}
+
   cli-client:
     name: CLI client / exact-candidate build + publish
     if: ${{ github.ref_type == 'tag' }}
@@ -1805,6 +1926,9 @@ jobs:
       - test
       - required-checks
       - release-evidence
+      - standalone-build
+      - standalone-upload
+      - standalone-provenance
       - cli-client
       - cli-client-provenance
       - agent-unix
@@ -1834,7 +1958,11 @@ jobs:
     permissions:
       contents: write # publish the draft release
     steps:
-      - name: Check the draft holds the evidence and every provenance file
+      - name: Checkout release verification scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Check the draft holds the binaries, evidence and every provenance file
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
@@ -1852,11 +1980,14 @@ jobs:
             echo "::error::expected exactly one GitHub release for ${GITHUB_REF_NAME}, found ${count}"
             exit 1
           fi
-          assets="$(jq -r '.assets[].name' <<<"$release")"
+          assets="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" |
+            jq -r '.[] | select(.state == "uploaded" and .size > 0) | .name')"
+          scripts/release/check-standalone-downloads.sh "$GITHUB_REF_NAME" <<<"$assets"
           missing=0
           for name in \
             trstctl-chaos-evidence.txt \
             npm-audit-dependency-surfaces.json \
+            trstctl-standalone.intoto.jsonl \
             trstctl-cli.intoto.jsonl \
             trstctl-agent-unix.intoto.jsonl \
             trstctl-os-packages.intoto.jsonl \

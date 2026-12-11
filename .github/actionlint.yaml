@@ -1,0 +1,5 @@
+# actionlint v1.7.7 predates this GitHub-hosted Intel Mac label.
+# https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+self-hosted-runner:
+  labels:
+    - macos-15-intel

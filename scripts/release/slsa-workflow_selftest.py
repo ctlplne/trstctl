@@ -34,7 +34,31 @@ for name, body in jobs.items():
         f"{name} must send provenance to the draft release"
     )
 
-assert found == 12, found
+assert found == 13, found
+assert 'tags: ["v*"]' in workflow
+platforms = {"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"}
+for platform in platforms:
+    assert f"platform: {platform}" in jobs["standalone-build"], platform
+assert "standalone-provenance" in jobs["publish-release"]
+assert "trstctl-standalone.intoto.jsonl" in jobs["standalone-provenance"]
+assert "trstctl-standalone.intoto.jsonl" in jobs["publish-release"]
+assert "check-standalone-downloads.sh" in jobs["publish-release"]
+
+# Feed the publication check the same filenames as a tagged release. Dropping
+# any platform's archive, SBOM or checksums must block publication.
+check_downloads = repo / "scripts/release/check-standalone-downloads.sh"
+expected = sorted(f"trstctl_1.2.3_{platform}{suffix}" for platform in platforms
+                  for suffix in (".tar.gz", ".cdx.json", "_SHA256SUMS"))
+for omitted in [None, *expected]:
+    assets = [name for name in expected if name != omitted]
+    assets.append("trstctl-standalone.intoto.jsonl")
+    proc = subprocess.run([check_downloads, "v1.2.3"], input="\n".join(assets),
+                          text=True, capture_output=True)
+    if omitted is None:
+        assert proc.returncode == 0, proc.stderr
+    else:
+        assert proc.returncode != 0 and omitted in proc.stderr, omitted
+
 assert len(builders) == 1, "release jobs must agree on the generator that consumers trust"
 builder, = builders
 

@@ -35,6 +35,40 @@ disposable evaluation stack only; production deployment requires operator review
 and local provisioning of the exported binding (the Helm chart prints the exact
 command).
 
+### Download the standalone bundle
+
+The release workflow packages four executables together so the control plane can start its sibling signer and agent. Choose Linux or macOS on Intel/AMD64 or ARM64. Windows has separate agent MSI and CLI downloads. On macOS these archives have GitHub build provenance and are not Apple-notarized.
+
+Use GitHub CLI and the [SLSA verifier](supply-chain.md#signed-reproducible-releases) on your installation host. This example finds the latest published version, downloads the archive and its verification files into a new directory, and checks them before extraction. A tag whose Assets list contains only source code has no standalone build to download.
+
+```bash
+set -eu
+repo=ctlplne/trstctl
+tag="$(gh release view --repo "$repo" --json tagName --jq .tagName)"
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) platform=linux_amd64 ;;
+  Linux/aarch64|Linux/arm64) platform=linux_arm64 ;;
+  Darwin/x86_64) platform=darwin_amd64 ;;
+  Darwin/arm64) platform=darwin_arm64 ;;
+  *) echo "No standalone archive for this platform" >&2; exit 1 ;;
+esac
+prefix="trstctl_${tag#v}_${platform}"
+install_dir="$(mktemp -d)"
+cd "$install_dir"
+gh release download "$tag" --repo "$repo" --pattern "${prefix}.tar.gz" \
+  --pattern "${prefix}.cdx.json" --pattern "${prefix}_SHA256SUMS" \
+  --pattern trstctl-standalone.intoto.jsonl
+curl --fail --location --silent --show-error --output verify-release-artifact.sh \
+  https://raw.githubusercontent.com/ctlplne/trstctl/95fbd9ddb849ea4f61e190260d7bb5792bcbda8b/scripts/verify-release-artifact.sh
+bash verify-release-artifact.sh "$tag" trstctl-standalone.intoto.jsonl \
+  "${prefix}.tar.gz" "${prefix}.cdx.json" "${prefix}_SHA256SUMS"
+shasum -a 256 -c "${prefix}_SHA256SUMS"
+tar -xzf "${prefix}.tar.gz"
+./trstctl --version
+```
+
+Move the four executables together to your installation directory before starting the service. [Bare-binary first boot](getting-started.md#bare-binary-first-boot)
+
 ### Single binary (evaluation)
 
 The bare `trstctl` binary runs single-node with bundled PostgreSQL and embedded

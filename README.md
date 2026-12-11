@@ -255,7 +255,9 @@ the architecture linter in CI.
 
 ## Try it
 
-Requires Go 1.26.12+, Node 22+ (for the web UI), and Docker (for the evaluation stack).
+For a release with binary assets, [download and verify the standalone bundle](docs/install.md#download-the-standalone-bundle). It contains the control plane, signer, agent, and CLI for Linux or macOS. A release page showing only GitHub’s source archives requires a source build.
+
+Building from source requires Go 1.26.12+, Node 22+ (for the web UI), and Docker (for the evaluation stack).
 
 ```bash
 git clone https://github.com/ctlplne/trstctl
