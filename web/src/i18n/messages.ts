@@ -21103,6 +21103,18 @@ export const messages = {
     defaultMessage: "Nothing matched. Try a task like “issue a certificate” or search by name.",
     description: "Command palette empty state.",
   },
+  "command.route.protocols": {
+    defaultMessage: "Set up certificate enrollment protocols such as ACME, EST, SCEP and CMP.",
+    description: "Search description for the enrollment protocols page.",
+  },
+  "command.route.connectors": {
+    defaultMessage: "Configure deployment connectors and the targets that receive certificates.",
+    description: "Search description for the deployment destinations page.",
+  },
+  "command.route.audit": {
+    defaultMessage: "Read the audit trail and export a record of who changed what.",
+    description: "Search description for the change history page.",
+  },
   "command.routeDescription": {
     defaultMessage: "Page · {group}",
     description: "Task-search description for a page result.",

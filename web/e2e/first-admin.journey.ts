@@ -192,6 +192,12 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
       });
       expect(me).toEqual({ status: 200, subject: "first-admin" });
       await verifyFirstCertificateHistory(signIn, name, certificate);
+      await signIn.keyboard.press("Control+k");
+      const palette = signIn.getByRole("dialog");
+      await palette.getByRole("searchbox").fill("ACME");
+      await palette.getByRole("button", { name: /How machines request credentials/ }).click();
+      await expect(signIn).toHaveURL(/\/protocols(?:[?#]|$)/);
+      await expect(signIn.getByRole("heading", { name: "How machines request credentials", exact: true })).toBeVisible();
     } finally {
       await returning.close();
     }

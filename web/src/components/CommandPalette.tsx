@@ -53,7 +53,7 @@ function basePath(to: string): string {
 }
 
 function routeCommands(t: (key: MessageKey, values?: Record<string, string | number>) => string, user: Me | null | undefined): RouteCommand[] {
-  const labels = new Map<string, { labelKey: MessageKey; groupKey: MessageKey }>();
+  const labels = new Map<string, { labelKey: MessageKey; groupKey: MessageKey; searchDescriptionKey?: MessageKey }>();
   for (const item of primaryNavItems) {
     labels.set(basePath(item.to), { labelKey: item.labelKey, groupKey: "nav.group.overview" });
   }
@@ -61,7 +61,7 @@ function routeCommands(t: (key: MessageKey, values?: Record<string, string | num
     for (const item of group.items) {
       const path = basePath(item.to);
       if (!labels.has(path)) {
-        labels.set(path, { labelKey: item.labelKey, groupKey: group.labelKey });
+        labels.set(path, { labelKey: item.labelKey, groupKey: group.labelKey, searchDescriptionKey: item.searchDescriptionKey });
       }
     }
   }
@@ -89,7 +89,7 @@ function routeCommands(t: (key: MessageKey, values?: Record<string, string | num
       return {
         id: `route:${path}`,
         label: nav ? t(nav.labelKey) : fallback === "nav.item.dashboard" ? t(fallback) : fallback,
-        description: t("command.routeDescription", { group: nav ? t(nav.groupKey) : path }),
+        description: nav?.searchDescriptionKey ? t(nav.searchDescriptionKey) : t("command.routeDescription", { group: nav ? t(nav.groupKey) : path }),
         to: path,
         spaceLabel: meta.label,
         spaceOrder: meta.order,

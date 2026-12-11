@@ -34,11 +34,12 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
-function renderPalette(onClose = vi.fn()) {
+function renderPalette(onClose = vi.fn(), operator = fullyPermittedOperator) {
   return render(
     <MemoryRouter initialEntries={["/"]}>
       <Routes>
-        <Route path="/" element={<CommandPalette open onClose={onClose} user={fullyPermittedOperator} />} />
+        <Route path="/" element={<CommandPalette open onClose={onClose} user={operator} />} />
+        <Route path="/protocols" element={<h1>Enrollment protocols destination</h1>} />
         <Route path="/discovery" element={<h1>Discovery destination</h1>} />
         <Route path="/request" element={<h1>Request destination</h1>} />
       </Routes>
@@ -59,6 +60,21 @@ describe("C10-8 command palette search and actions", () => {
     apiMock.agents.mockResolvedValue([]);
     apiMock.discoverySources.mockResolvedValue({ items: [{ id: "source-1", tenant_id: "t1", name: "edge network", kind: "network" }] });
     apiMock.startDiscoveryRun.mockResolvedValue({ id: "run-1", tenant_id: "t1", source_id: "source-1", status: "queued" });
+  });
+
+  it("opens enrollment protocols when the operator searches for ACME", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    await user.type(screen.getByRole("searchbox"), "ACME");
+    await user.click(await screen.findByRole("button", { name: /How machines request credentials/ }));
+    expect(await screen.findByRole("heading", { name: "Enrollment protocols destination" })).toBeInTheDocument();
+  });
+
+  it("keeps protocol search results scoped to the operator", async () => {
+    const user = userEvent.setup();
+    renderPalette(vi.fn(), { ...fullyPermittedOperator, roles: [], permissions: ["audit:read"] });
+    await user.type(screen.getByRole("searchbox"), "ACME");
+    expect(screen.queryByRole("button", { name: /How machines request credentials/ })).not.toBeInTheDocument();
   });
 
   it("debounces served record search and invokes a served quick action", async () => {

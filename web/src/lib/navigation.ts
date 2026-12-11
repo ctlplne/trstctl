@@ -32,6 +32,7 @@ export type NavIcon =
 
 export interface NavItem {
   to: string;
+  searchDescriptionKey?: MessageKey;
   labelKey: MessageKey;
   icon: NavIcon;
   end?: boolean;
@@ -140,6 +141,7 @@ export const navSpaces: NavSpace[] = [
           {
             to: "/protocols",
             labelKey: "nav.item.protocols",
+            searchDescriptionKey: "command.route.protocols",
             icon: "protocol",
             mode: "real",
             featureIds: ["F5", "F46", "F69", "F70", "F71", "F72", "F73", "F74"],
@@ -244,7 +246,7 @@ export const navSpaces: NavSpace[] = [
           { to: "/policy", labelKey: "nav.item.policy", icon: "policy", mode: "real", featureIds: ["F28", "F62"] },
           { to: "/changes", labelKey: "nav.item.changes", icon: "policy", mode: "real", featureIds: ["F28"] },
           { to: "/approvals", labelKey: "nav.item.approvals", icon: "approval", mode: "real", featureIds: ["F33"] },
-          { to: "/audit", labelKey: "nav.item.audit", icon: "audit", mode: "real", featureIds: ["F9"] },
+          { to: "/audit", labelKey: "nav.item.audit", searchDescriptionKey: "command.route.audit", icon: "audit", mode: "real", featureIds: ["F9"] },
           { to: "/owners", labelKey: "nav.item.ownership", icon: "owner", mode: "real", featureIds: ["F59"] },
           { to: "/notifications", labelKey: "nav.item.notifications", icon: "notification", mode: "real", featureIds: ["F7", "F29"] },
           { to: "/privacy", labelKey: "nav.item.privacy", icon: "policy", mode: "real", featureIds: ["F79"] },
@@ -252,7 +254,16 @@ export const navSpaces: NavSpace[] = [
       },
       {
         labelKey: "nav.group.infrastructure",
-        items: [{ to: "/connectors", labelKey: "nav.item.connectors", icon: "connector", mode: "real", featureIds: ["F7", "F27", "F20"] }],
+        items: [
+          {
+            to: "/connectors",
+            labelKey: "nav.item.connectors",
+            searchDescriptionKey: "command.route.connectors",
+            icon: "connector",
+            mode: "real",
+            featureIds: ["F7", "F27", "F20"],
+          },
+        ],
       },
       {
         labelKey: "nav.group.integrations",
