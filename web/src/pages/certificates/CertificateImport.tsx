@@ -278,6 +278,11 @@ function Rows({ items }: { items: ImportRow[] }) {
             {item.fingerprint_sha256 && <code className="break-all">{item.fingerprint_sha256}</code>}
             {item.owner_email && <span>{item.owner_email}</span>}
             {item.reason && <span>{item.reason}</span>}
+            {"unmapped_count" in item && !!item.unmapped_count && (
+              <span>
+                {t("certImport.unmappedColumns", { count: item.unmapped_count })} {item.unmapped_columns?.join(", ")}
+              </span>
+            )}
             {item.duplicate_of && <span>{t("certImport.dup", { row: item.duplicate_of })}</span>}
             {"known_certificate_id" in item && item.known_certificate_id && <span>{t("certImport.already")}</span>}
             {item.gaps?.length ? <span>{item.gaps.join(", ")}</span> : null}

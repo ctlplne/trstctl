@@ -1983,6 +1983,15 @@ ever needed: `{"Thumbprint": "fingerprint_sha256", "Valid To": "not_after"}`.
 An expiry outside UTC years 0001-9999 is marked `unparseable` in preview and
 is not stored as a database timestamp.
 
+When two columns supply different values for the same field, preview marks the
+row unparseable and names the field. Correct the export or the column map and
+preview again. Equal values and blank alternatives can coexist. A CSV row with
+extra cells or a mapped JSON field containing a nested object also needs correction.
+Preview shows how many populated fields on each row have no mapping and up to
+eight example headings. The import records which rows had this gap and the
+review digest. Values from unmapped fields stay out of inventory. The digest binds the exact file,
+column map and matched inventory. Editing any of them requires a fresh preview.
+
 **Preview changes nothing.** Every row gets exactly one outcome — `mapped`,
 `mapped_with_gaps` (each gap named: no owner, no application, no folder policy,
 no endpoint, a folder with conflicting renewal settings), `duplicate` (naming

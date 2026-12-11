@@ -62477,6 +62477,15 @@
                 },
                 "serial": {
                   "type": "string"
+                },
+                "unmapped_columns": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "unmapped_count": {
+                  "type": "integer"
                 }
               },
               "required": [

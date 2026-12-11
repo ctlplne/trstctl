@@ -29891,6 +29891,8 @@ export interface components {
                 row: number;
                 sans?: string[];
                 serial?: string;
+                unmapped_columns?: string[];
+                unmapped_count?: number;
             }[];
             items_truncated: boolean;
             known: number;

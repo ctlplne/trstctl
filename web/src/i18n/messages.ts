@@ -157,6 +157,10 @@ export const messages = {
     defaultMessage: "New imports start in watch-only mode. Your existing system renews each certificate until you hand off its renewal.",
     description: "Certificate inventory import.",
   },
+  "certImport.unmappedColumns": {
+    defaultMessage: "Unmapped fields on this row ({count})",
+    description: "Count and example headings from this export row that have no destination.",
+  },
   "certImport.truncated": {
     defaultMessage: "The preview shows the first 2,000 rows needing review. After applying, open the recorded import to inspect every row.",
     description: "Certificate inventory import.",

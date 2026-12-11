@@ -30,7 +30,7 @@ const preview = {
   counts: { mapped_with_gaps: 1, duplicate: 1, unparseable: 1 },
   items: [
     { row: 3, outcome: "duplicate", duplicate_of: 2 },
-    { row: 4, outcome: "unparseable", reason: "missing fingerprint" },
+    { row: 4, outcome: "unparseable", reason: "missing fingerprint", unmapped_count: 2, unmapped_columns: ["Approval Team", "Deployment Route"] },
   ],
   known: 0,
   owners: [],
@@ -74,6 +74,7 @@ it("previews the mapped file without writing and reuses the reviewed request aft
   fireEvent.change(screen.getByLabelText("SHA-256 fingerprint"), { target: { value: "Thumbprint" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
   expect(await screen.findByText("missing fingerprint")).toBeVisible();
+  expect(screen.getByText(/Unmapped fields on this row \(2\).*Approval Team, Deployment Route/)).toBeVisible();
   expect(mocks.applySwitchingImport).not.toHaveBeenCalled();
   expect(mocks.previewSwitchingImport.mock.calls[0][0]).toEqual({ name: completed.name, export: exportText, column_map: { Thumbprint: "fingerprint_sha256" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply reviewed import" }));

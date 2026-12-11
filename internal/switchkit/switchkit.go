@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -54,32 +55,36 @@ const (
 
 // Row is one export row after the column map, before mapping.
 type Row struct {
-	Number int
-	Fields map[string]string
+	Number          int
+	Fields          map[string]string
+	UnmappedCount   int
+	UnmappedColumns []string
 }
 
 // Mapped is one row's outcome and what it maps to.
 type Mapped struct {
-	Row          int       `json:"row"`
-	Outcome      string    `json:"outcome"`
-	Gaps         []string  `json:"gaps,omitempty"`
-	Reason       string    `json:"reason,omitempty"`
-	DuplicateOf  int       `json:"duplicate_of,omitempty"`
-	Fingerprint  string    `json:"fingerprint_sha256,omitempty"`
-	CommonName   string    `json:"common_name,omitempty"`
-	SANs         []string  `json:"sans,omitempty"`
-	Serial       string    `json:"serial,omitempty"`
-	Issuer       string    `json:"issuer,omitempty"`
-	NotAfter     time.Time `json:"not_after,omitempty"`
-	KeyAlgorithm string    `json:"key_algorithm,omitempty"`
-	Folder       string    `json:"folder,omitempty"`
-	Application  string    `json:"application,omitempty"`
-	OwnerEmail   string    `json:"owner_email,omitempty"`
-	OwnerName    string    `json:"owner_name,omitempty"`
-	OwnerID      string    `json:"owner_id,omitempty"`
-	Endpoints    []string  `json:"endpoints,omitempty"`
-	RenewalDays  int       `json:"renewal_window_days,omitempty"`
-	HasPEM       bool      `json:"has_pem"`
+	UnmappedCount   int       `json:"unmapped_count,omitempty"`
+	UnmappedColumns []string  `json:"unmapped_columns,omitempty"`
+	Row             int       `json:"row"`
+	Outcome         string    `json:"outcome"`
+	Gaps            []string  `json:"gaps,omitempty"`
+	Reason          string    `json:"reason,omitempty"`
+	DuplicateOf     int       `json:"duplicate_of,omitempty"`
+	Fingerprint     string    `json:"fingerprint_sha256,omitempty"`
+	CommonName      string    `json:"common_name,omitempty"`
+	SANs            []string  `json:"sans,omitempty"`
+	Serial          string    `json:"serial,omitempty"`
+	Issuer          string    `json:"issuer,omitempty"`
+	NotAfter        time.Time `json:"not_after,omitempty"`
+	KeyAlgorithm    string    `json:"key_algorithm,omitempty"`
+	Folder          string    `json:"folder,omitempty"`
+	Application     string    `json:"application,omitempty"`
+	OwnerEmail      string    `json:"owner_email,omitempty"`
+	OwnerName       string    `json:"owner_name,omitempty"`
+	OwnerID         string    `json:"owner_id,omitempty"`
+	Endpoints       []string  `json:"endpoints,omitempty"`
+	RenewalDays     int       `json:"renewal_window_days,omitempty"`
+	HasPEM          bool      `json:"has_pem"`
 	// DER is the certificate's own bytes when the export carried them.
 	DER []byte `json:"-"`
 	// KnownCertificateID is the inventory certificate a mapped row already
@@ -153,6 +158,18 @@ func (r *Report) MarkKnown(known map[string]string) {
 // ExistingOwners maps an OwnerKey to an owner ID in the tenant.
 type ExistingOwners map[string]string
 
+// BindExport pins the reviewed bytes and header mapping as well as the
+// matched inventory and owners. Only the resulting digest is retained.
+func (r *Report) BindExport(data []byte, columnMap map[string]string) {
+	if columnMap == nil {
+		columnMap = map[string]string{}
+	}
+	// A string-to-string map has no unsupported JSON values. The encoder
+	// sorts the keys, so the order of submitted mappings is immaterial.
+	mapping, _ := json.Marshal(columnMap)
+	r.Digest = "sha256:" + crypto.SHA256Hex([]byte("switching-export-review-v2\n"+crypto.SHA256Hex(data)+"\n"+crypto.SHA256Hex(mapping)+"\n"+r.Digest))
+}
+
 // Parse reads an export (CSV or JSON, detected from its first byte) through
 // columnMap (export header → canonical field; a header already named after a
 // field needs no entry).
@@ -206,6 +223,28 @@ func canonical(header string, columnMap map[string]string) string {
 	return ""
 }
 
+// Multiple headings can name the same canonical field. A row may confirm
+// the value twice, but a conflict needs the operator's decision.
+func (r *Row) setField(field, value string) {
+	if field == "" || value == "" || r.Fields["_error"] != "" {
+		return
+	}
+	if previous, ok := r.Fields[field]; ok && previous != value {
+		r.Fields["_error"] = "conflicting export values map to " + field + "; choose one source column and preview again"
+		return
+	}
+	r.Fields[field] = value
+}
+
+// Keep bounded heading examples for the submitter's preview. Values from
+// unsupported fields never enter an import event or the inventory.
+func (r *Row) unmapped(header string) {
+	r.UnmappedCount++
+	if len(r.UnmappedColumns) < 8 && len(header) > 0 && len(header) <= 96 && strings.IndexFunc(header, unicode.IsControl) < 0 {
+		r.UnmappedColumns = append(r.UnmappedColumns, header)
+	}
+}
+
 func parseCSV(data []byte, columnMap map[string]string) ([]Row, error) {
 	r := csv.NewReader(bytes.NewReader(data))
 	r.FieldsPerRecord = -1
@@ -250,9 +289,17 @@ func parseCSV(data []byte, columnMap map[string]string) ([]Row, error) {
 		}
 		line, _ := r.FieldPos(0)
 		row := Row{Number: line, Fields: map[string]string{}}
+		if len(record) > len(fields) {
+			row.Fields["_error"] = "the CSV row has more columns than the header; correct the row and preview again"
+			rows = append(rows, row)
+			continue
+		}
 		for i, value := range record {
-			if i < len(fields) && fields[i] != "" && strings.TrimSpace(value) != "" {
-				row.Fields[fields[i]] = strings.TrimSpace(value)
+			value = strings.TrimSpace(value)
+			if fields[i] == "" && value != "" {
+				row.unmapped(header[i])
+			} else {
+				row.setField(fields[i], value)
 			}
 		}
 		rows = append(rows, row)
@@ -370,6 +417,9 @@ func parseJSONRow(raw []byte, number int, columnMap map[string]string) (Row, err
 		}
 		field := canonical(key.(string), columnMap)
 		if field == "" {
+			if !bytes.Equal(value, []byte("null")) && !bytes.Equal(value, []byte(`""`)) {
+				row.unmapped(key.(string))
+			}
 			continue
 		}
 		mapped, ok, err := jsonFieldValue(value)
@@ -377,7 +427,9 @@ func parseJSONRow(raw []byte, number int, columnMap map[string]string) (Row, err
 			return Row{}, fmt.Errorf("switchkit: read JSON row: %w", err)
 		}
 		if ok {
-			row.Fields[field] = mapped
+			row.setField(field, mapped)
+		} else if !bytes.Equal(value, []byte("null")) && row.Fields["_error"] == "" {
+			row.Fields["_error"] = "unsupported JSON value for " + field + "; use a scalar or a list of text values and preview again"
 		}
 	}
 	return row, nil
@@ -405,7 +457,7 @@ func jsonFieldValue(raw []byte) (string, bool, error) {
 				return "", false, err
 			}
 			if len(item) == 0 || item[0] != '"' {
-				continue
+				return "", false, nil
 			}
 			var text string
 			if err := json.Unmarshal(item, &text); err != nil {
@@ -422,6 +474,12 @@ func jsonFieldValue(raw []byte) (string, bool, error) {
 	case 'n', '{':
 		return "", false, nil
 	default:
+		// Preserve plain integer identifiers exactly, including certificate
+		// serials too large for float64. Keep decimal and exponent
+		// normalization for exports that encode renewal days as 3e1.
+		if !bytes.ContainsAny(raw, ".eE") {
+			return string(raw), true, nil
+		}
 		var value float64
 		if err := json.Unmarshal(raw, &value); err != nil {
 			return "", false, err
@@ -601,7 +659,10 @@ func appendOnce(list []string, v string) []string {
 // mapRow reads one row's certificate facts; Outcome stays empty for a row
 // that is usable so far.
 func mapRow(row Row, now time.Time) Mapped {
-	m := Mapped{Row: row.Number}
+	m := Mapped{Row: row.Number, UnmappedCount: row.UnmappedCount, UnmappedColumns: row.UnmappedColumns}
+	if row.UnmappedCount > 0 {
+		m.Gaps = append(m.Gaps, "export fields have no destination in the column map")
+	}
 	f := row.Fields
 	if msg, bad := f["_error"]; bad {
 		m.Outcome, m.Reason = OutcomeUnparseable, msg

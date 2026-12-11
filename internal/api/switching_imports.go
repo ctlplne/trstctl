@@ -171,7 +171,8 @@ func (a *API) switchingReport(ctx context.Context, tenantID string, req switchin
 		return switchkit.Report{}, errStatus(http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("an export is at most %d bytes; split it and import each part", switchkit.MaxBytes))
 	}
-	rows, err := switchkit.Parse([]byte(req.Export), req.ColumnMap)
+	data := []byte(req.Export)
+	rows, err := switchkit.Parse(data, req.ColumnMap)
 	if err != nil {
 		return switchkit.Report{}, errWithStatus(http.StatusBadRequest, err)
 	}
@@ -201,6 +202,7 @@ func (a *API) switchingReport(ctx context.Context, tenantID string, req switchin
 		known[fp] = c.ID
 	}
 	report.MarkKnown(known)
+	report.BindExport(data, req.ColumnMap)
 	return report, nil
 }
 
@@ -509,7 +511,7 @@ func switchingImportSchemas() map[string]*Schema {
 		"duplicate_of": integer(), "fingerprint_sha256": str(), "common_name": str(), "sans": list(str()), "serial": str(),
 		"issuer": str(), "not_after": ts(), "key_algorithm": str(), "folder": str(), "application": str(), "owner_email": str(),
 		"owner_name": str(), "owner_id": str(), "endpoints": list(str()), "renewal_window_days": integer(), "has_pem": boolean(),
-		"known_certificate_id": str()}, "row", "outcome", "has_pem")
+		"known_certificate_id": str(), "unmapped_count": integer(), "unmapped_columns": list(str())}, "row", "outcome", "has_pem")
 	folder := object(map[string]*Schema{"folder": str(), "profile": str(), "rows": integer(), "renewal_window_days": integer(),
 		"key_algorithm": str(), "conflicts": list(str())}, "folder", "profile", "rows")
 	owner := object(map[string]*Schema{"email": str(), "name": str(), "application": str(), "owner_id": str(), "create": boolean(),
