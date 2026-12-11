@@ -57,6 +57,9 @@ func TestRPVerify_WASMParity(t *testing.T) {
 
 	// Run the wasm binary under Node via the exec shim.
 	run := exec.Command(execShim, wasmOut) // #nosec G204 -- execShim is Go's fixed wasm_exec_node shim and wasmOut is this test's TempDir artifact (CWE-78).
+	// Go's js/wasm runtime supports one OS thread. The Node shim forwards
+	// the host environment, including any multi-core build setting.
+	run.Env = append(run.Environ(), "GOMAXPROCS=1")
 	out, err := run.CombinedOutput()
 	if err != nil {
 		t.Fatalf("wasm run failed: %v\n%s", err, out)
