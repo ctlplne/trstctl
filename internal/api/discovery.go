@@ -565,6 +565,7 @@ type discoveryFindingResponse struct {
 }
 
 type discoveryFindingTriageRequest struct {
+	ExpectedRunID     string   `json:"expected_run_id,omitempty"`
 	ManagedIdentityID string   `json:"managed_identity_id,omitempty"`
 	Reason            string   `json:"reason,omitempty"`
 	Owner             *string  `json:"owner,omitempty"`
@@ -1528,26 +1529,76 @@ func (a *API) listDiscoveryFindings(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) claimDiscoveryFinding(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	principal, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	binding, body, err := mutationRequestBinding(r, principal)
+	defer secret.Wipe(body)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	var req discoveryFindingTriageRequest
+	if err := decodeJSON(r, &req); err != nil {
+		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		return
+	}
+	id := r.PathValue("id")
+	if _, err := googleuuid.Parse(id); err != nil {
+		a.writeError(w, errStatus(http.StatusBadRequest, "id must be a valid UUID"))
+		return
+	}
+	var identity *string
+	if selected := strings.TrimSpace(req.ManagedIdentityID); selected != "" {
+		identity = &selected
+	}
+	if req.ExpectedRunID != "" {
+		tenantID, _ := a.tenant(r)
+		actor, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+		if !actor.Can(authz.IdentitiesRead, authz.Scope{TenantID: tenantID}) {
+			a.writeError(w, errStatus(http.StatusForbidden, "reviewing a finding against a managed identity requires identities:read"))
+			return
+		}
+		if !validUUIDText(req.ExpectedRunID) || identity == nil || strings.TrimSpace(req.Reason) == "" {
+			a.writeError(w, errStatus(http.StatusBadRequest, "a reviewed claim requires the observed run, managed identity and reason"))
+			return
+		}
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
-	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
-		var req discoveryFindingTriageRequest
-		if err := decodeJSON(r, &req); err != nil {
-			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+	a.mutateBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
+		var f store.DiscoveryFinding
+		var err error
+		if req.ExpectedRunID == "" {
+			f, err = a.orch.ClaimDiscoveryFinding(ctx, tenantID, id, identity, req.Reason, req.metadataPatch())
+		} else {
+			f, err = a.claimPresentFinding(ctx, tenantID, id, identity, req)
 		}
-		var managedID *string
-		if strings.TrimSpace(req.ManagedIdentityID) != "" {
-			id := strings.TrimSpace(req.ManagedIdentityID)
-			managedID = &id
-		}
-		if _, uerr := googleuuid.Parse(r.PathValue("id")); uerr != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "id must be a valid UUID")
-		}
-		f, err := a.orch.ClaimDiscoveryFinding(ctx, tenantID, r.PathValue("id"), managedID, req.Reason, req.metadataPatch())
 		if err != nil {
 			return 0, nil, discoveryTriageError(err)
 		}
 		return http.StatusOK, toDiscoveryFindingResponse(f), nil
 	})
+}
+
+func (a *API) claimPresentFinding(ctx context.Context, tenantID, id string, identity *string, req discoveryFindingTriageRequest) (store.DiscoveryFinding, error) {
+	observed, err := a.store.GetDiscoveryFinding(ctx, tenantID, id)
+	if err != nil {
+		return store.DiscoveryFinding{}, err
+	}
+	removed, err := a.removedFromSource(ctx, tenantID, []store.DiscoveryFinding{observed})
+	if err != nil {
+		return store.DiscoveryFinding{}, err
+	}
+	if _, gone := removed[observed.ID]; gone {
+		return store.DiscoveryFinding{}, orchestrator.ErrDiscoveryClaimChanged
+	}
+	return a.orch.ClaimReviewedDiscoveryFinding(ctx, tenantID, id, req.ExpectedRunID, identity, req.Reason, req.metadataPatch())
 }
 
 //trstctl:mutation
@@ -1557,6 +1608,9 @@ func (a *API) dismissDiscoveryFinding(w http.ResponseWriter, r *http.Request) {
 		var req discoveryFindingTriageRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if req.ExpectedRunID != "" {
+			return 0, nil, errStatus(http.StatusBadRequest, "expected_run_id applies only to reviewed claims")
 		}
 		if _, uerr := googleuuid.Parse(r.PathValue("id")); uerr != nil {
 			return 0, nil, errStatus(http.StatusBadRequest, "id must be a valid UUID")
@@ -1573,7 +1627,7 @@ func discoveryTriageError(err error) error {
 	if errors.Is(err, orchestrator.ErrDiscoveryManagedIdentityIDInvalid) {
 		return errStatus(http.StatusBadRequest, "managed_identity_id must be a UUID")
 	}
-	if errors.Is(err, discovery.ErrInvalidTriageTransition) {
+	if errors.Is(err, discovery.ErrInvalidTriageTransition) || errors.Is(err, orchestrator.ErrDiscoveryClaimChanged) || errors.Is(err, store.ErrResourceAdmissionBusy) {
 		return errStatusFrom(http.StatusConflict, err)
 	}
 	if store.IsNotFound(err) {

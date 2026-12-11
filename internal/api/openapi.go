@@ -344,10 +344,10 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded authenticated subject that reviewed the request, paired with X-Tenant-ID. Required for requests carrying a browser session cookie; optional for other callers. Missing browser assertions or a changed operator return 409 before mutation or replay; duplicate, empty or malformed values return 400. This assertion does not authenticate the caller."},
 			)
 		}
-		if r.opID == "assignOwnership" {
+		if r.opID == "assignOwnership" || r.opID == "claimDiscoveryFinding" {
 			op.Parameters = append(op.Parameters,
-				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the selection. Required when asserting the reviewing subject."},
-				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Optional percent-encoded reviewing subject. A changed account returns 409 before assignment or receipt replay."},
+				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant."},
+				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt."},
 			)
 		}
 		for _, pp := range r.pathParams {
@@ -2515,6 +2515,7 @@ func componentSchemas() map[string]*Schema {
 		"history_residue": {Type: "array", Items: secretResidueLocation},
 	}, "secret_name", "secret_version")
 	discoveryFindingTriageReq := object(map[string]*Schema{
+		"expected_run_id":     {Type: "string", Format: "uuid", Description: "For claims, bind a selected tenant identity and reason to this observation run. A changed finding or missing identity requires a new review."},
 		"managed_identity_id": uuid(), "reason": str(), "owner": str(), "team": str(),
 		"tags": {Type: "array", Items: str()},
 	})

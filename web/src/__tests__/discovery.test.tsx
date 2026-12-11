@@ -7,7 +7,8 @@ import { AppQueryProvider } from "@/lib/query";
 import { Discovery } from "@/pages/Discovery";
 import { sourceWizardFieldPaths, type PrimaryKind } from "@/pages/discovery/SourceSetup";
 
-const { apiMock } = vi.hoisted(() => ({
+const { apiMock, discoveryUser } = vi.hoisted(() => ({
+  discoveryUser: { subject: "buyer", tenant_id: "tenant-a", permissions: ["*"] },
   apiMock: {
     discoverySources: vi.fn(),
     discoverySchedules: vi.fn(),
@@ -48,7 +49,7 @@ vi.mock("@/lib/api", async (orig) => {
 
 vi.mock("@/auth/AuthProvider", async (orig) => ({
   ...(await orig<typeof import("@/auth/AuthProvider")>()),
-  useAuth: () => ({ user: { subject: "buyer", tenant_id: "tenant-a", permissions: ["*"] } }),
+  useAuth: () => ({ user: discoveryUser }),
 }));
 
 function LocationProbe() {
@@ -529,6 +530,7 @@ function seedDiscoveryMocks() {
 
 describe("discovery control-plane surface", () => {
   beforeEach(() => {
+    discoveryUser.permissions = ["*"];
     localStorage.clear();
     sessionStorage.clear();
     vi.restoreAllMocks();
@@ -878,6 +880,68 @@ describe("discovery control-plane surface", () => {
     expect(storageSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("only offers selection to operators who can read identities and claim findings", async () => {
+    discoveryUser.permissions = ["discovery:read", "identities:read"];
+    renderDiscovery();
+    await screen.findByRole("table", { name: "Discovery findings" });
+    expect(screen.queryByRole("button", { name: "Select findings" })).not.toBeInTheDocument();
+  });
+
+  it("selects only current unclaimed observations when an operator checks all findings", async () => {
+    const current = (await apiMock.discoveryFindings({})).items;
+    const rows = [
+      current[0],
+      { ...current[1], triage_status: "managed", managed_identity_id: "already-managed" },
+      { ...current[2], removed_at: "2026-06-21T10:00:00Z" },
+    ];
+    apiMock.discoveryFindings.mockResolvedValue({ items: rows });
+    const user = userEvent.setup();
+    renderDiscovery();
+    await user.click(await screen.findByRole("button", { name: "Select findings" }));
+    const table = within(screen.getByRole("table", { name: "Discovery findings" }));
+    expect(table.getByRole("checkbox", { name: "Select " + rows[1].ref })).toBeDisabled();
+    expect(table.getByRole("checkbox", { name: "Select " + rows[2].ref })).toBeDisabled();
+    await user.click(table.getByRole("checkbox", { name: "Select all visible rows" }));
+    await user.click(screen.getByRole("button", { name: "Review selected findings" }));
+    const form = within(screen.getByRole("dialog"));
+    expect(form.getAllByRole("combobox")).toHaveLength(1);
+    expect(form.getByRole("combobox", { name: "Managed identity for " + rows[0].ref })).toBeInTheDocument();
+  });
+
+  it("claims reviewed findings and retries only the row whose receipt was lost", async () => {
+    const user = userEvent.setup();
+    const current = (await apiMock.discoveryFindings({})).items;
+    const first = current.find((item: { id: string }) => item.id === "finding-1");
+    const second = current.find((item: { id: string }) => item.id === "finding-2");
+    const roster = await apiMock.identities();
+    apiMock.identities.mockResolvedValue([...roster, { ...roster[0], id: "identity-2", name: "Payments automation" }]);
+    apiMock.claimDiscoveryFinding
+      .mockResolvedValueOnce({ ...first, triage_status: "managed", managed_identity_id: "identity-1" })
+      .mockRejectedValueOnce(new Error("Receipt unavailable"))
+      .mockResolvedValueOnce({ ...second, triage_status: "managed", managed_identity_id: "identity-2" });
+    renderDiscovery();
+    await user.click(await screen.findByRole("button", { name: "Select findings" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Select 10.0.0.10:443" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select github:user/payments-ci/pat" }));
+    await user.click(screen.getByRole("button", { name: "Review selected findings" }));
+    const form = within(screen.getByRole("dialog"));
+    const claim = form.getByRole("button", { name: "Claim selected findings" });
+    expect(claim).toBeDisabled();
+    await user.selectOptions(form.getByRole("combobox", { name: "Managed identity for 10.0.0.10:443" }), "identity-1");
+    await user.selectOptions(form.getByRole("combobox", { name: "Managed identity for github:user/payments-ci/pat" }), "identity-2");
+    await user.type(form.getByRole("textbox", { name: "Reason for these claims" }), "Payments owns both workflows");
+    await user.click(claim);
+    expect(await form.findByText("Receipt unavailable")).toBeInTheDocument();
+    const calls = apiMock.claimDiscoveryFinding.mock.calls;
+    expect(calls[0][0]).toBe("finding-1");
+    expect(calls[1][0]).toBe("finding-2");
+    expect(calls[1][1]).toEqual({ managed_identity_id: "identity-2", expected_run_id: "run-1", reason: "Payments owns both workflows" });
+    await user.click(form.getByRole("button", { name: "Retry unfinished claims" }));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[2]).toEqual(calls[1]);
+    expect(await form.findByText("2 of 2 findings claimed")).toBeInTheDocument();
   });
 
   it("claims and dismisses findings while keeping owner and tag filters URL-addressable", async () => {

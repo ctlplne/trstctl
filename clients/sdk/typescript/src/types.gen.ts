@@ -19085,6 +19085,11 @@ export interface components {
             secret_version: number;
         };
         DiscoveryFindingTriageRequest: {
+            /**
+             * Format: uuid
+             * @description For claims, bind a selected tenant identity and reason to this observation run. A changed finding or missing identity requires a new review.
+             */
+            expected_run_id?: string;
             /** Format: uuid */
             managed_identity_id?: string;
             owner?: string;
@@ -45342,6 +45347,10 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the selection. When supplied, it must match the authenticated tenant. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path: {
                 id: string;
@@ -56121,9 +56130,9 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
-                /** @description Tenant that reviewed the selection. Required when asserting the reviewing subject. */
+                /** @description Tenant that reviewed the selection. When supplied, it must match the authenticated tenant. */
                 "X-Tenant-ID"?: string;
-                /** @description Optional percent-encoded reviewing subject. A changed account returns 409 before assignment or receipt replay. */
+                /** @description Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt. */
                 "X-Trstctl-Expected-Subject"?: string;
             };
             path?: never;

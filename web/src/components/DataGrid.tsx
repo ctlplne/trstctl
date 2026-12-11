@@ -69,6 +69,7 @@ export type DataGridProps<Row> = {
     selectedIds: Set<string>;
     onSelectedIdsChange: (ids: Set<string>) => void;
     getRowLabel?: (row: Row) => string;
+    isSelectable?: (row: Row) => boolean;
   };
   pagination?: ReactNode;
   /** Enabled with safe defaults for every large DataGrid; pass false only for a deliberately non-scrollable print/export view. */
@@ -134,7 +135,8 @@ export function DataGrid<Row>({
   const topSpacerHeight = virtualized ? virtualStart * rowHeight : 0;
   const bottomSpacerHeight = virtualized ? Math.max(0, (rows.length - virtualEnd) * rowHeight) : 0;
   const renderedColumnCount = visibleColumns.length + (selection ? 1 : 0) + (onRowOpen ? 1 : 0);
-  const allVisibleRowIds = useMemo(() => rows.map(getRowId), [getRowId, rows]);
+  const isSelectable = selection?.isSelectable;
+  const allVisibleRowIds = useMemo(() => (isSelectable ? rows.filter(isSelectable) : rows).map(getRowId), [getRowId, rows, isSelectable]);
   const selectedVisibleCount = selection ? allVisibleRowIds.filter((id) => selection.selectedIds.has(id)).length : 0;
   const allVisibleSelected = selection ? allVisibleRowIds.length > 0 && selectedVisibleCount === allVisibleRowIds.length : false;
   const partiallySelected = selection ? selectedVisibleCount > 0 && !allVisibleSelected : false;
@@ -396,6 +398,7 @@ export function DataGrid<Row>({
                       <input
                         type="checkbox"
                         aria-label={translateNow("source.select.value1.187be5793a", { value1: selection.getRowLabel?.(row) ?? getRowId(row) })}
+                        disabled={isSelectable && !isSelectable(row)}
                         checked={selection.selectedIds.has(getRowId(row))}
                         onChange={(event) => setSelected(getRowId(row), event.target.checked)}
                       />

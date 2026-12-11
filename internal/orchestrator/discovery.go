@@ -996,6 +996,37 @@ func (o *Orchestrator) TriageDiscoveryFinding(ctx context.Context, tenantID, fin
 }
 
 func (o *Orchestrator) triageDiscoveryFinding(ctx context.Context, tenantID, findingID string, status discovery.TriageStatus, managedIdentityID *string, reason string, metadataPatch json.RawMessage) (store.DiscoveryFinding, error) {
+	return o.reviewDiscoveryTriage(ctx, tenantID, findingID, status, managedIdentityID, reason, metadataPatch, "")
+}
+
+// ClaimReviewedDiscoveryFinding binds this decision to the observation and managed
+// identity picked by the operator, even when another replica is processing claims.
+func (o *Orchestrator) ClaimReviewedDiscoveryFinding(ctx context.Context, tenantID, findingID, expectedRun string, identity *string, reason string, patch json.RawMessage) (store.DiscoveryFinding, error) {
+	if expectedRun == "" || identity == nil {
+		return store.DiscoveryFinding{}, ErrDiscoveryManagedIdentityIDInvalid
+	}
+	return o.reviewDiscoveryTriage(ctx, tenantID, findingID, discovery.TriageManaged, identity, reason, patch, expectedRun)
+}
+
+var ErrDiscoveryClaimChanged = errors.New("discovery: review the current finding and managed identity before claiming")
+
+func (o *Orchestrator) reviewDiscoveryTriage(ctx context.Context, tenantID, findingID string, status discovery.TriageStatus, identity *string, reason string, patch json.RawMessage, expectedRun string) (store.DiscoveryFinding, error) {
+	// Older observation IDs can be aliases for the same row. Serialize decisions on
+	// its canonical ID, then re-read state under that lock before appending the event.
+	row, err := o.store.GetDiscoveryFinding(ctx, tenantID, findingID)
+	if err != nil {
+		return store.DiscoveryFinding{}, err
+	}
+	var result store.DiscoveryFinding
+	err = o.store.WithTenantResourceCreation(ctx, tenantID, "finding-triage/"+row.ID, func(fenced context.Context) error {
+		var err error
+		result, err = o.applyDiscoveryTriage(fenced, tenantID, row.ID, status, identity, reason, patch, expectedRun)
+		return err
+	})
+	return result, err
+}
+
+func (o *Orchestrator) applyDiscoveryTriage(ctx context.Context, tenantID, findingID string, status discovery.TriageStatus, managedIdentityID *string, reason string, metadataPatch json.RawMessage, expectedRun string) (store.DiscoveryFinding, error) {
 	if managedIdentityID != nil {
 		id, err := uuid.Parse(*managedIdentityID)
 		if err != nil {
@@ -1007,6 +1038,19 @@ func (o *Orchestrator) triageDiscoveryFinding(ctx context.Context, tenantID, fin
 	current, err := o.store.GetDiscoveryFinding(ctx, tenantID, findingID)
 	if err != nil {
 		return store.DiscoveryFinding{}, err
+	}
+	if expectedRun != "" {
+		if current.RunID != expectedRun || (current.ManagedIdentityID != nil && (managedIdentityID == nil || *current.ManagedIdentityID != *managedIdentityID)) {
+			return store.DiscoveryFinding{}, ErrDiscoveryClaimChanged
+		}
+		if _, err = o.store.GetIdentity(ctx, tenantID, *managedIdentityID); store.IsNotFound(err) {
+			return store.DiscoveryFinding{}, ErrDiscoveryClaimChanged
+		} else if err != nil {
+			return store.DiscoveryFinding{}, err
+		}
+		if current.TriageStatus == string(discovery.TriageManaged) && current.ManagedIdentityID == nil {
+			return store.DiscoveryFinding{}, ErrDiscoveryClaimChanged
+		}
 	}
 	if err := discovery.ValidateTriageTransition(discovery.TriageStatus(current.TriageStatus), status); err != nil {
 		return store.DiscoveryFinding{}, err

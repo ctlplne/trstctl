@@ -918,6 +918,55 @@ func TestServedShadowUnmanagedNHIDetectionCAPNHI05EndToEnd(t *testing.T) {
 			t.Fatalf("shadow posture leaked credential material marker %q: %s", forbidden, body)
 		}
 	}
+	t.Run("reviewed finding claims", func(t *testing.T) {
+		reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "payments-reviewer", "discovery:read", "discovery:write", "identities:read", "identities:write", "owners:write")
+		owner := servedCreateID(t, h, reviewer, "review-scope-owner", "/api/v1/owners", map[string]any{"kind": "team", "name": "Payments operator"})
+		identity := servedCreateID(t, h, reviewer, "review-scope-identity", "/api/v1/identities", map[string]any{"kind": "workload_identity", "name": "Payments client", "owner_id": owner})
+		var other string
+		for _, item := range findings.Items {
+			if item.ID != managedFindingID {
+				other = item.ID
+				break
+			}
+		}
+		if other == "" {
+			t.Fatal("expected another unmanaged finding")
+		}
+		path := "/api/v1/discovery/findings/" + other + "/claim"
+		input := map[string]any{"expected_run_id": queued.ID, "managed_identity_id": identity, "reason": "The platform team manages this workload."}
+		if code, _ := doBearer(t, h.ts, http.MethodPost, path, tok, "no-identity-read", input); code != http.StatusForbidden {
+			t.Fatalf("identity privilege check HTTP %d", code)
+		}
+		headers := map[string]string{"Idempotency-Key": "claim-reviewed-finding", "X-Trstctl-Expected-Subject": "payments-reviewer"}
+		input["expected_run_id"] = source.ID
+		if code, _ := servedMutationRequestWithHeaders(t, h, http.MethodPost, path, reviewer, headers, input); code != http.StatusConflict {
+			t.Fatalf("replaced observation HTTP %d", code)
+		}
+		headers["Idempotency-Key"] = "claim-fresh-run"
+		input["expected_run_id"] = queued.ID
+		code, receipt := servedMutationRequestWithHeaders(t, h, http.MethodPost, path, reviewer, headers, input)
+		var result struct {
+			ID                string
+			ManagedIdentityID string `json:"managed_identity_id"`
+			TriageStatus      string `json:"triage_status"`
+		}
+		if code != http.StatusOK || json.Unmarshal(receipt, &result) != nil || result.ID != other || result.ManagedIdentityID != identity || result.TriageStatus != "managed" {
+			t.Fatalf("reviewed mapping or receipt differs, HTTP %d", code)
+		}
+		if code, again := servedMutationRequestWithHeaders(t, h, http.MethodPost, path, reviewer, headers, input); code != http.StatusOK || string(again) != string(receipt) {
+			t.Fatalf("reviewed replay HTTP %d", code)
+		}
+		headers["X-Trstctl-Expected-Subject"] = "other-reviewer"
+		if code, _ := servedMutationRequestWithHeaders(t, h, http.MethodPost, path, reviewer, headers, input); code != http.StatusConflict {
+			t.Fatalf("reviewer changed before replay HTTP %d", code)
+		}
+		headers["X-Trstctl-Expected-Subject"] = "payments-reviewer"
+		headers["Idempotency-Key"] = "unrelated-identity"
+		if code, _ := servedMutationRequestWithHeaders(t, h, http.MethodPost, "/api/v1/discovery/findings/"+managedFindingID+"/claim", reviewer, headers, input); code != http.StatusConflict {
+			t.Fatalf("competing identity claim HTTP %d", code)
+		}
+	})
+
 }
 
 // TestServedUnifiedNHIInventoryCAPNHI02EndToEnd is the COMPETE-030 proof:

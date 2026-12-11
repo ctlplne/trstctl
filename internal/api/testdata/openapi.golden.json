@@ -23015,6 +23015,11 @@
       },
       "DiscoveryFindingTriageRequest": {
         "properties": {
+          "expected_run_id": {
+            "description": "For claims, bind a selected tenant identity and reason to this observation run. A changed finding or missing identity requires a new review.",
+            "format": "uuid",
+            "type": "string"
+          },
           "managed_identity_id": {
             "format": "uuid",
             "type": "string"
@@ -88450,6 +88455,23 @@
             }
           },
           {
+            "description": "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "id",
             "required": true,
@@ -88510,6 +88532,12 @@
           }
         ],
         "summary": "Claim a discovery finding as managed",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "claiming against a reviewed observation run (expected_run_id)"
+          }
+        ],
         "x-trstctl-permission": "discovery:write"
       }
     },
@@ -104279,7 +104307,7 @@
             }
           },
           {
-            "description": "Tenant that reviewed the selection. Required when asserting the reviewing subject.",
+            "description": "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant.",
             "in": "header",
             "name": "X-Tenant-ID",
             "schema": {
@@ -104288,7 +104316,7 @@
             }
           },
           {
-            "description": "Optional percent-encoded reviewing subject. A changed account returns 409 before assignment or receipt replay.",
+            "description": "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt.",
             "in": "header",
             "name": "X-Trstctl-Expected-Subject",
             "schema": {

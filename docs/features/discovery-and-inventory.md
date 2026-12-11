@@ -1679,6 +1679,14 @@ selection stays as it was. An unchanged retry uses the original request key. An
 imported certificate stays under its existing renewal manager until an operator
 separately reviews and transfers renewal.
 
+In **Discover → Findings**, choose **Select findings**, check the observations
+you recognize, and choose **Review selected findings**. Pick the managed
+identity for each row and record the reason. Each row receives its own receipt.
+If a response is lost, **Retry unfinished claims** reuses that row's request
+key. A changed observation or conflicting identity needs a fresh review. A
+claim links an observation to an identity. Renewing a certificate or deploying
+it to a listener requires its own policy and target.
+
 The certificate inventory (F1) is live today. Drive it from the CLI:
 
 ```sh

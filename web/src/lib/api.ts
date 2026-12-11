@@ -2640,7 +2640,12 @@ export interface Api {
   driftRemediation(options?: DiscoveryDashboardPageOptions): Promise<DriftRemediation>;
   decideDriftRemediation(id: string, input: DriftRemediationDecisionRequest): Promise<DriftRemediationDecision>;
   discoveryFindings(options?: DiscoveryFindingListOptions): Promise<DiscoveryFindingList>;
-  claimDiscoveryFinding(id: string, input: DiscoveryFindingTriageRequest): Promise<DiscoveryFinding>;
+  claimDiscoveryFinding(
+    id: string,
+    input: DiscoveryFindingTriageRequest,
+    idempotencyKey?: string,
+    reviewedBy?: Pick<Me, "tenant_id" | "subject">,
+  ): Promise<DiscoveryFinding>;
   dismissDiscoveryFinding(id: string, input: DiscoveryFindingTriageRequest): Promise<DiscoveryFinding>;
   /** A106: investigate, record remediated, accept the risk until a time, or reopen. */
   resolveDiscoveryFinding(id: string, input: DiscoveryFindingResolutionRequest): Promise<DiscoveryFinding>;
@@ -3721,7 +3726,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     const suffix = qs.toString();
     return req<DiscoveryFindingList>(`/api/v1/discovery/findings${suffix ? `?${suffix}` : ""}`);
   },
-  claimDiscoveryFinding: (id, input) => mutate<DiscoveryFinding>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/claim`, input),
+  claimDiscoveryFinding: (id, input, key, reviewedBy) =>
+    mutate<DiscoveryFinding>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/claim`, input, key, reviewedBy),
   dismissDiscoveryFinding: (id, input) => mutate<DiscoveryFinding>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/dismiss`, input),
   resolveDiscoveryFinding: (id, input) => mutate<DiscoveryFinding>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/resolution`, input),
   removeDistrustedRoot: (id, input) => mutate<ConnectorDelivery>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/remove-distrusted-root`, input),

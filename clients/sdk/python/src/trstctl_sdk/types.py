@@ -6334,6 +6334,7 @@ DiscoveryFindingSecretMoveRequest = TypedDict(
 DiscoveryFindingTriageRequest = TypedDict(
     'DiscoveryFindingTriageRequest',
     {
+        'expected_run_id': str,
         'managed_identity_id': str,
         'owner': str,
         'reason': str,

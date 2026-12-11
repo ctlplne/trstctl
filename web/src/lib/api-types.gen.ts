@@ -4546,6 +4546,7 @@ export interface DiscoveryFindingSecretMoveRequest {
 }
 
 export interface DiscoveryFindingTriageRequest {
+  expected_run_id?: string;
   managed_identity_id?: string;
   owner?: string;
   reason?: string;

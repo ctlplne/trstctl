@@ -1,3 +1,6 @@
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { ReviewedFindingClaims, canReviewClaim } from "./discovery/ReviewedFindingClaims";
 import { AzureMachineFindingParts } from "./discovery/AzureMachineFindingParts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent, RefObject } from "react";
@@ -648,6 +651,11 @@ function discoveryTabFromSearchParam(value: string | null): DiscoveryTab {
 }
 
 export function Discovery() {
+  const { user } = useAuth();
+  return <DiscoveryWorkspace key={JSON.stringify([user?.tenant_id, user?.subject, user?.permissions])} />;
+}
+
+function DiscoveryWorkspace() {
   const { formatDateTime, t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedRunID = searchParams.get("run_id")?.trim() ?? "";
@@ -2248,6 +2256,17 @@ function FindingTable({
 }) {
   const { t, formatDateTime } = useTranslation();
   const [, setFindingSearchParams] = useSearchParams();
+  const { user } = useAuth();
+  const [checked, setChecked] = useState(new Set<string>());
+  const [selecting, setSelecting] = useState(false);
+  const [review, setReview] = useState<DiscoveryFinding[] | null>(null);
+  const canClaim = hasPermission(user, "discovery:write") && hasPermission(user, "identities:read");
+  const checkedFindings = findings.filter((row) => checked.has(row.id) && canReviewClaim(row));
+  useEffect(() => {
+    setChecked(new Set());
+    setReview(null);
+  }, [filters.triage, filters.owner, filters.team, filters.tag]);
+
   const [selectedID, setSelectedID] = useState<string | null>(null);
   const [action, setAction] = useState<"claim" | "dismiss" | null>(null);
   const [reason, setReason] = useState("");
@@ -2656,6 +2675,41 @@ function FindingTable({
     <div className="grid gap-4">
       <DataGrid
         ariaLabel={t("discovery.findings.caption")}
+        selection={
+          canClaim && selecting
+            ? {
+                selectedIds: new Set(checkedFindings.map((row) => row.id)),
+                onSelectedIdsChange: setChecked,
+                getRowLabel: (row) => row.ref,
+                isSelectable: canReviewClaim,
+              }
+            : undefined
+        }
+        bulkSlot={
+          canClaim &&
+          (selecting || findings.some(canReviewClaim)) && (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-pressed={selecting}
+                onClick={() => {
+                  setChecked(new Set());
+                  setSelecting(!selecting);
+                }}
+              >
+                {t(selecting ? "discovery.claims.cancelSelection" : "discovery.claims.select")}
+              </Button>
+              {selecting && checkedFindings.length > 0 && (
+                <Button type="button" variant="outline" size="sm" disabled={checkedFindings.length > 100} onClick={() => setReview(checkedFindings)}>
+                  {t("discovery.claims.review")}
+                </Button>
+              )}
+              {checkedFindings.length > 100 && <span>{t("discovery.claims.limit")}</span>}
+            </div>
+          )
+        }
         rows={findings}
         columns={columns}
         getRowId={(finding) => finding.id}
@@ -2669,6 +2723,18 @@ function FindingTable({
         rowActionLabel={() => t("discovery.findings.review")}
         toolbar={({ columnChooser, savedViews }) => <DataGridToolbar filters={filterControls} columnChooser={columnChooser} savedViews={savedViews} />}
       />
+      {canClaim && user && review && (
+        <ReviewedFindingClaims
+          findings={review}
+          identities={identityRoster}
+          principal={{ tenant_id: user.tenant_id, subject: user.subject }}
+          onUpdated={onFindingUpdated}
+          onClose={() => {
+            setReview(null);
+            setChecked(new Set());
+          }}
+        />
+      )}
 
       {selected && (
         <aside className="ui-panel grid gap-4 p-comfortable" aria-labelledby="finding-detail-heading">
