@@ -641,12 +641,13 @@ func (d *issuanceDispatcher) DeliverTerminalFailure(ctx context.Context, m orche
 // and revocation handlers need (the same JSON the orchestrator enqueues on the
 // outbox entry).
 type transitionTrigger struct {
-	IdentityID             string `json:"identity_id"`
-	To                     string `json:"to"`
-	Reason                 string `json:"reason"`
-	IdempotencyKey         string `json:"idempotency_key,omitempty"`
-	Origin                 string `json:"origin,omitempty"`
-	PredecessorFingerprint string `json:"predecessor_fingerprint,omitempty"`
+	SelectedRenewal        *store.ReviewedCertificateRenewal `json:"-"`
+	IdentityID             string                            `json:"identity_id"`
+	To                     string                            `json:"to"`
+	Reason                 string                            `json:"reason"`
+	IdempotencyKey         string                            `json:"idempotency_key,omitempty"`
+	Origin                 string                            `json:"origin,omitempty"`
+	PredecessorFingerprint string                            `json:"predecessor_fingerprint,omitempty"`
 	// SubjectCSRPEM is the caller's own PKCS#10 request (epic B1). When it is
 	// present the dispatcher signs it and generates no subject key, so the
 	// private key stays wherever the caller made it. The JSON tag matches
@@ -936,8 +937,8 @@ func (d *issuanceDispatcher) mintServedLeafMaterial(ctx context.Context, tenantI
 // the outbox key (AN-5), so a redelivery cannot mint a second successor.
 func (d *issuanceDispatcher) handleRenew(ctx context.Context, m orchestrator.Message) error {
 	ctx = withLeafCommand(ctx, d.idem, m.TenantID, m.IdempotencyKey)
-	var p transitionTrigger
-	if err := json.Unmarshal(m.Payload, &p); err != nil {
+	p, err := decodeRenewalTrigger(m.Payload)
+	if err != nil {
 		return fmt.Errorf("server: decode ca.renew payload: %w", err)
 	}
 	if p.IdentityID == "" || p.To != string(orchestrator.StateRenewing) {
@@ -952,7 +953,7 @@ func (d *issuanceDispatcher) handleRenew(ctx context.Context, m orchestrator.Mes
 		return err
 	}
 	idemKey := "renew:" + m.IdempotencyKey
-	_, err := d.idem.Do(ctx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	_, err = d.idem.Do(ctx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		return d.executeRenewal(ctx, m, p, idemKey)
 	})
 	if err != nil {
@@ -979,6 +980,9 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
 		return nil, fmt.Errorf("server: load identity %s: %w", p.IdentityID, err)
 	}
+	if p.SelectedRenewal != nil {
+		ctx = context.WithValue(ctx, selectedRenewalTargetKey{}, p.SelectedRenewal.CertificateRenewalSelection)
+	}
 	if shouldRecoverIssuedCertificate(m.Attempts) {
 		recovered, err := recoverCertificatesByIssuanceKey(ctx, d.store, d.log, m.TenantID, idemKey)
 		if err != nil {
@@ -987,6 +991,19 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		}
 		if len(recovered) > 0 {
 			return d.completeRecoveredRenewalRun(ctx, m.TenantID, p, run, recovered)
+		}
+	}
+	if p.SelectedRenewal != nil {
+		current, err := d.store.ReviewCertificateRenewal(ctx, m.TenantID, ident, p.SelectedRenewal.CertificateID)
+		if err == nil && current != p.SelectedRenewal.CertificateRenewalSelection {
+			err = errors.New("the selected certificate, issuer, owner or destination changed after review")
+		}
+		if _, paused := orchestrator.RenewalPausedTarget(ident); err == nil && paused {
+			err = errors.New("renewal paused after review")
+		}
+		if err != nil {
+			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
+			return nil, err
 		}
 	}
 	certs, err := d.activeRenewalCertificates(ctx, m.TenantID, ident)
@@ -1352,6 +1369,9 @@ func (d *issuanceDispatcher) deployCredential(ctx context.Context, tenantID stri
 		configured, targetErr := d.store.GetDeploymentTarget(ctx, tenantID, targetID)
 		if targetErr != nil {
 			return fmt.Errorf("server: load deployment target %s for credential intent: %w", targetID, targetErr)
+		}
+		if err := checkSelectedRenewalTarget(ctx, configured); err != nil {
+			return err
 		}
 		if !configured.Enabled {
 			return fmt.Errorf("server: deployment target %s is disabled", targetID)
@@ -2010,6 +2030,14 @@ func outboxPtr(id int64) *int64 {
 }
 
 func renewalCertificatesForTrigger(certs []store.Certificate, trigger transitionTrigger) ([]store.Certificate, error) {
+	if trigger.SelectedRenewal != nil {
+		for _, cert := range certs {
+			if cert.ID == trigger.SelectedRenewal.CertificateID && cert.Fingerprint == trigger.SelectedRenewal.Fingerprint && cert.Status == "active" {
+				return []store.Certificate{cert}, nil
+			}
+		}
+		return nil, errors.New("server: the operator-selected predecessor is no longer active for this identity")
+	}
 	if trigger.Origin != lifecycleTransitionOriginScheduler {
 		return certs, nil
 	}

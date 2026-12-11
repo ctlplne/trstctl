@@ -151,3 +151,25 @@ func TestRotationTriggerRequiresStructuredOrLegacyInternalSchedulerProvenance(t 
 		})
 	}
 }
+
+func TestOperatorRenewalRequiresTheSameCertificateAndFingerprint(t *testing.T) {
+	certs := []store.Certificate{
+		{ID: "a", Fingerprint: "first", Status: "active"},
+		{ID: "b", Fingerprint: "second", Status: "active"},
+	}
+	selected := &store.ReviewedCertificateRenewal{CertificateRenewalSelection: store.CertificateRenewalSelection{CertificateID: "b", Fingerprint: "second"}}
+	trigger := transitionTrigger{SelectedRenewal: selected}
+	got, err := renewalCertificatesForTrigger(certs, trigger)
+	if err != nil || len(got) != 1 || got[0].ID != "b" {
+		t.Fatalf("selected renewal widened to another row: %v", err)
+	}
+	selected.Fingerprint = "first"
+	if _, err = renewalCertificatesForTrigger(certs, trigger); err == nil {
+		t.Fatal("combined two distinct certificates into a reviewed predecessor")
+	}
+	selected.Fingerprint = "second"
+	certs[1].Status = "superseded"
+	if _, err = renewalCertificatesForTrigger(certs, trigger); err == nil {
+		t.Fatal("selected certificate was already superseded")
+	}
+}

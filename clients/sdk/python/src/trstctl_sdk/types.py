@@ -8630,6 +8630,7 @@ IdentityTransitionPreview = TypedDict(
         'ready': bool,
         'request_fingerprint': str,
         'required_permission': str,
+        'selected_renewal': dict[str, Any],
         'side_effect': bool,
         'side_effect_destination': str,
         'to': str,
@@ -19049,7 +19050,9 @@ TransitionRequest = TypedDict(
     'TransitionRequest',
     {
         'expected_version': int,
+        'preview_fingerprint': str,
         'reason': str,
+        'selected_certificate_id': str,
         'subject_csr_pem': str,
         'to': str,
     },

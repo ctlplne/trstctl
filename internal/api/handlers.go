@@ -190,11 +190,13 @@ func toIdentityResponse(it store.Identity) identityResponse {
 }
 
 type transitionRequest struct {
-	reviewedIdentity *store.Identity
-	compromise       *orchestrator.EndpointContainmentRequest
-	To               string  `json:"to"`
-	Reason           string  `json:"reason"`
-	ExpectedVersion  *uint64 `json:"expected_version,omitempty"`
+	SelectedCertificateID string `json:"selected_certificate_id,omitempty"`
+	PreviewFingerprint    string `json:"preview_fingerprint,omitempty"`
+	reviewedIdentity      *store.Identity
+	compromise            *orchestrator.EndpointContainmentRequest
+	To                    string  `json:"to"`
+	Reason                string  `json:"reason"`
+	ExpectedVersion       *uint64 `json:"expected_version,omitempty"`
 	// SubjectCSRPEM lets the caller supply their own PKCS#10 request on a
 	// transition to issued (epic B1). When present the control plane signs that
 	// request and generates no key, so the subject private key stays wherever the
@@ -211,6 +213,12 @@ func validateTransitionRequest(req transitionRequest) error {
 }
 
 func canonicalizeTransitionRequest(req *transitionRequest) error {
+	if req.SelectedCertificateID != "" && (req.To != string(orchestrator.StateRenewing) || !validUUIDText(req.SelectedCertificateID)) {
+		return errStatus(http.StatusBadRequest, "select one certificate UUID for a renewal")
+	}
+	if req.PreviewFingerprint != "" && req.SelectedCertificateID == "" {
+		return errStatus(http.StatusBadRequest, "preview_fingerprint requires a selected certificate")
+	}
 	if orchestrator.State(req.To) != orchestrator.StateRevoked {
 		return nil
 	}
@@ -680,6 +688,21 @@ func (a *API) transitionIdentity(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
+	if req.SelectedCertificateID != "" {
+		if err := a.checkReviewedAccount(r); err != nil {
+			a.writeError(w, err)
+			return
+		}
+		tenantID, ok := a.tenant(r)
+		if !ok {
+			a.writeProblem(w, problemUnauthorized())
+			return
+		}
+		if err := selectedRenewalReadPermissions(r.Context(), tenantID); err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	if err := canonicalizeTransitionRequest(&req); err != nil {
 		a.writeError(w, err)
 		return
@@ -724,6 +747,13 @@ func identityTransitionApprovalEvidence(idempotencyKeyDigest, subjectCSRDigest, 
 	return evidenceRefs, nil
 }
 
+func selectedRenewalRequestEvidence(req transitionRequest) string {
+	if req.SelectedCertificateID == "" || req.ExpectedVersion == nil || req.PreviewFingerprint == "" {
+		return ""
+	}
+	return "selected-renewal-request:" + crypto.SHA256Hex([]byte(fmt.Sprintf("%s/%d/%s", req.SelectedCertificateID, *req.ExpectedVersion, req.PreviewFingerprint)))
+}
+
 // replayConsumedIdentityTransition closes the receiver-commit/HTTP-result crash
 // gap. It finds only an already-consumed approval whose immutable requester/body/
 // evidence matches this exact attempt, then asks the orchestrator to validate the
@@ -734,7 +764,7 @@ func (a *API) replayConsumedIdentityTransition(
 	tenantID, identityID, requester string,
 	to orchestrator.State,
 	reason, idempotencyKey, csrPEM string,
-	idempotencyKeyDigest, subjectCSRDigest string,
+	idempotencyKeyDigest, subjectCSRDigest string, req transitionRequest,
 ) (bool, error) {
 	if a.orch == nil {
 		return false, nil
@@ -751,6 +781,18 @@ func (a *API) replayConsumedIdentityTransition(
 	})
 	if err != nil || !found {
 		return false, err
+	}
+	matched := false
+	for _, ref := range request.EvidenceRefs {
+		if strings.HasPrefix(ref, "selected-renewal-request:") {
+			if matched || ref != selectedRenewalRequestEvidence(req) {
+				return false, store.ErrApprovalDrifted
+			}
+			matched = true
+		}
+	}
+	if (req.SelectedCertificateID != "") != matched {
+		return false, store.ErrApprovalDrifted
 	}
 	approval, err := store.OperationApprovalUseFromRequest(request)
 	if err != nil {

@@ -1,3 +1,4 @@
+import { lifecycleCommandKey } from "@/lib/lifecycleCommand";
 // Typed client over the trstctl REST surface (S3.3 / S7.1 / S7.3). All requests
 // carry the session cookie; a 401 surfaces as UnauthorizedError so the auth layer
 // can redirect to login. Mutations send an Idempotency-Key (AN-5).
@@ -2582,6 +2583,18 @@ export interface Api {
   identityApplicationApprovals(id: string, cursor: string): Promise<IdentityApplicationApprovalPage>;
   identityApplicationAlerts(id: string, cursor: string): Promise<IdentityApplicationAlertPage>;
   createIdentity(input: IdentityRequest, idempotencyKey?: string): Promise<Identity>;
+  previewSelectedRenewal(
+    id: string,
+    certificateID: string,
+    account: { tenant_id: string; subject: string },
+    signal?: AbortSignal,
+  ): Promise<IdentityTransitionPreview>;
+  applySelectedRenewal(
+    plan: IdentityTransitionPreview,
+    account: { tenant_id: string; subject: string },
+    signal: AbortSignal,
+    closedRequestId?: string,
+  ): Promise<Identity>;
   previewIdentityTransition(id: string, to: TransitionRequest["to"], reason?: string, subjectCSRPEM?: string): Promise<IdentityTransitionPreview>;
   transitionIdentity(
     id: string,
@@ -3625,6 +3638,30 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   identityApplicationAlerts: (id, cursor) =>
     req<IdentityApplicationAlertPage>(`/api/v1/identities/${encodeURIComponent(id)}/application/alerts?cursor=${encodeURIComponent(cursor)}`),
   createIdentity: (input, idempotencyKey) => mutate<Identity>("POST", "/api/v1/identities", input, idempotencyKey),
+  previewSelectedRenewal: (id, certificateID, account, signal) =>
+    req<IdentityTransitionPreview>(`/api/v1/identities/${encodeURIComponent(id)}/transitions/preview`, {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json", "X-Tenant-ID": account.tenant_id, "X-Trstctl-Expected-Subject": encodeURIComponent(account.subject) },
+      body: JSON.stringify({ to: "renewing", reason: "renew reviewed inventory certificate", selected_certificate_id: certificateID }),
+    }),
+  applySelectedRenewal: (plan, account, signal, closedRequestId) => {
+    if (!plan.ready || !plan.selected_renewal || !plan.request_fingerprint) throw new Error("A current reviewed certificate renewal is required.");
+    return mutate<Identity>(
+      "POST",
+      `/api/v1/identities/${encodeURIComponent(plan.identity_id)}/transitions`,
+      {
+        to: "renewing",
+        reason: "renew reviewed inventory certificate",
+        selected_certificate_id: plan.selected_renewal.certificate_id,
+        expected_version: plan.expected_version,
+        preview_fingerprint: plan.request_fingerprint,
+      },
+      lifecycleCommandKey(plan, closedRequestId),
+      account,
+      signal,
+    );
+  },
   previewIdentityTransition: (id, to, reason, subjectCSRPEM) =>
     postRead<IdentityTransitionPreview>(`/api/v1/identities/${encodeURIComponent(id)}/transitions/preview`, {
       to,

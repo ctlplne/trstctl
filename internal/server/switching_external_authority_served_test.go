@@ -223,6 +223,61 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		if err := crypto.VerifyLeafSignedByCA(der, root); err != nil {
 			t.Fatalf("the selected authority did not sign the delivered replacement: %v", err)
 		}
+		t.Run("review and approve an exact managed renewal", func(t *testing.T) {
+			cert, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, leaf.SHA256Fingerprint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bindings, err := h.store.CertificateIdentityBindings(ctx, h.tenant, []string{cert.ID})
+			if err != nil || len(bindings[cert.ID]) != 1 {
+				t.Fatalf("missing source identity after transfer: %v", err)
+			}
+			id := bindings[cert.ID][0]
+			path := "/api/v1/identities/" + id + "/transitions"
+			command := map[string]any{"to": "renewing", "reason": "renew one reviewed certificate", "selected_certificate_id": cert.ID}
+			plan := post(path+"/preview", "", command)
+			if plan["selected_renewal"].(map[string]any)["approval_required"] != true {
+				t.Fatal("preview omitted the required renewal approval")
+			}
+			command["expected_version"], command["preview_fingerprint"] = plan["expected_version"], plan["request_fingerprint"]
+			key := "approved-selected-renewal"
+			code, _ := doBearer(t, h.ts, http.MethodPost, path, token, key, command)
+			if code != http.StatusForbidden {
+				t.Fatalf("renewal before approval: %d", code)
+			}
+			pending, err := h.store.ListOperationApprovals(ctx, h.tenant, "pending", 100)
+			if err != nil || len(pending) != 1 || pending[0].ResourceID != id || pending[0].ToState != "renewing" {
+				t.Fatalf("missing exact pending renewal: %v", err)
+			}
+			vote := map[string]any{"action": "issue", "request_id": pending[0].ID, "intent_digest": pending[0].IntentDigest}
+			for _, subject := range []string{"renewal-reviewer-one", "renewal-reviewer-two"} {
+				reviewer := seedScopedTokenSubject(t, h.store, h.tenant, subject, "certs:issue")
+				code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/identities/"+id+"/approvals", reviewer, subject, vote)
+				if code != http.StatusOK {
+					t.Fatalf("renewal decision: %d %.350s", code, body)
+				}
+				if subject == "renewal-reviewer-one" {
+					code, _ = doBearer(t, h.ts, http.MethodPost, path, token, key, command)
+					if code != http.StatusForbidden {
+						t.Fatalf("a single reviewer released a two-reviewer renewal: %d", code)
+					}
+				}
+			}
+			post(path, key, command)
+			if err := h.srv.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			post(path, key, command)
+			observed, ok := target.Imported(arn)
+			newLeaf, err := certinfo.Inspect(observed.Certificate)
+			if err != nil || !ok || newLeaf.SHA256Fingerprint == cert.Fingerprint {
+				t.Fatalf("approved renewal did not deliver the new leaf: %v", err)
+			}
+			after, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, newLeaf.SHA256Fingerprint)
+			if err != nil || after.ReplacesID == nil || *after.ReplacesID != cert.ID {
+				t.Fatalf("new leaf did not replace the selected certificate: %v", err)
+			}
+		})
 		if err := h.srv.proj.Rebuild(ctx, h.log); err != nil {
 			t.Fatal(err)
 		}

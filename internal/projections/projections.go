@@ -547,6 +547,9 @@ const LifecycleKeyCompromiseEventSchemaVersion = 8
 // a failure without a job keep their versions.
 const LifecycleRenewalFailureRefEventSchemaVersion = 10
 
+// LifecycleSelectedRenewalEventSchemaVersion pins an inventory-selected renewal to one leaf and route.
+const LifecycleSelectedRenewalEventSchemaVersion = 11
+
 // OwnerDepthEventSchemaVersion is the first owner.created/owner.updated shape
 // that carries the complete I1 application model. V1 remains readable and is
 // deliberately applied as a basic-field update so absent legacy fields cannot
@@ -4596,6 +4599,7 @@ func RestoreDrillAttestationID(tenantID, drillID string) string {
 // read an indexed, tenant-scoped projection instead of replaying the whole log.
 // (The contract is the JSON, so the projector does not import the orchestrator.)
 type identityTransition struct {
+	SelectedRenewal       *store.ReviewedCertificateRenewal       `json:"origin,omitempty"`
 	IdentityID            string                                  `json:"identity_id"`
 	From                  string                                  `json:"from"`
 	To                    string                                  `json:"to"`
@@ -6420,7 +6424,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventIdentityDeployed:                         {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true, LifecycleCompletedSideEffectEventSchemaVersion: true},
 	EventIdentityUndeployed:                       {LifecycleCompletedSideEffectEventSchemaVersion: true},
 	EventIdentityRevoked:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleKeyCompromiseEventSchemaVersion: true, LifecycleKeyCompromiseRefEventSchemaVersion: true},
-	EventIdentityRenewing:                         {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
+	EventIdentityRenewing:                         {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleSelectedRenewalEventSchemaVersion: true},
 	EventIdentityRenewed:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true, LifecycleCompletedSideEffectEventSchemaVersion: true},
 	EventIdentityRenewalFailed:                    {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleRenewalFailureRefEventSchemaVersion: true},
 	EventIdentityRenewalRecovered:                 {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true},
@@ -11985,6 +11989,9 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 	hasApproval := pl.Approval != nil
 	hasIssuance := pl.Issuance != nil
 	schemaVersion := schemaVersionOf(e)
+	if (schemaVersion == LifecycleSelectedRenewalEventSchemaVersion) != (pl.SelectedRenewal != nil) {
+		return fmt.Errorf("projections: %s selected renewal payload/schema mismatch", e.Type)
+	}
 	if !IsKeyCompromiseLifecycleVersion(schemaVersion) && pl.CompromiseContainment != nil {
 		return fmt.Errorf("projections: %s compromise containment payload/schema mismatch", e.Type)
 	}
@@ -12032,6 +12039,17 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 			return fmt.Errorf("projections: %s renewal-failure alert job is not a reference for this tenant", e.Type)
 		}
 		return nil
+	case LifecycleSelectedRenewalEventSchemaVersion:
+		ref, err := pl.SelectedRenewal.EvidenceRef()
+		if err != nil || hasIssuance || pl.To != "renewing" || (pl.From != "deployed" && pl.From != "renewal_failed") || e.Type != EventIdentityRenewing || pl.IdempotencyKey == "" || pl.IdentityID == "" || pl.SubjectCSRPEM != "" || pl.SideEffect == nil || pl.SideEffect.Destination != "ca.renew" || len(pl.SideEffect.Payload) != 0 || pl.SideEffect.IdempotencyKey != lifecycleApprovalOutboxKey(e.ID, pl.IdempotencyKey) || pl.SelectedRenewal.ApprovalRequired != hasApproval {
+			return fmt.Errorf("projections: invalid inventory-selected renewal")
+		}
+		if !hasApproval {
+			return nil
+		}
+		if !slices.Contains(pl.Approval.EvidenceRefs, ref) {
+			return fmt.Errorf("projections: approval did not cover the selected renewal")
+		}
 	case LifecycleApprovalEventSchemaVersion:
 		if !hasApproval || hasIssuance {
 			return fmt.Errorf("projections: %s approval payload/schema mismatch", e.Type)
@@ -12138,7 +12156,7 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 // name stays source-compatible; boot reconciliation uses it before deriving an
 // outbox command from retained history.
 func ValidateLifecycleApprovalEvent(e events.Event) error {
-	if schemaVersionOf(e) != LifecycleApprovalEventSchemaVersion &&
+	if schemaVersionOf(e) != LifecycleSelectedRenewalEventSchemaVersion && schemaVersionOf(e) != LifecycleApprovalEventSchemaVersion &&
 		schemaVersionOf(e) != LifecycleIssuanceEventSchemaVersion &&
 		schemaVersionOf(e) != LifecycleOwnershipReadinessEventSchemaVersion &&
 		schemaVersionOf(e) != LifecycleCompletedSideEffectEventSchemaVersion &&
@@ -12165,6 +12183,8 @@ func lifecycleApprovalEdge(from, to string) (eventType, action, destination stri
 	switch {
 	case from == "requested" && to == "issued":
 		return EventIdentityIssued, "issue", "ca.issue", true
+	case (from == "deployed" || from == "renewal_failed") && to == "renewing":
+		return EventIdentityRenewing, "issue", "ca.renew", true
 	case from == "issued" && to == "revoked":
 		return EventIdentityRevoked, "revoke", "revocation.publish", true
 	case from == "deployed" && to == "revoked":

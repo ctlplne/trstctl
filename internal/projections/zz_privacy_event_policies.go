@@ -1439,6 +1439,11 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleSideEffectEventSchemaVersion}] = identityTransitionV3
 		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleApprovalEventSchemaVersion}] = identityTransitionV4
 	}
+	selectedRenewalRules := append([]events.PrivacyFieldRule(nil), identityTransitionV4.Rules...)
+	for _, path := range []string{"certificate_id", "fingerprint", "owner_id", "target_id", "target_revision", "issuer_source", "issuer_id", "identity_digest", "approval_required", "profile/profile_name", "profile/profile_id", "profile/profile_version", "profile/profile_spec_digest", "profile/requested_ttl_seconds", "profile/effective_ttl_seconds"} {
+		selectedRenewalRules = append(selectedRenewalRules, privacyRule("/origin/"+path, opaque))
+	}
+	policies[privacyEventPolicyKey{EventType: EventIdentityRenewing, Version: LifecycleSelectedRenewalEventSchemaVersion}] = privacyRules(selectedRenewalRules...)
 	policies[privacyEventPolicyKey{EventType: EventIdentityIssued, Version: LifecycleIssuanceEventSchemaVersion}] = identityTransitionV5
 	policies[privacyEventPolicyKey{EventType: EventIdentityRevoked, Version: LifecycleKeyCompromiseEventSchemaVersion}] = identityTransitionV8
 	addCACeremonyPrivacyPolicies(policies)
@@ -1690,6 +1695,12 @@ type privacyIdentityTransitionEffectV3 struct {
 type privacyIdentityTransitionV4 struct {
 	privacyIdentityTransitionV3
 	Approval *store.OperationApprovalUse `json:"approval"`
+}
+
+type privacySelectedRenewal struct {
+	privacyIdentityTransitionV3
+	Approval *store.OperationApprovalUse       `json:"approval,omitempty"`
+	Origin   *store.ReviewedCertificateRenewal `json:"origin"`
 }
 
 type privacyIdentityTransitionV5 struct {
@@ -2058,6 +2069,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		shapes[privacyEventPolicyKey{EventType: eventType, Version: LifecycleSideEffectEventSchemaVersion}] = privacyPayloadShape[privacyIdentityTransitionV3]()
 		shapes[privacyEventPolicyKey{EventType: eventType, Version: LifecycleApprovalEventSchemaVersion}] = privacyPayloadShape[privacyIdentityTransitionV4]()
 	}
+	shapes[privacyEventPolicyKey{EventType: EventIdentityRenewing, Version: LifecycleSelectedRenewalEventSchemaVersion}] = privacyPayloadShape[privacySelectedRenewal]()
 	shapes[privacyEventPolicyKey{EventType: EventIdentityIssued, Version: LifecycleIssuanceEventSchemaVersion}] = privacyPayloadShape[privacyIdentityTransitionV5]()
 	shapes[privacyEventPolicyKey{EventType: EventIdentityRevoked, Version: LifecycleKeyCompromiseEventSchemaVersion}] = privacyPayloadShape[privacyIdentityTransitionV8]()
 	for _, eventType := range []string{EventIdentityDeployed, EventIdentityRenewed, EventIdentityRenewalRecovered} {

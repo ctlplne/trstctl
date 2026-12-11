@@ -1,1 +1,0 @@
-import{h as s,t}from"./schemas-DM_KbGGh.js";function r(r){return s(t,r)}export{r as t};

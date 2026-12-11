@@ -49,7 +49,7 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 		}}
 	})
 	tok := seedScopedToken(t, h.store, h.tenant, "owners:read", "owners:write", "identities:read", "identities:write",
-		"certs:read", "certs:write", "certs:issue", "certs:revoke", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read")
+		"issuers:read", "profiles:read", "certs:read", "certs:write", "certs:issue", "certs:revoke", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read")
 	post := func(path, key string, body any) map[string]any {
 		t.Helper()
 		status, raw := secretsReqKey(t, h, http.MethodPost, path, tok, key, body)
@@ -196,6 +196,42 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 		}
 		check("after renewal " + string(rune('0'+round)))
 	}
+
+	t.Run("operator renews only the reviewed certificate at its named target", func(t *testing.T) {
+		leaf := view("before selected renewal")["certificate"].(map[string]any)
+		path := "/api/v1/identities/" + identityID + "/transitions"
+		body := map[string]any{"to": "renewing", "reason": "reviewed inventory renewal", "selected_certificate_id": active[0].ID}
+		status, _ := secretsReqKey(t, h, http.MethodPost, path+"/preview", tok, "", body)
+		if status != http.StatusConflict {
+			t.Fatalf("preview of a superseded predecessor returned HTTP %d", status)
+		}
+		body["selected_certificate_id"] = leaf["id"]
+		plan := post(path+"/preview", "", body)
+		selected, ok := plan["selected_renewal"].(map[string]any)
+		if !ok || selected["fingerprint"] != leaf["fingerprint"] || selected["target_id"] != target["id"] || selected["issuer_id"] != "a244-digicert" {
+			t.Fatalf("renewal preview did not bind the selected predecessor, issuer and destination: %v", selected)
+		}
+		body["expected_version"] = plan["expected_version"]
+		body["preview_fingerprint"] = strings.Repeat("0", 64)
+		status, _ = secretsReqKey(t, h, http.MethodPost, path, tok, "a244-changed-selection", body)
+		if status != http.StatusConflict {
+			t.Fatalf("changed review returned HTTP %d", status)
+		}
+		body["preview_fingerprint"] = plan["request_fingerprint"]
+		post(path, "a244-selected-renewal", body)
+		if err := h.srv.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		check("after the selected renewal")
+		post(path, "a244-selected-renewal", body)
+		if err := h.srv.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		current := view("after retry")["certificate"].(map[string]any)
+		if current["fingerprint"] == leaf["fingerprint"] || !serials[current["serial"].(string)] {
+			t.Fatal("retry of the same selected renewal produced another successor")
+		}
+	})
 
 	// The inventory lists the state too.
 	listed := func() string {

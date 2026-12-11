@@ -29,6 +29,32 @@ export const messages = {
     description: "Inventory export receipt.",
   },
   "certificates.selectionExportError": { defaultMessage: "Could not download the selected certificates.", description: "Inventory export failure." },
+  "certificates.selectedRenewalReviewRequest": {
+    defaultMessage: "Open approval request {id}",
+    description: "Independent approval for a reviewed certificate renewal.",
+  },
+  "certificates.selectedRenewalReview": { defaultMessage: "Review renewal and deployment", description: "Selected certificate renewal review." },
+  "certificates.selectedRenewalLoading": {
+    defaultMessage: "Checking the selected certificates and their current routes…",
+    description: "Selected certificate renewal loading.",
+  },
+  "certificates.selectedRenewalIneligible": {
+    defaultMessage: "Select an active certificate with one managed identity that is deployed or has a failed renewal.",
+    description: "Selected certificate renewal ineligible.",
+  },
+  "certificates.selectedRenewalChanged": {
+    defaultMessage: "The selected certificate or its route changed. Open the current inventory and review it again.",
+    description: "Selected certificate renewal changed.",
+  },
+  "certificates.selectedRenewalRoute": { defaultMessage: "Issuer {issuer} · Destination {target}", description: "Selected certificate renewal route." },
+  "certificates.selectedRenewalNoTarget": { defaultMessage: "No deployment target", description: "Selected certificate renewal notarget." },
+  "certificates.selectedRenewalApproval": { defaultMessage: "Independent approval is required.", description: "Selected certificate renewal approval." },
+  "certificates.selectedRenewalQueued": {
+    defaultMessage: "Renewal accepted. Follow the identity for the new certificate and delivery receipt.",
+    description: "Selected certificate renewal queued.",
+  },
+  "certificates.selectedRenewalApply": { defaultMessage: "Submit reviewed renewals", description: "Selected certificate renewal apply." },
+
   "certHandoff.sourceNameRemoved": {
     defaultMessage: "Name removed. Choose its replacement before handoff.",
     description: "Privacy erasure removed an external display name while preserving the need for an explicit assignment.",

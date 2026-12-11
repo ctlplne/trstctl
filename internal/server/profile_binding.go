@@ -48,6 +48,9 @@ func (d *issuanceDispatcher) recoveryLeafProfile(ctx context.Context, tenantID s
 // days. This does not reuse the predecessor's approval or change admission rules.
 // Both requester-held and legacy control-plane renewals use the same binding.
 func (d *issuanceDispatcher) renewalIssuanceBinding(ctx context.Context, tenantID, identityID string, trigger transitionTrigger) (*store.OperationApprovalIssuanceBinding, error) {
+	if trigger.SelectedRenewal != nil {
+		return &trigger.SelectedRenewal.Profile, nil
+	}
 	binding, err := issuanceBindingForTrigger(trigger)
 	if err != nil || binding != nil {
 		return binding, err

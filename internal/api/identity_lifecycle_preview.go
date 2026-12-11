@@ -17,29 +17,30 @@ import (
 )
 
 type identityLifecyclePreviewResponse struct {
-	Capability             string   `json:"capability"`
-	Ready                  bool     `json:"ready"`
-	IdentityID             string   `json:"identity_id"`
-	IdentityName           string   `json:"identity_name"`
-	IdentityKind           string   `json:"identity_kind"`
-	OwnerID                string   `json:"owner_id"`
-	OwnerName              string   `json:"owner_name,omitempty"`
-	From                   string   `json:"from"`
-	To                     string   `json:"to"`
-	ExpectedVersion        uint64   `json:"expected_version"`
-	EventType              string   `json:"event_type"`
-	SideEffect             bool     `json:"side_effect"`
-	SideEffectDestination  string   `json:"side_effect_destination,omitempty"`
-	RequestFingerprint     string   `json:"request_fingerprint"`
-	RequiredPermission     string   `json:"required_permission"`
-	Prerequisites          []string `json:"prerequisites"`
-	PreviewWrites          []string `json:"preview_writes"`
-	PreviewExternalEffects []string `json:"preview_external_effects"`
-	ExecutionWrites        []string `json:"execution_writes"`
-	ExecutionEffects       []string `json:"execution_external_effects"`
-	VerificationSteps      []string `json:"verification_steps"`
-	Warnings               []string `json:"warnings"`
-	Guidance               string   `json:"guidance"`
+	SelectedRenewal        *store.ReviewedCertificateRenewal `json:"selected_renewal,omitempty"`
+	Capability             string                            `json:"capability"`
+	Ready                  bool                              `json:"ready"`
+	IdentityID             string                            `json:"identity_id"`
+	IdentityName           string                            `json:"identity_name"`
+	IdentityKind           string                            `json:"identity_kind"`
+	OwnerID                string                            `json:"owner_id"`
+	OwnerName              string                            `json:"owner_name,omitempty"`
+	From                   string                            `json:"from"`
+	To                     string                            `json:"to"`
+	ExpectedVersion        uint64                            `json:"expected_version"`
+	EventType              string                            `json:"event_type"`
+	SideEffect             bool                              `json:"side_effect"`
+	SideEffectDestination  string                            `json:"side_effect_destination,omitempty"`
+	RequestFingerprint     string                            `json:"request_fingerprint"`
+	RequiredPermission     string                            `json:"required_permission"`
+	Prerequisites          []string                          `json:"prerequisites"`
+	PreviewWrites          []string                          `json:"preview_writes"`
+	PreviewExternalEffects []string                          `json:"preview_external_effects"`
+	ExecutionWrites        []string                          `json:"execution_writes"`
+	ExecutionEffects       []string                          `json:"execution_external_effects"`
+	VerificationSteps      []string                          `json:"verification_steps"`
+	Warnings               []string                          `json:"warnings"`
+	Guidance               string                            `json:"guidance"`
 	// KeygenRefused says the issuance needs a requester key: the tenant has
 	// control-plane key generation off and nothing else would supply one.
 	KeygenRefused bool `json:"keygen_refused,omitempty"`
@@ -99,6 +100,15 @@ func lifecyclePreviewAPIError(err error) error {
 	return err
 }
 
+func selectedRenewalReadPermissions(ctx context.Context, tenantID string) error {
+	for _, perm := range []authz.Permission{authz.CertsRead, authz.IdentitiesRead, authz.IssuersRead, authz.ProfilesRead, authz.ConnectorsRead} {
+		if !applicationSectionAllowed(ctx, tenantID, perm) {
+			return errStatus(http.StatusForbidden, "reviewing this renewal requires "+string(perm))
+		}
+	}
+	return nil
+}
+
 // previewIdentityTransition is a POST-shaped read because the proposed target,
 // reason, and optional public CSR live in a structured body. It emits no event,
 // writes no projection, enqueues no outbox intent, and contacts no signer or
@@ -114,6 +124,12 @@ func (a *API) previewIdentityTransition(w http.ResponseWriter, r *http.Request) 
 	if err := decodeJSON(r, &req); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
+	}
+	if req.SelectedCertificateID != "" {
+		if err := a.checkReviewedAccount(r); err != nil {
+			a.writeError(w, err)
+			return
+		}
 	}
 	plan, err := a.identityTransitionPlan(r.Context(), tenantID, r.PathValue("id"), req)
 	if err != nil {
@@ -193,17 +209,39 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	}
 	destination, sideEffect := orchestrator.SideEffectFor(orchestrator.State(identity.Status), to)
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	var selection *store.ReviewedCertificateRenewal
+	if req.SelectedCertificateID != "" {
+		if err := selectedRenewalReadPermissions(ctx, tenantID); err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if _, paused := orchestrator.RenewalPausedTarget(identity); paused {
+			return identityLifecyclePreviewResponse{}, errStatus(http.StatusConflict, "this destination is paused after rollback; review the live certificate before resuming renewal")
+		}
+		route, err := a.store.ReviewCertificateRenewal(ctx, tenantID, identity, req.SelectedCertificateID)
+		if err != nil {
+			if errors.Is(err, store.ErrApprovalDrifted) {
+				return identityLifecyclePreviewResponse{}, errWithStatus(http.StatusConflict, err)
+			}
+			return identityLifecyclePreviewResponse{}, err
+		}
+		profile, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		selection = &store.ReviewedCertificateRenewal{CertificateRenewalSelection: route, Profile: *profile.IssuanceBinding(), ApprovalRequired: a.gate.RequireApproval || profile.RequiresApproval}
+	}
 	fingerprintBody, err := json.Marshal(struct {
-		Domain          string `json:"domain"`
-		TenantID        string `json:"tenant_id"`
-		Requester       string `json:"requester"`
-		IdentityID      string `json:"identity_id"`
-		ExpectedVersion uint64 `json:"expected_version"`
-		To              string `json:"to"`
-		Reason          string `json:"reason"`
-		CSRDigest       string `json:"csr_digest,omitempty"`
+		Selection       *store.ReviewedCertificateRenewal `json:"selection,omitempty"`
+		Domain          string                            `json:"domain"`
+		TenantID        string                            `json:"tenant_id"`
+		Requester       string                            `json:"requester"`
+		IdentityID      string                            `json:"identity_id"`
+		ExpectedVersion uint64                            `json:"expected_version"`
+		To              string                            `json:"to"`
+		Reason          string                            `json:"reason"`
+		CSRDigest       string                            `json:"csr_digest,omitempty"`
 	}{
-		Domain: "trstctl.api.identity-lifecycle-preview.v2", TenantID: tenantID, Requester: principal.Subject,
+		Selection: selection, Domain: "trstctl.api.identity-lifecycle-preview.v2", TenantID: tenantID, Requester: principal.Subject,
 		IdentityID: id, ExpectedVersion: version, To: req.To, Reason: req.Reason,
 		CSRDigest: crypto.SHA256Hex([]byte(csrPEM)),
 	})
@@ -211,7 +249,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		return identityLifecyclePreviewResponse{}, err
 	}
 	plan := identityLifecyclePreviewResponse{
-		Capability: "nhi_lifecycle_transition", Ready: true,
+		SelectedRenewal: selection, Capability: "nhi_lifecycle_transition", Ready: true,
 		IdentityID: id, IdentityName: identity.Name, IdentityKind: string(identity.Kind),
 		OwnerID: identity.OwnerID, OwnerName: owner.Name,
 		From: identity.Status, To: req.To, ExpectedVersion: version, EventType: eventType,

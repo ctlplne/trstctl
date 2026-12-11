@@ -31167,6 +31167,79 @@
           "required_permission": {
             "type": "string"
           },
+          "selected_renewal": {
+            "properties": {
+              "approval_required": {
+                "type": "boolean"
+              },
+              "certificate_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "fingerprint": {
+                "type": "string"
+              },
+              "identity_digest": {
+                "type": "string"
+              },
+              "issuer_id": {
+                "type": "string"
+              },
+              "issuer_source": {
+                "type": "string"
+              },
+              "owner_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "profile": {
+                "properties": {
+                  "effective_ttl_seconds": {
+                    "type": "integer"
+                  },
+                  "profile_id": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "profile_name": {
+                    "type": "string"
+                  },
+                  "profile_spec_digest": {
+                    "type": "string"
+                  },
+                  "profile_version": {
+                    "type": "integer"
+                  },
+                  "requested_ttl_seconds": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "requested_ttl_seconds",
+                  "effective_ttl_seconds"
+                ],
+                "type": "object"
+              },
+              "target_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "target_revision": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "certificate_id",
+              "fingerprint",
+              "owner_id",
+              "issuer_source",
+              "issuer_id",
+              "identity_digest",
+              "approval_required",
+              "profile"
+            ],
+            "type": "object"
+          },
           "side_effect": {
             "type": "boolean"
           },
@@ -65105,7 +65178,16 @@
           "expected_version": {
             "type": "integer"
           },
+          "preview_fingerprint": {
+            "description": "Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision.",
+            "type": "string"
+          },
           "reason": {
+            "type": "string"
+          },
+          "selected_certificate_id": {
+            "description": "Exact active certificate to renew through its recorded identity and destination. Preview before executing.",
+            "format": "uuid",
             "type": "string"
           },
           "subject_csr_pem": {

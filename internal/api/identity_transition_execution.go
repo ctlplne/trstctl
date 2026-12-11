@@ -61,7 +61,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			}
 			recovered, recoverErr := a.replayConsumedIdentityTransition(ctx, tenantID, id,
 				principal.Subject, state, req.Reason, idempotencyKey, csrPEM,
-				idempotencyKeyDigest, subjectCSRDigest)
+				idempotencyKeyDigest, subjectCSRDigest, req)
 			if recoverErr != nil {
 				return 0, nil, approvalAPIError(recoverErr)
 			}
@@ -82,6 +82,18 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 		return 0, nil, lifecyclePreviewAPIError(orchestrator.ErrStaleLifecyclePreview)
 	}
 	gate := a.gate
+	var selected *store.ReviewedCertificateRenewal
+	if req.SelectedCertificateID != "" {
+		plan, err := a.identityTransitionPlan(ctx, tenantID, id, req)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !plan.Ready || req.ExpectedVersion == nil || plan.ExpectedVersion != *req.ExpectedVersion || req.PreviewFingerprint == "" || req.PreviewFingerprint != plan.RequestFingerprint {
+			return 0, nil, errStatus(http.StatusConflict, "the selected renewal needs a fresh review of this certificate, account and destination")
+		}
+		selected = plan.SelectedRenewal
+		req.reviewedIdentity = &identity
+	}
 	var profileReq orchestrator.ProfileApprovalRequirement
 	if (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) && a.orch != nil {
 		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile)
@@ -120,6 +132,16 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	evidenceRefs, err := identityTransitionApprovalEvidence(idempotencyKeyDigest, subjectCSRDigest, gate.Profile, issuanceBinding)
 	if err != nil {
 		return 0, nil, err
+	}
+	if selected != nil {
+		if selected.Profile != *profileReq.IssuanceBinding() || selected.ApprovalRequired != gate.RequireApproval {
+			return 0, nil, errStatus(http.StatusConflict, "renewal policy changed during review")
+		}
+		ref, err := selected.EvidenceRef()
+		if err != nil {
+			return 0, nil, err
+		}
+		evidenceRefs = append(evidenceRefs, ref, selectedRenewalRequestEvidence(req))
 	}
 	if req.reviewedIdentity != nil {
 		raw, err := json.Marshal(req.reviewedIdentity)
@@ -178,7 +200,16 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	start := time.Now()
 	var terr error
 	var containmentReceipt store.ConnectorDeliveryReceipt
-	if req.compromise != nil {
+	if selected != nil {
+		var use *store.OperationApprovalUse
+		if authority != nil {
+			use = &store.OperationApprovalUse{RequestID: authority.RequestID, IntentDigest: authority.IntentDigest, Requester: authority.Requester,
+				ResourceKind: authority.ResourceKind, ResourceID: authority.ResourceID, Action: authority.Action, FromState: authority.FromState,
+				ToState: authority.ToState, TargetVersion: authority.TargetVersion, RequiredApprovals: authority.RequiredApprovals, Reason: authority.Reason,
+				EvidenceRefs: append([]string(nil), authority.EvidenceRefs...), Issuance: authority.Issuance}
+		}
+		terr = a.orch.RenewReviewedCertificate(ctx, tenantID, identity, req.Reason, idempotencyKey, req.ExpectedVersion, selected, use)
+	} else if req.compromise != nil {
 		if authority != nil {
 			containmentReceipt, terr = a.orch.TransitionKeyCompromiseWithApproval(ctx,
 				tenantID, id, idempotencyKey, req.ExpectedVersion, *req.compromise,

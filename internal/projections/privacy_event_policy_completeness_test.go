@@ -251,6 +251,8 @@ func TestShortSubjectDoesNotCollideWithOpaqueKnownSchemaValues(t *testing.T) {
 					data = []byte(mustPrivacyFixtureJSON(t, privacyIdentityTransitionV2{privacyIdentityTransitionV1: privacyIdentityTransitionV1{IdentityID: "identity", From: "issued", To: "deployed"}, IdempotencyKey: "stable"}))
 				case LifecycleSideEffectEventSchemaVersion, LifecycleRenewalFailureRefEventSchemaVersion:
 					data = []byte(mustPrivacyFixtureJSON(t, privacyIdentityTransitionV3{privacyIdentityTransitionV2: privacyIdentityTransitionV2{privacyIdentityTransitionV1: privacyIdentityTransitionV1{IdentityID: "identity", From: "issued", To: "deployed"}}}))
+				case LifecycleSelectedRenewalEventSchemaVersion:
+					data = []byte(completePrivacyFixture[privacySelectedRenewal](t, `{"identity_id":"identity-a","from":"deployed","to":"renewing","idempotency_key":"stable-key","origin":{"certificate_id":"certificate-a","fingerprint":"aa4a","owner_id":"ca","issuer_source":"ca","issuer_id":"ca","identity_digest":"aa4a","profile":{"requested_ttl_seconds":3600,"effective_ttl_seconds":3600}}}`))
 				case LifecycleApprovalEventSchemaVersion:
 					data = []byte(mustPrivacyFixtureJSON(t, privacyIdentityTransitionV4{privacyIdentityTransitionV3: privacyIdentityTransitionV3{privacyIdentityTransitionV2: privacyIdentityTransitionV2{privacyIdentityTransitionV1: privacyIdentityTransitionV1{IdentityID: "identity", From: "issued", To: "deployed"}}}, Approval: &store.OperationApprovalUse{}}))
 				case LifecycleIssuanceEventSchemaVersion:
@@ -602,6 +604,9 @@ func TestCatalogedPersonalDataEventPathsRewriteAndStillDecode(t *testing.T) {
 			case LifecycleSideEffectEventSchemaVersion:
 				data = completePrivacyFixture[privacyIdentityTransitionV3](t,
 					`{"identity_id":"identity-a","from":"active","to":"revoked","reason":"requested by privacy-policy-subject","idempotency_key":"stable-key"}`)
+			case LifecycleSelectedRenewalEventSchemaVersion:
+				data = completePrivacyFixture[privacySelectedRenewal](t, `{"identity_id":"identity-a","from":"deployed","to":"renewing","reason":"requested by privacy-policy-subject","idempotency_key":"stable-key","origin":{"certificate_id":"certificate-a","fingerprint":"aa4a","owner_id":"owner-a","issuer_source":"external","issuer_id":"ca","identity_digest":"aa4a","profile":{"requested_ttl_seconds":3600,"effective_ttl_seconds":3600}}}`)
+				want = append(want, `"fingerprint":"aa4a"`)
 			case LifecycleApprovalEventSchemaVersion:
 				data = completePrivacyFixture[privacyIdentityTransitionV4](t,
 					`{"identity_id":"identity-a","from":"active","to":"revoked","reason":"requested by privacy-policy-subject","idempotency_key":"stable-key","approval":{"request_id":"request-a","intent_digest":"aa4a","requester":"privacy-policy-subject","resource_kind":"identity","resource_id":"identity-a","action":"revoke","from_state":"active","to_state":"revoked","target_version":1,"required_approvals":1,"reason":"approved for privacy-policy-subject","evidence_refs":["privacy-policy-subject"]}}`)

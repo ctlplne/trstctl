@@ -27,6 +27,7 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
+import { CertificateRenewalReview } from "./certificates/CertificateRenewalReview";
 import { Button } from "@/components/ui/button";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
@@ -590,7 +591,9 @@ function CertificateWorkspace() {
   const [notifications, setNotifications] = useState<Notification[] | null>(null);
   const [notificationChannels, setNotificationChannels] = useState<NotificationChannel[] | null>(null);
   const [notificationRoutingPolicies, setNotificationRoutingPolicies] = useState<NotificationRoutingPolicy[] | null>(null);
-  const [renewingIds, setRenewingIds] = useState<Set<string>>(() => new Set());
+  const [renewalSelection, setRenewalSelection] = useState<string[]>([]);
+  const [reviewedDetail, setReviewedDetail] = useState<Certificate | null>(null);
+  const renewingIds = useMemo(() => new Set(renewalSelection), [renewalSelection]);
   const healthQuery = useApiQuery<CertificateHealthDashboard | null>(
     ["certificate-health", user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
     async ({ signal }) => (await api.certificateHealth(signal)) ?? null,
@@ -632,6 +635,8 @@ function CertificateWorkspace() {
   useEffect(() => {
     setSelectedIds(new Set());
     setAssignmentIDs([]);
+    setRenewalSelection([]);
+    setReviewedDetail(null);
   }, [grantScope, query, expiry, limit, issuerFilter, profileFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
   const [bulkRevokeOpen, setBulkRevokeOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
@@ -890,32 +895,6 @@ function CertificateWorkspace() {
 
   const ownerByID = useMemo(() => new Map(owners.map((owner) => [owner.id, owner])), [owners]);
 
-  /** startRenew advances the MANAGING IDENTITY to `renewing` (the same
-   * idempotent transition the Identities page uses), so the expiring-certs
-   * worklist can finish Job 1 without a page hop (S-N1 / DA-05). */
-  async function startRenew(certificate: Certificate, identity: Identity) {
-    setRenewingIds((current) => new Set(current).add(certificate.id));
-    try {
-      const updated = await api.transitionIdentity(identity.id, "renewing", `renew requested from certificate inventory (${certificate.subject})`);
-      setIdentities((current) => current.map((item) => (item.id === updated.id ? updated : item)));
-      toast({
-        title: t("certificates.lifecycle.renewStarted"),
-        description: `${identity.name} is now renewing; track progress on Identities.`,
-      });
-    } catch (err) {
-      toast({
-        kind: "error",
-        title: t("certificates.lifecycle.renewFailed"),
-        description: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setRenewingIds((current) => {
-        const next = new Set(current);
-        next.delete(certificate.id);
-        return next;
-      });
-    }
-  }
   const issuerOptions = useMemo(
     () =>
       uniqueOptions(
@@ -949,11 +928,10 @@ function CertificateWorkspace() {
         lifecycleColumn({
           identities,
           renewingIds,
-          onRenew: (c, i) => void startRenew(c, i),
+          onRenew: (c) => setRenewalSelection([c.id]),
           replaceLabel: t("certificates.lifecycle.replaceViaRequest"),
         }),
       ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- startRenew is stable per render semantics used across this page
     [ownerByID, identities, renewingIds, t, formatDate],
   );
 
@@ -1226,6 +1204,17 @@ function CertificateWorkspace() {
                 {user && hasPermission(user, "certs:read") && (
                   <CertificateSelectionExport key={JSON.stringify([...selectedIds])} ids={[...selectedIds]} account={user} />
                 )}
+                {user && hasPermission(user, "identities:write") && hasPermission(user, "certs:issue") && (
+                  <Button
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                    disabled={selectedIds.size === 0 || selectedIds.size > 100}
+                    onClick={() => setRenewalSelection([...selectedIds])}
+                  >
+                    {t("certificates.selectedRenewalReview")}
+                  </Button>
+                )}
                 {canAssignOwner && (
                   <Button
                     type="button"
@@ -1417,6 +1406,20 @@ function CertificateWorkspace() {
         </>
       }
 
+      {user && renewalSelection.length > 0 && (
+        <CertificateRenewalReview
+          key={JSON.stringify([user.tenant_id, user.subject, user.permissions, renewalSelection])}
+          ids={renewalSelection}
+          certificates={reviewedDetail ? [reviewedDetail, ...certificates] : certificates}
+          identities={identities}
+          account={user}
+          onClose={() => {
+            setRenewalSelection([]);
+            setReviewedDetail(null);
+          }}
+          onAccepted={(updated) => setIdentities((current) => current.map((item) => (item.id === updated.id ? updated : item)))}
+        />
+      )}
       {canAssignOwner && assignmentIDs.length > 0 && (
         <OwnershipAssignmentDialog
           inventoryIDs={assignmentIDs}
@@ -1701,7 +1704,11 @@ function CertificateWorkspace() {
                           variant="outline"
                           disabled={busy}
                           aria-label={translateNow("source.renew.value1.c52ad584ec", { value1: certificateCN(detail.subject) || detail.subject })}
-                          onClick={() => void startRenew(detail, identity)}
+                          onClick={() => {
+                            setReviewedDetail(detail);
+                            setRenewalSelection([detail.id]);
+                            closeDetail();
+                          }}
                         >
                           {busy ? translateNow("source.renewing.81caaaa0e6") : translateNow("source.renew.now.905758c33c")}
                         </Button>

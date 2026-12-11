@@ -211,9 +211,11 @@ export function mutate<T>(
   body?: unknown,
   idempotencyKey = newIdempotencyKey(),
   reviewedBy?: { tenant_id: string; subject: string },
+  signal?: AbortSignal,
 ): Promise<T> {
   return req<T>(path, {
     method,
+    signal,
     headers: {
       "Content-Type": "application/json",
       "Idempotency-Key": idempotencyKey,

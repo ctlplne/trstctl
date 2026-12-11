@@ -395,6 +395,17 @@ func (o *Orchestrator) TransitionWithSubjectCSRAtIdentitySnapshot(ctx context.Co
 	return o.transition(ctx, tenantID, identityID, to, reason, nil, idempotencyKey, strings.TrimSpace(csrPEM), nil, nil, issuance, expectedVersion, "", transitionOptions{reviewed: []*store.Identity{reviewed}})
 }
 
+// RenewReviewedCertificate uses the ordinary policy-authorized lifecycle event.
+func (o *Orchestrator) RenewReviewedCertificate(ctx context.Context, tenantID string, identity store.Identity, reason, key string, version *uint64, selection *store.ReviewedCertificateRenewal, approval *store.OperationApprovalUse) error {
+	if selection == nil || version == nil || key == "" {
+		return ErrStaleLifecyclePreview
+	}
+	if _, err := selection.EvidenceRef(); err != nil {
+		return err
+	}
+	return o.transition(ctx, tenantID, identity.ID, StateRenewing, reason, nil, key, "", nil, approval, nil, version, "", transitionOptions{reviewed: []*store.Identity{&identity}, selectedRenewal: selection})
+}
+
 // TransitionWithSubjectCSRAndApproval is the served dual-control path. The exact
 // request/digest authority is embedded in the lifecycle event; its projection
 // consumes that authority in the same PostgreSQL transaction as the status and
@@ -433,6 +444,7 @@ func (o *Orchestrator) TransitionWithSideEffectPayloadTransform(ctx context.Cont
 }
 
 type transitionOptions struct {
+	selectedRenewal  *store.ReviewedCertificateRenewal
 	reviewed         []*store.Identity
 	renewalAttempt   *store.RenewalAttempt
 	compromise       *EndpointContainmentRequest
@@ -649,7 +661,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		sideEffectKey = transitionOutboxIdempotencyKey(eventID, idempotencyKey)
 		schemaVersion = projections.LifecycleSideEffectEventSchemaVersion
 	}
-	basePayload := transitionPayload{IdentityID: identityID, From: from, To: to, Reason: reason, IdempotencyKey: idempotencyKey, SubjectCSRPEM: subjectCSRPEM, Approval: approval, Issuance: issuance, OwnershipReadiness: ownershipReadiness}
+	basePayload := transitionPayload{SelectedRenewal: option.selectedRenewal, IdentityID: identityID, From: from, To: to, Reason: reason, IdempotencyKey: idempotencyKey, SubjectCSRPEM: subjectCSRPEM, Approval: approval, Issuance: issuance, OwnershipReadiness: ownershipReadiness}
 	terminalRequestBinding := ""
 	if terminal {
 		boundRequest, err := json.Marshal(struct {
@@ -676,6 +688,9 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 	}
 	if ownershipReadiness != nil {
 		schemaVersion = projections.LifecycleOwnershipReadinessEventSchemaVersion
+	}
+	if option.selectedRenewal != nil {
+		schemaVersion = projections.LifecycleSelectedRenewalEventSchemaVersion
 	}
 	if sideEffectCompleted {
 		schemaVersion = projections.LifecycleCompletedSideEffectEventSchemaVersion
@@ -747,7 +762,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 	}
 	if hasSideEffect {
 		replayPayload := append([]byte(nil), outboxPayload...)
-		if sideEffectCompleted || approval != nil || issuance != nil || compromise != nil || (ownershipReadiness != nil && len(sideEffectPayload) == 0) {
+		if sideEffectCompleted || approval != nil || issuance != nil || compromise != nil || option.selectedRenewal != nil || (ownershipReadiness != nil && len(sideEffectPayload) == 0) {
 			// V4 approval, v5 issuance, and v6 ownership-readiness events have one command body, not an
 			// opaque base64 copy inside themselves. An ownership-ready transition
 			// with an EXPLICIT side-effect body is different: its transformed body
@@ -783,6 +798,11 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 			locked, version, err := o.store.IdentityApprovalTargetTx(ctx, tx, tenantID, identityID, true)
 			if err != nil {
 				return err
+			}
+			if option.selectedRenewal != nil {
+				if err := o.store.ValidateSelectedRenewalTx(ctx, tx, tenantID, locked, *option.selectedRenewal); err != nil {
+					return err
+				}
 			}
 			if compromise == nil && KeyCompromiseNeedsContainment(locked, to, reason) {
 				return ErrKeyCompromiseContainmentRequired
@@ -1148,7 +1168,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 	}
 	profileBound := approval != nil && approval.Issuance != nil && approval.Issuance.ProfileID != ""
 	profileBound = profileBound || issuance != nil && issuance.ProfileID != ""
-	if profileBound || ownershipReadiness != nil {
+	if profileBound || ownershipReadiness != nil || option.selectedRenewal != nil {
 		// Profile writes already use this cross-replica lock. Taking it around
 		// validation+append makes event order agree with the active profile or
 		// ownership revision we observed. Either the authority update wins and this
@@ -1204,7 +1224,7 @@ func validateRetainedLifecycleApprovalEvent(
 	expectedType, ok := EventTypeFor(State(approval.FromState), State(approval.ToState))
 	if !ok || State(approval.ToState) != to || event.ID != approvalExecutionEventID(tenantID, approval) ||
 		event.Type != expectedType || event.TenantID != tenantID ||
-		(event.SchemaVersion != projections.LifecycleApprovalEventSchemaVersion &&
+		(event.SchemaVersion != projections.LifecycleApprovalEventSchemaVersion && event.SchemaVersion != projections.LifecycleSelectedRenewalEventSchemaVersion &&
 			!projections.IsKeyCompromiseLifecycleVersion(event.SchemaVersion)) || event.Sequence == 0 {
 		return store.ErrApprovalDrifted
 	}
@@ -2467,7 +2487,7 @@ func lifecycleOutboxIntentFromEvent(ev events.Event, pl transitionPayload, dest 
 		return "", nil, fmt.Errorf("orchestrator: reconcile %s (seq %d): side_effect idempotency key is not event-derived", ev.Type, ev.Sequence)
 	}
 	if ev.SchemaVersion == projections.LifecycleApprovalEventSchemaVersion ||
-		ev.SchemaVersion == projections.LifecycleIssuanceEventSchemaVersion {
+		ev.SchemaVersion == projections.LifecycleIssuanceEventSchemaVersion || ev.SchemaVersion == projections.LifecycleSelectedRenewalEventSchemaVersion {
 		if len(pl.SideEffect.Payload) != 0 {
 			return "", nil, fmt.Errorf("orchestrator: reconcile %s (seq %d): canonical side_effect must not duplicate the outer payload", ev.Type, ev.Sequence)
 		}

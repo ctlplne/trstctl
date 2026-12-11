@@ -129,6 +129,9 @@ func hostExecutedTarget(ctx context.Context, st *store.Store, tenantID string, i
 	// A122: an appliance target that declared key_generation=appliance is
 	// agent-executed in the same sense: its appliance generates the key at a
 	// relay's request and the control plane mints nothing.
+	if err := checkSelectedRenewalTarget(ctx, configured); err != nil {
+		return store.DeploymentTarget{}, false, err
+	}
 	onHost := custody.TargetGeneratesKeyOnHost(configured.Type, configured.Config)
 	onAppliance := custody.TargetGeneratesKeyOnAppliance(configured.Type, configured.Config)
 	if !configured.Enabled || (!onHost && !onAppliance) {
@@ -467,12 +470,22 @@ func (d *issuanceDispatcher) completeRecoveredRenewalRun(
 	run rotationRunEvidence,
 	recovered []store.Certificate,
 ) ([]byte, error) {
+	if selected := p.SelectedRenewal; selected != nil && (len(recovered) != 1 || recovered[0].ReplacesID == nil || *recovered[0].ReplacesID != selected.CertificateID) {
+		err := errors.New("server: recovered issuance does not replace the one reviewed certificate")
+		_ = d.recordRotationRun(ctx, tenantID, run, "failed", err.Error())
+		return nil, err
+	}
 	recoveredLast := recovered[len(recovered)-1]
 	if recoveredLast.ReplacesID != nil {
 		predecessor, err := d.store.GetCertificate(ctx, tenantID, *recoveredLast.ReplacesID)
 		if err != nil {
 			_ = d.recordRotationRun(ctx, tenantID, run, "failed", err.Error())
 			return nil, fmt.Errorf("server: load recovered renewal predecessor: %w", err)
+		}
+		if p.SelectedRenewal != nil && p.SelectedRenewal.Fingerprint != predecessor.Fingerprint {
+			err := errors.New("server: recovered predecessor differs from the reviewed fingerprint")
+			_ = d.recordRotationRun(ctx, tenantID, run, "failed", err.Error())
+			return nil, err
 		}
 		run.PredecessorFingerprint = predecessor.Fingerprint
 	}

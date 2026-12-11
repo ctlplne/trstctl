@@ -21302,6 +21302,29 @@ export interface components {
             ready: boolean;
             request_fingerprint: string;
             required_permission: string;
+            selected_renewal?: {
+                approval_required: boolean;
+                /** Format: uuid */
+                certificate_id: string;
+                fingerprint: string;
+                identity_digest: string;
+                issuer_id: string;
+                issuer_source: string;
+                /** Format: uuid */
+                owner_id: string;
+                profile: {
+                    effective_ttl_seconds: number;
+                    /** Format: uuid */
+                    profile_id?: string;
+                    profile_name?: string;
+                    profile_spec_digest?: string;
+                    profile_version?: number;
+                    requested_ttl_seconds: number;
+                };
+                /** Format: uuid */
+                target_id?: string;
+                target_revision?: string;
+            };
             side_effect: boolean;
             side_effect_destination?: string;
             to: string;
@@ -30680,7 +30703,14 @@ export interface components {
         };
         TransitionRequest: {
             expected_version?: number;
+            /** @description Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision. */
+            preview_fingerprint?: string;
             reason?: string;
+            /**
+             * Format: uuid
+             * @description Exact active certificate to renew through its recorded identity and destination. Preview before executing.
+             */
+            selected_certificate_id?: string;
             /** @description One public PKCS#10 CSR PEM, at most 64 KiB. A malformed nonempty CSR can return a durably replayed 400 problem with code identity_csr_rejected_before_transition and an exact tenant/subject/identity/request-key/CSR-SHA256/to/reason disposition. Only that exact disposition confirms no issuance transition was performed for this attempt; arbitrary 4xx responses do not authorize replacing an uncertain request key. */
             subject_csr_pem?: string;
             /** @enum {string} */

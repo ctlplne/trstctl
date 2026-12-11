@@ -1225,12 +1225,18 @@ func componentSchemas() map[string]*Schema {
 	// Omitting it keeps the deprecated server-side-keygen path, which records an
 	// issuance.server_side_keygen event every time it runs.
 	transitionReq := object(map[string]*Schema{
-		"to":               {Type: "string", Enum: []string{"issued", "deployed", "renewing", "renewal_failed", "revoked", "retired"}},
-		"reason":           str(),
-		"subject_csr_pem":  {Type: "string", Description: "One public PKCS#10 CSR PEM, at most 64 KiB. A malformed nonempty CSR can return a durably replayed 400 problem with code identity_csr_rejected_before_transition and an exact tenant/subject/identity/request-key/CSR-SHA256/to/reason disposition. Only that exact disposition confirms no issuance transition was performed for this attempt; arbitrary 4xx responses do not authorize replacing an uncertain request key."},
-		"expected_version": {Type: "integer"},
+		"selected_certificate_id": {Type: "string", Format: "uuid", Description: "Exact active certificate to renew through its recorded identity and destination. Preview before executing."},
+		"preview_fingerprint":     {Type: "string", Description: "Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision."},
+		"to":                      {Type: "string", Enum: []string{"issued", "deployed", "renewing", "renewal_failed", "revoked", "retired"}},
+		"reason":                  str(),
+		"subject_csr_pem":         {Type: "string", Description: "One public PKCS#10 CSR PEM, at most 64 KiB. A malformed nonempty CSR can return a durably replayed 400 problem with code identity_csr_rejected_before_transition and an exact tenant/subject/identity/request-key/CSR-SHA256/to/reason disposition. Only that exact disposition confirms no issuance transition was performed for this attempt; arbitrary 4xx responses do not authorize replacing an uncertain request key."},
+		"expected_version":        {Type: "integer"},
 	}, "to")
 	identityTransitionPreview := object(map[string]*Schema{
+		"selected_renewal": object(map[string]*Schema{
+			"certificate_id": uuid(), "fingerprint": str(), "owner_id": uuid(), "target_id": uuid(), "target_revision": str(), "issuer_source": str(), "issuer_id": str(), "identity_digest": str(), "approval_required": {Type: "boolean"},
+			"profile": object(map[string]*Schema{"profile_name": str(), "profile_id": uuid(), "profile_version": {Type: "integer"}, "profile_spec_digest": str(), "requested_ttl_seconds": {Type: "integer"}, "effective_ttl_seconds": {Type: "integer"}}, "requested_ttl_seconds", "effective_ttl_seconds"),
+		}, "certificate_id", "fingerprint", "owner_id", "issuer_source", "issuer_id", "identity_digest", "approval_required", "profile"),
 		"capability":                 str(),
 		"ready":                      {Type: "boolean"},
 		"identity_id":                uuid(),

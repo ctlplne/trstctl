@@ -2510,3 +2510,9 @@ A discovery sweep that resolves a host name into a reserved range now reports th
 The finding lifecycle actions (Rotate, Revoke, Decommission, Remediate) act only on the managed identity the server linked when the finding was claimed, and ask for confirmation naming that identity first; identity IDs inside agent-supplied metadata never select a target (N0297).
 
 The NHI inventory shows older attack-path findings with the same class-only reason and no refused origin that the findings view shows (C0338).
+
+### Renew certificates from inventory
+
+Select up to 100 certificates and choose **Review renewal and deployment**. Review each certificate's fingerprint, managing identity, issuing authority and deployment target. The control plane checks the current signing profile, the owner's identity and the target revision again when you submit. A certificate discovered on a device needs a reviewed handoff before it can be renewed here.
+
+The console reports a result for each certificate. If its policy requires approval, open its request and return after the required reviewers approve. Repeating the same command reuses the receipt. If the destination or certificate changes, open a new preview. A queued renewal is visible in the managing identity's activity. Confirm the successor fingerprint in delivery evidence and on the endpoint before retiring the predecessor.

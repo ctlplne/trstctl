@@ -715,6 +715,12 @@ describe("exported API surface census", () => {
       resumeSwitchingWave: ["wave/id", { preview_digest: "reviewed" }, "continue-key", { tenant_id: tenantId, subject: "operator/name" }, signal],
       rollbackSwitchingWave: ["wave/id", { reason: "Return renewal" }, "rollback-key", { tenant_id: tenantId, subject: "operator/name" }, signal],
       getSwitchingImport: ["certificate/id", tenantId, signal],
+      previewSelectedRenewal: ["item/id", "certificate/id", { tenant_id: tenantId, subject: "operator/name" }, signal],
+      applySelectedRenewal: [
+        { ready: true, identity_id: "item/id", expected_version: 4, request_fingerprint: "reviewed", selected_renewal: { certificate_id: "certificate/id" } },
+        { tenant_id: tenantId, subject: "operator/name" },
+        signal,
+      ],
       exportSelectedCertificates: [["certificate/id"], { tenant_id: tenantId, subject: "operator/name" }, signal],
       switchingImportRows: ["certificate/id", "25", tenantId, signal],
       listSwitchingImports: [tenantId, signal],
@@ -737,6 +743,20 @@ describe("exported API surface census", () => {
       if (readInputs[name]) expect(transport.mock.calls.at(-1)?.[1]?.signal, `api.${name} lost cancellation`).toBeInstanceOf(AbortSignal);
     }
 
+    const selectedCalls = transport.mock.calls.filter(
+      ([url, init]) =>
+        String(url).includes("/identities/item%2Fid/transitions") &&
+        typeof init?.body === "string" &&
+        JSON.parse(init.body).selected_certificate_id === "certificate/id",
+    );
+    expect(selectedCalls.map(([url]) => url).sort()).toEqual(["/api/v1/identities/item%2Fid/transitions", "/api/v1/identities/item%2Fid/transitions/preview"]);
+    const submission = selectedCalls.find(([url]) => String(url).endsWith("/transitions"))?.[1];
+    expect(new Headers(submission?.headers).get("Idempotency-Key")).toBe("identity-transition:reviewed");
+    expect(JSON.parse(String(submission?.body))).toMatchObject({
+      expected_version: 4,
+      preview_fingerprint: "reviewed",
+      selected_certificate_id: "certificate/id",
+    });
     expect(downloadClick).toHaveBeenCalledTimes(2);
     const downloadAnchors = downloadClick.mock.instances as HTMLAnchorElement[];
     expect(downloadAnchors.map((anchor) => anchor.download)).toContain("trstctl-audit.ndjson");
