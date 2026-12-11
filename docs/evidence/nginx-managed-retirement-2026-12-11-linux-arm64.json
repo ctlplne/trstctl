@@ -1,0 +1,47 @@
+{
+  "original": "c7d5a0a1-eb58-4fee-83ca-7491eb4bd796",
+  "target": "e3aec695-86d0-4c0e-b890-a7fdb6e701c4",
+  "replacement": "c71036df-b353-5f88-b194-4b7d58237740",
+  "retired": true,
+  "old_certificates": [
+    {
+      "id": "763f3c17-ead8-5e48-8e48-5470619dac24",
+      "sha256": "d32eb1403df55bc46be45f402ea974080cbc2180cbfd58458147776b30fcbcea",
+      "serial_hex": "1bf875b118be60d1",
+      "reason": 4,
+      "status": "Revoked"
+    },
+    {
+      "id": "dc9b4a03-ed0d-55e5-8993-100c8ab1d9b3",
+      "sha256": "a41ae0d020486f9d6cee98aebd7e2773625cc9280815a039120eb535f3b467e9",
+      "serial_hex": "398b8ceb44806d3b",
+      "reason": 4,
+      "status": "Revoked"
+    }
+  ],
+  "new_fingerprint": "fb20889104d1d1634af500586a38408573aad8897d57c306f5ad6688bc1ad61b",
+  "new_certificate": "026751b4-aac1-5941-8996-99d0664e8813",
+  "new_ca": {
+    "serial_hex": "29ce2535dae13347",
+    "status": "Valid"
+  },
+  "new_identity_status": "deployed",
+  "renewal_preview_ready": false,
+  "audit": [
+    {
+      "type": "identity.revoked",
+      "sequence": 701,
+      "id": "db1f827e-87de-47d8-b6ab-986b3640058a"
+    },
+    {
+      "type": "identity.retired",
+      "sequence": 711,
+      "id": "98384113-4303-4faa-ae36-691120be484d"
+    }
+  ],
+  "candidate_commit": "b9facf276741714c37284dba32e58a743fd3eeab",
+  "before_replacement_sha256": "d32eb1403df55bc46be45f402ea974080cbc2180cbfd58458147776b30fcbcea",
+  "after_replacement_sha256": "fb20889104d1d1634af500586a38408573aad8897d57c306f5ad6688bc1ad61b",
+  "after_retirement_sha256": "fb20889104d1d1634af500586a38408573aad8897d57c306f5ad6688bc1ad61b",
+  "replacement_delivery_receipt": "dce26f79-6bbf-53a5-bf65-d0c78c777b24"
+}
