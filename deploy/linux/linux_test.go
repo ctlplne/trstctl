@@ -108,7 +108,7 @@ func TestPackagesNeverOverwriteConfigOrDeleteState(t *testing.T) {
 		t.Error("an upgrade must restart the service exactly once")
 	}
 	if !strings.Contains(post, `[ "$kind" = agent ]`) {
-		t.Error("only the agent may be started by a fresh install; the control plane needs its first-boot signer trust step")
+		t.Error("a fresh install must leave the control plane for the operator to start")
 	}
 }
 

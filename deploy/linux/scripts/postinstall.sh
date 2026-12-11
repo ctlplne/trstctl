@@ -42,10 +42,8 @@ if [ "$upgrade" = 0 ] && [ "$have_systemctl" = 1 ]; then
 	systemctl enable "$unit" >/dev/null 2>&1 || true
 fi
 
-# The agent is ready when its settings name a control plane. The control plane
-# is never started by the package on a fresh install: its first start publishes
-# a public key that the administrator installs into the signer before the
-# service can finish starting.
+# Start a configured agent on install. Let the operator choose when to start
+# the control plane after reviewing its database and signer settings.
 config_ready() {
 	[ "$kind" = agent ] && [ -f "$conf" ] &&
 		grep -Eq '^TRSTCTL_AGENT_ARGS=.*--server=' "$conf"

@@ -22,6 +22,8 @@ description: |
 vendor: trstctl
 homepage: https://trstctl.com
 license: BUSL-1.1
+depends:
+  - ca-certificates
 contents:
   # trstctl-signer must stay in the same directory as trstctl: the control plane
   # starts its signer from beside its own executable.

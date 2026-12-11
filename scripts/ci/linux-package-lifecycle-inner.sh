@@ -146,6 +146,19 @@ run_product() {
 	pkg_install "$(pkg_file "$pkgdir" "$name" "$cur_ver")" >/tmp/install-current.log 2>&1 ||
 		{ cat /tmp/install-current.log; fail "upgrade of $name failed"; }
 	[ "$(pkg_version "$name")" != "$prior_ver" ] || fail "$name was not upgraded"
+	if [ "$name" = trstctl ]; then
+		# An image may already have roots. Check the package's own dependency
+		# too, so a clean install can verify the bundled PostgreSQL download.
+		if [ "$family" = deb ]; then
+			dpkg-query -W -f='${Depends}\n' "$name" | tr ', ' '\n' | grep -Fxq ca-certificates ||
+				fail "control plane does not depend on ca-certificates"
+			[ -s /etc/ssl/certs/ca-certificates.crt ] || fail "Debian CA bundle is empty"
+		else
+			rpm -q --requires "$name" | grep -Fxq ca-certificates ||
+				fail "control plane does not require ca-certificates"
+			[ -s /etc/pki/tls/certs/ca-bundle.crt ] || fail "RPM CA bundle is empty"
+		fi
+	fi
 	has "$conf" '# edited by the administrator' || fail "the upgrade overwrote the edited $conf"
 	[ "$(cat "$confdir/ca-bundle.pem")" = ca-bundle-bytes ] || fail "the upgrade touched $confdir/ca-bundle.pem"
 	[ "$(cat "$state/marker")" = key-material-stand-in ] || fail "the upgrade touched state"
@@ -257,6 +270,11 @@ fresh_start_rules() {
 	done
 }
 
+# Minimal Debian and Ubuntu images omit both the CA bundle and the APT indexes.
+# Let APT resolve the control-plane dependency as it would on a fresh host.
+if [ "$family" = deb ] && ! pkg_installed ca-certificates; then
+	apt-get -o APT::Update::Error-Mode=any update
+fi
 run_product trstctl-agent trstctl-agent trstctl-agent.service /etc/trstctl-agent/agent.env trstctl-agent
 run_product trstctl trstctl trstctl.service /etc/trstctl/trstctl.env "trstctl trstctl-signer trstctl-cli"
 fresh_start_rules

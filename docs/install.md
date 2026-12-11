@@ -471,13 +471,9 @@ Use `arm64` and `aarch64` on Arm hosts. What the package sets up:
   agent's identity key, or the control plane's database, event log and sealed
   signing keys. Upgrade, removal and purge never delete it or the service
   account. Delete them yourself only when you mean to.
-- The service is enabled, and started only when it can run. The agent starts if
-  its settings already name a control plane (`--server=`). The control plane is
-  never started by the package on a fresh install, because its first start
-  needs the one-time signer trust step in
-  [Bare-binary first boot](getting-started.md#bare-binary-first-boot). Run
-  those commands as the `trstctl` account from `/var/lib/trstctl`, with
-  `/etc/trstctl/trstctl.env` loaded, then `sudo systemctl start trstctl`.
+- The package enables the service. A configured agent starts if its settings
+  already name a control plane (`--server=`). You choose when to start the
+  control plane.
 - An upgrade restarts a running service once. A stopped or disabled service
   stays that way.
 
@@ -485,6 +481,24 @@ The control plane runs as one service: it starts `trstctl-signer`, which sits
 beside it in `/usr/bin`, as its own separate process, and keeps the CA private
 keys there. A signer on its own host (external signer mode) is not packaged yet.
 The service limits locked memory to 256 MiB so the signer can lock key pages.
+
+For a single-node evaluation, start the control plane and read the private
+setup link as its service account. On first start the service downloads
+PostgreSQL over verified HTTPS and provisions trust for its local child signer.
+
+```bash
+sudo systemctl start trstctl
+sudo -u trstctl sh -c 'cd /var/lib/trstctl && set -a && . /etc/trstctl/trstctl.env && exec /usr/bin/trstctl setup-link'
+sudo -u trstctl cat /var/lib/trstctl/data/tls/internal-server.crt > trstctl-eval.crt
+```
+
+If `setup-link` reports that the link file is missing during the initial
+download, run the last two commands again when the control plane has started.
+Trust the public certificate in `trstctl-eval.crt` in your evaluation browser,
+then [claim the install](getting-started.md#claim-the-install)
+and issue your first certificate. If you set `TRSTCTL_SIGNER_AUTO_TRUST=off`,
+follow [manual signer provisioning](getting-started.md#bare-binary-first-boot)
+from the same service account and working directory.
 
 Configure the agent, then start it:
 
