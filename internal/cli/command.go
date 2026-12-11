@@ -310,7 +310,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"policy", "dry-run"}, Method: "POST", Path: "/api/v1/policy/dry-run", Body: bodyFile, Summary: "Validate and dry-run a candidate policy module with a bounded decision trace"},
 
 	{Name: []string{"certificates", "ingest"}, Method: "POST", Path: "/api/v1/certificates", Body: bodyCertificateFile, Summary: "Ingest a PEM certificate or JSON import request"},
-	{Name: []string{"certificates", "list"}, Method: "GET", Path: "/api/v1/certificates", Query: []string{"limit", "cursor", "expiring_before"}, Summary: "Query the certificate inventory"},
+	{Name: []string{"certificates", "list"}, Method: "GET", Path: "/api/v1/certificates", Query: []string{"limit", "cursor", "expiring_before", "q"}, Summary: "Query the certificate inventory"},
 	{Name: []string{"certificates", "health"}, Method: "GET", Path: "/api/v1/certificates/health", Summary: "Show estate-wide certificate expiry and source health"},
 	{Name: []string{"certificates", "validity-readiness"}, Method: "GET", Path: "/api/v1/certificates/validity-readiness", Summary: "Report whether each certificate keeps renewing, and which public TLS profiles request too long a validity, under the CA/Browser Forum's dated maximum validity"},
 	{Name: []string{"certificates", "validity-readiness", "export"}, Method: "GET", Path: "/api/v1/certificates/validity-readiness/export", Summary: "Export the validity-readiness report as CSV naming its Baseline Requirements version"},

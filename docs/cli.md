@@ -7,6 +7,18 @@ proven complete by a parity test against the route table. This reference page,
 however, is maintained by hand, not generated; treat `internal/cli/command.go` as
 the ground truth if the two ever disagree.
 
+To find an active certificate by name and see when it expires, run
+`trstctl-cli certs list --q payments --expiring-in 30d --output table`.
+The table shows the certificate ID, subject or first alternative name, status,
+expiry and owner. `certs` is short for `certificates`. The expiry filter includes
+active records already past their expiry date. Omit the filter to include
+revoked and superseded certificates. JSON is the default output.
+
+Use `--limit` to set the page size. When there is another page, table output
+prints the cursor to stderr. A relative window such as `30d` or `48h` also
+prints its exact UTC cutoff with the cursor. Keep your search and pass that
+cutoff with `--expiring-before` and the cursor with `--cursor` on the next call.
+
 The running control plane also publishes its full **OpenAPI 3.1** specification at
 `/api/v1/openapi.json` — fetch it to generate clients or import the API into your
 tooling.

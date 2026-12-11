@@ -125,6 +125,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		usage(stderr)
 		return 2
 	}
+	if rest[0] == "certs" {
+		rest = append([]string{"certificates"}, rest[1:]...)
+	}
 	if slices.Equal(rest, []string{"help", "--all"}) {
 		for _, c := range helpCommands() {
 			_, _ = fmt.Fprintf(stdout, "  %-26s %s\n", strings.Join(c.Name, " "), c.Summary)
@@ -298,8 +301,12 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintf(stderr, "error: unknown command %q (try 'trstctl-cli version' or --help)\n", strings.Join(rest, " "))
 		return 2
 	}
+	certificateList := cmd.Path == "/api/v1/certificates" && cmd.Method == http.MethodGet
 	if commandHelpRequested(cmdArgs) {
 		commandUsage(stdout, cmd)
+		if certificateList {
+			_, _ = fmt.Fprintln(stdout, "Use --q VALUE to search the inventory, --expiring-in 30d for a relative cutoff, and --output table for a readable page (default json).")
+		}
 		printGroupUsage(stdout, cmd.Name)
 		return 0
 	}
@@ -308,10 +315,21 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		return 2
 	}
 
+	if certificateList {
+		cmd.Query = append(slices.Clone(cmd.Query), "expiring_in", "output")
+	}
 	path, query, body, force, err := buildRequest(cmd, cmdArgs, stdin)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
+	}
+	var certView certificateListView
+	if certificateList {
+		certView, err = prepareCertificateList(query, time.Now())
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+			return 2
+		}
 	}
 	if cmd.Destructive() && !*globalForce && !force {
 		_, _ = fmt.Fprintf(stderr, "error: %s is destructive; rerun with --force after reviewing the command-specific help\n", strings.Join(cmd.Name, " "))
@@ -336,7 +354,12 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		return 1
 	}
 
-	if cmd.RawResponse {
+	if status/100 == 2 && (certView.table || certView.relativeCutoff != "") {
+		if err := certView.writePage(stdout, stderr, respBody); err != nil {
+			_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+	} else if cmd.RawResponse {
 		_, _ = stdout.Write(respBody)
 	} else {
 		writeJSON(stdout, respBody)
