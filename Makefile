@@ -247,7 +247,8 @@ test: ## Run all tests (race + coverage) and enforce the coverage minimum
 	@$(MAKE) --no-print-directory test-selftests
 	@$(MAKE) --no-print-directory test-packages
 	@$(MAKE) --no-print-directory test-server
-	@$(MAKE) --no-print-directory test-extra
+	@$(MAKE) --no-print-directory test-extra-fairness
+	@$(MAKE) --no-print-directory test-extra-live
 	@$(MAKE) --no-print-directory coverage-gate
 	@$(MAKE) --no-print-directory test-live-slo
 

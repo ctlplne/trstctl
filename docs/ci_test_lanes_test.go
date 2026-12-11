@@ -15,11 +15,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// makeTestLanes is the order `make test` runs its lanes in. CI runs the first four
-// as parallel jobs (owner decision 2026-11-02: split the Go test jobs); the
-// required umbrella check then runs the self-tests, the merged coverage floors and
-// the live SLO report, in this order.
-var makeTestLanes = []string{"test-selftests", "test-packages", "test-server", "test-extra", "coverage-gate", "test-live-slo"}
+// makeTestLanes records the local execution order. CI runs packages, server
+// slices, rotation fairness and live performance in separate jobs. Its required
+// check runs the self-tests, merged coverage floors and live SLO report.
+var makeTestLanes = []string{"test-selftests", "test-packages", "test-server", "test-extra-fairness", "test-extra-live", "coverage-gate", "test-live-slo"}
 
 // ciUmbrellaCheck is the required check that the Go test lanes, and the gates
 // split out of the old single job, block merge through; dodUmbrellaCheck is the
@@ -263,7 +262,7 @@ func TestCIRunsEveryTestLaneAndGatesOnAll(t *testing.T) {
 	}
 	fairness := wf.Jobs["go-test-fairness"]
 	mk := read(t, "../Makefile")
-	if !strings.Contains(mk, "\t@$(MAKE) --no-print-directory test-extra-fairness\n\t@$(MAKE) --no-print-directory test-extra-live\n") ||
+	if !regexp.MustCompile(`(?m)^test-extra: ## [^\n]+\n\t@\$\(MAKE\) --no-print-directory test-extra-fairness\n\t@\$\(MAKE\) --no-print-directory test-extra-live\n`).MatchString(mk) ||
 		!strings.Contains(mk, "-test.run '$(SERVER_ROTATION_CURSOR_TEST)' -test.timeout=10m -test.coverprofile='$(abspath $(COVERPROFILE_SERVER_ROTATION_CURSOR))'") {
 		t.Error("local test-extra must run both CI lanes, and the prebuilt server must run the exact ten-minute fairness proof with coverage")
 	}
