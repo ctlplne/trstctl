@@ -55,6 +55,8 @@ const (
 
 // Row is one export row after the column map, before mapping.
 type Row struct {
+	// ResolvedOwnerID is set only after a tenant-owner lookup. Export columns cannot set it.
+	ResolvedOwnerID string
 	Number          int
 	Fields          map[string]string
 	UnmappedCount   int
@@ -621,7 +623,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 				}
 				o.Rows++
 				m.OwnerID = o.OwnerID
-			} else {
+			} else if m.OwnerID == "" {
 				m.Gaps = append(m.Gaps, "no owner")
 			}
 			if m.Application != "" {
@@ -676,7 +678,7 @@ func appendOnce(list []string, v string) []string {
 // mapRow reads one row's certificate facts; Outcome stays empty for a row
 // that is usable so far.
 func mapRow(row Row, now time.Time) Mapped {
-	m := Mapped{Row: row.Number, UnmappedCount: row.UnmappedCount, UnmappedColumns: row.UnmappedColumns}
+	m := Mapped{Row: row.Number, OwnerID: row.ResolvedOwnerID, UnmappedCount: row.UnmappedCount, UnmappedColumns: row.UnmappedColumns}
 	if row.UnmappedCount > 0 {
 		m.Gaps = append(m.Gaps, "export fields have no destination in the column map")
 	}

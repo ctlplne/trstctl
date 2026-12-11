@@ -49,10 +49,12 @@ func (a *API) switchingImportRoutes() []route {
 }
 
 type switchingImportRequest struct {
-	Name          string            `json:"name"`
-	Export        string            `json:"export"`
-	ColumnMap     map[string]string `json:"column_map,omitempty"`
-	PreviewDigest string            `json:"preview_digest,omitempty"`
+	AccountOrder      *store.SwitchingAccountOrder `json:"account_order,omitempty"`
+	PublicCertificate string                       `json:"public_certificate,omitempty"`
+	Name              string                       `json:"name"`
+	Export            string                       `json:"export,omitempty"`
+	ColumnMap         map[string]string            `json:"column_map,omitempty"`
+	PreviewDigest     string                       `json:"preview_digest,omitempty"`
 }
 
 type switchingImportPreview struct {
@@ -70,20 +72,21 @@ type switchingImportPreview struct {
 }
 
 type switchingImportView struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Format        string             `json:"format"`
-	PreviewDigest string             `json:"preview_digest"`
-	Status        string             `json:"status"`
-	RowsTotal     int                `json:"rows_total"`
-	RowsRecorded  int                `json:"rows_recorded"`
-	RowsApplied   int                `json:"rows_applied"`
-	Counts        map[string]int     `json:"counts"`
-	GapCounts     map[string]int     `json:"gap_counts"`
-	CreatedBy     string             `json:"created_by"`
-	CreatedAt     time.Time          `json:"created_at"`
-	CompletedAt   *time.Time         `json:"completed_at,omitempty"`
-	Watch         switchingWatchView `json:"watch"`
+	AccountOrder  *store.SwitchingAccountOrder `json:"account_order,omitempty"`
+	ID            string                       `json:"id"`
+	Name          string                       `json:"name"`
+	Format        string                       `json:"format"`
+	PreviewDigest string                       `json:"preview_digest"`
+	Status        string                       `json:"status"`
+	RowsTotal     int                          `json:"rows_total"`
+	RowsRecorded  int                          `json:"rows_recorded"`
+	RowsApplied   int                          `json:"rows_applied"`
+	Counts        map[string]int               `json:"counts"`
+	GapCounts     map[string]int               `json:"gap_counts"`
+	CreatedBy     string                       `json:"created_by"`
+	CreatedAt     time.Time                    `json:"created_at"`
+	CompletedAt   *time.Time                   `json:"completed_at,omitempty"`
+	Watch         switchingWatchView           `json:"watch"`
 }
 
 // switchingWatchView is an import's endpoint watch: its round, the rows the
@@ -143,7 +146,7 @@ func switchingImportResponse(imp store.SwitchingImport, watchCounts map[string]i
 		watchCounts = map[string]int{}
 	}
 	return switchingImportView{ID: imp.ID, Name: imp.Name, Format: imp.Format, PreviewDigest: imp.PreviewDigest, Status: imp.Status,
-		RowsTotal: imp.RowsTotal, RowsRecorded: imp.RowsRecorded, RowsApplied: imp.RowsApplied, Counts: imp.Counts,
+		AccountOrder: imp.AccountOrder, RowsTotal: imp.RowsTotal, RowsRecorded: imp.RowsRecorded, RowsApplied: imp.RowsApplied, Counts: imp.Counts,
 		GapCounts: imp.GapCounts, CreatedBy: imp.CreatedBy, CreatedAt: imp.CreatedAt, CompletedAt: imp.CompletedAt,
 		Watch: switchingWatchView{Round: imp.WatchRound, Pending: imp.WatchPending, AllowPrivateEndpoint: imp.WatchAllowPrivate,
 			PrivateEgressCIDRs: cidrs, RequestedAt: imp.WatchRequestedAt, RequestedBy: imp.WatchRequestedBy, Counts: watchCounts}}
@@ -165,6 +168,12 @@ func (a *API) switchingImportDetail(ctx context.Context, tenantID, id string) (s
 // switchingReport parses and maps an export against the tenant's owners and
 // inventory as they are now.
 func (a *API) switchingReport(ctx context.Context, tenantID string, req switchingImportRequest) (switchkit.Report, error) {
+	if req.AccountOrder != nil {
+		return a.accountOrderImportReport(ctx, tenantID, req)
+	}
+	if req.PublicCertificate != "" {
+		return switchkit.Report{}, errStatus(http.StatusBadRequest, "public_certificate must name the leaf for a selected account order")
+	}
 	if strings.TrimSpace(req.Export) == "" {
 		return switchkit.Report{}, errStatus(http.StatusBadRequest, "export is required: the CSV or JSON text of the export")
 	}
@@ -310,8 +319,11 @@ func (a *API) applySwitchingImport(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, row)
 		}
 		if err := a.orch.StartSwitchingImport(ctx, tenantID, projections.SwitchingImportStarted{
-			ID: id, Name: req.Name, Format: report.Format, PreviewDigest: report.Digest, RowsTotal: report.Rows,
-			Counts: report.Counts, GapCounts: report.GapCounts, CreatedBy: subject,
+			SwitchingFileImportStarted: projections.SwitchingFileImportStarted{
+				ID: id, Name: req.Name, Format: report.Format, PreviewDigest: report.Digest, RowsTotal: report.Rows,
+				Counts: report.Counts, GapCounts: report.GapCounts, CreatedBy: subject,
+			},
+			AccountOrder: req.AccountOrder,
 		}, rows); err != nil {
 			return 0, nil, err
 		}
@@ -507,6 +519,7 @@ func switchingImportSchemas() map[string]*Schema {
 	object := func(props map[string]*Schema, required ...string) *Schema {
 		return &Schema{Type: "object", Properties: props, Required: required}
 	}
+	accountOrder := object(map[string]*Schema{"run_id": str(), "order_id": str(), "fingerprint": str(), "owner_id": str()}, "run_id", "order_id", "fingerprint", "owner_id")
 	counts := &Schema{Type: "object", AdditionalProperties: integer()}
 	outcome := &Schema{Type: "string", Enum: []string{"mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired"}}
 	mapped := object(map[string]*Schema{"row": integer(), "outcome": outcome, "gaps": list(str()), "reason": str(),
@@ -523,7 +536,7 @@ func switchingImportSchemas() map[string]*Schema {
 	watch := object(map[string]*Schema{"round": integer(), "pending": integer(), "allow_private_endpoint": boolean(),
 		"private_egress_cidrs": list(str()), "requested_at": ts(), "requested_by": str(), "counts": counts},
 		"round", "pending", "allow_private_endpoint", "private_egress_cidrs", "counts")
-	imp := object(map[string]*Schema{"id": str(), "name": str(), "format": str(), "preview_digest": str(),
+	imp := object(map[string]*Schema{"account_order": accountOrder, "id": str(), "name": str(), "format": str(), "preview_digest": str(),
 		"status": {Type: "string", Enum: []string{"recording", "completed"}}, "rows_total": integer(), "rows_recorded": integer(),
 		"rows_applied": integer(), "counts": counts, "gap_counts": counts, "created_by": str(), "created_at": ts(), "completed_at": ts(),
 		"watch": watch},
@@ -536,9 +549,11 @@ func switchingImportSchemas() map[string]*Schema {
 		"cutover_approval_required": boolean(), "linked": boolean(), "applied_at": ts(), "watch_status": watchStatus, "watch_endpoint": str(),
 		"served_fingerprint_sha256": str(), "watch_detail": str(), "watched_at": ts()},
 		"row_number", "outcome", "gaps", "sans", "endpoints", "has_pem", "linked")
+	request := object(map[string]*Schema{"name": str(), "account_order": accountOrder, "public_certificate": str(), "export": str(), "column_map": {Type: "object", AdditionalProperties: str()}, "preview_digest": str()})
+	request.OneOf = []*Schema{{Required: []string{"export"}}, {Required: []string{"account_order"}}}
+	request.Description = "Choose one CSV or JSON export or one current CA account order. Account staging accepts an optional matching public leaf PEM and an existing tenant owner."
 	return map[string]*Schema{
-		"SwitchingImportRequest": object(map[string]*Schema{"name": str(), "export": str(),
-			"column_map": {Type: "object", AdditionalProperties: str()}, "preview_digest": str()}, "export"),
+		"SwitchingImportRequest": request,
 		"SwitchingImportPreview": object(map[string]*Schema{"format": str(), "rows": integer(), "counts": counts, "gap_counts": counts,
 			"known": integer(), "items": list(mapped), "items_truncated": boolean(), "folders": list(folder), "owners": list(owner),
 			"applications": list(str()), "digest": str()},

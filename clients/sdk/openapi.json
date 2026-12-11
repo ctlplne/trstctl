@@ -62104,6 +62104,29 @@
       },
       "SwitchingImport": {
         "properties": {
+          "account_order": {
+            "properties": {
+              "fingerprint": {
+                "type": "string"
+              },
+              "order_id": {
+                "type": "string"
+              },
+              "owner_id": {
+                "type": "string"
+              },
+              "run_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id",
+              "order_id",
+              "fingerprint",
+              "owner_id"
+            ],
+            "type": "object"
+          },
           "completed_at": {
             "format": "date-time",
             "type": "string"
@@ -62218,6 +62241,29 @@
           "items": {
             "items": {
               "properties": {
+                "account_order": {
+                  "properties": {
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "order_id": {
+                      "type": "string"
+                    },
+                    "owner_id": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "run_id",
+                    "order_id",
+                    "fingerprint",
+                    "owner_id"
+                  ],
+                  "type": "object"
+                },
                 "completed_at": {
                   "format": "date-time",
                   "type": "string"
@@ -62557,7 +62603,43 @@
         "type": "object"
       },
       "SwitchingImportRequest": {
+        "description": "Choose one CSV or JSON export or one current CA account order. Account staging accepts an optional matching public leaf PEM and an existing tenant owner.",
+        "oneOf": [
+          {
+            "required": [
+              "export"
+            ]
+          },
+          {
+            "required": [
+              "account_order"
+            ]
+          }
+        ],
         "properties": {
+          "account_order": {
+            "properties": {
+              "fingerprint": {
+                "type": "string"
+              },
+              "order_id": {
+                "type": "string"
+              },
+              "owner_id": {
+                "type": "string"
+              },
+              "run_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id",
+              "order_id",
+              "fingerprint",
+              "owner_id"
+            ],
+            "type": "object"
+          },
           "column_map": {
             "additionalProperties": {
               "type": "string"
@@ -62572,11 +62654,11 @@
           },
           "preview_digest": {
             "type": "string"
+          },
+          "public_certificate": {
+            "type": "string"
           }
         },
-        "required": [
-          "export"
-        ],
         "type": "object"
       },
       "SwitchingImportRowList": {

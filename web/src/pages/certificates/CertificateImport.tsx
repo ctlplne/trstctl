@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -38,6 +39,7 @@ const fields = [
 const outcomes = ["mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired"] as const;
 type ImportRow = SwitchingImportPreview["items"][number] | SwitchingImportRowList["items"][number];
 type Review = { request: SwitchingImportRequest; preview: SwitchingImportPreview; key: string };
+type AccountOrder = Pick<NonNullable<SwitchingImportRequest["account_order"]>, "run_id" | "order_id" | "fingerprint">;
 type Scope = readonly [string, string, string];
 
 export function CertificateImport({ user }: { user: Me | null | undefined }) {
@@ -46,9 +48,14 @@ export function CertificateImport({ user }: { user: Me | null | undefined }) {
   const selected = params.get("import");
   if (!selected || !user?.tenant_id || !user.subject) return null;
   const scope: Scope = [user.tenant_id, user.subject, (user.permissions ?? []).join("|")];
+  const order: AccountOrder | undefined =
+    selected === "account"
+      ? { run_id: params.get("run") ?? "", order_id: params.get("order") ?? "", fingerprint: params.get("order_fingerprint") ?? "" }
+      : undefined;
   function select(id?: string) {
     setParams((current) => {
       const next = new URLSearchParams(current);
+      for (const key of ["run", "order", "order_fingerprint"]) next.delete(key);
       if (id) next.set("import", id);
       else next.delete("import");
       return next;
@@ -72,8 +79,8 @@ export function CertificateImport({ user }: { user: Me | null | undefined }) {
           </Button>
         </div>
         {hasPermission(user, "certs:read") ? (
-          selected === "new" ? (
-            <ImportStart key={JSON.stringify([...scope, selected])} user={user} scope={scope} select={select} />
+          selected === "new" || order ? (
+            <ImportStart order={order} key={JSON.stringify([...scope, selected, order])} user={user} scope={scope} select={select} />
           ) : (
             <ImportResult key={JSON.stringify([...scope, selected])} id={selected} scope={scope} user={user} />
           )
@@ -85,7 +92,7 @@ export function CertificateImport({ user }: { user: Me | null | undefined }) {
   );
 }
 
-function ImportStart({ user, scope, select }: { user: Me; scope: Scope; select: (id: string) => void }) {
+function ImportStart({ user, scope, select, order }: { order?: AccountOrder; user: Me; scope: Scope; select: (id: string) => void }) {
   const { t } = useTranslation();
   const recent = useApiQuery(["certificate-imports", ...scope], ({ signal }) => api.listSwitchingImports(scope[0], signal), { retry: false });
   const client = useQueryClient();
@@ -94,10 +101,11 @@ function ImportStart({ user, scope, select }: { user: Me; scope: Scope; select: 
     void client.invalidateQueries({ queryKey: ["certificate-imports", ...scope] });
     select(record.id);
   }
+  if (order && (!hasPermission(user, "discovery:read") || !hasPermission(user, "owners:read"))) return <p role="alert">{t("certImport.accountPermissions")}</p>;
   if (isAccessDenied(recent.errorValue)) return <p role="alert">{t("certImport.denied")}</p>;
   return (
     <>
-      {hasPermission(user, "certs:write") ? <ImportForm user={user} applied={applied} /> : <p>{t("certImport.readOnly")}</p>}
+      {hasPermission(user, "certs:write") ? <ImportForm order={order} user={user} applied={applied} /> : <p>{t("certImport.readOnly")}</p>}
       {recent.error && <p role="alert">{recent.error}</p>}
       {Boolean(recent.data?.items.length) && (
         <div>
@@ -117,24 +125,39 @@ function ImportStart({ user, scope, select }: { user: Me; scope: Scope; select: 
   );
 }
 
-function ImportForm({ user, applied }: { user: Me; applied: (record: SwitchingImport) => void }) {
+function ImportForm({ user, applied, order }: { order?: AccountOrder; user: Me; applied: (record: SwitchingImport) => void }) {
   const { t } = useTranslation();
+  const owners = useApiQuery(
+    ["account-order-owners", user.tenant_id, user.subject, (user.permissions ?? []).join("|")],
+    ({ signal }) => api.owners({ headers: { "X-Tenant-ID": user.tenant_id }, signal }),
+    { enabled: !!order, retry: false },
+  );
   const schema = z.object({
     name: z
       .string()
       .trim()
       .min(1, t("certImport.nameError"))
       .refine((value) => new TextEncoder().encode(value).length <= 200, t("certImport.nameError")),
-    file: z.custom<FileList>((files) => {
-      const file = (files as FileList | undefined)?.[0];
-      return Boolean(file && file.size > 0 && file.size <= 20 * 1024 * 1024);
-    }, t("certImport.fileError")),
+    owner: z
+      .string()
+      .optional()
+      .refine((value) => !order || owners.data?.some((entry) => entry.id === value), t("certImport.chooseOwner")),
+    file: z.custom<FileList>(
+      (files) => {
+        const file = (files as FileList | undefined)?.[0];
+        return order ? !file || (file.size > 0 && file.size <= 1024 * 1024) : Boolean(file && file.size > 0 && file.size <= 20 * 1024 * 1024);
+      },
+      order ? t("certImport.accountLeafError") : t("certImport.fileError"),
+    ),
   });
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema) });
+  } = useForm<z.infer<typeof schema>>({
+    resolver: zodResolver(schema),
+    defaultValues: { name: order ? t("certImport.accountName", { order: order.order_id }) : "" },
+  });
   const [headings, setHeadings] = useState<Record<string, string>>({});
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState("");
@@ -170,17 +193,19 @@ function ImportForm({ user, applied }: { user: Me; applied: (record: SwitchingIm
       if (!controller.signal.aborted) setBusy(false);
     }
   }
-  async function previewFile({ file, name }: z.infer<typeof schema>) {
+  async function previewFile({ file, name, owner }: z.infer<typeof schema>) {
     await request(async (signal) => {
       const mapped = Object.entries(headings)
         .filter(([, value]) => value.trim())
         .map(([field, source]) => [source.trim(), field]);
       const column_map = Object.fromEntries(mapped);
       if (Object.keys(column_map).length !== mapped.length) throw new Error(t("certImport.ambiguous"));
-      const content = await file[0]!.text();
+      const content = (await file?.[0]?.text()) ?? "";
       if (signal.aborted) return;
       if (/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/i.test(content)) throw new Error(t("certImport.private"));
-      const input = { name, export: content, column_map };
+      const input: SwitchingImportRequest = order
+        ? { name, account_order: { ...order, owner_id: owner! }, ...(content ? { public_certificate: content } : {}) }
+        : { name, export: content, column_map };
       const report = await api.previewSwitchingImport(input, user.tenant_id, signal);
       if (!signal.aborted) setReview({ request: { ...input, preview_digest: report.digest }, preview: report, key: newIdempotencyKey() });
     });
@@ -191,24 +216,54 @@ function ImportForm({ user, applied }: { user: Me; applied: (record: SwitchingIm
     <>
       <form hidden={Boolean(review)} onSubmit={(event) => void handleSubmit(previewFile)(event)}>
         <fieldset disabled={busy} className="grid gap-4">
-          <p>{t("certImport.intro")}</p>
-          <Field label={t("certImport.file")} required error={errors.file?.message}>
-            {(control) => <Input {...control} {...register("file")} type="file" accept=".csv,.json,text/csv,application/json" />}
+          {order ? (
+            <>
+              <p>
+                {t("certImport.accountSource", { order: order.order_id })} <code className="break-all">{order.fingerprint}</code>
+              </p>
+              <Field label={t("certHandoff.owner")} required error={errors.owner?.message}>
+                {(control) => (
+                  <Select {...control} {...register("owner")}>
+                    <option value="">{t("certImport.chooseOwner")}</option>
+                    {owners.data?.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.name} · {entry.id}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              {owners.error && (
+                <p role="alert">
+                  {owners.error}{" "}
+                  <Button type="button" onClick={owners.refetch}>
+                    {t("certImport.retry")}
+                  </Button>
+                </p>
+              )}
+            </>
+          ) : (
+            <p>{t("certImport.intro")}</p>
+          )}
+          <Field label={t(order ? "certImport.accountLeaf" : "certImport.file")} required={!order} error={errors.file?.message}>
+            {(control) => <Input {...control} {...register("file")} type="file" accept={order ? ".pem,.crt,.cer" : ".csv,.json,text/csv,application/json"} />}
           </Field>
           <Field label={t("certImport.name")} required error={errors.name?.message}>
             {(control) => <Input {...control} {...register("name")} />}
           </Field>
-          <details>
-            <summary>{t("certImport.map")}</summary>
-            <p className="my-2">{t("certImport.mapHelp")}</p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {fields.map((field) => (
-                <Field key={field} label={t(`certImport.fields.${field}`)}>
-                  {(control) => <Input {...control} value={headings[field] ?? ""} onChange={(e) => setHeadings({ ...headings, [field]: e.target.value })} />}
-                </Field>
-              ))}
-            </div>
-          </details>
+          {!order && (
+            <details>
+              <summary>{t("certImport.map")}</summary>
+              <p className="my-2">{t("certImport.mapHelp")}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {fields.map((field) => (
+                  <Field key={field} label={t(`certImport.fields.${field}`)}>
+                    {(control) => <Input {...control} value={headings[field] ?? ""} onChange={(e) => setHeadings({ ...headings, [field]: e.target.value })} />}
+                  </Field>
+                ))}
+              </div>
+            </details>
+          )}
           <Button type="submit">{t("certImport.preview")}</Button>
         </fieldset>
       </form>
@@ -216,6 +271,14 @@ function ImportForm({ user, applied }: { user: Me; applied: (record: SwitchingIm
       {review && (
         <div className="grid gap-3">
           <h3 className="font-semibold">{t("certImport.review")}</h3>
+          {order && (
+            <p>
+              {t("certImport.accountReview", {
+                order: order.order_id,
+                owner: owners.data?.find((entry) => entry.id === review.request.account_order?.owner_id)?.name ?? review.request.account_order?.owner_id ?? "",
+              })}
+            </p>
+          )}
           <p>{t("certImport.reviewCounts", { rows: review.preview.rows, known: review.preview.known, owners: newOwners })}</p>
           <dl className="grid grid-cols-2 gap-1">
             {outcomes.map((outcome) => (
@@ -332,6 +395,11 @@ function ImportResult({ id, scope, user }: { id: string; scope: Scope; user: Me 
     <div className="grid gap-3">
       <h3 className="font-semibold">{t(complete ? "certImport.finished" : "certImport.recording")}</h3>
       <p>{result.name}</p>
+      {result.account_order && (
+        <p>
+          {t("certImport.accountSource", { order: result.account_order.order_id })} <code className="break-all">{result.account_order.fingerprint}</code>
+        </p>
+      )}
       <p role="status">{t("certImport.progress", { total: result.rows_total, applied: result.rows_applied, recorded: result.rows_recorded })}</p>
       <p>{t("certImport.watchOnly")}</p>
       {complete && (

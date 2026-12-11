@@ -23,15 +23,19 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 	// Isolate the account's test root from every other network client.
 	const child = "TRSTCTL_TEST_CERTCENTRAL_ROOT"
 	if os.Getenv(child) != "1" {
-		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestServedCertCentralAccountRefresh$") // #nosec G204 G702 -- runs this test executable with fixed arguments and no shell (CWE-78)
-		cmd.Env = append(os.Environ(), child+"=1")
-		if raw, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("served account refresh: %v\n%s", err, raw)
+		for _, mode := range []string{"fingerprint", "retained"} {
+			t.Run(mode, func(t *testing.T) {
+				cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestServedCertCentralAccountRefresh$") // #nosec G204 G702 -- runs this test executable with fixed arguments and no shell (CWE-78)
+				cmd.Env = append(os.Environ(), child+"=1", "TRSTCTL_TEST_ORDER_MATERIAL="+mode)
+				if raw, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("served account refresh: %v\n%s", err, raw)
+				}
+			})
 		}
 		return
 	}
 	initial := servedCloudCertPEM(t, "orders.example.test")
-	replacement := servedCloudCertPEM(t, "orders.example.test")
+	replacement := servedCloudCertPEM(t, "orders.example.test", "billing.orders.example.test")
 	other := servedCloudCertPEM(t, "billing.example.test")
 	var phase atomic.Int64
 	account := trusttest.NewIsolatedHTTPSAccount(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +79,9 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 	}))
 	const ref = "env:TRSTCTL_TEST_CERTCENTRAL_ACCOUNT"
 	t.Setenv("TRSTCTL_TEST_CERTCENTRAL_ACCOUNT", t.Name())
-	h := newOperatingServedHarness(t, config.Protocols{}, bindOutboundEnvCredentialRefs("cloud_certificate", []string{account.URL}, ref))
+	handoff := newAccountHandoffFixture(t)
+	handoff.keepPublicLeaf = os.Getenv("TRSTCTL_TEST_ORDER_MATERIAL") == "retained"
+	h := newOperatingServedHarness(t, config.Protocols{}, bindOutboundEnvCredentialRefs("cloud_certificate", []string{account.URL}, ref), handoff.configure)
 	token := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "certs:read", string(authz.PrivateEgress))
 	call := func(method, path string, body any, want int) map[string]any {
 		t.Helper()
@@ -94,6 +100,7 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 			"allow_private_endpoint": true, "private_egress_cidrs": []string{serviceNowSinkCIDR(t, account.URL)}}}}}, http.StatusCreated)
 	known := []map[int]string{{10: initial, 11: other}, {10: replacement}, {}, {}}
 	var completedIDs []string
+	var verifyStale, verifyReplay func()
 	for generation, expected := range known {
 		phase.Store(int64(generation))
 		queued := call(http.MethodPost, "/api/v1/discovery/runs", map[string]any{"source_id": source["id"]}, http.StatusCreated)
@@ -152,11 +159,14 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 			if status != http.StatusNotFound {
 				t.Fatalf("read of another tenant's fingerprint: HTTP %d", status)
 			}
+			verifyStale, verifyReplay = handoff.verify(t, h, id, newLeaf.SHA256Fingerprint, oldLeaf.SHA256Fingerprint, initial, replacement)
 		case 2:
+			verifyStale()
 			if comparison["status"] != "unavailable" || len(items) != 0 {
 				t.Fatalf("partial pagination generated a comparison: %+v", comparison)
 			}
 		case 3:
+			verifyStale()
 			if comparison["previous_run_id"] != completedIDs[1] || comparison["status"] != "compared" || len(items) != 1 ||
 				items[0].(map[string]any)["status"] != "no_longer_reported" {
 				t.Fatalf("complete empty account must compare with last complete read: %+v", comparison)
@@ -200,6 +210,7 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 	if err := h.srv.proj.Rebuild(t.Context(), h.log); err != nil {
 		t.Fatal(err)
 	}
+	verifyReplay()
 	rebuilt, err := h.store.CompareCAAccountRun(t.Context(), h.tenant, completedIDs[1], 0)
 	if err != nil || rebuilt.Status != "compared" || rebuilt.PreviousRunID != completedIDs[0] || len(rebuilt.Items) != 2 ||
 		rebuilt.Items[0].PreviousCertificate != "100" || rebuilt.Items[0].CurrentCertificate != "102" {

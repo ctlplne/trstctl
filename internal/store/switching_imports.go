@@ -25,6 +25,7 @@ var ErrSwitchingImportNotFound = errors.New("store: switching import not found")
 
 // SwitchingImport is one import's header and progress.
 type SwitchingImport struct {
+	AccountOrder  *SwitchingAccountOrder
 	ID            string
 	Name          string
 	Format        string
@@ -137,10 +138,10 @@ func (s *Store) ApplySwitchingImportStartedTx(ctx context.Context, tx pgx.Tx, te
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO switching_imports (tenant_id, id, name, format, preview_digest, rows_total, counts, gap_counts, status,
-		                               created_by, created_at, event_sequence)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'recording', $9, $10, $11)
+		                               created_by, created_at, event_sequence, account_order)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'recording', $9, $10, $11, $12)
 		ON CONFLICT (tenant_id, id) DO NOTHING`,
-		tenantID, imp.ID, imp.Name, imp.Format, imp.PreviewDigest, imp.RowsTotal, counts, gaps, imp.CreatedBy, imp.CreatedAt.UTC(), seq)
+		tenantID, imp.ID, imp.Name, imp.Format, imp.PreviewDigest, imp.RowsTotal, counts, gaps, imp.CreatedBy, imp.CreatedAt.UTC(), seq, imp.AccountOrder)
 	return err
 }
 
@@ -226,14 +227,14 @@ func (s *Store) ApplySwitchingImportCompletedTx(ctx context.Context, tx pgx.Tx, 
 
 const switchingImportColumns = `id::text, name, format, preview_digest, rows_total, counts, gap_counts, rows_recorded, rows_applied,
 	status, created_by, created_at, completed_at, watch_round, watch_pending, watch_allow_private, watch_private_cidrs,
-	watch_requested_at, watch_requested_by, watch_grant_by`
+	watch_requested_at, watch_requested_by, watch_grant_by, account_order`
 
 func scanSwitchingImport(row pgx.Row) (SwitchingImport, error) {
 	var imp SwitchingImport
 	var counts, gaps []byte
 	if err := row.Scan(&imp.ID, &imp.Name, &imp.Format, &imp.PreviewDigest, &imp.RowsTotal, &counts, &gaps, &imp.RowsRecorded,
 		&imp.RowsApplied, &imp.Status, &imp.CreatedBy, &imp.CreatedAt, &imp.CompletedAt, &imp.WatchRound, &imp.WatchPending,
-		&imp.WatchAllowPrivate, &imp.WatchPrivateCIDRs, &imp.WatchRequestedAt, &imp.WatchRequestedBy, &imp.WatchGrantBy); err != nil {
+		&imp.WatchAllowPrivate, &imp.WatchPrivateCIDRs, &imp.WatchRequestedAt, &imp.WatchRequestedBy, &imp.WatchGrantBy, &imp.AccountOrder); err != nil {
 		return imp, err
 	}
 	if err := json.Unmarshal(counts, &imp.Counts); err != nil {

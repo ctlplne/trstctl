@@ -13090,6 +13090,7 @@ export interface SlackLinkList {
 }
 
 export interface SwitchingImport {
+  account_order?: { fingerprint: string; order_id: string; owner_id: string; run_id: string };
   completed_at?: string;
   counts: Record<string, unknown>;
   created_at: string;
@@ -13107,7 +13108,7 @@ export interface SwitchingImport {
 }
 
 export interface SwitchingImportList {
-  items: ({ completed_at?: string; counts: Record<string, unknown>; created_at: string; created_by: string; format: string; gap_counts: Record<string, unknown>; id: string; name: string; preview_digest: string; rows_applied: number; rows_recorded: number; rows_total: number; status: "recording" | "completed"; watch: { allow_private_endpoint: boolean; counts: Record<string, unknown>; pending: number; private_egress_cidrs: string[]; requested_at?: string; requested_by?: string; round: number } })[];
+  items: ({ account_order?: { fingerprint: string; order_id: string; owner_id: string; run_id: string }; completed_at?: string; counts: Record<string, unknown>; created_at: string; created_by: string; format: string; gap_counts: Record<string, unknown>; id: string; name: string; preview_digest: string; rows_applied: number; rows_recorded: number; rows_total: number; status: "recording" | "completed"; watch: { allow_private_endpoint: boolean; counts: Record<string, unknown>; pending: number; private_egress_cidrs: string[]; requested_at?: string; requested_by?: string; round: number } })[];
 }
 
 export interface SwitchingImportPreview {
@@ -13125,10 +13126,12 @@ export interface SwitchingImportPreview {
 }
 
 export interface SwitchingImportRequest {
+  account_order?: { fingerprint: string; order_id: string; owner_id: string; run_id: string };
   column_map?: Record<string, unknown>;
-  export: string;
+  export?: string;
   name?: string;
   preview_digest?: string;
+  public_certificate?: string;
 }
 
 export interface SwitchingImportRowList {

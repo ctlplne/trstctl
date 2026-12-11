@@ -10,6 +10,30 @@ export type Locale = (typeof supportedLocales)[number];
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
+  "discovery.account.reviewRenewal": { defaultMessage: "Review renewal handoff", description: "Action for the current leaf of a CA account order." },
+  "certImport.accountPermissions": {
+    defaultMessage: "Reviewing a CA account order requires permission to read discovery and owners.",
+    description: "Permission needed to stage a discovered order.",
+  },
+  "certImport.chooseOwner": { defaultMessage: "Select an existing owner", description: "Prompt for an accountable team or workload." },
+  "certImport.accountLeafError": {
+    defaultMessage: "Choose a public leaf PEM file between 1 byte and 1 MiB.",
+    description: "Invalid public certificate upload.",
+  },
+  "certImport.accountName": { defaultMessage: "Renewal handoff for order {order}", description: "Initial name for an operator-reviewed handoff." },
+  "certImport.accountSource": {
+    defaultMessage: "CA order {order} currently reports this certificate.",
+    description: "Identifies the public certificate selected from discovery.",
+  },
+  "certImport.accountLeaf": {
+    defaultMessage: "Public leaf PEM, if the scan retained only its fingerprint",
+    description: "Optional public proof for inventories without stored certificate bytes.",
+  },
+  "certImport.accountReview": {
+    defaultMessage: "Stage order {order} for {owner}. Signing authority and deployment target are selected in the next step.",
+    description: "Summarizes what applying the account review does.",
+  },
+
   "certHandoff.noTargets": {
     defaultMessage: "This tenant has no enabled deployment targets. Set up the service that should receive the replacement, then refresh this list.",
     description: "Certificate renewal handoff.",

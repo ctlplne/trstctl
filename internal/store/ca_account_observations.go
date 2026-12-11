@@ -56,6 +56,14 @@ type CAAccountComparison struct {
 	NextAfter     string                 `json:"next_after,omitempty"`
 }
 
+const completeCAAccountRuns = `SELECT r.id, r.source_id, r.started_at, r.completed_at, r.discovered
+			FROM discovery_runs r JOIN discovery_sources s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
+			WHERE r.tenant_id = $1 AND s.kind = 'cloud_certificate'
+			  AND r.status = 'succeeded' AND NOT r.dry_run AND r.execution = 'control_plane'
+			  AND r.started_at >= s.updated_at AND r.completed_at >= r.started_at
+			  AND r.failed = 0 AND r.rejected = 0 AND r.blocked = 0 AND r.targets = 1
+			  AND r.target_results = '[{"kind":"cloud_provider","target":"digicert-certcentral","status":"succeeded"}]'::jsonb`
+
 // CompareCAAccountRun compares two non-overlapping complete reads from the
 // same source declaration. Disappearance means only that the account no
 // longer reported an issued order. It never changes a certificate's lifecycle.
@@ -65,14 +73,7 @@ func (s *Store) CompareCAAccountRun(ctx context.Context, tenantID, runID string,
 		// One statement gives the caller a single PostgreSQL snapshot. If a
 		// projection is incomplete or has two versions for a single order,
 		// withhold the comparison. Never turn missing evidence into a removal.
-		const q = `WITH eligible AS NOT MATERIALIZED (
-			SELECT r.id, r.source_id, r.started_at, r.completed_at, r.discovered
-			FROM discovery_runs r JOIN discovery_sources s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
-			WHERE r.tenant_id = $1 AND s.kind = 'cloud_certificate'
-			  AND r.status = 'succeeded' AND NOT r.dry_run AND r.execution = 'control_plane'
-			  AND r.started_at >= s.updated_at AND r.completed_at >= r.started_at
-			  AND r.failed = 0 AND r.rejected = 0 AND r.blocked = 0 AND r.targets = 1
-			  AND r.target_results = '[{"kind":"cloud_provider","target":"digicert-certcentral","status":"succeeded"}]'::jsonb
+		const q = `WITH eligible AS NOT MATERIALIZED (` + completeCAAccountRuns + `
 		), cur AS (SELECT * FROM eligible WHERE id = $2),
 		prev AS (
 			SELECT e.* FROM eligible e JOIN cur c ON e.source_id = c.source_id
@@ -135,4 +136,44 @@ func (s *Store) CompareCAAccountRun(ctx context.Context, tenantID, runID string,
 		return rows.Err()
 	})
 	return out, err
+}
+
+// SwitchingAccountOrder binds one handoff to the account read and the owner
+// the operator selected. Reading an order grants no authority to issue.
+type SwitchingAccountOrder struct {
+	RunID       string `json:"run_id"`
+	OrderID     string `json:"order_id"`
+	Fingerprint string `json:"fingerprint"`
+	OwnerID     string `json:"owner_id"`
+}
+
+// CurrentCAAccountOrder checks the reviewed and most recent read in the same
+// database snapshot. A later reissue, removal, partial read or source edit
+// requires the operator to refresh the order before taking over renewal.
+func (s *Store) CurrentCAAccountOrder(ctx context.Context, tenantID string, order SwitchingAccountOrder) (bool, error) {
+	orderNumber, err := strconv.ParseInt(order.OrderID, 10, 64)
+	if err != nil || orderNumber <= 0 {
+		return false, nil
+	}
+	var current bool
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		const q = `WITH eligible AS NOT MATERIALIZED (` + completeCAAccountRuns + `),
+		reviewed AS (SELECT id,source_id FROM eligible WHERE id=$2),
+		latest AS (SELECT r.id FROM discovery_runs r JOIN reviewed v ON v.source_id=r.source_id
+			WHERE r.tenant_id=$1 AND NOT r.dry_run ORDER BY r.created_at DESC,r.id DESC LIMIT 1),
+		checked AS (
+			SELECT e.id, e.discovered, COUNT(o.finding_id) AS entries,
+				COUNT(DISTINCT o.order_id) AS distinct_orders,
+				MAX(o.certificate_id) FILTER (WHERE o.order_id=$3 AND f.fingerprint=$4 AND f.managed_identity_id IS NULL
+					AND f.triage_status IN ('unmanaged','investigating')) AS certificate_id
+			FROM eligible e LEFT JOIN ca_account_order_observations o ON o.tenant_id=$1 AND o.run_id=e.id
+			LEFT JOIN discovery_findings f ON f.tenant_id=o.tenant_id AND f.id=o.finding_id
+			WHERE e.id IN (SELECT id FROM reviewed UNION SELECT id FROM latest)
+			GROUP BY e.id,e.discovered)
+		SELECT EXISTS(SELECT 1 FROM checked a JOIN reviewed v ON v.id=a.id
+			JOIN checked b ON b.id=(SELECT id FROM latest) AND b.certificate_id=a.certificate_id
+			WHERE a.entries=a.discovered AND a.distinct_orders=a.entries AND b.entries=b.discovered AND b.distinct_orders=b.entries)`
+		return tx.QueryRow(ctx, q, tenantID, order.RunID, orderNumber, order.Fingerprint).Scan(&current)
+	})
+	return current, err
 }

@@ -68,7 +68,11 @@ func switchingEventID(importID, part string) string {
 // StartSwitchingImport records an import and all of its rows. Retried with the
 // same import, it records only what the first attempt did not.
 func (o *Orchestrator) StartSwitchingImport(ctx context.Context, tenantID string, started projections.SwitchingImportStarted, rows []store.SwitchingImportRow) error {
-	if err := o.emitSwitching(ctx, tenantID, switchingEventID(started.ID, "started"), projections.EventSwitchingImportStarted, started); err != nil {
+	version := 1
+	if started.AccountOrder != nil {
+		version = projections.SwitchingAccountOrderVersion
+	}
+	if err := o.emitSwitchingVersion(ctx, tenantID, switchingEventID(started.ID, "started"), projections.EventSwitchingImportStarted, version, started); err != nil {
 		return err
 	}
 	for i := 0; i < len(rows); i += projections.SwitchingImportRowsPerEvent {
@@ -128,7 +132,11 @@ func (o *Orchestrator) ApplySwitchingImportRows(ctx context.Context, tenantID st
 	}
 	for _, row := range pending {
 		if have, ok := known[row.Fingerprint]; ok && have.Source != source {
-			applied = append(applied, store.SwitchingRowApplied{Row: row.Row, CertificateID: have.ID, Linked: true})
+			linked := store.SwitchingRowApplied{Row: row.Row, CertificateID: have.ID, Linked: true}
+			if imp.AccountOrder != nil && row.Row == 1 && row.Fingerprint == imp.AccountOrder.Fingerprint {
+				linked.OwnerID = imp.AccountOrder.OwnerID
+			}
+			applied = append(applied, linked)
 		} else {
 			ownerID := ""
 			if row.OwnerEmail != "" {

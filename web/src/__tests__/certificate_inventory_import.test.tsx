@@ -7,6 +7,7 @@ import { ApiError } from "@/lib/api";
 import type { Me } from "@/lib/api";
 
 const mocks = vi.hoisted(() => ({
+  owners: vi.fn(),
   previewSwitchingImport: vi.fn(),
   applySwitchingImport: vi.fn(),
   listSwitchingImports: vi.fn(),
@@ -355,4 +356,38 @@ it("returns to review after a changed policy and never silently submits a differ
   expect(screen.queryByRole("button", { name: "Retry reviewed handoff" })).toBeNull();
   expect(screen.getByRole("button", { name: "Hand off certificate renewal" })).toBeEnabled();
   expect(mocks.cutOverSwitchingWave).toHaveBeenCalledTimes(1);
+});
+
+it("stages a discovered CA order for its chosen owner without asking for an export file", async () => {
+  const buyer = { ...operator, permissions: [...(operator.permissions ?? []), "discovery:read", "owners:read"] };
+  const fp = "b".repeat(64);
+  mocks.owners.mockResolvedValue([{ id: "billing-owner", name: "Billing operations" }]);
+  mocks.previewSwitchingImport.mockResolvedValue({
+    ...preview,
+    rows: 1,
+    known: 1,
+    items: [{ row: 1, outcome: "mapped", has_pem: true, common_name: "orders.example.test", fingerprint_sha256: fp }],
+  });
+  render(view(buyer, `/certificates?import=account&run=read-id&order=10&order_fingerprint=${fp}`));
+  expect(await screen.findByText(fp)).toBeVisible();
+  expect(screen.queryByLabelText("Certificate export")).not.toBeInTheDocument();
+  const choice = await screen.findByRole("option", { name: /Billing operations/ });
+  fireEvent.change(screen.getByLabelText("Owner"), { target: { value: choice.getAttribute("value") } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+  expect(await screen.findByText(/Stage order 10 for Billing operations/)).toBeVisible();
+  expect(mocks.previewSwitchingImport.mock.calls[0][0]).toEqual({
+    name: "Renewal handoff for order 10",
+    account_order: { run_id: "read-id", order_id: "10", fingerprint: fp, owner_id: "billing-owner" },
+  });
+  expect(mocks.applySwitchingImport).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply reviewed import" }));
+  await waitFor(() =>
+    expect(mocks.applySwitchingImport.mock.calls[0][0]).toEqual({ ...mocks.previewSwitchingImport.mock.calls[0][0], preview_digest: preview.digest }),
+  );
+});
+it("keeps a discovery reader without owner access out of the account transfer", async () => {
+  render(view(operator, "/certificates?import=account&run=source&order=10&order_fingerprint=leaf"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("permission to read discovery and owners");
+  expect(mocks.owners).not.toHaveBeenCalled();
+  expect(mocks.previewSwitchingImport).not.toHaveBeenCalled();
 });

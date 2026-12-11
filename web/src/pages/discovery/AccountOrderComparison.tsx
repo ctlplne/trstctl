@@ -1,5 +1,7 @@
 import { useId, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { useApiQuery } from "@/lib/query";
 import { Link } from "react-router-dom";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
@@ -11,16 +13,20 @@ export function AccountOrderComparison({ run, onClose }: { run: DiscoveryRun; on
   const titleID = useId();
   const [cursors, setCursors] = useState(["0"]);
   const after = cursors[cursors.length - 1];
-  const read = useQuery({
-    queryKey: ["discovery-account-orders", run.tenant_id, run.id, after],
-    retry: false,
-    queryFn: async () => {
-      const result = await api.getDiscoveryRun(run.id, after);
+  const { user } = useAuth();
+  const canCompare = user?.tenant_id === run.tenant_id && hasPermission(user, "discovery:read");
+  const canInspect = canCompare && hasPermission(user, "certs:read");
+  const canReview = canInspect && hasPermission(user, "certs:write") && hasPermission(user, "owners:read");
+  const read = useApiQuery(
+    ["discovery-account-orders", run.tenant_id, user?.subject, user?.permissions, run.id, after],
+    async ({ signal }) => {
+      const result = await api.getDiscoveryRun(run.id, after, { headers: { "X-Tenant-ID": run.tenant_id }, signal });
       if (result.tenant_id !== run.tenant_id || result.id !== run.id || !result.account_changes) throw new Error("Invalid discovery comparison");
       return result.account_changes;
     },
-  });
-  const page = read.data;
+    { gcTime: 0, retry: false, enabled: canCompare },
+  );
+  const page = canCompare && !read.fetching && !read.error ? read.data : null;
   const labels = {
     observed: t("discovery.account.observed"),
     replaced: t("discovery.account.replaced"),
@@ -38,8 +44,8 @@ export function AccountOrderComparison({ run, onClose }: { run: DiscoveryRun; on
           {t("discovery.account.close")}
         </Button>
       </div>
-      {read.isPending && <p role="status">{t("discovery.account.loading")}</p>}
-      {read.isError && <p role="alert">{t("discovery.account.readFailed")}</p>}
+      {canCompare && (read.loading || read.fetching) && <p role="status">{t("discovery.account.loading")}</p>}
+      {(!canCompare || read.error) && <p role="alert">{t("discovery.account.readFailed")}</p>}
       {page && (
         <div className="mt-4 grid gap-3">
           {page.status === "baseline" && <p>{t("discovery.account.baseline")}</p>}
@@ -62,12 +68,20 @@ export function AccountOrderComparison({ run, onClose }: { run: DiscoveryRun; on
                 </p>
               )}
               <div className="mt-2 flex flex-wrap gap-3">
-                {item.previous_fingerprint && (
+                {canInspect && item.previous_fingerprint && (
                   <Link className="text-brand-accent underline" to={`/certificates?fingerprint=${encodeURIComponent(item.previous_fingerprint)}`}>
                     {t("discovery.account.inspectPrevious")}
                   </Link>
                 )}
-                {item.current_fingerprint && (
+                {canReview && item.current_fingerprint && (
+                  <Link
+                    className="text-brand-accent underline"
+                    to={`/certificates?${new URLSearchParams({ import: "account", run: run.id, order: item.order_id, order_fingerprint: item.current_fingerprint })}`}
+                  >
+                    {t("discovery.account.reviewRenewal")}
+                  </Link>
+                )}
+                {canInspect && item.current_fingerprint && (
                   <Link className="text-brand-accent underline" to={`/certificates?fingerprint=${encodeURIComponent(item.current_fingerprint)}`}>
                     {t("discovery.account.inspectCurrent")}
                   </Link>

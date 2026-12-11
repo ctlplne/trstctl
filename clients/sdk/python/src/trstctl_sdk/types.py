@@ -18210,6 +18210,7 @@ SlackLinkList = TypedDict(
 SwitchingImport = TypedDict(
     'SwitchingImport',
     {
+        'account_order': dict[str, Any],
         'completed_at': str,
         'counts': dict[str, Any],
         'created_at': str,
@@ -18257,10 +18258,12 @@ SwitchingImportPreview = TypedDict(
 SwitchingImportRequest = TypedDict(
     'SwitchingImportRequest',
     {
+        'account_order': dict[str, Any],
         'column_map': dict[str, Any],
         'export': str,
         'name': str,
         'preview_digest': str,
+        'public_certificate': str,
     },
     total=False,
 )

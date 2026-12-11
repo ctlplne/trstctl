@@ -276,6 +276,19 @@ configuration starts a fresh series. The CLI exposes the same records with
 `trstctl discovery runs get RUN_ID --account_changes_after 0`.
 Pass the returned `next_after` to read the next 100 orders.
 
+To move renewal of the current order, choose **Review renewal handoff** and select
+the existing team or workload that owns it. If the scan stored only a fingerprint,
+supply the public leaf PEM. To retain the public leaf during discovery, enable
+`agent_channel.probe_scanned_certificates` on an enabled agent channel and refresh
+the account. The API checks the SHA-256 against the specific order
+and tenant. Applying this first review stages the record. The account credential
+continues to have read-only access. Open the staged handoff, select the signing
+authority, named deployment target and issuance profile, and review all DNS names
+before confirming. The latest completed account data must still match when you
+transfer renewal. A failed refresh, reissue, pending revocation or changed owner
+requires a new review. A previous order version remains available for inspection.
+
+
 This is intentionally not available for `queued`, `running`, or `succeeded` runs. An
 active run must finish; a successful run can be repeated from its source as a fresh
 scan. Every retry requires an `Idempotency-Key`, so a browser, proxy, or human sending

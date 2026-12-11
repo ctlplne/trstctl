@@ -29797,6 +29797,12 @@ export interface components {
             }[];
         };
         SwitchingImport: {
+            account_order?: {
+                fingerprint: string;
+                order_id: string;
+                owner_id: string;
+                run_id: string;
+            };
             /** Format: date-time */
             completed_at?: string;
             counts: {
@@ -29832,6 +29838,12 @@ export interface components {
         };
         SwitchingImportList: {
             items: {
+                account_order?: {
+                    fingerprint: string;
+                    order_id: string;
+                    owner_id: string;
+                    run_id: string;
+                };
                 /** Format: date-time */
                 completed_at?: string;
                 counts: {
@@ -29924,14 +29936,22 @@ export interface components {
             }[];
             rows: number;
         };
+        /** @description Choose one CSV or JSON export or one current CA account order. Account staging accepts an optional matching public leaf PEM and an existing tenant owner. */
         SwitchingImportRequest: {
+            account_order?: {
+                fingerprint: string;
+                order_id: string;
+                owner_id: string;
+                run_id: string;
+            };
             column_map?: {
                 [key: string]: string;
             };
-            export: string;
+            export?: string;
             name?: string;
             preview_digest?: string;
-        };
+            public_certificate?: string;
+        } & (unknown | unknown);
         SwitchingImportRowList: {
             items: {
                 application?: string;

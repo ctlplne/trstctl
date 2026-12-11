@@ -46,6 +46,11 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: apiMock };
 });
 
+vi.mock("@/auth/AuthProvider", async (orig) => ({
+  ...(await orig<typeof import("@/auth/AuthProvider")>()),
+  useAuth: () => ({ user: { subject: "buyer", tenant_id: "tenant-a", permissions: ["*"] } }),
+}));
+
 function LocationProbe() {
   const location = useLocation();
   return <div aria-label="location search">{location.search}</div>;
@@ -1327,6 +1332,10 @@ describe("discovery control-plane surface", () => {
     await user.click(await dialog.findByText("Order 10 · Certificate replaced"));
     expect(dialog.getByText(/Previous certificate 12.*aa11/)).toBeVisible();
     expect(dialog.getByText(/Current certificate 19.*bb22/)).toBeVisible();
+    expect(dialog.getByRole("link", { name: "Review renewal handoff" })).toHaveAttribute(
+      "href",
+      "/certificates?import=account&run=issuer-read&order=10&order_fingerprint=bb22",
+    );
     expect(dialog.getByRole("link", { name: "Open previous certificate" })).toHaveAttribute("href", "/certificates?fingerprint=aa11");
     expect(dialog.getByRole("link", { name: "Open current certificate" })).toHaveAttribute("href", "/certificates?fingerprint=bb22");
     await user.click(dialog.getByRole("button", { name: "Next orders" }));
@@ -1334,9 +1343,14 @@ describe("discovery control-plane surface", () => {
     await user.click(dialog.getByText("Order 20 · No longer reported by this account"));
     expect(dialog.getByRole("link", { name: "Open previous certificate" })).toHaveAttribute("href", "/certificates?fingerprint=cc33");
     expect(dialog.queryByRole("link", { name: "Open current certificate" })).not.toBeInTheDocument();
-    expect(apiMock.getDiscoveryRun).toHaveBeenCalledWith("issuer-read", "10");
     await user.click(dialog.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    apiMock.getDiscoveryRun.mockRejectedValue(new ApiError(403, "discovery access revoked"));
+    await user.click(await screen.findByRole("button", { name: "Compare account orders" }));
+    const reopened = within(screen.getByRole("dialog", { name: "CertCentral account orders" }));
+    expect(reopened.queryByText("Order 10 · Certificate replaced")).not.toBeInTheDocument();
+    expect(await reopened.findByRole("alert")).toBeVisible();
+    expect(apiMock.getDiscoveryRun).toHaveBeenCalledWith("issuer-read", "10", { headers: { "X-Tenant-ID": "tenant-a" }, signal: expect.any(AbortSignal) });
   });
 
   it("runs the weak-key audit now from run history (AUD-O1)", async () => {

@@ -104,6 +104,29 @@ func TestCAAccountOrderHistorySurvivesLaterSightings(t *testing.T) {
 			t.Fatalf("unverified comparison: %+v", invalid)
 		}
 	}
+	// A later complete read can confirm the same version of an older order.
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return applyRun(tx, 5, "succeeded", len(second), second)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tenant  string
+		order   string
+		version int
+		want    bool
+	}{
+		{tenantA, "3", 3, true},
+		{tenantA, "1", 1, false},
+		{tenantA, "2", 2, false},
+		{tenantB, "3", 3, false},
+	} {
+		ref := store.SwitchingAccountOrder{RunID: runID(0), OrderID: tc.order, Fingerprint: fmt.Sprintf("%064x", tc.version)}
+		current, err := s.CurrentCAAccountOrder(ctx, tc.tenant, ref)
+		if err != nil || current != tc.want {
+			t.Fatalf("current account order %s/%s: got %v, want %v: %v", tc.tenant, tc.order, current, tc.want, err)
+		}
+	}
 	if count, err := s.WriteReadModelSnapshots(ctx); err != nil || count != 2 {
 		t.Fatalf("capture account order history: count=%d err=%v", count, err)
 	}

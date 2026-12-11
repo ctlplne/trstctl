@@ -2525,7 +2525,7 @@ export interface Api {
   certificateKeyAttestation(id: string): Promise<CertificateKeyAttestation>;
   certificateAssuranceRecord(id: string): Promise<CertificateAssuranceRecord>;
   ingestCertificate(input: CertificateIngestRequest): Promise<Certificate>;
-  owners(): Promise<Owner[]>;
+  owners(init?: RequestInit): Promise<Owner[]>;
   createOwner(input: OwnerRequest): Promise<Owner>;
   assignOwnership(input: OwnershipAssignmentRequest): Promise<OwnershipAssignmentResult>;
   attestOwner(id: string): Promise<Owner>;
@@ -2617,7 +2617,7 @@ export interface Api {
   resumeDiscoverySchedule(id: string): Promise<DiscoverySchedule>;
   retireDiscoverySchedule(id: string): Promise<DiscoverySchedule>;
   discoveryRuns(options?: { limit?: number; cursor?: string; order?: "id" | "recent" }): Promise<DiscoveryRunList>;
-  getDiscoveryRun(id: string, accountChangesAfter?: string): Promise<DiscoveryRun>;
+  getDiscoveryRun(id: string, accountChangesAfter?: string, init?: RequestInit): Promise<DiscoveryRun>;
   startDiscoveryRun(input: DiscoveryRunRequest): Promise<DiscoveryRun>;
   retryDiscoveryRun(id: string): Promise<DiscoveryRun>;
   /** AUD-O1: run the weak-key audit now, or the run already queued or running. */
@@ -3320,14 +3320,14 @@ async function allPendingApprovalRequests(): Promise<PendingApprovalRequest[]> {
 // Owner pickers and the Ownership directory need a complete tenant directory.
 // A single GET silently hid every owner after the API's first 20 UUIDs, so an
 // operator could not edit or remove a newly created record in a populated tenant.
-async function allOwners(): Promise<Owner[]> {
+async function allOwners(init?: RequestInit): Promise<Owner[]> {
   const owners: Owner[] = [];
   const seen = new Set<string>();
   let cursor = "";
   do {
     const query = new URLSearchParams({ limit: "100" });
     if (cursor) query.set("cursor", cursor);
-    const page = await req<{ items: Owner[]; next_cursor?: string }>(`/api/v1/owners?${query.toString()}`);
+    const page = await req<{ items: Owner[]; next_cursor?: string }>(`/api/v1/owners?${query.toString()}`, init);
     owners.push(...(page.items ?? []));
     const next = page.next_cursor ?? "";
     if (next && seen.has(next)) throw new Error("owner directory returned a repeated cursor");
@@ -3688,9 +3688,10 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   resumeDiscoverySchedule: (id) => mutate<DiscoverySchedule>("POST", `/api/v1/discovery/schedules/${encodeURIComponent(id)}/resume`),
   retireDiscoverySchedule: (id) => mutate<DiscoverySchedule>("POST", `/api/v1/discovery/schedules/${encodeURIComponent(id)}/retire`),
   discoveryRuns: (options) => req<DiscoveryRunList>(`/api/v1/discovery/runs${pageQueryString(options)}`),
-  getDiscoveryRun: (id, accountChangesAfter) =>
+  getDiscoveryRun: (id, accountChangesAfter, init) =>
     req<DiscoveryRun>(
       `/api/v1/discovery/runs/${encodeURIComponent(id)}${accountChangesAfter === undefined ? "" : `?account_changes_after=${encodeURIComponent(accountChangesAfter)}`}`,
+      init,
     ),
   startDiscoveryRun: (input) => mutate<DiscoveryRun>("POST", "/api/v1/discovery/runs", input),
   retryDiscoveryRun: (id) => mutate<DiscoveryRun>("POST", `/api/v1/discovery/runs/${encodeURIComponent(id)}/retry`),

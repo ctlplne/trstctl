@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,10 +27,11 @@ const (
 	EventSwitchingWatchRequested = "switching.import.watch_requested"
 	EventSwitchingWatchObserved  = "switching.import.watch_observed"
 	SwitchingImportRowsPerEvent  = 250
+	SwitchingAccountOrderVersion = 2
 )
 
-// SwitchingImportStarted is the payload of switching.import.started.
-type SwitchingImportStarted struct {
+// SwitchingFileImportStarted is the original event payload for an export file.
+type SwitchingFileImportStarted struct {
 	ID            string         `json:"id"`
 	Name          string         `json:"name"`
 	Format        string         `json:"format"`
@@ -38,6 +40,12 @@ type SwitchingImportStarted struct {
 	Counts        map[string]int `json:"counts"`
 	GapCounts     map[string]int `json:"gap_counts"`
 	CreatedBy     string         `json:"created_by"`
+}
+
+// SwitchingImportStarted adds the exact source receipt used for an account transfer.
+type SwitchingImportStarted struct {
+	SwitchingFileImportStarted
+	AccountOrder *store.SwitchingAccountOrder `json:"account_order,omitempty"`
 }
 
 // SwitchingImportRowsRecorded is the payload of switching.import.rows_recorded.
@@ -79,6 +87,7 @@ func init() {
 		EventSwitchingImportCompleted, EventSwitchingWatchRequested, EventSwitchingWatchObserved} {
 		knownSchemaVersions[typ] = map[int]bool{1: true}
 	}
+	knownSchemaVersions[EventSwitchingImportStarted][SwitchingAccountOrderVersion] = true
 }
 
 func (p *Projector) applySwitchingImportTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
@@ -94,9 +103,12 @@ func (p *Projector) applySwitchingImportTx(ctx context.Context, tx pgx.Tx, e eve
 		if err := decode(&d); err != nil {
 			return true, err
 		}
+		if (e.SchemaVersion == SwitchingAccountOrderVersion) != (d.AccountOrder != nil) {
+			return true, fmt.Errorf("projections: only an account import at version %d can name an account order", SwitchingAccountOrderVersion)
+		}
 		return true, p.store.ApplySwitchingImportStartedTx(ctx, tx, e.TenantID, store.SwitchingImport{
 			ID: d.ID, Name: d.Name, Format: d.Format, PreviewDigest: d.PreviewDigest, RowsTotal: d.RowsTotal,
-			Counts: d.Counts, GapCounts: d.GapCounts, CreatedBy: d.CreatedBy, CreatedAt: e.Time,
+			Counts: d.Counts, GapCounts: d.GapCounts, CreatedBy: d.CreatedBy, CreatedAt: e.Time, AccountOrder: d.AccountOrder,
 		}, e.Sequence)
 	case EventSwitchingImportRowsRecorded:
 		var d SwitchingImportRowsRecorded
@@ -144,6 +156,10 @@ func addSwitchingImportPrivacyPolicies(policies map[privacyEventPolicyKey]events
 		privacyRule("/id", opaque), privacyRule("/name", text), privacyRule("/format", opaque), privacyRule("/preview_digest", opaque),
 		privacyRule("/rows_total", opaque), privacyRule("/counts/*", opaque), privacyRule("/gap_counts/*", opaque),
 		privacyRule("/created_by", exact))
+	file := policies[privacyEventPolicyKey{EventSwitchingImportStarted, 1}]
+	policies[privacyEventPolicyKey{EventSwitchingImportStarted, SwitchingAccountOrderVersion}] = privacyRules(append(slices.Clone(file.Rules),
+		privacyRule("/account_order/run_id", opaque), privacyRule("/account_order/order_id", opaque),
+		privacyRule("/account_order/fingerprint", opaque), privacyRule("/account_order/owner_id", opaque))...)
 	policies[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, 1}] = privacyRules(
 		privacyRule("/import_id", opaque), privacyRule("/rows/*/row_number", opaque), privacyRule("/rows/*/outcome", opaque),
 		privacyRule("/rows/*/gaps/*", text), privacyRule("/rows/*/reason", text), privacyRule("/rows/*/duplicate_of", opaque),
@@ -151,7 +167,7 @@ func addSwitchingImportPrivacyPolicies(policies map[privacyEventPolicyKey]events
 		privacyRule("/rows/*/key_algorithm", opaque), privacyRule("/rows/*/serial", opaque), privacyRule("/rows/*/issuer", opaque),
 		privacyRule("/rows/*/certificate_der", opaque), privacyRule("/rows/*/not_after", opaque), privacyRule("/rows/*/folder", text),
 		privacyRule("/rows/*/profile", opaque), privacyRule("/rows/*/application", text), privacyRule("/rows/*/owner_email", exact),
-		privacyRule("/rows/*/endpoints/*", text))
+		privacyRule("/rows/*/endpoints/*", text), privacyRule("/rows/*/cutover_approval_required", opaque))
 	policies[privacyEventPolicyKey{EventSwitchingImportRowsApplied, 1}] = privacyRules(
 		privacyRule("/import_id", opaque), privacyRule("/rows/*/row_number", opaque), privacyRule("/rows/*/certificate_id", opaque),
 		privacyRule("/rows/*/owner_id", opaque), privacyRule("/rows/*/linked", opaque))
@@ -167,7 +183,8 @@ func addSwitchingImportPrivacyPolicies(policies map[privacyEventPolicyKey]events
 }
 
 func addSwitchingImportPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
-	shapes[privacyEventPolicyKey{EventSwitchingImportStarted, 1}] = privacyPayloadShape[SwitchingImportStarted]()
+	shapes[privacyEventPolicyKey{EventSwitchingImportStarted, 1}] = privacyPayloadShape[SwitchingFileImportStarted]()
+	shapes[privacyEventPolicyKey{EventSwitchingImportStarted, SwitchingAccountOrderVersion}] = privacyPayloadShape[SwitchingImportStarted]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, 1}] = privacyPayloadShape[SwitchingImportRowsRecorded]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportRowsApplied, 1}] = privacyPayloadShape[SwitchingImportRowsApplied]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportCompleted, 1}] = privacyPayloadShape[SwitchingImportCompleted]()

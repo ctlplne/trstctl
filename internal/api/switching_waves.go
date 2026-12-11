@@ -146,6 +146,16 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 	if imp.Status != "completed" {
 		return switchingWavePreview{}, nil, errStatus(http.StatusConflict, "the import is still being applied; plan a wave once it completes")
 	}
+	var observed store.Certificate
+	if imp.AccountOrder != nil {
+		if req.Issuer == nil {
+			return switchingWavePreview{}, nil, errStatus(http.StatusBadRequest, "choose the signing authority explicitly before transferring a CA order")
+		}
+		observed, _, err = a.resolveSwitchingAccountOrder(ctx, tenantID, *imp.AccountOrder)
+		if err != nil {
+			return switchingWavePreview{}, nil, err
+		}
+	}
 	if req.IssuerID != "" {
 		if _, err := a.store.GetIssuer(ctx, tenantID, req.IssuerID); err != nil {
 			return switchingWavePreview{}, nil, errStatus(http.StatusBadRequest, "issuer_id names no issuer of this tenant")
@@ -203,7 +213,10 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 		case row.AppliedAt == nil:
 			exclude("the row is not applied yet")
 			continue
-		case row.Linked:
+		case imp.AccountOrder != nil && (row.Row != 1 || !row.Linked || row.CertificateID != observed.ID || row.Fingerprint != observed.Fingerprint || row.OwnerID != imp.AccountOrder.OwnerID):
+			exclude("the staged row no longer matches the reviewed account certificate and owner")
+			continue
+		case row.Linked && imp.AccountOrder == nil:
 			exclude("the certificate was already in the inventory before the import; manage it where it is")
 			continue
 		case row.CommonName == "":
