@@ -95,6 +95,18 @@ it("requires owner creation permission only when the preview would create an own
   expect(screen.getByText(/owners:write/)).toBeVisible();
   expect(mocks.applySwitchingImport).not.toHaveBeenCalled();
 });
+
+it("maps the previous manager's approval column and displays the source rule on preview", async () => {
+  mocks.previewSwitchingImport.mockResolvedValue({ ...preview, items: [{ row: 2, outcome: "mapped", cutover_approval_required: true }] });
+  render(view());
+  chooseFile("Thumbprint,Approval before transfer\nexample,yes");
+  fireEvent.click(screen.getByText("Map column headings"));
+  fireEvent.change(screen.getByLabelText("Approval required to transfer renewal"), { target: { value: "Approval before transfer" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+  expect(await screen.findByText("Source requires approval before transfer")).toBeVisible();
+  expect(mocks.previewSwitchingImport.mock.calls[0][0].column_map).toEqual({ "Approval before transfer": "cutover_approval_required" });
+  expect(mocks.applySwitchingImport).not.toHaveBeenCalled();
+});
 it("makes the operator preview again after a stale digest", async () => {
   mocks.applySwitchingImport.mockRejectedValue(new ApiError(409, '{"detail":"preview again"}'));
   render(view());
@@ -169,6 +181,7 @@ const reviewedRow = {
   imported_fingerprint_sha256: "old-fp",
   issuance: { profile_name: "short-lived", profile_version: 2, effective_ttl_seconds: 129600 },
   approval_required: true,
+  cutover_approval_required: true,
 };
 const handoffPreview = {
   name: "Finance handoff",
@@ -241,6 +254,7 @@ it("keeps the reviewed owner, issuer, target and approval on the same command af
   expect(screen.getByText("On the destination host")).toBeVisible();
   expect(screen.getByText("129600")).toBeVisible();
   expect(screen.getByText("Independent approval required")).toBeVisible();
+  expect(screen.getByText("Source requires approval before transfer")).toBeVisible();
   expect(mocks.cutOverSwitchingWave).not.toHaveBeenCalled();
   fireEvent.click(apply);
   expect(await screen.findByRole("link", { name: "Open pending approvals" })).toHaveAttribute("href", "/approvals?status=pending");

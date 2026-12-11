@@ -158,6 +158,12 @@ export function HandoffForm({
                   <dd>{r.issuance.effective_ttl_seconds}</dd>
                   <dt>{t("certHandoff.approvalLabel")}</dt>
                   <dd>{t(r.approval_required ? "certHandoff.approval" : "certHandoff.noApproval")}</dd>
+                  {r.cutover_approval_required != null && (
+                    <>
+                      <dt>{t("certHandoff.sourceApproval")}</dt>
+                      <dd>{t(r.cutover_approval_required ? "certImport.sourceApprovalRequired" : "certImport.sourceApprovalOptional")}</dd>
+                    </>
+                  )}
                 </dl>
               ))}
               {review.stop_renewing.length > 0 && (

@@ -2003,6 +2003,15 @@ eight example headings. The import records which rows had this gap and the
 review digest. Values from unmapped fields stay out of inventory. The digest binds the exact file,
 column map and matched inventory. Editing any of them requires a fresh preview.
 
+Map an incumbent's requirement for an approved transfer to `cutover_approval_required`.
+Use `true` or `false` (`yes`/`no` and `1`/`0` are also accepted). An empty field
+leaves the source rule unspecified. A required approval on any duplicate of the
+same certificate carries over to its first mapped row. In the handoff preview,
+compare the source rule with the approval enforced by the tenant or selected
+issuance profile. If the source requires approval and the destination does not,
+the certificate stays with the old manager. Choose a profile that requires approval
+and preview again. An optional source approval never relaxes tenant or profile policy.
+
 **Preview changes nothing.** Every row gets exactly one outcome — `mapped`,
 `mapped_with_gaps` (each gap named: no owner, no application, no folder policy,
 no endpoint, a folder with conflicting renewal settings), `duplicate` (naming

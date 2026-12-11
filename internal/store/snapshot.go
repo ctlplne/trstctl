@@ -429,7 +429,8 @@ import (
 // Version 156 preserves passkey accounts and registered authenticators.
 // Version 157 retains consumed and superseded administrator invitations.
 // Version 158 preserves CA account order membership across certificate refreshes.
-const SnapshotFormatVersion = 158
+// Version 159 retains an imported certificate's approval requirement for transfer.
+const SnapshotFormatVersion = 159
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

@@ -31,6 +31,7 @@ const fields = [
   "owner_name",
   "renewal_managed",
   "renewal_window_days",
+  "cutover_approval_required",
   "key_algorithm",
   "endpoints",
 ] as const;
@@ -277,6 +278,9 @@ function Rows({ items }: { items: ImportRow[] }) {
             {item.common_name && <span>{item.common_name}</span>}
             {item.fingerprint_sha256 && <code className="break-all">{item.fingerprint_sha256}</code>}
             {item.owner_email && <span>{item.owner_email}</span>}
+            {item.cutover_approval_required != null && (
+              <span>{t(item.cutover_approval_required ? "certImport.sourceApprovalRequired" : "certImport.sourceApprovalOptional")}</span>
+            )}
             {item.reason && <span>{item.reason}</span>}
             {"unmapped_count" in item && !!item.unmapped_count && (
               <span>

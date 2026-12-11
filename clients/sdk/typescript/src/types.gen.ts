@@ -29887,6 +29887,7 @@ export interface components {
             items: {
                 application?: string;
                 common_name?: string;
+                cutover_approval_required?: boolean;
                 duplicate_of?: number;
                 endpoints?: string[];
                 fingerprint_sha256?: string;
@@ -29938,6 +29939,7 @@ export interface components {
                 applied_at?: string;
                 certificate_id?: string;
                 common_name?: string;
+                cutover_approval_required?: boolean;
                 duplicate_of?: number;
                 endpoints: string[];
                 fingerprint_sha256?: string;
@@ -30053,6 +30055,7 @@ export interface components {
                 application?: string;
                 approval_required: boolean;
                 common_name: string;
+                cutover_approval_required?: boolean;
                 dns_names: string[];
                 folder?: string;
                 identity_exists: boolean;

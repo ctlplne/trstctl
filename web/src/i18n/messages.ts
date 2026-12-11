@@ -187,6 +187,10 @@ export const messages = {
   "certImport.fields.owner_name": { defaultMessage: "Owner name", description: "Certificate inventory import." },
   "certImport.fields.renewal_managed": { defaultMessage: "Renewal managed", description: "Certificate inventory import." },
   "certImport.fields.renewal_window_days": { defaultMessage: "Renewal window in days", description: "Certificate inventory import." },
+  "certImport.fields.cutover_approval_required": {
+    defaultMessage: "Approval required to transfer renewal",
+    description: "Boolean approval requirement in the incumbent export.",
+  },
   "certImport.fields.key_algorithm": { defaultMessage: "Key algorithm", description: "Certificate inventory import." },
   "certImport.fields.endpoints": { defaultMessage: "Endpoints", description: "Certificate inventory import." },
   "certImport.outcome.mapped": { defaultMessage: "Mapped", description: "Certificate inventory import." },
@@ -4190,6 +4194,18 @@ export const messages = {
     description: "Effect-free fleet review scope and race caveat.",
   },
   "incidents.fleet.exactRequest": { defaultMessage: "Show exact request", description: "Fleet advanced exact request disclosure." },
+  "certImport.sourceApprovalRequired": {
+    defaultMessage: "Source requires approval before transfer",
+    description: "Explicit requirement read from the source export.",
+  },
+  "certImport.sourceApprovalOptional": {
+    defaultMessage: "Source permits transfer without approval",
+    description: "The source does not require approval; the local policy still applies.",
+  },
+  "certHandoff.sourceApproval": {
+    defaultMessage: "Source approval rule",
+    description: "Source rule shown beside the approval that the selected destination policy enforces.",
+  },
   "certificates.tabs.inventory": {
     defaultMessage: "Inventory",
     description: "Certificates page tab: the primary certificate table.",

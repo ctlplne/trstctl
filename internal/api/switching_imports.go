@@ -104,33 +104,34 @@ type switchingWatchRequest struct {
 }
 
 type switchingImportRowView struct {
-	Row           int        `json:"row_number"`
-	Outcome       string     `json:"outcome"`
-	Gaps          []string   `json:"gaps"`
-	Reason        string     `json:"reason,omitempty"`
-	DuplicateOf   *int       `json:"duplicate_of,omitempty"`
-	Fingerprint   string     `json:"fingerprint_sha256,omitempty"`
-	CommonName    string     `json:"common_name,omitempty"`
-	SANs          []string   `json:"sans"`
-	KeyAlgorithm  string     `json:"key_algorithm,omitempty"`
-	Serial        string     `json:"serial,omitempty"`
-	Issuer        string     `json:"issuer,omitempty"`
-	NotAfter      *time.Time `json:"not_after,omitempty"`
-	Folder        string     `json:"folder,omitempty"`
-	Profile       string     `json:"profile,omitempty"`
-	Application   string     `json:"application,omitempty"`
-	OwnerEmail    string     `json:"owner_email,omitempty"`
-	Endpoints     []string   `json:"endpoints"`
-	HasPEM        bool       `json:"has_pem"`
-	CertificateID string     `json:"certificate_id,omitempty"`
-	OwnerID       string     `json:"owner_id,omitempty"`
-	Linked        bool       `json:"linked"`
-	AppliedAt     *time.Time `json:"applied_at,omitempty"`
-	WatchStatus   string     `json:"watch_status,omitempty"`
-	WatchEndpoint string     `json:"watch_endpoint,omitempty"`
-	ServedFP      string     `json:"served_fingerprint_sha256,omitempty"`
-	WatchDetail   string     `json:"watch_detail,omitempty"`
-	WatchedAt     *time.Time `json:"watched_at,omitempty"`
+	CutoverApprovalRequired *bool      `json:"cutover_approval_required,omitempty"`
+	Row                     int        `json:"row_number"`
+	Outcome                 string     `json:"outcome"`
+	Gaps                    []string   `json:"gaps"`
+	Reason                  string     `json:"reason,omitempty"`
+	DuplicateOf             *int       `json:"duplicate_of,omitempty"`
+	Fingerprint             string     `json:"fingerprint_sha256,omitempty"`
+	CommonName              string     `json:"common_name,omitempty"`
+	SANs                    []string   `json:"sans"`
+	KeyAlgorithm            string     `json:"key_algorithm,omitempty"`
+	Serial                  string     `json:"serial,omitempty"`
+	Issuer                  string     `json:"issuer,omitempty"`
+	NotAfter                *time.Time `json:"not_after,omitempty"`
+	Folder                  string     `json:"folder,omitempty"`
+	Profile                 string     `json:"profile,omitempty"`
+	Application             string     `json:"application,omitempty"`
+	OwnerEmail              string     `json:"owner_email,omitempty"`
+	Endpoints               []string   `json:"endpoints"`
+	HasPEM                  bool       `json:"has_pem"`
+	CertificateID           string     `json:"certificate_id,omitempty"`
+	OwnerID                 string     `json:"owner_id,omitempty"`
+	Linked                  bool       `json:"linked"`
+	AppliedAt               *time.Time `json:"applied_at,omitempty"`
+	WatchStatus             string     `json:"watch_status,omitempty"`
+	WatchEndpoint           string     `json:"watch_endpoint,omitempty"`
+	ServedFP                string     `json:"served_fingerprint_sha256,omitempty"`
+	WatchDetail             string     `json:"watch_detail,omitempty"`
+	WatchedAt               *time.Time `json:"watched_at,omitempty"`
 }
 
 func switchingImportResponse(imp store.SwitchingImport, watchCounts map[string]int) switchingImportView {
@@ -284,7 +285,8 @@ func (a *API) applySwitchingImport(w http.ResponseWriter, r *http.Request) {
 		for _, m := range report.Items {
 			row := store.SwitchingImportRow{Row: m.Row, Outcome: m.Outcome, Gaps: m.Gaps, Reason: m.Reason, Fingerprint: m.Fingerprint,
 				CommonName: m.CommonName, SANs: m.SANs, KeyAlgorithm: m.KeyAlgorithm, Serial: m.Serial, Issuer: m.Issuer,
-				Folder: m.Folder, Application: m.Application, OwnerEmail: m.OwnerEmail, Endpoints: m.Endpoints, CertificateDER: m.DER}
+				Folder: m.Folder, Application: m.Application, OwnerEmail: m.OwnerEmail, Endpoints: m.Endpoints, CertificateDER: m.DER,
+				CutoverApprovalRequired: m.CutoverApprovalRequired}
 			if m.SANs == nil {
 				row.SANs = []string{}
 			}
@@ -486,7 +488,7 @@ func (a *API) listSwitchingImportRows(w http.ResponseWriter, r *http.Request) {
 			KeyAlgorithm: row.KeyAlgorithm, Serial: row.Serial, Issuer: row.Issuer, NotAfter: row.NotAfter, Folder: row.Folder,
 			Profile: row.Profile, Application: row.Application, OwnerEmail: row.OwnerEmail, Endpoints: endpoints,
 			HasPEM: len(row.CertificateDER) > 0, CertificateID: row.CertificateID, OwnerID: row.OwnerID,
-			Linked: row.Linked, AppliedAt: row.AppliedAt, WatchStatus: row.WatchStatus, WatchEndpoint: row.WatchEndpoint,
+			CutoverApprovalRequired: row.CutoverApprovalRequired, Linked: row.Linked, AppliedAt: row.AppliedAt, WatchStatus: row.WatchStatus, WatchEndpoint: row.WatchEndpoint,
 			ServedFP: row.ServedFingerprint, WatchDetail: row.WatchDetail, WatchedAt: row.WatchedAt})
 	}
 	next := ""
@@ -511,7 +513,7 @@ func switchingImportSchemas() map[string]*Schema {
 		"duplicate_of": integer(), "fingerprint_sha256": str(), "common_name": str(), "sans": list(str()), "serial": str(),
 		"issuer": str(), "not_after": ts(), "key_algorithm": str(), "folder": str(), "application": str(), "owner_email": str(),
 		"owner_name": str(), "owner_id": str(), "endpoints": list(str()), "renewal_window_days": integer(), "has_pem": boolean(),
-		"known_certificate_id": str(), "unmapped_count": integer(), "unmapped_columns": list(str())}, "row", "outcome", "has_pem")
+		"cutover_approval_required": boolean(), "known_certificate_id": str(), "unmapped_count": integer(), "unmapped_columns": list(str())}, "row", "outcome", "has_pem")
 	folder := object(map[string]*Schema{"folder": str(), "profile": str(), "rows": integer(), "renewal_window_days": integer(),
 		"key_algorithm": str(), "conflicts": list(str())}, "folder", "profile", "rows")
 	owner := object(map[string]*Schema{"email": str(), "name": str(), "application": str(), "owner_id": str(), "create": boolean(),
@@ -531,7 +533,7 @@ func switchingImportSchemas() map[string]*Schema {
 		"duplicate_of": integer(), "fingerprint_sha256": str(), "common_name": str(), "serial": str(), "issuer": str(),
 		"not_after": ts(), "folder": str(), "profile": str(), "application": str(), "owner_email": str(), "endpoints": list(str()),
 		"sans": list(str()), "key_algorithm": str(), "has_pem": boolean(), "certificate_id": str(), "owner_id": str(),
-		"linked": boolean(), "applied_at": ts(), "watch_status": watchStatus, "watch_endpoint": str(),
+		"cutover_approval_required": boolean(), "linked": boolean(), "applied_at": ts(), "watch_status": watchStatus, "watch_endpoint": str(),
 		"served_fingerprint_sha256": str(), "watch_detail": str(), "watched_at": ts()},
 		"row_number", "outcome", "gaps", "sans", "endpoints", "has_pem", "linked")
 	return map[string]*Schema{

@@ -62404,6 +62404,9 @@
                 "common_name": {
                   "type": "string"
                 },
+                "cutover_approval_required": {
+                  "type": "boolean"
+                },
                 "duplicate_of": {
                   "type": "integer"
                 },
@@ -62593,6 +62596,9 @@
                 },
                 "common_name": {
                   "type": "string"
+                },
+                "cutover_approval_required": {
+                  "type": "boolean"
                 },
                 "duplicate_of": {
                   "type": "integer"
@@ -63021,6 +63027,9 @@
                 },
                 "common_name": {
                   "type": "string"
+                },
+                "cutover_approval_required": {
+                  "type": "boolean"
                 },
                 "dns_names": {
                   "items": {

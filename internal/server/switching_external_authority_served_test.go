@@ -27,7 +27,7 @@ import (
 // The buyer brings a public certificate from another manager. Inspect the
 // receiving provider after each issuance, including two scheduled renewals.
 func TestImportedWaveRenewsAtSelectedExternalAuthority(t *testing.T) {
-	for _, path := range []string{"fresh cutover", "two DNS names", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover"} {
+	for _, path := range []string{"fresh cutover", "two DNS names", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover", "retain imported cutover approval"} {
 		t.Run(path, func(t *testing.T) { verifyImportedAuthority(t, path) })
 	}
 }
@@ -80,7 +80,11 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	export, err := json.Marshal([]map[string]string{{"certificate_pem": original, "owner_email": "platform@example.test", "application": "orders"}})
+	entry := map[string]string{"certificate_pem": original, "owner_email": "platform@example.test", "application": "orders"}
+	if path == "retain imported cutover approval" {
+		entry["cutover_approval_required"] = "true"
+	}
+	export, err := json.Marshal([]map[string]string{entry})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +99,74 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	waves := imports + "/" + batch["id"].(string) + "/waves"
 	cutover := map[string]any{"name": "Orders cutover", "issuer": map[string]string{"source": "external", "id": authority},
 		"assignments": []map[string]any{{"row_number": 1, "target_id": dest["id"]}}}
+	if path == "retain imported cutover approval" {
+		blocked := post(waves+"/preview", "", cutover)
+		if len(blocked["rows"].([]any)) != 0 || len(blocked["stop_renewing"].([]any)) != 0 || len(blocked["excluded"].([]any)) != 1 {
+			t.Fatalf("an export requiring approval was eligible under the ungated destination policy")
+		}
+		if blocked["excluded"].([]any)[0].(map[string]any)["code"] != "imported_approval_required" {
+			t.Fatalf("operator cannot identify the approval requirement: %v", blocked["excluded"])
+		}
+		cutover["preview_digest"] = blocked["digest"]
+		if status, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "unapproved-transfer", cutover); status != http.StatusBadRequest {
+			t.Fatalf("cutover with every row excluded: HTTP %d", status)
+		}
+		if _, ok := target.Imported(arn); ok {
+			t.Fatal("ungated cutover changed the external destination")
+		}
+		const profile = "operator-approved-handoff"
+		status, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/profiles", token, "imported-approval-profile", map[string]any{"name": profile, "spec": map[string]any{
+			"requires_approval": true, "max_validity": "72h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"import.example.test"},
+		}})
+		var parked struct {
+			ApprovalID string `json:"approval_id"`
+		}
+		if err := json.Unmarshal(body, &parked); status != http.StatusAccepted || err != nil || parked.ApprovalID == "" {
+			t.Fatalf("create governed profile: HTTP %d, %s", status, body)
+		}
+		reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "import-profile-reviewer", "profiles:write")
+		status, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/profiles/approvals/"+parked.ApprovalID+"/approvals", reviewer, "approve-import-policy", map[string]string{"reason": "Require independent review of imported renewals"})
+		if status != http.StatusOK || !strings.Contains(string(body), `"state":"issued"`) {
+			t.Fatalf("publish approved profile: HTTP %d, %s", status, body)
+		}
+		cutover["assignments"].([]map[string]any)[0]["profile_name"] = profile
+		plan := post(waves+"/preview", "", cutover)
+		if len(plan["rows"].([]any)) != 1 {
+			t.Fatalf("approved destination profile did not reconcile the source policy: %v", plan["excluded"])
+		}
+		row := plan["rows"].([]any)[0].(map[string]any)
+		if row["cutover_approval_required"] != true || row["approval_required"] != true {
+			t.Fatal("source approval and the enforced destination approval must both be visible")
+		}
+		cutover["preview_digest"] = plan["digest"]
+		if status, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "endpoint-authority-attempt", cutover); status != http.StatusForbidden {
+			t.Fatalf("cutover without required approvals: HTTP %d", status)
+		}
+		proveEndpointApprovalContinuation(t, h, token, cutover, waves, http.StatusCreated, false)
+		if err := h.srv.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		deployed, ok := target.Imported(arn)
+		leaf, err := certinfo.Inspect(deployed.Certificate)
+		if !ok || err != nil || leaf.CommonName != hostname || leaf.SHA256Fingerprint == imported.SHA256Fingerprint {
+			t.Fatalf("approved transfer did not deliver the replacement: %v", err)
+		}
+		der, err := crypto.NormalizeCertificateDER(deployed.Certificate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := crypto.VerifyLeafSignedByCA(der, root); err != nil {
+			t.Fatalf("the selected authority did not sign the delivered replacement: %v", err)
+		}
+		if err := h.srv.proj.Rebuild(ctx, h.log); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := h.store.ListSwitchingImportRows(ctx, h.tenant, batch["id"].(string), "", "", 0, 2)
+		if err != nil || len(restored) != 1 || restored[0].CutoverApprovalRequired == nil || !*restored[0].CutoverApprovalRequired {
+			t.Fatalf("replaying the import lost its approval requirement: %v", err)
+		}
+		return
+	}
 	if path == "review key generation before cutover" {
 		setPolicy := func(enabled bool, key string) {
 			t.Helper()

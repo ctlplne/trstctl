@@ -59,23 +59,24 @@ type switchingWaveRequest struct {
 }
 
 type switchingWaveRowPlan struct {
-	DNSNames            []string                                `json:"dns_names"`
-	KeyOrigin           custody.KeyOrigin                       `json:"key_origin"`
-	ProposedProfile     string                                  `json:"proposed_profile,omitempty"`
-	Issuance            *store.OperationApprovalIssuanceBinding `json:"issuance"`
-	ApprovalRequired    bool                                    `json:"approval_required"`
-	selectedProfile     string
-	Row                 int                 `json:"row_number"`
-	CommonName          string              `json:"common_name"`
-	OwnerID             string              `json:"owner_id"`
-	IdentityID          string              `json:"identity_id"`
-	IdentityExists      bool                `json:"identity_exists"`
-	Target              switchingWaveTarget `json:"target"`
-	IssuerID            string              `json:"issuer_id,omitempty"`
-	ImportedFingerprint string              `json:"imported_fingerprint_sha256"`
-	Folder              string              `json:"folder,omitempty"`
-	Application         string              `json:"application,omitempty"`
-	WatchStatus         string              `json:"watch_status,omitempty"`
+	CutoverApprovalRequired *bool                                   `json:"cutover_approval_required,omitempty"`
+	DNSNames                []string                                `json:"dns_names"`
+	KeyOrigin               custody.KeyOrigin                       `json:"key_origin"`
+	ProposedProfile         string                                  `json:"proposed_profile,omitempty"`
+	Issuance                *store.OperationApprovalIssuanceBinding `json:"issuance"`
+	ApprovalRequired        bool                                    `json:"approval_required"`
+	selectedProfile         string
+	Row                     int                 `json:"row_number"`
+	CommonName              string              `json:"common_name"`
+	OwnerID                 string              `json:"owner_id"`
+	IdentityID              string              `json:"identity_id"`
+	IdentityExists          bool                `json:"identity_exists"`
+	Target                  switchingWaveTarget `json:"target"`
+	IssuerID                string              `json:"issuer_id,omitempty"`
+	ImportedFingerprint     string              `json:"imported_fingerprint_sha256"`
+	Folder                  string              `json:"folder,omitempty"`
+	Application             string              `json:"application,omitempty"`
+	WatchStatus             string              `json:"watch_status,omitempty"`
 }
 
 type switchingWaveExcluded struct {
@@ -335,6 +336,12 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 		plan.selectedProfile = as.ProfileName
 		plan.Issuance = requirement.IssuanceBinding()
 		plan.ApprovalRequired = a.gate.RequireApproval || requirement.RequiresApproval
+		plan.CutoverApprovalRequired = row.CutoverApprovalRequired
+		if row.CutoverApprovalRequired != nil && *row.CutoverApprovalRequired && !plan.ApprovalRequired {
+			out.Excluded = append(out.Excluded, switchingWaveExcluded{Row: as.Row, Code: "imported_approval_required",
+				Reason: "The source export requires approval before transferring renewal. Choose an issuance profile that requires approval, then preview again."})
+			continue
+		}
 		seenTarget[target.ID] = row.Row
 		out.Rows = append(out.Rows, plan)
 	}
@@ -353,6 +360,9 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 		if len(p.DNSNames) > 1 {
 			h = append(h, "dns_names", strconv.Itoa(len(p.DNSNames)))
 			h = append(h, p.DNSNames...)
+		}
+		if p.CutoverApprovalRequired != nil {
+			h = append(h, "imported_cutover_approval", strconv.FormatBool(*p.CutoverApprovalRequired))
 		}
 		// Unprofiled, single-operator waves keep their existing digest so an
 		// interrupted legacy cutover using the default lifetime can resume.
@@ -855,7 +865,7 @@ func switchingWaveSchemas() map[string]*Schema {
 	}
 	target := object(map[string]*Schema{"id": str(), "name": str(), "connector": str()}, "id", "name", "connector")
 	plan := object(map[string]*Schema{"dns_names": list(str()), "row_number": integer(), "common_name": str(), "owner_id": str(), "identity_id": str(),
-		"identity_exists": boolean(), "target": target, "issuer_id": str(), "imported_fingerprint_sha256": str(), "folder": str(),
+		"cutover_approval_required": boolean(), "identity_exists": boolean(), "target": target, "issuer_id": str(), "imported_fingerprint_sha256": str(), "folder": str(),
 		"application": str(), "watch_status": str(), "proposed_profile": str(), "approval_required": boolean(), "key_origin": str(),
 		"issuance": object(map[string]*Schema{
 			"profile_name": str(), "profile_id": {Type: "string", Format: "uuid"}, "profile_version": integer(),

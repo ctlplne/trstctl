@@ -34,7 +34,7 @@ const Format = "trstctl.switching-export/v1"
 var Fields = []string{
 	"certificate_pem", "fingerprint_sha256", "common_name", "sans", "serial", "issuer", "not_after",
 	"folder", "application", "owner_email", "owner_name", "renewal_managed", "renewal_window_days",
-	"key_algorithm", "endpoints",
+	"key_algorithm", "endpoints", "cutover_approval_required",
 }
 
 // Limits on one export.
@@ -63,28 +63,29 @@ type Row struct {
 
 // Mapped is one row's outcome and what it maps to.
 type Mapped struct {
-	UnmappedCount   int       `json:"unmapped_count,omitempty"`
-	UnmappedColumns []string  `json:"unmapped_columns,omitempty"`
-	Row             int       `json:"row"`
-	Outcome         string    `json:"outcome"`
-	Gaps            []string  `json:"gaps,omitempty"`
-	Reason          string    `json:"reason,omitempty"`
-	DuplicateOf     int       `json:"duplicate_of,omitempty"`
-	Fingerprint     string    `json:"fingerprint_sha256,omitempty"`
-	CommonName      string    `json:"common_name,omitempty"`
-	SANs            []string  `json:"sans,omitempty"`
-	Serial          string    `json:"serial,omitempty"`
-	Issuer          string    `json:"issuer,omitempty"`
-	NotAfter        time.Time `json:"not_after,omitempty"`
-	KeyAlgorithm    string    `json:"key_algorithm,omitempty"`
-	Folder          string    `json:"folder,omitempty"`
-	Application     string    `json:"application,omitempty"`
-	OwnerEmail      string    `json:"owner_email,omitempty"`
-	OwnerName       string    `json:"owner_name,omitempty"`
-	OwnerID         string    `json:"owner_id,omitempty"`
-	Endpoints       []string  `json:"endpoints,omitempty"`
-	RenewalDays     int       `json:"renewal_window_days,omitempty"`
-	HasPEM          bool      `json:"has_pem"`
+	CutoverApprovalRequired *bool     `json:"cutover_approval_required,omitempty"`
+	UnmappedCount           int       `json:"unmapped_count,omitempty"`
+	UnmappedColumns         []string  `json:"unmapped_columns,omitempty"`
+	Row                     int       `json:"row"`
+	Outcome                 string    `json:"outcome"`
+	Gaps                    []string  `json:"gaps,omitempty"`
+	Reason                  string    `json:"reason,omitempty"`
+	DuplicateOf             int       `json:"duplicate_of,omitempty"`
+	Fingerprint             string    `json:"fingerprint_sha256,omitempty"`
+	CommonName              string    `json:"common_name,omitempty"`
+	SANs                    []string  `json:"sans,omitempty"`
+	Serial                  string    `json:"serial,omitempty"`
+	Issuer                  string    `json:"issuer,omitempty"`
+	NotAfter                time.Time `json:"not_after,omitempty"`
+	KeyAlgorithm            string    `json:"key_algorithm,omitempty"`
+	Folder                  string    `json:"folder,omitempty"`
+	Application             string    `json:"application,omitempty"`
+	OwnerEmail              string    `json:"owner_email,omitempty"`
+	OwnerName               string    `json:"owner_name,omitempty"`
+	OwnerID                 string    `json:"owner_id,omitempty"`
+	Endpoints               []string  `json:"endpoints,omitempty"`
+	RenewalDays             int       `json:"renewal_window_days,omitempty"`
+	HasPEM                  bool      `json:"has_pem"`
 	// DER is the certificate's own bytes when the export carried them.
 	DER []byte `json:"-"`
 	// KnownCertificateID is the inventory certificate a mapped row already
@@ -228,6 +229,17 @@ func canonical(header string, columnMap map[string]string) string {
 func (r *Row) setField(field, value string) {
 	if field == "" || value == "" || r.Fields["_error"] != "" {
 		return
+	}
+	if field == "cutover_approval_required" {
+		switch strings.ToLower(value) {
+		case "true", "yes", "1":
+			value = "true"
+		case "false", "no", "0":
+			value = "false"
+		default:
+			r.Fields["_error"] = "cutover_approval_required must be true or false"
+			return
+		}
 	}
 	if previous, ok := r.Fields[field]; ok && previous != value {
 		r.Fields["_error"] = "conflicting export values map to " + field + "; choose one source column and preview again"
@@ -555,7 +567,7 @@ func ProfileName(folder string) string {
 func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	report := Report{Format: Format, Rows: len(rows), Counts: map[string]int{}, GapCounts: map[string]int{},
 		Items: make([]Mapped, 0, len(rows))}
-	seen := map[string]int{}
+	seen := map[string]int{} // fingerprint to index of the first mapped item
 	folders := map[string]*FolderPolicy{}
 	owners := map[string]*OwnerMatch{}
 	apps := map[string]bool{}
@@ -563,9 +575,14 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 		m := mapRow(row, now)
 		if m.Outcome == "" {
 			if first, dup := seen[m.Fingerprint]; dup {
-				m.Outcome, m.DuplicateOf, m.Reason = OutcomeDuplicate, first, fmt.Sprintf("the same certificate as row %d", first)
+				primary := &report.Items[first]
+				m.Outcome, m.DuplicateOf, m.Reason = OutcomeDuplicate, primary.Row, fmt.Sprintf("the same certificate as row %d", primary.Row)
+				if m.CutoverApprovalRequired != nil && *m.CutoverApprovalRequired {
+					primary.CutoverApprovalRequired = m.CutoverApprovalRequired
+					m.Reason += "; this row requires approval for the transfer"
+				}
 			} else {
-				seen[m.Fingerprint] = row.Number
+				seen[m.Fingerprint] = len(report.Items)
 			}
 		}
 		if m.Outcome == "" {
@@ -669,6 +686,10 @@ func mapRow(row Row, now time.Time) Mapped {
 		return m
 	}
 	m.Folder = normalizeFolder(f["folder"])
+	if value := f["cutover_approval_required"]; value != "" {
+		required := value == "true"
+		m.CutoverApprovalRequired = &required
+	}
 	m.Application = f["application"]
 	m.OwnerEmail, m.OwnerName = f["owner_email"], f["owner_name"]
 	m.KeyAlgorithm = f["key_algorithm"]
