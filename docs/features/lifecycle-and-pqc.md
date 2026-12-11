@@ -638,7 +638,9 @@ everything one certificate's application depends on in one answer:
   whether anything saw an endpoint present that certificate — the delivering
   connector reading it back, the serving host's agent (`local`) or a network agent
   (`relay`) — with `matches_current` false when the sighting is of an earlier
-  certificate;
+  certificate. A verified rollback identifies the restored certificate even before
+  the next scheduled probe. A restore without a clean listener readback supplies
+  no such observation;
 - **approvals**, newest first, each naming what changed since it was asked
   (profile, destination or issuer); a changed one no longer covers the issuance;
 - **the next automated action** (renew now, renew before expiry, retry, blocked,

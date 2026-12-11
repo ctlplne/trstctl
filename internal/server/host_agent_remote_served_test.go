@@ -818,6 +818,26 @@ func TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32(t *testi
 	if !verifiedRollback {
 		t.Fatalf("target timeline has no agent-bound reverified rollback: %+v", receipts)
 	}
+
+	// The operator should see the certificate the host verified over TLS,
+	// with the last observation and its relation to the inventory certificate.
+	code, raw := secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/identities/"+identity.ID+"/application", tok, nil)
+	var application struct {
+		Served *struct {
+			Fingerprint    string
+			Vantage        string
+			MatchesCurrent bool `json:"matches_current"`
+		} `json:"served"`
+	}
+	if code != http.StatusOK {
+		t.Fatalf("read application after verified rollback: HTTP %d", code)
+	}
+	if err := json.Unmarshal(raw, &application); err != nil {
+		t.Fatal(err)
+	}
+	if application.Served == nil || application.Served.Fingerprint != second.Fingerprint || application.Served.Vantage != "local" || application.Served.MatchesCurrent {
+		t.Fatalf("application lost the host's verified predecessor: %+v", application.Served)
+	}
 }
 
 func assertFileEquals(t *testing.T, path string, want []byte) {

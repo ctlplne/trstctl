@@ -21,6 +21,7 @@ type InventoryEvidence struct {
 	// ReceiptStatus is the delivery's: delivered, verified (read back) or
 	// rolled_back.
 	ReceiptStatus string
+	ReceiptReason string
 	DeliveredAt   time.Time
 	// Active reports that the delivered certificate is still active: no
 	// renewal superseded it and nothing revoked it.
@@ -29,6 +30,13 @@ type InventoryEvidence struct {
 	// verification that saw the certificate served; empty when none did.
 	ObservedVantage string
 	ObservedAt      *time.Time
+}
+
+// ConnectorVerified reports a completed delivery or rollback with a clean
+// connector readback. A restore without readback or with a chain mismatch
+// cannot supply that evidence.
+func (e InventoryEvidence) ConnectorVerified() bool {
+	return e.ReceiptStatus == "verified" || (e.ReceiptStatus == "rolled_back" && e.ReceiptReason == "rolled_back_and_reverified")
 }
 
 // IdentityInventoryEvidence returns the delivery evidence for each identity in
@@ -41,7 +49,7 @@ func (s *Store) IdentityInventoryEvidence(ctx context.Context, tenantID string, 
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT DISTINCT ON (r.identity_id)
-			       r.identity_id::text, r.fingerprint, r.status, r.updated_at,
+			       r.identity_id::text, r.fingerprint, r.status, r.reason, r.updated_at,
 			       coalesce(c.status = 'active', false),
 			       coalesce(v.vantage, ''), v.last_checked_at
 			  FROM connector_delivery_receipts r
@@ -64,7 +72,7 @@ func (s *Store) IdentityInventoryEvidence(ctx context.Context, tenantID string, 
 				id string
 				e  InventoryEvidence
 			)
-			if err := rows.Scan(&id, &e.Fingerprint, &e.ReceiptStatus, &e.DeliveredAt, &e.Active, &e.ObservedVantage, &e.ObservedAt); err != nil {
+			if err := rows.Scan(&id, &e.Fingerprint, &e.ReceiptStatus, &e.ReceiptReason, &e.DeliveredAt, &e.Active, &e.ObservedVantage, &e.ObservedAt); err != nil {
 				return err
 			}
 			out[id] = e

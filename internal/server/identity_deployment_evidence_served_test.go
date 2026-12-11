@@ -71,7 +71,7 @@ func TestServedIdentityDeploymentEvidencePreservesRestoredAndRevokedLeaf(t *test
 		if err := h.store.SetCertificateSupersededTx(ctx, tx, h.tenant, cert.Fingerprint, now); err != nil {
 			return err
 		}
-		return h.store.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{ID: "03500000-0000-4000-8000-000000000101", TenantID: h.tenant, IdentityID: &identity.ID, Destination: "connector.rollback", Connector: "traefik", Target: "test", Fingerprint: cert.Fingerprint, Status: "rolled_back", IdempotencyKey: "restore", CreatedAt: now, UpdatedAt: now})
+		return h.store.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{ID: "03500000-0000-4000-8000-000000000101", TenantID: h.tenant, IdentityID: &identity.ID, Destination: "connector.rollback", Connector: "traefik", Target: "test", Fingerprint: cert.Fingerprint, Status: "rolled_back", Reason: "rolled_back_and_reverified", IdempotencyKey: "restore", CreatedAt: now, UpdatedAt: now})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +84,28 @@ func TestServedIdentityDeploymentEvidencePreservesRestoredAndRevokedLeaf(t *test
 		}
 	}
 	assertCertificate("superseded")
+
+	// A connector can read the restored listener even when there is no
+	// separately scheduled endpoint observation.
+	appToken := seedScopedToken(t, h.store, h.tenant, "identities:read", "certs:read")
+	status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/identities/"+identity.ID+"/application", appToken, nil)
+	var app struct {
+		Served *struct {
+			Fingerprint    string
+			Vantage        string
+			At             time.Time
+			MatchesCurrent bool `json:"matches_current"`
+		} `json:"served"`
+	}
+	if status != http.StatusOK {
+		t.Fatalf("read application after verified restore: HTTP %d", status)
+	}
+	if err := json.Unmarshal(raw, &app); err != nil {
+		t.Fatal(err)
+	}
+	if app.Served == nil || app.Served.Fingerprint != cert.Fingerprint || app.Served.Vantage != "connector" || !app.Served.At.Equal(now) || app.Served.MatchesCurrent {
+		t.Fatalf("application lost the verified restore receipt: %+v", app.Served)
+	}
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		return h.store.SetCertificateRevokedTx(ctx, tx, h.tenant, cert.Fingerprint, "superseded", now)
 	}); err != nil {

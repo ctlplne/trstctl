@@ -56,7 +56,7 @@ func inventoryState(status string, e store.InventoryEvidence, found bool) string
 	switch {
 	case !found || !e.Active:
 		return inventoryIssued
-	case e.ReceiptStatus == "verified" || e.ObservedVantage != "":
+	case e.ConnectorVerified() || e.ObservedVantage != "":
 		return inventoryServed
 	default:
 		return inventoryDelivered
@@ -412,7 +412,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		switch {
 		case e.ObservedVantage != "":
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: e.ObservedVantage, At: e.ObservedAt, MatchesCurrent: current}
-		case e.ReceiptStatus == "verified":
+		case e.ConnectorVerified():
 			at := e.DeliveredAt
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: "connector", At: &at, MatchesCurrent: current}
 		}
