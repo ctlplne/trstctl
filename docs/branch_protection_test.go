@@ -283,6 +283,7 @@ var branchProtectionUmbrellaLanes = map[string]string{
 	"dod-census":                  dodUmbrellaCheck,
 	"dod-selftests":               dodUmbrellaCheck,
 	"fuzz-shards":                 fuzzUmbrellaCheck,
+	"clusterfuzzlite-build":       "ClusterFuzzLite / OSS-Fuzz (address)",
 }
 
 // TestBranchProtectionMatchesCIJobs is the TEST-006 reality-test for the codified
@@ -640,6 +641,37 @@ func TestRequiredClusterFuzzContextMatchesRunName(t *testing.T) {
 	if !strings.Contains(body, "sanitizer: address") {
 		t.Fatal("ClusterFuzzLite must still run the address sanitizer")
 	}
+}
+
+func TestAddressExecutionChecksTheValidatedArtifactBeforeRunning(t *testing.T) {
+	ci := readCIWorkflow(t)
+	build := ci.Jobs["clusterfuzzlite-build"]
+	run := ci.Jobs["clusterfuzzlite"]
+	var validated, restored string
+	for _, step := range build.Steps {
+		if step.Name == "Fingerprint the validated test binaries" {
+			validated = step.Run
+		}
+	}
+	verified := false
+	for _, step := range run.Steps {
+		switch step.Name {
+		case "Fingerprint the restored test binaries":
+			restored = step.Run
+		case "Require the complete validated file set before execution":
+			verified = restored != "" && restored == validated &&
+				step.Env["VALIDATED"] == "${{ needs.clusterfuzzlite-build.outputs.tree-sha256 }}" &&
+				step.Env["RESTORED"] == "${{ steps.restored-tree.outputs.sha256 }}" &&
+				strings.TrimSpace(step.Run) == `test "$RESTORED" = "$VALIDATED"`
+		}
+		if strings.HasPrefix(step.Uses, "google/clusterfuzzlite/actions/run_fuzzers@") {
+			if !verified {
+				t.Fatal("the address runner must compare the restored binaries with the successful native build before executing them")
+			}
+			return
+		}
+	}
+	t.Fatal("the required address check must execute the upstream test action")
 }
 
 func TestReleasePublishesChaosEvidence(t *testing.T) {

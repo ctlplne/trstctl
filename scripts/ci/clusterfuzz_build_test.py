@@ -99,7 +99,7 @@ class BuildUploadTest(unittest.TestCase):
               assert.equal(options.compressionLevel, 1);
               return {id: 17, size: 400};
             };
-            await uploadBuild({uploadArtifact: send}, "build", "/tmp/build.tar");
+            assert.equal(await uploadBuild({uploadArtifact: send}, "build", "/tmp/build.tar"), 17);
             for (const receipt of [{}, {id: 17, size: 0}, {size: 400}]) {
               await assert.rejects(uploadBuild({uploadArtifact: async () => receipt},
                 "build", "/tmp/build.tar"), /artifact ID or uploaded bytes/);

@@ -2252,11 +2252,14 @@ jobs:
   # targets and archives the hosted-run manifest plus any crash/SARIF artifacts.
   # A push runs code-change mode: with the nightly coverage report (job below) it
   # fuzzes only the targets that cover the changed files; the nightly runs batch.
-  clusterfuzzlite:
-    name: ClusterFuzzLite / OSS-Fuzz (address)
+  clusterfuzzlite-build:
+    name: ClusterFuzzLite / build and validate (address)
     if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      artifact-id: ${{ steps.cflite-build.outputs.artifact-id || steps.pr-transfer.outputs.artifact-id }}
+      tree-sha256: ${{ steps.checked-tree.outputs.sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -2278,6 +2281,90 @@ jobs:
           # A pull request (including a fork's) must not write build artifacts that later
           # runs could select by name (C0189); only push/schedule runs upload.
           upload-build: ${{ github.event_name != 'pull_request' }}
+
+      # Keep the validated file set, contents and executable bits across runners.
+      # The history archive is sealed before native validation and reused by ID.
+      - name: Fingerprint the validated test binaries
+        id: checked-tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest=$(tar -C build-out --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 \
+            --numeric-owner --mode='u=rwX,go=rX' -cf - . | sha256sum)
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      # Pull requests publish no reusable history archive. Transfer their native
+      # outputs only to this run, under a name outside the upstream store.
+      - name: Pack checked pull-request binaries
+        if: github.event_name == 'pull_request'
+        run: tar -C build-out -cf "$RUNNER_TEMP/checked-address.tar" .
+
+      - name: Transfer checked pull-request binaries
+        id: pr-transfer
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: checked-address-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checked-address.tar
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 1
+
+  clusterfuzzlite:
+    name: ClusterFuzzLite / OSS-Fuzz (address)
+    needs: clusterfuzzlite-build
+    if: ${{ always() && !inputs.release_gates_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Require successful native validation and a transfer receipt
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          ARTIFACT_ID: ${{ needs.clusterfuzzlite-build.outputs.artifact-id }}
+          TREE_SHA256: ${{ needs.clusterfuzzlite-build.outputs.tree-sha256 }}
+        run: |
+          set -euo pipefail
+          python3 -I -c 'import json, os, sys; r = json.loads(os.environ["RESULTS"]); bad = {k: v["result"] for k, v in r.items() if v["result"] != "success"}; print(bad or "native build validated"); sys.exit(1 if bad else 0)'
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$TREE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Download this build by its artifact ID
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.clusterfuzzlite-build.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/checked-address
+
+      - name: Restore the checked archive into a fresh build directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=("$RUNNER_TEMP"/checked-address/*.tar)
+          [[ ${#archives[@]} == 1 ]]
+          mkdir -- build-out
+          python3 -I -m tarfile --filter data -e "${archives[0]}" build-out
+          rm -- "${archives[0]}"
+
+      - name: Fingerprint the restored test binaries
+        id: restored-tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest=$(tar -C build-out --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 \
+            --numeric-owner --mode='u=rwX,go=rX' -cf - . | sha256sum)
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Require the complete validated file set before execution
+        env:
+          RESTORED: ${{ steps.restored-tree.outputs.sha256 }}
+          VALIDATED: ${{ needs.clusterfuzzlite-build.outputs.tree-sha256 }}
+        run: test "$RESTORED" = "$VALIDATED"
 
       # The API client runs with the action's credentials. A PR must use the
       # base revision's client, even when it changes this file in its checkout.
@@ -2338,6 +2425,8 @@ jobs:
           path: |
             ${{ runner.temp }}/clusterfuzzlite-artifacts
             ${{ github.workspace }}/artifacts
+            ${{ github.workspace }}/out/artifacts
+            ${{ github.workspace }}/cifuzz-sarif/*.sarif
             ${{ github.workspace }}/crash-*
             ${{ github.workspace }}/*.sarif
           if-no-files-found: error
