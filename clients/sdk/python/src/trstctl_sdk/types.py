@@ -6446,6 +6446,7 @@ DiscoveryProvenanceSummary = TypedDict(
 DiscoveryRun = TypedDict(
     'DiscoveryRun',
     {
+        'account_changes': dict[str, Any],
         'blocked': int,
         'completed_at': str,
         'created_at': str,

@@ -1283,6 +1283,57 @@ describe("discovery control-plane surface", () => {
     expect(screen.getByText("Control plane")).toBeInTheDocument();
   });
 
+  it("compares completed CertCentral runs and shows the fingerprints on a replaced order", async () => {
+    const user = userEvent.setup();
+    const seed = (await apiMock.discoveryRuns()).items[0];
+    const run = {
+      ...seed,
+      id: "issuer-read",
+      tenant_id: "tenant-a",
+      status: "succeeded",
+      execution: "control_plane",
+      target_results: [{ kind: "cloud_provider", target: "digicert-certcentral", status: "succeeded" }],
+    };
+    apiMock.discoveryRuns.mockResolvedValue({ items: [run] });
+    apiMock.getDiscoveryRun.mockImplementation(async (id, after) => ({
+      id,
+      tenant_id: "tenant-a",
+      account_changes:
+        after === "0"
+          ? {
+              status: "compared",
+              previous_run_id: "previous-read",
+              next_after: "10",
+              items: [
+                {
+                  order_id: "10",
+                  status: "replaced",
+                  previous_certificate_id: "12",
+                  current_certificate_id: "19",
+                  previous_fingerprint: "aa11",
+                  current_fingerprint: "bb22",
+                },
+              ],
+            }
+          : {
+              status: "compared",
+              previous_run_id: "previous-read",
+              items: [{ order_id: "20", status: "no_longer_reported", previous_certificate_id: "14", previous_fingerprint: "cc33" }],
+            },
+    }));
+    renderDiscovery(["/discovery?tab=runs"]);
+    await user.click(await screen.findByRole("button", { name: "Compare account orders" }));
+    const dialog = within(screen.getByRole("dialog", { name: "CertCentral account orders" }));
+    await user.click(await dialog.findByText("Order 10 · Certificate replaced"));
+    expect(dialog.getByText(/Previous certificate 12.*aa11/)).toBeVisible();
+    expect(dialog.getByText(/Current certificate 19.*bb22/)).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Next orders" }));
+    expect(await dialog.findByText("Order 20 · No longer reported by this account")).toBeVisible();
+    expect(apiMock.getDiscoveryRun).toHaveBeenCalledWith("issuer-read", "10");
+    await user.click(dialog.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("runs the weak-key audit now from run history (AUD-O1)", async () => {
     const user = userEvent.setup();
     apiMock.runWeakKeyAudit.mockResolvedValue({ id: "7f3c2a10-0000-4000-8000-000000000001", source_id: "weak-key-source", status: "queued" });

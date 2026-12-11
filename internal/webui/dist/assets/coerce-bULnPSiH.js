@@ -1,1 +1,0 @@
-import{h as s,t}from"./schemas-DLWcwViS.js";function r(r){return s(t,r)}export{r as t};

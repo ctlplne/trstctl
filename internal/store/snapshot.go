@@ -428,7 +428,8 @@ import (
 // Version 155 preserves the local sign-in policy and the last disable receipt.
 // Version 156 preserves passkey accounts and registered authenticators.
 // Version 157 retains consumed and superseded administrator invitations.
-const SnapshotFormatVersion = 157
+// Version 158 preserves CA account order membership across certificate refreshes.
+const SnapshotFormatVersion = 158
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -511,6 +512,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	// Format 78: A251's access bundles; grants reference their bundle.
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
 	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows",
+	"ca_account_order_observations",
 	// Format 131: MSP-2's billing sync pushes.
 	"provider_billing_sync_pushes",
 	// Format 132: MSP-3's PSA tickets.
@@ -989,6 +991,7 @@ SELECT jsonb_build_object(
 ) || jsonb_build_object(
   -- The fourth object is full (49 tables and the snapshot set, 100
   -- arguments): N1-L2 starts a fifth.
+  'ca_account_order_observations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_account_order_observations t),
   'adcs_ca_pending_requests', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM adcs_ca_pending_requests t),
   'mdm_check_in_waves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM mdm_check_in_waves t),
   'code_signing_key_certificates', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_key_certificates t),

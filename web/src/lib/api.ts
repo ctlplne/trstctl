@@ -2609,7 +2609,7 @@ export interface Api {
   resumeDiscoverySchedule(id: string): Promise<DiscoverySchedule>;
   retireDiscoverySchedule(id: string): Promise<DiscoverySchedule>;
   discoveryRuns(options?: { limit?: number; cursor?: string; order?: "id" | "recent" }): Promise<DiscoveryRunList>;
-  getDiscoveryRun(id: string): Promise<DiscoveryRun>;
+  getDiscoveryRun(id: string, accountChangesAfter?: string): Promise<DiscoveryRun>;
   startDiscoveryRun(input: DiscoveryRunRequest): Promise<DiscoveryRun>;
   retryDiscoveryRun(id: string): Promise<DiscoveryRun>;
   /** AUD-O1: run the weak-key audit now, or the run already queued or running. */
@@ -3678,7 +3678,10 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   resumeDiscoverySchedule: (id) => mutate<DiscoverySchedule>("POST", `/api/v1/discovery/schedules/${encodeURIComponent(id)}/resume`),
   retireDiscoverySchedule: (id) => mutate<DiscoverySchedule>("POST", `/api/v1/discovery/schedules/${encodeURIComponent(id)}/retire`),
   discoveryRuns: (options) => req<DiscoveryRunList>(`/api/v1/discovery/runs${pageQueryString(options)}`),
-  getDiscoveryRun: (id) => req<DiscoveryRun>(`/api/v1/discovery/runs/${encodeURIComponent(id)}`),
+  getDiscoveryRun: (id, accountChangesAfter) =>
+    req<DiscoveryRun>(
+      `/api/v1/discovery/runs/${encodeURIComponent(id)}${accountChangesAfter === undefined ? "" : `?account_changes_after=${encodeURIComponent(accountChangesAfter)}`}`,
+    ),
   startDiscoveryRun: (input) => mutate<DiscoveryRun>("POST", "/api/v1/discovery/runs", input),
   retryDiscoveryRun: (id) => mutate<DiscoveryRun>("POST", `/api/v1/discovery/runs/${encodeURIComponent(id)}/retry`),
   runWeakKeyAudit: () => mutate<DiscoveryRun>("POST", "/api/v1/discovery/weak-key-audit/runs"),

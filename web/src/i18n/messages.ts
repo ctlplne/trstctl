@@ -8082,6 +8082,49 @@ export const messages = {
     defaultMessage: "{count} queued for delivery",
     description: "B15-L1: Kubernetes TLS resources handed to the in-cluster agent and not yet written, under a run's target count.",
   },
+  "discovery.account.compare": { defaultMessage: "Compare account orders", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.title": { defaultMessage: "CertCentral account orders", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.observed": { defaultMessage: "Observed", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.replaced": { defaultMessage: "Certificate replaced", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.unchanged": { defaultMessage: "Same certificate", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.new": { defaultMessage: "Newly reported", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.absent": {
+    defaultMessage: "No longer reported by this account",
+    description: "CertCentral account order comparison in the discovery run view.",
+  },
+  "discovery.account.close": { defaultMessage: "Close", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.loading": { defaultMessage: "Reading account orders…", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.readFailed": {
+    defaultMessage: "Could not read the account comparison. Close and reopen it to retry.",
+    description: "CertCentral account order comparison in the discovery run view.",
+  },
+  "discovery.account.baseline": {
+    defaultMessage: "First complete read for this source configuration. These orders form the baseline.",
+    description: "CertCentral account order comparison in the discovery run view.",
+  },
+  "discovery.account.unavailable": {
+    defaultMessage: "A comparison needs a complete account read with the same source configuration. Run discovery again.",
+    description: "CertCentral account order comparison in the discovery run view.",
+  },
+  "discovery.account.previous": {
+    defaultMessage: "Compared with completed run {id}. An absent order means the credential could no longer see it among issued orders.",
+    description: "CertCentral account order comparison in the discovery run view.",
+  },
+  "discovery.account.empty": {
+    defaultMessage: "No orders appear in these reads.",
+    description: "CertCentral account order comparison in the discovery run view.",
+  },
+  "discovery.account.order": { defaultMessage: "Order {id}", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.before": {
+    defaultMessage: "Previous certificate {id} · SHA-256 {fingerprint}",
+    description: "CertCentral account order comparison in the discovery run view.",
+  },
+  "discovery.account.after": {
+    defaultMessage: "Current certificate {id} · SHA-256 {fingerprint}",
+    description: "CertCentral account order comparison in the discovery run view.",
+  },
+  "discovery.account.back": { defaultMessage: "Previous orders", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.next": { defaultMessage: "Next orders", description: "CertCentral account order comparison in the discovery run view." },
   "discovery.run.targetOutcomes": {
     defaultMessage: "Target outcomes",
     description: "C2: accessible label for the per-target outcome list under a failed or partial discovery run.",

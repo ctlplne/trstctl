@@ -2455,6 +2455,13 @@ func componentSchemas() map[string]*Schema {
 		"source_id": uuid(), "name": str(), "interval_seconds": {Type: "integer"}, "enabled": {Type: "boolean"},
 	}, "source_id", "name", "interval_seconds")
 	discoveryRun := object(map[string]*Schema{
+		"account_changes": object(map[string]*Schema{
+			"status": {Type: "string", Enum: []string{"baseline", "compared", "unavailable"}}, "previous_run_id": uuid(), "next_after": str(),
+			"items": {Type: "array", Items: object(map[string]*Schema{
+				"order_id": str(), "status": {Type: "string", Enum: []string{"observed", "newly_reported", "no_longer_reported", "replaced", "unchanged"}},
+				"previous_certificate_id": str(), "current_certificate_id": str(), "previous_fingerprint": str(), "current_fingerprint": str(),
+			}, "order_id", "status")},
+		}, "status", "items"),
 		"id": uuid(), "tenant_id": uuid(), "source_id": uuid(), "schedule_id": uuid(),
 		"retry_of_run_id": uuid(),
 		"status":          {Type: "string", Enum: []string{"queued", "running", "succeeded", "partial", "failed"}},

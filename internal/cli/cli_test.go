@@ -658,6 +658,16 @@ func TestDiscoveryRunListAcceptsRecentOrderAndCursor(t *testing.T) {
 	}
 }
 
+func TestDiscoveryRunGetPagesAccountChanges(t *testing.T) {
+	var cap capture
+	srv := mockServer(t, http.StatusOK, `{"account_changes":{"status":"compared","items":[]}}`, &cap)
+	env := cli.Env{Server: srv.URL, HTTPClient: srv.Client()}
+	code, stdout, stderr := run(t, []string{"discovery", "runs", "get", "run-1", "--account_changes_after", "104"}, env, "")
+	if code != 0 || cap.Method != http.MethodGet || cap.Path != "/api/v1/discovery/runs/run-1" || cap.Query != "account_changes_after=104" || !strings.Contains(stdout, "compared") {
+		t.Fatalf("read account orders: exit=%d path=%s query=%s stdout=%s stderr=%s", code, cap.Path, cap.Query, stdout, stderr)
+	}
+}
+
 func TestACMEReadinessCommandIsAnAuthenticatedEffectFreeRead(t *testing.T) {
 	var cap capture
 	srv := mockServer(t, http.StatusOK, `{"ready":true,"directory_path":"/directory","challenge_methods":["http-01"],"next_action":{"kind":"connect_acme_client"},"blockers":[],"warnings":[],"recovery_steps":["Retry without weakening validation."],"preview_writes":[],"preview_external_effects":[]}`, &cap)

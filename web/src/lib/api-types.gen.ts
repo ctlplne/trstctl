@@ -4634,6 +4634,7 @@ export interface DiscoveryProvenanceSummary {
 }
 
 export interface DiscoveryRun {
+  account_changes?: { items: ({ current_certificate_id?: string; current_fingerprint?: string; order_id: string; previous_certificate_id?: string; previous_fingerprint?: string; status: "observed" | "newly_reported" | "no_longer_reported" | "replaced" | "unchanged" })[]; next_after?: string; previous_run_id?: string; status: "baseline" | "compared" | "unavailable" };
   blocked: number;
   completed_at?: string;
   created_at: string;

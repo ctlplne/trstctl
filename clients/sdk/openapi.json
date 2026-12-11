@@ -23400,6 +23400,67 @@
       },
       "DiscoveryRun": {
         "properties": {
+          "account_changes": {
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "current_certificate_id": {
+                      "type": "string"
+                    },
+                    "current_fingerprint": {
+                      "type": "string"
+                    },
+                    "order_id": {
+                      "type": "string"
+                    },
+                    "previous_certificate_id": {
+                      "type": "string"
+                    },
+                    "previous_fingerprint": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "observed",
+                        "newly_reported",
+                        "no_longer_reported",
+                        "replaced",
+                        "unchanged"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "order_id",
+                    "status"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "next_after": {
+                "type": "string"
+              },
+              "previous_run_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "baseline",
+                  "compared",
+                  "unavailable"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "items"
+            ],
+            "type": "object"
+          },
           "blocked": {
             "type": "integer"
           },
@@ -89138,6 +89199,14 @@
             "required": true,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "include up to 100 CertCentral order comparisons; start at 0, then use the returned next_after",
+            "in": "query",
+            "name": "account_changes_after",
+            "schema": {
               "type": "string"
             }
           }

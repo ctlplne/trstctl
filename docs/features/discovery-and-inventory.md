@@ -252,6 +252,19 @@ time and run ID. The CLI exposes the same mode with
 `trstctl discovery runs list --order recent --limit 50` and accepts the returned
 cursor with `--cursor`. Omitting `order` keeps the original ID-order contract.
 
+For a successful read of one DigiCert CertCentral account, choose **Compare
+account orders** in the Runs tab. The first complete read under the current
+source configuration establishes the baseline. The next read compares each
+order with the last complete read that finished before this one started.
+Expand an order to see the old and new provider certificate IDs and SHA-256
+fingerprints. An order can disappear from the issued-order list when the
+credential's visibility or the order's status changes. This observation
+leaves renewal ownership, policy, deployment and revocation unchanged.
+Failed reads and dry runs cannot establish a baseline. Saving a new source
+configuration starts a fresh series. The CLI exposes the same records with
+`trstctl discovery runs get RUN_ID --account_changes_after 0`.
+Pass the returned `next_after` to read the next 100 orders.
+
 This is intentionally not available for `queued`, `running`, or `succeeded` runs. An
 active run must finish; a successful run can be repeated from its source as a fresh
 scan. Every retry requires an `Idempotency-Key`, so a browser, proxy, or human sending

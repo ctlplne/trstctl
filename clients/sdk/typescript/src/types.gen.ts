@@ -19157,6 +19157,22 @@ export interface components {
             total: number;
         };
         DiscoveryRun: {
+            account_changes?: {
+                items: {
+                    current_certificate_id?: string;
+                    current_fingerprint?: string;
+                    order_id: string;
+                    previous_certificate_id?: string;
+                    previous_fingerprint?: string;
+                    /** @enum {string} */
+                    status: "observed" | "newly_reported" | "no_longer_reported" | "replaced" | "unchanged";
+                }[];
+                next_after?: string;
+                /** Format: uuid */
+                previous_run_id?: string;
+                /** @enum {string} */
+                status: "baseline" | "compared" | "unavailable";
+            };
             blocked: number;
             /** Format: date-time */
             completed_at?: string;
@@ -45822,7 +45838,10 @@ export interface operations {
     };
     getDiscoveryRun: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description include up to 100 CertCentral order comparisons; start at 0, then use the returned next_after */
+                account_changes_after?: string;
+            };
             header?: never;
             path: {
                 id: string;

@@ -684,6 +684,11 @@ func (s *Store) ApplyDiscoveryFindingRecordedWithAlertTx(
 	if err := s.ApplyDiscoveryFindingRecordedTx(ctx, tx, f); err != nil {
 		return err
 	}
+	if f.Kind == "x509_certificate" && f.Provenance == "cloud:digicert-certcentral:"+f.Ref {
+		if err := recordCAAccountOrderTx(ctx, tx, f); err != nil {
+			return err
+		}
+	}
 	if alertDestination == "" {
 		return nil
 	}

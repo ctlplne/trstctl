@@ -92,6 +92,7 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 		"config": map[string]any{"providers": []any{map[string]any{"provider": "digicert-certcentral", "endpoint": account.URL, "token_ref": ref,
 			"allow_private_endpoint": true, "private_egress_cidrs": []string{serviceNowSinkCIDR(t, account.URL)}}}}}, http.StatusCreated)
 	known := []map[int]string{{10: initial, 11: other}, {10: replacement}, {}, {}}
+	var completedIDs []string
 	for generation, expected := range known {
 		phase.Store(int64(generation))
 		queued := call(http.MethodPost, "/api/v1/discovery/runs", map[string]any{"source_id": source["id"]}, http.StatusCreated)
@@ -100,6 +101,43 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 		}
 		id := queued["id"].(string)
 		run := call(http.MethodGet, "/api/v1/discovery/runs/"+id, nil, http.StatusOK)
+		completedIDs = append(completedIDs, id)
+		read := call(http.MethodGet, "/api/v1/discovery/runs/"+id+"?account_changes_after=0", nil, http.StatusOK)
+		comparison := read["account_changes"].(map[string]any)
+		items := comparison["items"].([]any)
+		switch generation {
+		case 0:
+			if comparison["status"] != "baseline" || len(items) != 2 || items[0].(map[string]any)["status"] != "observed" {
+				t.Fatalf("first account read: %+v", comparison)
+			}
+		case 1:
+			oldLeaf, err := certinfo.Inspect([]byte(initial))
+			if err != nil {
+				t.Fatal(err)
+			}
+			newLeaf, err := certinfo.Inspect([]byte(replacement))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if comparison["status"] != "compared" || comparison["previous_run_id"] != completedIDs[0] || len(items) != 2 {
+				t.Fatalf("second account read: %+v", comparison)
+			}
+			first, second := items[0].(map[string]any), items[1].(map[string]any)
+			if first["status"] != "replaced" || first["previous_fingerprint"] != oldLeaf.SHA256Fingerprint ||
+				first["current_fingerprint"] != newLeaf.SHA256Fingerprint || second["order_id"] != "11" || second["status"] != "no_longer_reported" {
+				t.Fatalf("order comparison: %+v", comparison)
+			}
+		case 2:
+			if comparison["status"] != "unavailable" || len(items) != 0 {
+				t.Fatalf("partial pagination generated a comparison: %+v", comparison)
+			}
+		case 3:
+			if comparison["previous_run_id"] != completedIDs[1] || comparison["status"] != "compared" || len(items) != 1 ||
+				items[0].(map[string]any)["status"] != "no_longer_reported" {
+				t.Fatalf("complete empty account must compare with last complete read: %+v", comparison)
+			}
+		}
+
 		wantStatus := "succeeded"
 		if generation == 2 {
 			wantStatus = "failed"
@@ -133,5 +171,13 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 				t.Fatalf("unexpected finding in generation %d: %v", generation, row["ref"])
 			}
 		}
+	}
+	if err := h.srv.proj.Rebuild(t.Context(), h.log); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, err := h.store.CompareCAAccountRun(t.Context(), h.tenant, completedIDs[1], 0)
+	if err != nil || rebuilt.Status != "compared" || rebuilt.PreviousRunID != completedIDs[0] || len(rebuilt.Items) != 2 ||
+		rebuilt.Items[0].PreviousCertificate != "100" || rebuilt.Items[0].CurrentCertificate != "102" {
+		t.Fatalf("account history after replay: %+v err=%v", rebuilt, err)
 	}
 }

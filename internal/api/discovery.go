@@ -516,7 +516,8 @@ type discoveryRunResponse struct {
 	// cloud-provider runs, and each Kubernetes TLS resource a run could not
 	// deliver to (empty for runs recorded before per-target outcomes and for
 	// CT-log monitoring, which has its own per-log view).
-	TargetResults []discoveryTargetResultResponse `json:"target_results"`
+	TargetResults  []discoveryTargetResultResponse `json:"target_results"`
+	AccountChanges *store.CAAccountComparison      `json:"account_changes,omitempty"`
 }
 
 type discoveryTargetResultResponse struct {
@@ -1335,7 +1336,21 @@ func (a *API) getDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, toDiscoveryRunResponse(run))
+	response := toDiscoveryRunResponse(run)
+	if cursor := r.URL.Query().Get("account_changes_after"); r.URL.Query().Has("account_changes_after") {
+		after, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil || after < 0 {
+			a.writeError(w, errStatus(http.StatusBadRequest, "account_changes_after must be a non-negative order ID, or 0 for the first page"))
+			return
+		}
+		comparison, err := a.store.CompareCAAccountRun(r.Context(), tenantID, id, after)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		response.AccountChanges = &comparison
+	}
+	a.writeJSON(w, http.StatusOK, response)
 }
 
 func (a *API) listDiscoveryRuns(w http.ResponseWriter, r *http.Request) {

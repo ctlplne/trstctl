@@ -1,4 +1,6 @@
 import { RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { AccountOrderComparison } from "./AccountOrderComparison";
 import { Button } from "@/components/ui/button";
 import { DataGrid, type DataGridColumn, type DataGridToolbarControls } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
@@ -58,6 +60,8 @@ export function RunTable({
   loadingOlder: boolean;
   onLoadOlder: () => void;
 }) {
+  const [comparisonID, setComparisonID] = useState<string>();
+  const selected = runs.find((run) => run.id === comparisonID);
   const columns: Array<DataGridColumn<DiscoveryRun>> = [
     {
       id: "run",
@@ -92,7 +96,18 @@ export function RunTable({
     {
       id: "discovered",
       header: "Discovered",
-      cell: (run) => run.discovered,
+      cell: (run) => {
+        const outcomes = run.target_results ?? [];
+        if (run.status !== "succeeded" || outcomes.length !== 1 || outcomes[0]?.target !== "digicert-certcentral") return run.discovered;
+        return (
+          <div className="grid justify-items-start gap-1">
+            <span>{run.discovered}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => setComparisonID(run.id)}>
+              {translateNow("discovery.account.compare")}
+            </Button>
+          </div>
+        );
+      },
     },
     {
       id: "failed",
@@ -181,6 +196,7 @@ export function RunTable({
           {translateNow(loadingOlder ? "discovery.run.loadingOlder" : "discovery.run.loadOlder")}
         </Button>
       ) : null}
+      {selected && <AccountOrderComparison key={selected.id} run={selected} onClose={() => setComparisonID(undefined)} />}
     </div>
   );
 }
