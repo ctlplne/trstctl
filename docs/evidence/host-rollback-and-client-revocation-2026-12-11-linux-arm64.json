@@ -1,0 +1,281 @@
+{
+  "candidate_commit": "3bc836b0afe2d967865dea06847fe89b295c6f9e",
+  "environment": "Local Docker Compose on Linux ARM64, December 11, 2026",
+  "rollback_issuer": "Pebble ACME test CA",
+  "rollback_targets": [
+    {
+      "connector": "apache",
+      "target": "374d7028-8075-4af6-8433-6c095832be43",
+      "identity": "6c467b65-af9f-4576-9a36-3dcceadca7eb",
+      "rollback_status": "pass",
+      "observed": {
+        "authorized": true,
+        "fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59"
+      },
+      "receipt": {
+        "restored": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+        "successor": "fd7ac4cef75cf03b6a88b934bea3e7791063ffb431492edeb8565410dc634c74"
+      },
+      "inventory": {
+        "fingerprint": "fd7ac4cef75cf03b6a88b934bea3e7791063ffb431492edeb8565410dc634c74",
+        "serial": "55ac064a8d8c3f7a"
+      },
+      "served": {
+        "fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+        "vantage": "local",
+        "at": "2026-12-11T14:55:14Z",
+        "matches_current": false
+      },
+      "destination": {
+        "id": "374d7028-8075-4af6-8433-6c095832be43",
+        "status": "rolled_back",
+        "fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+        "at": "2026-12-11T14:55:14.682262Z"
+      },
+      "matches": true
+    },
+    {
+      "connector": "nginx",
+      "target": "8f425aec-c686-4ca0-bc3f-a61ea4f08d42",
+      "identity": "21c766a4-965b-4dd6-aca9-83f98d61355f",
+      "rollback_status": "pass",
+      "observed": {
+        "authorized": true,
+        "fingerprint": "6b9b68a6dd8608fbc1e6fe772b6956b7bda746936cddea8a813931d9a851e9ec"
+      },
+      "receipt": {
+        "restored": "6b9b68a6dd8608fbc1e6fe772b6956b7bda746936cddea8a813931d9a851e9ec",
+        "successor": "8f7a8b1b2c44fcb05470f47c94b7df808d0d681ebcf4b6a2a82bc1ac1239582d"
+      },
+      "inventory": {
+        "fingerprint": "8f7a8b1b2c44fcb05470f47c94b7df808d0d681ebcf4b6a2a82bc1ac1239582d",
+        "serial": "5bcffe7588d53527"
+      },
+      "served": {
+        "fingerprint": "6b9b68a6dd8608fbc1e6fe772b6956b7bda746936cddea8a813931d9a851e9ec",
+        "vantage": "local",
+        "at": "2026-12-11T14:55:21Z",
+        "matches_current": false
+      },
+      "destination": {
+        "id": "8f425aec-c686-4ca0-bc3f-a61ea4f08d42",
+        "status": "rolled_back",
+        "fingerprint": "6b9b68a6dd8608fbc1e6fe772b6956b7bda746936cddea8a813931d9a851e9ec",
+        "at": "2026-12-11T14:55:21.742546Z"
+      },
+      "matches": true
+    },
+    {
+      "connector": "haproxy",
+      "target": "07c3caaf-55b4-4de7-a925-f3fe28a281e4",
+      "identity": "a86458da-7315-4d5b-abfa-54175928cb8f",
+      "rollback_status": "pass",
+      "observed": {
+        "authorized": true,
+        "fingerprint": "36881edfd365bfdd10203d669fdb0ba2c69abc530d1fa2d023f38d54a770ff87"
+      },
+      "receipt": {
+        "restored": "36881edfd365bfdd10203d669fdb0ba2c69abc530d1fa2d023f38d54a770ff87",
+        "successor": "f4d83b1332eb5103d64f0f97a9de11665d086ad7380046f2a81b7637b1a7381f"
+      },
+      "inventory": {
+        "fingerprint": "f4d83b1332eb5103d64f0f97a9de11665d086ad7380046f2a81b7637b1a7381f",
+        "serial": "5b2363c3eab26da9"
+      },
+      "served": {
+        "fingerprint": "36881edfd365bfdd10203d669fdb0ba2c69abc530d1fa2d023f38d54a770ff87",
+        "vantage": "local",
+        "at": "2026-12-11T14:55:26Z",
+        "matches_current": false
+      },
+      "destination": {
+        "id": "07c3caaf-55b4-4de7-a925-f3fe28a281e4",
+        "status": "rolled_back",
+        "fingerprint": "36881edfd365bfdd10203d669fdb0ba2c69abc530d1fa2d023f38d54a770ff87",
+        "at": "2026-12-11T14:55:26.402419Z"
+      },
+      "matches": true
+    },
+    {
+      "connector": "caddy",
+      "target": "88c6d4a3-d1fa-4191-9f1d-5ebd1960f15c",
+      "identity": "f6b8ab12-58d3-4272-bf17-021d7ec954c1",
+      "rollback_status": "pass",
+      "observed": {
+        "authorized": true,
+        "fingerprint": "66af71402c7fd160784d8aa5ab3d07fe9b2d7f2cf9c215664c80e2e497a647a2"
+      },
+      "receipt": {
+        "restored": "66af71402c7fd160784d8aa5ab3d07fe9b2d7f2cf9c215664c80e2e497a647a2",
+        "successor": "e4625119c4c92f5c1ce155ccdbdc62c654a0f5232c77fb27db9dabb2128b93cc"
+      },
+      "inventory": {
+        "fingerprint": "e4625119c4c92f5c1ce155ccdbdc62c654a0f5232c77fb27db9dabb2128b93cc",
+        "serial": "31122c4c3a038940"
+      },
+      "served": {
+        "fingerprint": "66af71402c7fd160784d8aa5ab3d07fe9b2d7f2cf9c215664c80e2e497a647a2",
+        "vantage": "local",
+        "at": "2026-12-11T14:55:29Z",
+        "matches_current": false
+      },
+      "destination": {
+        "id": "88c6d4a3-d1fa-4191-9f1d-5ebd1960f15c",
+        "status": "rolled_back",
+        "fingerprint": "66af71402c7fd160784d8aa5ab3d07fe9b2d7f2cf9c215664c80e2e497a647a2",
+        "at": "2026-12-11T14:55:29.615873Z"
+      },
+      "matches": true
+    },
+    {
+      "connector": "traefik",
+      "target": "9961cd0a-3b98-49ea-b189-0240c2d65636",
+      "identity": "77037f69-498e-4602-b4c8-3af034925ea8",
+      "rollback_status": "pass",
+      "observed": {
+        "authorized": true,
+        "fingerprint": "ee02eac0eafb1c577c62ed1c25c0c1e0b7e0238718cd16318c43339769825a11"
+      },
+      "receipt": {
+        "restored": "ee02eac0eafb1c577c62ed1c25c0c1e0b7e0238718cd16318c43339769825a11",
+        "successor": "2e3ae3f33318200d198af15239da2708ed252ca99765cdef4987768dc2d6cf03"
+      },
+      "inventory": {
+        "fingerprint": "2e3ae3f33318200d198af15239da2708ed252ca99765cdef4987768dc2d6cf03",
+        "serial": "5b6704bb7e513b38"
+      },
+      "served": {
+        "fingerprint": "ee02eac0eafb1c577c62ed1c25c0c1e0b7e0238718cd16318c43339769825a11",
+        "vantage": "local",
+        "at": "2026-12-11T14:55:33Z",
+        "matches_current": false
+      },
+      "destination": {
+        "id": "9961cd0a-3b98-49ea-b189-0240c2d65636",
+        "status": "rolled_back",
+        "fingerprint": "ee02eac0eafb1c577c62ed1c25c0c1e0b7e0238718cd16318c43339769825a11",
+        "at": "2026-12-11T14:55:33.633062Z"
+      },
+      "matches": true
+    },
+    {
+      "connector": "postgresql",
+      "target": "099c385c-81bd-4410-a233-3c15f2ec235e",
+      "identity": "64292c26-35e4-47af-9a58-ba83ccdba4bc",
+      "rollback_status": "pass",
+      "observed": {
+        "authorized": true,
+        "fingerprint": "a1a7ac048d303627f929ff9a9a3d69a8c2a33209878b045a5ca6cc06ddd6c019"
+      },
+      "receipt": {
+        "restored": "a1a7ac048d303627f929ff9a9a3d69a8c2a33209878b045a5ca6cc06ddd6c019",
+        "successor": "c77fdc547238b68124db38519f32cf5d222e20aacf000313c0967d9195bde8d0"
+      },
+      "inventory": {
+        "fingerprint": "c77fdc547238b68124db38519f32cf5d222e20aacf000313c0967d9195bde8d0",
+        "serial": "e5922437c26a704"
+      },
+      "served": {
+        "fingerprint": "a1a7ac048d303627f929ff9a9a3d69a8c2a33209878b045a5ca6cc06ddd6c019",
+        "vantage": "local",
+        "at": "2026-12-11T14:55:37Z",
+        "matches_current": false
+      },
+      "destination": {
+        "id": "099c385c-81bd-4410-a233-3c15f2ec235e",
+        "status": "rolled_back",
+        "fingerprint": "a1a7ac048d303627f929ff9a9a3d69a8c2a33209878b045a5ca6cc06ddd6c019",
+        "at": "2026-12-11T14:55:37.780226Z"
+      },
+      "matches": true
+    }
+  ],
+  "additional_apache_cycles": [
+    {
+      "target_id": "374d7028-8075-4af6-8433-6c095832be43",
+      "renewal_delivery_id": "a28a054f-ce9f-551f-a766-5bc26348fbdd",
+      "predecessor_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "successor_fingerprint": "ad33188dccbdd715a71230370180ceeb9beeb15d7c3cb902dbd2a6f33a3fe88b",
+      "restored_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "rollback_receipt_id": "7396c90b-aa01-4769-b7d3-3a9795c62b35"
+    },
+    {
+      "target_id": "374d7028-8075-4af6-8433-6c095832be43",
+      "renewal_delivery_id": "d32f25a3-60e0-5793-bed8-7376b6f42531",
+      "predecessor_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "successor_fingerprint": "e354fb4f5ef7091291a50634b57c35ffe561777dc9481892dfea7de76ad57822",
+      "restored_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "rollback_receipt_id": "153ba80a-14d6-471e-bbb6-8dcabc10f0b3"
+    },
+    {
+      "target_id": "374d7028-8075-4af6-8433-6c095832be43",
+      "renewal_delivery_id": "d7ceaab3-6b49-5e18-be0b-4201b46aa237",
+      "predecessor_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "successor_fingerprint": "972333e38ee2480956611acc797dde23754b9911a66c1b52cb4cee4bda55b6d2",
+      "restored_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "rollback_receipt_id": "382a7d91-a898-4961-9799-d0db5b4c27ec"
+    },
+    {
+      "target_id": "374d7028-8075-4af6-8433-6c095832be43",
+      "renewal_delivery_id": "9d95a7d8-73fb-5aea-b661-a2414ab7ca5e",
+      "predecessor_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "successor_fingerprint": "423ffe0b3d5b6b0ee7f15f1ba0620616a4c40b2597d95253600222918fb9ecd9",
+      "restored_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "rollback_receipt_id": "5b199806-bfdd-4254-a6f2-e7ed96a51c17"
+    },
+    {
+      "target_id": "374d7028-8075-4af6-8433-6c095832be43",
+      "renewal_delivery_id": "efc38368-e443-5437-9b56-0c743fd39826",
+      "predecessor_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "successor_fingerprint": "c62b79eb9de6b2ac7f794fd718d9adcc82a6d7e76be2dafb26dbfaf206f12482",
+      "restored_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "rollback_receipt_id": "5d1b6353-68b7-4462-9f63-af980a0cad59"
+    },
+    {
+      "target_id": "374d7028-8075-4af6-8433-6c095832be43",
+      "renewal_delivery_id": "129e5d7f-8093-5289-8e39-db2cd5c08c6a",
+      "predecessor_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "successor_fingerprint": "bc453a131d3c4e2ce13cba4d4e7e52d20d6f4d2f8874ba0658dbabb266a28ba4",
+      "restored_fingerprint": "5a4c85ccf8c05ddb0a7268858269d9861e091c21b83acd6d202efa7d2c8fbb59",
+      "rollback_receipt_id": "e9e086c2-30a6-4b20-9e93-6b2c138c9bec"
+    }
+  ],
+  "revocation_issuer": "step-ca 0.30.2",
+  "revocation_evidence": {
+    "ca": "local-stepca-crl",
+    "openssl": "OpenSSL 4.1.1 1 Dec 2026 (Library: OpenSSL 4.1.1 1 Dec 2026)",
+    "binding": {
+      "identity": "be2ddf11-63f7-4adf-903c-0411c726ea55",
+      "target": "e1a43250-07a6-45cb-8742-6fde2801210b",
+      "issuer": "local-stepca-crl"
+    },
+    "initial": {
+      "id": "9ab035ec-e169-5d3e-b65e-18d9a92c15a2",
+      "fingerprint": "59ad152fbc8c223234f6e96a0251726f444bda352e6fe7afac97143bd64fc470",
+      "serial": "5a1d5508610637b9a5dba34afc0b04ee"
+    },
+    "initial_accepted": "first.pem: OK",
+    "successor": {
+      "id": "cfcb3c09-456e-54ce-ac78-f3c5d395d5bc",
+      "fingerprint": "e09fbe063aa6144edb514d965febe8ce9e094eed621e9dbd9ce04b507fb84697",
+      "serial": "7c6457f4c6de1c2c1666db79c32f289f"
+    },
+    "successor_accepted_before": "replacement.pem: OK",
+    "revocation": {
+      "id": "9ab035ec-e169-5d3e-b65e-18d9a92c15a2",
+      "status": "revoked",
+      "reason": "superseded",
+      "serial": "5a1d5508610637b9a5dba34afc0b04ee"
+    },
+    "retired_rejected": "CN=crl-nginx.partner-lab.example.com\nerror 23 at 0 depth lookup: certificate revoked\nerror first.pem: verification failed",
+    "successor_accepted_after": "replacement.pem: OK",
+    "live_successor_fingerprint": "e09fbe063aa6144edb514d965febe8ce9e094eed621e9dbd9ce04b507fb84697"
+  },
+  "verification_method": "OpenSSL checked the downloaded issuer-signed CRL against the old and replacement certificates. The final TLS connection checked hostname and CRL against the live NGINX listener.",
+  "project_teardown": {
+    "teardown_exit": 0,
+    "remaining_container": 0,
+    "remaining_network": 0,
+    "remaining_volume": 0
+  }
+}

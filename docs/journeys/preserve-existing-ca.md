@@ -193,6 +193,14 @@ and OpenSSL read the restored fingerprint from NGINX before and after revocation
 This run checked Pebble’s status API. To test whether a client rejects a revoked
 leaf, use an issuer that publishes a signed revocation list or an OCSP response.
 
+In a separate Linux run, NGINX served a replacement from step-ca 0.30.2. After
+trstctl revoked the old serial, OpenSSL verified the issuer's signed revocation
+list and rejected that saved certificate with error 23 at the leaf. A fresh TLS
+connection using the same list accepted the replacement and matched its recorded
+fingerprint. The same installation verified rollback on Apache, NGINX, HAProxy,
+Caddy, Traefik and PostgreSQL, then repeated Apache renewal and rollback six
+more times. [Target fingerprints and revocation results](../evidence/host-rollback-and-client-revocation-2026-12-11-linux-arm64.json).
+
 In the [managed retirement rehearsal](../evidence/nginx-managed-retirement-2026-12-11-linux-arm64.json), NGINX served a separate replacement identity before the operator retired the original. The selected CA confirmed both old serials revoked and the replacement valid. A client on the host read the same replacement fingerprint before and after retirement. The original identity retained its revocation and retirement audit events. A later renewal preview for that identity was refused.
 
 Identity revocation and retirement coordinate with lifecycle issuance, renewal,
