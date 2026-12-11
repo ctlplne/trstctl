@@ -33,6 +33,18 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 <a href="#license">License</a>
 </p>
 
+## Install on Linux or macOS
+
+Run this command as your own user. It selects your platform and verifies the release signature and checksums before installing the server, signer, agent and CLI.
+
+```bash
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/d3fd588a33d0b69ca9277804dbf735f575ff4ee7/scripts/install-standalone.sh) && bash -c "$installer"
+```
+
+Set `BIN="$HOME/.local/share/trstctl/bin"` and [start the server and claim your administrator account](docs/getting-started.md#bare-binary-first-boot).
+
+Download the latest archives directly for [Linux x86-64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_amd64.tar.gz) · [Linux ARM64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_arm64.tar.gz) · [macOS Apple silicon](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_arm64.tar.gz) · [macOS Intel](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_amd64.tar.gz). [Verify a manual download](docs/install.md#manual-verification-and-extraction). If the latest release has only source archives, use the [blank Docker Compose installation](docs/getting-started.md#shortest-safe-path).
+
 > **New here?** [Issue and verify your first certificate](docs/getting-started.md#shortest-safe-path)
 > on a blank installation. Then follow the journey
 > that matches your goal: [automate TLS across your fleet](docs/journeys/automate-fleet-tls.md),
@@ -256,13 +268,7 @@ the architecture linter in CI.
 
 ## Try it
 
-On Linux or macOS, install the four programs from the latest published release under your own account. This command downloads the installer from a fixed source revision. The installer checks the signed build record and checksums before it activates the bundle.
-
-```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/d3fd588a33d0b69ca9277804dbf735f575ff4ee7/scripts/install-standalone.sh) && bash -c "$installer"
-```
-
-Set `BIN="$HOME/.local/share/trstctl/bin"` and follow [bare-binary first boot](docs/getting-started.md#bare-binary-first-boot) to claim the administrator account and issue your first certificate. You can also [download the files yourself](docs/install.md#download-the-standalone-bundle). If the release page lists only source archives, use the Compose path below.
+For the standalone binaries, use the [verified Linux and macOS installer](#install-on-linux-or-macos).
 
 To issue your own first certificate with Docker Compose, clone the repository and start the blank evaluation. Docker builds the binaries and console inside containers. The control plane, PostgreSQL and NATS run together on your workstation.
 

@@ -348,12 +348,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          (cd dist/standalone && printf '%s\n' * | ../../scripts/release/check-standalone-downloads.sh "$GITHUB_REF_NAME"
-           for sums in *_SHA256SUMS; do sha256sum -c "$sums"; done)
+          platforms=(linux_amd64 linux_arm64 darwin_amd64 darwin_arm64)
+          (
+            cd dist/standalone
+            for sums in *_SHA256SUMS; do sha256sum -c "$sums"; done
+            for platform in "${platforms[@]}"; do
+              ln "trstctl_${GITHUB_REF_NAME#v}_${platform}.tar.gz" "trstctl_${platform}.tar.gz"
+            done
+            printf '%s\n' * | ../../scripts/release/check-standalone-downloads.sh "$GITHUB_REF_NAME"
+          )
           subjects="$RUNNER_TEMP/standalone.subjects"
           scripts/release/slsa-subjects.sh files "$subjects" dist/standalone/*
           echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subjects")" >> "$GITHUB_OUTPUT"
           gh release upload "$GITHUB_REF_NAME" dist/standalone/* --clobber
+          for platform in "${platforms[@]}"; do
+            asset="trstctl_${platform}.tar.gz"
+            gh release download "$GITHUB_REF_NAME" --pattern "$asset" --output "$RUNNER_TEMP/$asset"
+            cmp "dist/standalone/trstctl_${GITHUB_REF_NAME#v}_${platform}.tar.gz" "$RUNNER_TEMP/$asset"
+          done
 
   standalone-provenance:
     name: slsa / standalone binary provenance

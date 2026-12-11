@@ -13,6 +13,8 @@ for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
       exit 1
     fi
   done
+  direct="trstctl_${platform}.tar.gz"
+  grep -Fxq -- "$direct" <<<"$names" || { echo "missing standalone release asset: $direct" >&2; exit 1; }
 done
 for asset in slsa-verifier-v0.1.2-darwin-amd64 slsa-verifier-v0.1.2-LICENSE.txt; do
   grep -Fxq -- "$asset" <<<"$names" || { echo "missing Intel macOS verifier asset: $asset" >&2; exit 1; }

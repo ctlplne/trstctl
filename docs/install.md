@@ -51,6 +51,8 @@ Each [release page](https://github.com/ctlplne/trstctl/releases/latest) has down
 
 #### Manual verification and extraction
 
+The four direct download links in the README keep the same filenames across releases. The tagged release signs both filenames for the same archive. If you already downloaded it, set `TRSTCTL_DOWNLOADED_ARCHIVE` to its absolute path before running these commands, for example `export TRSTCTL_DOWNLOADED_ARCHIVE="$HOME/Downloads/trstctl_linux_amd64.tar.gz"`. The commands verify your copy against the release.
+
 Use `curl`, `jq` and the [SLSA verifier](supply-chain.md#signed-reproducible-releases) on your installation host. The public downloads work without a GitHub account. These commands find the latest published version, check that the archive and verification files are available, and verify them before extraction.
 
 ```bash
@@ -69,6 +71,10 @@ prefix="trstctl_${tag#v}_${platform}"
 install_dir="$(mktemp -d)"
 cd "$install_dir"
 for asset in "${prefix}.tar.gz" "${prefix}.cdx.json" "${prefix}_SHA256SUMS" trstctl-standalone.intoto.jsonl; do
+  if [[ "$asset" == "${prefix}.tar.gz" && -n "${TRSTCTL_DOWNLOADED_ARCHIVE:-}" ]]; then
+    cp -- "$TRSTCTL_DOWNLOADED_ARCHIVE" "$asset"
+    continue
+  fi
   if ! curl -fLsS -o "$asset" "https://github.com/$repo/releases/download/$tag/$asset"; then
     echo "Could not download $asset. Check https://github.com/$repo/releases/tag/$tag for available files." >&2
     exit 1

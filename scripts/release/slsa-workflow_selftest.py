@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Check release provenance publication and the trust settings for consumers."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -50,13 +51,19 @@ assert "trstctl-standalone.intoto.jsonl" in jobs["publish-release"]
 assert "check-standalone-downloads.sh" in jobs["publish-release"]
 
 # Feed the publication check the same filenames as a tagged release. Dropping
-# any platform's archive, SBOM or checksums must block publication.
+# any platform's archive, direct download, SBOM or checksums must block publication.
 check_downloads = repo / "scripts/release/check-standalone-downloads.sh"
 expected = sorted(f"trstctl_1.2.3_{platform}{suffix}" for platform in platforms
                   for suffix in (".tar.gz", ".cdx.json", "_SHA256SUMS"))
 expected.extend(["slsa-verifier-v0.1.2-darwin-amd64", "slsa-verifier-v0.1.2-LICENSE.txt"])
-for omitted in [None, *expected]:
-    assets = [name for name in expected if name != omitted]
+direct_downloads = [f"trstctl_{platform}.tar.gz" for platform in sorted(platforms)]
+readme_start = (repo / "README.md").read_text().split("## The 60-second version")[0]
+for name in direct_downloads:
+    assert f"https://github.com/ctlplne/trstctl/releases/latest/download/{name}" in readme_start, name
+assert "scripts/install-standalone.sh" in readme_start
+required_assets = expected + direct_downloads
+for omitted in [None, *required_assets]:
+    assets = [name for name in required_assets if name != omitted]
     assets.append("trstctl-standalone.intoto.jsonl")
     proc = subprocess.run([check_downloads, "v1.2.3"], input="\n".join(assets),
                           text=True, capture_output=True)
@@ -64,6 +71,59 @@ for omitted in [None, *expected]:
         assert proc.returncode == 0, proc.stderr
     else:
         assert proc.returncode != 0 and omitted in proc.stderr, omitted
+
+# Run the actual upload step with a local draft. The four downloads must each
+# return the bytes of their own native build. A changed download blocks the job.
+upload = dedent(jobs["standalone-upload"].split("        run: |\n", 1)[1])
+for corrupt in ("", direct_downloads[0]):
+    with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp)
+        stage = work / "dist" / "standalone"
+        stage.mkdir(parents=True)
+        (work / "scripts").symlink_to(repo / "scripts", target_is_directory=True)
+        for name in expected:
+            if not name.endswith("_SHA256SUMS"):
+                (stage / name).write_bytes(name.encode())
+        for platform in platforms:
+            prefix = f"trstctl_1.2.3_{platform}"
+            files = [f"{prefix}.tar.gz", f"{prefix}.cdx.json"]
+            (stage / f"{prefix}_SHA256SUMS").write_text("".join(
+                f"{hashlib.sha256((stage / f).read_bytes()).hexdigest()}  {f}\n" for f in files))
+        gh = work / "gh"
+        gh.write_text("""#!/usr/bin/env python3
+import os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+draft = Path("draft")
+if args[:3] == ["release", "upload", "v1.2.3"] and args[-1] == "--clobber":
+    draft.mkdir()
+    for path in args[3:-1]:
+        shutil.copyfile(path, draft / Path(path).name)
+elif args[:3] == ["release", "download", "v1.2.3"]:
+    name = args[args.index("--pattern") + 1]
+    target = Path(args[args.index("--output") + 1])
+    shutil.copyfile(draft / name, target)
+    if name == os.environ["CORRUPT"]:
+        target.write_bytes(b"wrong platform archive")
+else:
+    raise SystemExit(1)
+""")
+        gh.chmod(0o755)
+        env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"],
+                   RUNNER_TEMP=temp, GITHUB_REF_NAME="v1.2.3", GITHUB_OUTPUT=str(work / "outputs"),
+                   CORRUPT=corrupt)
+        result = subprocess.run(["bash", "-c", upload], cwd=work, env=env, capture_output=True, text=True)
+        if corrupt:
+            assert result.returncode != 0 and corrupt in result.stdout + result.stderr, result
+        else:
+            assert result.returncode == 0, result.stderr
+            subjects = (work / "standalone.subjects").read_text().splitlines()
+            for platform in platforms:
+                name = f"trstctl_{platform}.tar.gz"
+                versioned = f"trstctl_1.2.3_{platform}.tar.gz"
+                assert (work / name).read_bytes() == (stage / versioned).read_bytes()
+                digest = hashlib.sha256((work / name).read_bytes()).hexdigest()
+                assert f"{digest}  {name}" in subjects and f"{digest}  {versioned}" in subjects
 
 # Exercise the final shell step against a local release. Each link in the
 # published notes must address an exact file checked above, including the tag.
