@@ -5,7 +5,7 @@
   "type": "module",
   "description": "trstctl web UI (F12): React + Vite + Tailwind + shadcn-style shell, dashboards, and OIDC login.",
   "engines": {
-    "node": ">=22 <27",
+    "node": "^22.13.0 || ^24.0.0 || ^26.0.0",
     "npm": ">=10"
   },
   "scripts": {

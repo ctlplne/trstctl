@@ -9,9 +9,11 @@ mkdir -p "$scratch/bin" "$scratch/web"
 printf '{"lockfileVersion":3}\n' >"$scratch/web/package-lock.json"
 printf '{"private":true}\n' >"$scratch/web/package.json"
 
+printf '%s\n' '#!/bin/sh' 'test "$1" = "--version" || exit 2' 'echo "${TEST_NODE_VERSION:-v22.13.0}"' >"$scratch/bin/node"
 printf '%s\n' \
 	'#!/usr/bin/env bash' \
 	'set -euo pipefail' \
+	'if [[ "$1" == "--version" ]]; then echo "${TEST_NPM_VERSION:-10.0.0}"; exit; fi' \
 	'if [[ "$1" != "--prefix" || "$3" != "ci" ]]; then' \
 	'  echo "unexpected npm arguments: $*" >&2' \
 	'  exit 2' \
@@ -23,7 +25,7 @@ printf '%s\n' \
 	'done' \
 	'printf "ci\\n" >>"$2/npm-ci.calls"' \
 	>"$scratch/bin/npm"
-chmod +x "$scratch/bin/npm"
+chmod +x "$scratch/bin/node" "$scratch/bin/npm"
 
 # Each case states its own environment: a CI runner exports CI=true, which
 # forces a reinstall, so the reuse cases clear it and the CI case sets it.
@@ -42,6 +44,25 @@ assert_call_count() {
 
 run_install
 run_install
+assert_call_count 1
+
+# A matching cache cannot hide an incompatible runtime.
+for version in unavailable v20.19.0 v22.12.0 v23.0.0 v25.0.0 v27.0.0; do
+	if run_install TEST_NODE_VERSION="$version" >"$scratch/result" 2>&1; then
+		echo "accepted unsupported Node.js $version" >&2; exit 1
+	fi
+	grep -Fq "Found: $version." "$scratch/result"
+	grep -Fq 'https://nodejs.org/en/download' "$scratch/result"
+done
+for version in v22.13.0 v24.0.0 v26.0.0; do
+	run_install TEST_NODE_VERSION="$version"
+done
+for version in unavailable 9.9.0; do
+	if run_install TEST_NPM_VERSION="$version" >"$scratch/result" 2>&1; then
+		echo "accepted unsupported npm $version" >&2; exit 1
+	fi
+	grep -Fq "requires npm 10 or later. Found: $version." "$scratch/result"
+done
 assert_call_count 1
 
 rm "$scratch/web/node_modules/.bin/vitest"

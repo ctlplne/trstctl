@@ -668,7 +668,7 @@ lint: ## Run the full lint gate: gofmt, go vet, architecture lint, golangci-lint
 	elif [ "$${LINT_ALLOW_PARTIAL:-0}" = "1" ]; then \
 		echo "!! WARNING: node/npm NOT installed — SKIPPING the web console eslint, prettier and embed-freshness checks (OPP-C05/OPP-C02); this is a PARTIAL lint."; \
 	else \
-		echo "FAIL: node/npm are not installed, so make lint would skip the web console eslint/prettier/embed-freshness checks. Install Node 20+ (see web/README.md) or use 'make lint-partial' deliberately." >&2; \
+		echo "FAIL: node/npm are not installed, so make lint would skip the web console eslint/prettier/embed-freshness checks. Install Node.js 22.13+ (22.x), 24.x, or 26.x and npm 10+ from https://nodejs.org/en/download or use 'make lint-partial' deliberately." >&2; \
 		exit 1; \
 	fi
 	@echo ">> third-party GitHub Actions are SHA-pinned (SUPPLY-002)"

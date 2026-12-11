@@ -296,7 +296,7 @@ verifies it against
 `deploy/supply-chain/embedded-postgres.json` (`linux-amd64`, `linux-arm64v8`,
 `darwin-arm64v8`), and fails closed on an unpinned host archive.
 
-For a native source build, install Go 1.26.12+ and run `make build`. It places the control plane, signer, agent and CLI in `./bin`. To change the embedded console, install Node 22–26 and npm 10+, run `make web`, then rebuild the binaries. Developers can run `make test` and `make lint` from the checkout.
+For a native source build, install Go 1.26.12+ and run `make build`. It places the control plane, signer, agent and CLI in `./bin`. To change the embedded console, install Node.js 22.x (22.13 or later), 24.x, or 26.x with npm 10 or later. Run `make web`, then rebuild the binaries. Developers can run `make test` and `make lint` from the checkout.
 
 The control plane is serving about two minutes later; issuance itself is
 sub-second — the end-to-end integration test mints a certificate into
