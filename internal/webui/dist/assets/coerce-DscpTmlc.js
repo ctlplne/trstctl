@@ -1,0 +1,1 @@
+import{h as s,t}from"./schemas-DZes2QHz.js";function r(r){return s(t,r)}export{r as t};

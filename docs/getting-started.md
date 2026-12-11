@@ -921,6 +921,15 @@ its guarantees in [Issuance & CAs](features/issuance-and-cas.md).
 
 ## Bring your existing certificates
 
+In the setup guide or **Certificates**, open **Import inventory**. Choose your CSV
+or JSON export, name the import, and use **Map column headings** if your export
+uses custom names. Select **Preview import** to see existing matches, new owners,
+duplicates, expired certificates and rows that could not be read. Remove private
+keys before uploading. Select **Apply reviewed import** to record the rows.
+The import page shows how many rows reached inventory. Its URL and the recent
+imports list let you reopen the result. Your previous system continues renewing
+the certificates until you explicitly hand them over.
+
 Export certificate metadata from your current system to CSV or JSON. Each row needs a public certificate (`certificate_pem`) or its SHA-256 fingerprint (`fingerprint_sha256`). Include the expiry (`not_after`), owner (`owner_email`), application and endpoints when you have them. Keep private keys out of the export. Use a private directory for the files below because they identify your services and their owners.
 
 Use an authenticated `trstctl-cli` with the server and CA file for your installation. Preview requires `certs:write`. Applying a preview that creates owners also requires `owners:write`. If the export uses different column headings, create a JSON file such as `{"Thumbprint":"fingerprint_sha256","Valid To":"not_after"}` and pass `--column-map map.json` to both commands.

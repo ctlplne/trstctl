@@ -38,6 +38,7 @@ import * as agentIdentity from "./agentIdentityApi";
 import * as accessReview from "./accessReviewApi";
 import * as endpointRecovery from "./endpointRecoveryApi";
 import * as verificationAddress from "./verificationSuggestionsApi";
+import * as certificateImports from "./certificateImportsApi";
 import * as certificateBytes from "./certificateBytesApi";
 import { downloadAuditExport as downloadAuditExportImpl, downloadSameOriginFile } from "./auditExport";
 import { auditQueryParams, auditReadSignal } from "./auditQuery";
@@ -2501,6 +2502,11 @@ export interface Api {
   /** I4/AUD-49: queue one network relay to re-check the exact failed target. */
   proveEnrollmentDiagnosticFixed(id: string): Promise<EnrollmentDiagnosticVerification>;
   getCertificate(id: string): Promise<Certificate>;
+  previewSwitchingImport: typeof certificateImports.previewSwitchingImport;
+  applySwitchingImport: typeof certificateImports.applySwitchingImport;
+  listSwitchingImports: typeof certificateImports.listSwitchingImports;
+  getSwitchingImport: typeof certificateImports.getSwitchingImport;
+  switchingImportRows: typeof certificateImports.switchingImportRows;
   recoverCertificateDER: typeof certificateBytes.recoverCertificateDER;
   /** A131: a certificate's device-bound custody evidence, complete for offline re-verification. */
   certificateKeyAttestation(id: string): Promise<CertificateKeyAttestation>;
@@ -3515,6 +3521,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   mdmSCEPStatus: () => req<MDMSCEPStatus>("/api/v1/mdm/scep/status"),
   mdmSCEPPolicies: () => req<MDMSCEPPolicyList>("/api/v1/mdm/scep/policies"),
   getCertificate: (id) => req<Certificate>(`/api/v1/certificates/${encodeURIComponent(id)}`),
+  ...certificateImports,
   recoverCertificateDER: certificateBytes.recoverCertificateDER,
   certificateKeyAttestation: (id) => req<CertificateKeyAttestation>(`/api/v1/certificates/${encodeURIComponent(id)}/key-attestation`),
   certificateAssuranceRecord: (id) => req<CertificateAssuranceRecord>(`/api/v1/certificates/${encodeURIComponent(id)}/assurance-record`),

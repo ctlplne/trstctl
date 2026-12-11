@@ -55,6 +55,58 @@ async function verifyFirstCertificateHistory(page: Page, name: string, leaf: X50
   throw new Error("No certificate recording in Change history matched the downloaded leaf.");
 }
 
+async function importExistingCertificate(page: Page, work: string) {
+  // Mint the test input outside trstctl. Compare the public bytes to the
+  // certificate in the restored import and in the independent inventory read.
+  const name = "import-" + randomBytes(6).toString("hex") + ".example.test";
+  const pemFile = join(work, "external-leaf.pem");
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:P-256",
+      "-nodes",
+      "-days",
+      "90",
+      "-subj",
+      "/CN=" + name,
+      "-addext",
+      "basicConstraints=critical,CA:FALSE",
+      "-keyout",
+      join(work, "external.key"),
+      "-out",
+      pemFile,
+    ],
+    { stdio: "pipe" },
+  );
+  const pem = await readFile(pemFile, "utf8");
+  const fingerprint = new X509Certificate(pem).fingerprint256.replaceAll(":", "").toLowerCase();
+  const exported = JSON.stringify([{ leaf: pem }, { fingerprint_sha256: fingerprint }, { fingerprint_sha256: "invalid" }]);
+  await page.getByRole("link", { name: "Import inventory", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import certificate inventory" });
+  await dialog.getByLabel("Certificate export").setInputFiles({ name: "inventory.json", mimeType: "application/json", buffer: Buffer.from(exported) });
+  await dialog.getByLabel("Import name").fill(name);
+  await dialog.getByText("Map column headings").click();
+  await dialog.getByLabel("Certificate PEM", { exact: true }).fill("leaf");
+  await dialog.getByRole("button", { name: "Preview import" }).click();
+  await expect(dialog.getByText("Duplicate of row 1")).toBeVisible();
+  await expect(dialog.getByText("Could not parse", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Apply reviewed import" }).click();
+  await expect(dialog.getByText("Import complete", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.reload();
+  await expect(dialog.getByText("Recorded 3 of 3 source rows and applied 1 to inventory.")).toBeVisible();
+  await expect(dialog.getByText(fingerprint, { exact: true }).first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByPlaceholder("Subject, issuer, serial, fingerprint...").fill(fingerprint);
+  const inventory = page.getByRole("table", { name: "Inventoried certificates", exact: true });
+  await expect(inventory.getByRole("row").filter({ hasText: name })).toHaveCount(1);
+  process.stdout.write("Verified imported certificate " + JSON.stringify({ name, fingerprint, rows_recorded: 3, rows_applied: 1 }) + "\n");
+}
+
 test("a new administrator claims the installation, issues a CSR-backed certificate and finishes setup", async ({ browser }) => {
   const { origin, code } = await localSetupLink();
   const issuerFile = process.env.TRSTCTL_E2E_ISSUER_CA_FILE;
@@ -170,6 +222,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
       agent_seen: false,
       setup_issuer_source: "deferred",
     });
+    await importExistingCertificate(page, work);
     await verifyFirstCertificateHistory(page, name, certificate);
 
     const returning = await browser.newContext({ baseURL: origin });

@@ -30,6 +30,8 @@ import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
+import { CertificateImport } from "@/pages/certificates/CertificateImport";
+import { hasPermission } from "@/lib/access";
 import { CertificateActivityEvidence } from "@/pages/certificates/CertificateActivityEvidence";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
@@ -959,11 +961,29 @@ function CertificateWorkspace() {
         description="See which certificates are healthy, which expire soon, and what needs action."
         technicalDetails="Exact evidence includes the subject and SANs, serial number, issuer chain, validity window, source, owner, deployment receipt, renewal job, revocation state, CRL and CT state, and immutable events. Private keys are never displayed."
         actions={
-          <Button type="button" onClick={() => setShowIngest((v) => !v)}>
-            {showIngest ? translateNow("source.close.ingest.9381182077") : translateNow("source.add.certificate.6fa2cfd67c")}
-          </Button>
+          <>
+            {hasPermission(user, "certs:read") && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  setSearchParams((current) => {
+                    const next = new URLSearchParams(current);
+                    next.set("import", "new");
+                    return next;
+                  })
+                }
+              >
+                {t("certImport.open")}
+              </Button>
+            )}
+            <Button type="button" onClick={() => setShowIngest((v) => !v)}>
+              {showIngest ? translateNow("source.close.ingest.9381182077") : translateNow("source.add.certificate.6fa2cfd67c")}
+            </Button>
+          </>
         }
       />
+      <CertificateImport user={user} />
 
       {showIngest && (
         <form onSubmit={submitIngest} aria-labelledby="ingest-heading" className="mb-6 grid gap-4">

@@ -696,6 +696,11 @@ describe("exported API surface census", () => {
     // Execute them too; do not weaken AbortSignal validation or skip the census.
     const signal = new AbortController().signal;
     const readInputs: Record<string, unknown[]> = {
+      getSwitchingImport: ["certificate/id", signal],
+      switchingImportRows: ["certificate/id", "25", signal],
+      listSwitchingImports: [signal],
+      previewSwitchingImport: [{ name: "stock", export: "common_name\nstock.example.test" }, signal],
+      applySwitchingImport: [{ name: "stock", export: "common_name\nstock.example.test", preview_digest: "reviewed" }, "review-key", signal],
       certificateHealth: [signal],
       auditEvents: [optionBag, signal],
       auditWindow: [optionBag, signal],
@@ -720,6 +725,8 @@ describe("exported API surface census", () => {
     for (const anchor of downloadAnchors) expect(anchor.href).toMatch(/^blob:/);
 
     const readOnlyPosts = new Set([
+      // Computes the column mapping against current inventory. Apply is a separate POST.
+      "/api/v1/switching/imports/preview",
       // H2: assess enumerates what a migration WOULD touch and writes nothing.
       // It is a POST only because the plan travels as a body; requiring an
       // idempotency key would imply a side effect it does not have.
@@ -885,6 +892,15 @@ describe("exported API surface census", () => {
         init?.body == null &&
         headers?.Authorization == null &&
         headers?.["Content-Type"] === "application/x-pki-message";
+      if (method === "POST" && url === "/api/v1/switching/imports/preview") {
+        expect(headers?.["X-CSRF-Token"]).toBe("csrf-census");
+        expect(headers?.["Idempotency-Key"]).toBeUndefined();
+        expect(JSON.parse(String(init?.body))).toEqual({ name: "stock", export: "common_name\nstock.example.test" });
+      }
+      if (method === "POST" && url === "/api/v1/switching/imports") {
+        expect(headers?.["Idempotency-Key"]).toBe("review-key");
+        expect(JSON.parse(String(init?.body)).preview_digest).toBe("reviewed");
+      }
       const readOnlyPost = readOnlyPosts.has(url) || url.endsWith("/restore/preview") || credentialFreeESTAuthProbe || credentialFreeSCEPEmptyProbe;
       if ((method === "POST" || method === "PUT" || method === "DELETE") && url !== "/auth/logout" && !readOnlyPost) {
         expect(headers?.["Idempotency-Key"], `${method} ${url} lacks mutation idempotency`).toBeTruthy();

@@ -12,6 +12,7 @@ import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { forgetIssuedIdentity, tenantSetupQueryKey } from "@/lib/onboardingState";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { newIdempotencyKey } from "@/lib/apiTransport";
+import { hasPermission } from "@/lib/access";
 import { useCan } from "@/components/rbac";
 import { OrganizationStep } from "@/pages/wizard/OrganizationStep";
 import { SetupHealthSummary } from "@/pages/wizard/SetupHealthSummary";
@@ -168,10 +169,22 @@ function WizardBody({ pollMs }: { pollMs: number }) {
     }
   }
 
+  const importLink =
+    !preview && hasPermission(user, "certs:read") && hasPermission(user, "certs:write") ? (
+      <Link className="text-primary underline" to="/certificates?import=new">
+        {t("certImport.open")}
+      </Link>
+    ) : undefined;
+
   if (completed) {
     return (
       <section aria-labelledby="wizard-heading" className="mx-auto grid max-w-3xl gap-6">
-        <PageHeader title={translateNow("source.set.up.trstctl.b56c208e41")} titleId="wizard-heading" description={t("wizard.organization.guideFinished")} />
+        <PageHeader
+          title={translateNow("source.set.up.trstctl.b56c208e41")}
+          titleId="wizard-heading"
+          description={t("wizard.organization.guideFinished")}
+          actions={importLink}
+        />
         <section className="ui-panel grid gap-4 p-comfortable" aria-labelledby="setup-complete-heading">
           <div className="flex items-start gap-3">
             <CheckCircle2 className="mt-1 h-5 w-5 shrink-0 text-status-success" aria-hidden="true" />
@@ -207,6 +220,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
         title={translateNow("source.set.up.trstctl.b56c208e41")}
         titleId="wizard-heading"
         description={t("wizard.header.description")}
+        actions={importLink}
         technicalDetails={t("wizard.header.technicalDetails")}
       />
 
