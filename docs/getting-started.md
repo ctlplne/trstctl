@@ -855,20 +855,33 @@ ident=$(jq -n --arg owner "$owner" \
   | "$TRSTCTL_CLI" --idempotency-key first-cli-identity identities create -f - | jq -er .id)
 printf '%s\n' "$ident" > "$certdir/identity-id"
 
-# This body contains only the public CSR. Keep it unchanged for recovery.
-jq -n --rawfile csr "$certdir/payments.csr" \
-  '{to:"issued",subject_csr_pem:$csr}' > "$certdir/issue-request.json"
 request_key=first-cli-certificate-issue
 printf '%s\n' "$request_key" > "$certdir/issuance-request-key"
 export TRSTCTL_TOKEN="$TRSTCTL_ISSUER_TOKEN"
 "$TRSTCTL_CLI" --idempotency-key "$request_key" identities transition "$ident" \
-  -f "$certdir/issue-request.json"
+  --csr "$certdir/payments.csr"
 
 # Acceptance is asynchronous. Read the result for this exact request.
 "$TRSTCTL_CLI" identities issuance-result "$ident" --request_key "$request_key" \
   > "$certdir/issuance-result.json"
 jq '{identity_id,request_key,state,delivery,certificate}' "$certdir/issuance-result.json"
 )
+```
+
+The `--csr` option reads the signed public request directly. Keep the private
+key on the machine that generated it. To inspect the proposed change before
+submitting it, run `identities transition-preview "$ident" --csr "$certdir/payments.csr"`
+with the same CLI and issuer credential.
+
+For scripts that already generate JSON, replace the `--csr` submission inside
+the block above with the following lines. They use the same identity, original
+request key and issuer token. A retry with either form recovers the same issuance.
+
+```bash
+jq -n --rawfile csr "$certdir/payments.csr" \
+  '{to:"issued",subject_csr_pem:$csr}' > "$certdir/issue-request.json"
+"$TRSTCTL_CLI" --idempotency-key "$request_key" identities transition "$ident" \
+  -f "$certdir/issue-request.json"
 ```
 
 If the result says `pending`, repeat the read below to check progress.
@@ -972,6 +985,12 @@ How the API, CLI, and UI fit together is described in
 its guarantees in [Issuance & CAs](features/issuance-and-cas.md).
 
 ## Bring your existing certificates
+
+To find a known certificate after a migration, pass the 64 hexadecimal digits
+of its SHA-256 fingerprint to `trstctl-cli certificates by-fingerprint --sha256 <digest>`.
+The lookup searches the signed leaf in the authenticated tenant. It also finds
+an older certificate after the issuer replaces it.
+
 
 In the setup guide or **Certificates**, open **Import inventory**. Choose your CSV
 or JSON export, name the import, and use **Map column headings** if your export

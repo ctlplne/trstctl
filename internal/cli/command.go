@@ -22,6 +22,7 @@ const (
 	bodyChangeSetFile                      // a change set written as YAML or JSON, from -f (A248)
 	bodyChangeSetApply                     // that change set plus one positional plan digest, wrapped for apply
 	bodyEnabledFlag                        // --enabled=true|false wrapped as {"enabled": bool}
+	bodyTransition                         // lifecycle JSON from -f or issuance from a public --csr file
 	bodyUncertainRelease                   // --reason, --acknowledge and --approval-request-id wrapped as an uncertain-delivery release
 )
 
@@ -272,8 +273,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"identities", "application"}, Method: "GET", Path: "/api/v1/identities/{id}/application", Summary: "Show one certificate's application view: owner, profile, exact issuer, destination, what was seen and from where, approvals, next automated action, alerts and actions"},
 	{Name: []string{"identities", "application", "approvals"}, Method: "GET", Path: "/api/v1/identities/{id}/application/approvals", Summary: "Show the certificate's pending approval decisions and exact intent digests"},
 	{Name: []string{"identities", "application", "alerts"}, Method: "GET", Path: "/api/v1/identities/{id}/application/alerts", Summary: "Show the certificate's active alerts and suggested next steps"},
-	{Name: []string{"identities", "transition-preview"}, Method: "POST", Path: "/api/v1/identities/{id}/transitions/preview", Body: bodyFile, ReadOnly: true, Summary: "Review the exact lifecycle transition plan without changing state"},
-	{Name: []string{"identities", "transition"}, Method: "POST", Path: "/api/v1/identities/{id}/transitions", Body: bodyFile, Summary: "Apply a lifecycle transition"},
+	{Name: []string{"identities", "transition-preview"}, Method: "POST", Path: "/api/v1/identities/{id}/transitions/preview", Body: bodyTransition, ReadOnly: true, Summary: "Review the exact lifecycle transition plan without changing state"},
+	{Name: []string{"identities", "transition"}, Method: "POST", Path: "/api/v1/identities/{id}/transitions", Body: bodyTransition, Summary: "Apply a lifecycle transition"},
 	{Name: []string{"identities", "renewal-resume"}, Method: "POST", Path: "/api/v1/identities/{id}/renewal/resume", Body: bodyFile, Summary: "Lift an operator rollback's renewal pause on one target; the resume is audited"},
 	{Name: []string{"identities", "compromise-preview"}, Method: "POST", Path: "/api/v1/identities/{id}/compromise/preview", Body: bodyFile, ReadOnly: true, Summary: "Review exact issuing CAs and the deployed host leaf before key-compromise response"},
 	{Name: []string{"identities", "compromise"}, Method: "POST", Path: "/api/v1/identities/{id}/compromise", Body: bodyFile, Summary: "Queue one reviewed CA revocation and exact host containment command"},
@@ -310,7 +311,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"policy", "dry-run"}, Method: "POST", Path: "/api/v1/policy/dry-run", Body: bodyFile, Summary: "Validate and dry-run a candidate policy module with a bounded decision trace"},
 
 	{Name: []string{"certificates", "ingest"}, Method: "POST", Path: "/api/v1/certificates", Body: bodyCertificateFile, Summary: "Ingest a PEM certificate or JSON import request"},
-	{Name: []string{"certificates", "list"}, Method: "GET", Path: "/api/v1/certificates", Query: []string{"limit", "cursor", "expiring_before", "q"}, Summary: "Query the certificate inventory"},
+	{Name: []string{"certificates", "list"}, Method: "GET", Path: "/api/v1/certificates", Query: []string{"limit", "cursor", "expiring_from", "expiring_before", "q"}, Summary: "Query the certificate inventory"},
 	{Name: []string{"certificates", "health"}, Method: "GET", Path: "/api/v1/certificates/health", Summary: "Show estate-wide certificate expiry and source health"},
 	{Name: []string{"certificates", "validity-readiness"}, Method: "GET", Path: "/api/v1/certificates/validity-readiness", Summary: "Report whether each certificate keeps renewing, and which public TLS profiles request too long a validity, under the CA/Browser Forum's dated maximum validity"},
 	{Name: []string{"certificates", "validity-readiness", "export"}, Method: "GET", Path: "/api/v1/certificates/validity-readiness/export", Summary: "Export the validity-readiness report as CSV naming its Baseline Requirements version"},
@@ -323,6 +324,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"revocation", "rogue-certificates", "revoke"}, Method: "POST", Path: "/api/v1/revocation/rogue-certificates/revoke", Body: bodyFile, Summary: "Revoke a rogue certificate found in Certificate Transparency at the external CA that issued it"},
 	{Name: []string{"revocation", "rogue-certificates", "takedown"}, Method: "POST", Path: "/api/v1/revocation/rogue-certificates/takedown", Body: bodyFile, Summary: "Queue removal of a rogue certificate from the connector target where trstctl installed it"},
 	{Name: []string{"revocation", "ct-submit"}, Method: "POST", Path: "/api/v1/revocation/ct-submissions", Body: bodyFile, Summary: "Queue precertificate and certificate submission to Certificate Transparency logs"},
+	{Name: []string{"certificates", "by-fingerprint"}, Method: "GET", Path: "/api/v1/certificates/by-fingerprint", Query: []string{"sha256"}, RequiredQuery: []string{"sha256"}, Summary: "Look up a certificate in this tenant by the signed leaf's SHA-256 fingerprint"},
 	{Name: []string{"certificates", "get"}, Method: "GET", Path: "/api/v1/certificates/{id}", Summary: "Get an inventoried certificate"},
 	{Name: []string{"certificates", "key-vault-disable"}, Method: "POST", Path: "/api/v1/certificates/{id}/key-vault-disable", Body: bodyFile, Summary: "Disable the Key Vault certificate version this row was found as (not a revocation)"},
 	{Name: []string{"certificates", "key-vault-disables"}, Method: "GET", Path: "/api/v1/certificates/{id}/key-vault-disables", Summary: "List a certificate's Key Vault disables; none is a revocation"},

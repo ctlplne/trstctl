@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3998 annotated sites across 35 rules. Each row is
+4000 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2731,7 +2731,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (946 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (948 sites)
 
 | Location | Reason |
 |---|---|
@@ -3154,7 +3154,7 @@ not this file.
 | `internal/cli/ci_templates_test.go:161` | test reads the repo's own shipped template (CWE-22) |
 | `internal/cli/cli.go:103` | the operator names their own token file (CWE-22) |
 | `internal/cli/cli.go:394` | the operator explicitly names the public trust-bundle path (CWE-22) |
-| `internal/cli/cli.go:835` | operator-passed local file argument on their own command line (CWE-22) |
+| `internal/cli/cli.go:857` | operator-passed local file argument on their own command line (CWE-22) |
 | `internal/cli/cli_test.go:2217` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/cli/doctor/doctor_test.go:98` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/doctor/probes_objectstore_test.go:50` | test reads its own tempdir receipt (CWE-22) |
@@ -3178,6 +3178,8 @@ not this file.
 | `internal/cli/secret_scan_hook_test_cmd.go:48` | the operator names their own secret file (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:57` | the operator names their own payload file (CWE-22) |
 | `internal/cli/switching_import.go:43` | the operator names the export file to read (CWE-22 not applicable) |
+| `internal/cli/transition_csr.go:21` | operator chooses their local CSR path (CWE-22) |
+| `internal/cli/transition_csr_test.go:23` | test reads its own generated public request (CWE-22) |
 | `internal/cloudauth/aws_credential_chain.go:164` | operator- or platform-configured projected token path (CWE-22) |
 | `internal/cloudauth/aws_credential_chain.go:223` | platform-configured Pod Identity token path (CWE-22) |
 | `internal/cloudauth/azure_token_source.go:83` | operator-configured projected token path (CWE-22) |
@@ -3925,7 +3927,7 @@ not this file.
 | `cmd/trstctl-agent/rotation_schedule_test.go:88` | jitter spread (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:105` | jitter spread (CWE-338) |
 | `internal/agent/k8s/informer.go:269` | reconnect jitter, not a security decision (CWE-338) |
-| `internal/cli/cli.go:850` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
+| `internal/cli/cli.go:872` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
 | `internal/crypto/scep_property_test.go:176` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/scep_property_test.go:215` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/sshkeys/property_test.go:100` | deterministic property-test stream, not security randomness (CWE-338) |

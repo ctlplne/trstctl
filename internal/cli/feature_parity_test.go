@@ -466,8 +466,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// The governed release of uncertain deliveries adds `uncertain-deliveries list` and `release` (932).
 	// First-run administration adds five tenant and checklist commands.
 	// The tenant local sign-in policy adds one authenticated read command.
-	if len(out) != 939 {
-		t.Fatalf("CLI commands = %d, want 939", len(out))
+	// The exact certificate fingerprint lookup is the 940th CLI command.
+	if len(out) != 940 {
+		t.Fatalf("CLI commands = %d, want 940", len(out))
 	}
 	return out
 }

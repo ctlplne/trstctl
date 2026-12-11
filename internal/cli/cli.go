@@ -581,6 +581,9 @@ func secretStorePath(name string) string {
 // request body for a command from its arguments.
 func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, query url.Values, body []byte, force bool, err error) {
 	queryNames := cmd.Query
+	if cmd.Body == bodyTransition {
+		queryNames = append(append([]string(nil), cmd.Query...), "csr")
+	}
 	if cmd.Body == bodyEnabledFlag {
 		queryNames = append(append([]string(nil), cmd.Query...), "enabled")
 	}
@@ -657,7 +660,23 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 		path = strings.Replace(path, "{"+p+"}", url.PathEscape(positionals[i]), 1)
 	}
 
-	if cmd.Body == bodyFile || cmd.Body == bodyApprovalFile || cmd.Body == bodyCertificateFile {
+	if cmd.Body == bodyTransition {
+		csrPath, hasCSR := query["csr"]
+		query.Del("csr")
+		if hasCSR {
+			if bodyFilePath != "" || csrPath[0] == "" {
+				return "", nil, nil, false, fmt.Errorf("supply one public --csr file or a JSON request with -f")
+			}
+			body, err = issuanceBodyFromCSR(csrPath[0], stdin)
+		} else if bodyFilePath != "" {
+			body, err = readBody(bodyFilePath, stdin)
+		} else {
+			return "", nil, nil, false, fmt.Errorf("%s needs --csr <public-request.pem|-> for issuance or -f <request.json|-> for a lifecycle transition", strings.Join(cmd.Name, " "))
+		}
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+	} else if cmd.Body == bodyFile || cmd.Body == bodyApprovalFile || cmd.Body == bodyCertificateFile {
 		if bodyFilePath == "" {
 			return "", nil, nil, false, fmt.Errorf("%s needs a request body: -f <file> or -f - for stdin", strings.Join(cmd.Name, " "))
 		}
@@ -818,6 +837,9 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 			}
 			if !allowed[canonicalName] {
 				return nil, nil, "", false, fmt.Errorf("unknown flag --%s", name)
+			}
+			if canonicalName == "csr" && query.Has(canonicalName) {
+				return nil, nil, "", false, fmt.Errorf("--csr accepts exactly one public request")
 			}
 			query.Set(canonicalName, val)
 		default:
@@ -982,6 +1004,9 @@ func commandUsage(w io.Writer, cmd Command) {
 	if cmd.Body == bodyFile || cmd.Body == bodyApprovalFile || cmd.Body == bodyCertificateFile {
 		_, _ = fmt.Fprint(w, " -f <file|->")
 	}
+	if cmd.Body == bodyTransition {
+		_, _ = fmt.Fprint(w, " (--csr <public-request.pem|-> | -f <request.json|->)")
+	}
 	if cmd.Body == bodyEnabledFlag {
 		_, _ = fmt.Fprint(w, " --enabled=true|false")
 	}
@@ -1033,6 +1058,9 @@ func commandExample(cmd Command) string {
 			exampleFile = "request.json"
 		}
 		parts = append(parts, "-f", exampleFile)
+	}
+	if cmd.Body == bodyTransition {
+		parts = append(parts, "--csr", "payments.csr")
 	}
 	if cmd.Body == bodyCertificateFile {
 		parts = append(parts, "-f", "server.pem")

@@ -122,6 +122,7 @@
                 "certificates list",
                 "certificates health",
                 "certificates get",
+                "certificates by-fingerprint",
                 "certificates key-attestation",
                 "certificates verify-key-attestation",
                 "certificates assurance-record",

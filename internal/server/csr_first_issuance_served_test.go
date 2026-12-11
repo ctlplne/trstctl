@@ -11,8 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -138,6 +140,71 @@ func TestServedIssuanceSignsACallerSuppliedCSRAndHoldsNoKey(t *testing.T) {
 	if counts["issuance.server_side_keygen"] != 0 {
 		t.Fatalf("a CSR-first issuance recorded %d server-side keygen deprecations, want 0",
 			counts["issuance.server_side_keygen"])
+	}
+}
+
+// The first-run CLI takes a public CSR directly. Its JSON fallback and a retry
+// after a lost reply must resolve to the same signed leaf and original key.
+func TestServedCLIRequestsOneCertificateFromPublicCSR(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	token := seedScopedToken(t, h.store, h.tenant, "owners:write", "identities:read", "identities:write", "certs:read", "certs:issue")
+	owner := servedCreateID(t, h, token, "csr-cli-owner", "/api/v1/owners", map[string]any{"kind": "workload", "name": "payments"})
+	id := servedCreateID(t, h, token, "csr-cli-identity", "/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": "payments.example.test", "owner_id": owner})
+	csr := subjectCSR(t, "payments.example.test")
+	env := cli.Env{Server: h.ts.URL, Token: token, Tenant: h.tenant, HTTPClient: h.ts.Client(), IdempotencyKey: "payments-first-issue"}
+	call := func(args []string, input []byte) []byte {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := cli.Run(t.Context(), args, env, bytes.NewReader(input), &stdout, &stderr); code != 0 {
+			t.Fatalf("CLI %s = %d: %s", args[1], code, stderr.String())
+		}
+		return stdout.Bytes()
+	}
+	var preview struct{ Ready bool }
+	if err := json.Unmarshal(call([]string{"identities", "transition-preview", id, "--csr", "-"}, csr), &preview); err != nil || !preview.Ready {
+		t.Fatalf("issuance preview = %+v, %v", preview, err)
+	}
+	issue := []string{"identities", "transition", id, "--csr", "-"}
+	receipt := call(issue, csr)
+	if err := h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]string{"to": "issued", "subject_csr_pem": string(csr)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(call(issue, csr), receipt) || !bytes.Equal(call([]string{"identities", "transition", id, "-f", "-"}, body), receipt) {
+		t.Fatal("retry did not return the original receipt")
+	}
+	var result struct {
+		State string
+		PEM   string `json:"certificate_pem"`
+	}
+	if err := json.Unmarshal(call([]string{"identities", "issuance-result", id, "--request-key", env.IdempotencyKey}, nil), &result); err != nil || result.State != "issued" {
+		t.Fatalf("issuance result state=%s err=%v", result.State, err)
+	}
+	der, err := crypto.PublicCSRDER(csr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if equal, err := certinfo.LeafMatchesCSR(der, []byte(result.PEM)); err != nil || !equal {
+		t.Fatalf("issued certificate does not match the requester key: %v", err)
+	}
+	leaf, err := certinfo.Inspect([]byte(result.PEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory struct {
+		ID          string
+		Fingerprint string
+		IdentityIDs []string `json:"identity_ids"`
+	}
+	if err := json.Unmarshal(call([]string{"certificates", "by-fingerprint", "--sha256", leaf.SHA256Fingerprint}, nil), &inventory); err != nil || inventory.ID == "" || inventory.Fingerprint != leaf.SHA256Fingerprint || len(inventory.IdentityIDs) != 1 || inventory.IdentityIDs[0] != id {
+		t.Fatalf("fingerprint lookup did not return the issued leaf and its identity: %+v, %v", inventory, err)
+	}
+	counts := tenantEventTypes(t, h.log, h.tenant)
+	if counts["certificate.recorded"] != 1 || counts["issuance.server_side_keygen"] != 0 {
+		t.Fatalf("issued %d leaf events with %d server key generations", counts["certificate.recorded"], counts["issuance.server_side_keygen"])
 	}
 }
 
