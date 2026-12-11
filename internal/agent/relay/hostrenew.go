@@ -403,6 +403,9 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	}
 	var accepted bool
 	var reportErr error
+	if claim != nil {
+		claim.reporting.Store(true)
+	}
 	if adoptive, ok := hostRenewReporter.(HostRenewAdoptionReceiptChannel); ok && adopted.ok {
 		accepted, reportErr = adoptive.ReportHostRenewResultWithAdoption(ctx, job.JobID, job.Attempt,
 			outcome, detail, evidence, fingerprint, record, intent.Connector, intent.TargetID, ordinaryBinding, adopted.fingerprint, adopted.certPEM)

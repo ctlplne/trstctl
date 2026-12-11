@@ -303,7 +303,8 @@ func main() {
 		}
 		return
 	}
-	if err := applyConnectorIsolation(*connectorIsolation); err != nil {
+	connectorPrepared, err := applyConnectorIsolation(*connectorIsolation)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
 		os.Exit(2)
 	}
@@ -564,6 +565,7 @@ func main() {
 		enrollURL: *enrollURL, inlineToken: *token, caBundle: *caBundle, enrollCA: *enrollCA, relayCABundle: *relayCABundle, relayEgressAllow: *relayEgressAllow,
 		deployFailureLog:   strings.TrimSpace(*deployFailureLog),
 		connectorIsolation: *connectorIsolation,
+		connectorPrepared:  connectorPrepared,
 		tokenFile:          *tokenFile, serverAddr: *serverAddr, serverName: *serverName, commonName: *commonName,
 		keyPath: *keyPath, certPath: *certPath, rotateEvery: *rotateEvery,
 		allowInsecureDevBootstrapTokenArg: *allowInlineToken,
@@ -706,6 +708,7 @@ type agentOptions struct {
 	// empty is beside keyPath.
 	deployFailureLog                  string
 	connectorIsolation                string
+	connectorPrepared                 <-chan struct{}
 	rotateEvery                       time.Duration
 	allowInsecureDevBootstrapTokenArg bool
 	allowInsecureLoopbackEnrollment   bool
@@ -1136,9 +1139,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		}
 		fmt.Printf("trstctl-agent: encrypted host rollback state enabled at %s\n", stateDir)
 	}
-	if pendingReports != nil {
+	if relayCh != nil {
 		reporter := relayCh.(relayChannel)
-		reporter.hostRollback = hostRollback
+		reporter.connectorPrepared = o.connectorPrepared
+		if pendingReports != nil {
+			reporter.hostRollback = hostRollback
+		}
 		relayCh = reporter
 	}
 	if relayTimer != nil {

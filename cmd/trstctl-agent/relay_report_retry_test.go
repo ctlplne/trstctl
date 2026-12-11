@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,51 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
 )
+
+func TestColdAgentClaimsRenewalsOnlyAfterConnectorPreparation(t *testing.T) {
+	requests := make(chan []string, 4)
+	ch := newReceiptRetryChannel(t, nil, func(s *receiptRetryChannelServer) {
+		s.claim = func(_ context.Context, req *transport.ClaimJobsRequest) (*transport.ClaimJobsResponse, error) {
+			requests <- slices.Clone(req.Kinds)
+			return &transport.ClaimJobsResponse{}, nil
+		}
+	})
+	prepared := make(chan struct{})
+	ch.connectorPrepared = prepared
+	claim := func(kinds ...string) {
+		t.Helper()
+		if jobs, err := ch.ClaimJobs(t.Context(), kinds, 1, 60); err != nil || len(jobs) != 0 {
+			t.Fatalf("claim returned %d jobs and error %v", len(jobs), err)
+		}
+	}
+	claim(relay.KindEndpointRenew)
+	claim()
+	select {
+	case got := <-requests:
+		t.Fatalf("cold agent leased connector work with filter %v", got)
+	default:
+	}
+	kinds := []string{relay.KindConnectorTest, relay.KindWindowsLocalAccountRotation, relay.KindEndpointRenew, "connector.deploy", relay.KindConnectorRollback, relay.KindConnectorTakedown}
+	claim(kinds...)
+	select {
+	case got := <-requests:
+		if !slices.Equal(got, []string{relay.KindWindowsLocalAccountRotation}) {
+			t.Fatalf("cold agent requested %v", got)
+		}
+	default:
+		t.Fatal("cold agent failed to request independently executable work")
+	}
+	close(prepared)
+	claim(kinds...)
+	select {
+	case got := <-requests:
+		if !slices.Equal(got, kinds) {
+			t.Fatalf("ready agent requested %v, want %v", got, kinds)
+		}
+	default:
+		t.Fatal("prepared agent failed to request its work")
+	}
+}
 
 type receiptRetryChannelServer struct {
 	redeem func(context.Context, *transport.RedeemJobCredentialRequest) (*transport.RedeemJobCredentialResponse, error)

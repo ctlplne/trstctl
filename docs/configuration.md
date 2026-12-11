@@ -6018,6 +6018,12 @@ by the agent through the host profile or the relay's HTTP client.
 `--connector-isolation=in_process` runs them as trusted code in the agent process
 instead; a Windows service keeps the choice across SCM restarts.
 
+On startup the agent prepares the embedded connector module before claiming
+deployments, renewals, rollbacks, connector tests or takedowns. These jobs keep
+their attempt and lease available while the module compiles. The agent can
+send heartbeats and claim independent work, including Windows account
+rotation, during this time.
+
 A host exec profile may also name the host's TPM for renewal keys a profile requires
 to be TPM-held (TPM-O1): `host_key_tpm` with `tpm_path` (empty uses `/dev/tpmrm0`,
 then `/dev/tpm0`), the absolute paths of the TPM attestation key's handle file

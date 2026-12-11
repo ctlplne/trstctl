@@ -33,10 +33,11 @@ type relayChannel struct {
 	// identity mid-flight, which is why this is a function and not a value.
 	id func() *mtls.AgentIdentity
 	// now is injectable so the receipt's issued-at can be exercised.
-	now          func() time.Time
-	leaseSeconds int
-	pending      *reportstate.Store
-	hostRollback *relay.HostRollbackStore
+	now               func() time.Time
+	leaseSeconds      int
+	pending           *reportstate.Store
+	hostRollback      *relay.HostRollbackStore
+	connectorPrepared <-chan struct{}
 }
 
 func (r relayChannel) ExtendJobClaim(ctx context.Context, jobID int64, attempt int) (time.Time, error) {
@@ -91,6 +92,27 @@ func (r relayChannel) ClaimJobs(ctx context.Context, kinds []string, limit, leas
 		return nil, nil
 	}
 	kinds = filtered
+	if r.connectorPrepared != nil {
+		select {
+		case <-r.connectorPrepared:
+		default:
+			// Do not consume a connector attempt or generate its key while
+			// the first-party module is still compiling. Other work can run.
+			ready := make([]string, 0, len(kinds))
+			for _, kind := range kinds {
+				switch kind {
+				case "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindEndpointRenew, relay.KindConnectorTakedown:
+				default:
+					ready = append(ready, kind)
+				}
+			}
+			if len(ready) == 0 {
+				// The server interprets an empty filter as all job kinds.
+				return nil, nil
+			}
+			kinds = ready
+		}
+	}
 	resp, err := r.c.ClaimJobs(ctx, &transport.ClaimJobsRequest{
 		Kinds: kinds, Limit: limit, LeaseSeconds: leaseSeconds,
 	})

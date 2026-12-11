@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
+	connectorwasm "trstctl.com/trstctl/internal/connector/wasm/host"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
@@ -52,6 +53,7 @@ func (c *controlledRenewalChannel) SignJobCSR(ctx context.Context, job int64, at
 // Exercise the real locked subject key and file connector. The allowlisted
 // subprocess is the test binary, not a Caddy service qualification.
 func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
+	prepareHostRenewalConnector(t)
 	for _, mode := range []string{"late-success", "transport-recovery", "claim-lost-during-signing", "claim-lost-before-install", "cancelled", "permanent-refusal", "profile-validity-refusal", "external-pending", "external-admission-busy"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
@@ -61,6 +63,11 @@ func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer caKey.Destroy()
+			// The running signer prepares its EC screening tables at startup.
+			// Validate this fixture CA's public key before accepting a job.
+			if err := crypto.RefuseWeakSubjectKey(caKey.Public().DER); err != nil {
+				t.Fatal(err)
+			}
 			caDER, err := crypto.SelfSignedCACert(caKey, "pending-renewal-fixture", time.Hour)
 			if err != nil {
 				t.Fatal(err)
@@ -146,7 +153,11 @@ func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
 			wantInstalled := mode == "late-success" || mode == "transport-recovery" || mode == "external-admission-busy"
 			if wantInstalled {
 				if executed != 1 || c.signCalls != 2 || extensions.Load() < 3 {
-					t.Fatalf("executed=%d sign calls=%d extensions=%d", executed, c.signCalls, extensions.Load())
+					var lastDetail string
+					if len(c.reports) != 0 {
+						lastDetail = c.reports[len(c.reports)-1].detail
+					}
+					t.Fatalf("executed=%d sign calls=%d extensions=%d context=%v last reported detail=%q", executed, c.signCalls, extensions.Load(), ctx.Err(), lastDetail)
 				}
 				if !bytes.Equal(c.signed[0], c.signed[1]) {
 					t.Fatal("retry changed the original CSR")
@@ -186,6 +197,15 @@ func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func prepareHostRenewalConnector(t *testing.T) {
+	t.Helper()
+	// The agent requests connector work only after preparing its sandbox.
+	// Each claimed job still has to finish within its original deadline.
+	if _, err := connectorwasm.Builtin(); err != nil {
+		t.Fatal(err)
 	}
 }
 

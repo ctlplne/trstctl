@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -33,6 +34,9 @@ type hostRenewClaim struct {
 	job    Job
 	mu     sync.Mutex // serializes extension RPCs and the confirmed expiry
 	until  time.Time
+	// Set only after installation and readback have finished. The terminal
+	// report can retire the claim before its response reaches this agent.
+	reporting atomic.Bool
 }
 
 func maintainHostRenewClaim(ctx context.Context, ch JobLeaseMaintainer, job Job) (*hostRenewClaim, error) {
@@ -96,6 +100,12 @@ func (g *hostRenewClaim) maintain() {
 		err := g.confirm()
 		remaining := g.remaining()
 		if remaining <= 0 || (err != nil && !retryableClaimTransport(err)) {
+			if remaining > 0 && errors.Is(err, ErrJobClaimLost) && g.reporting.Load() {
+				// The server checks the attempt again when accepting the report.
+				// Let an in-flight acknowledgement arrive within the previously
+				// confirmed lease. Caller cancellation still ends this wait.
+				waitHostRenew(g.ctx, remaining)
+			}
 			g.cancel()
 			return
 		}
