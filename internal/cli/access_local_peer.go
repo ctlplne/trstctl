@@ -12,7 +12,7 @@ import (
 
 // errLocalPeerUnknown means this platform or this connection gives no way to
 // learn which local user dialed the tunnel.
-var errLocalPeerUnknown = errors.New("the local user behind a tunnel connection cannot be determined on this platform")
+var errLocalPeerUnknown = errors.New("the operating system did not identify the user who opened this tunnel connection")
 
 // lookupLoopbackPeerUID is the platform's socket-table lookup.
 var lookupLoopbackPeerUID = loopbackPeerUID
@@ -39,7 +39,7 @@ func admitLocalTunnelPeer(conn net.Conn, allowOthers bool, stderr io.Writer) boo
 	}
 	uid, err := lookupLoopbackPeerUID(peer, local)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "trstctl: refused a local connection: %v (pass --allow-other-local-users to admit every local user)\n", err)
+		_, _ = fmt.Fprintf(stderr, "trstctl: refused a local connection: %v (--allow-other-local-users grants access to every local user)\n", err)
 		return false
 	}
 	if uid != os.Getuid() {

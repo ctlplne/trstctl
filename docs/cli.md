@@ -1886,7 +1886,11 @@ CLI removes its temporary client files when it exits.
 The loopback port serves only the user running the command: for each connection the
 CLI looks up the owner of the connecting socket (Linux: `/proc/net/tcp`; macOS: the
 kernel's TCP table) and closes a connection from any other local user, or one whose
-owner it cannot determine, with a line on stderr. `--allow-other-local-users` turns the
+owner it cannot determine, with a line on stderr. On macOS, a launcher can
+restrict which sockets the CLI can see. If it cannot identify your own SSH client,
+stop the tunnel and run the same connect command directly from a terminal under
+your own account. This keeps the same-user check active.
+`--allow-other-local-users` turns the
 check off for a host where another account must use the tunnel; on other operating
 systems the owner cannot be read, so the flag is required there. `access agent` applies
 the same check to the ports it opens for its command and has no such flag.

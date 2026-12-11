@@ -27,6 +27,8 @@ const (
 	darwinInpIPv4        = 0x1
 )
 
+var errDarwinPeerNotVisible = fmt.Errorf("%w. Run trstctl-cli directly from a macOS terminal under your own account and reconnect", errLocalPeerUnknown)
+
 // loopbackPeerUID finds the socket at the other end of an accepted loopback
 // connection in the kernel's socket table and returns the user that owns it.
 // peer is the dialing socket's address, local is this end's.
@@ -36,7 +38,7 @@ func loopbackPeerUID(peer, local *net.TCPAddr) (int, error) {
 		return 0, fmt.Errorf("read the socket table: %w", err)
 	}
 	if len(table) < darwinXinpgenLen {
-		return 0, errLocalPeerUnknown
+		return 0, errDarwinPeerNotVisible
 	}
 	for rest := table[darwinXinpgenLen:]; len(rest) >= 4; {
 		size := int(binary.NativeEndian.Uint32(rest))
@@ -55,7 +57,7 @@ func loopbackPeerUID(peer, local *net.TCPAddr) (int, error) {
 		}
 		return int(binary.NativeEndian.Uint32(record[darwinSocketUIDOff:])), nil
 	}
-	return 0, errLocalPeerUnknown
+	return 0, errDarwinPeerNotVisible
 }
 
 // darwinAddrIs compares the 16-byte address field at off with ip. An IPv4

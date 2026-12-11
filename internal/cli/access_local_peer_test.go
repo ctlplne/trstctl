@@ -75,5 +75,7 @@ func TestC0120LoopbackTunnelAdmitsOnlyTheSameLocalUser(t *testing.T) {
 	absent := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}
 	if _, err := loopbackPeerUID(absent, absent); err == nil {
 		t.Fatal("a socket that does not exist had an owner")
+	} else if runtime.GOOS == "darwin" && !strings.Contains(err.Error(), "directly from a macOS terminal") {
+		t.Fatalf("missing macOS launch guidance when the peer is invisible: %v", err)
 	}
 }
