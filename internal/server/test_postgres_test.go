@@ -479,10 +479,25 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          provider_tenant_quotas, provider_usage_coverage, provider_usage_meters, provider_billing_companies,
 		          provider_billing_sync_pushes, provider_psa_tickets, provider_rmm_devices, provider_doc_records,
 		          ssh_certificate_revocations, listener_session_observations`
-	if err := pgx.BeginFunc(ctx, st.SystemPool(), func(tx pgx.Tx) error {
-		return resetServerTestRelations(ctx, tx, roots)
-	}); err != nil {
-		t.Fatalf("reset shared server postgres: %v", err)
+	var observe func() string
+	start := time.Now()
+	step := "begin transaction"
+	err := pgx.BeginFunc(ctx, st.SystemPool(), func(tx pgx.Tx) error {
+		observe = watchFixtureReset(ctx, st.SystemPool(), tx.Conn().PgConn().PID(), 5*time.Second)
+		step = "reset tables"
+		if err := resetServerTestRelations(ctx, tx, roots); err != nil {
+			return err
+		}
+		step = "commit transaction"
+		return nil
+	})
+	if observe != nil {
+		if sample := observe(); sample != "" {
+			t.Logf("slow shared server postgres reset after %v: %s", time.Since(start).Round(time.Millisecond), sample)
+		}
+	}
+	if err != nil {
+		t.Fatalf("reset shared server postgres (%s) after %v: %v", step, time.Since(start).Round(time.Millisecond), err)
 	}
 	if _, err := st.SystemPool().Exec(ctx,
 		`UPDATE projection_checkpoint

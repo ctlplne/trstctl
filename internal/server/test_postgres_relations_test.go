@@ -4,9 +4,12 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // resetServerTestRelations preserves TRUNCATE RESTART IDENTITY CASCADE for
@@ -33,10 +36,10 @@ func resetServerTestRelations(ctx context.Context, tx pgx.Tx, roots string) erro
 		string_agg(format('%I.%I',n.nspname,c.relname),',' ORDER BY c.oid)
 	FROM covered JOIN pg_class c ON c.oid=covered.id JOIN pg_namespace n ON n.oid=c.relnamespace`, names).Scan(&ids, &locks)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve fixture tables: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "LOCK TABLE "+locks+" IN ACCESS EXCLUSIVE MODE"); err != nil {
-		return err
+		return fmt.Errorf("lock fixture tables (count=%d): %w", len(ids), err)
 	}
 	// This query runs after acquiring the locks. Physical zero length is an
 	// exact emptiness check on a PostgreSQL heap, independent of ANALYZE.
@@ -50,9 +53,44 @@ func resetServerTestRelations(ctx context.Context, tx pgx.Tx, roots string) erro
 		) OR EXISTS (
 			SELECT 1 FROM pg_trigger t WHERE t.tgrelid=c.oid AND (t.tgtype::integer & 32)<>0
 		))`, ids).Scan(&needed)
-	if err != nil || needed == "" {
-		return err
+	if err != nil {
+		return fmt.Errorf("inspect %d locked fixture tables: %w", len(ids), err)
 	}
-	_, err = tx.Exec(ctx, "TRUNCATE "+needed+" RESTART IDENTITY CASCADE")
-	return err
+	if needed == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "TRUNCATE "+needed+" RESTART IDENTITY CASCADE"); err != nil {
+		return fmt.Errorf("truncate fixture tables: %w", err)
+	}
+	return nil
+}
+
+// watchFixtureReset samples the resetting PostgreSQL backend halfway through
+// its deadline. Cancellation removes that backend's wait from pg_stat_activity,
+// so collecting this only after a timeout would lose the blocking evidence.
+func watchFixtureReset(ctx context.Context, pool *pgxpool.Pool, pid uint32, after time.Duration) func() string {
+	done := make(chan string, 1)
+	timer := time.AfterFunc(after, func() {
+		probe, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		done <- fixtureResetWait(probe, pool, pid)
+	})
+	return func() string {
+		if timer.Stop() {
+			return ""
+		}
+		return <-done
+	}
+}
+
+func fixtureResetWait(ctx context.Context, pool *pgxpool.Pool, pid uint32) string {
+	var state, kind, event string
+	var blockers int
+	err := pool.QueryRow(ctx, `SELECT state, coalesce(wait_event_type,''), coalesce(wait_event,''),
+        cardinality(pg_blocking_pids(pid)) FROM pg_stat_activity
+        WHERE pid=$1 AND datname=current_database()`, pid).Scan(&state, &kind, &event, &blockers)
+	if err != nil {
+		return fmt.Sprintf("backend wait sample unavailable: %v", err)
+	}
+	return fmt.Sprintf("backend state=%s wait=%s/%s blockers=%d", state, kind, event, blockers)
 }
