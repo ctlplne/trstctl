@@ -3784,6 +3784,7 @@ jobs:
         if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           New-Item -ItemType Directory -Force -Path dist, dist\prior | Out-Null
           go build -ldflags "-X trstctl.com/trstctl/internal/buildinfo.version=0.1.0" -o dist\trstctl-agent.exe .\cmd\trstctl-agent
           go build -ldflags "-X trstctl.com/trstctl/internal/buildinfo.version=0.0.9" -o dist\prior\trstctl-agent.exe .\cmd\trstctl-agent
@@ -3791,13 +3792,10 @@ jobs:
           $wixDir = Get-ChildItem 'C:\Program Files (x86)' -Directory -Filter 'WiX Toolset *' |
             Sort-Object Name -Descending | Select-Object -First 1
           $bin = Join-Path $wixDir.FullName 'bin'
-          Copy-Item deploy\windows\trstctl-agent.wxs dist\trstctl-agent.wxs
-          (Get-Content deploy\windows\trstctl-agent.wxs -Raw).Replace('Version="0.1.0"', 'Version="0.0.9"') |
-            Set-Content dist\prior\trstctl-agent.wxs
-          & "$bin\candle.exe" -arch x64 -out dist\ dist\trstctl-agent.wxs
-          & "$bin\light.exe" -b dist -out dist\trstctl-agent.msi dist\trstctl-agent.wixobj
-          & "$bin\candle.exe" -arch x64 -out dist\prior\ dist\prior\trstctl-agent.wxs
-          & "$bin\light.exe" -b dist\prior -out dist\prior\trstctl-agent-prior.msi dist\prior\trstctl-agent.wixobj
+          $env:PATH = "$bin;$env:PATH"
+          $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+          & $bash scripts/release/windows-msi.sh dist 0.1.0
+          & $bash scripts/release/windows-msi.sh dist/prior 0.0.9 trstctl-agent-prior.msi
           Get-ChildItem dist
 
       # Preserve the exact packages before invoking the installer. A runner lost

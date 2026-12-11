@@ -604,11 +604,12 @@ configure and never moves private keys off the host.
 ## Windows (agent)
 
 On Windows the agent runs as a **Service Control Manager (SCM) service** and
-installs certificates into the Windows certificate store (CryptoAPI / CNG). Build
-the MSI:
+installs certificates into the Windows certificate store (CryptoAPI / CNG).
+To build the MSI yourself, use a Windows Bash shell with Go, GNU Make, Python 3
+and the WiX v3 `candle.exe` and `light.exe` tools on `PATH`.
 
 ```bash
-make dist-windows     # cross-compiles trstctl-agent.exe and packages the MSI
+make dist-windows
 ```
 
 Check the tag's release notes for Windows agent availability. When the signer

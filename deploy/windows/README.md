@@ -29,9 +29,11 @@ a `SHA256SUMS` manifest into `dist/`.
   files, publishes their build provenance, and omits the Windows agent downloads.
   The release notes record availability. The `windows / test + MSI` CI job
   exercises unsigned build artifacts on a native Windows runner.
-- **MSI.** `make dist-windows` builds the MSI with `wixl` (msitools) when
-  available; on Windows use the WiX Toolset (`candle` + `light`) against
-  `trstctl-agent.wxs`. Sign the resulting `.msi` the same way as the binary.
+- **MSI.** Run `make dist-windows` in a Windows Bash shell with Go, GNU Make,
+  Python 3 and WiX v3's `candle.exe` and `light.exe` on `PATH`. Release builds
+  package the exact executable built in that job and stamp the numeric tag
+  version into the installer. Native CI uses the same compiler entry point for
+  both packages in the install, upgrade and downgrade tests.
 - **SHA-256.** `dist/SHA256SUMS` is the published checksum manifest
   (`sha256sum -c` compatible). The same manifest can be produced
   programmatically via `internal/dist.Checksums`.

@@ -12,6 +12,11 @@ func TestWindowsAgentReleasePublishesDurableAssets(t *testing.T) {
 	release := read(t, "../.github/workflows/release.yml")
 	job := workflowJob(t, release, "agent-windows")
 	for _, want := range []string{
+		"runs-on: windows-2025",
+		"TRSTCTL_MSI_VERSION: ${{ github.ref_name }}",
+		"msiinfo export dist/trstctl-agent.msi Property",
+		"msiextract -C",
+		"cmp dist/trstctl-agent.exe",
 		"contents: write",
 		"id-token: write",
 		"osslsigncode verify -in \"$art\"",

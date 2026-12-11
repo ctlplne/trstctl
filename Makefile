@@ -814,12 +814,11 @@ dist-windows: ## Build the Windows agent + MSI, remote-sign when WINDOWS_CODESIG
 	else \
 		echo ">> WINDOWS_CODESIGN_URL not set; leaving trstctl-agent.exe unsigned"; \
 	fi
-	@# Build the MSI when a WiX toolchain (msitools' wixl) is present, then sign
-	@# it the same way as the binary so the installer itself is trusted.
-	@if command -v wixl >/dev/null 2>&1; then \
-		echo ">> build MSI (wixl)"; \
-		( cd $(DIST_DIR) && wixl -o trstctl-agent.msi trstctl-agent.wxs ); \
-		if [ -n "$$WINDOWS_CODESIGN_URL" ]; then \
+	@# Native WiX v3 supports all service and upgrade elements in the template.
+	@if command -v candle.exe >/dev/null 2>&1 && command -v light.exe >/dev/null 2>&1; then \
+		set -eu; \
+		bash scripts/release/windows-msi.sh "$(DIST_DIR)" "$${TRSTCTL_MSI_VERSION:-}" trstctl-agent.msi "$(WIN_ARCH)"; \
+		if [ -n "$${WINDOWS_CODESIGN_URL:-}" ]; then \
 			echo ">> remote Authenticode-sign trstctl-agent.msi"; \
 			scripts/ci/sign-windows-artifact-oidc.sh $(DIST_DIR)/trstctl-agent.msi && \
 			echo ">> verify trstctl-agent.msi signature" && \
@@ -827,8 +826,11 @@ dist-windows: ## Build the Windows agent + MSI, remote-sign when WINDOWS_CODESIG
 		else \
 			echo ">> WINDOWS_CODESIGN_URL not set; leaving trstctl-agent.msi unsigned"; \
 		fi; \
+	elif [ "$${OS:-}" = Windows_NT ] || [ -n "$${TRSTCTL_MSI_VERSION:-}" ]; then \
+		echo "WiX v3 candle.exe and light.exe are required to build the Windows MSI" >&2; exit 1; \
 	else \
-		echo ">> wixl not found; skipping MSI build (install msitools, or use WiX on Windows)"; \
+		if [ -e "$(DIST_DIR)/trstctl-agent.msi" ]; then echo "Existing MSI in $(DIST_DIR) cannot be verified without WiX v3; use a clean DIST_DIR" >&2; exit 1; fi; \
+		echo ">> built Windows executable; use native WiX v3 on Windows for the MSI"; \
 	fi
 	@echo ">> publish SHA-256 sums"
 	@( cd $(DIST_DIR) && sha256sum $$(ls trstctl-agent.exe trstctl-agent.msi 2>/dev/null) > SHA256SUMS && cat SHA256SUMS )

@@ -1136,7 +1136,10 @@ jobs:
   agent-windows:
     name: agent / windows sign + publish
     if: ${{ github.ref_type == 'tag' }}
-    runs-on: ubuntu-latest
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 30 # TEST-004
     outputs:
       slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
@@ -1165,10 +1168,25 @@ jobs:
       - name: Download and verify Go modules
         run: scripts/ci/go-mod-download.sh && go mod verify
 
-      - name: Install Authenticode verification + MSI toolchain
+      - name: Prepare native WiX v3 and the Windows build tools
+        shell: pwsh
+        env:
+          SIGNING_ENABLED: ${{ vars.WINDOWS_CODESIGN_URL != '' }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y curl jq osslsigncode msitools
+          $ErrorActionPreference = 'Stop'
+          $wix = Get-ChildItem 'C:\Program Files (x86)' -Directory -Filter 'WiX Toolset v3*' |
+            Sort-Object Name -Descending | Select-Object -First 1
+          $bin = Join-Path $wix.FullName 'bin'
+          foreach ($tool in 'candle.exe', 'light.exe') {
+            if (!(Test-Path (Join-Path $bin $tool))) { throw "Missing WiX v3 tool $tool" }
+          }
+          $packages = @('make', 'mingw-w64-ucrt-x86_64-msitools')
+          if ($env:SIGNING_ENABLED -eq 'true') {
+            $packages += 'mingw-w64-ucrt-x86_64-osslsigncode'
+          }
+          & 'C:\msys64\usr\bin\bash.exe' -lc "pacman -Sy --needed --noconfirm $($packages -join ' ')"
+          if ($LASTEXITCODE -ne 0) { throw "Could not install Windows build tools" }
+          @($bin, 'C:\msys64\ucrt64\bin', 'C:\msys64\usr\bin') >> $env:GITHUB_PATH
 
       - name: Build, sign, and checksum the Windows agent (.exe + .msi)
         env:
@@ -1177,6 +1195,9 @@ jobs:
           # the GitHub OIDC token audience before signing in its HSM/cloud boundary.
           WINDOWS_CODESIGN_URL: ${{ vars.WINDOWS_CODESIGN_URL }}
           WINDOWS_CODESIGN_AUDIENCE: ${{ vars.WINDOWS_CODESIGN_AUDIENCE || 'trstctl-windows-codesign' }}
+          TRSTCTL_MSI_VERSION: ${{ github.ref_name }}
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [ -z "${WINDOWS_CODESIGN_URL}" ]; then
@@ -1201,6 +1222,16 @@ jobs:
             test -s "$art"
           done
           ( cd dist && sha256sum -c SHA256SUMS )
+          version="${GITHUB_REF_NAME#v}"
+          version="${version%%[-+]*}"
+          msiinfo export dist/trstctl-agent.msi Property | tr -d '\r' |
+            awk -F '\t' -v want="$version" '$1 == "ProductVersion" && $2 == want { found++ } END { exit found != 1 }'
+          extracted="$(mktemp -d)"
+          trap 'rm -rf "$extracted"' EXIT
+          msiextract -C "$extracted" dist/trstctl-agent.msi >/dev/null
+          mapfile -d '' files < <(find "$extracted" -type f -iname 'trstctl-agent.exe' -print0)
+          [[ ${#files[@]} == 1 ]]
+          cmp dist/trstctl-agent.exe "${files[0]}"
 
       - name: Compute SLSA subjects (Windows agent assets)
         id: slsa_subjects
