@@ -64,7 +64,7 @@ type dodManagedKeyArtifacts struct {
 	licensePublicKey []byte
 	network          string
 	postgresDSN      string
-	root             string
+	eventStoreDir    string
 	repo             string
 	runtimeImage     string
 }
@@ -331,8 +331,27 @@ func dodBuildManagedKeyArtifacts(t *testing.T, platform string) dodManagedKeyArt
 	return dodManagedKeyArtifacts{
 		platform:    platform,
 		licenseFile: licenseFile, licensePublicKey: append([]byte(nil), publicKey...),
-		postgresDSN: dodManagedKeyPostgresDSN(t), root: root, repo: repo, network: network, runtimeImage: runtimeImage,
+		postgresDSN: dodManagedKeyPostgresDSN(t), eventStoreDir: dodManagedKeyEventStoreDir(t), repo: repo, network: network, runtimeImage: runtimeImage,
 	}
+}
+
+// The control plane keeps its owner-only administration socket beside the
+// embedded event store. Keep both on the runner's Linux filesystem. The
+// artifact directory can be a Docker Desktop host share, where chmod on a
+// Unix socket returns EINVAL. Each launched provider reuses this one store
+// for the lifetime of the matching projection database.
+func dodManagedKeyEventStoreDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "trstctl-dod-managed-nats-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove managed-key event store: %v", err)
+		}
+	})
+	return filepath.Join(dir, "nats")
 }
 
 type dodManagedKeyPostgresInspect struct {
@@ -1067,7 +1086,7 @@ func dodManagedKeyControlEnv(r *dodManagedKeyRuntime, providerEnv map[string]str
 		// The proof database is a throwaway container on the proof network with no
 		// server certificate, so the stack opts in to a plaintext session (C0396).
 		"TRSTCTL_POSTGRES_ALLOW_PLAINTEXT": "true",
-		"TRSTCTL_NATS_MODE":                "embedded", "TRSTCTL_NATS_STORE_DIR": filepath.Join(r.artifacts.root, "nats"), // PostgreSQL's projection checkpoint and JetStream history are one shared durable spine.
+		"TRSTCTL_NATS_MODE":                "embedded", "TRSTCTL_NATS_STORE_DIR": r.artifacts.eventStoreDir, // PostgreSQL's projection checkpoint and JetStream history are one shared durable spine.
 		"TRSTCTL_LICENSE_FILE": r.artifacts.licenseFile, "TRSTCTL_MIGRATE_AUTO": "true",
 		"TRSTCTL_RATE_LIMIT_ENABLED": "false", "TRSTCTL_TELEMETRY_ENABLED": "false",
 		"TRSTCTL_AUDIT_SIGNING_KEY_FILE":  filepath.Join(r.dir, "audit.pem"),
@@ -2666,9 +2685,9 @@ func dodCommandOutput(name string, args ...string) string {
 func TestDODManagedKeyControlEnvSharesEventHistoryWithProjectionStore(t *testing.T) {
 	spineDir := t.TempDir()
 	artifacts := dodManagedKeyArtifacts{
-		licenseFile: filepath.Join(spineDir, "license.json"),
-		postgresDSN: "postgres://dod",
-		root:        spineDir,
+		licenseFile:   filepath.Join(spineDir, "license.json"),
+		postgresDSN:   "postgres://dod",
+		eventStoreDir: filepath.Join(spineDir, "nats"),
 	}
 	controlEnv := func(runtimeDir string, signerPort int) map[string]string {
 		r := &dodManagedKeyRuntime{
