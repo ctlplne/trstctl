@@ -2072,7 +2072,7 @@ jobs:
             printf '| Linux | [Download](%s/%s_linux_amd64.tar.gz) | [Download](%s/%s_linux_arm64.tar.gz) |\n' "$downloads" "$archive" "$downloads" "$archive"
             printf '| macOS | [Download](%s/%s_darwin_amd64.tar.gz) | [Download](%s/%s_darwin_arm64.tar.gz) |\n\n' "$downloads" "$archive" "$downloads" "$archive"
             printf 'Install this release on Linux or macOS as your own user.\n\n```bash\n'
-            printf 'installer=$(curl -fsSL --proto "=https" --proto-redir "=https" "%s") && bash -c "$installer" -- "%s"\n' "$installer_url" "$GITHUB_REF_NAME"
+            printf "installer=\$(curl -fsSL --proto \"=https\" --proto-redir \"=https\" \"%s\") && bash -c \"\$installer\" -- \"%s\"\n" "$installer_url" "$GITHUB_REF_NAME"
             printf '```\n\n[Verify and install](%s/blob/%s/docs/install.md#download-the-standalone-bundle) · [Signed build provenance](%s/trstctl-standalone.intoto.jsonl)\n' "$project" "$GITHUB_REF_NAME" "$downloads"
             printf '\n- %s\n- %s\n- %s' "$WINDOWS_DISTRIBUTION" "$TERRAFORM_DISTRIBUTION" "$PYTHON_DISTRIBUTION")"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false -f body="$notes" >/dev/null
