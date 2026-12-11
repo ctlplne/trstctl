@@ -201,7 +201,12 @@ func TestPartnerLabRunnerIsPersistentTruthfulAndSecretSafe(t *testing.T) {
 	init := strings.Index(launcher, "$compose up -d --no-deps --force-recreate lab-init")
 	wait := strings.Index(launcher, `docker wait "$lab_init_id"`)
 	signer := strings.Index(launcher, "$compose up -d --no-deps $recreate_license_services signer")
+	exportKey := strings.Index(launcher, "$compose run --rm --no-deps verdict-key-init || exit $?")
+	pinKey := strings.Index(launcher, "$compose run --rm --no-deps signer-init || exit $?")
 	control := strings.Index(launcher, "$compose up -d --no-deps $recreate_license_services trstctl")
+	if exportKey <= signer || pinKey <= exportKey || control <= pinKey {
+		t.Fatal("partner lab must publish and pin the signer's trust key before starting the control plane")
+	}
 	if init < 0 || wait <= init || signer <= wait || control <= signer {
 		t.Fatal("licensed partner lab must finish staging before recreating the signer and control plane")
 	}

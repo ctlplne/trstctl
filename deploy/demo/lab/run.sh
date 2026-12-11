@@ -137,6 +137,10 @@ if [ -z "$lab_init_id" ] || [ "$(docker wait "$lab_init_id")" != 0 ]; then
 fi
 $compose up -d --no-deps $recreate_license_services signer || exit $?
 $compose up -d --no-deps $recreate_license_services localstack-signer-loopback || exit $?
+# This staged startup uses --no-deps, so run the demo's one-shot trust
+# services explicitly. The signer refuses a different key on a retained volume.
+$compose run --rm --no-deps verdict-key-init || exit $?
+$compose run --rm --no-deps signer-init || exit $?
 $compose up -d --no-deps $recreate_license_services trstctl || exit $?
 
 healthy=false
