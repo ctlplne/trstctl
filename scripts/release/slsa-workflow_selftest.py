@@ -50,6 +50,19 @@ assert "trstctl-standalone.intoto.jsonl" in jobs["standalone-provenance"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["publish-release"]
 assert "check-standalone-downloads.sh" in jobs["publish-release"]
 
+# The same signed manifest must move from the builder to the draft, run on
+# anonymous pulls and be present when the release is made visible.
+assert "service: [postgres, nats]" in jobs["compose-data-images"]
+assert "cosign sign" in jobs["compose-data-images"] and "cosign attest" in jobs["compose-data-images"]
+assert "needs: [image, compose-data-images]" in jobs["compose-manifest"]
+assert "needs.image.outputs.slsa_subjects" in jobs["compose-manifest"]
+assert "files compose.subjects trstctl-compose.yaml" in jobs["compose-manifest"] and "cat compose.subjects >> image.subjects" in jobs["compose-manifest"]
+assert "needs.compose-manifest.outputs.slsa_subjects" in jobs["image-provenance"]
+assert "image-provenance" in jobs["compose-install"] and "gh release download" in jobs["compose-install"]
+assert 'cmp compose-built/trstctl-compose.yaml compose-download/trstctl-compose.yaml' in jobs["compose-install"]
+assert 'bash scripts/install-standalone.sh --compose "$GITHUB_REF_NAME"' in jobs["compose-install"]
+assert "compose-install" in jobs["publish-release"] and "trstctl-compose.yaml" in jobs["publish-release"]
+
 # Feed the publication check the same filenames as a tagged release. Dropping
 # any platform's archive, direct download, SBOM or checksums must block publication.
 check_downloads = repo / "scripts/release/check-standalone-downloads.sh"

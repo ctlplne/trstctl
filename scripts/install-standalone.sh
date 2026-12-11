@@ -20,7 +20,15 @@ if [[ "${1:-}" == --verifier-sha256 && $# == 2 ]]; then
   verifier_digest "$2"
   exit 0
 fi
-[[ $# -le 1 ]] || fail "Usage: install-standalone.sh [vX.Y.Z]"
+mode=standalone
+if [[ "${1:-}" == --compose ]]; then
+  mode=compose
+  shift
+  command -v docker >/dev/null && docker compose version >/dev/null && docker info >/dev/null ||
+    fail "Start Docker Engine or Docker Desktop with the Compose plugin, then run the installer again."
+  command -v openssl >/dev/null || fail "Install OpenSSL to generate the evaluation database password."
+fi
+[[ $# -le 1 ]] || fail "Usage: install-standalone.sh [--compose] [vX.Y.Z]"
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64)                platform=linux_amd64 ;;
   Linux/aarch64|Linux/arm64)   platform=linux_arm64 ;;
@@ -64,14 +72,16 @@ check_directory() {
   (( (8#$mode & 022) == 0 )) || fail "Choose a private installation directory. Other accounts can write to $dir."
 }
 check_directory "$root"
-[[ ! -L "$root/versions" ]] || fail "Choose a directory with a local versions folder."
-mkdir -p "$root/versions"
-check_directory "$root/versions"
-if [[ -L "$root/bin" ]]; then
-  previous="$(readlink "$root/bin")"
-  [[ "$previous" =~ ^versions/v[A-Za-z0-9.+-]+$ ]] || fail "$root/bin points outside the installed releases."
-elif [[ -e "$root/bin" ]]; then
-  fail "$root/bin already exists. Choose an unused TRSTCTL_INSTALL_DIR."
+if [[ "$mode" == standalone ]]; then
+  [[ ! -L "$root/versions" ]] || fail "Choose a directory with a local versions folder."
+  mkdir -p "$root/versions"
+  check_directory "$root/versions"
+  if [[ -L "$root/bin" ]]; then
+    previous="$(readlink "$root/bin")"
+    [[ "$previous" =~ ^versions/v[A-Za-z0-9.+-]+$ ]] || fail "$root/bin points outside the installed releases."
+  elif [[ -e "$root/bin" ]]; then
+    fail "$root/bin already exists. Choose an unused TRSTCTL_INSTALL_DIR."
+  fi
 fi
 work="$(mktemp -d "$root/.install.XXXXXXXX")"
 release_dir=
@@ -100,7 +110,12 @@ check_digest() {
 }
 prefix="trstctl_${tag#v}_$platform"
 printf 'Downloading %s for %s\n' "$tag" "$platform"
-for file in "$prefix.tar.gz" "$prefix.cdx.json" "${prefix}_SHA256SUMS" trstctl-standalone.intoto.jsonl; do
+if [[ "$mode" == compose ]]; then
+  files=(trstctl-compose.yaml trstctl-container-and-manifest.intoto.jsonl)
+else
+  files=("$prefix.tar.gz" "$prefix.cdx.json" "${prefix}_SHA256SUMS" trstctl-standalone.intoto.jsonl)
+fi
+for file in "${files[@]}"; do
   release_asset "$file" "$file"
 done
 
@@ -116,6 +131,43 @@ chmod 700 tools/slsa-verifier
 policy_revision=95fbd9ddb849ea4f61e190260d7bb5792bcbda8b
 fetch "https://raw.githubusercontent.com/ctlplne/trstctl/$policy_revision/scripts/verify-release-artifact.sh" verify-release-artifact.sh
 check_digest 1e70b7688e4c70bda74a3ec0b95bb9d7d0eea50e4f6b06ec85e02b17f4ad22bf verify-release-artifact.sh
+if [[ "$mode" == compose ]]; then
+  PATH="$work/tools:$PATH" bash verify-release-artifact.sh "$tag" trstctl-container-and-manifest.intoto.jsonl trstctl-compose.yaml
+  stack="$root/compose"
+  mkdir -p "$stack"
+  check_directory "$stack"
+  # Both files are installed atomically without overwriting an existing stack.
+  # A retry after an interrupted pull must use the original database password.
+  if ! ln trstctl-compose.yaml "$stack/compose.yaml" 2>/dev/null; then
+    [[ -f "$stack/compose.yaml" && ! -L "$stack/compose.yaml" ]] && cmp -s trstctl-compose.yaml "$stack/compose.yaml" ||
+      fail "A different Compose configuration exists at $stack. Keep it for the existing deployment; choose a fresh TRSTCTL_INSTALL_DIR for a new evaluation."
+  fi
+  if [[ ! -e "$stack/.env" ]]; then
+    openssl rand -hex 32 > db-password
+    IFS= read -r db_password < db-password
+    [[ "$db_password" =~ ^[a-f0-9]{64}$ ]] || fail "Could not generate the evaluation database password."
+    suffix="$(openssl rand -hex 8)"
+    [[ "$suffix" =~ ^[a-f0-9]{16}$ ]] || fail "Could not generate the Compose project name."
+    printf 'COMPOSE_PROJECT_NAME=trstctl-eval-%s\nTRSTCTL_EVAL_DB_PASSWORD=%s\n' "$suffix" "$db_password" > stack.env
+    unset db_password
+    ln stack.env "$stack/.env" 2>/dev/null || [[ -f "$stack/.env" ]] || fail "Could not install the private Compose settings."
+  fi
+  [[ -f "$stack/.env" && -O "$stack/.env" && ! -L "$stack/.env" ]] || fail "A private regular .env is required in $stack."
+  case "$platform" in
+    darwin_*) mode_bits="$(stat -f '%Lp' "$stack/.env")" ;;
+    *)        mode_bits="$(stat -c '%a' "$stack/.env")" ;;
+  esac
+  (( (8#$mode_bits & 077) == 0 )) || fail "Restrict $stack/.env to its owner with chmod 600 before retrying."
+  [[ "$(wc -l < "$stack/.env")" -eq 2 ]] && grep -Eq '^COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}$' "$stack/.env" &&
+    grep -Eq '^TRSTCTL_EVAL_DB_PASSWORD=[a-f0-9]{64}$' "$stack/.env" || fail "The existing private Compose settings differ from this installation."
+  (
+    cd "$stack"
+    unset COMPOSE_PROJECT_NAME TRSTCTL_EVAL_DB_PASSWORD
+    docker compose --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300
+  )
+  printf 'Open https://localhost:8443. Read your private first-administrator link with:\n  cd %q && docker compose exec -T trstctl /usr/local/bin/trstctl setup-link\n' "$stack"
+  exit 0
+fi
 printf 'Verifying the signed build record, release tag and file checksums\n'
 PATH="$work/tools:$PATH" bash verify-release-artifact.sh "$tag" trstctl-standalone.intoto.jsonl "$prefix.tar.gz" "$prefix.cdx.json" "${prefix}_SHA256SUMS"
 "${digest[@]}" "$prefix.tar.gz" "$prefix.cdx.json" > computed-sums

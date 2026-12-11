@@ -59,6 +59,10 @@ while [[ "$1" != -- ]]; do
   shift
 done
 shift
+if [[ "$1" == trstctl-container-and-manifest.intoto.jsonl ]]; then
+  [[ $# == 2 && "$2" == trstctl-compose.yaml && "$(cat "$1")" == "fixture $tag" && "$(cat "$2")" == "fixture manifest" ]]
+  exit
+fi
 [[ $# == 4 && "$1" == trstctl-standalone.intoto.jsonl ]]
 [[ "$2" == trstctl_"${tag#v}"_*.tar.gz && "$3" == "${2%.tar.gz}.cdx.json" && "$4" == "${2%.tar.gz}_SHA256SUMS" ]]
 [[ "$(cat "$1")" == "fixture $tag" ]]
@@ -118,4 +122,38 @@ esac
     install(new)
     provenance.write_text("fixture wrong-tag\n")
     install(new, ok=False)
+
+    docker = tools / "docker"
+    docker.write_text("""#!/usr/bin/env bash
+set -eu
+case "$*" in
+  'compose version'|'info') exit 0 ;;
+  'compose --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300')
+    [[ "$(cat compose.yaml)" == "fixture manifest" && -s .env && -z "${TRSTCTL_EVAL_DB_PASSWORD:-}" ]]
+    echo started >> "$ASSETS/starts" ;;
+  *) exit 1 ;;
+esac
+""")
+    docker.chmod(0o700)
+    stack = root / "compose"
+    manifest = files / "trstctl-compose.yaml"
+    proof = files / "trstctl-container-and-manifest.intoto.jsonl"
+    manifest.write_text("fixture manifest\n")
+    proof.write_text("fixture wrong-tag\n")
+    install("--compose", new, ok=False)
+    assert not stack.exists()
+    proof.write_text(f"fixture {new}\n")
+    env["TRSTCTL_EVAL_DB_PASSWORD"] = "test-environment-override"
+    install("--compose", new)
+    previous_settings = (stack / ".env").read_bytes()
+    assert (stack / ".env").stat().st_mode & 0o077 == 0
+    install("--compose", new)
+    assert (stack / ".env").read_bytes() == previous_settings
+    manifest.write_text("changed after signing\n")
+    install("--compose", new, ok=False)
+    assert (stack / "compose.yaml").read_text() == "fixture manifest\n"
+    manifest.write_text("fixture manifest\n")
+    (stack / ".env").chmod(0o644)
+    install("--compose", new, ok=False)
+    assert (files / "starts").read_text().splitlines() == ["started", "started"]
 print("standalone installer: verified argument binding, repeat install, interrupted upgrades and complete activation")

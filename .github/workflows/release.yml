@@ -1043,12 +1043,74 @@ jobs:
             --tag "${GHCR_IMAGE}-agent-pkcs11:latest" \
             "${GHCR_IMAGE}-agent-pkcs11@${DIGEST}"
 
+  compose-data-images:
+    name: build and sign Compose ${{ matrix.service }} image
+    if: ${{ github.ref_type == 'tag' }}
+    needs: [test, required-checks, release-evidence]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [postgres, nats]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=moby/buildkit:v0.29.0@sha256:0039c1d47e8748b5afea56f4e85f14febaf34452bd99d9552d2daa82262b5cc5
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push both architectures to the same package as the control plane
+        id: data
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.${{ matrix.service }}
+          platforms: linux/amd64,linux/arm64
+          outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true
+          provenance: true
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          image: ${{ env.GHCR_IMAGE }}@${{ steps.data.outputs.digest }}
+          format: cyclonedx-json
+          output-file: compose-sbom.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Sign, attest and keep the release digest
+        env:
+          DIGEST: ${{ steps.data.outputs.digest }}
+          SERVICE: ${{ matrix.service }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign sign --yes "${GHCR_IMAGE}@${DIGEST}"
+          cosign attest --yes --predicate compose-sbom.json --type cyclonedx "${GHCR_IMAGE}@${DIGEST}"
+          docker buildx imagetools create --tag "${GHCR_IMAGE}:eval-${SERVICE}-${GITHUB_REF_NAME}" "${GHCR_IMAGE}@${DIGEST}"
+          printf '%s\n' "$DIGEST" > "${SERVICE}.digest"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: compose-image-${{ matrix.service }}
+          path: ${{ matrix.service }}.digest
+          if-no-files-found: error
+          overwrite: true
+
   image:
     name: build / sign / publish
     if: ${{ github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40 # TEST-004 (multi-arch build + sign + SBOM)
     outputs:
+      image_digest: ${{ steps.build.outputs.digest }}
       slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
     permissions:
       contents: read
@@ -1220,7 +1282,7 @@ jobs:
             scripts/release/render-kubernetes-agent-daemonset.sh "${GHCR_IMAGE}@${{ steps.build.outputs.digest }}" \
             > dist/kubernetes/trstctl-issuer-controller.yaml
 
-      - name: Compute SLSA subjects (image and Kubernetes manifests)
+      - name: Compute SLSA subjects (image and deployment manifests)
         id: slsa_subjects
         run: |
           set -euo pipefail
@@ -1237,7 +1299,6 @@ jobs:
         with:
           name: trstctl-agent-kubernetes
           path: dist/kubernetes/*.yaml
-
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
@@ -1286,10 +1347,55 @@ jobs:
               "${DOCKERHUB_IMAGE}@${DIGEST}"
           fi
 
+  compose-manifest:
+    name: Compose / bind the release images to the evaluation manifest
+    if: ${{ github.ref_type == 'tag' }}
+    needs: [image, compose-data-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      slsa_subjects: ${{ steps.subjects.outputs.encoded }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: compose-image-*
+          path: dist/compose-inputs
+          merge-multiple: true
+      - name: Render the build-free evaluation stack
+        env:
+          CONTROL_DIGEST: ${{ needs.image.outputs.image_digest }}
+        run: |
+          python3 scripts/release/render-eval-compose_selftest.py
+          python3 scripts/release/render-eval-compose.py "$GHCR_IMAGE" "$CONTROL_DIGEST" \
+            "$(cat dist/compose-inputs/postgres.digest)" "$(cat dist/compose-inputs/nats.digest)" > trstctl-compose.yaml
+
+      - name: Add the evaluation manifest to the existing container and Kubernetes provenance
+        id: subjects
+        env:
+          IMAGE_SUBJECTS: ${{ needs.image.outputs.slsa_subjects }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$IMAGE_SUBJECTS" | base64 -d > image.subjects
+          test -s image.subjects
+          scripts/release/slsa-subjects.sh files compose.subjects trstctl-compose.yaml
+          cat compose.subjects >> image.subjects
+          echo "encoded=$(scripts/release/slsa-subjects.sh encode image.subjects)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: compose-evaluation-manifest
+          path: trstctl-compose.yaml
+          if-no-files-found: error
+          overwrite: true
+
   image-provenance:
     if: ${{ github.ref_type == 'tag' }}
     name: slsa / container and manifest provenance
-    needs: [image]
+    needs: [image, compose-manifest]
     permissions:
       contents: write # Upload the in-toto provenance to the tag's GitHub Release.
       id-token: write
@@ -1297,11 +1403,56 @@ jobs:
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
       compile-generator: true
-      base64-subjects: ${{ needs.image.outputs.slsa_subjects }}
+      base64-subjects: ${{ needs.compose-manifest.outputs.slsa_subjects }}
       provenance-name: trstctl-container-and-manifest.intoto.jsonl
       upload-assets: true
       draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
+
+  compose-install:
+    name: Compose / verify the signed manifest and start the blank stack
+    if: ${{ github.ref_type == 'tag' }}
+    needs: [draft-release, image-provenance, standalone-upload]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: compose-evaluation-manifest
+          path: compose-built
+      - name: Download the manifest and signed record from the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$GITHUB_REF_NAME" compose-built/trstctl-compose.yaml --clobber
+          mkdir compose-download
+          gh release download "$GITHUB_REF_NAME" --dir compose-download \
+            -p trstctl-compose.yaml -p trstctl-container-and-manifest.intoto.jsonl
+          cmp compose-built/trstctl-compose.yaml compose-download/trstctl-compose.yaml
+      - name: Exercise the operator installer with anonymous image pulls
+        run: |
+          set -euo pipefail
+          export TRSTCTL_RELEASE_DIR="$PWD/compose-download" TRSTCTL_INSTALL_DIR="$RUNNER_TEMP/compose-eval"
+          bash scripts/install-standalone.sh --compose "$GITHUB_REF_NAME"
+          cd "$TRSTCTL_INSTALL_DIR/compose"
+          docker compose exec -T trstctl /usr/local/bin/trstctl setup-link | grep -q '^https://'
+          docker compose cp trstctl:/public-trust/control-plane.crt public.crt
+          curl --fail --silent --cacert public.crt https://localhost:8443/healthz | jq -e '.status == "ok"'
+      - name: Remove the evaluation created by this job
+        if: always()
+        run: |
+          stack="$RUNNER_TEMP/compose-eval/compose"
+          if [[ -f "$stack/.env" && -f "$stack/compose.yaml" ]]; then
+            cd "$stack"
+            docker compose --env-file .env -f compose.yaml down --volumes
+          fi
 
   # The privileged agent runs as a LocalSystem Windows service / root systemd unit
   # on customer infrastructure and holds an mTLS identity to the control plane, so
@@ -1983,6 +2134,9 @@ jobs:
       - release-evidence
       - standalone-build
       - standalone-upload
+      - compose-data-images
+      - compose-manifest
+      - compose-install
       - standalone-provenance
       - standalone-install
       - cli-client
@@ -2050,6 +2204,7 @@ jobs:
             trstctl-agent-macos.intoto.jsonl \
             trstctl-github-action.intoto.jsonl \
             trstctl-container-and-manifest.intoto.jsonl \
+            trstctl-compose.yaml \
             trstctl-agent-windows.intoto.jsonl \
             trstctl-spire-upstream-authority.intoto.jsonl \
             terraform-provider-trstctl.intoto.jsonl \
@@ -2086,6 +2241,9 @@ jobs:
             printf 'Install this release on Linux or macOS as your own user.\n\n```bash\n'
             printf "installer=\$(curl -fsSL --proto \"=https\" --proto-redir \"=https\" \"%s\") && bash -c \"\$installer\" -- \"%s\"\n" "$installer_url" "$GITHUB_REF_NAME"
             printf '```\n\n[Verify and install](%s/blob/%s/docs/install.md#download-the-standalone-bundle) · [Signed build provenance](%s/trstctl-standalone.intoto.jsonl)\n' "$project" "$GITHUB_REF_NAME" "$downloads"
+            printf '\n## Start with Docker Compose\n\nRun the verified installer on a workstation with Docker Compose. It pulls three pinned images and starts the blank installation.\n\n```bash\n'
+            printf "installer=\$(curl -fsSL --proto \"=https\" --proto-redir \"=https\" \"%s\") && bash -c \"\$installer\" -- --compose \"%s\"\n" "$installer_url" "$GITHUB_REF_NAME"
+            printf '```\n\n[Download the signed Compose manifest](%s/trstctl-compose.yaml)\n' "$downloads"
             printf '\n- %s\n- %s\n- %s' "$WINDOWS_DISTRIBUTION" "$TERRAFORM_DISTRIBUTION" "$PYTHON_DISTRIBUTION")"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false -f body="$notes" >/dev/null
           [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.draft')" = "false" ]

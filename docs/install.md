@@ -12,6 +12,36 @@ Pick the platform you are installing on.
 
 ## Docker (control plane)
 
+### Start a blank evaluation from a tagged release
+
+Open the [release downloads](https://github.com/ctlplne/trstctl/releases/latest)
+and copy the **Start with Docker Compose** command. The installer requires Bash,
+curl, OpenSSL and a running Docker Engine with Compose on Linux or macOS. It
+verifies the signed Compose file for the selected tag, then pulls the control
+plane, PostgreSQL and NATS by their immutable image digests. The signer runs
+in its own container. The installation generates a private database password
+and keeps it across restarts. The default directory is
+`$HOME/.local/share/trstctl/compose`.
+
+From that directory, run the following in your private terminal. First check
+that the file copied from the stack authenticates its HTTPS health endpoint.
+Then open the one-time link to claim the administrator and choose a passphrase.
+
+```sh
+cd "$HOME/.local/share/trstctl/compose"
+docker compose cp trstctl:/public-trust/control-plane.crt ./control-plane.crt &&
+curl -fsS --cacert ./control-plane.crt https://localhost:8443/healthz &&
+docker compose exec -T trstctl /usr/local/bin/trstctl setup-link
+```
+
+[Trust the public certificate in your evaluation browser](local-evaluation-tls.md)
+and [issue the first certificate](getting-started.md#make-the-public-request).
+Use `docker compose stop` to stop the evaluation and `docker compose start` to
+resume with the same credentials and data. The stack binds its published ports
+only to localhost. Production deployment and source-based evaluation follow below.
+
+### Run from a checkout
+
 The published image is distroless and unprivileged, but a single `docker run`
 is **not a complete production deployment**. A real control plane also needs a
 durable PostgreSQL database, replicated JetStream, persistent signer custody,
