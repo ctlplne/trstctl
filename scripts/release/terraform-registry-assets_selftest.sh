@@ -72,4 +72,15 @@ if PATH="$work/bin:$PATH" scripts/release/terraform-registry-assets.sh 0.7.2 "$w
   exit 1
 fi
 [[ ! -e "$work/unsigned/terraform-provider-trstctl_0.7.2_SHA256SUMS.sig" ]]
+env -u TERRAFORM_GPG_PRIVATE_KEY PATH="$work/bin:$PATH" \
+  scripts/release/terraform-registry-assets.sh 0.7.2 "$work/github" --github-release > "$work/github.log"
+(cd "$work/github" && sha256sum -c terraform-provider-trstctl_0.7.2_SHA256SUMS)
+cmp "$work/assets/terraform-provider-trstctl_0.7.2_SHA256SUMS" "$work/github/terraform-provider-trstctl_0.7.2_SHA256SUMS"
+[[ ! -e "$work/github/terraform-provider-trstctl_0.7.2_SHA256SUMS.sig" ]]
+touch "$work/github/terraform-provider-trstctl_0.7.2_SHA256SUMS.sig"
+if env -u TERRAFORM_GPG_PRIVATE_KEY PATH="$work/bin:$PATH" \
+  scripts/release/terraform-registry-assets.sh 0.7.2 "$work/github" --github-release > "$work/stale.log" 2>&1; then
+  echo 'GitHub package accepted a stale registry signature' >&2
+  exit 1
+fi
 echo 'terraform registry assets selftest: ok'

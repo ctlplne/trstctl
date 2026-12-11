@@ -25,8 +25,10 @@ a `SHA256SUMS` manifest into `dist/`.
   protected `windows-code-signing` environment, authenticates to that signer with
   GitHub OIDC, and publishes durable GitHub Release assets only after
   signing, Authenticode verification, and `sha256sum -c SHA256SUMS` pass. No code-signing PKCS#12 is decoded or written on the CI
-  runner. The `windows / test + MSI` CI job builds unsigned package artifacts only;
-  release signing is the protected gate.
+  runner. When the signer is unavailable, the release builds and checks both
+  files, publishes their build provenance, and omits the Windows agent downloads.
+  The release notes record availability. The `windows / test + MSI` CI job
+  exercises unsigned build artifacts on a native Windows runner.
 - **MSI.** `make dist-windows` builds the MSI with `wixl` (msitools) when
   available; on Windows use the WiX Toolset (`candle` + `light`) against
   `trstctl-agent.wxs`. Sign the resulting `.msi` the same way as the binary.

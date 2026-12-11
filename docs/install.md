@@ -611,14 +611,12 @@ the MSI:
 make dist-windows     # cross-compiles trstctl-agent.exe and packages the MSI
 ```
 
-`make dist-windows` Authenticode-signs both the `.exe` and the `.msi` only when
-`WINDOWS_CODESIGN_URL` points at the remote signing service used by the release
-pipeline; otherwise it builds them unsigned and says so. The official
-`agent-windows` release job runs in the protected `windows-code-signing`
-environment, authenticates to that remote signer with GitHub OIDC, and verifies
-the Authenticode signature before upload. No long-lived code-signing PKCS#12 is
-decoded or written on the CI runner. That means any published Windows agent
-artifact from the release pipeline is Authenticode-signed.
+Check the tag's release notes for Windows agent availability. When the signer
+is configured, the GitHub Release assets include `trstctl-agent.exe`,
+`trstctl-agent.msi` and `SHA256SUMS`. The release authenticates to the remote
+signer using GitHub OIDC and verifies Authenticode on both files before upload.
+Without a signer, the tag still builds the agent, checks both files and
+publishes build provenance. Its Windows agent downloads are omitted.
 
 Install it (elevated PowerShell):
 

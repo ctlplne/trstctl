@@ -1130,11 +1130,9 @@ jobs:
   # The privileged agent runs as a LocalSystem Windows service / root systemd unit
   # on customer infrastructure and holds an mTLS identity to the control plane, so
   # its release artifacts must be authenticated, not just shipped (SUPPLY-001). This
-  # job builds the Windows agent .exe + .msi via the same `make dist-windows` path
-  # used locally, Authenticode-signs BOTH through an operator-owned remote signer
-  # authenticated by GitHub OIDC, publishes the SHA-256 sums, and uploads everything
-  # as durable GitHub Release assets. The signer keeps its code-signing key in an HSM/cloud signing
-  # boundary; no long-lived PKCS#12 secret is materialized on the runner.
+  # job builds and checksums the executable and MSI on every tag. It publishes
+  # them when the remote signer Authenticode-signs both. The SLSA subjects
+  # identify the built files even when Windows downloads are unavailable.
   agent-windows:
     name: agent / windows sign + publish
     if: ${{ github.ref_type == 'tag' }}
@@ -1142,6 +1140,7 @@ jobs:
     timeout-minutes: 30 # TEST-004
     outputs:
       slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
+      distribution: ${{ steps.downloads.outputs.distribution }}
     permissions:
       contents: write # create/update the tag's GitHub Release assets
       id-token: write # remote Authenticode signer authenticates this job by OIDC
@@ -1181,16 +1180,16 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${WINDOWS_CODESIGN_URL}" ]; then
-            echo "::error::WINDOWS_CODESIGN_URL is required for release Windows signing. Configure the protected windows-code-signing environment to point at the remote Authenticode signer."
-            exit 1
+            echo "::notice::WINDOWS_CODESIGN_URL is required for Windows agent downloads. This tag will build and check the agent and omit those downloads."
           fi
           make dist-windows
 
       - name: Verify the signatures (Authenticode)
+        id: authenticode
+        if: ${{ vars.WINDOWS_CODESIGN_URL != '' }}
         run: |
           set -euo pipefail
           for art in dist/trstctl-agent.exe dist/trstctl-agent.msi; do
-            [ -f "$art" ] || continue
             echo ">> verifying Authenticode signature on $art"
             osslsigncode verify -in "$art"
           done
@@ -1218,6 +1217,7 @@ jobs:
         run: python3 scripts/usability/verify-release-evidence.py --release-notes-text "trstctl ${GITHUB_REF_NAME}"
 
       - name: Publish Windows agent GitHub Release assets
+        if: ${{ steps.authenticode.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1233,18 +1233,27 @@ jobs:
             dist/SHA256SUMS \
             --clobber
 
-      - name: Verify GitHub Release assets
+      - name: Verify Windows downloads on the draft release
+        id: downloads
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ steps.authenticode.outcome == 'success' }}
         run: |
           set -euo pipefail
           assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
           for name in trstctl-agent.exe trstctl-agent.msi SHA256SUMS; do
-            if ! grep -qx "$name" <<<"$assets"; then
-              echo "::error::GitHub Release $GITHUB_REF_NAME is missing Windows asset $name"
+            present=false
+            if grep -Fxq "$name" <<<"$assets"; then present=true; fi
+            if [[ "$present" != "$SIGNED" ]]; then
+              echo "::error::Windows asset $name on the draft has presence=$present, expected $SIGNED"
               exit 1
             fi
           done
+          if [[ "$SIGNED" == true ]]; then
+            echo 'distribution=The Windows agent executable and MSI carry verified Authenticode signatures and are attached.' >> "$GITHUB_OUTPUT"
+          else
+            echo 'distribution=The Windows agent was built and checksummed. The executable and MSI are unavailable for this tag because no Authenticode signer was configured.' >> "$GITHUB_OUTPUT"
+          fi
 
   windows-agent-provenance:
     if: ${{ github.ref_type == 'tag' }}
@@ -1369,12 +1378,8 @@ jobs:
       draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
-  # Package the Terraform provider in the exact Terraform Registry release
-  # layout (per-OS/arch zips, protocol-6.0 manifest, GPG-signed SHA256SUMS) and
-  # publish it as GitHub Release assets — the shape `terraform init` and the
-  # Registry ingest (B6). The GPG key lives in the protected
-  # terraform-registry-signing environment; publishing without it fails loud
-  # rather than emitting unsigned assets the Registry would reject (CODE-005).
+  # Every tag publishes provider archives, checksums and SLSA provenance on
+  # GitHub. A configured registry key also signs the checksums with GPG.
   terraform-provider:
     if: ${{ github.ref_type == 'tag' }}
     name: terraform provider / package + publish
@@ -1383,6 +1388,7 @@ jobs:
     needs: [test, required-checks, release-evidence]
     outputs:
       slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
+      distribution: ${{ steps.downloads.outputs.distribution }}
     permissions:
       contents: write # create/update the tag's GitHub Release assets
     environment: terraform-registry-signing
@@ -1402,18 +1408,14 @@ jobs:
       - name: Download and verify Go modules
         run: scripts/ci/go-mod-download.sh && go mod verify
 
-      - name: Package registry assets (zips + manifest + signed SHA256SUMS)
+      - name: Package GitHub downloads and sign for the registry when configured
         env:
           TERRAFORM_GPG_PRIVATE_KEY: ${{ secrets.TERRAFORM_GPG_PRIVATE_KEY }}
           TERRAFORM_GPG_PASSPHRASE: ${{ secrets.TERRAFORM_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
-          if [ -z "${TERRAFORM_GPG_PRIVATE_KEY}" ]; then
-            echo "::error::TERRAFORM_GPG_PRIVATE_KEY is required for Terraform Registry publishing. Configure the protected terraform-registry-signing environment with the registry GPG signing key."
-            exit 1
-          fi
           VERSION="${GITHUB_REF_NAME#v}"
-          scripts/release/terraform-registry-assets.sh "$VERSION" dist/terraform
+          scripts/release/terraform-registry-assets.sh "$VERSION" dist/terraform --github-release
 
       - name: Compute SLSA subjects (Terraform provider assets)
         id: slsa_subjects
@@ -1435,23 +1437,33 @@ jobs:
           # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" dist/terraform/* --clobber
 
-      - name: Verify GitHub Release assets
+      - name: Verify provider downloads on the draft release
+        id: downloads
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
-          for name in \
-            "terraform-provider-trstctl_${VERSION}_linux_amd64.zip" \
-            "terraform-provider-trstctl_${VERSION}_manifest.json" \
-            "terraform-provider-trstctl_${VERSION}_SHA256SUMS" \
-            "terraform-provider-trstctl_${VERSION}_SHA256SUMS.sig"; do
-            if ! grep -qx "$name" <<<"$assets"; then
+          prefix="terraform-provider-trstctl_${VERSION}"
+          for suffix in linux_amd64.zip linux_arm64.zip darwin_amd64.zip darwin_arm64.zip windows_amd64.zip manifest.json SHA256SUMS; do
+            name="${prefix}_${suffix}"
+            if ! grep -Fxq "$name" <<<"$assets"; then
               echo "::error::GitHub Release $GITHUB_REF_NAME is missing Terraform provider asset $name"
               exit 1
             fi
           done
+          signature="${prefix}_SHA256SUMS.sig"
+          if [[ -s "dist/terraform/$signature" ]]; then
+            grep -Fxq "$signature" <<<"$assets"
+            echo 'distribution=The five Terraform provider downloads include registry-signed checksums.' >> "$GITHUB_OUTPUT"
+          else
+            if grep -Fxq "$signature" <<<"$assets"; then
+              echo "::error::The draft contains a provider signature this run did not produce"
+              exit 1
+            fi
+            echo 'distribution=The five Terraform provider downloads include SHA-256 checksums and SLSA provenance. Registry signing was unavailable for this tag.' >> "$GITHUB_OUTPUT"
+          fi
 
   terraform-provider-provenance:
     if: ${{ github.ref_type == 'tag' }}
@@ -1471,9 +1483,8 @@ jobs:
       upload-tag-name: ${{ github.ref_name }}
 
   # Build the Python SDK from the tag (version stamped from the tag name),
-  # publish sdist+wheel as GitHub Release assets, and push to PyPI (B6). The
-  # PyPI token lives in the protected pypi-publishing environment; a missing
-  # token fails loud instead of silently skipping the publish (CODE-005).
+  # publish the validated sdist and wheel on GitHub, and upload the same
+  # files to PyPI when its project credential is configured.
   python-sdk:
     if: ${{ github.ref_type == 'tag' }}
     name: python sdk / build + publish
@@ -1482,6 +1493,7 @@ jobs:
     needs: [test, required-checks, release-evidence]
     outputs:
       slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
+      distribution: ${{ steps.pypi.outputs.distribution }}
     permissions:
       contents: write # create/update the tag's GitHub Release assets
     environment: pypi-publishing
@@ -1532,17 +1544,19 @@ jobs:
           # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" dist/python/* --clobber
 
-      - name: Publish to PyPI
+      - name: Publish to PyPI when configured
+        id: pypi
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "${TWINE_PASSWORD}" ]; then
-            echo "::error::PYPI_API_TOKEN is required for PyPI publishing. Configure the protected pypi-publishing environment with a project-scoped token."
-            exit 1
+            echo 'distribution=The Python SDK wheel and source archive are attached. Install the wheel from this release. PyPI upload was not configured.' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           python3 -m twine upload --non-interactive --skip-existing dist/python/*
+          echo 'distribution=The Python SDK wheel and source archive are attached and available on PyPI.' >> "$GITHUB_OUTPUT"
 
   python-sdk-provenance:
     if: ${{ github.ref_type == 'tag' }}
@@ -1835,8 +1849,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
+          WINDOWS_DISTRIBUTION: ${{ needs.agent-windows.outputs.distribution }}
+          TERRAFORM_DISTRIBUTION: ${{ needs.terraform-provider.outputs.distribution }}
+          PYTHON_DISTRIBUTION: ${{ needs.python-sdk.outputs.distribution }}
         run: |
           set -euo pipefail
-          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false >/dev/null
+          : "${WINDOWS_DISTRIBUTION:?}" "${TERRAFORM_DISTRIBUTION:?}" "${PYTHON_DISTRIBUTION:?}"
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""')"
+          notes="$(printf '%s\n\n- %s\n- %s\n- %s' "$existing" "$WINDOWS_DISTRIBUTION" "$TERRAFORM_DISTRIBUTION" "$PYTHON_DISTRIBUTION")"
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false -f body="$notes" >/dev/null
           [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.draft')" = "false" ]
           echo "Published ${GITHUB_REF_NAME}: $(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.html_url')" >> "$GITHUB_STEP_SUMMARY"

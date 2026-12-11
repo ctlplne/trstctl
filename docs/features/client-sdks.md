@@ -19,6 +19,10 @@ published to a public package registry. The exact distribution boundary is:
 | Python | `python -m pip install` the checked-out `clients/sdk/python` directory, or `trstctl-sdk==0.1.0` from a local registry | none |
 | Java | build/install the checked-out `clients/sdk/java/pom.xml` into the local Maven repository, or the `com.trstctl:trstctl-sdk:0.1.0` jar from a local registry | none |
 
+Download the published GitHub release's Python wheel into an empty directory.
+In that directory run `python -m pip install ./trstctl_sdk-*.whl`. The release
+notes record whether that version was also uploaded to PyPI.
+
 [SDK packages from a local registry](../operations/sdk-packages.md) builds all four
 as packages of one version, serves them, and installs each in a clean
 environment (`make sdk-install-check`, run in CI).

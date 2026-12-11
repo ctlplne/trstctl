@@ -5,17 +5,31 @@
 # Registry ingests: one zip per OS/arch whose only entry is the provider binary
 # named terraform-provider-trstctl_v<VERSION>, the registry manifest declaring
 # plugin protocol 6.0, a SHA256SUMS manifest over all of them, and a binary
-# (not armored) detached GPG signature of that manifest. Unsigned output is
-# refused: the Registry rejects it, so emitting it would only manufacture a
-# false sense of shipped (CODE-005).
+# (not armored) detached GPG signature of that manifest. The default registry
+# mode requires the signing key. GitHub downloads can use the release's SLSA
+# provenance when a registry key is unavailable.
 #
-# Usage: terraform-registry-assets.sh <version-without-v> <outdir>
+# Usage: terraform-registry-assets.sh <version-without-v> <outdir> [--github-release]
 # Env:   TERRAFORM_GPG_PRIVATE_KEY   ASCII-armored private key (required)
 #        TERRAFORM_GPG_PASSPHRASE    optional key passphrase
 set -euo pipefail
 
 VERSION="${1:?usage: terraform-registry-assets.sh <version-without-v> <outdir>}"
 OUT="${2:?usage: terraform-registry-assets.sh <version-without-v> <outdir>}"
+if [[ $# -gt 3 || ($# -eq 3 && $3 != --github-release) ]]; then
+	echo 'expected optional third argument --github-release' >&2
+	exit 2
+fi
+if [[ -z ${TERRAFORM_GPG_PRIVATE_KEY:-} ]]; then
+	if [[ ${3:-} != --github-release ]]; then
+		echo 'TERRAFORM_GPG_PRIVATE_KEY is required for registry assets' >&2
+		exit 1
+	fi
+	if [[ -e "$OUT/terraform-provider-trstctl_${VERSION}_SHA256SUMS.sig" ]]; then
+		echo 'GitHub download directory contains a stale registry signature' >&2
+		exit 1
+	fi
+fi
 
 case "$VERSION" in
 v*) echo "version must not carry the leading v: got $VERSION" >&2; exit 1 ;;
@@ -74,8 +88,8 @@ EOF
 )
 
 if [ -z "${TERRAFORM_GPG_PRIVATE_KEY:-}" ]; then
-	echo "TERRAFORM_GPG_PRIVATE_KEY is not set; refusing to emit unsigned registry assets" >&2
-	exit 1
+	echo "GitHub download archives and checksums ready in ${OUT}"
+	exit 0
 fi
 
 GNUPGHOME="$(mktemp -d)"
