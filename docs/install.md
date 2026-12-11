@@ -23,6 +23,12 @@ in its own container. The installation generates a private database password
 and keeps it across restarts. The default directory is
 `$HOME/.local/share/trstctl/compose`.
 
+To select the latest published release automatically, run this command.
+
+```bash
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+```
+
 From that directory, run the following in your private terminal. First check
 that the file copied from the stack authenticates its HTTPS health endpoint.
 Then open the one-time link to claim the administrator and choose a passphrase.
@@ -72,7 +78,7 @@ The release workflow packages four executables together so the control plane can
 **Install the latest published bundle** under your own account. The installer uses Bash, curl, tar and the system SHA-256 utility. It obtains the pinned verifier automatically.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/d3fd588a33d0b69ca9277804dbf735f575ff4ee7/scripts/install-standalone.sh) && bash -c "$installer"
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer"
 ```
 
 The installer verifies the archive, software inventory and checksum file against the signed build record for the requested trstctl tag. It then runs each executable's version check and switches the `bin` link to the complete release. If verification fails, the previous installation stays active. The binaries live in `$HOME/.local/share/trstctl/bin`. Set `BIN="$HOME/.local/share/trstctl/bin"` and continue to [bare-binary first boot](getting-started.md#bare-binary-first-boot).

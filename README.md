@@ -38,12 +38,22 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 Run this command as your own user. It selects your platform and verifies the release signature and checksums before installing the server, signer, agent and CLI.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/d3fd588a33d0b69ca9277804dbf735f575ff4ee7/scripts/install-standalone.sh) && bash -c "$installer"
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer"
 ```
 
 Set `BIN="$HOME/.local/share/trstctl/bin"` and [start the server and claim your administrator account](docs/getting-started.md#bare-binary-first-boot).
 
 Download the latest archives directly for [Linux x86-64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_amd64.tar.gz) · [Linux ARM64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_arm64.tar.gz) · [macOS Apple silicon](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_arm64.tar.gz) · [macOS Intel](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_amd64.tar.gz). [Verify a manual download](docs/install.md#manual-verification-and-extraction). If the latest release has only source archives, use the [blank Docker Compose installation](docs/getting-started.md#shortest-safe-path).
+
+### Start with Docker Compose
+
+On a workstation with Docker Compose, this command verifies the release manifest, pulls the pinned images and starts a blank installation.
+
+```bash
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+```
+
+[Claim the administrator account and issue the first certificate](docs/install.md#start-a-blank-evaluation-from-a-tagged-release).
 
 > **New here?** [Issue and verify your first certificate](docs/getting-started.md#shortest-safe-path)
 > on a blank installation. Then follow the journey
