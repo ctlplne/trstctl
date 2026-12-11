@@ -61,6 +61,10 @@ func TestPluginIssuesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
+	if !info.NotBefore.Equal(info.NotBefore.UTC().Truncate(24*time.Hour)) ||
+		info.NotAfter.Sub(info.NotBefore) != 90*24*time.Hour-time.Second {
+		t.Fatalf("signed CertCentral interval = %s through %s, want 90 whole UTC dates", info.NotBefore, info.NotAfter)
+	}
 	found := false
 	for _, n := range info.DNSNames {
 		if n == "svc.digicert.test" {

@@ -140,7 +140,7 @@ func TestExternalCAReceiverEchoCannotReachErrorOrLog(t *testing.T) {
 	}
 	request := ca.IssueRequest{
 		TenantID: "tenant-echo", CSR: csr, DNSNames: []string{"echo.external-ca.test"},
-		TTL: time.Hour, ProviderIdempotencyKey: "echo-provider-idempotency",
+		TTL: 24 * time.Hour, ProviderIdempotencyKey: "echo-provider-idempotency",
 	}
 
 	type buildFunc func(*testing.T, *http.Client) (ca.CA, error)

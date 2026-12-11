@@ -98,6 +98,23 @@ func (a *Authority) CertificatePEM() []byte {
 // subject, SANs, and public key, valid for ttl. The returned PEM is the leaf
 // followed by this CA's certificate (the chain).
 func (a *Authority) IssueFromCSR(csrDER []byte, ttl time.Duration) (Issued, error) {
+	now := time.Now()
+	return a.issueFromCSR(csrDER, boundarycrypto.IssuanceNotBefore(now), now.Add(ttl))
+}
+
+// IssueFromCSRForUTCDays signs for whole UTC calendar days, from midnight on
+// the issue date through the last second of the final day. CertCentral uses
+// this convention for the validity interval on its public TLS certificates.
+func (a *Authority) IssueFromCSRForUTCDays(csrDER []byte, validity time.Duration) (Issued, error) {
+	const day = 24 * time.Hour
+	if validity < day || validity%day != 0 {
+		return Issued{}, errors.New("ca: certificate validity must be a positive number of whole UTC days")
+	}
+	start := time.Now().UTC().Truncate(day)
+	return a.issueFromCSR(csrDER, start, start.Add(validity).Add(-time.Second))
+}
+
+func (a *Authority) issueFromCSR(csrDER []byte, notBefore, notAfter time.Time) (Issued, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {
 		return Issued{}, fmt.Errorf("ca: parse csr: %w", err)
@@ -112,13 +129,11 @@ func (a *Authority) IssueFromCSR(csrDER []byte, ttl time.Duration) (Issued, erro
 	if err != nil {
 		return Issued{}, err
 	}
-	now := time.Now()
-	notAfter := now.Add(ttl)
 	// M0077: a leaf never outlives the CA that signs it.
 	if a.cert.NotAfter.Before(notAfter) {
 		notAfter = a.cert.NotAfter
 	}
-	if !notAfter.After(now) {
+	if !notAfter.After(time.Now()) {
 		return Issued{}, errors.New("ca: issuing CA has expired")
 	}
 	tmpl := &x509.Certificate{
@@ -128,7 +143,7 @@ func (a *Authority) IssueFromCSR(csrDER []byte, ttl time.Duration) (Issued, erro
 		IPAddresses:           csr.IPAddresses,
 		EmailAddresses:        csr.EmailAddresses,
 		URIs:                  csr.URIs,
-		NotBefore:             boundarycrypto.IssuanceNotBefore(now),
+		NotBefore:             notBefore,
 		NotAfter:              notAfter,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},

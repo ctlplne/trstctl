@@ -93,7 +93,7 @@ func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID, dns
 	}
 	if issuer.Source == endpointIssuerExternal && issuer.Type == "digicert" {
 		if err := digicert.ValidateValidity(request.TTL); err != nil {
-			return errStatus(http.StatusUnprocessableEntity, err.Error())
+			return errStatusFrom(http.StatusUnprocessableEntity, err)
 		}
 	}
 	return validateProfileSigningLifetime(record.Name, time.Duration(policy.MaxValidity), issuer.Source)

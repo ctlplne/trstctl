@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/ca/digicert"
 	"trstctl.com/trstctl/internal/ca/digicert/digicertfake"
+	"trstctl.com/trstctl/internal/ca/vaultpki"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -33,8 +35,18 @@ func TestEndpointPreviewAndEnrollmentRejectUnusablePlatformLifetime(t *testing.T
 				t.Fatal(err)
 			}
 			t.Cleanup(upstream.Close)
+			// Vault PKI expresses lifetimes in seconds. Its short order must be
+			// reviewable without a provider call or the platform CA's backdate.
+			vault := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				t.Error("preview contacted the Vault PKI issuer")
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(vault.Close)
 			h := newServedHarnessWithEventOptions(t, config.Protocols{}, []events.OpenOption{events.WithRequiredPrivacyEventPolicies()}, func(d *Deps) {
-				d.ExternalCAs = []ExternalCA{{ID: "external-short", Type: "digicert", Name: "External short CA", CA: digicert.New("external-short", upstream.URL(), []byte(upstream.APIKey()))}}
+				d.ExternalCAs = []ExternalCA{
+					{ID: "external-short", Type: "vaultpki", Name: "Vault PKI", CA: vaultpki.New(vaultpki.Config{Name: "external-short", BaseURL: vault.URL, Role: "web"}, vaultpki.WithHTTPClient(vault.Client()))},
+					{ID: "external-days", Type: "digicert", Name: "DigiCert", CA: digicert.New("external-days", upstream.URL(), []byte(upstream.APIKey()))},
+				}
 				withAgentChannel(d)
 				d.AgentClaimableJobKinds = []string{"endpoint.renew"}
 				d.DefaultProfile = "endpoint-metadata"
@@ -97,6 +109,20 @@ func TestEndpointPreviewAndEnrollmentRejectUnusablePlatformLifetime(t *testing.T
 					t.Fatalf("direct execution must also refuse %s: %d %s", tc.denial, code, body)
 				}
 				assertUnusableProfileRecoveryProblem(t, body)
+			}
+			if tc.source == "external" {
+				// The identical two-minute profile cannot be promised by a
+				// DigiCert order. Check the preview and direct submission.
+				request["issuer"] = map[string]string{"source": "external", "id": "external-days"}
+				for _, path := range []string{"/api/v1/lifecycle/endpoint-bindings/preview", "/api/v1/lifecycle/endpoint-bindings"} {
+					if path == "/api/v1/lifecycle/endpoint-bindings" {
+						request["preview_fingerprint"] = strings.Repeat("0", 64)
+					}
+					code, body = secretsReq(t, h, http.MethodPost, path, token, request)
+					if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "whole days") {
+						t.Fatalf("DigiCert %s must refuse the two-minute profile: %d %s", path, code, body)
+					}
+				}
 			}
 			if _, found, err := h.store.FindIdentityByName(context.Background(), h.tenant, "java.partner-lab.example.com"); err != nil || found {
 				t.Fatalf("preview/refusal created an identity: found=%v err=%v", found, err)

@@ -138,7 +138,7 @@ func (s *Server) handleOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Unlock()
-	issued, err := s.authority.IssueFromCSR(block.Bytes, ttl)
+	issued, err := s.authority.IssueFromCSRForUTCDays(block.Bytes, ttl)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "csr_invalid_cannot_parse", err.Error())
 		return

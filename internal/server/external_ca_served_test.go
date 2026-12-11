@@ -809,7 +809,9 @@ func testExternalCACertificate(req ca.IssueRequest, issuer string) (ca.Certifica
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
-	leafDER, err := crypto.SignLeafFromCSR(caDER, signer, req.CSR, ttl)
+	// The caller's limit applies to the interval printed on the leaf,
+	// including the local signer's clock-skew allowance.
+	leafDER, err := crypto.SignLeafFromCSRWithProfile(caDER, signer, req.CSR, ttl, crypto.LeafProfile{MaxValidity: ttl, ClampTTLToIssuer: true})
 	if err != nil {
 		return ca.Certificate{}, err
 	}

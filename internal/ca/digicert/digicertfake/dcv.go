@@ -64,7 +64,7 @@ func (s *Server) handleCheckDCV(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	issued, err := s.authority.IssueFromCSR(wait.csr, wait.ttl)
+	issued, err := s.authority.IssueFromCSRForUTCDays(wait.csr, wait.ttl)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "csr_invalid_cannot_parse", err.Error())
 		return
