@@ -13141,6 +13141,7 @@ export interface SwitchingWatchRequest {
 }
 
 export interface SwitchingWave {
+  can_resume?: boolean;
   created_at: string;
   created_by: string;
   id: string;
@@ -13148,27 +13149,28 @@ export interface SwitchingWave {
   issuer?: EndpointIssuer;
   issuer_id?: string;
   name: string;
+  preparing?: boolean;
   preview_digest: string;
   rollback_reason?: string;
   rolled_back_at?: string;
   rolled_back_by?: string;
-  rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; row_number: number; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[];
+  rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[];
   status: "cut_over" | "rolled_back";
   withdrawn?: number;
 }
 
 export interface SwitchingWaveList {
-  items: ({ created_at: string; created_by: string; id: string; import_id: string; issuer?: EndpointIssuer; issuer_id?: string; name: string; preview_digest: string; rollback_reason?: string; rolled_back_at?: string; rolled_back_by?: string; rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; row_number: number; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[]; status: "cut_over" | "rolled_back"; withdrawn?: number })[];
+  items: ({ can_resume?: boolean; created_at: string; created_by: string; id: string; import_id: string; issuer?: EndpointIssuer; issuer_id?: string; name: string; preparing?: boolean; preview_digest: string; rollback_reason?: string; rolled_back_at?: string; rolled_back_by?: string; rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[]; status: "cut_over" | "rolled_back"; withdrawn?: number })[];
 }
 
 export interface SwitchingWavePreview {
   digest: string;
-  excluded: { reason: string; row_number: number }[];
+  excluded: { code?: string; reason: string; row_number: number }[];
   import_id: string;
   issuer?: EndpointIssuer;
   issuer_id?: string;
   name: string;
-  rows: { application?: string; approval_required: boolean; common_name: string; folder?: string; identity_exists: boolean; identity_id: string; imported_fingerprint_sha256: string; issuance: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; issuer_id?: string; owner_id: string; proposed_profile?: string; row_number: number; target: { connector: string; id: string; name: string }; watch_status?: string }[];
+  rows: { application?: string; approval_required: boolean; common_name: string; folder?: string; identity_exists: boolean; identity_id: string; imported_fingerprint_sha256: string; issuance: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; issuer_id?: string; key_origin: string; owner_id: string; proposed_profile?: string; row_number: number; target: { connector: string; id: string; name: string }; watch_status?: string }[];
   stop_renewing: string[];
 }
 
@@ -13178,6 +13180,10 @@ export interface SwitchingWaveRequest {
   issuer_id?: string;
   name: string;
   preview_digest?: string;
+}
+
+export interface SwitchingWaveResumeRequest {
+  preview_digest: string;
 }
 
 export interface SwitchingWaveRollbackRequest {

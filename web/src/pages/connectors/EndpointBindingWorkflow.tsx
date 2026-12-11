@@ -16,7 +16,6 @@ import type {
   DeploymentTarget,
   EndpointBinding,
   EndpointBindingPreview,
-  EndpointIssuer,
   EndpointRecoveryReadiness,
   ExternalCA,
   Identity,
@@ -28,13 +27,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import type { EndpointBindingDefaults } from "@/lib/endpointBindingDefaults";
 
-const platformIssuer: EndpointIssuer = {
-  source: "platform",
-  id: "trstctl-issuing-ca",
-  name: "trstctl issuing CA",
-  type: "built-in",
-  availability: "available",
-};
+import { decodeIssuer, encodeIssuer, endpointIssuers, sourceLabel } from "@/lib/endpointIssuers";
 
 type FormValues = {
   mode: "enroll" | "replace";
@@ -47,8 +40,6 @@ type FormValues = {
   profile_name: string;
   subject_key_algorithm: "" | "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
 };
-
-type IssuerOption = EndpointIssuer & { available: boolean };
 
 export function EndpointBindingWorkflow({
   targets,
@@ -162,28 +153,7 @@ export function EndpointBindingWorkflow({
     };
   }, [t]);
 
-  const issuerOptions = useMemo<IssuerOption[]>(
-    () => [
-      { ...platformIssuer, available: true },
-      ...externalCAs.map((issuer) => ({
-        source: "external" as const,
-        id: issuer.id,
-        name: issuer.name,
-        type: issuer.type,
-        availability: issuer.status,
-        available: issuer.status === "available",
-      })),
-      ...privateCAs.map((issuer) => ({
-        source: "private" as const,
-        id: issuer.id,
-        name: issuer.common_name,
-        type: issuer.kind,
-        availability: issuer.status,
-        available: issuer.status === "active",
-      })),
-    ],
-    [externalCAs, privateCAs],
-  );
+  const issuerOptions = useMemo(() => endpointIssuers(externalCAs, privateCAs), [externalCAs, privateCAs]);
   // Reused defaults (A244) apply once, when the roster that offers each value
   // has loaded; a value no longer offered stays unselected.
   const appliedRosterDefaults = useRef(false);
@@ -648,25 +618,6 @@ export function EndpointBindingWorkflow({
 function targetVerificationName(target: DeploymentTarget | undefined): string {
   const value = target?.config?.verify_server_name;
   return typeof value === "string" ? value.trim() : "";
-}
-
-function encodeIssuer(issuer: Pick<EndpointIssuer, "source" | "id">): string {
-  return `${issuer.source}:${issuer.id}`;
-}
-
-function decodeIssuer(value: string): Pick<EndpointIssuer, "source" | "id"> | null {
-  const separator = value.indexOf(":");
-  if (separator < 1) return null;
-  const source = value.slice(0, separator);
-  const id = value.slice(separator + 1);
-  if ((source !== "platform" && source !== "private" && source !== "external") || !id) return null;
-  return { source, id };
-}
-
-function sourceLabel(source: EndpointIssuer["source"], t: ReturnType<typeof useTranslation>["t"]): string {
-  if (source === "external") return t("connectors.binding.sourceExternal");
-  if (source === "private") return t("connectors.binding.sourcePrivate");
-  return t("connectors.binding.sourcePlatform");
 }
 
 function Fact({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {

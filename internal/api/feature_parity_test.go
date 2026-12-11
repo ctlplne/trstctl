@@ -427,8 +427,8 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// The local sign-in passphrase change adds changeLocalPassphrase (862).
 	// The tenant setup checklist, organization name, completion and key backup receipt add four operations.
 	// The tenant local sign-in policy adds its read and update operations.
-	if len(out) != 869 {
-		t.Fatalf("OpenAPI operationIds = %d, want 869", len(out))
+	if len(out) != 870 {
+		t.Fatalf("OpenAPI operationIds = %d, want 870", len(out))
 	}
 	return out
 }

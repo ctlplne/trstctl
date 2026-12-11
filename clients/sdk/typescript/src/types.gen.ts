@@ -12210,6 +12210,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/switching/waves/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance. */
+        post: operations["resumeSwitchingWave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/switching/waves/{id}/rollback": {
         parameters: {
             query?: never;
@@ -29921,6 +29938,7 @@ export interface components {
             private_egress_cidrs?: string[];
         };
         SwitchingWave: {
+            can_resume?: boolean;
             /** Format: date-time */
             created_at: string;
             created_by: string;
@@ -29929,6 +29947,7 @@ export interface components {
             issuer?: components["schemas"]["EndpointIssuer"];
             issuer_id?: string;
             name: string;
+            preparing?: boolean;
             preview_digest: string;
             rollback_reason?: string;
             /** Format: date-time */
@@ -29940,6 +29959,7 @@ export interface components {
                 imported_fingerprint_sha256: string;
                 live: boolean;
                 renewal_paused: boolean;
+                reviewed_profile_name?: string;
                 row_number: number;
                 target_id: string;
                 trstctl_fingerprints_sha256: string[];
@@ -29951,6 +29971,7 @@ export interface components {
         };
         SwitchingWaveList: {
             items: {
+                can_resume?: boolean;
                 /** Format: date-time */
                 created_at: string;
                 created_by: string;
@@ -29959,6 +29980,7 @@ export interface components {
                 issuer?: components["schemas"]["EndpointIssuer"];
                 issuer_id?: string;
                 name: string;
+                preparing?: boolean;
                 preview_digest: string;
                 rollback_reason?: string;
                 /** Format: date-time */
@@ -29970,6 +29992,7 @@ export interface components {
                     imported_fingerprint_sha256: string;
                     live: boolean;
                     renewal_paused: boolean;
+                    reviewed_profile_name?: string;
                     row_number: number;
                     target_id: string;
                     trstctl_fingerprints_sha256: string[];
@@ -29983,6 +30006,7 @@ export interface components {
         SwitchingWavePreview: {
             digest: string;
             excluded: {
+                code?: string;
                 reason: string;
                 row_number: number;
             }[];
@@ -30008,6 +30032,7 @@ export interface components {
                     requested_ttl_seconds: number;
                 };
                 issuer_id?: string;
+                key_origin: string;
                 owner_id: string;
                 proposed_profile?: string;
                 row_number: number;
@@ -30030,6 +30055,9 @@ export interface components {
             issuer_id?: string;
             name: string;
             preview_digest?: string;
+        };
+        SwitchingWaveResumeRequest: {
+            preview_digest: string;
         };
         SwitchingWaveRollbackRequest: {
             reason: string;
@@ -66933,6 +66961,53 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwitchingWave"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resumeSwitchingWave: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchingWaveResumeRequest"];
+            };
+        };
         responses: {
             /** @description success */
             200: {

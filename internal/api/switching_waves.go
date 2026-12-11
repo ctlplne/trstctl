@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -43,27 +44,21 @@ func (a *API) switchingWaveRoutes() []route {
 		{method: "POST", path: "/api/v1/switching/imports/{id}/waves", opID: "cutOverSwitchingWave", summary: "Cut over a previewed renewal wave: each row's identity is bound to its deployment target and issued through the ordinary issuance policy, and trstctl renews it from then on; a changed plan refuses the stale digest", handler: a.cutOverSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRequest", resSchema: "SwitchingWave", successCode: "201", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "GET", path: "/api/v1/switching/imports/{id}/waves", opID: "listSwitchingWaves", summary: "List an import's renewal waves, newest first", handler: a.listSwitchingWaves, pathParams: idPath, resSchema: "SwitchingWaveList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/switching/waves/{id}", opID: "getSwitchingWave", summary: "Get a renewal wave: each row's identity and its state, the certificates trstctl issued for it and what its endpoint serves", handler: a.getSwitchingWave, pathParams: idPath, resSchema: "SwitchingWave", successCode: "200", perm: authz.CertsRead},
+		{method: "POST", path: "/api/v1/switching/waves/{id}/resume", opID: "resumeSwitchingWave", summary: "Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance.", handler: a.resumeSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveResumeRequest", resSchema: "SwitchingWave", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "POST", path: "/api/v1/switching/waves/{id}/rollback", opID: "rollbackSwitchingWave", summary: "Roll a renewal wave back once no issuance or renewal of it is in flight: withdraw its queued deploys, pause each identity's renewal on its target and return the rows to watch-only, with a receipt of what trstctl issued", handler: a.rollbackSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRollbackRequest", resSchema: "SwitchingWave", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 	}
 }
 
-// switchingWaveAssignment assigns an imported row the deployment target its
-// replacement goes to.
-type switchingWaveAssignment struct {
-	Row         int    `json:"row_number"`
-	TargetID    string `json:"target_id"`
-	ProfileName string `json:"profile_name,omitempty"`
-}
-
 type switchingWaveRequest struct {
-	Name          string                    `json:"name"`
-	Assignments   []switchingWaveAssignment `json:"assignments"`
-	IssuerID      string                    `json:"issuer_id,omitempty"`
-	Issuer        *endpointIssuerRequest    `json:"issuer,omitempty"`
-	PreviewDigest string                    `json:"preview_digest,omitempty"`
+	Name          string                          `json:"name"`
+	Assignments   []store.SwitchingWaveAssignment `json:"assignments"`
+	IssuerID      string                          `json:"issuer_id,omitempty"`
+	Issuer        *endpointIssuerRequest          `json:"issuer,omitempty"`
+	PreviewDigest string                          `json:"preview_digest,omitempty"`
 }
 
 type switchingWaveRowPlan struct {
+	KeyOrigin           custody.KeyOrigin                       `json:"key_origin"`
 	ProposedProfile     string                                  `json:"proposed_profile,omitempty"`
 	Issuance            *store.OperationApprovalIssuanceBinding `json:"issuance"`
 	ApprovalRequired    bool                                    `json:"approval_required"`
@@ -84,6 +79,7 @@ type switchingWaveRowPlan struct {
 type switchingWaveExcluded struct {
 	Row    int    `json:"row_number"`
 	Reason string `json:"reason"`
+	Code   string `json:"code,omitempty"`
 }
 
 type switchingWaveTarget struct {
@@ -178,6 +174,10 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 		out.Issuer = &selected
 	}
 	targets := map[string]store.DeploymentTarget{}
+	centralKeygenAllowed, err := a.store.ControlPlaneKeygenAllowed(ctx, tenantID)
+	if err != nil {
+		return switchingWavePreview{}, nil, err
+	}
 	seenRow, seenTarget := map[int]bool{}, map[string]int{}
 	for _, as := range req.Assignments {
 		exclude := func(reason string) {
@@ -239,6 +239,17 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			exclude("target " + target.Name + " is disabled")
 			continue
 		}
+		origin := custody.OriginControlPlane
+		switch {
+		case custody.TargetGeneratesKeyOnAppliance(target.Type, target.Config):
+			origin = custody.OriginAppliance
+		case custody.TargetGeneratesKeyOnHost(target.Type, target.Config):
+			origin = custody.OriginHostAgent
+		case !centralKeygenAllowed:
+			out.Excluded = append(out.Excluded, switchingWaveExcluded{Row: as.Row, Code: "control_plane_keygen_off",
+				Reason: "This destination needs the control plane to generate the replacement key. Tenant policy disables that. Choose a destination that generates its own key, or ask a tenant administrator to review key generation settings."})
+			continue
+		}
 		if first, used := seenTarget[target.ID]; used {
 			exclude(fmt.Sprintf("target %s is assigned to row %d in this wave; a target carries one identity", target.Name, first))
 			continue
@@ -250,7 +261,7 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			exclude("target " + target.Name + " already carries active identity " + others[0])
 			continue
 		}
-		plan := switchingWaveRowPlan{Row: row.Row, CommonName: row.CommonName, OwnerID: row.OwnerID, IdentityID: identityID,
+		plan := switchingWaveRowPlan{Row: row.Row, CommonName: row.CommonName, OwnerID: row.OwnerID, IdentityID: identityID, KeyOrigin: origin,
 			Target:   switchingWaveTarget{ID: target.ID, Name: target.Name, Connector: target.Type},
 			IssuerID: req.IssuerID, ImportedFingerprint: row.Fingerprint, Folder: row.Folder, Application: row.Application,
 			WatchStatus: row.WatchStatus}
@@ -383,6 +394,10 @@ func (a *API) previewSwitchingWave(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) cutOverSwitchingWave(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	importID, key := r.PathValue("id"), r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
 		if err := requireEndpointIssuancePermission(ctx, tenantID); err != nil {
@@ -422,6 +437,22 @@ func (a *API) applySwitchingWave(ctx context.Context, tenantID, importID, key st
 	case err != nil && !errors.Is(err, store.ErrSwitchingWaveNotFound):
 		return 0, nil, err
 	}
+	if err == nil {
+		return a.executeSwitchingWave(ctx, tenantID, importID, waveID, key, req, &existing)
+	}
+	return a.executeSwitchingWave(ctx, tenantID, importID, waveID, key, req, nil)
+}
+
+func (a *API) executeSwitchingWave(ctx context.Context, tenantID, importID, waveID, rowKey string, req switchingWaveRequest, existing *store.SwitchingWave) (int, any, error) {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if existing != nil && existing.CompletedAt != nil {
+		view, err := a.switchingWaveDetail(ctx, tenantID, waveID)
+		return http.StatusCreated, view, err
+	}
+	reviewed := req.Issuer != nil && (existing == nil || len(existing.ReviewedAssignments) > 0)
+	if reviewed {
+		rowKey = "switching-wave:" + waveID
+	}
 	// Recheck the current owner, target revision, CA and live assignments.
 	// Only this command's own reservation can survive a process restart.
 	plan, targets, err := a.planSwitchingWave(ctx, tenantID, importID, req, waveID)
@@ -434,18 +465,10 @@ func (a *API) applySwitchingWave(ctx context.Context, tenantID, importID, key st
 	if len(plan.Rows) == 0 {
 		return 0, nil, errStatus(http.StatusBadRequest, "the wave moves no rows; every selected row is excluded")
 	}
-	rows := make([]store.SwitchingWaveRow, 0, len(plan.Rows))
-	for _, p := range plan.Rows {
-		rows = append(rows, store.SwitchingWaveRow{Row: p.Row, IdentityID: p.IdentityID, TargetID: p.Target.ID,
-			ImportedFingerprint: p.ImportedFingerprint})
-	}
-	var authority *store.SwitchingWaveAuthority
-	if plan.Issuer != nil {
-		authority = &store.SwitchingWaveAuthority{Source: plan.Issuer.Source, ID: plan.Issuer.ID}
-	}
-	if err := a.orch.RecordSwitchingWaveCutOver(ctx, tenantID, projections.SwitchingWaveCutOver{WaveID: waveID, ImportID: importID,
-		Name: req.Name, IssuerID: req.IssuerID, PreviewDigest: plan.Digest, Rows: rows, CreatedBy: principal.Subject}, authority); err != nil {
-		return 0, nil, err
+	if existing == nil {
+		if err := a.reserveSwitchingWave(ctx, tenantID, waveID, req, plan, principal.Subject); err != nil {
+			return 0, nil, err
+		}
 	}
 	reason := "switching wave " + req.Name
 	for _, p := range plan.Rows {
@@ -491,7 +514,7 @@ func (a *API) applySwitchingWave(ctx context.Context, tenantID, importID, key st
 			// The ordinary issuance command: its approval gate and profile
 			// policy apply to a wave exactly as to any other issuance.
 			status, body, err := a.executeIdentityTransition(ctx, tenantID, principal, ident.ID,
-				transitionRequest{To: string(orchestrator.StateIssued), Reason: reason}, key+":row:"+strconv.Itoa(p.Row),
+				transitionRequest{To: string(orchestrator.StateIssued), Reason: reason}, rowKey+":row:"+strconv.Itoa(p.Row),
 				endpointBindingPreviewResponse{Issuance: p.Issuance, ApprovalRequired: p.ApprovalRequired})
 			if err != nil {
 				return 0, nil, err
@@ -501,8 +524,76 @@ func (a *API) applySwitchingWave(ctx context.Context, tenantID, importID, key st
 			}
 		}
 	}
+	if reviewed {
+		if err := a.orch.RecordSwitchingWaveCompleted(ctx, tenantID, waveID); err != nil {
+			return 0, nil, err
+		}
+	}
 	view, err := a.switchingWaveDetail(ctx, tenantID, waveID)
 	return http.StatusCreated, view, err
+}
+
+func (a *API) reserveSwitchingWave(ctx context.Context, tenantID, id string, req switchingWaveRequest, plan switchingWavePreview, subject string) error {
+	wave := projections.SwitchingWaveCutOver{WaveID: id, ImportID: plan.ImportID, Name: req.Name, IssuerID: req.IssuerID,
+		PreviewDigest: plan.Digest, CreatedBy: subject}
+	for _, row := range plan.Rows {
+		wave.Rows = append(wave.Rows, store.SwitchingWaveRow{Row: row.Row, IdentityID: row.IdentityID, TargetID: row.Target.ID, ImportedFingerprint: row.ImportedFingerprint})
+	}
+	if plan.Issuer == nil {
+		return a.orch.RecordSwitchingWaveCutOver(ctx, tenantID, wave, nil)
+	}
+	review := projections.SwitchingWaveCutOverWithReview{SwitchingWaveCutOverAtAuthority: projections.SwitchingWaveCutOverAtAuthority{
+		SwitchingWaveCutOver: wave, Authority: store.SwitchingWaveAuthority{Source: plan.Issuer.Source, ID: plan.Issuer.ID},
+	}}
+	for _, row := range plan.Rows {
+		review.Assignments = append(review.Assignments, store.SwitchingWaveAssignment{Row: row.Row, TargetID: row.Target.ID, ProfileName: row.selectedProfile})
+	}
+	return a.orch.RecordReviewedSwitchingWave(ctx, tenantID, review)
+}
+
+//trstctl:mutation
+func (a *API) resumeSwitchingWave(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	if err := requireEndpointIssuancePermission(r.Context(), tenantID); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+		var req struct {
+			PreviewDigest string `json:"preview_digest"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		return a.withSwitchingWaveLock(ctx, tenantID, func() (int, any, error) {
+			wave, err := a.store.GetSwitchingWave(ctx, tenantID, r.PathValue("id"))
+			if err != nil {
+				return 0, nil, switchingWaveNotFound(err)
+			}
+			principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+			if wave.CreatedBy != principal.Subject {
+				return 0, nil, errStatus(http.StatusForbidden, "only the operator who reviewed this handoff can resume it")
+			}
+			if wave.Status != "cut_over" || len(wave.ReviewedAssignments) == 0 || req.PreviewDigest != wave.PreviewDigest {
+				return 0, nil, errStatus(http.StatusConflict, "the receipt does not support this continuation; review its current state and original request")
+			}
+			command := switchingWaveRequest{Name: wave.Name, PreviewDigest: wave.PreviewDigest, Assignments: wave.ReviewedAssignments,
+				Issuer: &endpointIssuerRequest{Source: wave.Authority.Source, ID: wave.Authority.ID}}
+			status, result, err := a.executeSwitchingWave(ctx, tenantID, wave.ImportID, wave.ID, "", command, &wave)
+			if status == http.StatusCreated {
+				status = http.StatusOK
+			}
+			return status, result, err
+		})
+	})
 }
 
 // boundTargetID is the deployment target an identity is bound to.
@@ -516,6 +607,7 @@ func boundTargetID(ident store.Identity) string {
 }
 
 type switchingWaveRowView struct {
+	ReviewedProfile     string   `json:"reviewed_profile_name,omitempty"`
 	Row                 int      `json:"row_number"`
 	IdentityID          string   `json:"identity_id"`
 	IdentityStatus      string   `json:"identity_status"`
@@ -532,6 +624,8 @@ type switchingWaveView struct {
 	ImportID       string                        `json:"import_id"`
 	Name           string                        `json:"name"`
 	Status         string                        `json:"status"`
+	Preparing      bool                          `json:"preparing,omitempty"`
+	CanResume      bool                          `json:"can_resume,omitempty"`
 	IssuerID       string                        `json:"issuer_id,omitempty"`
 	Issuer         *store.SwitchingWaveAuthority `json:"issuer,omitempty"`
 	PreviewDigest  string                        `json:"preview_digest"`
@@ -586,8 +680,16 @@ func (a *API) switchingWaveDetail(ctx context.Context, tenantID, waveID string) 
 	if wave.Authority.Source != "" {
 		view.Issuer = &wave.Authority
 	}
+	profiles := make(map[int]string, len(wave.ReviewedAssignments))
+	for _, a := range wave.ReviewedAssignments {
+		profiles[a.Row] = a.ProfileName
+	}
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: tenantID}
+	view.Preparing = wave.Status == "cut_over" && len(wave.ReviewedAssignments) > 0 && wave.CompletedAt == nil
+	view.CanResume = view.Preparing && principal.Subject == wave.CreatedBy && principal.Can(authz.ConnectorsWrite, scope) && principal.Can(authz.CertsIssue, scope)
 	for _, r := range rows {
-		row := switchingWaveRowView{Row: r.Row, IdentityID: r.IdentityID, TargetID: r.TargetID, ImportedFingerprint: r.ImportedFingerprint,
+		row := switchingWaveRowView{Row: r.Row, IdentityID: r.IdentityID, TargetID: r.TargetID, ReviewedProfile: profiles[r.Row], ImportedFingerprint: r.ImportedFingerprint,
 			TrstctlFingerprints: issued[r.IdentityID], WatchStatus: watch[r.Row], Live: r.Live}
 		if row.TrstctlFingerprints == nil {
 			row.TrstctlFingerprints = []string{}
@@ -598,6 +700,7 @@ func (a *API) switchingWaveDetail(ctx context.Context, tenantID, waveID string) 
 		} else if !store.IsNotFound(err) {
 			return switchingWaveView{}, err
 		}
+
 		view.Rows = append(view.Rows, row)
 	}
 	return view, nil
@@ -651,6 +754,10 @@ type switchingWaveRollbackRequest struct {
 
 //trstctl:mutation
 func (a *API) rollbackSwitchingWave(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	waveID := r.PathValue("id")
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		var req switchingWaveRollbackRequest
@@ -744,14 +851,14 @@ func switchingWaveSchemas() map[string]*Schema {
 	target := object(map[string]*Schema{"id": str(), "name": str(), "connector": str()}, "id", "name", "connector")
 	plan := object(map[string]*Schema{"row_number": integer(), "common_name": str(), "owner_id": str(), "identity_id": str(),
 		"identity_exists": boolean(), "target": target, "issuer_id": str(), "imported_fingerprint_sha256": str(), "folder": str(),
-		"application": str(), "watch_status": str(), "proposed_profile": str(), "approval_required": boolean(),
+		"application": str(), "watch_status": str(), "proposed_profile": str(), "approval_required": boolean(), "key_origin": str(),
 		"issuance": object(map[string]*Schema{
 			"profile_name": str(), "profile_id": {Type: "string", Format: "uuid"}, "profile_version": integer(),
 			"profile_spec_digest": str(), "requested_ttl_seconds": integer(), "effective_ttl_seconds": integer(),
 		}, "requested_ttl_seconds", "effective_ttl_seconds")},
-		"row_number", "common_name", "owner_id", "identity_id", "identity_exists", "target", "imported_fingerprint_sha256", "issuance", "approval_required")
-	excluded := object(map[string]*Schema{"row_number": integer(), "reason": str()}, "row_number", "reason")
-	row := object(map[string]*Schema{"row_number": integer(), "identity_id": str(), "target_id": str(), "identity_status": str(),
+		"row_number", "common_name", "owner_id", "identity_id", "identity_exists", "target", "imported_fingerprint_sha256", "issuance", "approval_required", "key_origin")
+	excluded := object(map[string]*Schema{"row_number": integer(), "reason": str(), "code": str()}, "row_number", "reason")
+	row := object(map[string]*Schema{"reviewed_profile_name": str(), "row_number": integer(), "identity_id": str(), "target_id": str(), "identity_status": str(),
 		"renewal_paused":              boolean(),
 		"imported_fingerprint_sha256": str(), "trstctl_fingerprints_sha256": list(str()), "watch_status": str(), "live": boolean()},
 		"row_number", "identity_id", "target_id", "identity_status", "renewal_paused", "imported_fingerprint_sha256",
@@ -759,7 +866,7 @@ func switchingWaveSchemas() map[string]*Schema {
 	wave := object(map[string]*Schema{"id": str(), "import_id": str(), "name": str(),
 		"status": {Type: "string", Enum: []string{"cut_over", "rolled_back"}}, "issuer_id": str(), "issuer": ref("EndpointIssuer"),
 		"preview_digest": str(), "created_by": str(), "created_at": ts(), "rolled_back_at": ts(), "rolled_back_by": str(),
-		"rollback_reason": str(), "rows": list(row), "withdrawn": integer()},
+		"preparing": boolean(), "can_resume": boolean(), "rollback_reason": str(), "rows": list(row), "withdrawn": integer()},
 		"id", "import_id", "name", "status", "preview_digest", "created_by", "created_at", "rows")
 	return map[string]*Schema{
 		"SwitchingWaveRequest": object(map[string]*Schema{"name": str(),
@@ -770,6 +877,7 @@ func switchingWaveSchemas() map[string]*Schema {
 			"import_id", "name", "rows", "excluded", "stop_renewing", "digest"),
 		"SwitchingWave":                wave,
 		"SwitchingWaveList":            object(map[string]*Schema{"items": list(wave)}, "items"),
+		"SwitchingWaveResumeRequest":   object(map[string]*Schema{"preview_digest": str()}, "preview_digest"),
 		"SwitchingWaveRollbackRequest": object(map[string]*Schema{"reason": str()}, "reason"),
 	}
 }

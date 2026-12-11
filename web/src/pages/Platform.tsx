@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Building2, ChevronDown, Gauge, Headphones, Network, Plus } from "lucide-react";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
@@ -169,7 +169,8 @@ export function AdminSystem() {
   const [protectionError, setProtectionError] = useState<string | null>(null);
   const [systemError, setSystemError] = useState<string | null>(null);
   const [systemAttempt, setSystemAttempt] = useState(0);
-  const [open, setOpen] = useState({ checks: true, configuration: false, dependencies: false, exceptions: false });
+  const { hash } = useLocation();
+  const [open, setOpen] = useState({ checks: true, configuration: hash === "#keygen-heading", dependencies: false, exceptions: false });
   const packaging = editions?.packaging ?? defaultPackaging;
 
   useEffect(() => {

@@ -62659,6 +62659,9 @@
       },
       "SwitchingWave": {
         "properties": {
+          "can_resume": {
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -62680,6 +62683,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "preparing": {
+            "type": "boolean"
           },
           "preview_digest": {
             "type": "string"
@@ -62711,6 +62717,9 @@
                 },
                 "renewal_paused": {
                   "type": "boolean"
+                },
+                "reviewed_profile_name": {
+                  "type": "string"
                 },
                 "row_number": {
                   "type": "integer"
@@ -62770,6 +62779,9 @@
           "items": {
             "items": {
               "properties": {
+                "can_resume": {
+                  "type": "boolean"
+                },
                 "created_at": {
                   "format": "date-time",
                   "type": "string"
@@ -62791,6 +62803,9 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "preparing": {
+                  "type": "boolean"
                 },
                 "preview_digest": {
                   "type": "string"
@@ -62822,6 +62837,9 @@
                       },
                       "renewal_paused": {
                         "type": "boolean"
+                      },
+                      "reviewed_profile_name": {
+                        "type": "string"
                       },
                       "row_number": {
                         "type": "integer"
@@ -62892,6 +62910,9 @@
           "excluded": {
             "items": {
               "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "reason": {
                   "type": "string"
                 },
@@ -62974,6 +62995,9 @@
                 "issuer_id": {
                   "type": "string"
                 },
+                "key_origin": {
+                  "type": "string"
+                },
                 "owner_id": {
                   "type": "string"
                 },
@@ -63015,7 +63039,8 @@
                 "target",
                 "imported_fingerprint_sha256",
                 "issuance",
-                "approval_required"
+                "approval_required",
+                "key_origin"
               ],
               "type": "object"
             },
@@ -63077,6 +63102,17 @@
         "required": [
           "name",
           "assignments"
+        ],
+        "type": "object"
+      },
+      "SwitchingWaveResumeRequest": {
+        "properties": {
+          "preview_digest": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_digest"
         ],
         "type": "object"
       },
@@ -119956,6 +119992,83 @@
         ],
         "summary": "Get a renewal wave: each row's identity and its state, the certificates trstctl issued for it and what its endpoint serves",
         "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/switching/waves/{id}/resume": {
+      "post": {
+        "operationId": "resumeSwitchingWave",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchingWaveResumeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwitchingWave"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance.",
+        "x-trstctl-permission": "connectors:write"
       }
     },
     "/api/v1/switching/waves/{id}/rollback": {

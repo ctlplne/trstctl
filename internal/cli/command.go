@@ -551,6 +551,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"switching", "waves", "cut-over"}, Method: "POST", Path: "/api/v1/switching/imports/{id}/waves", Body: bodyFile, Summary: "Cut over a previewed renewal wave: trstctl issues and renews its certificates from now on"},
 	{Name: []string{"switching", "waves", "list"}, Method: "GET", Path: "/api/v1/switching/imports/{id}/waves", Summary: "List an import's renewal waves"},
 	{Name: []string{"switching", "waves", "get"}, Method: "GET", Path: "/api/v1/switching/waves/{id}", Summary: "Show a renewal wave: each row's identity, what trstctl issued and what its endpoint serves"},
+	{Name: []string{"switching", "waves", "resume"}, Method: "POST", Path: "/api/v1/switching/waves/{id}/resume", Body: bodyFile, Summary: "Resume your reviewed handoff using the preview digest on its receipt"},
 	{Name: []string{"switching", "waves", "rollback"}, Method: "POST", Path: "/api/v1/switching/waves/{id}/rollback", Body: bodyFile, Summary: "Roll a renewal wave back: withdraw queued deploys, pause trstctl's renewals, return the rows to watch-only"},
 	{Name: []string{"access", "runs", "create"}, Method: "POST", Path: "/api/v1/access/runs", Body: bodyFile, Summary: "Mint a run's short-lived credential under live bundle grants"},
 	{Name: []string{"access", "runs", "list"}, Method: "GET", Path: "/api/v1/access/runs", Query: []string{"principal", "bundle", "limit"}, Summary: "List runs with what each may do now"},

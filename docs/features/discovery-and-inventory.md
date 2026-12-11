@@ -2035,6 +2035,35 @@ The older `issuer_id` field names an inventory record. Supply one of these
 fields per request. On a resumed row, a selection that conflicts with the
 retained identity excludes the row. Keep its previous renewal in place.
 
+In the console, open the completed import and choose **Hand off certificate
+renewal**. Select each imported row and its deployment target, choose a
+certificate policy if required, then select the issuing authority. The preview
+shows the owner, signing policy revision, allowed lifetime, approvals, and
+which certificates the previous system can stop renewing after verification.
+Review each excluded row and its reason. Applying the handoff creates an
+issuance request. If approval is pending, choose **Open pending approvals** in a
+second tab and retry the reviewed handoff after the approvers vote. After a reload or a new sign-in, open the original import receipt. The operator
+who submitted the handoff can select **Retry reviewed handoff**. The server
+retains each reviewed row, destination and selected policy, binds them to the
+original CA and checks the review digest before continuing. For automation,
+send the receipt's `preview_digest` and an `Idempotency-Key` to
+`POST /api/v1/switching/waves/{id}/resume`. An older wave created before the
+server saved its assignments still accepts its original cutover request and key.
+
+Refresh the handoff receipts to compare the issued fingerprints with the
+latest endpoint observation. Keep the old renewal running until the intended
+endpoint has served the replacement. To undo a handoff, choose **Return
+renewal to the previous system**, enter the reason, then resume renewal in
+that system. A return of renewal leaves an audit receipt.
+
+The preview names the system that will generate each replacement's private key.
+A destination that relies on the control plane is excluded if tenant policy
+disables key generation there. The existing manager keeps renewing that row.
+Choose a destination that generates its own key, or have a tenant administrator
+review **Control-plane key generation** in **Admin → System → Configuration evidence**.
+Changing that setting affects the tenant. Preview the handoff again after an
+authorized change.
+
 Each assignment can also select a certificate profile, for example
 `{"row_number": 2, "target_id": "...", "profile_name": "orders-tls"}`.
 Review `issuance.profile_name`, its version, `effective_ttl_seconds` and
@@ -2054,6 +2083,7 @@ identities were never created. A later move needs a fresh preview and key.
 ```bash
 trstctl-cli switching waves preview <import-id> -f wave.json   # {"name": "...", "assignments": [{"row_number": 2, "target_id": "..."}]}
 trstctl-cli switching waves cut-over <import-id> -f wave.json  # the same file with "preview_digest"
+trstctl-cli switching waves resume <wave-id> -f review.json   # {"preview_digest": "sha256:..."}
 trstctl-cli switching waves rollback <wave-id> -f reason.json  # {"reason": "..."}
 ```
 

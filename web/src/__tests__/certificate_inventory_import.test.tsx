@@ -12,6 +12,15 @@ const mocks = vi.hoisted(() => ({
   listSwitchingImports: vi.fn(),
   getSwitchingImport: vi.fn(),
   switchingImportRows: vi.fn(),
+  listSwitchingWaves: vi.fn(),
+  previewSwitchingWave: vi.fn(),
+  cutOverSwitchingWave: vi.fn(),
+  rollbackSwitchingWave: vi.fn(),
+  resumeSwitchingWave: vi.fn(),
+  profiles: vi.fn(),
+  caAuthorities: vi.fn(),
+  externalCAs: vi.fn(),
+  connectorTargets: vi.fn(),
 }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: mocks }));
 const operator = { subject: "buyer", tenant_id: "tenant", permissions: ["certs:read", "certs:write", "owners:write"] } as Me;
@@ -50,6 +59,8 @@ function chooseFile(content = exportText) {
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  sessionStorage.clear();
+  mocks.listSwitchingWaves.mockResolvedValue({ items: [] });
   mocks.listSwitchingImports.mockResolvedValue({ items: [] });
   mocks.previewSwitchingImport.mockResolvedValue(preview);
   mocks.getSwitchingImport.mockResolvedValue(completed);
@@ -140,4 +151,191 @@ it("keeps a direct receipt link closed without certificate read permission", () 
   expect(screen.getByRole("alert")).toHaveTextContent(/access is required/);
   expect(mocks.getSwitchingImport).not.toHaveBeenCalled();
   expect(mocks.switchingImportRows).not.toHaveBeenCalled();
+});
+
+const manager = {
+  ...operator,
+  permissions: [...(operator.permissions ?? []), "certs:issue", "connectors:read", "connectors:write", "issuers:read", "profiles:read"],
+};
+const handoffView = () => view(manager, "/certificates?import=" + id);
+const reviewedRow = {
+  row_number: 1,
+  common_name: "app.example",
+  owner_id: "owner-finance",
+  target: { id: "dest", name: "TLS service", connector: "nginx" },
+  key_origin: "host_agent",
+  imported_fingerprint_sha256: "old-fp",
+  issuance: { profile_name: "short-lived", profile_version: 2, effective_ttl_seconds: 129600 },
+  approval_required: true,
+};
+const handoffPreview = {
+  name: "Finance handoff",
+  digest: "sha256:reviewed",
+  issuer: { source: "external", id: "chosen", name: "Partner CA" },
+  rows: [reviewedRow],
+  excluded: [],
+  stop_renewing: ["old-fp"],
+};
+const wave = {
+  id: "wave-id",
+  name: handoffPreview.name,
+  created_by: manager.subject,
+  status: "cut_over",
+  preview_digest: handoffPreview.digest,
+  issuer: handoffPreview.issuer,
+  rows: [
+    {
+      row_number: 1,
+      identity_status: "issued",
+      identity_id: "leaf",
+      target_id: "dest",
+      live: true,
+      imported_fingerprint_sha256: "old-fp",
+      trstctl_fingerprints_sha256: ["new-fp"],
+    },
+  ],
+};
+function setupHandoff() {
+  mocks.switchingImportRows.mockResolvedValue({ items: [{ row_number: 1, outcome: "mapped", common_name: "app.example", gaps: [] }], next_after: "" });
+  mocks.connectorTargets.mockResolvedValue({ items: [{ id: "dest", name: "TLS service", enabled: true, connector: "nginx" }] });
+  mocks.profiles.mockResolvedValue([{ name: "short-lived", id: "prof", active: true }]);
+  mocks.caAuthorities.mockResolvedValue({ items: [] });
+  mocks.externalCAs.mockResolvedValue([{ id: "chosen", name: "Partner CA", status: "available" }]);
+  mocks.previewSwitchingWave.mockResolvedValue(handoffPreview);
+}
+async function openHandoffReview() {
+  fireEvent.click(await screen.findByRole("button", { name: "Hand off certificate renewal" }));
+  fireEvent.change(screen.getByLabelText("Handoff name"), { target: { value: "Finance handoff" } });
+  await screen.findByRole("option", { name: /TLS service/ });
+  fireEvent.change(screen.getByLabelText("Imported certificate"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Deployment target"), { target: { value: "dest" } });
+  fireEvent.change(screen.getByLabelText("Certificate policy"), { target: { value: "short-lived" } });
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByRole("option", { name: /Partner CA/ });
+  fireEvent.change(screen.getByLabelText("Issuing authority"), { target: { value: "external:chosen" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview renewal handoff" }));
+  return screen.findByRole("button", { name: "Apply reviewed handoff" });
+}
+
+it("keeps the reviewed owner, issuer, target and approval on the same command after reload and verifies the rollback receipt", async () => {
+  setupHandoff();
+  const reservation = {
+    ...wave,
+    can_resume: true,
+    rows: [{ ...wave.rows[0], identity_status: "requested", reviewed_profile_name: "short-lived", trstctl_fingerprints_sha256: [] }],
+  };
+  mocks.cutOverSwitchingWave.mockImplementation(async () => {
+    mocks.listSwitchingWaves.mockResolvedValue({ items: [reservation] });
+    throw new ApiError(403, JSON.stringify({ code: "identity_approval_required", approval_status: "pending", detail: "Await independent approval." }));
+  });
+  mocks.resumeSwitchingWave.mockRejectedValueOnce(new Error("Temporary connection failure")).mockImplementation(async () => {
+    mocks.listSwitchingWaves.mockResolvedValue({ items: [wave] });
+    return wave;
+  });
+  const tab = render(handoffView());
+  const apply = await openHandoffReview();
+  expect(screen.getByText("owner-finance")).toBeVisible();
+  expect(screen.getByText("On the destination host")).toBeVisible();
+  expect(screen.getByText("129600")).toBeVisible();
+  expect(screen.getByText("Independent approval required")).toBeVisible();
+  expect(mocks.cutOverSwitchingWave).not.toHaveBeenCalled();
+  fireEvent.click(apply);
+  expect(await screen.findByRole("link", { name: "Open pending approvals" })).toHaveAttribute("href", "/approvals?status=pending");
+  const command = mocks.cutOverSwitchingWave.mock.calls[0]!;
+  expect(command.slice(0, 4)).toEqual([
+    id,
+    {
+      name: "Finance handoff",
+      issuer: { source: "external", id: "chosen" },
+      assignments: [{ row_number: 1, target_id: "dest", profile_name: "short-lived" }],
+      preview_digest: "sha256:reviewed",
+    },
+    expect.any(String),
+    manager,
+  ]);
+  expect(sessionStorage.length).toBe(0);
+  tab.unmount();
+  const another = render(view({ ...manager, subject: "colleague" }, "/certificates?import=" + id));
+  expect(await screen.findByRole("button", { name: "Hand off certificate renewal" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry reviewed handoff" })).toBeNull();
+  another.unmount();
+  render(handoffView());
+  fireEvent.click(await screen.findByRole("button", { name: "Retry reviewed handoff" }));
+  expect(await screen.findByText("Temporary connection failure")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Retry reviewed handoff" }));
+  expect(await screen.findByText("new-fp")).toBeVisible();
+  expect(mocks.cutOverSwitchingWave).toHaveBeenCalledTimes(1);
+  expect(mocks.resumeSwitchingWave.mock.calls[0]!.slice(0, 4)).toEqual(["wave-id", { preview_digest: command[1].preview_digest }, expect.any(String), manager]);
+  expect(mocks.resumeSwitchingWave.mock.calls[1]!.slice(0, 4)).toEqual(mocks.resumeSwitchingWave.mock.calls[0]!.slice(0, 4));
+  expect(screen.queryByText("Endpoint observed serving the trstctl replacement")).toBeNull();
+  const undone = { ...wave, status: "rolled_back", rollback_reason: "Return to existing issuer" };
+  mocks.rollbackSwitchingWave.mockImplementation(async () => {
+    mocks.listSwitchingWaves.mockResolvedValue({ items: [undone] });
+    return undone;
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Return renewal to the previous system" }));
+  fireEvent.change(screen.getByLabelText("Reason for returning renewal"), { target: { value: "Return to existing issuer" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm return of renewal" }));
+  expect(await screen.findByText("Renewal returned to the previous system")).toBeVisible();
+  expect(mocks.rollbackSwitchingWave).toHaveBeenCalledWith(
+    "wave-id",
+    { reason: "Return to existing issuer" },
+    expect.any(String),
+    manager,
+    expect.any(AbortSignal),
+  );
+});
+
+it("keeps an excluded row with its existing system and prevents applying an empty handoff", async () => {
+  setupHandoff();
+  mocks.previewSwitchingWave.mockResolvedValue({
+    ...handoffPreview,
+    rows: [],
+    stop_renewing: [],
+    excluded: [{ row_number: 1, reason: "This CA requires whole days." }],
+  });
+  render(handoffView());
+  expect(await openHandoffReview()).toBeDisabled();
+  expect(screen.getByText(/This CA requires whole days/)).toBeVisible();
+  expect(mocks.cutOverSwitchingWave).not.toHaveBeenCalled();
+});
+
+it("requires matching target evidence from after cutover before calling a replacement served", async () => {
+  setupHandoff();
+  const cutover = { ...wave, created_at: "2026-12-11T10:00:00Z", rows: [{ ...wave.rows[0]!, watch_status: "serves_trstctl" }] };
+  mocks.listSwitchingWaves.mockResolvedValue({ items: [cutover] });
+  const observation = {
+    row_number: 1,
+    outcome: "mapped",
+    common_name: "app.example",
+    gaps: [],
+    watch_endpoint: "app.example:443",
+    served_fingerprint_sha256: "new-fp",
+    watched_at: "2026-12-11T09:00:00Z",
+  };
+  mocks.switchingImportRows.mockResolvedValue({ items: [observation], next_after: "" });
+  render(view({ ...operator, permissions: ["certs:read"] }, "/certificates?import=" + id));
+  expect(await screen.findByText(observation.watched_at)).toBeVisible();
+  expect(screen.queryByText("Endpoint observed serving the trstctl replacement")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Return renewal to the previous system" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Hand off certificate renewal" })).toBeNull();
+  const later = { ...observation, watched_at: "2026-12-11T11:00:00Z", served_fingerprint_sha256: "different-fp" };
+  mocks.switchingImportRows.mockResolvedValue({ items: [later], next_after: "" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh handoff receipts" }));
+  expect(await screen.findByText("different-fp")).toBeVisible();
+  expect(screen.queryByText("Endpoint observed serving the trstctl replacement")).toBeNull();
+  mocks.switchingImportRows.mockResolvedValue({ items: [{ ...later, served_fingerprint_sha256: "new-fp" }], next_after: "" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh handoff receipts" }));
+  expect(await screen.findByText("Endpoint observed serving the trstctl replacement")).toBeVisible();
+});
+
+it("returns to review after a changed policy and never silently submits a different issuer", async () => {
+  setupHandoff();
+  mocks.cutOverSwitchingWave.mockRejectedValue(new ApiError(409, JSON.stringify({ detail: "The reviewed policy changed. Preview again." })));
+  render(handoffView());
+  fireEvent.click(await openHandoffReview());
+  expect(await screen.findByText("The reviewed policy changed. Preview again.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry reviewed handoff" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Hand off certificate renewal" })).toBeEnabled();
+  expect(mocks.cutOverSwitchingWave).toHaveBeenCalledTimes(1);
 });

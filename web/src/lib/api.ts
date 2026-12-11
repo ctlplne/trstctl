@@ -2507,6 +2507,11 @@ export interface Api {
   listSwitchingImports: typeof certificateImports.listSwitchingImports;
   getSwitchingImport: typeof certificateImports.getSwitchingImport;
   switchingImportRows: typeof certificateImports.switchingImportRows;
+  previewSwitchingWave: typeof certificateImports.previewSwitchingWave;
+  cutOverSwitchingWave: typeof certificateImports.cutOverSwitchingWave;
+  listSwitchingWaves: typeof certificateImports.listSwitchingWaves;
+  rollbackSwitchingWave: typeof certificateImports.rollbackSwitchingWave;
+  resumeSwitchingWave: typeof certificateImports.resumeSwitchingWave;
   recoverCertificateDER: typeof certificateBytes.recoverCertificateDER;
   /** A131: a certificate's device-bound custody evidence, complete for offline re-verification. */
   certificateKeyAttestation(id: string): Promise<CertificateKeyAttestation>;
@@ -2524,7 +2529,7 @@ export interface Api {
   createIssuer(input: IssuerRequest): Promise<Issuer>;
   protocolProfileStatus(): Promise<ProtocolProfileStatus>;
   activateProtocolProfile(): Promise<ProtocolProfileStatus>;
-  externalCAs(): Promise<ExternalCA[]>;
+  externalCAs(init?: Pick<RequestInit, "headers" | "signal">): Promise<ExternalCA[]>;
   issueExternalCA(id: string, input: ExternalCAIssueRequest): Promise<ExternalCAIssuedCertificate>;
   /** N1-L1: issuances an AD CS authority holds for a CA manager's approval. */
   externalCAHeldIssues(id: string): Promise<ExternalCAHeldIssue[]>;
@@ -2636,7 +2641,7 @@ export interface Api {
   /** M3-L4: replace an AWS IAM user key with a dynamic-secret role; IAM sets the key Inactive. */
   replaceCloudAccessKey(id: string, input: CloudKeyReplaceRequest): Promise<CloudKeyActionResult>;
   connectorCatalog(options?: { limit?: number; cursor?: string }): Promise<ConnectorCatalog>;
-  connectorTargets(): Promise<DeploymentTargetList>;
+  connectorTargets(init?: Pick<RequestInit, "headers" | "signal">): Promise<DeploymentTargetList>;
   createConnectorTarget(input: DeploymentTargetRequest): Promise<DeploymentTarget>;
   previewEndpointBinding(input: EndpointBindingPlanRequest): Promise<EndpointBindingPreview>;
   createEndpointBinding(input: EndpointBindingRequest, idempotencyKey?: string): Promise<EndpointBinding>;
@@ -2700,7 +2705,7 @@ export interface Api {
   attachCodeSigningKeyCertificate(keyID: string, chainPEM: string, idempotencyKey?: string): Promise<CodeSigningKeyCertificate>;
   risk(options?: RiskQuery): Promise<CredentialRisk[]>;
   contextualRiskPriorities(): Promise<ContextualRiskPriorities>;
-  profiles(): Promise<Profile[]>;
+  profiles(init?: Pick<RequestInit, "headers" | "signal">): Promise<Profile[]>;
   profileEditApprovals(): Promise<ProfileEditApprovalList>;
   getProfileEditApproval(id: string): Promise<ProfileEditApprovalRecord>;
   approveProfileEditApproval(id: string, options?: SingleOperatorApprovalOptions): Promise<ProfileEditApprovalRecord>;
@@ -2974,7 +2979,7 @@ export interface Api {
   retryACMEDNS01QualificationCleanup(id: string): Promise<ACMEDNS01QualificationRun>;
   revokeAgentCert(id: string, input: AgentCertRevocationRequest): Promise<AgentCertRevocation>;
   caCeremony(id: string): Promise<CAKeyCeremony>;
-  caAuthorities(): Promise<CAAuthorityList>;
+  caAuthorities(init?: Pick<RequestInit, "headers" | "signal">): Promise<CAAuthorityList>;
   edgeSegmentPolicies(): Promise<EdgeSegmentPolicyList>;
   setEdgeSegmentPolicy(id: string, input: EdgeSegmentPolicyInput, idempotencyKey?: string): Promise<EdgeSegmentPolicy>;
   edgeDelegations(): Promise<EdgeDelegationList>;
@@ -3545,7 +3550,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   createIssuer: (input) => mutate<Issuer>("POST", "/api/v1/issuers", input),
   protocolProfileStatus: () => req<ProtocolProfileStatus>("/api/v1/setup/protocols"),
   activateProtocolProfile: () => mutate<ProtocolProfileStatus>("POST", "/api/v1/setup/protocols/activate"),
-  externalCAs: () => req<ExternalCAList>("/api/v1/external-cas").then((r) => r.items ?? []),
+  externalCAs: (init) => req<ExternalCAList>("/api/v1/external-cas", init).then((r) => r.items ?? []),
   issueExternalCA: (id, input) => mutate<ExternalCAIssuedCertificate>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/issue`, input),
   externalCAHeldIssues: (id) => req<ExternalCAHeldIssueList>(`/api/v1/external-cas/${encodeURIComponent(id)}/held-issues`).then((r) => r.items ?? []),
   adcsPendingRequests: (id) => req<ADCSPendingRequests>(`/api/v1/external-cas/${encodeURIComponent(id)}/adcs-requests`),
@@ -3720,7 +3725,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<OAuthProviderActionResult>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/oauth-grant/unblock`, input),
   replaceCloudAccessKey: (id, input) => mutate<CloudKeyActionResult>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/cloud-key/replace`, input),
   connectorCatalog: (options) => req<ConnectorCatalog>("/api/v1/connectors/catalog" + pageQueryString(options)),
-  connectorTargets: () => req<DeploymentTargetList>("/api/v1/connectors/targets"),
+  connectorTargets: (init) => req<DeploymentTargetList>("/api/v1/connectors/targets", init),
   createConnectorTarget: (input) => mutate<DeploymentTarget>("POST", "/api/v1/connectors/targets", input),
   previewEndpointBinding: (input) => postRead<EndpointBindingPreview>("/api/v1/lifecycle/endpoint-bindings/preview", input),
   createEndpointBinding: (input, key) => mutate<EndpointBinding>("POST", "/api/v1/lifecycle/endpoint-bindings", input, key),
@@ -3799,7 +3804,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     ),
   risk: (options) => req<CredentialRiskList>(`/api/v1/risk/credentials${riskQueryString(options)}`).then((r) => r.credentials ?? []),
   contextualRiskPriorities: () => req<ContextualRiskPriorities>("/api/v1/risk/contextual-priorities"),
-  profiles: () => req<{ items: Profile[] }>("/api/v1/profiles").then((r) => r.items ?? []),
+  profiles: (init) => req<{ items: Profile[] }>("/api/v1/profiles", init).then((r) => r.items ?? []),
   profileEditApprovals: () => req<ProfileEditApprovalList>("/api/v1/profiles/approvals"),
   getProfileEditApproval: (id) => req<ProfileEditApprovalRecord>(`/api/v1/profiles/approvals/${encodeURIComponent(id)}`),
   approveProfileEditApproval: (id, options) =>
@@ -4229,7 +4234,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<ACMEDNS01QualificationRun>("POST", `/api/v1/acme/dns-01/qualification-runs/${encodeURIComponent(id)}/retry-cleanup`),
   revokeAgentCert: (id, input) => mutate<AgentCertRevocation>("POST", `/api/v1/agents/${encodeURIComponent(id)}/cert-revocations`, input),
   caCeremony: (id) => req<CAKeyCeremony>(`/api/v1/ca/ceremonies/${encodeURIComponent(id)}`),
-  caAuthorities: () => req<CAAuthorityList>("/api/v1/ca/authorities"),
+  caAuthorities: (init) => req<CAAuthorityList>("/api/v1/ca/authorities", init),
   edgeSegmentPolicies: () => req<EdgeSegmentPolicyList>("/api/v1/edge/segments"),
   setEdgeSegmentPolicy: (id, input, idempotencyKey) =>
     mutate<EdgeSegmentPolicy>("PUT", `/api/v1/edge/segments/${encodeURIComponent(id)}`, input, idempotencyKey),

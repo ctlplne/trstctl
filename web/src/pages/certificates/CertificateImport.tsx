@@ -15,6 +15,7 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 import { isAccessDenied, newIdempotencyKey } from "@/lib/apiTransport";
 import { hasPermission } from "@/lib/access";
 import { liveRefetchInterval, useApiQuery, useQueryClient } from "@/lib/query";
+import { ImportRenewalHandoff } from "./ImportRenewalHandoff";
 
 const fields = [
   "certificate_pem",
@@ -73,7 +74,7 @@ export function CertificateImport({ user }: { user: Me | null | undefined }) {
           selected === "new" ? (
             <ImportStart key={JSON.stringify([...scope, selected])} user={user} scope={scope} select={select} />
           ) : (
-            <ImportResult key={JSON.stringify([...scope, selected])} id={selected} scope={scope} />
+            <ImportResult key={JSON.stringify([...scope, selected])} id={selected} scope={scope} user={user} />
           )
         ) : (
           <p role="alert">{t("certImport.denied")}</p>
@@ -287,7 +288,7 @@ function Rows({ items }: { items: ImportRow[] }) {
   );
 }
 
-function ImportResult({ id, scope }: { id: string; scope: Scope }) {
+function ImportResult({ id, scope, user }: { id: string; scope: Scope; user: Me }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const [cursors, setCursors] = useState([""]);
@@ -349,6 +350,7 @@ function ImportResult({ id, scope }: { id: string; scope: Scope }) {
               </Button>
             )}
           </div>
+          <ImportRenewalHandoff importID={id} user={user} scope={scope} rows={rows.data?.items ?? []} />
         </>
       )}
     </div>

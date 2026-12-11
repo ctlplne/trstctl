@@ -35,3 +35,19 @@ func TestManagedTenantBrowserCannotOmitReviewedAccount(t *testing.T) {
 		t.Fatalf("non-browser caller must retain normal authentication path: %v", err)
 	}
 }
+
+func TestSwitchingHandoffRequiresReviewedAccountToMatch(t *testing.T) {
+	a := New(nil, nil, nil)
+	const tenant = "11111111-1111-4111-8111-111111111111"
+	for _, handler := range []http.HandlerFunc{a.cutOverSwitchingWave, a.resumeSwitchingWave, a.rollbackSwitchingWave} {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/switching/waves/fixture", nil)
+		r = r.WithContext(context.WithValue(r.Context(), principalCtxKey, authz.Principal{Subject: "current-operator", TenantID: tenant}))
+		r.Header.Set("X-Tenant-ID", tenant)
+		r.Header.Set("X-Trstctl-Expected-Subject", "previous-operator")
+		w := httptest.NewRecorder()
+		handler(w, r)
+		if w.Code != http.StatusConflict {
+			t.Fatalf("account changed since review: HTTP %d", w.Code)
+		}
+	}
+}

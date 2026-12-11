@@ -122,6 +122,16 @@ func (a *API) checkManagedTenantReviewedAccount(r *http.Request) error {
 		}
 		return nil
 	}
+	return a.checkReviewedAccount(r)
+}
+
+// checkReviewedAccount binds an account-aware client to the principal that
+// reviewed its request. Authentication still comes from the route middleware.
+func (a *API) checkReviewedAccount(r *http.Request) error {
+	values := r.Header.Values("X-Trstctl-Expected-Subject")
+	if len(values) == 0 {
+		return nil
+	}
 	if len(values) != 1 || values[0] == "" || strings.TrimSpace(r.Header.Get("X-Tenant-ID")) == "" {
 		return errStatus(http.StatusBadRequest, "reviewed account requires X-Tenant-ID and one X-Trstctl-Expected-Subject")
 	}

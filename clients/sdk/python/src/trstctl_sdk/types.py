@@ -18285,6 +18285,7 @@ SwitchingWatchRequest = TypedDict(
 SwitchingWave = TypedDict(
     'SwitchingWave',
     {
+        'can_resume': bool,
         'created_at': str,
         'created_by': str,
         'id': str,
@@ -18292,6 +18293,7 @@ SwitchingWave = TypedDict(
         'issuer': dict[str, Any],
         'issuer_id': str,
         'name': str,
+        'preparing': bool,
         'preview_digest': str,
         'rollback_reason': str,
         'rolled_back_at': str,
@@ -18333,6 +18335,14 @@ SwitchingWaveRequest = TypedDict(
         'issuer': dict[str, Any],
         'issuer_id': str,
         'name': str,
+        'preview_digest': str,
+    },
+    total=False,
+)
+
+SwitchingWaveResumeRequest = TypedDict(
+    'SwitchingWaveResumeRequest',
+    {
         'preview_digest': str,
     },
     total=False,

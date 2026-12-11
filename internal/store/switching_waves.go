@@ -38,25 +38,34 @@ func (s *Store) WithSwitchingWaveLock(ctx context.Context, tenantID string, fn f
 
 // SwitchingWave is one renewal wave.
 type SwitchingWave struct {
-	ID             string
-	ImportID       string
-	Name           string
-	Status         string
-	IssuerID       string
-	Authority      SwitchingWaveAuthority
-	PreviewDigest  string
-	RowsTotal      int
-	CreatedBy      string
-	CreatedAt      time.Time
-	RolledBackAt   *time.Time
-	RolledBackBy   string
-	RollbackReason string
+	ID                  string
+	ImportID            string
+	Name                string
+	Status              string
+	IssuerID            string
+	Authority           SwitchingWaveAuthority
+	ReviewedAssignments []SwitchingWaveAssignment
+	CompletedAt         *time.Time
+	PreviewDigest       string
+	RowsTotal           int
+	CreatedBy           string
+	CreatedAt           time.Time
+	RolledBackAt        *time.Time
+	RolledBackBy        string
+	RollbackReason      string
 }
 
 // SwitchingWaveAuthority names the configured signer chosen at cutover.
 type SwitchingWaveAuthority struct {
 	Source string `json:"source"`
 	ID     string `json:"id"`
+}
+
+// SwitchingWaveAssignment retains the operator's reviewed destination and policy.
+type SwitchingWaveAssignment struct {
+	Row         int    `json:"row_number"`
+	TargetID    string `json:"target_id"`
+	ProfileName string `json:"profile_name,omitempty"`
 }
 
 // SwitchingWaveRow is one row a wave moved to trstctl.
@@ -80,11 +89,11 @@ func (s *Store) ApplySwitchingWaveCutOverTx(ctx context.Context, tx pgx.Tx, tena
 	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO switching_waves (tenant_id, id, import_id, name, status, issuer_id, preview_digest, rows_total,
-		                             created_by, created_at, event_sequence, authority_source, authority_id)
-		VALUES ($1, $2, $3, $4, 'cut_over', $5, $6, $7, $8, $9, $10, $11, $12)
+		                             created_by, created_at, event_sequence, authority_source, authority_id, reviewed_assignments)
+		VALUES ($1, $2, $3, $4, 'cut_over', $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (tenant_id, id) DO NOTHING`,
 		tenantID, wave.ID, wave.ImportID, wave.Name, wave.IssuerID, wave.PreviewDigest, len(rows), wave.CreatedBy,
-		wave.CreatedAt.UTC(), seq, wave.Authority.Source, wave.Authority.ID)
+		wave.CreatedAt.UTC(), seq, wave.Authority.Source, wave.Authority.ID, wave.ReviewedAssignments)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -98,6 +107,17 @@ func (s *Store) ApplySwitchingWaveCutOverTx(ctx context.Context, tx pgx.Tx, tena
 		SELECT $1, $2, $3, r.row_number, r.identity_id::uuid, r.target_id::uuid, r.imported_fingerprint, $5
 		  FROM jsonb_to_recordset($4::jsonb) AS r(row_number integer, identity_id text, target_id text, imported_fingerprint text)
 		ON CONFLICT (tenant_id, wave_id, row_number) DO NOTHING`, tenantID, wave.ID, wave.ImportID, batch, seq)
+	return err
+}
+
+// ApplySwitchingWaveCompletedTx records that every reviewed assignment finished preparation.
+func (s *Store) ApplySwitchingWaveCompletedTx(ctx context.Context, tx pgx.Tx, tenantID, waveID string, at time.Time, sequence uint64) error {
+	seq, err := switchingSequence(sequence)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE switching_waves SET handoff_completed_at=$3,event_sequence=$4 WHERE tenant_id=$1 AND id=$2
+        AND reviewed_assignments IS NOT NULL AND handoff_completed_at IS NULL AND status='cut_over'`, tenantID, waveID, at.UTC(), seq)
 	return err
 }
 
@@ -148,12 +168,12 @@ func (s *Store) IdentitiesWithIssuanceOrRenewalInFlight(ctx context.Context, ten
 }
 
 const switchingWaveColumns = `id::text, import_id::text, name, status, issuer_id, preview_digest, rows_total,
-	created_by, created_at, rolled_back_at, rolled_back_by, rollback_reason, authority_source, authority_id`
+	created_by, created_at, rolled_back_at, rolled_back_by, rollback_reason, authority_source, authority_id, reviewed_assignments, handoff_completed_at`
 
 func scanSwitchingWave(row pgx.Row) (SwitchingWave, error) {
 	var w SwitchingWave
 	err := row.Scan(&w.ID, &w.ImportID, &w.Name, &w.Status, &w.IssuerID, &w.PreviewDigest, &w.RowsTotal, &w.CreatedBy,
-		&w.CreatedAt, &w.RolledBackAt, &w.RolledBackBy, &w.RollbackReason, &w.Authority.Source, &w.Authority.ID)
+		&w.CreatedAt, &w.RolledBackAt, &w.RolledBackBy, &w.RollbackReason, &w.Authority.Source, &w.Authority.ID, &w.ReviewedAssignments, &w.CompletedAt)
 	return w, err
 }
 

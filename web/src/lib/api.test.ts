@@ -696,7 +696,24 @@ describe("exported API surface census", () => {
     // Execute them too; do not weaken AbortSignal validation or skip the census.
     const signal = new AbortController().signal;
     const tenantId = "11111111-1111-4111-8111-111111111111";
+    const roster = { headers: { "X-Tenant-ID": tenantId }, signal };
+    const handoff = { name: "Reviewed handoff", assignments: [{ row_number: 1, target_id: "dest" }], issuer: { source: "external", id: "chosen" } };
     const readInputs: Record<string, unknown[]> = {
+      profiles: [roster],
+      caAuthorities: [roster],
+      externalCAs: [roster],
+      connectorTargets: [roster],
+      listSwitchingWaves: ["certificate/id", tenantId, signal],
+      previewSwitchingWave: ["certificate/id", handoff, tenantId, signal],
+      cutOverSwitchingWave: [
+        "certificate/id",
+        { ...handoff, preview_digest: "reviewed" },
+        "handoff-key",
+        { tenant_id: tenantId, subject: "operator/name" },
+        signal,
+      ],
+      resumeSwitchingWave: ["wave/id", { preview_digest: "reviewed" }, "continue-key", { tenant_id: tenantId, subject: "operator/name" }, signal],
+      rollbackSwitchingWave: ["wave/id", { reason: "Return renewal" }, "rollback-key", { tenant_id: tenantId, subject: "operator/name" }, signal],
       getSwitchingImport: ["certificate/id", tenantId, signal],
       switchingImportRows: ["certificate/id", "25", tenantId, signal],
       listSwitchingImports: [tenantId, signal],
@@ -728,6 +745,7 @@ describe("exported API surface census", () => {
     const readOnlyPosts = new Set([
       // Computes the column mapping against current inventory. Apply is a separate POST.
       "/api/v1/switching/imports/preview",
+      "/api/v1/switching/imports/certificate%2Fid/waves/preview",
       // H2: assess enumerates what a migration WOULD touch and writes nothing.
       // It is a POST only because the plan travels as a body; requiring an
       // idempotency key would imply a side effect it does not have.
@@ -894,6 +912,30 @@ describe("exported API surface census", () => {
         headers?.Authorization == null &&
         headers?.["Content-Type"] === "application/x-pki-message";
       if (url.split("?")[0].startsWith("/api/v1/switching/imports")) expect(headers?.["X-Tenant-ID"]).toBe(tenantId);
+      if (method === "POST" && url === "/api/v1/switching/imports/certificate%2Fid/waves/preview") {
+        expect(headers?.["X-CSRF-Token"]).toBe("csrf-census");
+        expect(headers?.["Idempotency-Key"]).toBeUndefined();
+        expect(JSON.parse(String(init?.body))).toEqual(handoff);
+      }
+      if (method === "POST" && (url.endsWith("/certificate%2Fid/waves") || url.startsWith("/api/v1/switching/waves/"))) {
+        expect(headers?.["X-Trstctl-Expected-Subject"]).toBe("operator%2Fname");
+      }
+      if (method === "POST" && url === "/api/v1/switching/imports/certificate%2Fid/waves") {
+        expect(headers?.["Idempotency-Key"]).toBe("handoff-key");
+        expect(JSON.parse(String(init?.body))).toEqual({ ...handoff, preview_digest: "reviewed" });
+      }
+      if (method === "POST" && url === "/api/v1/switching/waves/wave%2Fid/resume") {
+        expect(headers?.["X-Tenant-ID"]).toBe(tenantId);
+        expect(headers?.["X-CSRF-Token"]).toBe("csrf-census");
+        expect(headers?.["Idempotency-Key"]).toBe("continue-key");
+        expect(init?.signal).toBe(signal);
+        expect(JSON.parse(String(init?.body))).toEqual({ preview_digest: "reviewed" });
+      }
+      if (method === "POST" && url === "/api/v1/switching/waves/wave%2Fid/rollback") {
+        expect(headers?.["X-Tenant-ID"]).toBe(tenantId);
+        expect(headers?.["Idempotency-Key"]).toBe("rollback-key");
+        expect(JSON.parse(String(init?.body))).toEqual({ reason: "Return renewal" });
+      }
       if (method === "POST" && url === "/api/v1/switching/imports/preview") {
         expect(headers?.["X-CSRF-Token"]).toBe("csrf-census");
         expect(headers?.["Idempotency-Key"]).toBeUndefined();

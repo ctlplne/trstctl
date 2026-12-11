@@ -1,5 +1,17 @@
 import { req } from "./apiTransport";
-import type { SwitchingImport, SwitchingImportList, SwitchingImportPreview, SwitchingImportRequest, SwitchingImportRowList } from "./api-types.gen";
+import type {
+  SwitchingImport,
+  SwitchingImportList,
+  SwitchingImportPreview,
+  SwitchingImportRequest,
+  SwitchingImportRowList,
+  SwitchingWave,
+  SwitchingWaveList,
+  SwitchingWavePreview,
+  SwitchingWaveRequest,
+  SwitchingWaveResumeRequest,
+  SwitchingWaveRollbackRequest,
+} from "./api-types.gen";
 
 // Bind each request to the tenant that opened the form. The server rejects
 // the header if another tab has since replaced the session cookie.
@@ -35,4 +47,52 @@ export function switchingImportRows(id: string, after: string, tenantID: string,
   const params = new URLSearchParams({ limit: "25" });
   if (after) params.set("after", after);
   return req<SwitchingImportRowList>(imports + "/" + encodeURIComponent(id) + "/rows?" + params, { headers: { "X-Tenant-ID": tenantID }, signal });
+}
+
+type ReviewedAccount = { tenant_id: string; subject: string };
+
+const waves = (importID: string) => imports + "/" + encodeURIComponent(importID) + "/waves";
+
+function wavePost(
+  input: SwitchingWaveRequest | SwitchingWaveRollbackRequest | SwitchingWaveResumeRequest,
+  tenantID: string,
+  signal?: AbortSignal,
+  retry?: { key: string; subject: string },
+): RequestInit {
+  return {
+    method: "POST",
+    headers: {
+      "X-Tenant-ID": tenantID,
+      "Content-Type": "application/json",
+      ...(retry ? { "Idempotency-Key": retry.key, "X-Trstctl-Expected-Subject": encodeURIComponent(retry.subject) } : {}),
+    },
+    body: JSON.stringify(input),
+    signal,
+  };
+}
+
+export function previewSwitchingWave(importID: string, input: SwitchingWaveRequest, tenantID: string, signal?: AbortSignal) {
+  return req<SwitchingWavePreview>(waves(importID) + "/preview", wavePost(input, tenantID, signal));
+}
+
+export function cutOverSwitchingWave(importID: string, input: SwitchingWaveRequest, key: string, account: ReviewedAccount, signal?: AbortSignal) {
+  return req<SwitchingWave>(waves(importID), wavePost(input, account.tenant_id, signal, { key, subject: account.subject }));
+}
+
+export function listSwitchingWaves(importID: string, tenantID: string, signal?: AbortSignal) {
+  return req<SwitchingWaveList>(waves(importID), { headers: { "X-Tenant-ID": tenantID }, signal });
+}
+
+export function rollbackSwitchingWave(id: string, input: SwitchingWaveRollbackRequest, key: string, account: ReviewedAccount, signal?: AbortSignal) {
+  return req<SwitchingWave>(
+    "/api/v1/switching/waves/" + encodeURIComponent(id) + "/rollback",
+    wavePost(input, account.tenant_id, signal, { key, subject: account.subject }),
+  );
+}
+
+export function resumeSwitchingWave(id: string, input: SwitchingWaveResumeRequest, key: string, account: ReviewedAccount, signal?: AbortSignal) {
+  return req<SwitchingWave>(
+    "/api/v1/switching/waves/" + encodeURIComponent(id) + "/resume",
+    wavePost(input, account.tenant_id, signal, { key, subject: account.subject }),
+  );
 }

@@ -112,6 +112,7 @@
                 "cutOverSwitchingWave",
                 "listSwitchingWaves",
                 "getSwitchingWave",
+                "resumeSwitchingWave",
                 "rollbackSwitchingWave"
             ],
             "api_na": "",
@@ -136,6 +137,7 @@
                 "switching waves cut-over",
                 "switching waves list",
                 "switching waves get",
+                "switching waves resume",
                 "switching waves rollback"
             ],
             "cli_na": "",

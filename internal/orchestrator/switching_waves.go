@@ -38,6 +38,17 @@ func (o *Orchestrator) RecordSwitchingWaveCutOver(ctx context.Context, tenantID 
 		projections.SwitchingWaveCutOverAtAuthority{SwitchingWaveCutOver: wave, Authority: *authority})
 }
 
+// RecordReviewedSwitchingWave records the exact rows a fresh operator session can resume.
+func (o *Orchestrator) RecordReviewedSwitchingWave(ctx context.Context, tenantID string, wave projections.SwitchingWaveCutOverWithReview) error {
+	return o.emitSwitchingVersion(ctx, tenantID, switchingEventID(wave.WaveID, "cut_over"),
+		projections.EventSwitchingWaveCutOver, projections.SwitchingWaveReviewVersion, wave)
+}
+
+// RecordSwitchingWaveCompleted makes later retries read the finished receipt, including after a restart.
+func (o *Orchestrator) RecordSwitchingWaveCompleted(ctx context.Context, tenantID, waveID string) error {
+	return o.emitSwitching(ctx, tenantID, switchingEventID(waveID, "completed"), projections.EventSwitchingWaveCompleted, projections.SwitchingWaveCompleted{WaveID: waveID})
+}
+
 // RecordSwitchingWaveRolledBack records that a wave's rows are watch-only again.
 func (o *Orchestrator) RecordSwitchingWaveRolledBack(ctx context.Context, tenantID string, rolled projections.SwitchingWaveRolledBack) error {
 	return o.emitSwitching(ctx, tenantID, switchingEventID(rolled.WaveID, "rolled_back"), projections.EventSwitchingWaveRolledBack, rolled)

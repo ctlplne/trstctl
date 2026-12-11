@@ -27,7 +27,7 @@ import (
 // The buyer brings a public certificate from another manager. Inspect the
 // receiving provider after each issuance, including two scheduled renewals.
 func TestImportedWaveRenewsAtSelectedExternalAuthority(t *testing.T) {
-	for _, path := range []string{"fresh cutover", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy"} {
+	for _, path := range []string{"fresh cutover", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover"} {
 		t.Run(path, func(t *testing.T) { verifyImportedAuthority(t, path) })
 	}
 }
@@ -50,8 +50,9 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	}
 	reg := connector.NewRegistry(func(string) connector.Ops { return connector.NewHTTPOps(target.Client()) })
 	reg.Register(acm.New("us-east-1", acm.Credentials{AccessKeyID: "test-access", SecretAccessKey: []byte("test-fixture")}, acm.WithEndpoint(target.URL())))
+	withProfile := path == "reviewed issuance policy" || path == "resume in a new browser"
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
-		d.RequireApproval = path == "reviewed issuance policy"
+		d.RequireApproval = withProfile
 		d.LifecycleRenewBefore = 31 * 24 * time.Hour
 		d.ConnectorRegistry = reg
 		d.ExternalCAs = []ExternalCA{{ID: authority, Type: "digicert", Name: "Orders CA",
@@ -90,6 +91,48 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	waves := imports + "/" + batch["id"].(string) + "/waves"
 	cutover := map[string]any{"name": "Orders cutover", "issuer": map[string]string{"source": "external", "id": authority},
 		"assignments": []map[string]any{{"row_number": 1, "target_id": dest["id"]}}}
+	if path == "review key generation before cutover" {
+		setPolicy := func(enabled bool, key string) {
+			t.Helper()
+			code, raw := doBearer(t, h.ts, http.MethodPut, "/api/v1/tenant/key-generation", token, key,
+				map[string]any{"enabled": enabled, "reason": "Review where the replacement key for Orders can be generated"})
+			if code != http.StatusOK {
+				t.Fatalf("key generation policy: HTTP %d %s", code, raw)
+			}
+		}
+		setPolicy(true, "allow-orders-key")
+		allowed := post(waves+"/preview", "", cutover)
+		eligible := allowed["rows"].([]any)
+		if len(eligible) != 1 || eligible[0].(map[string]any)["key_origin"] != "control_plane" {
+			t.Fatalf("expected the cloud destination to identify the control plane as its key generator: %v", eligible)
+		}
+		setPolicy(false, "restrict-orders-key")
+		blocked := post(waves+"/preview", "", cutover)
+		excluded := blocked["excluded"].([]any)
+		if len(excluded) != 1 || excluded[0].(map[string]any)["code"] != "control_plane_keygen_off" ||
+			len(blocked["rows"].([]any)) != 0 || len(blocked["stop_renewing"].([]any)) != 0 {
+			t.Fatalf("cloud destination promised a replacement despite the key policy: %v", blocked)
+		}
+		cutover["preview_digest"] = allowed["digest"]
+		if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "blocked-orders-handoff", cutover); code != http.StatusConflict {
+			t.Fatalf("preview made before policy change returned HTTP %d", code)
+		}
+		if saved, err := h.store.ListSwitchingWaves(ctx, h.tenant, batch["id"].(string)); err != nil || len(saved) != 0 {
+			t.Fatalf("blocked transfer reserved a wave: %d, %v", len(saved), err)
+		}
+		host := post("/api/v1/connectors/targets", "orders-host", map[string]any{
+			"name": "Orders on an enrolled host", "connector": "nginx", "enabled": true,
+			"config": map[string]any{"executor": "agent", "required_agent_role": "host", "required_agent_id": seedDestinationHost(t, h.store, h.tenant),
+				"cert_path": "/app/tls/orders.crt", "key_path": "/app/tls/orders.key", "verify_address": "127.0.0.1:8443", "verify_server_name": hostname},
+		})
+		hostPlan := post(waves+"/preview", "", map[string]any{"name": cutover["name"], "issuer": cutover["issuer"],
+			"assignments": []map[string]any{{"row_number": 1, "target_id": host["id"]}}})
+		hostRows := hostPlan["rows"].([]any)
+		if len(hostRows) != 1 || hostRows[0].(map[string]any)["key_origin"] != "host_agent" || len(hostPlan["excluded"].([]any)) != 0 {
+			t.Fatalf("an enrolled host must remain eligible to generate its own key with control-plane key generation disabled: %v", hostPlan)
+		}
+		setPolicy(true, "allow-reviewed-orders-key")
+	}
 	checkReceiptIssuer := func(receipt map[string]any) {
 		t.Helper()
 		issuer, ok := receipt["issuer"].(map[string]any)
@@ -98,7 +141,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		}
 	}
 	waveKey := "orders-cutover"
-	if path == "reviewed issuance policy" {
+	if withProfile {
 		const profile = "orders-short"
 		post("/api/v1/profiles", "orders-subday", map[string]any{"name": "six-hours", "spec": map[string]any{"max_validity": "6h"}})
 		cutover["assignments"].([]map[string]any)[0]["profile_name"] = "six-hours"
@@ -132,16 +175,49 @@ func verifyImportedAuthority(t *testing.T, path string) {
 			t.Fatalf("fresh preview did not show the new policy: %v", row)
 		}
 		cutover["preview_digest"] = plan["digest"]
-		if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "endpoint-authority-attempt", cutover); code != http.StatusForbidden {
+		waveKey = "endpoint-authority-attempt"
+		if path == "resume in a new browser" {
+			waveKey = "original-browser-request"
+		}
+		if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, waveKey, cutover); code != http.StatusForbidden {
 			t.Fatalf("initial cutover requiring approval: HTTP %d", code)
 		}
-		proveEndpointApprovalContinuation(t, h, token, cutover, waves, http.StatusCreated, false)
+		if path == "resume in a new browser" {
+			// Only the service survived. A new session has the public import receipt
+			// and the current operator identity, but no original request or retry key.
+			if err := h.srv.proj.Rebuild(ctx, h.log); err != nil {
+				t.Fatal(err)
+			}
+			token = seedScopedTokenSubject(t, h.store, h.tenant, "import-operator", "*")
+			code, raw := doBearer(t, h.ts, http.MethodGet, waves, token, "", nil)
+			var listed struct {
+				Items []struct {
+					ID        string
+					Digest    string `json:"preview_digest"`
+					CanResume bool   `json:"can_resume"`
+				}
+			}
+			if err := json.Unmarshal(raw, &listed); err != nil || code != http.StatusOK || len(listed.Items) != 1 || !listed.Items[0].CanResume || listed.Items[0].Digest != plan["digest"] {
+				t.Fatalf("new operator session cannot recover its exact requested handoff: HTTP %d, listed %+v, err %v", code, listed, err)
+			}
+			resume := "/api/v1/switching/waves/" + listed.Items[0].ID + "/resume"
+			body := map[string]any{"preview_digest": listed.Items[0].Digest}
+			colleague := seedScopedTokenSubject(t, h.store, h.tenant, "second-operator", "*")
+			if code, _ := doBearer(t, h.ts, http.MethodPost, resume, colleague, "colleague-resume", body); code != http.StatusForbidden {
+				t.Fatalf("another operator's resume returned %d", code)
+			}
+			if code, _ := doBearer(t, h.ts, http.MethodPost, resume, token, "changed-review", map[string]string{"preview_digest": "different"}); code != http.StatusConflict {
+				t.Fatalf("different reviewed digest returned %d", code)
+			}
+			proveEndpointApprovalContinuation(t, h, token, body, resume, http.StatusOK, false)
+		} else {
+			proveEndpointApprovalContinuation(t, h, token, cutover, waves, http.StatusCreated, false)
+		}
 		id := orchestrator.SwitchingRowIdentityID(h.tenant, batch["id"].(string), 1)
 		requirement, err := h.srv.orch.ProfileApprovalRequirement(ctx, h.tenant, id)
 		if err != nil || requirement.ProfileName != profile || requirement.ProfileVersion != 2 || requirement.EffectiveTTLSeconds != 36*3600 {
 			t.Fatalf("approved identity lost its reviewed certificate policy: %+v %v", requirement, err)
 		}
-		waveKey = "endpoint-authority-attempt"
 	} else {
 		plan := post(waves+"/preview", "", cutover)
 		checkReceiptIssuer(plan)
@@ -200,12 +276,23 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		t.Fatalf("cutover recorded %d rows", len(rows))
 	}
 	identityID := rows[0].(map[string]any)["identity_id"].(string)
-	if path == "reviewed issuance policy" {
+	if withProfile {
 		// An approved command is already queued under v2. A later profile
 		// edit must not silently change that command at the external CA.
 		post("/api/v1/profiles", "later-orders-policy", map[string]any{"name": "orders-short", "spec": map[string]any{
 			"max_validity": "36h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"another.example.test"},
 		}})
+	}
+	if path == "resume in a new browser" {
+		head, err := h.log.LastSequence(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt := post("/api/v1/switching/waves/"+wave["id"].(string)+"/resume", "fresh-session-after-finish", map[string]any{"preview_digest": wave["preview_digest"]})
+		last, err := h.log.LastSequence(ctx)
+		if err != nil || last != head || receipt["id"] != wave["id"] || receipt["can_resume"] == true {
+			t.Fatalf("finished handoff replay appended work or reopened the request: %d -> %d, err %v", head, last, err)
+		}
 	}
 	seen := map[string]bool{imported.SHA256Fingerprint: true}
 	for round := 0; round < 3; round++ {
@@ -225,7 +312,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		if !ok || err != nil || leaf.SHA256Fingerprint != view.Certificate.Fingerprint || seen[leaf.SHA256Fingerprint] {
 			t.Fatalf("round %d: provider has the expected new leaf=%t issuer=%q fingerprint=%q err=%v", round, ok, leaf.Issuer, leaf.SHA256Fingerprint, err)
 		}
-		if path == "reviewed issuance policy" {
+		if withProfile {
 			version, count := 2, 1
 			if round > 0 {
 				version, count = 4, round
@@ -251,7 +338,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 			t.Fatalf("round %d: receiving provider's leaf does not verify against the selected issuer: %v", round, err)
 		}
 		seen[leaf.SHA256Fingerprint] = true
-		if path == "reviewed issuance policy" && round == 0 {
+		if withProfile && round == 0 {
 			// Future renewals use the identity's current policy. Restore the
 			// approved DNS scope in v4 before starting those renewals.
 			post("/api/v1/profiles", "renewable-orders-policy", map[string]any{"name": "orders-short", "spec": map[string]any{
@@ -269,7 +356,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	after, err := h.store.GetSwitchingWave(ctx, h.tenant, wave["id"].(string))
-	if err != nil || after.Authority.Source != "external" || after.Authority.ID != authority {
+	if err != nil || after.Authority.Source != "external" || after.Authority.ID != authority || (path == "resume in a new browser" && (len(after.ReviewedAssignments) != 1 || after.CompletedAt == nil)) {
 		t.Fatalf("rebuilt wave authority=%+v err=%v", after.Authority, err)
 	}
 }
