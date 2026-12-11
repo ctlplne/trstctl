@@ -39,6 +39,18 @@ command).
 
 The release workflow packages four executables together so the control plane can start its sibling signer and agent. Choose Linux or macOS on Intel/AMD64 or ARM64. Windows has separate agent MSI and CLI downloads. On macOS these archives have GitHub build provenance and are not Apple-notarized.
 
+**Install the latest published bundle** under your own account. The installer uses Bash, curl, tar and the system SHA-256 utility. It obtains the pinned verifier automatically.
+
+```bash
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/d3fd588a33d0b69ca9277804dbf735f575ff4ee7/scripts/install-standalone.sh) && bash -c "$installer"
+```
+
+The installer verifies the archive, software inventory and checksum file against the signed build record for the requested trstctl tag. It then runs each executable's version check and switches the `bin` link to the complete release. If verification fails, the previous installation stays active. The binaries live in `$HOME/.local/share/trstctl/bin`. Set `BIN="$HOME/.local/share/trstctl/bin"` and continue to [bare-binary first boot](getting-started.md#bare-binary-first-boot).
+
+Each [release page](https://github.com/ctlplne/trstctl/releases/latest) has download links and an install command for that exact version when its binary assets are published. To choose another installation root, export `TRSTCTL_INSTALL_DIR` with an absolute directory owned by your account. To check files already downloaded from a release, set `TRSTCTL_RELEASE_DIR` to their directory and pass the exact tag to the installer. The signature and checksum checks also run on staged files.
+
+#### Manual verification and extraction
+
 Use `curl`, `jq` and the [SLSA verifier](supply-chain.md#signed-reproducible-releases) on your installation host. The public downloads work without a GitHub account. These commands find the latest published version, check that the archive and verification files are available, and verify them before extraction.
 
 ```bash

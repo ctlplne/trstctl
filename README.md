@@ -23,6 +23,7 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 
 <p align="center">
 <a href="#the-60-second-version">60-second version</a> ·
+<a href="https://github.com/ctlplne/trstctl/releases/latest">Download binaries</a> ·
 <a href="#why-trstctl">Why</a> ·
 <a href="#what-it-answers">What it answers</a> ·
 <a href="#capabilities">Capabilities</a> ·
@@ -255,7 +256,13 @@ the architecture linter in CI.
 
 ## Try it
 
-For a release with binary assets, [download and verify the standalone bundle](docs/install.md#download-the-standalone-bundle). It contains the control plane, signer, agent, and CLI for Linux or macOS. A release page showing only GitHub’s source archives requires a source build.
+On Linux or macOS, install the four programs from the latest published release under your own account. This command downloads the installer from a fixed source revision. The installer checks the signed build record and checksums before it activates the bundle.
+
+```bash
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/d3fd588a33d0b69ca9277804dbf735f575ff4ee7/scripts/install-standalone.sh) && bash -c "$installer"
+```
+
+Set `BIN="$HOME/.local/share/trstctl/bin"` and follow [bare-binary first boot](docs/getting-started.md#bare-binary-first-boot) to claim the administrator account and issue your first certificate. You can also [download the files yourself](docs/install.md#download-the-standalone-bundle). If the release page lists only source archives, use the Compose path below.
 
 To issue your own first certificate with Docker Compose, clone the repository and start the blank evaluation. Docker builds the binaries and console inside containers. The control plane, PostgreSQL and NATS run together on your workstation.
 

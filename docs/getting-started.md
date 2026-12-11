@@ -239,7 +239,7 @@ stops and names the manual command. An external signer is never provisioned
 this way. Set `TRSTCTL_SIGNER_AUTO_TRUST=off` to keep the manual step. This path
 is for **evaluation only**.
 
-From the directory where you extracted the verified archive, set `BIN="$PWD"`.
+After a one-line install, set `BIN="$HOME/.local/share/trstctl/bin"` (or `BIN="$TRSTCTL_INSTALL_DIR/bin"` for a custom directory). If you extracted the verified archive yourself, set `BIN="$PWD"` from its directory.
 If you are building from source, run `make build` in the repository root and
 set `BIN="$PWD/bin"` in that shell. Keep the control plane and signer together.
 Then start from a new directory under your own account.
