@@ -34,13 +34,14 @@ const fields = [
   "renewal_managed",
   "renewal_window_days",
   "cutover_approval_required",
+  "certificate_status",
   "source_policy",
   "source_ca_account",
   "source_deployment_target",
   "key_algorithm",
   "endpoints",
 ] as const;
-const outcomes = ["mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired"] as const;
+const outcomes = ["mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired", "withheld"] as const;
 type ImportRow = SwitchingImportPreview["items"][number] | SwitchingImportRowList["items"][number];
 type Review = { request: SwitchingImportRequest; preview: SwitchingImportPreview; key: string };
 type AccountOrder = Pick<NonNullable<SwitchingImportRequest["account_order"]>, "run_id" | "order_id" | "fingerprint">;

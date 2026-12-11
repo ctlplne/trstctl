@@ -1,1 +1,0 @@
-import{h as s,t}from"./schemas-D34o_wFO.js";function r(r){return s(t,r)}export{r as t};

@@ -13119,7 +13119,7 @@ export interface SwitchingImportPreview {
   folders: { conflicts?: string[]; folder: string; key_algorithm?: string; profile: string; renewal_window_days?: number; rows: number }[];
   format: string;
   gap_counts: Record<string, unknown>;
-  items: ({ application?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints?: string[]; fingerprint_sha256?: string; folder?: string; gaps?: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; known_certificate_id?: string; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired"; owner_email?: string; owner_id?: string; owner_name?: string; reason?: string; renewal_window_days?: number; row: number; sans?: string[]; serial?: string; source_route?: SwitchingSourceRoute; unmapped_columns?: string[]; unmapped_count?: number })[];
+  items: ({ application?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints?: string[]; fingerprint_sha256?: string; folder?: string; gaps?: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; known_certificate_id?: string; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired" | "withheld"; owner_email?: string; owner_id?: string; owner_name?: string; reason?: string; renewal_window_days?: number; row: number; sans?: string[]; serial?: string; source_route?: SwitchingSourceRoute; unmapped_columns?: string[]; unmapped_count?: number })[];
   items_truncated: boolean;
   known: number;
   owners: { application?: string; create: boolean; email: string; name?: string; owner_id?: string; rows: number }[];
@@ -13136,7 +13136,7 @@ export interface SwitchingImportRequest {
 }
 
 export interface SwitchingImportRowList {
-  items: ({ application?: string; applied_at?: string; certificate_id?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints: string[]; fingerprint_sha256?: string; folder?: string; gaps: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; linked: boolean; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired"; owner_email?: string; owner_id?: string; profile?: string; reason?: string; row_number: number; sans: string[]; serial?: string; served_fingerprint_sha256?: string; source_route?: SwitchingSourceRoute; watch_detail?: string; watch_endpoint?: string; watch_status?: "matched" | "serves_other" | "unreachable" | "no_endpoint" | "serves_trstctl" | "renewed_by_other_product"; watched_at?: string })[];
+  items: ({ application?: string; applied_at?: string; certificate_id?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints: string[]; fingerprint_sha256?: string; folder?: string; gaps: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; linked: boolean; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired" | "withheld"; owner_email?: string; owner_id?: string; profile?: string; reason?: string; row_number: number; sans: string[]; serial?: string; served_fingerprint_sha256?: string; source_route?: SwitchingSourceRoute; watch_detail?: string; watch_endpoint?: string; watch_status?: "matched" | "serves_other" | "unreachable" | "no_endpoint" | "serves_trstctl" | "renewed_by_other_product"; watched_at?: string })[];
   next_after: string;
 }
 

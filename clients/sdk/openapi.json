@@ -62501,7 +62501,8 @@
                     "mapped_with_gaps",
                     "duplicate",
                     "unparseable",
-                    "expired"
+                    "expired",
+                    "withheld"
                   ],
                   "type": "string"
                 },
@@ -62733,7 +62734,8 @@
                     "mapped_with_gaps",
                     "duplicate",
                     "unparseable",
-                    "expired"
+                    "expired",
+                    "withheld"
                   ],
                   "type": "string"
                 },
@@ -119933,7 +119935,7 @@
             }
           },
           {
-            "description": "only rows with this outcome (mapped, mapped_with_gaps, duplicate, unparseable, expired)",
+            "description": "only rows with this outcome (mapped, mapped_with_gaps, duplicate, unparseable, expired, withheld)",
             "in": "query",
             "name": "outcome",
             "schema": {

@@ -32,7 +32,7 @@ const Format = "trstctl.switching-export/v1"
 
 // Fields are the canonical fields an export row may carry.
 var Fields = []string{
-	"certificate_pem", "fingerprint_sha256", "common_name", "sans", "serial", "issuer", "not_after",
+	"certificate_pem", "fingerprint_sha256", "certificate_status", "common_name", "sans", "serial", "issuer", "not_after",
 	"folder", "application", "owner_email", "owner_name", "renewal_managed", "renewal_window_days",
 	"key_algorithm", "endpoints", "cutover_approval_required", "source_policy", "source_ca_account", "source_deployment_target",
 }
@@ -51,6 +51,7 @@ const (
 	OutcomeDuplicate      = "duplicate"
 	OutcomeUnparseable    = "unparseable"
 	OutcomeExpired        = "expired"
+	OutcomeWithheld       = "withheld"
 )
 
 // Row is one export row after the column map, before mapping.
@@ -261,6 +262,9 @@ func canonical(header string, columnMap map[string]string) string {
 	}
 	h := strings.ToLower(strings.TrimSpace(header))
 	h = strings.NewReplacer(" ", "_", "-", "_").Replace(h)
+	if h == "status" || h == "source_status" {
+		return "certificate_status"
+	}
 	if validField(h) {
 		return h
 	}
@@ -270,7 +274,17 @@ func canonical(header string, columnMap map[string]string) string {
 // Multiple headings can name the same canonical field. A row may confirm
 // the value twice, but a conflict needs the operator's decision.
 func (r *Row) setField(field, value string) {
-	if field == "" || value == "" || r.Fields["_error"] != "" {
+	if field == "certificate_status" {
+		next := strings.ToLower(strings.TrimSpace(value))
+		if next != "" {
+			// Any non-active disposition wins, whichever column comes first.
+			if sourceStatusRefusal(r.Fields[field]) == "" {
+				r.Fields[field] = next
+			}
+		}
+		return
+	}
+	if field == "" || value == "" || (r.Fields["_error"] != "" && field != "fingerprint_sha256" && field != "certificate_pem") {
 		return
 	}
 	switch field {
@@ -490,6 +504,8 @@ func parseJSONRow(raw []byte, number int, columnMap map[string]string) (Row, err
 		}
 		if ok {
 			row.setField(field, mapped)
+		} else if field == "certificate_status" && !bytes.Equal(value, []byte("null")) {
+			row.setField(field, "unrecognized")
 		} else if !bytes.Equal(value, []byte("null")) && row.Fields["_error"] == "" {
 			row.Fields["_error"] = "unsupported JSON value for " + field + "; use a scalar or a list of text values and preview again"
 		}
@@ -612,6 +628,19 @@ func ProfileName(folder string) string {
 	return "switched-" + name
 }
 
+// These are claims from the former manager. They can withhold import, but
+// never revoke or otherwise change a certificate already in this installation.
+func sourceStatusRefusal(status string) string {
+	switch status {
+	case "", "active", "valid", "issued":
+		return ""
+	case "revoked", "superseded", "retired", "expired", "suspended":
+		return "The source reports this certificate as " + status + ". It cannot enter active inventory from this export."
+	default:
+		return "The source status is not recognized as active. Reconcile it with the previous manager before importing."
+	}
+}
+
 // Map gives every row exactly one outcome and works out the folders, owners
 // and application groups the export carries.
 func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
@@ -621,8 +650,31 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	folders := map[string]*FolderPolicy{}
 	owners := map[string]*OwnerMatch{}
 	apps := map[string]bool{}
+	// Decide eligibility for each fingerprint before generating owner or policy
+	// suggestions. A later inactive observation also covers earlier duplicates.
+	withheld := make(map[string]string)
 	for _, row := range rows {
 		m := mapRow(row, now)
+		if reason := sourceStatusRefusal(row.Fields["certificate_status"]); reason != "" {
+			fingerprint := normalizeFingerprint(row.Fields["fingerprint_sha256"])
+			if hexFingerprint.MatchString(fingerprint) {
+				withheld[fingerprint] = reason
+			}
+			if m.Fingerprint == "" && row.Fields["certificate_pem"] != "" {
+				// An unrelated malformed column cannot make a duplicate eligible.
+				certificate := mapRow(Row{Fields: map[string]string{"certificate_pem": row.Fields["certificate_pem"]}}, now)
+				m.Fingerprint = certificate.Fingerprint
+			}
+			if hexFingerprint.MatchString(m.Fingerprint) {
+				withheld[m.Fingerprint] = reason
+			}
+		}
+		report.Items = append(report.Items, m)
+	}
+	for index, m := range report.Items {
+		if reason, held := withheld[m.Fingerprint]; held && m.Outcome != OutcomeUnparseable {
+			m.Outcome, m.Reason = OutcomeWithheld, reason
+		}
 		if m.Outcome == "" {
 			if first, dup := seen[m.Fingerprint]; dup {
 				primary := &report.Items[first]
@@ -633,7 +685,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 					m.Reason += "; this row requires approval for the transfer"
 				}
 			} else {
-				seen[m.Fingerprint] = len(report.Items)
+				seen[m.Fingerprint] = index
 			}
 		}
 		if m.Outcome == "" {
@@ -692,7 +744,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 		for _, g := range m.Gaps {
 			report.GapCounts[g]++
 		}
-		report.Items = append(report.Items, m)
+		report.Items[index] = m
 	}
 	for _, f := range folders {
 		report.Folders = append(report.Folders, *f)

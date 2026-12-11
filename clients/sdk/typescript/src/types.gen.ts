@@ -29917,7 +29917,7 @@ export interface components {
                 /** Format: date-time */
                 not_after?: string;
                 /** @enum {string} */
-                outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired";
+                outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired" | "withheld";
                 owner_email?: string;
                 owner_id?: string;
                 owner_name?: string;
@@ -29978,7 +29978,7 @@ export interface components {
                 /** Format: date-time */
                 not_after?: string;
                 /** @enum {string} */
-                outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired";
+                outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired" | "withheld";
                 owner_email?: string;
                 owner_id?: string;
                 profile?: string;
@@ -66858,7 +66858,7 @@ export interface operations {
     listSwitchingImportRows: {
         parameters: {
             query?: {
-                /** @description only rows with this outcome (mapped, mapped_with_gaps, duplicate, unparseable, expired) */
+                /** @description only rows with this outcome (mapped, mapped_with_gaps, duplicate, unparseable, expired, withheld) */
                 outcome?: string;
                 /** @description only rows whose last watch round found this (matched, serves_other, unreachable, no_endpoint, serves_trstctl, renewed_by_other_product) */
                 watch_status?: string;

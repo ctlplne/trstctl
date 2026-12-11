@@ -54,7 +54,7 @@ func (a *API) switchingImportRoutes() []route {
 		{method: "GET", path: "/api/v1/switching/imports", opID: "listSwitchingImports", summary: "List switching imports, newest first, with their counts and progress", handler: a.listSwitchingImports, query: []param{{name: "limit", typ: "integer", desc: "maximum imports (1-100, default 20)"}}, resSchema: "SwitchingImportList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/switching/imports/{id}", opID: "getSwitchingImport", summary: "Get one switching import: its counts, gaps and progress", handler: a.getSwitchingImport, pathParams: idPath, resSchema: "SwitchingImport", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/switching/imports/{id}/watch", opID: "watchSwitchingImport", summary: "Start a watch round of a completed import: read what every imported certificate's endpoints serve, from the control plane under its egress rules (private ranges only through the CIDRs granted here), and flag each row matched, serves_other, unreachable or no_endpoint; the round repeats daily", handler: a.watchSwitchingImport, pathParams: idPath, reqSchema: "SwitchingWatchRequest", reqOptional: true, resSchema: "SwitchingImport", successCode: "200", mutation: true, perm: authz.CertsWrite},
-		{method: "GET", path: "/api/v1/switching/imports/{id}/rows", opID: "listSwitchingImportRows", summary: "Page through the staged rows and their original renewal settings, mapping outcomes, certificate IDs and owners.", handler: a.listSwitchingImportRows, pathParams: idPath, query: []param{{name: "outcome", typ: "string", desc: "only rows with this outcome (mapped, mapped_with_gaps, duplicate, unparseable, expired)"}, {name: "watch_status", typ: "string", desc: "only rows whose last watch round found this (matched, serves_other, unreachable, no_endpoint, serves_trstctl, renewed_by_other_product)"}, {name: "after", typ: "integer", desc: "rows after this row number (a CSV row's number is the line it starts on, the header being line 1; a JSON row's is its position from 1)"}, {name: "limit", typ: "integer", desc: "maximum rows (1-1000, default 200)"}}, resSchema: "SwitchingImportRowList", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/switching/imports/{id}/rows", opID: "listSwitchingImportRows", summary: "Page through the staged rows and their original renewal settings, mapping outcomes, certificate IDs and owners.", handler: a.listSwitchingImportRows, pathParams: idPath, query: []param{{name: "outcome", typ: "string", desc: "only rows with this outcome (mapped, mapped_with_gaps, duplicate, unparseable, expired, withheld)"}, {name: "watch_status", typ: "string", desc: "only rows whose last watch round found this (matched, serves_other, unreachable, no_endpoint, serves_trstctl, renewed_by_other_product)"}, {name: "after", typ: "integer", desc: "rows after this row number (a CSV row's number is the line it starts on, the header being line 1; a JSON row's is its position from 1)"}, {name: "limit", typ: "integer", desc: "maximum rows (1-1000, default 200)"}}, resSchema: "SwitchingImportRowList", successCode: "200", perm: authz.CertsRead},
 	}
 }
 
@@ -449,7 +449,7 @@ func (a *API) getSwitchingImport(w http.ResponseWriter, r *http.Request) {
 }
 
 var switchingOutcomes = map[string]bool{switchkit.OutcomeMapped: true, switchkit.OutcomeMappedWithGaps: true,
-	switchkit.OutcomeDuplicate: true, switchkit.OutcomeUnparseable: true, switchkit.OutcomeExpired: true}
+	switchkit.OutcomeDuplicate: true, switchkit.OutcomeUnparseable: true, switchkit.OutcomeExpired: true, switchkit.OutcomeWithheld: true}
 
 var switchingWatchStatuses = map[string]bool{store.SwitchingWatchMatched: true, store.SwitchingWatchServesOther: true,
 	store.SwitchingWatchUnreachable: true, store.SwitchingWatchNoEndpoint: true, store.SwitchingWatchServesTrstctl: true,
@@ -468,7 +468,7 @@ func (a *API) listSwitchingImportRows(w http.ResponseWriter, r *http.Request) {
 	}
 	outcome := r.URL.Query().Get("outcome")
 	if outcome != "" && !switchingOutcomes[outcome] {
-		a.writeError(w, errStatus(http.StatusBadRequest, "outcome must be one of mapped, mapped_with_gaps, duplicate, unparseable, expired"))
+		a.writeError(w, errStatus(http.StatusBadRequest, "outcome must be one of mapped, mapped_with_gaps, duplicate, unparseable, expired, withheld"))
 		return
 	}
 	watchStatus := r.URL.Query().Get("watch_status")
@@ -531,7 +531,7 @@ func switchingImportSchemas() map[string]*Schema {
 	}
 	accountOrder := object(map[string]*Schema{"run_id": str(), "order_id": str(), "fingerprint": str(), "owner_id": str()}, "run_id", "order_id", "fingerprint", "owner_id")
 	counts := &Schema{Type: "object", AdditionalProperties: integer()}
-	outcome := &Schema{Type: "string", Enum: []string{"mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired"}}
+	outcome := &Schema{Type: "string", Enum: []string{"mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired", "withheld"}}
 	mapped := object(map[string]*Schema{"row": integer(), "outcome": outcome, "gaps": list(str()), "reason": str(),
 		"duplicate_of": integer(), "fingerprint_sha256": str(), "common_name": str(), "sans": list(str()), "serial": str(),
 		"issuer": str(), "not_after": ts(), "key_algorithm": str(), "folder": str(), "application": str(), "owner_email": str(),

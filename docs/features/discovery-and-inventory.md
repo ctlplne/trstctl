@@ -2062,6 +2062,14 @@ an owner's certificates by application) or proposed; rows whose certificate is
 already in the inventory are marked. The report ends in a digest over every
 row, the column map, the owners and the inventory as they were.
 
+An export can carry `certificate_status` (also recognized as `Status`,
+`Certificate Status` or `source_status`). Rows with no source status retain the
+ordinary import checks. Active, valid and issued are eligible source statuses.
+A revoked, superseded, retired, expired, suspended or unrecognized source
+status withholds that fingerprint and every duplicate in this export from
+active inventory. The import receipt retains the reason. Existing local
+certificates keep their state. Confirm a reported revocation with its CA.
+
 **Apply records exactly what was reviewed.** `POST /api/v1/switching/imports`
 with the preview's digest refuses a changed export, column map, owner list or
 inventory (409), records the import and every row's outcome, and the leader

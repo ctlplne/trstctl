@@ -218,6 +218,7 @@ export const messages = {
   "certImport.loading": { defaultMessage: "Loading import…", description: "Certificate inventory import." },
   "certImport.rows": { defaultMessage: "Source rows", description: "Certificate inventory import." },
   "certImport.retry": { defaultMessage: "Retry", description: "Certificate inventory import." },
+  "certImport.fields.certificate_status": { defaultMessage: "Source certificate status", description: "Lifecycle status reported by the previous manager." },
   "certImport.fields.source_policy": { defaultMessage: "Source policy name", description: "Column containing the previous issuance policy." },
   "certImport.fields.source_ca_account": { defaultMessage: "Source CA account name", description: "Column containing the previous CA account." },
   "certImport.fields.source_deployment_target": {
@@ -247,6 +248,10 @@ export const messages = {
   "certImport.outcome.mapped_with_gaps": { defaultMessage: "Mapped with missing data", description: "Certificate inventory import." },
   "certImport.outcome.duplicate": { defaultMessage: "Duplicate", description: "Certificate inventory import." },
   "certImport.outcome.unparseable": { defaultMessage: "Could not parse", description: "Certificate inventory import." },
+  "certImport.outcome.withheld": {
+    defaultMessage: "Withheld from active inventory",
+    description: "A source status prevents the certificate from entering active inventory.",
+  },
   "certImport.outcome.expired": { defaultMessage: "Expired", description: "Certificate inventory import." },
 
   "admin.access.windowsLocal.profile": {

@@ -97,6 +97,18 @@ it("requires owner creation permission only when the preview would create an own
   expect(mocks.applySwitchingImport).not.toHaveBeenCalled();
 });
 
+it("shows which source statuses kept a certificate out of the import", async () => {
+  const reason = "The source reports this certificate as revoked. It cannot enter active inventory from this export.";
+  mocks.previewSwitchingImport.mockResolvedValue({ ...preview, counts: { withheld: 1 }, items: [{ row: 2, outcome: "withheld", reason }] });
+  render(view());
+  chooseFile("Cert disposition,fingerprint_sha256\nrevoked,example");
+  fireEvent.change(screen.getByLabelText("Source certificate status"), { target: { value: "Cert disposition" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+  expect(await screen.findByText(reason)).toBeVisible();
+  expect(screen.getByText(/Row 2.*Withheld from active inventory/i)).toBeVisible();
+  expect(mocks.previewSwitchingImport.mock.calls[0][0].column_map).toEqual({ "Cert disposition": "certificate_status" });
+  expect(mocks.applySwitchingImport).not.toHaveBeenCalled();
+});
 it("maps the previous manager's approval column and displays the source rule on preview", async () => {
   mocks.previewSwitchingImport.mockResolvedValue({
     ...preview,
