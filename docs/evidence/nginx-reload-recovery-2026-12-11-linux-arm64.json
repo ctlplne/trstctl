@@ -1,0 +1,41 @@
+{
+  "candidate_commit": "b91bbb60f84044e6179aef2bca8e7262395c0df7",
+  "service": "NGINX 1.30.9",
+  "identity_id": "d06c506d-ca2e-4fdc-b89a-781788a80ead",
+  "target_id": "0b5ed988-b249-42c4-ad40-778d0b8165df",
+  "issuer_id": "local-pebble",
+  "platform": "Docker Linux ARM64 on macOS ARM64",
+  "hostname": "nginx.partner-lab.example.com",
+  "issuer_software": "Pebble 2.10.1",
+  "ca_root_sha256": "1abc3e425a2e928e5ebdbbf23176275299e5643f362a194644299cda64979a53",
+  "before_failed_request_sha256": "e6e3404feb2608ceed67f08b9525ef685abba3b731130d798dad8f3d40d43d4c",
+  "config_check_during_failure": 1,
+  "failed_delivery": {
+    "identity_id": "d06c506d-ca2e-4fdc-b89a-781788a80ead",
+    "state": "renewal_failed",
+    "receipt_id": "29498e16-fa65-5469-8ce2-dac3f66dd7e2",
+    "delivery_status": "failed",
+    "outbox_id": 3736985162146203,
+    "cause": "The new certificate was issued, but the endpoint is not serving it: the host did not install it, or the endpoint did not present it when checked.",
+    "agent_report": "attempt failed on enrolled agent partner-lab-frontdoors; delivery is not confirmed: a certificate was issued for this host but the connector's configuration test refused it",
+    "job_id": 3736985162146203,
+    "has_deployed_fingerprint": false
+  },
+  "after_failed_request_sha256": "e6e3404feb2608ceed67f08b9525ef685abba3b731130d798dad8f3d40d43d4c",
+  "config_check_after_restore": 0,
+  "recovery_delivery": {
+    "identity_id": "d06c506d-ca2e-4fdc-b89a-781788a80ead",
+    "state": "deployed",
+    "receipt_id": "a7d4eec4-c08a-5015-aa8f-68bb06c31e67",
+    "delivery_status": "verified",
+    "fingerprint": "9ee91e87f091fddf43205fe8f596d1e7c78ba64d51a3718d5dff470f02925ec3",
+    "waiting_for_existing_job": false,
+    "trigger": "automatic_retry"
+  },
+  "after_repair_sha256": "9ee91e87f091fddf43205fe8f596d1e7c78ba64d51a3718d5dff470f02925ec3",
+  "documented_client_check": {
+    "trusted_leaf": "9ee91e87f091fddf43205fe8f596d1e7c78ba64d51a3718d5dff470f02925ec3",
+    "mismatched_hostname_rejected": true
+  },
+  "observations": "An invalid configuration fragment in the disposable NGINX target made its configuration check fail. After the fragment was removed, the existing job retried automatically. A host OpenSSL client verified the replacement at the listener."
+}

@@ -1,0 +1,58 @@
+{
+  "candidate_commit": "f555c93caee902b30af7f2661ffb9e1f0f958305",
+  "platform": "Docker Linux ARM64 on macOS ARM64",
+  "service": "NGINX 1.30.9",
+  "issuer_id": "local-pebble",
+  "issuer_software": "Pebble 2.10.1",
+  "ca_root_sha256": "76491cd505efcfe1afe79f5f4686f38e9f0a2d373644e6ba0766ff5a4b960a3b",
+  "intermediate": "Pebble Intermediate CA 4895b6",
+  "profile_validity_seconds": 480,
+  "hostname": "nginx.partner-lab.example.com",
+  "identity_id": "fcfd869e-2dc3-46b4-9681-8a1f60fc15d6",
+  "target_id": "61ac071b-1ba3-4ab6-9249-9cee2f007fe6",
+  "initial_delivery_id": "324181ea-a707-5343-b2a8-1ac31b46a10b",
+  "initial_fingerprint_sha256": "3eb452a175e50bc0e0d656060abdbc6b1e4f0ae31adaae180bc08860b27f12af",
+  "initial_valid_to": "2026-12-11T08:33:42+00:00",
+  "cycles": [
+    {
+      "run_id": "c156cc8d-8d87-5e2f-aa7e-1169dfde6943",
+      "trigger": "scheduler",
+      "reason": "scheduled renewal from upstream ARI window 2026-12-11T08:25:43Z..2026-12-11T08:33:42Z",
+      "completed_at": "2026-12-11T08:28:01.373664Z",
+      "predecessor": "3eb452a175e50bc0e0d656060abdbc6b1e4f0ae31adaae180bc08860b27f12af",
+      "successor": "a62b8d7a55878cee8418dba0360706d118cd3d86fba39fb7df75889d80059964",
+      "receipt_id": "d1518850-1ef1-5e01-94cc-8a3078ff30db",
+      "observed": "2026-12-11T08:28:04.778Z",
+      "successor_valid_to": "2026-12-11T08:35:59+00:00"
+    },
+    {
+      "run_id": "1c920752-edc2-559d-9f1f-acf3a8195cbf",
+      "trigger": "scheduler",
+      "reason": "scheduled renewal from upstream ARI window 2026-12-11T08:28:00Z..2026-12-11T08:35:59Z",
+      "completed_at": "2026-12-11T08:29:58.733751Z",
+      "predecessor": "a62b8d7a55878cee8418dba0360706d118cd3d86fba39fb7df75889d80059964",
+      "successor": "bb17a837629c7b07647994aa5c183f73bc75bf98340d7c8160c79b1c17cd02fd",
+      "receipt_id": "e2dab6fa-a5cf-5c9b-9bd0-d90deecd2e0c",
+      "observed": "2026-12-11T08:30:00.838Z",
+      "successor_valid_to": "2026-12-11T08:37:57+00:00"
+    }
+  ],
+  "host_openssl": [
+    {
+      "elapsed_seconds": 212.5,
+      "fingerprint": "3eb452a175e50bc0e0d656060abdbc6b1e4f0ae31adaae180bc08860b27f12af",
+      "hostname_mismatch_rejected": true
+    },
+    {
+      "elapsed_seconds": 350.4,
+      "fingerprint": "a62b8d7a55878cee8418dba0360706d118cd3d86fba39fb7df75889d80059964",
+      "hostname_mismatch_rejected": true
+    },
+    {
+      "elapsed_seconds": 463.7,
+      "fingerprint": "bb17a837629c7b07647994aa5c183f73bc75bf98340d7c8160c79b1c17cd02fd",
+      "hostname_mismatch_rejected": true
+    }
+  ],
+  "observations": "After initial enrollment the observer polled rotation and delivery records and read the live TLS listener. A separate host OpenSSL client checked trust and DNS identity on all three certificates."
+}

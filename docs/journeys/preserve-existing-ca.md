@@ -29,6 +29,14 @@ The [versioned results](../evidence/partner-lab-2026-12-11-linux-arm64.json)
 include two cycles per target. Follow the [lab instructions](https://github.com/ctlplne/trstctl/blob/ebb82e893e2581361d1a2f19d4fbbb02c80dfbe4/deploy/demo/lab/README.md)
 to repeat the exercise before testing your own CA and target versions.
 
+On NGINX 1.30.9, the scheduler also renewed the same identity twice through
+Pebble 2.10.1 without another operator request. The separate test CA issued
+eight-minute certificates and advertised its ACME Renewal Information window.
+Each replacement reached the listener before the previous certificate expired.
+A host OpenSSL client checked all three fingerprints and their DNS name.
+The [scheduler run and delivery receipts](../evidence/nginx-scheduled-renewal-2026-12-11-linux-arm64.json)
+identify the versions, target, completion times and fingerprints.
+
 ## The trust boundary
 
 There are two different administrative jobs:
@@ -127,6 +135,55 @@ between half and all of its ceiling. Agent polling can add further delay. This
 deadline is separate from the control-plane dispatcher's deferral timer; a stale
 or expired claim cannot release a newer attempt. Fix permanent policy or
 configuration refusals rather than relying on retries to change the request.
+
+### NGINX keeps serving the previous certificate
+
+When the CA has issued a replacement, the host still has to install it and reload
+NGINX. An invalid NGINX configuration can leave the last working certificate in
+service. Keep the listener running while you check what clients receive.
+
+1. Open the identity and check **Connector delivery** in its activity history.
+   The identity's renewal failure gives the job ID. Its matching failed
+   delivery names the target and reports the step that the agent could not
+   complete. In the API, get `/api/v1/identities/{id}` and match
+   `renewal_failure.job_id` to `outbox_id` in
+   `/api/v1/connectors/deliveries?identity_id={id}`. Follow `next_cursor`
+   if the job is on a later page.
+2. Connect from a client that normally reaches the service. Set `HOST` to the
+   certificate's DNS name, `PORT` to its TLS port and `CAFILE` to the CA roots
+   that client trusts. To check one node behind a load balancer, set `ADDRESS`
+   to its IP. The client checks the certificate against `HOST` in either case
+   and prints the SHA-256 fingerprint and expiry.
+
+   ```sh
+   (
+     set -eu
+     peer=$(mktemp)
+     trap 'rm -f "$peer"' EXIT
+     openssl s_client -connect "${ADDRESS:-$HOST}:$PORT" -servername "$HOST" \
+       -verify_hostname "$HOST" -verify_return_error -CAfile "$CAFILE" \
+       -showcerts </dev/null >"$peer"
+     openssl x509 -in "$peer" -noout -fingerprint -sha256 -dates
+   )
+   ```
+
+3. If the delivery reports that the configuration test refused the certificate,
+   run `nginx -t` on that target using the same configuration file, prefix and
+   account as its reload action. Fix the reported error and run the check again.
+   A retry uses the same configuration and will encounter the same error until
+   the check passes.
+4. Check the identity again. An active host job can retry after the repair. If
+   **Review retry** returns HTTP 409 because a renewal is already queued or
+   running, follow that job's next attempt. Once the agent releases the job,
+   a still-failed identity can accept a new retry. Confirm the rotation reaches
+   `succeeded` and the target has a `verified` receipt. Repeat the client
+   check and compare the leaf fingerprint with the verified successor for that
+   identity and target.
+
+In the [NGINX recovery test](../evidence/nginx-reload-recovery-2026-12-11-linux-arm64.json),
+the old fingerprint stayed on the listener during a configuration refusal.
+After the configuration passed, the original job retried automatically. Its
+verified receipt and an independent TLS client reported the same new fingerprint.
 
 Identity revocation and retirement coordinate with lifecycle issuance, renewal,
 and host CSR signing. If signing is already in progress, the lifecycle API returns

@@ -176,6 +176,13 @@ If a request returns **404** for an unavailable API path, open
 together. For a resource lookup, also check the resource ID in your current
 organization.
 
+## NGINX still serves the old certificate after renewal
+
+Look up the failed job on the identity and match its job ID to the connector
+delivery. The host agent records which installation step failed. Use the
+[NGINX recovery steps](journeys/preserve-existing-ca.md#nginx-keeps-serving-the-previous-certificate)
+to check the live certificate, repair the configuration and verify recovery.
+
 ## Enrollment “Prove fixed” returns 409
 
 The refusal is recorded, but there is not yet a newer issued certificate whose
