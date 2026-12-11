@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"sync/atomic"
+	"testing"
+
+	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/trust/trusttest"
+)
+
+func TestServedCertCentralAccountRefresh(t *testing.T) {
+	// Isolate the account's test root from every other network client.
+	const child = "TRSTCTL_TEST_CERTCENTRAL_ROOT"
+	if os.Getenv(child) != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestServedCertCentralAccountRefresh$") // #nosec G204 G702 -- runs this test executable with fixed arguments and no shell (CWE-78)
+		cmd.Env = append(os.Environ(), child+"=1")
+		if raw, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("served account refresh: %v\n%s", err, raw)
+		}
+		return
+	}
+	initial := servedCloudCertPEM(t, "orders.example.test")
+	replacement := servedCloudCertPEM(t, "orders.example.test")
+	other := servedCloudCertPEM(t, "billing.example.test")
+	var phase atomic.Int64
+	account := trusttest.NewIsolatedHTTPSAccount(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-DC-DEVKEY") != t.Name() || r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/services/v2/order/certificate" {
+			offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
+			if err != nil || offset < 0 || offset > 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			total, certID := 2, 100+offset
+			switch phase.Load() {
+			case 1:
+				total, certID = 1, 102
+			case 2:
+				if offset == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+			case 3:
+				_ = json.NewEncoder(w).Encode(map[string]any{"page": map[string]int{"offset": 0, "total": 0}, "orders": []any{}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"page": map[string]int{"offset": offset, "total": total},
+				"orders": []any{map[string]any{"id": 10 + offset, "status": "issued", "certificate": map[string]int{"id": certID}}}})
+			return
+		}
+		switch r.URL.Path {
+		case "/services/v2/certificate/100/download/format/pem_all":
+			_, _ = fmt.Fprint(w, initial)
+		case "/services/v2/certificate/101/download/format/pem_all":
+			_, _ = fmt.Fprint(w, other)
+		case "/services/v2/certificate/102/download/format/pem_all":
+			_, _ = fmt.Fprint(w, replacement)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	const ref = "env:TRSTCTL_TEST_CERTCENTRAL_ACCOUNT"
+	t.Setenv("TRSTCTL_TEST_CERTCENTRAL_ACCOUNT", t.Name())
+	h := newOperatingServedHarness(t, config.Protocols{}, bindOutboundEnvCredentialRefs("cloud_certificate", []string{account.URL}, ref))
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "certs:read", string(authz.PrivateEgress))
+	call := func(method, path string, body any, want int) map[string]any {
+		t.Helper()
+		code, data := secretsReq(t, h, method, path, token, body)
+		if code != want {
+			t.Fatalf("%s %s returned HTTP %d, want %d: %.700s", method, path, code, want, data)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(data, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	source := call(http.MethodPost, "/api/v1/discovery/sources", map[string]any{"name": "CertCentral managed orders", "kind": "cloud_certificate",
+		"config": map[string]any{"providers": []any{map[string]any{"provider": "digicert-certcentral", "endpoint": account.URL, "token_ref": ref,
+			"allow_private_endpoint": true, "private_egress_cidrs": []string{serviceNowSinkCIDR(t, account.URL)}}}}}, http.StatusCreated)
+	known := []map[int]string{{10: initial, 11: other}, {10: replacement}, {}, {}}
+	for generation, expected := range known {
+		phase.Store(int64(generation))
+		queued := call(http.MethodPost, "/api/v1/discovery/runs", map[string]any{"source_id": source["id"]}, http.StatusCreated)
+		if err := h.srv.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		id := queued["id"].(string)
+		run := call(http.MethodGet, "/api/v1/discovery/runs/"+id, nil, http.StatusOK)
+		wantStatus := "succeeded"
+		if generation == 2 {
+			wantStatus = "failed"
+		}
+		if run["status"] != wantStatus {
+			t.Fatalf("generation %d: run %+v", generation, run)
+		}
+		rows := call(http.MethodGet, "/api/v1/discovery/findings?run_id="+id, nil, http.StatusOK)["items"].([]any)
+		if len(rows) != len(expected) {
+			t.Fatalf("generation %d: %d findings, want %d", generation, len(rows), len(expected))
+		}
+		for _, raw := range rows {
+			row := raw.(map[string]any)
+			meta := row["metadata"].(map[string]any)
+			matched := false
+			for order, pem := range expected {
+				if row["ref"] != fmt.Sprintf("%s/services/v2/order/certificate/%d", account.URL, order) {
+					continue
+				}
+				info, err := certinfo.Inspect([]byte(pem))
+				certID := strconv.Itoa(90 + order)
+				if generation == 1 {
+					certID = "102"
+				}
+				if err != nil || row["fingerprint"] != info.SHA256Fingerprint || meta["provider_certificate_id"] != certID {
+					t.Fatalf("wrong certificate on order %d, generation %d", order, generation)
+				}
+				matched = true
+			}
+			if !matched {
+				t.Fatalf("unexpected finding in generation %d: %v", generation, row["ref"])
+			}
+		}
+	}
+}

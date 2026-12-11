@@ -387,7 +387,10 @@ func (d *issuanceDispatcher) executeCloudCertificateDiscoveryRun(ctx context.Con
 			msg = "all cloud certificate providers failed" + cloudProviderFailureSummary(outcomes)
 		}
 	}
-	if rep.Discovered == 0 && failed == 0 {
+	// CertCentral returns an explicit total on every page. A complete read of
+	// a single empty account is a valid inventory observation.
+	emptyIssuedAccount := len(rep.Outcomes) == 1 && rep.Outcomes[0].Provider == "digicert-certcentral"
+	if rep.Discovered == 0 && failed == 0 && !emptyIssuedAccount {
 		status = "failed"
 		msg = "cloud certificate providers returned no certificates"
 	}
@@ -1254,6 +1257,8 @@ func cloudSecretProvider(ctx context.Context, p cloudSecretProviderConfig) (clou
 
 func cloudCertificateProvider(ctx context.Context, p cloudCertificateProviderConfig) (cloudcert.Provider, error) {
 	switch strings.TrimSpace(p.Provider) {
+	case "digicert-certcentral":
+		return newCertCentralDiscovery(ctx, p)
 	case "aws-acm":
 		region := strings.TrimSpace(p.Region)
 		if region == "" {
@@ -1942,6 +1947,9 @@ func cloudFindingMetadata(f cloudcert.Found) (map[string]any, int) {
 		"is_ca":            f.Cert.IsCA,
 		"spki_sha256":      f.Cert.SPKISHA256,
 		"authority_key_id": f.Cert.AuthorityKeyID,
+	}
+	if f.ProviderCertificateID != "" {
+		meta["provider_certificate_id"] = f.ProviderCertificateID
 	}
 	verdict, err := keyposture.RateCertificateBytes(f.Raw)
 	if err != nil {

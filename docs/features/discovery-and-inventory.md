@@ -1164,6 +1164,30 @@ resolved, the commit status turns to success under the same context, and the ima
 referrer is deleted, and a code scanning analysis is uploaded again with no result, which
 closes its alert. The finding shows the settlement under `provider_actions.resolve_annotation`.
 
+### Cloud certificate services
+
+To inventory certificates issued through a DigiCert CertCentral account, open Discovery,
+create a cloud certificate source and choose **DigiCert CertCentral**. Give it a
+reference to a read-only API key authorized for the account's endpoint. Review the
+plan, save it and start a run. The default endpoint is `https://www.digicert.com`.
+
+The worker lists issued orders in order-ID order and downloads the current public
+certificate on each order. The order URL identifies the managed resource across
+reads. Each finding carries the provider certificate ID and the SHA-256 fingerprint
+calculated from the downloaded certificate. Findings show the latest run that
+observed each order and fingerprint. Each read covers the current certificate
+on issued orders. Historical reissues and duplicate certificates have separate
+CertCentral listings.
+
+A failed download, inconsistent page or changing order count fails that account
+read. An account that reports zero issued orders completes successfully with
+zero findings. Earlier certificates stay in inventory. A read accepts
+up to 1,000 pages, 50,000 orders and 64 MiB of public certificate DER. Inventory reads use
+the tenant's existing outbound credential grant and endpoint network policy.
+Renewal ownership and deployment targets require a separate operator handoff.
+[DigiCert order listing](https://dev.digicert.com/certcentral-apis/services-api/orders/list-orders.html)
+and [certificate downloads](https://dev.digicert.com/certcentral-apis/services-api/certificates/download-certificate-by-format.html).
+
 ### Cloud secret managers
 
 A `cloud_secret` or `secret_store` source lists the secrets an authorized principal can

@@ -207,13 +207,14 @@ func networkSourceFields() []Field {
 func cloudCertificateCapability() Capability {
 	return Capability{
 		Kind: "cloud_certificate", Label: "Cloud certificate services", Tool: "Discover", Route: "/discovery?tab=sources&kind=cloud_certificate", SetupSurface: SetupSourceWizard,
-		Purpose:      "Inventory certificate metadata from AWS Certificate Manager, Azure Key Vault, and Google Cloud Certificate Manager.",
+		Purpose:      "Inventory issued DigiCert CertCentral order certificates and certificates in AWS Certificate Manager, Azure Key Vault, and Google Cloud Certificate Manager.",
 		DataHandling: "Uses read-only provider calls and credential references. It stores public certificate metadata and provider provenance, never private keys or inline cloud credentials.",
 		Permission:   "discovery:write", Edition: "core", Execution: "control plane",
 		Configuration: cloudFields(false), Providers: []Provider{
 			provider("aws-acm", "AWS Certificate Manager", "acm:ListCertificates and acm:DescribeCertificate on the authorized account/regions", "env: credential references", "region", "endpoint", "access_key_id_ref", "secret_access_key_ref", "session_token_ref"),
 			provider("azure-keyvault", "Azure Key Vault certificates", "certificates/list and certificates/get on the authorized vault", "token_ref", "vault_url", "token_ref", "write_token_ref"),
 			provider("gcp-certmanager", "Google Cloud Certificate Manager", "certificatemanager.certificates.list/get on the authorized project/location", "token_ref", "project", "location", "token_ref"),
+			provider("digicert-certcentral", "DigiCert CertCentral", "List issued orders and download their public certificates in the authorized account", "token_ref for a read-only CertCentral API key", "endpoint", "token_ref"),
 		},
 		Lifecycle: standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#cloud-certificate-services",
 	}

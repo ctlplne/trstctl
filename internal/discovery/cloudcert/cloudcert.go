@@ -26,10 +26,12 @@ import (
 
 // Found is a certificate discovered through a cloud-provider API.
 type Found struct {
-	Provider   string        // e.g. aws-acm, azure-keyvault, gcp-certmanager
-	ResourceID string        // ARN / Key Vault id / GCP resource name
-	Location   string        // region / vault host / project-location
-	Cert       certinfo.Info // the certificate's inventory metadata
+	// ProviderCertificateID identifies a certificate version within a stable provider resource.
+	ProviderCertificateID string
+	Provider              string        // e.g. aws-acm, azure-keyvault, gcp-certmanager
+	ResourceID            string        // ARN / Key Vault id / GCP resource name
+	Location              string        // region / vault host / project-location
+	Cert                  certinfo.Info // the certificate's inventory metadata
 	// Raw is the certificate as the provider returned it (PEM, possibly with
 	// its chain, or DER), kept so the sink can rate the key and the issuer
 	// while the bytes are at hand (Part 4). It is not stored.

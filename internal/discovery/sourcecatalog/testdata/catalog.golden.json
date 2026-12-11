@@ -494,7 +494,7 @@
     {
       "kind": "cloud_certificate",
       "label": "Cloud certificate services",
-      "purpose": "Inventory certificate metadata from AWS Certificate Manager, Azure Key Vault, and Google Cloud Certificate Manager.",
+      "purpose": "Inventory issued DigiCert CertCentral order certificates and certificates in AWS Certificate Manager, Azure Key Vault, and Google Cloud Certificate Manager.",
       "data_handling": "Uses read-only provider calls and credential references. It stores public certificate metadata and provider provenance, never private keys or inline cloud credentials.",
       "tool": "Discover",
       "route": "/discovery?tab=sources\u0026kind=cloud_certificate",
@@ -640,6 +640,16 @@
           "fields": [
             "project",
             "location",
+            "token_ref"
+          ]
+        },
+        {
+          "id": "digicert-certcentral",
+          "label": "DigiCert CertCentral",
+          "least_privilege": "List issued orders and download their public certificates in the authorized account",
+          "preferred_credential": "token_ref for a read-only CertCentral API key",
+          "fields": [
+            "endpoint",
             "token_ref"
           ]
         }

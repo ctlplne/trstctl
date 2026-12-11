@@ -202,6 +202,20 @@ func New(t *testing.T) *Server {
 	}
 }
 
+// NewIsolatedHTTPSAccount serves a disposable HTTPS account whose certificate
+// the operating product can verify. Only call in a child test process: fallback
+// roots are process-wide and can be set once.
+func NewIsolatedHTTPSAccount(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
+	t.Setenv("GODEBUG", "x509usefallbackroots=1")
+	server := httptest.NewTLSServer(handler)
+	t.Cleanup(server.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	x509.SetFallbackRoots(roots)
+	return server
+}
+
 // NewFallbackRootTLSListener creates a disposable TLS listener whose root is
 // trusted through Go's process-local fallback roots and simultaneously placed
 // on the operator distrust list. Call only in an isolated test process: Go's
