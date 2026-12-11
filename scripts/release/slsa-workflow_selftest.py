@@ -21,6 +21,9 @@ for name, body in jobs.items():
     assert re.search(r"(?m)^      compile-generator: true$", body), name
     assert re.search(r"(?m)^      base64-subjects:", body), name
     assert re.search(r"(?m)^      upload-assets: true$", body), name
+    assert re.search(r"""(?m)^      draft-release: (["'])true\1$""", body), (
+        f"{name} must send provenance to the draft release"
+    )
 
 assert found == 12, found
 print("SLSA workflow selftest: ok")

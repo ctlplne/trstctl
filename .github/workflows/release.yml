@@ -58,6 +58,8 @@ jobs:
   # re-run reuses the draft for this tag. It refuses to touch a tag whose
   # release is already published: a published release is never edited by a
   # re-run. (To redo one, the owner deletes or reverts that release first.)
+  # Each SLSA caller passes the string "true" as draft-release so its uploader
+  # looks for this draft and keeps it private until publish-release succeeds.
   draft-release:
     name: release / create draft GitHub release
     runs-on: ubuntu-latest
@@ -327,6 +329,7 @@ jobs:
       base64-subjects: ${{ needs.cli-client.outputs.slsa_subjects }}
       provenance-name: trstctl-cli.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   agent-unix:
@@ -406,6 +409,7 @@ jobs:
       base64-subjects: ${{ needs.agent-unix.outputs.slsa_subjects }}
       provenance-name: trstctl-agent-unix.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # Linux .deb and .rpm packages for the host agent and for the control plane
@@ -513,6 +517,7 @@ jobs:
       base64-subjects: ${{ needs.os-packages.outputs.slsa_subjects }}
       provenance-name: trstctl-os-packages.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # The macOS agent installer (.pkg: universal binary + LaunchDaemon). It is built
@@ -599,6 +604,7 @@ jobs:
       base64-subjects: ${{ needs.agent-macos-pkg.outputs.slsa_subjects }}
       provenance-name: trstctl-agent-macos.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   github-action:
@@ -653,6 +659,7 @@ jobs:
       base64-subjects: ${{ needs.github-action.outputs.slsa_subjects }}
       provenance-name: trstctl-github-action.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   hsm-signer-image:
@@ -1117,6 +1124,7 @@ jobs:
       base64-subjects: ${{ needs.image.outputs.slsa_subjects }}
       provenance-name: trstctl-container-and-manifest.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # The privileged agent runs as a LocalSystem Windows service / root systemd unit
@@ -1252,6 +1260,7 @@ jobs:
       base64-subjects: ${{ needs.agent-windows.outputs.slsa_subjects }}
       provenance-name: trstctl-agent-windows.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # Build and publish the SPIRE UpstreamAuthority plugin so a SPIRE operator can
@@ -1357,6 +1366,7 @@ jobs:
       base64-subjects: ${{ needs.spire-upstream-authority.outputs.slsa_subjects }}
       provenance-name: trstctl-spire-upstream-authority.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # Package the Terraform provider in the exact Terraform Registry release
@@ -1457,6 +1467,7 @@ jobs:
       base64-subjects: ${{ needs.terraform-provider.outputs.slsa_subjects }}
       provenance-name: terraform-provider-trstctl.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # Build the Python SDK from the tag (version stamped from the tag name),
@@ -1547,6 +1558,7 @@ jobs:
       base64-subjects: ${{ needs.python-sdk.outputs.slsa_subjects }}
       provenance-name: trstctl-python-sdk.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # A250: the four client SDKs as packages of the tag's version — the Go module
@@ -1628,6 +1640,7 @@ jobs:
       base64-subjects: ${{ needs.sdk-packages.outputs.slsa_subjects }}
       provenance-name: trstctl-sdk-packages.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # Package the control-plane Helm chart and SIGN it so an operator can verify the
@@ -1729,6 +1742,7 @@ jobs:
       base64-subjects: ${{ needs.helm-chart.outputs.slsa_subjects }}
       provenance-name: trstctl-helm-chart.intoto.jsonl
       upload-assets: true
+      draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
 
   # The only job that makes the release public. It runs last, after every
