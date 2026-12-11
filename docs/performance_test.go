@@ -343,10 +343,17 @@ func TestMakeTestShardsRow501ServerProofWithoutDroppingCoverage(t *testing.T) {
 	}
 	// Inspect each executable recipe. The prebuilt path also lists the test
 	// before execution so a missing test cannot silently produce green CI.
-	for _, binary := range []string{"", filepath.Join(t.TempDir(), "server.test")} {
-		profile := filepath.Join(t.TempDir(), "fairness.cover")
-		cmd := exec.Command("make", "--no-print-directory", "-n", "test-extra-fairness", "SERVER_TEST_BINARY="+binary, "COVERPROFILE_SERVER_ROTATION_CURSOR="+profile)
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const profileName = "ci-fairness.cover"
+	profile := filepath.ToSlash(filepath.Join(root, profileName))
+	for _, binary := range []string{"", "ci-fairness.test"} {
+		cmd := exec.Command("make", "--no-print-directory", "-n", "test-extra-fairness",
+			"SERVER_TEST_BINARY=$(value TRSTCTL_FAIRNESS_TEST_BINARY)", "COVERPROFILE_SERVER_ROTATION_CURSOR="+profileName)
 		cmd.Dir = ".."
+		cmd.Env = append(cmd.Environ(), "TRSTCTL_FAIRNESS_TEST_BINARY="+binary)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("print fairness recipe: %v\n%s", err, out)
@@ -357,10 +364,13 @@ func TestMakeTestShardsRow501ServerProofWithoutDroppingCoverage(t *testing.T) {
 			t.Errorf("dedicated fairness executions = %d, want one:\n%s", got, recipe)
 		}
 		if binary == "" {
-			if !strings.Contains(recipe, "-coverprofile="+profile+" -run "+selector+" -timeout=10m ./internal/server") {
+			if !strings.Contains(recipe, "-coverprofile="+profileName+" -run "+selector+" -timeout=10m ./internal/server") {
 				t.Errorf("source fairness recipe lost its coverage, selector or deadline:\n%s", recipe)
 			}
-		} else if !strings.Contains(recipe, "'"+binary+"' -test.list "+selector) ||
+			continue
+		}
+		binary = filepath.ToSlash(filepath.Join(root, binary))
+		if !strings.Contains(recipe, "'"+binary+"' -test.list "+selector) ||
 			!strings.Contains(recipe, "'"+binary+"' -test.v -test.count=1 -test.paniconexit0 -test.run "+selector+" -test.timeout=10m -test.coverprofile='"+profile+"'") {
 			t.Errorf("prebuilt fairness recipe lost its binary, census, coverage, selector or deadline:\n%s", recipe)
 		}
