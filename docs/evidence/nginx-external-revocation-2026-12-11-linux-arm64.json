@@ -1,0 +1,31 @@
+{
+  "candidate_commit": "4caf0ab6b0b0480233d5332a59cd4d3cc6c9eba7",
+  "hostname": "nginx.partner-lab.example.com",
+  "issuer_id": "local-pebble",
+  "identity_id": "4d35dfa4-5015-4197-b477-9cf7795a8c75",
+  "target_id": "000ca0b1-e3d0-408d-83fd-01c1bc0f3672",
+  "renewal_delivery_id": "4dda0609-03bc-5301-b291-04cbb1dc3421",
+  "rollback_receipt_id": "a85eeb7e-2db5-469b-b62b-7ecd69c4f063",
+  "selected_certificate_id": "0cdb77f5-6eee-5338-b6e2-16a8c23a8e09",
+  "selected_sha256": "d3497a2b65554be55d9e2e9e1d9bf79adb37841ecd80088915277da10cad5b28",
+  "reason": "superseded",
+  "inventory_status": "revoked",
+  "ca_before": {
+    "serial_hex": "7d0e6d9c7e7259b9",
+    "status": "Valid"
+  },
+  "ca_after": {
+    "serial_hex": "7d0e6d9c7e7259b9",
+    "status": "Revoked",
+    "reason": 4,
+    "revoked_at": "2026-12-11 09:32:04.101738722 +0000 UTC"
+  },
+  "served_certificate_id": "ff4d6408-ad5e-5940-a19b-fbfd306faf71",
+  "served_ca_status": {
+    "serial_hex": "13d5ae1d418f5e15",
+    "status": "Valid"
+  },
+  "host_before_sha256": "5ff4ebebd795b8fbadeb2917a4d6e68a546bbd6aacd0b6a60365bc40faf70ff6",
+  "host_after_sha256": "5ff4ebebd795b8fbadeb2917a4d6e68a546bbd6aacd0b6a60365bc40faf70ff6",
+  "client_revocation_enforcement_checked": false
+}

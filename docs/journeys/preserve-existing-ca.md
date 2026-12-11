@@ -185,6 +185,14 @@ the old fingerprint stayed on the listener during a configuration refusal.
 After the configuration passed, the original job retried automatically. Its
 verified receipt and an independent TLS client reported the same new fingerprint.
 
+After a rollback, two certificates can have the same DNS name. Identify the one
+to revoke by its fingerprint and serial. In the [NGINX revocation test](../evidence/nginx-external-revocation-2026-12-11-linux-arm64.json),
+the operator revoked the unused successor. Pebble confirmed that serial as
+revoked with reason `superseded`. Its status for the restored leaf stayed valid,
+and OpenSSL read the restored fingerprint from NGINX before and after revocation.
+This run checked Pebble’s status API. To test whether a client rejects a revoked
+leaf, use an issuer that publishes a signed revocation list or an OCSP response.
+
 Identity revocation and retirement coordinate with lifecycle issuance, renewal,
 and host CSR signing. If signing is already in progress, the lifecycle API returns
 HTTP 409; retry the same request after that operation finishes. An accepted
