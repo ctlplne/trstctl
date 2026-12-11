@@ -29,6 +29,7 @@ import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
+import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
 import { CertificateImport } from "@/pages/certificates/CertificateImport";
@@ -1222,6 +1223,9 @@ function CertificateWorkspace() {
                 />
               )}
               <BulkActionBar count={selectedIds.size} onClear={() => setSelectedIds(new Set())} className="sticky top-0 z-10 mb-3 shadow-elevation1">
+                {user && hasPermission(user, "certs:read") && (
+                  <CertificateSelectionExport key={JSON.stringify([...selectedIds])} ids={[...selectedIds]} account={user} />
+                )}
                 {canAssignOwner && (
                   <Button
                     type="button"

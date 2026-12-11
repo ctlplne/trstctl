@@ -82,7 +82,10 @@ func (o *Orchestrator) StartSwitchingImport(ctx context.Context, tenantID string
 		for _, row := range batch {
 			if row.SourceRoute != nil {
 				version = projections.SwitchingSourceRouteVersion
-				break
+				if row.SourceRoute.InventoryOnly {
+					version = projections.SwitchingInventoryOnlyVersion
+					break
+				}
 			}
 		}
 		if err := o.emitSwitchingVersion(ctx, tenantID, switchingEventID(started.ID, "rows:"+strconv.Itoa(i)),

@@ -27,7 +27,7 @@ import (
 // The buyer brings a public certificate from another manager. Inspect the
 // receiving provider after each issuance, including two scheduled renewals.
 func TestImportedWaveRenewsAtSelectedExternalAuthority(t *testing.T) {
-	for _, path := range []string{"fresh cutover", "two DNS names", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover", "retain imported cutover approval", "reconcile named source route", "refuse conflicting source routes"} {
+	for _, path := range []string{"fresh cutover", "two DNS names", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover", "retain imported cutover approval", "reconcile named source route", "refuse conflicting source routes", "watch without transfer"} {
 		t.Run(path, func(t *testing.T) { verifyImportedAuthority(t, path) })
 	}
 }
@@ -94,6 +94,9 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		entry["source_ca_account"] = sourceAccount
 		entry["source_deployment_target"] = sourceTarget
 	}
+	if path == "watch without transfer" {
+		entry["inventory_only"] = "true"
+	}
 	entries := []map[string]string{entry}
 	if path == "refuse conflicting source routes" {
 		entries = append(entries, map[string]string{"certificate_pem": original, "source_deployment_target": "Different production listener"})
@@ -120,7 +123,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	waves := imports + "/" + batch["id"].(string) + "/waves"
 	cutover := map[string]any{"name": "Orders cutover", "issuer": map[string]string{"source": "external", "id": authority},
 		"assignments": []map[string]any{{"row_number": 1, "target_id": dest["id"]}}}
-	if path == "refuse conflicting source routes" {
+	if path == "refuse conflicting source routes" || path == "watch without transfer" {
 		probe := post(waves+"/preview", "", cutover)
 		excluded := probe["excluded"].([]any)
 		if len(excluded) != 1 || excluded[0].(map[string]any)["code"] != "source_route_unresolved" || len(probe["rows"].([]any)) != 0 || len(probe["stop_renewing"].([]any)) != 0 {
@@ -512,6 +515,31 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		for _, name := range names {
 			if err := certinfo.VerifyHostname(der, name); err != nil {
 				t.Fatalf("round %d: receiver certificate for %s: %v", round, name, err)
+			}
+		}
+		if path == "reconcile named source route" && round == 0 {
+			current, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, leaf.SHA256Fingerprint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, payload := doBearer(t, h.ts, http.MethodGet, "/api/v1/switching/export?certificate_ids="+current.ID, token, "", nil)
+			var file portableInventoryFile
+			if code != 200 || json.Unmarshal(payload, &file) != nil || len(file.Certificates) != 1 || len(file.Records) != 1 {
+				t.Fatalf("export managed successor: HTTP %d", code)
+			}
+			exported := file.Certificates[0]
+			if file.Records[0].Route != "current_identity" || exported.InventoryOnly || exported.Fingerprint != leaf.SHA256Fingerprint || exported.Account == "" || exported.Policy != "payments-production" || exported.Destination != arn {
+				t.Fatalf("successor export did not retain the selected renewal route: route=%q, account=%q, policy=%q, destination=%q", file.Records[0].Route, exported.Account, exported.Policy, exported.Destination)
+			}
+			observed, err := certinfo.Inspect([]byte(exported.PEM))
+			if err != nil || observed.SHA256Fingerprint != leaf.SHA256Fingerprint {
+				t.Fatalf("exported PEM differs from the external receiver: %v", err)
+			}
+			check := post("/api/v1/switching/imports/preview", "", map[string]string{"name": "Reviewed successor export", "export": string(payload)})
+			importedRow := check["items"].([]any)[0].(map[string]any)
+			route, ok := importedRow["source_route"].(map[string]any)
+			if !ok || route["ca_account"] != exported.Account || route["policy"] != exported.Policy || route["deployment_target"] != arn || importedRow["outcome"] == "withheld" {
+				t.Fatal("the exported settings did not survive import review")
 			}
 		}
 		seen[leaf.SHA256Fingerprint] = true

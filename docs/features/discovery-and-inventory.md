@@ -104,6 +104,20 @@ tenant's metadata; this endpoint does not establish a large-estate latency guara
 When `expiring_before` is set, the result contains active certificates only. Omit it
 to search historical revoked and superseded rows as well.
 
+### Export selected certificates
+
+In **Certificates**, select up to 100 rows and choose **Export selected**. The JSON download contains a public certificate for each selected row when the service holds its signed bytes. It also contains the fingerprint, observed status and a record identifying which renewal settings the service could verify. A missing certificate stops the download so a partial selection cannot look complete.
+
+The same download is available from the CLI. Supply the certificate UUIDs shown in inventory.
+
+```sh
+trstctl-cli switching export --certificate-ids "$FIRST_CERTIFICATE_ID,$SECOND_CERTIFICATE_ID" > inventory.json
+```
+
+The download requires `certs:read`. The account needs permission to read identities, owners, profiles, issuers and connectors to include a complete renewal assignment. A complete assignment must refer to the exact currently issued certificate, its active profile, CA and named deployment target. The file includes the public certificate and fingerprint. Private keys and connector credentials stay at the source.
+
+To move the evidence to another installation, open **Certificates → Import** and preview the JSON file. A row marked `inventory_only` can enter inventory and be watched. The previous manager keeps renewing it. For a certificate already in inventory, stage its verified CA account order and review the destination policy and target to take over renewal. Revoked or superseded certificates remain in the review receipt. The destination operator must select and approve the actual local renewal settings before transferring a certificate.
+
 ### Recover the certificate behind a scanned row
 
 For a relay TLS scan, the control plane parses the leaf certificate and checks its

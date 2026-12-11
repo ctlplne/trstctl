@@ -10,6 +10,25 @@ export type Locale = (typeof supportedLocales)[number];
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
+  "certHandoff.sourceInventoryOnly": {
+    defaultMessage: "You can watch this certificate. To take over renewal, stage its verified CA account order and review the policy and destination.",
+    description: "Explains a watch-only source export.",
+  },
+  "certImport.fields.inventory_only": {
+    defaultMessage: "Inventory evidence only",
+    description: "Rows that need renewal settings checked at their source before transfer.",
+  },
+  "certificates.selectionExport": { defaultMessage: "Export selected", description: "Download selected public inventory records as JSON." },
+  "certificates.selectionExportLimit": { defaultMessage: "Select up to 100 certificates per export.", description: "Certificate export selection limit." },
+  "certificates.selectionExportMismatch": {
+    defaultMessage: "The download did not match your selection. Refresh the inventory and try again.",
+    description: "Refused mismatching inventory records.",
+  },
+  "certificates.selectionExportResult": {
+    defaultMessage: "Exported {count} certificates. {held} require renewal settings to be reconciled before transfer.",
+    description: "Inventory export receipt.",
+  },
+  "certificates.selectionExportError": { defaultMessage: "Could not download the selected certificates.", description: "Inventory export failure." },
   "certHandoff.sourceNameRemoved": {
     defaultMessage: "Name removed. Choose its replacement before handoff.",
     description: "Privacy erasure removed an external display name while preserving the need for an explicit assignment.",
@@ -17051,7 +17070,7 @@ export const messages = {
   "caHierarchy.offlineCross.cross": { defaultMessage: "Offline-root cross-certificate PEM", description: "Public root-signed target certificate field." },
   "caHierarchy.offlineCross.publicOnly": {
     defaultMessage:
-      "Paste one public certificate in each field. Keep the signing key offline; the server verifies the signature and CA constraints before import.",
+      "Paste one public certificate in each field. Keep the signing key offline; the server verifies the signature and CA constraints before transfer.",
     description: "Offline key-custody and validation guidance.",
   },
   "caHierarchy.offlineCross.review": { defaultMessage: "Review offline cross-sign import", description: "Effect-free offline cross-sign preview action." },

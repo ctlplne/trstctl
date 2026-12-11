@@ -26,6 +26,7 @@ export function SourceRouteSummary({ route }: { route?: SwitchingSourceRoute }) 
           </>
         )}
       </dl>
+      {route.inventory_only && <p>{t("certHandoff.sourceInventoryOnly")}</p>}
       {route.conflict && <p role="alert">{t("certHandoff.sourceConflict")}</p>}
     </div>
   );

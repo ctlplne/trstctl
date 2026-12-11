@@ -18208,6 +18208,53 @@ SlackLinkList = TypedDict(
     total=False,
 )
 
+SwitchingExport = TypedDict(
+    'SwitchingExport',
+    {
+        'certificates': list[dict[str, Any]],
+        'format': str,
+        'records': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+SwitchingExportCertificate = TypedDict(
+    'SwitchingExportCertificate',
+    {
+        'application': str,
+        'certificate_pem': str,
+        'certificate_status': str,
+        'common_name': str,
+        'cutover_approval_required': bool,
+        'endpoints': list[str],
+        'fingerprint_sha256': str,
+        'inventory_only': bool,
+        'issuer': str,
+        'key_algorithm': str,
+        'not_after': str,
+        'owner_email': str,
+        'owner_name': str,
+        'sans': list[str],
+        'serial': str,
+        'source_ca_account': str,
+        'source_deployment_target': str,
+        'source_policy': str,
+    },
+    total=False,
+)
+
+SwitchingExportRecord = TypedDict(
+    'SwitchingExportRecord',
+    {
+        'certificate_id': str,
+        'deployment_location': str,
+        'fingerprint_sha256': str,
+        'renewal_route': str,
+        'subject': str,
+    },
+    total=False,
+)
+
 SwitchingImport = TypedDict(
     'SwitchingImport',
     {
@@ -18285,6 +18332,7 @@ SwitchingSourceRoute = TypedDict(
         'ca_account_named': bool,
         'conflict': bool,
         'deployment_target': str,
+        'inventory_only': bool,
         'policy': str,
         'policy_named': bool,
     },

@@ -364,18 +364,14 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			return identityApplicationView{}, store.Identity{}, err
 		}
 	}
-	certs, err := a.store.IdentityRevocationCertificates(ctx, tenantID, id, 101)
+	c, hasActive, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, id)
 	if err != nil {
 		return identityApplicationView{}, store.Identity{}, err
 	}
-	for i := len(certs) - 1; i >= 0; i-- {
-		if certs[i].Status == "active" {
-			c := certs[i]
-			view.Certificate = &applicationCertificate{ID: c.ID, Fingerprint: c.Fingerprint, Serial: c.Serial, Status: c.Status, NotAfter: c.NotAfter}
-			view.Issuer.CertificateIssuer = c.Issuer
-			view.Enrollment = &applicationEnrollment{CurrentMethod: c.EnrollmentProtocol}
-			break
-		}
+	if hasActive {
+		view.Certificate = &applicationCertificate{ID: c.ID, Fingerprint: c.Fingerprint, Serial: c.Serial, Status: c.Status, NotAfter: c.NotAfter}
+		view.Issuer.CertificateIssuer = c.Issuer
+		view.Enrollment = &applicationEnrollment{CurrentMethod: c.EnrollmentProtocol}
 	}
 	// A244-L4: the method that first enrolled the identity's certificate, which
 	// the profile's permitted protocols can't tell.

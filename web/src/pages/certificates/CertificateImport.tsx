@@ -33,6 +33,7 @@ const fields = [
   "owner_name",
   "renewal_managed",
   "renewal_window_days",
+  "inventory_only",
   "cutover_approval_required",
   "certificate_status",
   "source_policy",

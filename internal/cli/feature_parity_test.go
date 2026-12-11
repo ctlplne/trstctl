@@ -467,8 +467,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// First-run administration adds five tenant and checklist commands.
 	// The tenant local sign-in policy adds one authenticated read command.
 	// The exact certificate fingerprint lookup is the 940th CLI command.
-	if len(out) != 940 {
-		t.Fatalf("CLI commands = %d, want 940", len(out))
+	// Selected certificate export adds a read-only switching command.
+	if len(out) != 941 {
+		t.Fatalf("CLI commands = %d, want 941", len(out))
 	}
 	return out
 }

@@ -208,6 +208,9 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 		}
 		seenRow[as.Row] = true
 		switch {
+		case row.SourceRoute != nil && row.SourceRoute.InventoryOnly:
+			out.Excluded = append(out.Excluded, switchingWaveExcluded{Row: as.Row, Code: "source_route_unresolved", Reason: "This certificate can be watched. Stage its verified CA account order and review the owner, approval policy and destination to transfer renewal."})
+			continue
 		case row.Outcome != "mapped" && row.Outcome != "mapped_with_gaps":
 			exclude("the row is " + row.Outcome + ": " + row.Reason)
 			continue

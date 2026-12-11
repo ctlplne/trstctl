@@ -428,8 +428,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// The tenant setup checklist, organization name, completion and key backup receipt add four operations.
 	// The tenant local sign-in policy adds its read and update operations.
 	// Certificate inventory adds one exact, tenant-scoped fingerprint lookup.
-	if len(out) != 871 {
-		t.Fatalf("OpenAPI operationIds = %d, want 871", len(out))
+	// The selected public inventory export adds one read-only operation.
+	if len(out) != 872 {
+		t.Fatalf("OpenAPI operationIds = %d, want 872", len(out))
 	}
 	return out
 }

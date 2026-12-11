@@ -12089,6 +12089,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/switching/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download selected inventory certificates and readable renewal settings in portable JSON */
+        get: operations["exportSelectedCertificates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/switching/imports": {
         parameters: {
             query?: never;
@@ -29801,6 +29818,40 @@ export interface components {
                 subject: string;
             }[];
         };
+        SwitchingExport: {
+            certificates: components["schemas"]["SwitchingExportCertificate"][];
+            format: string;
+            records: components["schemas"]["SwitchingExportRecord"][];
+        };
+        SwitchingExportCertificate: {
+            application?: string;
+            certificate_pem?: string;
+            certificate_status: string;
+            common_name?: string;
+            cutover_approval_required?: boolean;
+            endpoints?: string[];
+            fingerprint_sha256: string;
+            inventory_only?: boolean;
+            issuer?: string;
+            key_algorithm?: string;
+            /** Format: date-time */
+            not_after?: string;
+            owner_email?: string;
+            owner_name?: string;
+            sans?: string[];
+            serial?: string;
+            source_ca_account?: string;
+            source_deployment_target?: string;
+            source_policy?: string;
+        };
+        SwitchingExportRecord: {
+            /** Format: uuid */
+            certificate_id: string;
+            deployment_location?: string;
+            fingerprint_sha256: string;
+            renewal_route: string;
+            subject: string;
+        };
         SwitchingImport: {
             account_order?: {
                 fingerprint: string;
@@ -30002,6 +30053,7 @@ export interface components {
             ca_account_named?: boolean;
             conflict?: boolean;
             deployment_target?: string;
+            inventory_only?: boolean;
             policy?: string;
             policy_named?: boolean;
         };
@@ -66665,6 +66717,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnterpriseSupportStatus"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportSelectedCertificates: {
+        parameters: {
+            query: {
+                /** @description One to 100 distinct certificate UUIDs separated by commas. */
+                certificate_ids: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwitchingExport"];
                 };
             };
             /** @description client error */

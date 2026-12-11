@@ -68,6 +68,25 @@ func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID,
 	return found, err
 }
 
+// LatestActiveIdentityCertificate returns the most recently recorded active
+// leaf backed by issuance or delivery for this exact identity. Filter before
+// limiting so an arbitrary amount of history cannot hide the current leaf.
+func (s *Store) LatestActiveIdentityCertificate(ctx context.Context, tenantID, identityID string) (Certificate, bool, error) {
+	var c Certificate
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
+			return err
+		}
+		return scanCertificate(tx.QueryRow(ctx, `SELECT `+certificateColumns+` FROM certificates
+            WHERE tenant_id=$1 AND status='active' AND `+identityRevocationBinding+`
+            ORDER BY created_at DESC,id DESC LIMIT 1`, tenantID, identityID), &c)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Certificate{}, false, nil
+	}
+	return c, err == nil, err
+}
+
 // IdentityRevocationCertificates follows exact issuance or delivery evidence.
 // Owner/SAN similarity is not authority to revoke a different identity's leaf.
 // Superseded certificates remain candidates: rollback can make them serve again.

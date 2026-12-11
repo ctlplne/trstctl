@@ -48,3 +48,26 @@ func TestSourceRouteErasureKeepsTheRequiredChoices(t *testing.T) {
 		t.Fatalf("privacy erasure changed a mandatory choice or unrelated target: %+v", source)
 	}
 }
+
+func TestInventoryOnlySourceRouteRetainsItsRestrictionThroughErasure(t *testing.T) {
+	const subject = "former.owner@example.test"
+	row := store.SwitchingImportRow{Row: 1, Outcome: "mapped_with_gaps", Gaps: []string{}, SANs: []string{}, Endpoints: []string{}, SourceRoute: &switchkit.SourceRoute{Policy: subject, PolicyNamed: true, InventoryOnly: true}}
+	raw, err := json.Marshal(SwitchingImportRowsRecorded{ImportID: "import", Rows: []store.SwitchingImportRow{row}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{1, SwitchingSourceRouteVersion} {
+		err := events.ValidateRegisteredEventPayload(events.Event{Type: EventSwitchingImportRowsRecorded, SchemaVersion: version, Data: raw})
+		if err == nil {
+			t.Fatalf("historical schema %d admitted a new transfer restriction", version)
+		}
+	}
+	if err := events.ValidateRegisteredEventPayload(events.Event{Type: EventSwitchingImportRowsRecorded, SchemaVersion: SwitchingInventoryOnlyVersion, Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	after, changed, err := events.PseudonymizeEventDataForSubject(raw, "tenant", subject, EventSwitchingImportRowsRecorded, SwitchingInventoryOnlyVersion)
+	var recovered SwitchingImportRowsRecorded
+	if err != nil || !changed || bytes.Contains(after, []byte(subject)) || json.Unmarshal(after, &recovered) != nil || len(recovered.Rows) != 1 || recovered.Rows[0].SourceRoute == nil || !recovered.Rows[0].SourceRoute.InventoryOnly {
+		t.Fatalf("privacy erasure must keep a watch-only certificate from being transferred: %v", err)
+	}
+}

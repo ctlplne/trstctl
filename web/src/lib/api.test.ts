@@ -715,6 +715,7 @@ describe("exported API surface census", () => {
       resumeSwitchingWave: ["wave/id", { preview_digest: "reviewed" }, "continue-key", { tenant_id: tenantId, subject: "operator/name" }, signal],
       rollbackSwitchingWave: ["wave/id", { reason: "Return renewal" }, "rollback-key", { tenant_id: tenantId, subject: "operator/name" }, signal],
       getSwitchingImport: ["certificate/id", tenantId, signal],
+      exportSelectedCertificates: [["certificate/id"], { tenant_id: tenantId, subject: "operator/name" }, signal],
       switchingImportRows: ["certificate/id", "25", tenantId, signal],
       listSwitchingImports: [tenantId, signal],
       previewSwitchingImport: [{ name: "stock", export: "common_name\nstock.example.test" }, tenantId, signal],

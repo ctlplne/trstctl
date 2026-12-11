@@ -62107,6 +62107,128 @@
         ],
         "type": "object"
       },
+      "SwitchingExport": {
+        "properties": {
+          "certificates": {
+            "items": {
+              "$ref": "#/components/schemas/SwitchingExportCertificate"
+            },
+            "type": "array"
+          },
+          "format": {
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/SwitchingExportRecord"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "certificates",
+          "records"
+        ],
+        "type": "object"
+      },
+      "SwitchingExportCertificate": {
+        "properties": {
+          "application": {
+            "type": "string"
+          },
+          "certificate_pem": {
+            "type": "string"
+          },
+          "certificate_status": {
+            "type": "string"
+          },
+          "common_name": {
+            "type": "string"
+          },
+          "cutover_approval_required": {
+            "type": "boolean"
+          },
+          "endpoints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fingerprint_sha256": {
+            "type": "string"
+          },
+          "inventory_only": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "key_algorithm": {
+            "type": "string"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "owner_email": {
+            "type": "string"
+          },
+          "owner_name": {
+            "type": "string"
+          },
+          "sans": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "source_ca_account": {
+            "type": "string"
+          },
+          "source_deployment_target": {
+            "type": "string"
+          },
+          "source_policy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint_sha256",
+          "certificate_status"
+        ],
+        "type": "object"
+      },
+      "SwitchingExportRecord": {
+        "properties": {
+          "certificate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "deployment_location": {
+            "type": "string"
+          },
+          "fingerprint_sha256": {
+            "type": "string"
+          },
+          "renewal_route": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificate_id",
+          "fingerprint_sha256",
+          "subject",
+          "renewal_route"
+        ],
+        "type": "object"
+      },
       "SwitchingImport": {
         "properties": {
           "account_order": {
@@ -62827,6 +62949,9 @@
           },
           "deployment_target": {
             "type": "string"
+          },
+          "inventory_only": {
+            "type": "boolean"
           },
           "policy": {
             "type": "string"
@@ -119648,6 +119773,64 @@
         ],
         "summary": "Enterprise support, SLA, and services posture",
         "x-trstctl-permission": "access:read"
+      }
+    },
+    "/api/v1/switching/export": {
+      "get": {
+        "operationId": "exportSelectedCertificates",
+        "parameters": [
+          {
+            "description": "One to 100 distinct certificate UUIDs separated by commas.",
+            "in": "query",
+            "name": "certificate_ids",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwitchingExport"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Download selected inventory certificates and readable renewal settings in portable JSON",
+        "x-trstctl-permission": "certs:read"
       }
     },
     "/api/v1/switching/imports": {

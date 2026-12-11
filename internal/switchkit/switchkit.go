@@ -34,7 +34,7 @@ const Format = "trstctl.switching-export/v1"
 var Fields = []string{
 	"certificate_pem", "fingerprint_sha256", "certificate_status", "common_name", "sans", "serial", "issuer", "not_after",
 	"folder", "application", "owner_email", "owner_name", "renewal_managed", "renewal_window_days",
-	"key_algorithm", "endpoints", "cutover_approval_required", "source_policy", "source_ca_account", "source_deployment_target",
+	"key_algorithm", "endpoints", "inventory_only", "cutover_approval_required", "source_policy", "source_ca_account", "source_deployment_target",
 }
 
 // Limits on one export.
@@ -74,6 +74,7 @@ type SourceRoute struct {
 	CAAccount        string `json:"ca_account,omitempty"`
 	DeploymentTarget string `json:"deployment_target,omitempty"`
 	Conflict         bool   `json:"conflict,omitempty"`
+	InventoryOnly    bool   `json:"inventory_only,omitempty"`
 }
 
 func mergeRouteName(existing *string, name string) bool {
@@ -96,6 +97,7 @@ func (r *Mapped) mergeSourceRoute(route *SourceRoute) {
 		return
 	}
 	existing := r.SourceRoute
+	existing.InventoryOnly = existing.InventoryOnly || route.InventoryOnly
 	existing.PolicyNamed = existing.PolicyNamed || route.PolicyNamed
 	existing.CAAccountNamed = existing.CAAccountNamed || route.CAAccountNamed
 	policy := mergeRouteName(&existing.Policy, route.Policy)
@@ -274,6 +276,14 @@ func canonical(header string, columnMap map[string]string) string {
 // Multiple headings can name the same canonical field. A row may confirm
 // the value twice, but a conflict needs the operator's decision.
 func (r *Row) setField(field, value string) {
+	if field == "inventory_only" {
+		// A later column cannot undo a source restriction. Unknown nonempty
+		// values are retained for inspection and need another export before use.
+		if value != "" && !strings.EqualFold(value, "false") {
+			r.Fields[field] = "true"
+		}
+		return
+	}
 	if field == "certificate_status" {
 		next := strings.ToLower(strings.TrimSpace(value))
 		if next != "" {
@@ -504,6 +514,8 @@ func parseJSONRow(raw []byte, number int, columnMap map[string]string) (Row, err
 		}
 		if ok {
 			row.setField(field, mapped)
+		} else if field == "inventory_only" && !bytes.Equal(value, []byte("null")) {
+			row.setField(field, "true")
 		} else if field == "certificate_status" && !bytes.Equal(value, []byte("null")) {
 			row.setField(field, "unrecognized")
 		} else if !bytes.Equal(value, []byte("null")) && row.Fields["_error"] == "" {
@@ -653,25 +665,36 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	// Decide eligibility for each fingerprint before generating owner or policy
 	// suggestions. A later inactive observation also covers earlier duplicates.
 	withheld := make(map[string]string)
+	inventoryOnly := make(map[string]bool)
 	for _, row := range rows {
 		m := mapRow(row, now)
-		if reason := sourceStatusRefusal(row.Fields["certificate_status"]); reason != "" {
-			fingerprint := normalizeFingerprint(row.Fields["fingerprint_sha256"])
-			if hexFingerprint.MatchString(fingerprint) {
-				withheld[fingerprint] = reason
-			}
+		reason := sourceStatusRefusal(row.Fields["certificate_status"])
+		review := row.Fields["inventory_only"] == "true"
+		if reason != "" || review {
+			// Retain restrictions even when an unrelated field is malformed.
 			if m.Fingerprint == "" && row.Fields["certificate_pem"] != "" {
-				// An unrelated malformed column cannot make a duplicate eligible.
-				certificate := mapRow(Row{Fields: map[string]string{"certificate_pem": row.Fields["certificate_pem"]}}, now)
-				m.Fingerprint = certificate.Fingerprint
+				leaf := mapRow(Row{Fields: map[string]string{"certificate_pem": row.Fields["certificate_pem"]}}, now)
+				m.Fingerprint = leaf.Fingerprint
 			}
-			if hexFingerprint.MatchString(m.Fingerprint) {
-				withheld[m.Fingerprint] = reason
+			for _, fp := range []string{normalizeFingerprint(row.Fields["fingerprint_sha256"]), m.Fingerprint} {
+				if !hexFingerprint.MatchString(fp) {
+					continue
+				}
+				if reason != "" {
+					withheld[fp] = reason
+				}
+				if review {
+					inventoryOnly[fp] = true
+				}
 			}
 		}
 		report.Items = append(report.Items, m)
 	}
 	for index, m := range report.Items {
+		if inventoryOnly[m.Fingerprint] && m.Outcome == "" {
+			m.mergeSourceRoute(&SourceRoute{InventoryOnly: true})
+			m.Gaps = append(m.Gaps, "This certificate is available for monitoring. Reconcile its source renewal settings before transfer.")
+		}
 		if reason, held := withheld[m.Fingerprint]; held && m.Outcome != OutcomeUnparseable {
 			m.Outcome, m.Reason = OutcomeWithheld, reason
 		}

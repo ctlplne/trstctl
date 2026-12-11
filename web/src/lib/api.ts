@@ -2514,6 +2514,7 @@ export interface Api {
   applySwitchingImport: typeof certificateImports.applySwitchingImport;
   listSwitchingImports: typeof certificateImports.listSwitchingImports;
   getSwitchingImport: typeof certificateImports.getSwitchingImport;
+  exportSelectedCertificates: typeof certificateImports.exportSelectedCertificates;
   switchingImportRows: typeof certificateImports.switchingImportRows;
   previewSwitchingWave: typeof certificateImports.previewSwitchingWave;
   cutOverSwitchingWave: typeof certificateImports.cutOverSwitchingWave;

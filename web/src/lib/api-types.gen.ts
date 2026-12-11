@@ -13090,6 +13090,41 @@ export interface SlackLinkList {
   items: { linked_at: string; slack_user_id: string; subject: string }[];
 }
 
+export interface SwitchingExport {
+  certificates: SwitchingExportCertificate[];
+  format: string;
+  records: SwitchingExportRecord[];
+}
+
+export interface SwitchingExportCertificate {
+  application?: string;
+  certificate_pem?: string;
+  certificate_status: string;
+  common_name?: string;
+  cutover_approval_required?: boolean;
+  endpoints?: string[];
+  fingerprint_sha256: string;
+  inventory_only?: boolean;
+  issuer?: string;
+  key_algorithm?: string;
+  not_after?: string;
+  owner_email?: string;
+  owner_name?: string;
+  sans?: string[];
+  serial?: string;
+  source_ca_account?: string;
+  source_deployment_target?: string;
+  source_policy?: string;
+}
+
+export interface SwitchingExportRecord {
+  certificate_id: string;
+  deployment_location?: string;
+  fingerprint_sha256: string;
+  renewal_route: string;
+  subject: string;
+}
+
 export interface SwitchingImport {
   account_order?: { fingerprint: string; order_id: string; owner_id: string; run_id: string };
   completed_at?: string;
@@ -13145,6 +13180,7 @@ export interface SwitchingSourceRoute {
   ca_account_named?: boolean;
   conflict?: boolean;
   deployment_target?: string;
+  inventory_only?: boolean;
   policy?: string;
   policy_named?: boolean;
 }

@@ -24,11 +24,12 @@ const (
 	EventSwitchingImportRowsApplied  = "switching.import.rows_applied"
 	EventSwitchingImportCompleted    = "switching.import.completed"
 	// The endpoint watch: a round started, and one batch of its observations.
-	EventSwitchingWatchRequested = "switching.import.watch_requested"
-	EventSwitchingWatchObserved  = "switching.import.watch_observed"
-	SwitchingImportRowsPerEvent  = 250
-	SwitchingSourceRouteVersion  = 2
-	SwitchingAccountOrderVersion = 2
+	EventSwitchingWatchRequested  = "switching.import.watch_requested"
+	EventSwitchingWatchObserved   = "switching.import.watch_observed"
+	SwitchingImportRowsPerEvent   = 250
+	SwitchingSourceRouteVersion   = 2
+	SwitchingInventoryOnlyVersion = 3
+	SwitchingAccountOrderVersion  = 2
 )
 
 // SwitchingFileImportStarted is the original event payload for an export file.
@@ -89,6 +90,7 @@ func init() {
 		knownSchemaVersions[typ] = map[int]bool{1: true}
 	}
 	knownSchemaVersions[EventSwitchingImportRowsRecorded][SwitchingSourceRouteVersion] = true
+	knownSchemaVersions[EventSwitchingImportRowsRecorded][SwitchingInventoryOnlyVersion] = true
 	knownSchemaVersions[EventSwitchingImportStarted][SwitchingAccountOrderVersion] = true
 }
 
@@ -117,11 +119,15 @@ func (p *Projector) applySwitchingImportTx(ctx context.Context, tx pgx.Tx, e eve
 		if err := decode(&d); err != nil {
 			return true, err
 		}
-		if e.SchemaVersion == 1 {
-			for _, row := range d.Rows {
-				if row.SourceRoute != nil {
-					return true, fmt.Errorf("projections: named renewal settings require row event version %d", SwitchingSourceRouteVersion)
-				}
+		for _, row := range d.Rows {
+			if row.SourceRoute == nil {
+				continue
+			}
+			if e.SchemaVersion < SwitchingSourceRouteVersion {
+				return true, fmt.Errorf("projections: named renewal settings require row event version %d", SwitchingSourceRouteVersion)
+			}
+			if row.SourceRoute.InventoryOnly && e.SchemaVersion < SwitchingInventoryOnlyVersion {
+				return true, fmt.Errorf("projections: inventory-only transfer restriction requires row event version %d", SwitchingInventoryOnlyVersion)
 			}
 		}
 		return true, p.store.ApplySwitchingImportRowsRecordedTx(ctx, tx, e.TenantID, d.ImportID, d.Rows, e.Sequence)
@@ -182,6 +188,8 @@ func addSwitchingImportPrivacyPolicies(policies map[privacyEventPolicyKey]events
 		privacyRule("/rows/*/source_route/policy", text), privacyRule("/rows/*/source_route/ca_account", text),
 		privacyRule("/rows/*/source_route/deployment_target", text), privacyRule("/rows/*/source_route/conflict", opaque),
 		privacyRule("/rows/*/source_route/policy_named", opaque), privacyRule("/rows/*/source_route/ca_account_named", opaque))...)
+	sourceRoute := policies[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingSourceRouteVersion}]
+	policies[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingInventoryOnlyVersion}] = privacyRules(append(slices.Clone(sourceRoute.Rules), privacyRule("/rows/*/source_route/inventory_only", opaque))...)
 	policies[privacyEventPolicyKey{EventSwitchingImportRowsApplied, 1}] = privacyRules(
 		privacyRule("/import_id", opaque), privacyRule("/rows/*/row_number", opaque), privacyRule("/rows/*/certificate_id", opaque),
 		privacyRule("/rows/*/owner_id", opaque), privacyRule("/rows/*/linked", opaque))
@@ -223,11 +231,28 @@ type switchingImportRowsV1 struct {
 	Rows     []switchingImportRowV1 `json:"rows"`
 }
 
+// V2 stores the previous manager's names without a transfer restriction.
+type switchingImportRowsV2 struct {
+	ImportID string `json:"import_id"`
+	Rows     []struct {
+		switchingImportRowV1
+		SourceRoute *struct {
+			PolicyNamed      bool   `json:"policy_named,omitempty"`
+			CAAccountNamed   bool   `json:"ca_account_named,omitempty"`
+			Policy           string `json:"policy,omitempty"`
+			CAAccount        string `json:"ca_account,omitempty"`
+			DeploymentTarget string `json:"deployment_target,omitempty"`
+			Conflict         bool   `json:"conflict,omitempty"`
+		} `json:"source_route,omitempty"`
+	} `json:"rows"`
+}
+
 func addSwitchingImportPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
 	shapes[privacyEventPolicyKey{EventSwitchingImportStarted, 1}] = privacyPayloadShape[SwitchingFileImportStarted]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportStarted, SwitchingAccountOrderVersion}] = privacyPayloadShape[SwitchingImportStarted]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, 1}] = privacyPayloadShape[switchingImportRowsV1]()
-	shapes[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingSourceRouteVersion}] = privacyPayloadShape[SwitchingImportRowsRecorded]()
+	shapes[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingSourceRouteVersion}] = privacyPayloadShape[switchingImportRowsV2]()
+	shapes[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingInventoryOnlyVersion}] = privacyPayloadShape[SwitchingImportRowsRecorded]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportRowsApplied, 1}] = privacyPayloadShape[SwitchingImportRowsApplied]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportCompleted, 1}] = privacyPayloadShape[SwitchingImportCompleted]()
 	shapes[privacyEventPolicyKey{EventSwitchingWatchRequested, 1}] = privacyPayloadShape[SwitchingWatchRequested]()

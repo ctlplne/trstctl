@@ -4,6 +4,11 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
 	"net/http"
 	"testing"
 
@@ -87,4 +92,59 @@ func TestServedApplicationViewNamesTheEnrollmentMethodA244L4(t *testing.T) {
 	}
 
 	t.Logf("A244L4_ENROLLMENT_OK certificate=%s", first.Certificate.ID)
+}
+
+// A long-lived identity can accumulate more than one revocation review page.
+// Its application view still has to name the latest active leaf for inventory export.
+func TestServedApplicationViewFindsActiveLeafAfterLongRenewalHistory(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	tok := seedScopedToken(t, h.store, h.tenant, "owners:read", "owners:write", "identities:read", "identities:write", "certs:read", "certs:issue")
+	owner := servedCreateID(t, h, tok, "history-owner", "/api/v1/owners", map[string]any{"kind": "workload", "name": "History owner"})
+	ident := servedCreateID(t, h, tok, "history-id", "/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": "history.example.test", "owner_id": owner})
+	status, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+ident+"/transitions", tok, "long-history", map[string]string{"to": "issued", "subject_csr_pem": string(subjectCSR(t, "history.example.test"))})
+	if status != http.StatusOK {
+		t.Fatalf("issuance: HTTP %d %.500s", status, raw)
+	}
+	if err := h.srv.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leaves, err := h.store.IdentityRevocationCertificates(ctx, h.tenant, ident, 1)
+	if err != nil || len(leaves) != 1 || leaves[0].IssuanceIdempotencyKey == "" {
+		t.Fatalf("first issuance: leaves=%d err=%v", len(leaves), err)
+	}
+	// Seed a long observed inventory history behind the same retained
+	// issuance binding; the serving API still applies its normal policy.
+	historical := []string{leaves[0].Fingerprint}
+	var want store.Certificate
+	for i := 0; i < 103; i++ {
+		rec, err := h.store.UpsertCertificate(ctx, store.Certificate{TenantID: h.tenant, OwnerID: &owner, Subject: "CN=history.example.test", Fingerprint: fmt.Sprintf("%064x", i+1), IssuanceIdempotencyKey: leaves[0].IssuanceIdempotencyKey, Source: "issued"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 101 {
+			want = rec
+		} else {
+			historical = append(historical, rec.Fingerprint)
+		}
+	}
+	// Observing public bytes always creates active inventory. Populate the
+	// independent lifecycle projection that marks the old versions superseded.
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		for _, fp := range historical {
+			if err := h.store.SetCertificateSupersededTx(ctx, tx, h.tenant, fp, time.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, raw = secretsReq(t, h, http.MethodGet, "/api/v1/identities/"+ident+"/application", tok, nil)
+	var view struct {
+		Certificate *struct{ ID, Fingerprint string } `json:"certificate"`
+	}
+	if status != 200 || json.Unmarshal(raw, &view) != nil || view.Certificate == nil || view.Certificate.ID != want.ID || view.Certificate.Fingerprint != want.Fingerprint {
+		t.Fatalf("HTTP %d: current leaf missing after 101 historical certificates", status)
+	}
 }

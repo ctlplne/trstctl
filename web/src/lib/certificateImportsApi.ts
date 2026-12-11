@@ -1,5 +1,6 @@
 import { req } from "./apiTransport";
 import type {
+  SwitchingExport,
   SwitchingImport,
   SwitchingImportList,
   SwitchingImportPreview,
@@ -50,6 +51,14 @@ export function switchingImportRows(id: string, after: string, tenantID: string,
 }
 
 type ReviewedAccount = { tenant_id: string; subject: string };
+
+export function exportSelectedCertificates(ids: string[], account: ReviewedAccount, signal?: AbortSignal) {
+  const query = new URLSearchParams({ certificate_ids: ids.join(",") });
+  return req<SwitchingExport>("/api/v1/switching/export?" + query, {
+    headers: { "X-Tenant-ID": account.tenant_id, "X-Trstctl-Expected-Subject": encodeURIComponent(account.subject) },
+    signal,
+  });
+}
 
 const waves = (importID: string) => imports + "/" + encodeURIComponent(importID) + "/waves";
 
