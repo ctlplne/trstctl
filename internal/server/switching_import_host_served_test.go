@@ -26,6 +26,12 @@ import (
 )
 
 func TestImportedCertificateRenewsOnHostWithCentralKeyGenerationDisabled(t *testing.T) {
+	t.Run("single DNS name", func(t *testing.T) { verifyImportedHostRenewal(t, nil) })
+	t.Run("two DNS names", func(t *testing.T) { verifyImportedHostRenewal(t, []string{"billing.import.example.test"}) })
+}
+
+func verifyImportedHostRenewal(t *testing.T, aliases []string) {
+	t.Helper()
 	const authority = "orders-external-ca"
 	const name = "orders.import.example.test"
 	ctx := t.Context()
@@ -52,7 +58,7 @@ func TestImportedCertificateRenewsOnHostWithCentralKeyGenerationDisabled(t *test
 	}
 	dir := t.TempDir()
 	certPath, keyPath := filepath.Join(dir, "listener.crt"), filepath.Join(dir, "listener.key")
-	oldCert, oldKey := issueHostPair(t, h, name)
+	oldCert, oldKey := issueHostPair(t, h, name, aliases...)
 	defer secret.Wipe(oldKey)
 	if err := os.WriteFile(certPath, oldCert, 0o600); err != nil {
 		t.Fatal(err)
@@ -134,8 +140,24 @@ func TestImportedCertificateRenewsOnHostWithCentralKeyGenerationDisabled(t *test
 			t.Fatalf("generation %d: listener certificate has the wrong issuer: %v", generation, err)
 		}
 		info, err := certinfo.Inspect(leaf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameRenewalIdentifiers(info.DNSNames, append([]string{name}, aliases...)) {
+			t.Fatalf("generation %d: listener DNS names %v differ from the imported certificate", generation, info.DNSNames)
+		}
+		for _, alias := range aliases {
+			observed, err := tlsprobe.Probe(ctx, listener, tlsprobe.WithServerName(alias), tlsprobe.WithTimeout(5*time.Second))
+			if err != nil || len(observed.PeerCertificates) == 0 {
+				t.Fatalf("generation %d: no live certificate for %s: %v", generation, alias, err)
+			}
+			der := observed.PeerCertificates[0]
+			if err := certinfo.VerifyHostname(der, alias); err != nil || crypto.SHA256Hex(der) != info.SHA256Fingerprint {
+				t.Fatalf("generation %d: alias %s does not serve the reviewed certificate: %v", generation, alias, err)
+			}
+		}
 		view := request(http.MethodGet, "/api/v1/identities/"+id+"/application", "", nil, http.StatusOK)
-		if err != nil || seen[info.SHA256Fingerprint] || info.SHA256Fingerprint != channel.lastCredentialFingerprint ||
+		if seen[info.SHA256Fingerprint] || info.SHA256Fingerprint != channel.lastCredentialFingerprint ||
 			view["certificate"].(map[string]any)["fingerprint"] != info.SHA256Fingerprint || view["issuer"].(map[string]any)["id"] != authority {
 			t.Fatalf("generation %d: live certificate, host receipt and application view disagree: %v", generation, err)
 		}

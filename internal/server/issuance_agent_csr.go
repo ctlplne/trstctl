@@ -204,9 +204,16 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 	}
 	// The IP half of the binding is read from the same job payload the DNS
 	// half came from; neither is taken from the request.
+	var reviewedCommonName string
+	if intent.RequireCompleteDNSSubject {
+		reviewedCommonName = intent.SubjectCommonName
+		if reviewedCommonName == "" {
+			return nil, status.Error(codes.FailedPrecondition, "the reviewed host job is missing its common name")
+		}
+	}
 	if err := authorizeAgentCSRWithInspector(csrDER, permitted,
 		canonicalBoundIPAddresses(intent.SubjectIPAddresses), canonicalBoundEmailAddresses(intent.SubjectEmailAddresses),
-		canonicalBoundURIs(intent.SubjectURIs), d.inspectSubjectCSR); err != nil {
+		canonicalBoundURIs(intent.SubjectURIs), reviewedCommonName, d.inspectSubjectCSR); err != nil {
 		return nil, err
 	}
 	if err := d.authorizeAgentSubjectAlgorithm(csrDER, intent.SubjectKeyAlgorithm); err != nil {
@@ -553,7 +560,7 @@ func (d *issuanceDispatcher) bindAgentCSRMigrationSuccessor(
 // than as a prologue to issuance — and because it is the part worth reading on
 // its own. Everything after it is ordinary minting; everything that stops an
 // agent widening its certificate is here.
-func authorizeAgentCSRWithInspector(csrDER []byte, permitted, permittedIPs, permittedEmails, permittedURIs []string, inspect func([]byte) (crypto.CSRInfo, error)) error {
+func authorizeAgentCSRWithInspector(csrDER []byte, permitted, permittedIPs, permittedEmails, permittedURIs []string, reviewedCommonName string, inspect func([]byte) (crypto.CSRInfo, error)) error {
 	// Parse before trusting anything about it. InspectCSR also verifies the
 	// request's self-signature, which is what makes the CSR proof of possession
 	// rather than an assertion: an agent cannot get a certificate for a public
@@ -562,6 +569,12 @@ func authorizeAgentCSRWithInspector(csrDER []byte, permitted, permittedIPs, perm
 	if err != nil {
 		return status.Errorf(codes.InvalidArgument,
 			"csr is not a valid, self-signed PKCS#10 request: %v", err)
+	}
+
+	if reviewedCommonName != "" {
+		if err := validateReviewedDNSRequest(info, reviewedCommonName, permitted); err != nil {
+			return status.Error(codes.PermissionDenied, err.Error())
+		}
 	}
 
 	// EVERY identifier the leaf will carry has to be checked, not just the DNS

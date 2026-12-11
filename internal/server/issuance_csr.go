@@ -36,7 +36,7 @@ import (
 // records a deprecation event each time it is used, so an operator can see which
 // of their flows still hand key generation to the control plane before the path
 // is removed.
-func (d *issuanceDispatcher) mintServedLeafForTrigger(ctx context.Context, tenantID string, ident store.Identity, p transitionTrigger, issueKey string) (issuedLeafMaterial, error) {
+func (d *issuanceDispatcher) mintServedLeafForTrigger(ctx context.Context, tenantID string, ident store.Identity, p transitionTrigger, issueKey string, reviewedNames []string) (issuedLeafMaterial, error) {
 	binding, err := issuanceBindingForTrigger(p)
 	if err != nil {
 		return issuedLeafMaterial{}, err
@@ -45,22 +45,29 @@ func (d *issuanceDispatcher) mintServedLeafForTrigger(ctx context.Context, tenan
 	if err != nil {
 		return issuedLeafMaterial{}, err
 	}
-	// A CSR on the transition wins: it is the most specific statement of intent
-	// for this particular issuance.
-	if csr := strings.TrimSpace(p.SubjectCSRPEM); csr != "" {
-		return d.mintServedLeafFromCSRForSelection(ctx, tenantID, ident, selection, issueKey, []byte(csr), custody.OriginRequester, binding)
+	// The transition may carry the request directly. Otherwise the requester
+	// supplied it when the identity was created, before the approval step.
+	csr := strings.TrimSpace(p.SubjectCSRPEM)
+	if csr == "" {
+		csr = subjectCSRFromIdentity(ident)
 	}
-	// Otherwise the request's own CSR, recorded when the identity was created.
-	// The CSR belongs to the requester, not to whoever approves them: an approver
-	// pressing "approve" should not have to re-supply key material they never had.
-	if csr := subjectCSRFromIdentity(ident); csr != "" {
+	if csr != "" {
+		if len(reviewedNames) > 0 {
+			_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csr), d.inspectSubjectCSR)
+			if err != nil {
+				return issuedLeafMaterial{}, err
+			}
+			if err := validateReviewedDNSRequest(info, ident.Name, reviewedNames); err != nil {
+				return issuedLeafMaterial{}, err
+			}
+		}
 		return d.mintServedLeafFromCSRForSelection(ctx, tenantID, ident, selection, issueKey, []byte(csr), custody.OriginRequester, binding)
 	}
 	if err := d.requireControlPlaneKeygen(ctx, tenantID); err != nil {
 		return issuedLeafMaterial{}, err
 	}
 	d.recordServerSideKeygenDeprecation(ctx, tenantID, ident)
-	return d.mintServedLeafMaterialForSelection(ctx, tenantID, ident.OwnerID, ident.Name, []string{ident.Name}, selection, issueKey, binding)
+	return d.mintServedLeafMaterialForSelection(ctx, tenantID, ident.OwnerID, ident.Name, reviewedNames, selection, issueKey, binding)
 }
 
 // mintServedLeafForRenewal preserves the predecessor's proven key custody.
@@ -104,20 +111,11 @@ func (d *issuanceDispatcher) mintServedLeafForRenewal(
 }
 
 func verifiedControlPlaneRenewalNames(predecessor store.Certificate) (string, []string, error) {
-	info, err := certinfo.InspectDER(predecessor.CertificateDER)
-	if err != nil || info.SHA256Fingerprint != predecessor.Fingerprint {
-		return "", nil, errors.New("server: control-plane renewal requires the retained predecessor certificate")
+	commonName, names, err := crypto.RetainedDNSLeafNames(predecessor.CertificateDER, predecessor.Fingerprint)
+	if err != nil {
+		return "", nil, fmt.Errorf("server: control-plane renewal requires the retained DNS-only predecessor certificate: %w", err)
 	}
-	if info.IsCA || len(info.DNSNames) == 0 || len(info.IPAddresses) != 0 ||
-		len(info.EmailAddresses) != 0 || len(info.URIs) != 0 || len(info.SmtpUTF8Mailboxes) != 0 {
-		return "", nil, errors.New("server: control-plane renewal requires a DNS-only predecessor leaf")
-	}
-	dnsNames := append([]string(nil), info.DNSNames...)
-	commonName := info.CommonName
-	if commonName == "" && len(dnsNames) > 0 {
-		commonName = dnsNames[0]
-	}
-	return commonName, dnsNames, nil
+	return commonName, names, nil
 }
 
 // Existing crypto-boundary parsers supply both verified request attributes and

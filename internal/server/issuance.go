@@ -767,6 +767,10 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 		if err := d.admitIssuance(ctx, m, p, ident, "issue"); err != nil {
 			return nil, err
 		}
+		reviewedNames, err := d.reviewedSwitchingDNSNames(ctx, m.TenantID, ident)
+		if err != nil {
+			return nil, err
+		}
 		// B2: first issuance to an agent-executed target, with no CSR to honor.
 		//
 		// Narrow on purpose. An identity that carries a CSR — on the transition
@@ -791,16 +795,19 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 			if err != nil {
 				return nil, err
 			}
-			names := hostFirstIssuanceNames(ident, target)
+			names := reviewedNames
+			if len(names) == 0 {
+				names = hostFirstIssuanceNames(ident, target)
+			}
 			if err := d.enqueueHostRenewal(ctx, m.TenantID, ident, target,
-				ident.Name, names, nil, nil, nil, "", "", binding, "host-issue:"+idemKey); err != nil {
+				ident.Name, names, nil, nil, nil, "", "", len(reviewedNames) > 0, binding, "host-issue:"+idemKey); err != nil {
 				return nil, err
 			}
 			d.recordAgentRenewalDispatch(ctx, m.TenantID, ident, target, names, nil, nil, nil)
 			return []byte(hostFirstIssuanceDispatched), nil
 		}
 
-		material, err := d.mintServedLeafForTrigger(ctx, m.TenantID, ident, p, endpointBindingIssueKey(p, m))
+		material, err := d.mintServedLeafForTrigger(ctx, m.TenantID, ident, p, endpointBindingIssueKey(p, m), reviewedNames)
 		if err != nil {
 			return nil, err
 		}

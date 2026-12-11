@@ -62952,6 +62952,12 @@
                 "common_name": {
                   "type": "string"
                 },
+                "dns_names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "folder": {
                   "type": "string"
                 },
@@ -63040,7 +63046,8 @@
                 "imported_fingerprint_sha256",
                 "issuance",
                 "approval_required",
-                "key_origin"
+                "key_origin",
+                "dns_names"
               ],
               "type": "object"
             },

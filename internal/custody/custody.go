@@ -32,6 +32,10 @@ import (
 // KeyOrigin describes the observed source of the key for this issuance.
 type KeyOrigin string
 
+// MaxAgentCSRNames bounds identifiers of each kind in an agent signing job.
+// The DNS comparison also counts a populated DNS common name.
+const MaxAgentCSRNames = 64
+
 const (
 	// OriginRequester: the requester supplied the public key directly or in a
 	// CSR; this issuance did not receive its private key. This does not attest

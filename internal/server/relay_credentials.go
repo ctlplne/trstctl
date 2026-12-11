@@ -738,9 +738,11 @@ type RelayDeployIntent struct {
 	// this renewal's key in the host's TPM and attest it (TPM-O1). SignJobCSR
 	// re-reads it from this payload: a job queued with it signs no CSR without
 	// a verified attestation, whatever the agent sends.
-	KeyCustody                      string   `json:"key_custody,omitempty"`
-	SubjectCommonName               string   `json:"subject_common_name,omitempty"`
-	SubjectDNSNames                 []string `json:"subject_dns_names,omitempty"`
+	KeyCustody        string   `json:"key_custody,omitempty"`
+	SubjectCommonName string   `json:"subject_common_name,omitempty"`
+	SubjectDNSNames   []string `json:"subject_dns_names,omitempty"`
+	// A reviewed import promises service on every DNS name in the certificate.
+	RequireCompleteDNSSubject       bool     `json:"require_complete_dns_subject,omitempty"`
 	SubjectIPAddresses              []string `json:"subject_ip_addresses,omitempty"`
 	SubjectEmailAddresses           []string `json:"subject_email_addresses,omitempty"`
 	SubjectURIs                     []string `json:"subject_uris,omitempty"`

@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/switchkit"
 )
 
 // Renewal waves of a switching import (A265). A wave moves the renewal of a
@@ -58,6 +59,7 @@ type switchingWaveRequest struct {
 }
 
 type switchingWaveRowPlan struct {
+	DNSNames            []string                                `json:"dns_names"`
 	KeyOrigin           custody.KeyOrigin                       `json:"key_origin"`
 	ProposedProfile     string                                  `json:"proposed_profile,omitempty"`
 	Issuance            *store.OperationApprovalIssuanceBinding `json:"issuance"`
@@ -214,14 +216,9 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			exclude("the row is already in live wave " + w.WaveID)
 			continue
 		}
-		extra := 0
-		for _, san := range row.SANs {
-			if !strings.EqualFold(san, row.CommonName) {
-				extra++
-			}
-		}
-		if extra > 0 {
-			exclude(fmt.Sprintf("the replacement would cover only %s; the export lists %d more names", row.CommonName, extra))
+		names, err := switchkit.RenewalDNSNames(row.CommonName, row.Fingerprint, row.SANs, row.CertificateDER)
+		if err != nil {
+			exclude(err.Error())
 			continue
 		}
 		target, ok := targets[as.TargetID]
@@ -250,6 +247,10 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 				Reason: "This destination needs the control plane to generate the replacement key. Tenant policy disables that. Choose a destination that generates its own key, or ask a tenant administrator to review key generation settings."})
 			continue
 		}
+		if (origin == custody.OriginHostAgent || origin == custody.OriginAppliance) && len(names)+1 > custody.MaxAgentCSRNames {
+			exclude(fmt.Sprintf("this destination accepts up to %d DNS names with a common name; the imported certificate has %d", custody.MaxAgentCSRNames-1, len(names)))
+			continue
+		}
 		if first, used := seenTarget[target.ID]; used {
 			exclude(fmt.Sprintf("target %s is assigned to row %d in this wave; a target carries one identity", target.Name, first))
 			continue
@@ -261,14 +262,14 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			exclude("target " + target.Name + " already carries active identity " + others[0])
 			continue
 		}
-		plan := switchingWaveRowPlan{Row: row.Row, CommonName: row.CommonName, OwnerID: row.OwnerID, IdentityID: identityID, KeyOrigin: origin,
+		plan := switchingWaveRowPlan{DNSNames: names, Row: row.Row, CommonName: row.CommonName, OwnerID: row.OwnerID, IdentityID: identityID, KeyOrigin: origin,
 			Target:   switchingWaveTarget{ID: target.ID, Name: target.Name, Connector: target.Type},
 			IssuerID: req.IssuerID, ImportedFingerprint: row.Fingerprint, Folder: row.Folder, Application: row.Application,
 			WatchStatus: row.WatchStatus}
-		if existing, ok, err := a.store.FindIdentityByName(ctx, tenantID, row.CommonName); err != nil {
+		if name, other, err := a.store.ConflictingSwitchingIdentity(ctx, tenantID, identityID, names); err != nil {
 			return switchingWavePreview{}, nil, err
-		} else if ok && existing.ID != identityID {
-			exclude("trstctl already manages " + row.CommonName + " as identity " + existing.ID)
+		} else if other != "" {
+			exclude("trstctl already manages " + name + " as identity " + other)
 			continue
 		}
 		var existing *identityResponse
@@ -310,7 +311,7 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			return switchingWavePreview{}, nil, err
 		}
 		if out.Issuer != nil {
-			if err := a.checkEndpointIssuerValidationPrerequisites(ctx, tenantID, *out.Issuer, row.CommonName); err != nil {
+			if err := a.checkEndpointIssuerValidationPrerequisites(ctx, tenantID, *out.Issuer, names...); err != nil {
 				return switchingWavePreview{}, nil, err
 			}
 		}
@@ -319,7 +320,7 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			rowIssuer, err = a.resolveEndpointIssuer(ctx, tenantID, endpointIssuerRequest{Source: rowIssuer.Source, ID: rowIssuer.ID})
 		}
 		if err == nil {
-			err = a.validateEndpointProfileMetadata(ctx, tenantID, row.CommonName, rowIssuer, requirement)
+			err = a.validateEndpointProfileMetadata(ctx, tenantID, names, rowIssuer, requirement)
 		}
 		if err != nil {
 			var inactive *orchestrator.ProfileNotActiveError
@@ -349,6 +350,10 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 	for _, p := range out.Rows {
 		h = append(h, strconv.Itoa(p.Row), p.IdentityID, p.Target.ID, targets[p.Target.ID].RevisionID, p.ImportedFingerprint,
 			p.CommonName, p.OwnerID, p.IssuerID)
+		if len(p.DNSNames) > 1 {
+			h = append(h, "dns_names", strconv.Itoa(len(p.DNSNames)))
+			h = append(h, p.DNSNames...)
+		}
 		// Unprofiled, single-operator waves keep their existing digest so an
 		// interrupted legacy cutover using the default lifetime can resume.
 		if p.selectedProfile != "" || p.Issuance.ProfileName != "" || p.ApprovalRequired {
@@ -849,14 +854,14 @@ func switchingWaveSchemas() map[string]*Schema {
 		return &Schema{Type: "object", Properties: props, Required: required}
 	}
 	target := object(map[string]*Schema{"id": str(), "name": str(), "connector": str()}, "id", "name", "connector")
-	plan := object(map[string]*Schema{"row_number": integer(), "common_name": str(), "owner_id": str(), "identity_id": str(),
+	plan := object(map[string]*Schema{"dns_names": list(str()), "row_number": integer(), "common_name": str(), "owner_id": str(), "identity_id": str(),
 		"identity_exists": boolean(), "target": target, "issuer_id": str(), "imported_fingerprint_sha256": str(), "folder": str(),
 		"application": str(), "watch_status": str(), "proposed_profile": str(), "approval_required": boolean(), "key_origin": str(),
 		"issuance": object(map[string]*Schema{
 			"profile_name": str(), "profile_id": {Type: "string", Format: "uuid"}, "profile_version": integer(),
 			"profile_spec_digest": str(), "requested_ttl_seconds": integer(), "effective_ttl_seconds": integer(),
 		}, "requested_ttl_seconds", "effective_ttl_seconds")},
-		"row_number", "common_name", "owner_id", "identity_id", "identity_exists", "target", "imported_fingerprint_sha256", "issuance", "approval_required", "key_origin")
+		"row_number", "common_name", "owner_id", "identity_id", "identity_exists", "target", "imported_fingerprint_sha256", "issuance", "approval_required", "key_origin", "dns_names")
 	excluded := object(map[string]*Schema{"row_number": integer(), "reason": str(), "code": str()}, "row_number", "reason")
 	row := object(map[string]*Schema{"reviewed_profile_name": str(), "row_number": integer(), "identity_id": str(), "target_id": str(), "identity_status": str(),
 		"renewal_paused":              boolean(),

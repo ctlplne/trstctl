@@ -120,6 +120,12 @@ export function HandoffForm({
                 <dl key={r.row_number} className="grid gap-1 border-t border-border py-2">
                   <dt>{t("certImport.row", { row: r.row_number })}</dt>
                   <dd>{r.common_name}</dd>
+                  {r.dns_names?.length > 1 && (
+                    <>
+                      <dt>{t("certHandoff.names")}</dt>
+                      <dd>{r.dns_names.join(", ")}</dd>
+                    </>
+                  )}
                   <dt>{t("certHandoff.owner")}</dt>
                   <dd>{r.owner_id}</dd>
                   <dt>{t("certHandoff.target")}</dt>

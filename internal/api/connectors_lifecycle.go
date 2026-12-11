@@ -1311,7 +1311,7 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
-	if err := a.validateEndpointProfileMetadata(ctx, tenantID, req.IdentityName, issuer, profileRequirement, subjectAlgorithm); err != nil {
+	if err := a.validateEndpointProfileMetadata(ctx, tenantID, []string{req.IdentityName}, issuer, profileRequirement, subjectAlgorithm); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
 	fingerprintInput := struct {
@@ -1531,7 +1531,7 @@ func (a *API) resolveEndpointIssuer(ctx context.Context, tenantID string, req en
 // while the identity reads "waiting to be issued". The preview promises
 // readiness, so it must check the prerequisite the worker will enforce, using
 // the same matching rule (acme.DNS01ZoneCovers).
-func (a *API) checkEndpointIssuerValidationPrerequisites(ctx context.Context, tenantID string, issuer endpointIssuerSummary, identityName string) error {
+func (a *API) checkEndpointIssuerValidationPrerequisites(ctx context.Context, tenantID string, issuer endpointIssuerSummary, identityNames ...string) error {
 	if issuer.Source != endpointIssuerExternal || !issuer.upstreamDNS01 {
 		return nil
 	}
@@ -1542,18 +1542,21 @@ func (a *API) checkEndpointIssuerValidationPrerequisites(ctx context.Context, te
 	if err != nil {
 		return err
 	}
-	name := strings.TrimSpace(identityName)
-	covered, consented := evaluateDNS01Coverage(configs, name)
-	switch {
-	case consented:
-		return nil
-	case covered:
-		return errStatus(http.StatusUnprocessableEntity,
-			"selected external CA "+issuer.Name+" validates "+name+" with DNS-01, and a tenant DNS-01 provider config covers that zone but none is enabled for upstream domain validation; set allow_upstream_dv on the config that should publish challenge records, then preview again; no CA was substituted and nothing was queued")
-	default:
-		return errStatus(http.StatusUnprocessableEntity,
-			"selected external CA "+issuer.Name+" validates "+name+" with DNS-01, but no tenant DNS-01 provider config covers that zone; add one (POST /api/v1/acme/dns-01/provider-configs or `trstctl-cli acme dns-01 provider-configs`) with dns-01 allowed and allow_upstream_dv enabled, then preview again; no CA was substituted and nothing was queued")
+	for _, identityName := range identityNames {
+		name := strings.TrimSpace(identityName)
+		covered, consented := evaluateDNS01Coverage(configs, name)
+		switch {
+		case consented:
+			continue
+		case covered:
+			return errStatus(http.StatusUnprocessableEntity,
+				"selected external CA "+issuer.Name+" validates "+name+" with DNS-01, and a tenant DNS-01 provider config covers that zone but none is enabled for upstream domain validation; set allow_upstream_dv on the config that should publish challenge records, then preview again; no CA was substituted and nothing was queued")
+		default:
+			return errStatus(http.StatusUnprocessableEntity,
+				"selected external CA "+issuer.Name+" validates "+name+" with DNS-01, but no tenant DNS-01 provider config covers that zone; add one (POST /api/v1/acme/dns-01/provider-configs or `trstctl-cli acme dns-01 provider-configs`) with dns-01 allowed and allow_upstream_dv enabled, then preview again; no CA was substituted and nothing was queued")
+		}
 	}
+	return nil
 }
 
 // evaluateDNS01Coverage reports whether any tenant DNS-01 provider config could

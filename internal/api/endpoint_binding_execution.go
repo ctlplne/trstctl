@@ -63,7 +63,7 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
 }
 
-func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID, dnsName string, issuer endpointIssuerSummary, requirement orchestrator.ProfileApprovalRequirement, subjectAlgorithm ...string) error {
+func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID string, dnsNames []string, issuer endpointIssuerSummary, requirement orchestrator.ProfileApprovalRequirement, subjectAlgorithm ...string) error {
 	if requirement.ProfileName == "" {
 		return nil
 	}
@@ -79,7 +79,7 @@ func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID, dns
 		return fmt.Errorf("decode endpoint certificate profile: %w", err)
 	}
 	policy.Name, policy.Version = record.Name, record.Version
-	request := profile.Request{Protocol: "api", DNSNames: []string{dnsName}, TTL: time.Duration(requirement.EffectiveTTLSeconds) * time.Second}
+	request := profile.Request{Protocol: "api", DNSNames: dnsNames, TTL: time.Duration(requirement.EffectiveTTLSeconds) * time.Second}
 	validate := policy.ValidateRequestMetadata
 	if len(subjectAlgorithm) > 0 && subjectAlgorithm[0] != "" {
 		request.KeyAlgorithm = subjectAlgorithm[0]

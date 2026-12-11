@@ -399,7 +399,7 @@ not this file.
 | `internal/crypto/ssh_account_password.go:43` | a command path the profile runs, not a credential (CWE-798) |
 | `internal/crypto/ssh_account_password.go:44` | a command path the profile runs, not a credential (CWE-798) |
 | `internal/crypto/trust/trust_test.go:53` | public certificate fingerprints verify shipped root exclusions (CWE-798) |
-| `internal/custody/custody.go:98` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/custody/custody.go:102` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/decommission/reprotect/credential_test.go:16` | NewCredentialID is public fixture metadata, not credential material (CWE-798). |
 | `internal/discovery/adcs/endpoint_probe_test.go:15` | public logical reference fixture, never a credential value (CWE-798). |
 | `internal/discovery/adcs/source_test.go:106` | public secret:// reference fixture; contains no credential value (CWE-798). |

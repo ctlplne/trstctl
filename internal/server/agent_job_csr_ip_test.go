@@ -90,7 +90,7 @@ func TestACSRMayAssertOnlyTheIPAddressesItsJobCarries(t *testing.T) {
 		"ip common name":      {csr("10.0.0.8", dns), ips, codes.PermissionDenied, "10.0.0.8"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := authorizeAgentCSRWithInspector(tc.csr, []string{"api.example.test"}, tc.ips, nil, nil, crypto.InspectCSR)
+			err := authorizeAgentCSRWithInspector(tc.csr, []string{"api.example.test"}, tc.ips, nil, nil, "", crypto.InspectCSR)
 			if status.Code(err) != tc.code {
 				t.Fatalf("authorize = %v, want %v", err, tc.code)
 			}

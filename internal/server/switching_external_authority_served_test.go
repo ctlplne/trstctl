@@ -27,7 +27,7 @@ import (
 // The buyer brings a public certificate from another manager. Inspect the
 // receiving provider after each issuance, including two scheduled renewals.
 func TestImportedWaveRenewsAtSelectedExternalAuthority(t *testing.T) {
-	for _, path := range []string{"fresh cutover", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover"} {
+	for _, path := range []string{"fresh cutover", "two DNS names", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover"} {
 		t.Run(path, func(t *testing.T) { verifyImportedAuthority(t, path) })
 	}
 }
@@ -71,7 +71,11 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		}
 		return result
 	}
-	original := servedCloudCertPEM(t, hostname)
+	names := []string{hostname}
+	if path == "two DNS names" {
+		names = append(names, "billing.import.example.test")
+	}
+	original := servedCloudCertPEM(t, hostname, names[1:]...)
 	imported, err := certinfo.Inspect([]byte(original))
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +225,28 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	} else {
 		plan := post(waves+"/preview", "", cutover)
 		checkReceiptIssuer(plan)
+		if path == "two DNS names" {
+			post("/api/v1/profiles", "orders-only-profile", map[string]any{"name": "orders-only", "spec": map[string]any{
+				"max_validity": "72h", "allowed_dns_suffixes": []string{hostname},
+			}})
+			assignment := cutover["assignments"].([]map[string]any)[0]
+			assignment["profile_name"] = "orders-only"
+			limited := post(waves+"/preview", "", cutover)
+			refused := limited["excluded"].([]any)
+			if len(limited["rows"].([]any)) != 0 || len(limited["stop_renewing"].([]any)) != 0 || len(refused) != 1 ||
+				!strings.Contains(refused[0].(map[string]any)["reason"].(string), names[1]) {
+				t.Fatalf("policy allowing only the first DNS name should keep renewal with the incumbent: %+v", limited)
+			}
+			delete(assignment, "profile_name")
+			rows := plan["rows"].([]any)
+			if len(rows) != 1 {
+				t.Fatalf("two-name import should be eligible: %v", plan["excluded"])
+			}
+			reviewed, _ := rows[0].(map[string]any)["dns_names"].([]any)
+			if len(reviewed) != 2 || reviewed[0] != names[0] || reviewed[1] != names[1] {
+				t.Fatalf("review names %v, want the two imported names %v", reviewed, names)
+			}
+		}
 		if stops, ok := plan["stop_renewing"].([]any); !ok || len(stops) != 1 || stops[0] != imported.SHA256Fingerprint {
 			t.Fatalf("preview named the wrong certificate: %v", plan["stop_renewing"])
 		}
@@ -234,7 +260,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 			t.Fatalf("cutover with a different CA than the preview returned %d", code)
 		}
 		cutover["issuer"] = map[string]string{"source": "external", "id": authority}
-		if path != "fresh cutover" {
+		if path != "fresh cutover" && path != "two DNS names" {
 			// Persist exactly the first event of a cutover, as if the process had
 			// stopped before creating the identity or returning an HTTP result.
 			importID := batch["id"].(string)
@@ -336,6 +362,14 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		}
 		if err := crypto.VerifyLeafSignedByCA(der, root); err != nil {
 			t.Fatalf("round %d: receiving provider's leaf does not verify against the selected issuer: %v", round, err)
+		}
+		if !sameRenewalIdentifiers(leaf.DNSNames, names) {
+			t.Fatalf("round %d: receiver has DNS names %v, want %v", round, leaf.DNSNames, names)
+		}
+		for _, name := range names {
+			if err := certinfo.VerifyHostname(der, name); err != nil {
+				t.Fatalf("round %d: receiver certificate for %s: %v", round, name, err)
+			}
 		}
 		seen[leaf.SHA256Fingerprint] = true
 		if withProfile && round == 0 {

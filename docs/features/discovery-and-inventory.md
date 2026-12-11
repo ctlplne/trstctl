@@ -2011,9 +2011,12 @@ the wave moves, the identity each gets — one per imported row, derived from th
 import and the row, so no row ever has two — and every assigned row it leaves
 out with the reason: not mapped, already in the inventory before the import, no
 owner, already in a live wave, a target already carrying another identity, a
-name trstctl already manages, or names the replacement would drop (trstctl
-issues for the identity's name, so a certificate with more names is left to
-the other product rather than narrowed). It also lists the fingerprints the
+name trstctl already manages, or a certificate subject the selected route cannot
+preserve. For a certificate covering several DNS names, import its public PEM.
+The preview shows every DNS name on that certificate and checks the selected
+issuance policy against all of them. A metadata-only export listing extra names
+stays with the previous manager until you supply the certificate. The preview
+also lists the fingerprints the
 other product must stop renewing. `POST .../waves` with the preview's digest
 binds each identity to its target and issues it through the ordinary
 transition — its approval gate and profile policy included — and the deploy

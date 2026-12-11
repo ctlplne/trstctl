@@ -852,9 +852,9 @@ func assertFileEquals(t *testing.T, path string, want []byte) {
 	}
 }
 
-func issueHostPair(t *testing.T, h *roleHarness, dnsName string) ([]byte, []byte) {
+func issueHostPair(t *testing.T, h *roleHarness, dnsName string, aliases ...string) ([]byte, []byte) {
 	t.Helper()
-	key, err := crypto.GenerateHostSubjectKey(dnsName, []string{dnsName})
+	key, err := crypto.GenerateHostSubjectKey(dnsName, append([]string{dnsName}, aliases...))
 	if err != nil {
 		t.Fatal(err)
 	}

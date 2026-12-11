@@ -30018,6 +30018,7 @@ export interface components {
                 application?: string;
                 approval_required: boolean;
                 common_name: string;
+                dns_names: string[];
                 folder?: string;
                 identity_exists: boolean;
                 identity_id: string;

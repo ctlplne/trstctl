@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -150,6 +151,7 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 	commonName string,
 	dnsNames, ipAddresses, emailAddresses, uris []string,
 	predecessorCertificateID, rotationRunID string,
+	requireCompleteDNSSubject bool,
 	issuance *store.OperationApprovalIssuanceBinding,
 	idempotencyKey string,
 ) error {
@@ -189,27 +191,28 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 		return err
 	}
 	intent := RelayDeployIntent{
-		Connector:                target.Type,
-		Target:                   routed,
-		TargetID:                 target.ID,
-		Revision:                 target.RevisionID,
-		IdentityID:               ident.ID,
-		TargetConfig:             target.Config,
-		CredentialRefs:           collectSecretRefs(target.Config),
-		VerifyAddress:            verifyAddress,
-		VerifyServerName:         verifyServerName,
-		SubjectKeyAlgorithm:      algorithm,
-		KeyCustody:               keyCustody,
-		SubjectCommonName:        commonName,
-		SubjectDNSNames:          dnsNames,
-		SubjectIPAddresses:       ipAddresses,
-		SubjectEmailAddresses:    emailAddresses,
-		SubjectURIs:              uris,
-		PredecessorCertificateID: predecessorCertificateID,
-		RotationRunID:            rotationRunID,
-		IssuingAuthoritySource:   selection.Source,
-		IssuingAuthorityID:       selection.ID,
-		Issuance:                 issuance,
+		Connector:                 target.Type,
+		Target:                    routed,
+		TargetID:                  target.ID,
+		Revision:                  target.RevisionID,
+		IdentityID:                ident.ID,
+		TargetConfig:              target.Config,
+		CredentialRefs:            collectSecretRefs(target.Config),
+		VerifyAddress:             verifyAddress,
+		VerifyServerName:          verifyServerName,
+		SubjectKeyAlgorithm:       algorithm,
+		KeyCustody:                keyCustody,
+		SubjectCommonName:         commonName,
+		SubjectDNSNames:           dnsNames,
+		RequireCompleteDNSSubject: requireCompleteDNSSubject,
+		SubjectIPAddresses:        ipAddresses,
+		SubjectEmailAddresses:     emailAddresses,
+		SubjectURIs:               uris,
+		PredecessorCertificateID:  predecessorCertificateID,
+		RotationRunID:             rotationRunID,
+		IssuingAuthoritySource:    selection.Source,
+		IssuingAuthorityID:        selection.ID,
+		Issuance:                  issuance,
 	}
 
 	// HOST role demanded per row, not just per kind. The kind-level vantage map
@@ -428,9 +431,20 @@ func (d *issuanceDispatcher) dispatchHostRenewal(
 	if !hostExecuted || !hostRenewable {
 		return false, nil
 	}
+	commonName := hostRenewalCommonName(dnsNames, ipAddresses, emailAddresses, uris)
+	reviewed, err := d.reviewedSwitchingDNSNames(ctx, tenantID, ident)
+	if err != nil {
+		return false, err
+	}
+	if len(reviewed) > 0 {
+		if len(ipAddresses)+len(emailAddresses)+len(uris) != 0 || !sameDNSNames(dnsNames, reviewed) {
+			return false, errors.New("server: host predecessor differs from the imported certificate's reviewed DNS names")
+		}
+		commonName = ident.Name
+	}
 	if err := d.enqueueHostRenewal(ctx, tenantID, ident, target,
-		hostRenewalCommonName(dnsNames, ipAddresses, emailAddresses, uris), dnsNames, ipAddresses, emailAddresses, uris,
-		predecessor.ID, run.ID, issuance, "host-renew:"+idemKey); err != nil {
+		commonName, dnsNames, ipAddresses, emailAddresses, uris,
+		predecessor.ID, run.ID, len(reviewed) > 0, issuance, "host-renew:"+idemKey); err != nil {
 		_ = d.recordRotationRun(ctx, tenantID, run, "failed", err.Error())
 		return false, err
 	}

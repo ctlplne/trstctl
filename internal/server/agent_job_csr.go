@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/custody"
 )
 
 // Signing a CSR an agent generated for work it holds (epic B2).
@@ -35,7 +36,7 @@ import (
 // Not a policy limit — the profile gate downstream is that. This exists so a
 // malformed or hostile CSR cannot make the comparison below quadratic on
 // attacker-chosen input.
-const signJobCSRNameLimit = 64
+const signJobCSRNameLimit = custody.MaxAgentCSRNames
 
 // SignJobCSR signs a subject CSR for a job the calling agent holds.
 func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSRRequest) (*transport.SignJobCSRResponse, error) {

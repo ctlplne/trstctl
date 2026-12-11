@@ -66,6 +66,7 @@ export const messages = {
   },
   "certHandoff.pendingDetails": { defaultMessage: "{name} · {count} assigned rows", description: "Certificate renewal handoff." },
   "certHandoff.err": { defaultMessage: "The renewal handoff could not be completed.", description: "Certificate renewal handoff." },
+  "certHandoff.names": { defaultMessage: "DNS names on the replacement", description: "All hostnames covered by the imported certificate." },
   "certHandoff.keySource": { defaultMessage: "Where the replacement key is generated", description: "Key custody in a certificate handoff preview." },
   "certHandoff.hostKey": { defaultMessage: "On the destination host", description: "Agent-generated private key." },
   "certHandoff.applianceKey": { defaultMessage: "On the destination appliance", description: "Appliance-generated private key." },

@@ -163,6 +163,7 @@ const reviewedRow = {
   common_name: "app.example",
   owner_id: "owner-finance",
   target: { id: "dest", name: "TLS service", connector: "nginx" },
+  dns_names: ["app.example", "billing.example"],
   key_origin: "host_agent",
   imported_fingerprint_sha256: "old-fp",
   issuance: { profile_name: "short-lived", profile_version: 2, effective_ttl_seconds: 129600 },
@@ -234,6 +235,7 @@ it("keeps the reviewed owner, issuer, target and approval on the same command af
   });
   const tab = render(handoffView());
   const apply = await openHandoffReview();
+  expect(screen.getByText("app.example, billing.example")).toBeVisible();
   expect(screen.getByText("owner-finance")).toBeVisible();
   expect(screen.getByText("On the destination host")).toBeVisible();
   expect(screen.getByText("129600")).toBeVisible();

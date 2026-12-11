@@ -56,7 +56,7 @@ func TestACSRMayAssertOnlyTheEmailAndURINamesItsJobCarries(t *testing.T) {
 		"binding carries none": {csr("api.example.test", emails, nil), nil, nil, codes.PermissionDenied, "Ops@example.test"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := authorizeAgentCSRWithInspector(tc.csr, []string{"api.example.test"}, nil, tc.emails, tc.uris, crypto.InspectCSR)
+			err := authorizeAgentCSRWithInspector(tc.csr, []string{"api.example.test"}, nil, tc.emails, tc.uris, "", crypto.InspectCSR)
 			if status.Code(err) != tc.code {
 				t.Fatalf("authorize = %v, want %v", err, tc.code)
 			}
