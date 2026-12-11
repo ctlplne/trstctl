@@ -378,3 +378,34 @@ func TestMigrationLedgerDollarQuotedMigrationsStayTransactional(t *testing.T) {
 		t.Fatal("no $$-quoted migration found; the scan matched nothing, so this ratchet is vacuous — re-check the detection")
 	}
 }
+
+func TestMigrationProgressReportsOnlyCommittedVersions(t *testing.T) {
+	ctx := t.Context()
+	dsn := createFreshMigrationDatabase(t)
+	s := openMigrator(t, dsn, nil)
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const version int64 = 999961
+	extra := fstest.MapFS{
+		"migrations/999961_progress_first.sql":   &fstest.MapFile{Data: []byte("SELECT 1;")},
+		"migrations/999962_progress_failure.sql": &fstest.MapFile{Data: []byte("SELECT 1/0;")},
+	}
+	s.WithExtraMigrations(extra)
+	var applied []int64
+	report := func(v int64) { applied = append(applied, v) }
+	if err := s.MigrateWithProgress(ctx, report); err == nil {
+		t.Fatal("expected the second migration to fail")
+	}
+	if len(applied) != 1 || applied[0] != version {
+		t.Fatalf("committed migrations reported: %v", applied)
+	}
+	applied = nil
+	if err := s.MigrateWithProgress(ctx, report); err == nil || len(applied) != 0 {
+		t.Fatalf("retry counted a committed or failed migration: applied=%v err=%v", applied, err)
+	}
+	extra["migrations/999962_progress_failure.sql"].Data = []byte("SELECT 2;")
+	if err := s.MigrateWithProgress(ctx, report); err != nil || len(applied) != 1 || applied[0] != version+1 {
+		t.Fatalf("completed retry: applied=%v err=%v", applied, err)
+	}
+}

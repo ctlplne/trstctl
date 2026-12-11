@@ -435,8 +435,19 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 				}
 				logger.Info("applying pending database migrations", attrs...)
 			}
-			if err := st.Migrate(admitted); err != nil {
+			applied := 0
+			lastUpdate := time.Now()
+			if err := st.MigrateWithProgress(admitted, func(version int64) {
+				applied++
+				if time.Since(lastUpdate) >= 5*time.Second {
+					logger.Info("database migration in progress", "applied", applied, "pending_at_start", len(pending), "last_committed_version", version)
+					lastUpdate = time.Now()
+				}
+			}); err != nil {
 				return fmt.Errorf("migrate: %w; %s", err, failedUpgradeHint)
+			}
+			if len(pending) > 0 || applied > 0 {
+				logger.Info("database schema ready", "applied", applied)
 			}
 			return nil
 		})

@@ -90,6 +90,13 @@ func configureMigrationSession(ctx context.Context, conn *pgxpool.Conn) error {
 // step and without failing to boot; docs/migrations.md carries the operator
 // recovery for a genuine mismatch.
 func (s *Store) Migrate(ctx context.Context) error {
+	return s.MigrateWithProgress(ctx, nil)
+}
+
+// MigrateWithProgress reports the version of each newly committed migration.
+// A verified existing migration, a failed statement and an uncommitted ledger
+// entry produce no callback. The callback runs while this runner owns the lock.
+func (s *Store) MigrateWithProgress(ctx context.Context, applied func(version int64)) error {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("store: acquire migration connection: %w", err)
@@ -134,6 +141,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+
+	led.onApplied = applied
 
 	coreNames, err := migrationNames()
 	if err != nil {
@@ -315,8 +324,9 @@ type ledgerRow struct {
 // versions are applied, and what was applied under each. It is the difference
 // between "migration 42 ran here" and "THIS migration 42 ran here".
 type migrationLedger struct {
-	applied map[int64]bool
-	rows    map[int64]ledgerRow
+	onApplied func(int64)
+	applied   map[int64]bool
+	rows      map[int64]ledgerRow
 }
 
 // migrationChecksum is the content digest recorded for an applied migration. Line
@@ -400,6 +410,9 @@ func loadMigrationLedger(ctx context.Context, conn *pgxpool.Conn) (*migrationLed
 func (l *migrationLedger) record(version int64, name, checksum string) {
 	l.applied[version] = true
 	l.rows[version] = ledgerRow{name: name, checksum: checksum}
+	if l.onApplied != nil {
+		l.onApplied(version)
+	}
 }
 
 // reconcile decides what an already-applied version means for the file now on

@@ -344,6 +344,8 @@ passphrase sign-in. If your server name changes, sign in with your passphrase
 at the new name and add a passkey there. A host-issued passphrase reset retires
 the account’s previously registered passkeys when the reset is completed.
 
+On an empty database the server first applies its PostgreSQL migrations. Follow the server log for the initial count. While changes are committing, the log shows the number this process has applied and the latest committed version, at most once every five seconds. **Database schema ready** means those changes and the final schema checks have completed. The sign-in page becomes available when the rest of startup finishes.
+
 #### Claim the install
 
 Open the link. The page, **Claim this install**, takes the setup code from the
