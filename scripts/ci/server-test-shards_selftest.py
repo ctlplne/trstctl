@@ -170,12 +170,17 @@ class SliceTests(unittest.TestCase):
         self.assertEqual(runner.census_digest(first), runner.census_digest(second))
         self.assertNotEqual(runner.census_digest(first), runner.census_digest(['TestA']))
 
+    @mock.patch.object(runner, 'REQUIRED_ACCESS_CASES', {'TestA', 'TestA/postgres', 'TestC'})
     def test_verify_slices_requires_one_complete_census_each_test_once(self):
         names = ['TestA', 'TestB', 'TestC']
 
         def record(index, selected, success=True, census=None, digest=None, count=2):
             census = census or names
+            passed = [name for name in selected if name in runner.REQUIRED_ACCESS_CASES]
+            if 'TestA' in passed:
+                passed.append('TestA/postgres')
             return {'slice': index, 'slices': count, 'selected': selected, 'census': census,
+                    'parts': [{'passed_access_cases': passed}],
                     'census_sha256': digest or runner.census_digest(census), 'success': success}
 
         with tempfile.TemporaryDirectory(prefix='slices-selftest-') as directory:
@@ -199,9 +204,25 @@ class SliceTests(unittest.TestCase):
                 'censuses differ': [record(0, ['TestA', 'TestC']), record(1, ['TestB'], census=['TestA', 'TestB', 'TestD'])],
                 'a digest that is not its census': [record(0, ['TestA', 'TestC'], digest='forged'), record(1, ['TestB'], digest='forged')],
                 'different test binaries': [dict(record(0, ['TestA', 'TestC']), test_binary_sha256='a'), dict(record(1, ['TestB']), test_binary_sha256='b')],
+                'required case skipped or missing': [dict(record(0, ['TestA', 'TestC']), parts=[{'passed_access_cases': ['TestA', 'TestC']}]), record(1, ['TestB'])],
+                'receipt absent': [dict(record(0, ['TestA', 'TestC']), parts=[]), record(1, ['TestB'])],
             }.items():
                 with self.subTest(case=name), self.assertRaises(ValueError):
                     runner.verify_slices(write(*records))
+
+    @mock.patch.object(runner, 'REQUIRED_ACCESS_CASES', {'TestAccess', 'TestAccess/postgres'})
+    def test_skips_do_not_qualify_a_required_access_journey(self):
+        events = [{'Test': 'TestAccess', 'Action': 'run'},
+                  {'Test': 'TestAccess/postgres', 'Action': 'run'},
+                  {'Test': 'TestAccess/postgres', 'Action': 'pass'},
+                  {'Test': 'TestAccess', 'Action': 'pass'}]
+        def receipt(events):
+            return runner.complete_run(events, ['TestAccess'])['passed_access_cases']
+        self.assertEqual(receipt(events), ['TestAccess', 'TestAccess/postgres'])
+        self.assertEqual(receipt(events[:-1] + [{'Test': 'TestAccess', 'Action': 'skip'}]), [])
+        for action in ('skip', 'fail'):
+            with self.subTest(action=action):
+                self.assertEqual(receipt(events + [{'Test': 'TestAccess/other', 'Action': action}]), [])
 
 
 class ProcessTests(unittest.TestCase):

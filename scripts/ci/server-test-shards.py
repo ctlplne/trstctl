@@ -30,6 +30,28 @@ import time
 from go_coverage import merge_profiles, valid_profile
 
 
+# Release publication consumes the build/test check for the tagged commit.
+# These operator journeys must supply a positive pass from that run, including
+# both approval backends. A Go package can otherwise succeed with skipped tests.
+REQUIRED_ACCESS_CASES = frozenset({
+    "TestServedPAMRequestDoesNotMintBeforeApproval",
+    "TestServedPAMRequestDoesNotMintBeforeApproval/postgres",
+    "TestServedPAMRequestDoesNotMintBeforeApproval/ssh",
+    "TestServedPAMJITBrokersPostgresAndSSHWithAuditAndExpiry",
+    "TestServedPAMEarlyRevokePostgres",
+    "TestServedPAMEarlyRevokeSSHThroughKRL",
+    "TestServedPAMProviderRemovalFailureAndRetry",
+    "TestServedGatewayKeepsTheSSHCredentialFromTheClientA254",
+    "TestServedOperatorTerminatesLiveSessionsWithBoundedUncertaintyA255",
+    "TestServedCheckoutRevealsOnceAndRotatesA261",
+    "TestServedCheckInAdoptsTheRotationAlreadyInFlightA261L1",
+    "TestServedCheckoutThatCannotRotateRaisesOneAlertA261L2",
+    "TestServedSecretStoreCreateReadRotate",
+    "TestServedStaticSecretRotationRunsThroughDurableWorker",
+    "TestServedSecretRenderKeepsAnApplicationServingThroughRotationsA238",
+})
+
+
 def read_events(path):
     for line in Path(path).read_text().splitlines():
         try:
@@ -102,17 +124,27 @@ def verify_slices(paths):
     union = collections.Counter(name for r in records for name in r.get("selected", []))
     if union != collections.Counter(census):
         raise ValueError("the slices' tests are not exactly the census, each once")
+    passed = collections.Counter(name for r in records for part in r.get("parts", [])
+                                 for name in part.get("passed_access_cases", []))
+    unverified = sorted(name for name in REQUIRED_ACCESS_CASES if passed[name] != 1)
+    if unverified:
+        raise ValueError("PAM and secret rotation require one passing result per case: " + ", ".join(unverified))
     return len(census), count
 
 
 def complete_run(events, expected):
     starts, terminal = [], []
     failed, skipped = [], []
+    passed_access, incomplete_access = [], set()
     for event in events:
         name = event.get("Test", "")
+        action = event.get("Action")
+        if action == "pass" and name in REQUIRED_ACCESS_CASES:
+            passed_access.append(name)
+        elif action in ("fail", "skip"):
+            incomplete_access.add(name.partition("/")[0])
         if not name or "/" in name:
             continue
-        action = event.get("Action")
         if action == "run":
             starts.append(name)
         elif action in ("pass", "fail", "skip"):
@@ -128,6 +160,7 @@ def complete_run(events, expected):
         "missing": sorted(set(expected) - set(terminal)),
         "unexpected": sorted((set(starts) | set(terminal)) - set(expected)),
         "failed": failed, "skipped": skipped,
+        "passed_access_cases": sorted(name for name in passed_access if name.partition("/")[0] not in incomplete_access),
     }
 
 
@@ -435,6 +468,7 @@ if __name__ == "__main__":
         except (OSError, ValueError, KeyError) as error:
             raise SystemExit("FAIL: server test slices: " + str(error))
         print(f">> server census complete across {slices} slices: {tests} tests, each run exactly once")
+        print(f">> PAM and secret rotation: all {len(REQUIRED_ACCESS_CASES)} required cases passed")
         raise SystemExit(0)
     for name in ("coverpkg", "coverprofile", "skip"):
         if not getattr(options, name):

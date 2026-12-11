@@ -26,6 +26,13 @@ For a local beta rehearsal run `PERF_BETA_ISSUANCE=true make perf-live`.
 The 50/sec secret-rotation floor, latency limits, error budgets and endurance
 checks apply to the beta.
 
+The rotation rate measures completed writes to the vault. CI also runs the
+operator workflows against PostgreSQL and OpenSSH. It checks approval before
+access, expiry and early revocation, session termination, and password rotation
+after check-in. A separate application check uses the replacement password and
+tries the retired one. The release requires these tests to pass on its commit.
+A skipped required test or subtest fails the combined server check.
+
 ## Served live-load gate
 
 The served live-load profile boots the local eval perf stack, drives each
