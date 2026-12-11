@@ -1,4 +1,7 @@
 {
+  "protocols": {
+    "acme_dns01_private_egress_cidrs": ["10.254.235.2/32"]
+  },
   "external_cas": [
     {
       "id": "local-pebble",

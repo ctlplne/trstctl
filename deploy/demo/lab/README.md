@@ -11,6 +11,22 @@ Existing retained labs keep their stored provider configuration. Edit the
 its CAA issuer domain to `trstctl.partner-lab.example.com` before using the
 served `/directory`; this is a tenant configuration change, not a restart flag.
 
+### Retained-lab DNS update
+
+Fresh labs register the Pebble DNS webhook automatically. It listens at
+`http://10.254.235.2:8056` on an internal Compose network shared by the webhook,
+its challenge server and the control plane. The lab permits DNS provider traffic
+to that single address. The webhook uses disposable challenge records and no
+bearer credential.
+
+If startup reports an old loopback webhook, sign in to the lab console as a
+tenant administrator with private-egress permission. Edit **Local Pebble DNS
+validation** on **How machines request credentials**. Set the webhook endpoint
+to `http://10.254.235.2:8056`, enable private endpoint access and enter
+`10.254.235.2/32` as its allowed destination. Leave the zone, CAA and upstream
+validation settings as chosen for this tenant. Save and run the lab launcher
+again. The launcher preserves the stored row and its history.
+
 ## Local Envoy PQC host-agent target
 
 `docker-compose.pqc-envoy.yml` runs a real Envoy and a small native REST xDS

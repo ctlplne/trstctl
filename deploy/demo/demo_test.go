@@ -58,7 +58,8 @@ type composeFile struct {
 	Services map[string]composeService `yaml:"services"`
 	Volumes  map[string]any            `yaml:"volumes"`
 	Networks map[string]struct {
-		IPAM struct {
+		Internal bool `yaml:"internal"`
+		IPAM     struct {
 			Config []struct {
 				Subnet string `yaml:"subnet"`
 			} `yaml:"config"`
@@ -235,7 +236,7 @@ func TestPartnerLabRunnerIsPersistentTruthfulAndSecretSafe(t *testing.T) {
 		t.Error("partner lab PostgreSQL target must keep its Unix socket inside the nonroot-owned lab run directory")
 	}
 	for _, want := range []string{"/roots/0", "runtime-pebble-root.crt", "trusted-pebble-roots.pem", "pebble-root-trust.json", `roles: ["host", "network"]`,
-		"/api/v1/acme/dns-01/provider-configs", "partner-lab-dns-provider-v1", "allow_upstream_dv: true", "dns01_provider_config"} {
+		"await ensureDNSProvider(api)", "dns01_provider_config"} {
 		if !strings.Contains(bootstrap, want) {
 			t.Errorf("partner lab bootstrap is missing contract marker %q", want)
 		}
@@ -253,6 +254,50 @@ func TestPartnerLabRunnerIsPersistentTruthfulAndSecretSafe(t *testing.T) {
 	}
 	if strings.Contains(matrix, "\"iis\": \"real_local\"") {
 		t.Fatal("journey matrix must not classify IIS as real-local on Linux Docker")
+	}
+}
+
+func TestPartnerLabDNSProviderHasAnIsolatedAddress(t *testing.T) {
+	const address = "10.254.235.2"
+	cf := parseComposeAt(t, "lab", "docker-compose.yml")
+	if !cf.Networks["lab-dns"].Internal {
+		t.Fatal("lab DNS must run on an internal network")
+	}
+	var members []string
+	for name, svc := range cf.Services {
+		if _, attached := svc.Networks["lab-dns"]; attached {
+			members = append(members, name)
+		}
+	}
+	slices.Sort(members)
+	if !slices.Equal(members, []string{"dns-webhook-loopback", "pebble-challtestsrv", "trstctl"}) {
+		t.Fatalf("unexpected lab DNS network members: %v", members)
+	}
+	svc := cf.Services["dns-webhook-loopback"]
+	if len(svc.Networks) != 1 || svc.Networks["lab-dns"].IPv4Address != address || svc.NetworkMode != "" || len(svc.Ports) != 0 {
+		t.Fatal("the DNS provider needs its own fixed address and no published ports")
+	}
+	var cfg config.Config
+	if err := json.Unmarshal([]byte(read(t, "lab", "trstctl-lab.json")), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.Protocols.ACMEDNS01PrivateEgressCIDRs, []string{address + "/32"}) {
+		t.Fatalf("DNS operator ceiling = %v, want only the fixture address", cfg.Protocols.ACMEDNS01PrivateEgressCIDRs)
+	}
+	provider := read(t, "lab", "dns-provider.mjs")
+	for _, want := range []string{"/api/v1/acme/dns-01/provider-configs", "partner-lab-dns-provider-v1", "allow_upstream_dv: true",
+		`config: { endpoint: "http://` + address + `:8056" }`, "allow_private_endpoint: true", `private_egress_cidrs: ["` + address + `/32"]`} {
+		if !strings.Contains(provider, want) {
+			t.Errorf("lab DNS provider is missing %s", want)
+		}
+	}
+	for _, service := range []string{"lab-bootstrap", "lab-runner"} {
+		if !slices.Contains(cf.Services[service].Volumes, "./lab/dns-provider.mjs:/lab/dns-provider.mjs:ro") {
+			t.Errorf("%s must use the same tenant DNS provider configuration", service)
+		}
+	}
+	if !strings.Contains(read(t, "lab", "journey-runner.mjs"), "await ensureDNSProvider(api)") {
+		t.Fatal("repeat journeys must recheck the tenant DNS provider")
 	}
 }
 

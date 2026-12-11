@@ -1,3 +1,4 @@
+import { ensureDNSProvider } from "./dns-provider.mjs";
 import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import https from "node:https";
@@ -70,23 +71,7 @@ await waitForHealth();
 // tenant DNS-01 provider config here, at bootstrap, so a person driving the
 // console by hand gets working external-CA issuance. Before this lived only in
 // the automated journey runner, and an interactive lab silently could not issue.
-async function ensureDNSProvider() {
-  const listed = await api("GET", "/api/v1/acme/dns-01/provider-configs?limit=100");
-  const existing = (listed.items ?? []).find((item) => item.name === "Local Pebble DNS validation");
-  if (existing) return existing;
-  return api("POST", "/api/v1/acme/dns-01/provider-configs", {
-    name: "Local Pebble DNS validation",
-    provider: "webhook",
-    zone: "partner-lab.example.com",
-    config: { endpoint: "http://127.0.0.1:8056" },
-    credential_refs: {},
-    caa_issuer_domain: "trstctl.partner-lab.example.com",
-    allowed_methods: ["dns-01"],
-    allow_wildcards: false,
-    allow_upstream_dv: true,
-  }, "partner-lab-dns-provider-v1");
-}
-const dnsProvider = await ensureDNSProvider();
+const dnsProvider = await ensureDNSProvider(api);
 for (const path of ["/frontdoors-state", "/frontdoors-state/rollbacks", "/frontdoors-tls", "/lab-evidence"]) {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   chownSync(path, 65532, 65532);

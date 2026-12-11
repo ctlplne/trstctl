@@ -43,4 +43,4 @@ http.createServer((req, res) => {
       return reply(res, 500, { error: String(error?.message ?? error) });
     }
   });
-}).listen(8056, "127.0.0.1", () => console.log("partner lab DNS webhook listening on 127.0.0.1:8056"));
+}).listen(8056, "10.254.235.2", () => console.log("partner lab DNS webhook listening on 10.254.235.2:8056"));

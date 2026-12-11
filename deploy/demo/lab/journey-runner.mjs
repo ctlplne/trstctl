@@ -1,3 +1,4 @@
+import { ensureDNSProvider } from "./dns-provider.mjs";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import tls from "node:tls";
@@ -119,23 +120,6 @@ async function waitFor(description, fn, timeoutMs = 180000) {
     await sleep(1000);
   }
   throw new Error(`${description} did not converge: ${clean(typeof last === "string" ? last : JSON.stringify(last))}`);
-}
-
-async function ensureDNSProvider() {
-  const listed = await api("GET", "/api/v1/acme/dns-01/provider-configs?limit=100");
-  const existing = (listed.items ?? []).find((item) => item.name === "Local Pebble DNS validation");
-  if (existing) return existing;
-  return api("POST", "/api/v1/acme/dns-01/provider-configs", {
-    name: "Local Pebble DNS validation",
-    provider: "webhook",
-    zone: "partner-lab.example.com",
-    config: { endpoint: "http://127.0.0.1:8056" },
-    credential_refs: {},
-    caa_issuer_domain: "trstctl.partner-lab.example.com",
-    allowed_methods: ["dns-01"],
-    allow_wildcards: false,
-    allow_upstream_dv: true,
-  }, "partner-lab-dns-provider-v1");
 }
 
 async function ownerID() {
@@ -467,7 +451,7 @@ async function runRenewAndRollbackJourney(deployed, target) {
 }
 
 try {
-  await ensureDNSProvider();
+  await ensureDNSProvider(api);
   const owner = await ownerID();
   const agent = await waitForAgent();
   results.push({ id: "front-door-collector", class: "real_local", status: "pass", agent_id: agent.id, roles: agent.roles ?? ["host", "network"] });
