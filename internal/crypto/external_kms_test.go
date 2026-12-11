@@ -4,10 +4,10 @@ package crypto_test
 
 import (
 	"bytes"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,7 +15,14 @@ import (
 )
 
 func TestExternalKMSWrapsDEKViaCommandAdapter(t *testing.T) {
-	helper := writeExternalKMSHelper(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resolve the already-built native fixture by name, even if the directory
+	// containing the test binary has spaces on Windows.
+	t.Setenv("PATH", filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	helper := filepath.Base(exe) + " " + kmsFixtureMode
 	wrapper, err := kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{
 		Provider:    "awskms",
 		KeyRef:      "arn:aws:kms:us-east-1:111122223333:key/trstctl-test",
@@ -29,13 +36,18 @@ func TestExternalKMSWrapsDEKViaCommandAdapter(t *testing.T) {
 		t.Fatalf("wrapper metadata = %q/%q", wrapper.Provider(), wrapper.KeyRef())
 	}
 
-	dek := bytes.Repeat([]byte{0x42}, 32)
+	dek := make([]byte, 32)
+	for i := range dek {
+		dek[i] = byte(i * 7)
+	}
 	wrapped, err := wrapper.WrapDEK(dek)
 	if err != nil {
 		t.Fatalf("WrapDEK: %v", err)
 	}
-	if !bytes.HasPrefix(wrapped, []byte("kmswrap:")) {
-		t.Fatalf("wrapped DEK does not carry external KMS envelope marker: %q", wrapped)
+	want := bytes.Clone(dek)
+	slices.Reverse(want)
+	if !bytes.Equal(wrapped, append([]byte("kmswrap:"), want...)) {
+		t.Fatal("external adapter returned the wrong envelope or payload")
 	}
 	opened, err := wrapper.UnwrapDEK(wrapped)
 	if err != nil {
@@ -65,40 +77,42 @@ func TestExternalKMSRejectsIncompleteConfig(t *testing.T) {
 	}
 }
 
-func writeExternalKMSHelper(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "kmswrap.py")
-	body := `#!/usr/bin/env python3
-import sys
+const kmsFixtureMode = "test-external-kms-adapter"
 
-op, provider, key_ref = sys.argv[1:4]
-data = sys.stdin.buffer.read()
-if provider != "awskms" or not key_ref.startswith("arn:aws:kms:"):
-    sys.stderr.write("bad provider or key ref")
-    sys.exit(2)
-if op == "wrap":
-    sys.stdout.buffer.write(b"kmswrap:" + data[::-1])
-elif op == "unwrap":
-    if not data.startswith(b"kmswrap:"):
-        sys.stderr.write("bad envelope")
-        sys.exit(3)
-    sys.stdout.buffer.write(data[len(b"kmswrap:"):][::-1])
-else:
-    sys.stderr.write("bad operation")
-    sys.exit(4)
-`
-	if err := os.WriteFile(path, []byte(body), 0o700); err != nil { // #nosec G306 -- fixture file in a test tempdir; the mode is part of the fixture (CWE-276)
-		t.Fatalf("write external KMS helper: %v", err)
+// The test executable also serves as the separately launched vendor adapter.
+// It receives exactly the arguments and binary stdin that a real helper gets.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == kmsFixtureMode {
+		os.Exit(runKMSCommandFixture(os.Args[2:]))
 	}
-	if runtime.GOOS != "windows" {
-		return path
+	os.Exit(m.Run())
+}
+
+func runKMSCommandFixture(args []string) int {
+	if len(args) != 3 || args[1] != "awskms" || args[2] != "arn:aws:kms:us-east-1:111122223333:key/trstctl-test" {
+		return 2
 	}
-	python, err := exec.LookPath("python")
+	data, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		python, err = exec.LookPath("python3")
+		return 3
 	}
-	if err != nil {
-		t.Fatalf("find Python interpreter for Windows external-KMS fixture: %v", err)
+	marker := []byte("kmswrap:")
+	switch args[0] {
+	case "wrap":
+		slices.Reverse(data)
+		data = append(marker, data...)
+	case "unwrap":
+		var ok bool
+		data, ok = bytes.CutPrefix(data, marker)
+		if !ok {
+			return 4
+		}
+		slices.Reverse(data)
+	default:
+		return 5
 	}
-	return python + " " + path
+	if _, err = os.Stdout.Write(data); err != nil {
+		return 6
+	}
+	return 0
 }
