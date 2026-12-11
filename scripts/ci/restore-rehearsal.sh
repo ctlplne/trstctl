@@ -244,11 +244,23 @@ TOKEN="$(run_bin "$A_CFG" token create --tenant "$TENANT" --tenant-name "DR rehe
 	| tail -1)"
 [ -n "$TOKEN" ] || fail "token create produced nothing"
 
+dr_secret_account() {
+	run_bin "$A_CFG" token create --tenant "$TENANT" --subject "$1" --scopes "$2" --expires-in 1h | tail -1
+}
+PROJECT_OPERATOR="$(dr_secret_account dr-project-operator access:write)"
+SECRET_MEMBER="$(dr_secret_account dr-secret-member secrets:read,secrets:write)"
+SECRET_OUTSIDER="$(dr_secret_account dr-secret-outsider secrets:read,secrets:write)"
+secret_access() {
+	DR_PROJECT_OPERATOR="$PROJECT_OPERATOR" DR_SECRET_MEMBER="$SECRET_MEMBER" DR_SECRET_OUTSIDER="$SECRET_OUTSIDER" \
+		python3 "$REPO_ROOT/scripts/ci/restore_secret_access.py" "$1" "$2" "$ROOT/secret-digest"
+}
+
 say "instance A: boot + seed (owner -> issuer -> identity -> issued cert)"
 check_verdict_trust_flow "$ROOT/a" "$A_CFG" "$ROOT/a-first-boot.log"
 start_server "$A_CFG" "$ROOT/a.log"
 wait_ready "$A_URL" "$ROOT/a.log"
 assert_verdict_trust_auto "$ROOT/a" "$ROOT/a.log" yes
+secret_access seed "$A_URL"
 
 OWNER="$(post "$A_URL" "$TOKEN" rehearsal-owner /api/v1/owners '{"kind":"workload","name":"dr-rehearsal"}' | jq -r .id)"
 [ -n "$OWNER" ] && [ "$OWNER" != "null" ] || fail "owner create failed"
@@ -313,6 +325,7 @@ say "instance B: boot + verify restored data + NEW issuance"
 start_server "$B_CFG" "$ROOT/b.log"
 wait_ready "$B_URL" "$ROOT/b.log"
 assert_verdict_trust_auto "$ROOT/b" "$ROOT/b.log" no
+secret_access verify "$B_URL"
 curl -fsS -H "Authorization: Bearer $TOKEN" "$B_URL/api/v1/owners/$OWNER" >/dev/null \
 	|| fail "restored instance cannot read back owner $OWNER"
 RESTORED_CERTS="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$B_URL/api/v1/certificates" | jq '[.items[]? | select((.subject // "") | contains("dr-rehearsal.example"))] | length')"

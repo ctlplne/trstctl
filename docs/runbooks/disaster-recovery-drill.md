@@ -238,6 +238,10 @@ tenant and verify it appears in inventory:
 trstctl-cli certificates list --limit 50
 ```
 
+For a tenant using secrets, include two operators with the same secrets scopes in the drill. Grant one membership in a restricted project environment and create a disposable secret there before backup. After restore, check that the member can read the same value, rotate it and retrieve the previous version. The other operator should receive HTTP 404 for both versions. Record the result without retaining either value. The packaged `scripts/ci/restore-rehearsal.sh` runs this check against fresh PostgreSQL and NATS instances.
+
+For a dynamic database lease, keep the disposable target database running across recovery. Confirm the original credential can query its allowed data, revoke its lease through the restored control plane, then check both that the role disappeared on the target and that the old login is refused. For a retained privileged session, also recover its object archive and verify the signed recording and its legal hold. [Recording recovery procedure](../disaster-recovery.md#the-backup-set).
+
 Do not point restored agents, ACME clients, notification channels, or deployment
 connectors at production systems during a drill. Keep external endpoints disabled
 or routed to test sinks.
