@@ -93,6 +93,48 @@ func TestTailFromReopensSharedConsumerAtDurableCheckpoint(t *testing.T) {
 	}
 }
 
+// A committed projection can survive a crash before its JetStream ACK.
+func TestTailFromAcknowledgesAlreadyAppliedPrefixAfterRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	log, err := openRewriteLog(t, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	_, stream, err := log.resolveActiveStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.CreateConsumer(ctx, jetstream.ConsumerConfig{
+		Durable: tailConsumerName, FilterSubject: subjectFilter, AckPolicy: jetstream.AckExplicitPolicy,
+		DeliverPolicy: jetstream.DeliverByStartSequencePolicy, OptStartSeq: 1, MaxAckPending: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "11111111-1111-1111-1111-111111111111"
+	first, err := log.Append(ctx, Event{ID: "projected", Type: "owner.updated", TenantID: tenant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := log.Append(ctx, Event{ID: "next", Type: "owner.updated", TenantID: tenant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Event
+	err = log.TailFrom(ctx, func(context.Context) (uint64, error) { return first.Sequence, nil }, func(event Event) error {
+		got = event
+		cancel()
+		return nil
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if got.ID != second.ID || got.Sequence != second.Sequence {
+		t.Fatalf("first callback after durable checkpoint %d = %q seq %d, want %q seq %d", first.Sequence, got.ID, got.Sequence, second.ID, second.Sequence)
+	}
+}
+
 func TestTailConsumerRetryOnlyForMissingResponderOrConsumer(t *testing.T) {
 	for _, err := range []error{nats.ErrNoResponders, jetstream.ErrConsumerDeleted, jetstream.ErrConsumerNotFound} {
 		if !isRecoverableTailConsumerError(err) {

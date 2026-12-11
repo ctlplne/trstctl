@@ -1853,9 +1853,16 @@ func (l *Log) tailFrom(
 							return schedulerhistory.ErrSanitationRequired
 						}
 					}
-					if applyErr := fn(readCtx, ev); applyErr != nil {
-						_ = msg.Nak()
-						return fmt.Errorf("events: tail apply seq %d: %w", ev.Sequence, applyErr)
+					// The projection may have committed before a previous consumer
+					// acknowledged this event. Verify and acknowledge that prefix
+					// without applying the same state change a second time.
+					if !haveLastApplied || ev.Sequence > lastApplied {
+						if applyErr := fn(readCtx, ev); applyErr != nil {
+							_ = msg.Nak()
+							return fmt.Errorf("events: tail apply seq %d: %w", ev.Sequence, applyErr)
+						}
+						lastApplied = ev.Sequence
+						haveLastApplied = true
 					}
 					ackCtx, cancelAck := context.WithTimeout(
 						context.WithoutCancel(readCtx), tailAckConfirmationTimeout,
@@ -1865,8 +1872,6 @@ func (l *Log) tailFrom(
 					if ackErr != nil {
 						return fmt.Errorf("events: tail ack seq %d: %w", ev.Sequence, ackErr)
 					}
-					lastApplied = ev.Sequence
-					haveLastApplied = true
 				}
 				if batchErr := batch.Error(); batchErr != nil && !errors.Is(batchErr, nats.ErrTimeout) {
 					if readCtx.Err() != nil {
