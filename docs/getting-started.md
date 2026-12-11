@@ -10,17 +10,90 @@ the first image build. **Safest next diagnostic:** if a step fails, keep the sta
 running and use [Troubleshooting](troubleshooting.md); do not delete volumes before
 you preserve the error and inspect service health.
 
-New to the product? Read the [six-tool product map](product-map.md) first.
+## Shortest safe path
 
-Already responsible for certificates? After sign-in, [bring your existing inventory](#bring-your-existing-certificates) to see which records lack an owner or endpoint. Your current service keeps renewing them during the evaluation.
+Use a disposable workstation with Git, Docker Compose, curl, OpenSSL, jq and
+at least 8 GB of free space. Start in a new checkout (`git clone https://github.com/ctlplne/trstctl`,
+then `cd trstctl`). The first build downloads the images. If you already have
+a [verified standalone bundle](install.md#download-the-standalone-bundle),
+start the server from a writable directory as described in [bare-binary first boot](#bare-binary-first-boot).
 
-One Compose command builds and starts the blank evaluation services; the signer trust step happens by itself. You then trust
-one certificate-only file, sign in through the loopback-only local identity
-provider, and follow the in-product wizard. The control plane is usually ready
-about two minutes after a cached build; a first image download/build takes
-longer. Issuance itself is sub-second (measured under
-[Issue your first cert](#issue-your-first-cert)). Most of the remaining time is
-the optional agent-install step.
+**Start the blank installation** from the repository root.
+
+```sh
+sh scripts/check-compose.sh &&
+docker compose -f deploy/docker/docker-compose.yml up --build --detach --wait --wait-timeout 180
+```
+
+**Trust this installation.** Copy the public HTTPS certificate through Docker.
+Inspect its fingerprint and check that the same certificate authenticates the
+health endpoint. A healthy service answers `{"status":"ok"}`.
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml cp trstctl:/public-trust/control-plane.crt ./trstctl-eval-control-plane.crt &&
+openssl x509 -in ./trstctl-eval-control-plane.crt -noout -subject -dates -fingerprint -sha256 &&
+curl -fsS --cacert ./trstctl-eval-control-plane.crt https://localhost:8443/healthz
+```
+
+**Sign in.** [Trust that public file in your evaluation browser](local-evaluation-tls.md).
+In a private terminal, read the generated password for the evaluation operator.
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml run --rm -T --no-deps \
+  --entrypoint cat oidc-keys /local-oidc-private/operator-credentials.json |
+  jq -er '.users[] | select(.subject == "eval-admin") | .password'
+```
+
+Open <https://localhost:8443>, choose **Continue with SSO**, and enter
+`eval-admin` and its password. Open the [setup wizard](https://localhost:8443/wizard).
+Name your organization, choose **Me and others**,
+and save. Choose **Check signing health**, then **Decide later — use the setup
+issuer** for this disposable certificate. Continue to protocols, activate the
+evaluation profile, and choose **Next: issue certificate**.
+
+### Make the public request
+
+Run this on the machine that will keep the private key. The command creates a
+new private directory and prints the public certificate signing request (CSR).
+
+```bash
+(
+set -eu
+umask 077
+mkdir trstctl-first-certificate
+cd trstctl-first-certificate
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+  -pkeyopt ec_param_enc:named_curve -nodes \
+  -keyout payments.key -out payments.csr \
+  -subj '/CN=payments.svc' -addext 'subjectAltName=DNS:payments.svc'
+openssl req -in payments.csr -noout -verify -subject
+cat payments.csr
+)
+```
+
+### Issue and check the certificate
+
+Use `payments.svc` as the service name, `payments` as the application,
+`evaluation` as the environment, and `eval-admin@trstctl.local` as the contact.
+Confirm ownership. Paste the complete printed CSR, including its BEGIN and END
+lines, into the form. Keep `payments.key` on your machine.
+Choose **Issue certificate**, wait for **Download leaf certificate**, and save
+the public file as `payments.crt`. Run this command in the folder where you saved it.
+
+```sh
+openssl x509 -in payments.crt -noout -subject -issuer -dates -fingerprint -sha256
+```
+
+Open **Certificates**, find `payments.svc`, and select **Review**. Match the
+SHA-256 fingerprint to the one printed above. In **Change history**, the matching
+`certificate.recorded` event identifies the same certificate.
+
+## After your first certificate
+
+[Bring your existing inventory](#bring-your-existing-certificates) to find records
+without an owner or endpoint, or use the [six-tool product map](product-map.md)
+to choose another task. Your current services keep renewing certificates imported
+for observation. The sections below give detailed setup, recovery and CLI instructions.
 
 To explore sample data and the features enabled by the bundled Provider evaluation license, start the seeded demo from the repository root. Its operator ID is `eval-admin`. Use **Continue with SSO** and enter the generated password. The commands below start the demo and read its operator credentials from a private volume. Run them in a private terminal on the installation host.
 
@@ -63,18 +136,6 @@ For a read-only, click-by-click product tour, open the
   it at `./bin/trstctl-cli`; it is not installed on the host by Compose.
 - A patched Go
   1.26.12+ toolchain only when building host binaries from source.
-
-## Shortest safe path
-
-1. Start the blank Compose project and wait for its health gates.
-2. Copy and inspect the public certificate-only trust file.
-3. Verify `/healthz` with that certificate.
-4. Trust the certificate in the evaluation browser; never bypass the warning.
-5. Sign in with the loopback identity provider and complete the wizard.
-6. Confirm the issued certificate appears in **Certificates** and its
-   creation appears in change history.
-
-The detailed commands and recovery notes follow in the same order.
 
 ## 1. Bring up the control plane (about 2 minutes)
 
@@ -178,18 +239,20 @@ stops and names the manual command. An external signer is never provisioned
 this way. Set `TRSTCTL_SIGNER_AUTO_TRUST=off` to keep the manual step. This path
 is for **evaluation only**.
 
+From the directory where you extracted the verified archive, set `BIN="$PWD"`.
+If you are building from source, run `make build` in the repository root and
+set `BIN="$PWD/bin"` in that shell. Keep the control plane and signer together.
+Then start from a new directory under your own account.
+
 ```bash
-make build                              # binaries in ./bin; trstctl-signer must stay beside trstctl
-BIN="$PWD/bin"
-mkdir trstctl-eval && cd trstctl-eval   # all state is written under ./data
-
-# Non-Linux evaluation only. This override starts the signer without Linux
-# process hardening, socket peer UID checks or locked key memory.
-if [ "$(uname -s)" != Linux ]; then
-  export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
-fi
-
-"$BIN/trstctl"
+mkdir trstctl-eval && cd trstctl-eval && {
+  # Non-Linux evaluation only. This override starts the signer without Linux
+  # process hardening, socket peer UID checks or locked key memory.
+  if [ "$(uname -s)" != Linux ]; then
+    export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
+  fi
+  "$BIN/trstctl"
+}
 ```
 
 Keep the control plane running while you claim the first administrator and issue
@@ -514,20 +577,7 @@ For this disposable evaluation, use `payments.svc` as the service name and DNS
 name. On the machine that will hold its private key, run these commands with
 OpenSSL 1.1.1 or newer (use a new directory so an existing key is not overwritten):
 
-```bash
-(
-set -eu
-umask 077
-mkdir trstctl-first-certificate
-cd trstctl-first-certificate
-openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
-  -pkeyopt ec_param_enc:named_curve -nodes \
-  -keyout payments.key -out payments.csr \
-  -subj '/CN=payments.svc' -addext 'subjectAltName=DNS:payments.svc'
-openssl req -in payments.csr -noout -verify -subject
-cat payments.csr
-)
-```
+Use the [first-certificate request command](#make-the-public-request) above.
 
 The subshell stops if the directory already exists and leaves your terminal in
 the repository root. Files are under `trstctl-first-certificate/`.

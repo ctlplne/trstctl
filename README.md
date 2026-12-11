@@ -32,8 +32,8 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 <a href="#license">License</a>
 </p>
 
-> **New here?** Start with **[Getting started](docs/getting-started.md)** — control
-> plane up and your first certificate issued, wizard or CLI. Then follow the journey
+> **New here?** [Issue and verify your first certificate](docs/getting-started.md#shortest-safe-path)
+> on a blank installation. Then follow the journey
 > that matches your goal: [automate TLS across your fleet](docs/journeys/automate-fleet-tls.md),
 > [give Kubernetes workloads an identity](docs/journeys/kubernetes-workload-identity.md),
 > [keep your existing CA](docs/journeys/preserve-existing-ca.md),
