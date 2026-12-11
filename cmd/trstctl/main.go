@@ -435,44 +435,25 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 	// A5: single-box demo. The config is adjusted BEFORE the summary prints, so
 	// what an operator reads is what actually runs — and every change is listed
 	// rather than applied quietly.
-	var demoCtx context.Context
-	var stopDemo context.CancelFunc
+	var companion server.LocalAgent
 	if flags.demo {
 		for _, change := range ApplyDemoDefaults(cfg) {
 			_, _ = fmt.Fprintf(stderr, "demo: forcing %s\n", change)
 		}
-		demoCtx, stopDemo = context.WithCancel(ctx)
-		defer stopDemo()
+		if cfg.AgentChannel.PublicAddress == "" {
+			cfg.AgentChannel.PublicAddress = demoDialAddr(cfg.AgentChannel.Addr)
+			_, _ = fmt.Fprintf(stderr, "demo: advertising the colocated agent channel at %s\n", cfg.AgentChannel.PublicAddress)
+		}
+		companion = func(ctx context.Context, bound string, issue func(context.Context) ([]byte, error)) error {
+			return runDemoAgent(ctx, cfg, bound, issue, getenv, stderr)
+		}
 	}
 
 	_, _ = fmt.Fprintf(stderr, "starting %s\n", buildinfo.String("trstctl"))
 	_, _ = io.WriteString(stderr, configSummary(cfg))
 	_, _ = fmt.Fprintf(stderr, "crypto.fips: %s\n", fipsStatus.Summary())
 
-	if flags.demo {
-		// Supervised alongside the control plane: RunWithExtraMigrations blocks
-		// until ctx ends, so the agent has to be brought up from a goroutine
-		// that waits for the server to answer /healthz first.
-		//
-		// A failure here CANCELS THE WHOLE PROCESS rather than logging and
-		// continuing. --demo is an explicit request for a colocated agent, and a
-		// run that serves the control plane while silently omitting the agent is
-		// the "looks like it worked" outcome this flag exists to prevent.
-		go func() {
-			token, err := demoAPIToken(demoCtx, cfg, getenv)
-			if err != nil {
-				_, _ = fmt.Fprintf(stderr, "demo: %v\n", err)
-				stopDemo()
-				return
-			}
-			if err := runDemoAgent(demoCtx, cfg, token, stderr); err != nil {
-				_, _ = fmt.Fprintf(stderr, "demo: %v\n", err)
-				stopDemo()
-			}
-		}()
-	}
-
-	if err := server.RunWithExtraMigrations(ctx, cfg, extraMigrationSources(), attachAll); err != nil {
+	if err := server.RunWithExtraMigrations(ctx, cfg, extraMigrationSources(), attachAll, server.WithLocalAgent(companion)); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(stderr, "trstctl stopped cleanly")

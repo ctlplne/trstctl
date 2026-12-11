@@ -612,3 +612,10 @@ func TestRunAgentBootstrapsOverPinnedHTTPSAndConnectsMTLSChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceRetainsSeparateEnrollmentTrust(t *testing.T) {
+	args := serviceArguments(agentOptions{caBundle: "channel.pem", enrollCA: "https.pem"})
+	if got := strings.Join(args, " "); !strings.Contains(got, "--ca-bundle channel.pem") || !strings.Contains(got, "--enroll-ca-bundle https.pem") {
+		t.Fatalf("service lost separately configured trust: %v", args)
+	}
+}

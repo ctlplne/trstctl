@@ -5,8 +5,10 @@ package server
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"trstctl.com/trstctl/internal/config"
@@ -70,5 +72,34 @@ func TestHostCommandsKeepOnlyOneCredentialAndTheOriginalAuditActor(t *testing.T)
 	}
 	if resets != 1 || tokens != 1 {
 		t.Fatalf("host reset events=%d, token creation events=%d; want one each", resets, tokens)
+	}
+}
+
+func TestDemoEnrollmentPermissionUsesOnlyOneExistingTenant(t *testing.T) {
+	lab, tenant := claimedLab(t)
+	cfg := config.Default()
+	cfg.Auth.APITokens.MaxLifetime = "20s"
+	ctx := t.Context()
+	token, err := lab.h.srv.demoAgentToken(ctx, cfg)
+	defer secret.Wipe(token)
+	if err != nil || len(token) == 0 {
+		t.Fatal("local enrollment permission was not created", err)
+	}
+	rows, err := lab.h.store.ListAPITokensPage(ctx, tenant, uuid.Nil.String(), "demo-bootstrap", false, 2)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("found %d demo grants: %v", len(rows), err)
+	}
+	row := rows[0]
+	if !slices.Equal(row.Scopes, []string{"agents:write"}) || row.ExpiresAt == nil || row.ExpiresAt.Sub(row.CreatedAt) > 20*time.Second || !row.ExpiresAt.After(row.CreatedAt) {
+		t.Fatalf("unexpected grant scopes=%v expiry=%v created=%v", row.Scopes, row.ExpiresAt, row.CreatedAt)
+	}
+	second := uuid.NewString()
+	if err := lab.h.srv.orch.RegisterTenant(ctx, second, "second", uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	another, err := lab.h.srv.demoAgentToken(ctx, cfg)
+	defer secret.Wipe(another)
+	if err == nil || len(another) != 0 || !strings.Contains(err.Error(), "TRSTCTL_DEMO_API_TOKEN") {
+		t.Fatal("demo selected a tenant on an ambiguous install", err)
 	}
 }

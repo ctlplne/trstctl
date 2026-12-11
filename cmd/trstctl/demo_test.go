@@ -3,7 +3,13 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -191,5 +197,54 @@ func TestTheDemoExecsTheAgentRatherThanImportingIt(t *testing.T) {
 	}
 	if !strings.Contains(body, "exec.CommandContext") {
 		t.Error("the demo does not exec the agent binary")
+	}
+}
+
+func TestDemoRestartRequiresBothPartsOfItsIdentity(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "agent.key")
+	cert := filepath.Join(dir, "agent.crt")
+	if have, err := demoHasIdentity(key, cert); have || err != nil {
+		t.Fatalf("fresh install: have=%v err=%v", have, err)
+	}
+	if err := os.WriteFile(key, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := demoHasIdentity(key, cert); err == nil {
+		t.Fatal("partial identity accepted")
+	}
+	if err := os.WriteFile(cert, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if have, err := demoHasIdentity(key, cert); !have || err != nil {
+		t.Fatalf("restart: have=%v err=%v", have, err)
+	}
+}
+
+func TestDemoEnrollmentRotatesRequestKeyAndPinsHostIdentity(t *testing.T) {
+	var keys []string
+	mux := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var grant struct {
+			Identity string   `json:"allowed_identity"`
+			Unused   bool     `json:"require_unused_identity"`
+			Roles    []string `json:"roles"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&grant); err != nil {
+			t.Error(err)
+		}
+		if grant.Identity != demoAgentName || !grant.Unused || !slices.Equal(grant.Roles, []string{"host"}) {
+			t.Errorf("grant=%+v", grant)
+		}
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		_, _ = io.WriteString(w, `{"token":"fixture"}`)
+	}))
+	defer mux.Close()
+	for range 2 {
+		if _, err := mintDemoEnrollmentToken(t.Context(), mux.Client(), mux.URL, []byte("fixture")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] == keys[1] {
+		t.Errorf("distinct enrollments reused keys %v", keys)
 	}
 }

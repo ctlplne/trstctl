@@ -150,6 +150,7 @@ type IdempotencyResultMigrator interface {
 }
 
 type Deps struct {
+	localAgent                      LocalAgent              // optional companion owned by this running installation
 	eventProtection                 *eventProtectionRuntime // owned by the opened source, never recreated by Build
 	FIPSRequired                    bool                    // resolved, fail-closed control-plane startup assertion
 	MetricsTokenDigest              []byte                  // hash of operator scrape credential; absent disables /metrics

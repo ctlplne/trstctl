@@ -315,3 +315,46 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+// demoAgentToken supplies only the permission to enroll a host. It never starts
+// another database, registers a tenant, or guesses between organizations.
+func (s *Server) demoAgentToken(ctx context.Context, cfg *config.Config) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		id, count, err := s.store.SoleTenantID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if count > 1 {
+			return nil, errors.New("set TRSTCTL_DEMO_API_TOKEN for the intended organization on a multi-tenant installation")
+		}
+		if count == 1 {
+			limit, err := cfg.Auth.APITokens.MaxLifetimeValue()
+			if err != nil {
+				return nil, err
+			}
+			ttl := time.Minute
+			if limit > 0 && limit < ttl {
+				ttl = limit
+			}
+			if _, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, s.log, s.store, id); err != nil {
+				return nil, fmt.Errorf("verify demo organization: %w", err)
+			}
+			command, err := prepareBootstrapToken(cfg, TokenCreateOptions{
+				TenantID: id, Subject: "demo-bootstrap", Scopes: []string{string(authz.AgentsWrite)}, ExpiresIn: ttl,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return mintBootstrapToken(ctx, s.store, s.orch, command, false)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waiting for the first organization: %w", ctx.Err())
+		case <-tick.C:
+		}
+	}
+}

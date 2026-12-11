@@ -20,11 +20,12 @@ longer. Issuance itself is sub-second (measured under
 [Issue your first cert](#issue-your-first-cert)). Most of the remaining time is
 the optional agent-install step.
 
-If you want a pre-populated demo environment instead of a blank
-first-run, start the demo stack from the repository root:
+To explore sample data and the features enabled by the bundled Provider evaluation license, start the seeded demo from the repository root. Its operator ID is `eval-admin`. Use **Continue with SSO** and enter the generated password. The commands below start the demo and read its operator credentials from a private volume. Run them in a private terminal on the installation host.
 
 ```bash
 docker compose -f deploy/demo/docker-compose.yml up -d --build
+docker compose -f deploy/demo/docker-compose.yml run --rm --no-deps \
+  --entrypoint cat oidc-keys /demo-oidc-credentials/operator-credentials.json
 ```
 
 Two one-shot services run first: `verdict-key-init` has the control plane's
@@ -210,6 +211,18 @@ if [ "$(uname -s)" != Linux ]; then
 fi
 "$BIN/trstctl-signer" "${signer_args[@]}"
 ```
+
+#### Try the standalone server with a host agent
+
+Place the matching `trstctl`, `trstctl-signer` and `trstctl-agent` executables together. From a private, writable directory, run:
+
+```sh
+trstctl --demo
+```
+
+Open the setup link shown by the server and follow **Issue your first cert** below. In the terminal, look for `trstctl-agent: heartbeat ok`. That message means the control plane accepted the agent's certificate and recorded its heartbeat. The default host role can claim the local jobs allowed by the demo. Network discovery requires a separately authorized network agent and segment.
+
+Restart from the same directory to reuse the enrolled identity. Its private key and certificate live in `demo-agent/` beside the configured setup-link file. The server exits if its required agent exits. On an installation with multiple organizations, supply an API token with `agents:write` for the intended organization through `TRSTCTL_DEMO_API_TOKEN` for initial enrollment.
 
 #### The one-time setup link
 

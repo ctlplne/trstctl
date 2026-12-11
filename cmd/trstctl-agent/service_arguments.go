@@ -21,6 +21,9 @@ func serviceArguments(o agentOptions) []string {
 		"--cert", o.certPath,
 		"--rotate-every", o.rotateEvery.String(),
 	}
+	if o.enrollCA != "" {
+		args = append(args, "--enroll-ca-bundle", o.enrollCA)
+	}
 	if o.tokenFile != "" {
 		args = append(args, "--bootstrap-token-file", o.tokenFile)
 	}

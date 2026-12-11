@@ -40,18 +40,17 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 > [optionally replace that CA](docs/journeys/migrate-from-existing-ca.md),
 > [respond to a compromise](docs/journeys/respond-to-compromise.md), and
 > [seven more](docs/index.md). Prefer the reference? The
-> [feature index](docs/features.md) covers all 80 capabilities, each with a
+> [feature index](docs/features.md) groups capabilities by operator task, each with a
 > deep-dive page; the [glossary](docs/glossary.md) defines every term.
 
-> **Status — alpha, in active development.** A core slice is **served end to end by the running
-> binary today** — certificate inventory, real X.509 issuance, the credential graph,
-> risk scoring, OIDC/SAML/LDAP login, SCIM provisioning, RBAC plus ABAC,
-> the hash-chained audit log, observability, resilience, backup/DR, migrations.
-> Much of the broader surface is library-complete and tested but not yet wired into
-> the served binary. **[Current limitations](docs/limitations.md) is the single
-> authority** on which is which. trstctl's core is source-available (BUSL-1.1, converting
-> to MPL-2.0 four years after each release); Enterprise and Provider/MSP capabilities live under proprietary
-> `ee/`. Enterprise bills per control-plane deployment. Credentials and rotations
+> **Status — alpha, in active development.** Certificate issuance, inventory and audit are
+> served end to end by the running binary. The core includes OIDC sign-in. Tenant
+> SAML, LDAP and SCIM require Enterprise or Provider. Some integrations require a
+> separately configured agent, CA or appliance. [Current limitations](docs/limitations.md)
+> is the single authority for what runs, what is library-complete and tested, and
+> which external targets have been verified. The core is source-available under
+> BUSL-1.1 and converts to MPL-2.0 four years after each release. Enterprise and
+> Provider/MSP capabilities live under proprietary `ee/`. Enterprise bills per control-plane deployment. Credentials and rotations
 > are never billed ([details](#license)).
 
 ---
@@ -269,17 +268,19 @@ make lint     # full lint: gofmt, vet, architecture, golangci-lint, actionlint
 make lint-partial # explicit local subset when optional lint tools are absent
 ```
 
-Two Compose stacks, side-by-side safe:
+Choose the blank evaluation to issue your own first certificate. The seeded demo uses a bundled Provider evaluation license and sample data so you can explore the commercial features. The two stacks can run side by side. [Compare editions](docs/editions.md)
 
 ```bash
 # Pre-populated click-through demo: local SSO, seeded data, UI at https://127.0.0.1:9443
-# (sign in with SSO as demo-admin@trstctl.local).
+# Choose Continue with SSO and enter the operator ID eval-admin.
 docker compose -f deploy/demo/docker-compose.yml up --build
 
 # Blank eval stack: PostgreSQL, NATS, control plane at https://localhost:8443 —
 # the recommended path; same external-datastore wiring as production.
 docker compose -f deploy/docker/docker-compose.yml up --build
 ```
+
+The seeded demo generates its password on your machine. Read the operator credentials privately with the installation-host command in the [demo sign-in guide](deploy/demo/README.md). The agent-backed standalone demo has its own [startup instructions](docs/getting-started.md#try-the-standalone-server-with-a-host-agent).
 
 The two browser URLs intentionally use different loopback hostnames. Cookies
 belong to a hostname, not a port, so this keeps both local SSO sessions signed in

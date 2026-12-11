@@ -71,6 +71,18 @@ import (
 // may mutate Deps here before Build wires the API and background workers.
 type EditionAttach func(context.Context, *config.Config, *slog.Logger, *license.Manager, *Deps) error
 
+// LocalAgent runs the explicitly requested demo companion after its server binds.
+// Its local token issuer uses this installation's running event log and store.
+type LocalAgent func(context.Context, string, func(context.Context) ([]byte, error)) error
+
+// WithLocalAgent attaches a companion to the normal server startup sequence.
+func WithLocalAgent(agent LocalAgent) EditionAttach {
+	return func(_ context.Context, _ *config.Config, _ *slog.Logger, _ *license.Manager, deps *Deps) error {
+		deps.localAgent = agent
+		return nil
+	}
+}
+
 // Run opens the datastore and event log, supervises the signer as a child
 // process (AN-4), assembles the control plane, and serves until ctx is
 // canceled — then shuts down in order (stop accepting → drain the outbox →
@@ -236,7 +248,7 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 				stopHost()
 				stopBackground()
 			}
-			return serveRuntime(ctx, cfg, srv, logger, stopWorkers, runtimeFailure)
+			return serveRuntime(ctx, cfg, srv, logger, stopWorkers, runtimeFailure, deps.localAgent)
 		})
 }
 
@@ -1121,7 +1133,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		EnableAgentChannel: cfg.AgentChannel.Enabled, AgentChannelAddr: cfg.AgentChannel.Addr, AgentChannelPublicAddress: cfg.AgentChannel.PublicAddress, AgentHTTPRenewalAddr: cfg.AgentChannel.HTTPRenewalAddr, ESTMTLSAddr: cfg.Protocols.ESTMTLSAddr, ServerTLS: cfg.Server.TLS,
 		AgentClaimableJobKinds: cfg.AgentChannel.ClaimableJobKinds, AgentMaxLiveClaimsPerAgent: cfg.AgentChannel.MaxLiveClaimsPerAgent,
 		AgentUpgradePublisherKeyFile: cfg.AgentChannel.UpgradePublisherKeyFile,
-		AgentCACertFile:              agentCACertFile(cfg), AgentHeartbeatInterval: agentHeartbeatInterval(cfg), AgentChannelServerName: cfg.AgentChannel.ServerName,
+		AgentCACertFile:              AgentCACertFile(cfg), AgentHeartbeatInterval: agentHeartbeatInterval(cfg), AgentChannelServerName: cfg.AgentChannel.ServerName,
 		AgentClockSkewWarning: agentClockSkewWarning(cfg), ProbeScannedCertificates: cfg.AgentChannel.ProbeScannedCertificates,
 	}, nil
 }
@@ -2097,7 +2109,7 @@ func logMountedSurfaces(srv *Server, logger *slog.Logger) {
 	}
 }
 
-func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *slog.Logger, stopBackground func(), runtimeFailure <-chan error) error {
+func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *slog.Logger, stopBackground func(), runtimeFailure <-chan error, agent LocalAgent) error {
 	httpSrv := mainHTTPServer(srv.Handler())
 	ln, err := net.Listen("tcp", cfg.Server.Addr)
 	if err != nil {
@@ -2114,26 +2126,51 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 	logger.Info("control plane listener bound", slog.String("addr", ln.Addr().String()))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- serveControlPlane(httpSrv, ln, cfg.Server.TLS, os.Stderr) }()
+	var agentDone chan error
+	var stopAgent context.CancelFunc
+	if agent != nil {
+		var agentCtx context.Context
+		agentCtx, stopAgent = context.WithCancel(ctx)
+		agentDone = make(chan error, 1)
+		go func() {
+			agentDone <- agent(agentCtx, ln.Addr().String(), func(ctx context.Context) ([]byte, error) {
+				return srv.demoAgentToken(ctx, cfg)
+			})
+		}()
+	}
+
+	var failure error
 	select {
 	case <-ctx.Done():
-	case err := <-runtimeFailure:
-		_ = httpSrv.Close() // stop accepting requests before draining workers
-		stopBackground()
-		_ = srv.shutdownForRun(context.Background())
-		return err
+	case failure = <-runtimeFailure:
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			stopBackground()
-			_ = srv.shutdownForRun(context.Background())
-			return fmt.Errorf("serve: %w", err)
+			failure = fmt.Errorf("serve: %w", err)
 		}
+	case err := <-agentDone:
+		agentDone = nil // the companion has already exited
+		if ctx.Err() == nil {
+			if err == nil {
+				err = errors.New("agent exited before the server stopped")
+			}
+			failure = fmt.Errorf("demo: %w", err)
+		}
+	}
+	if stopAgent != nil {
+		stopAgent()
+		if agentDone != nil {
+			<-agentDone
+		}
+	}
+	if failure != nil {
+		_ = httpSrv.Close()
 	}
 	logger.Info("control plane shutting down")
 	stopBackground()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutCtx)
-	return srv.shutdownForRun(shutCtx)
+	return errors.Join(failure, srv.shutdownForRun(shutCtx))
 }
 
 // mainHTTPServer caps the time a peer may take to send a body or receive a
@@ -2147,10 +2184,10 @@ func mainHTTPServer(handler http.Handler) *http.Server {
 	}
 }
 
-// agentCACertFile resolves where the agent CA certificate is persisted (WIRE-004), so
+// AgentCACertFile resolves where the agent CA certificate is persisted (WIRE-004), so
 // the agent CA (key in the signer) is stable across restarts. An unset config value
 // defaults under the data directory, alongside the issuing CA cert.
-func agentCACertFile(cfg *config.Config) string {
+func AgentCACertFile(cfg *config.Config) string {
 	if cfg.AgentChannel.CACertFile != "" {
 		return cfg.AgentChannel.CACertFile
 	}

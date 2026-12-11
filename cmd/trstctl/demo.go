@@ -3,22 +3,26 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/server"
 )
@@ -47,8 +51,7 @@ import (
 // demoAgentBinary is the sibling executable name looked up next to this one.
 const demoAgentBinary = "trstctl-agent"
 
-// demoAgentName is the colocated agent's identity. Fixed so a restart re-enrolls
-// as the same agent rather than accumulating one record per demo run.
+// demoAgentName is the colocated agent's identity. Its key and certificate persist across restarts.
 const demoAgentName = "demo-host-agent"
 
 // ApplyDemoDefaults turns on what a single-box demo needs, and reports what it
@@ -90,8 +93,9 @@ func demoDialAddr(addr string) string {
 	if addr == "" {
 		addr = ":9443" // the shipped default the fleet manifests point agents at
 	}
-	if strings.HasPrefix(addr, ":") {
-		return "127.0.0.1" + addr
+	host, port, err := net.SplitHostPort(addr)
+	if err == nil && (host == "" || net.ParseIP(host).IsUnspecified()) {
+		return net.JoinHostPort("127.0.0.1", port)
 	}
 	return addr
 }
@@ -107,106 +111,117 @@ func demoDialAddr(addr string) string {
 // plane and silently omits the agent looks like it worked, and "looks like it
 // worked" is the exact failure mode this flag exists to prevent. Refusing
 // loudly, naming what was missing, is the honest outcome.
-func runDemoAgent(ctx context.Context, cfg *config.Config, apiToken string, stderr io.Writer) error {
+func runDemoAgent(ctx context.Context, cfg *config.Config, bound string, issue func(context.Context) ([]byte, error), getenv func(string) string, stderr io.Writer) error {
 	binary, err := demoAgentPath()
 	if err != nil {
 		return err
 	}
-	base, err := demoBaseURL(cfg)
+	local := *cfg
+	local.Server.Addr, err = netsec.CanonicalLocalTCPAddress(demoDialAddr(bound))
+	if err != nil {
+		return fmt.Errorf("demo requires a loopback or wildcard server listener: %w", err)
+	}
+	base, err := demoBaseURL(&local)
 	if err != nil {
 		return err
 	}
-	if err := waitForControlPlane(ctx, base, stderr); err != nil {
+	dir := filepath.Join(filepath.Dir(cfg.Setup.LinkFile), "demo-agent")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	token, err := mintDemoEnrollmentToken(ctx, base, apiToken)
+	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
+		return err
+	}
+	key, cert := filepath.Join(dir, "agent.key"), filepath.Join(dir, "agent.crt")
+	have, err := demoHasIdentity(key, cert)
 	if err != nil {
-		return fmt.Errorf("demo: mint an agent enrollment token: %w", err)
+		return err
 	}
-	// 0600, and in a directory the OS will clean up. The agent refuses an
-	// inline token because process arguments expose bearer credentials to
-	// anything that can read /proc; the demo respects that rather than
-	// special-casing itself.
-	dir, err := os.MkdirTemp("", "trstctl-demo-")
+	name := cfg.AgentChannel.ServerName
+	if name == "" {
+		name = "localhost"
+	}
+	args := []string{"--enroll-url", base, "--server", demoDialAddr(cfg.AgentChannel.Addr),
+		"--server-name", name, "--name", demoAgentName, "--key", key, "--cert", cert,
+		"--ca-bundle", server.AgentCACertFile(cfg), "--relay-claim"}
+	trust := cfg.Server.TLS.CertFile
+	if cfg.Server.TLS.Mode == config.TLSInternal {
+		trust = cfg.Server.TLS.InternalTrustFile
+	}
+	if cfg.Server.TLS.Mode == config.TLSDisabled {
+		args = append(args, "--allow-insecure-loopback-enrollment")
+	} else {
+		args = append(args, "--enroll-ca-bundle", trust)
+	}
+	client, err := demoReadyClient(ctx, base, trust, cfg.Server.TLS.Mode)
 	if err != nil {
-		return fmt.Errorf("demo: create token directory: %w", err)
+		return err
 	}
-	tokenPath := filepath.Join(dir, "bootstrap.token")
-	if err := os.WriteFile(tokenPath, token, 0o600); err != nil {
-		return fmt.Errorf("demo: write bootstrap token: %w", err)
+	defer client.CloseIdleConnections()
+	if !have {
+		tokenDir, err := os.MkdirTemp(dir, "bootstrap-")
+		if err != nil {
+			return err
+		}
+		tokenPath := filepath.Join(tokenDir, "bootstrap.token")
+		defer func() { _ = os.Remove(tokenPath); _ = os.Remove(tokenDir) }()
+		apiToken := []byte(strings.TrimSpace(getenv("TRSTCTL_DEMO_API_TOKEN")))
+		if len(apiToken) == 0 {
+			apiToken, err = issue(ctx)
+			if err != nil {
+				return fmt.Errorf("get local enrollment permission: %w", err)
+			}
+		}
+		token, err := mintDemoEnrollmentToken(ctx, client, base, apiToken)
+		secret.Wipe(apiToken)
+		if err != nil {
+			return fmt.Errorf("mint agent enrollment token: %w", err)
+		}
+		// secretfile.Create applies 0o600 or the platform's owner-only ACL.
+		err = secretfile.Create(tokenPath, token)
+		secret.Wipe(token)
+		if err != nil {
+			return fmt.Errorf("write bootstrap token: %w", err)
+		}
+		args = append(args, "--bootstrap-token-file", tokenPath)
 	}
-
-	args := []string{
-		"--enroll-url", base,
-		"--server", demoDialAddr(cfg.AgentChannel.Addr),
-		"--name", demoAgentName,
-		"--bootstrap-token-file", tokenPath,
+	cmd := exec.CommandContext(ctx, binary, args...) // #nosec G204 -- sibling or locally installed agent, with fixed options (CWE-78)
+	// The host agent does not need the server's database or signer credentials.
+	cmd.Env = []string{}
+	for _, key := range []string{"PATH", "HOME", "TMPDIR", "TMP", "TEMP", "SystemRoot", "LOCALAPPDATA", "USERPROFILE"} {
+		if value := os.Getenv(key); value != "" {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
 	}
-	// The agent pins the control plane's agent CA. Loopback SANs are always
-	// added to that certificate, so a colocated agent can verify a localhost
-	// connection — but it still needs the bundle to verify against.
-	if bundle := strings.TrimSpace(cfg.AgentChannel.CACertFile); bundle != "" {
-		args = append(args, "--ca-bundle", bundle)
-	}
-	cmd := exec.CommandContext(ctx, binary, args...) // #nosec G204 -- binary resolved beside this executable, args are our own config (CWE-78)
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("demo: agent stdout: %w", err)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("demo: agent stderr: %w", err)
-	}
+	cmd.Stdout, cmd.Stderr = stderr, stderr
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("demo: start %s: %w", binary, err)
+		return fmt.Errorf("start agent: %w", err)
 	}
-	_, _ = fmt.Fprintf(stderr, "demo: colocated host agent started (pid %d, %s)\n", cmd.Process.Pid, binary)
-
-	// The agent's output is prefixed and forwarded rather than swallowed. On one
-	// box the agent's refusals ARE the demo's diagnostics, and a demo that hid
-	// them would reproduce the silence this flag exists to break.
-	go forwardPrefixed(stdoutPipe, stderr, "agent")
-	go forwardPrefixed(stderrPipe, stderr, "agent")
-
-	go func() {
-		<-ctx.Done()
-		// Best-effort cleanup of the token file; CommandContext kills the agent.
-		_ = os.RemoveAll(dir)
-	}()
-	return nil
+	_, _ = fmt.Fprintf(stderr, "demo: colocated host agent started (pid %d)\n", cmd.Process.Pid)
+	return cmd.Wait()
 }
 
-// demoAPIToken mints the credential the demo uses to ask for an enrollment token.
-//
-// Through server.RunTokenCreate — the same path `trstctl token create` uses, and
-// the same path the API authenticates against. Minting rather than requiring one
-// is what makes --demo a single command; a demo that first told you to run two
-// other commands would not be the thing A5 asked for.
-//
-// TRSTCTL_DEMO_API_TOKEN overrides it, so an evaluator who already has a token
-// (or is pointing the demo at an existing tenant) is not forced to mint another.
-func demoAPIToken(ctx context.Context, cfg *config.Config, getenv func(string) string) (string, error) {
-	if existing := strings.TrimSpace(getenv("TRSTCTL_DEMO_API_TOKEN")); existing != "" {
-		return existing, nil
+// A partial identity must never authorize a replacement enrollment.
+func demoHasIdentity(key, cert string) (bool, error) {
+	var count int
+	for _, path := range []string{key, cert} {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("invalid demo identity file %s", path)
+		}
+		count++
 	}
-	raw, err := server.RunTokenCreate(ctx, cfg, server.TokenCreateOptions{
-		TenantID:   demoTenantID,
-		TenantName: "demo",
-		Subject:    "demo-bootstrap",
-	})
-	if err != nil {
-		return "", fmt.Errorf("mint a demo API token: %w", err)
+	if count == 1 {
+		return false, errors.New("incomplete demo identity: restore the matching agent key and certificate")
 	}
-	// Copied before the wipe: the returned buffer is zeroed, and the demo needs
-	// the value for the life of the process rather than the life of the call.
-	token := string(raw)
-	secret.Wipe(raw)
-	return token, nil
+	return count == 2, nil
 }
-
-// demoTenantID is the fixed tenant a demo runs in, so a restart reuses the same
-// tenant instead of stranding the previous run's data behind a new UUID.
-const demoTenantID = "00000000-0000-4000-8000-00000000d3m0"
 
 // demoAgentPath resolves the sibling agent binary.
 func demoAgentPath() (string, error) {
@@ -214,7 +229,11 @@ func demoAgentPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("demo: locate this executable: %w", err)
 	}
-	candidate := filepath.Join(filepath.Dir(self), demoAgentBinary)
+	exeName := demoAgentBinary
+	if runtime.GOOS == "windows" {
+		exeName += ".exe"
+	}
+	candidate := filepath.Join(filepath.Dir(self), exeName)
 	if _, err := os.Stat(candidate); err == nil {
 		return candidate, nil
 	}
@@ -239,44 +258,58 @@ func demoBaseURL(cfg *config.Config) (string, error) {
 		addr = "127.0.0.1" + addr
 	}
 	scheme := "https"
-	if cfg.Server.TLS.Mode == "off" || cfg.Server.TLS.Mode == "" {
+	if cfg.Server.TLS.Mode == config.TLSDisabled || cfg.Server.TLS.Mode == "off" || cfg.Server.TLS.Mode == "" {
 		scheme = "http"
 	}
 	return scheme + "://" + addr, nil
 }
 
-// waitForControlPlane blocks until /healthz answers or ctx ends.
-func waitForControlPlane(ctx context.Context, base string, stderr io.Writer) error {
-	// Dials this process's own listener. InsecureLoopbackClient pins the dialer
-	// to loopback so a misconfigured address cannot turn a health probe into an
-	// outbound request, and tolerates the self-signed cert a demo serves.
-	client := netsec.InsecureLoopbackClient(2 * time.Second)
-	deadline := time.Now().Add(60 * time.Second)
+// Wait for the real listener to publish its trust file and answer before
+// sending a credential. Startup can still fail while the listener is bound.
+func demoReadyClient(ctx context.Context, base, trust, mode string) (*http.Client, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	var client *http.Client
 	for {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz", nil)
-		if err != nil {
-			return err
-		}
-		resp, err := client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return nil
+		if client == nil {
+			if mode == config.TLSDisabled {
+				client = netsec.InsecureLoopbackEnrollmentClient()
+			} else {
+				pem, err := os.ReadFile(trust) // #nosec G304 -- this listener's configured public certificate (CWE-22)
+				if err == nil {
+					client, err = mtls.LoopbackProbeClient(10*time.Second, pem)
+				}
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return nil, err
+				}
+			}
+			if client != nil {
+				client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 			}
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("demo: control plane at %s did not become healthy within 60s, so the "+
-				"colocated agent was not started", base)
+		if client != nil {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz", nil)
+			if err != nil {
+				return nil, err
+			}
+			resp, err := client.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return client, nil
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
+			if client != nil {
+				client.CloseIdleConnections()
+			}
+			return nil, fmt.Errorf("wait for verified control plane at %s: %w", base, ctx.Err())
+		case <-ticker.C:
 		}
-		_ = stderr
 	}
 }
 
@@ -285,8 +318,8 @@ func waitForControlPlane(ctx context.Context, base string, stderr io.Writer) err
 // Through the API on purpose. Reaching into the store would let the demo work
 // while the served enrollment path was broken, which is precisely the class of
 // bug a single-box demo exists to surface.
-func mintDemoEnrollmentToken(ctx context.Context, base, apiToken string) ([]byte, error) {
-	body, err := json.Marshal(map[string]any{"roles": []string{"host"}})
+func mintDemoEnrollmentToken(ctx context.Context, client *http.Client, base string, apiToken []byte) ([]byte, error) {
+	body, err := json.Marshal(map[string]any{"roles": []string{"host"}, "allowed_identity": demoAgentName, "require_unused_identity": true})
 	if err != nil {
 		return nil, err
 	}
@@ -296,35 +329,31 @@ func mintDemoEnrollmentToken(ctx context.Context, base, apiToken string) ([]byte
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiToken)
-	req.Header.Set("Idempotency-Key", "demo-agent-enrollment")
-	resp, err := netsec.InsecureLoopbackClient(10 * time.Second).Do(req)
+	req.Header.Set("Authorization", "Bearer "+string(apiToken))
+	req.Header.Set("Idempotency-Key", uuid.NewString())
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	defer secret.Wipe(payload)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("enrollment-token request returned %d: %s", resp.StatusCode, strings.TrimSpace(string(payload)))
+		return nil, fmt.Errorf("enrollment-token request returned HTTP %d", resp.StatusCode)
 	}
 	var out struct {
-		Token string `json:"token"`
+		Token secret.JSONBytes `json:"token"`
 	}
 	if err := json.Unmarshal(payload, &out); err != nil {
+		secret.Wipe(out.Token)
 		return nil, fmt.Errorf("decode enrollment token: %w", err)
 	}
-	if strings.TrimSpace(out.Token) == "" {
+	if len(bytes.TrimSpace(out.Token)) == 0 {
+		secret.Wipe(out.Token)
 		return nil, errors.New("enrollment-token response carried no token")
 	}
-	return []byte(out.Token), nil
-}
-
-// forwardPrefixed copies the agent's output with a prefix so one terminal shows
-// which side said what.
-func forwardPrefixed(src io.Reader, dst io.Writer, prefix string) {
-	scanner := bufio.NewScanner(src)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	for scanner.Scan() {
-		_, _ = fmt.Fprintf(dst, "[%s] %s\n", prefix, scanner.Text())
-	}
+	return out.Token, nil
 }

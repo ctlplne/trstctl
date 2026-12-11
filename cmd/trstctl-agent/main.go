@@ -74,6 +74,7 @@ func main() {
 	allowInlineToken := flag.Bool("allow-insecure-dev-bootstrap-token-arg", false, "allow inline bootstrap tokens in process arguments for local development only")
 	allowLoopbackEnrollment := flag.Bool("allow-insecure-loopback-enrollment", false, "allow bootstrap over plain HTTP only when --enroll-url is a loopback address; the resolved address is rechecked before every dial")
 	caBundle := flag.String("ca-bundle", "", "path to the control-plane CA certificate (PEM)")
+	enrollCA := flag.String("enroll-ca-bundle", "", "public TLS certificate bundle for HTTPS bootstrap when its issuer differs from the agent channel CA (defaults to --ca-bundle)")
 	relayCABundle := flag.String("relay-ca-bundle", "", "optional PEM CA bundle for private HTTPS appliance APIs reached by this network relay; adds to OS roots, does not change control-plane trust")
 	deployFailureLog := flag.String("deploy-failure-log", "", "file where this relay keeps its newest failed deploys: when, the job, the step that failed and why, with redeemed values, private keys and credential-shaped tokens removed (the control plane receives only a closed phrase). Empty keeps it beside --key as deploy-failures.jsonl")
 	signApproverPolicy := flag.String("sign-approver-policy", "", "one-shot tenant sign approver: read one signing request (JSON) on stdin, hold it to this tenant-owned policy file, and print a base64 approval signed with --sign-approver-key; a refusal exits non-zero with the reason on stderr")
@@ -560,7 +561,7 @@ func main() {
 
 	o := agentOptions{
 		sshTrust:  sshTrustConfigOptions,
-		enrollURL: *enrollURL, inlineToken: *token, caBundle: *caBundle, relayCABundle: *relayCABundle, relayEgressAllow: *relayEgressAllow,
+		enrollURL: *enrollURL, inlineToken: *token, caBundle: *caBundle, enrollCA: *enrollCA, relayCABundle: *relayCABundle, relayEgressAllow: *relayEgressAllow,
 		deployFailureLog:   strings.TrimSpace(*deployFailureLog),
 		connectorIsolation: *connectorIsolation,
 		tokenFile:          *tokenFile, serverAddr: *serverAddr, serverName: *serverName, commonName: *commonName,
@@ -697,8 +698,8 @@ func checkedTPMPersistentHandleBase(value uint) (uint32, error) {
 }
 
 type agentOptions struct {
-	sshTrust                                                                                                          sshTrustOptions
-	enrollURL, inlineToken, tokenFile, caBundle, relayCABundle, serverAddr, serverName, commonName, keyPath, certPath string
+	sshTrust                                                                                                                    sshTrustOptions
+	enrollURL, inlineToken, tokenFile, caBundle, enrollCA, relayCABundle, serverAddr, serverName, commonName, keyPath, certPath string
 	// relayEgressAllow is the operator's egress allowlist for job connections (A190).
 	relayEgressAllow string
 	// deployFailureLog is where the relay keeps its failed deploys (A192);
@@ -864,7 +865,17 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		return err
 	}
 	defer secret.Wipe(token)
-	enrollClient, err := enrollmentHTTPClient(caPEM)
+	enrollPEM := caPEM
+	if o.enrollCA != "" {
+		if err := windowsFileCustody(o.enrollCA, false); err != nil {
+			return fmt.Errorf("enrollment CA: %w", err)
+		}
+		enrollPEM, err = os.ReadFile(o.enrollCA) // #nosec G304 -- configured public enrollment trust (CWE-22)
+		if err != nil {
+			return fmt.Errorf("read enrollment CA: %w", err)
+		}
+	}
+	enrollClient, err := enrollmentHTTPClient(enrollPEM)
 	if err != nil {
 		return fmt.Errorf("build enrollment TLS trust: %w", err)
 	}

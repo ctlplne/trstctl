@@ -88,7 +88,7 @@ func TestActiveSPIFFESocketBindsBeforeControlPlaneHTTP(t *testing.T) {
 		t.Fatal("HTTP accepted a connection before its Workload API was bound")
 	}
 	done := make(chan error, 1)
-	go func() { done <- serveRuntime(ctx, cfg, h.srv, logger, stop, failure) }()
+	go func() { done <- serveRuntime(ctx, cfg, h.srv, logger, stop, failure, nil) }()
 	privateSocketWaitForHTTP(t, cfg.Server.Addr)
 	cancel()
 	select {
@@ -144,7 +144,7 @@ func TestDormantEvalSPIFFEBindFailureStopsControlPlaneHTTP(t *testing.T) {
 		t.Fatalf("dormant eval profile bound a Workload API socket: %v", err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- serveRuntime(ctx, cfg, h.srv, logger, stop, failure) }()
+	go func() { done <- serveRuntime(ctx, cfg, h.srv, logger, stop, failure, nil) }()
 	privateSocketWaitForHTTP(t, cfg.Server.Addr)
 	if err := os.Chmod(dir, 0o777); err != nil { // #nosec G302 -- unsafe directory triggers the required fail-closed shutdown
 		t.Fatal(err)
