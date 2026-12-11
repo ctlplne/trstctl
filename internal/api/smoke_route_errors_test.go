@@ -37,6 +37,35 @@ type smokeProblem struct {
 	Code   string `json:"code"`
 }
 
+func TestFirstTimeOperatorCanRecoverFromRequestErrors(t *testing.T) {
+	handler := New(nil, nil, nil)
+	for _, tc := range []struct {
+		path, language, code, detail string
+		status                       int
+	}{
+		{"/api/v1/identities", "en", "problem.auth.missing_or_invalid_tenant",
+			"Sign in to the console or send an API token for your organization using Authorization: Bearer <token>.", http.StatusUnauthorized},
+		{"/api/v1/unknown-operation", "en", "problem.resource.not_found",
+			"This API path is unavailable. Check the HTTP method and path in /api/v1/openapi.json.", http.StatusNotFound},
+		{"/api/v1/unknown-operation", "es", "problem.resource.not_found",
+			"Esta ruta de la API no está disponible. Comprueba el método HTTP y la ruta en /api/v1/openapi.json.", http.StatusNotFound},
+	} {
+		t.Run(tc.language+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.Header.Set("Accept-Language", tc.language)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			var response smokeProblem
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != tc.status || response.Code != tc.code || response.Detail != tc.detail {
+				t.Fatalf("got HTTP %d with %+v", rec.Code, response)
+			}
+		})
+	}
+}
+
 func smokeWriteError(t *testing.T, err error) (int, smokeProblem, string) {
 	t.Helper()
 	rec := httptest.NewRecorder()

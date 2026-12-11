@@ -737,7 +737,7 @@ func TestAuthMeLocalizesProblemFromAcceptLanguage(t *testing.T) {
 	if body.Code != "problem.auth.missing_or_invalid_tenant" {
 		t.Fatalf("problem code = %q", body.Code)
 	}
-	if body.Detail != "tenant faltante o no valido" {
+	if body.Detail != "Inicia sesión en la consola o envía un token de API de tu organización con Authorization: Bearer <token>." {
 		t.Fatalf("localized detail = %q", body.Detail)
 	}
 }

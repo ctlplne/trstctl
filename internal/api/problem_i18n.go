@@ -90,15 +90,15 @@ var problemCatalog = map[string]problemCatalogEntry{
 	"missing or invalid tenant": {
 		code: "problem.auth.missing_or_invalid_tenant",
 		details: map[string]string{
-			"en-US": "missing or invalid tenant",
-			"es-ES": "tenant faltante o no valido",
+			"en-US": "Sign in to the console or send an API token for your organization using Authorization: Bearer <token>.",
+			"es-ES": "Inicia sesión en la consola o envía un token de API de tu organización con Authorization: Bearer <token>.",
 		},
 	},
 	"no such resource": {
 		code: "problem.resource.not_found",
 		details: map[string]string{
-			"en-US": "no such resource",
-			"es-ES": "recurso no encontrado",
+			"en-US": "This API path is unavailable. Check the HTTP method and path in /api/v1/openapi.json.",
+			"es-ES": "Esta ruta de la API no está disponible. Comprueba el método HTTP y la ruta en /api/v1/openapi.json.",
 		},
 	},
 	"resource not found": {

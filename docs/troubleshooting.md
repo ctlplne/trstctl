@@ -167,6 +167,15 @@ without manual recovery.
   example, a read-only token attempting a write). Use a token with the required
   scope. See the [CLI reference](cli.md).
 
+For an API request, sign in through the console or send your organization's API
+token in the `Authorization: Bearer <token>` header. The credential identifies
+the organization. A tenant ID alone cannot authenticate a request.
+
+If a request returns **404** for an unavailable API path, open
+`/api/v1/openapi.json` on your installation and check the HTTP method and path
+together. For a resource lookup, also check the resource ID in your current
+organization.
+
 ## Enrollment “Prove fixed” returns 409
 
 The refusal is recorded, but there is not yet a newer issued certificate whose
