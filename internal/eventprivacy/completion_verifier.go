@@ -12,7 +12,7 @@ import (
 )
 
 type CompletionFenceCustody interface {
-	WithCustodyFence(context.Context, eventprotect.KeyRef, func(context.Context) error) error
+	custodyFence
 	DestructionReceipt(context.Context, eventprotect.KeyRef) (string, bool, error)
 }
 
@@ -45,7 +45,7 @@ func (verifier CompletionVerifier) WithVerifiedCompletion(ctx context.Context, e
 		if !found || !matchesLifetimeDestruction(life, claims.Request) || life.Completion == nil || life.Completion.Meta.ID != event.ID || life.Completion.Meta.Sequence != event.Sequence || !life.Completion.Meta.Time.Equal(event.Time) || life.Completion.JWS != body.JWS {
 			return ErrSource
 		}
-		return verifier.Custody.WithCustodyFence(read, claims.Request.Ref, func(fenced context.Context) error {
+		return withSettlementCustody(read, verifier.Custody, claims.Request.Ref, func(fenced context.Context) error {
 			receipt, erased, err := verifier.Custody.DestructionReceipt(fenced, claims.Request.Ref)
 			if err != nil {
 				return err

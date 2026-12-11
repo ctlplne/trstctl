@@ -13,7 +13,7 @@ import (
 
 type ActivationFenceCustody interface {
 	ActivationCustody
-	WithCustodyFence(context.Context, eventprotect.KeyRef, func(context.Context) error) error
+	custodyFence
 }
 
 // ActivationVerifier grants settlement only from retained source and current
@@ -91,7 +91,7 @@ func (verifier ActivationVerifier) WithVerifiedActivation(ctx context.Context, e
 		if err != nil || !bytes.Equal(wire, event.Data) {
 			return ErrSource
 		}
-		return verifier.Custody.WithCustodyFence(readCtx, activation.Creation.Ref, func(fenced context.Context) error {
+		return withSettlementCustody(readCtx, verifier.Custody, activation.Creation.Ref, func(fenced context.Context) error {
 			_, erased, err := verifier.Custody.DestructionReceipt(fenced, activation.Creation.Ref)
 			if err != nil {
 				return err

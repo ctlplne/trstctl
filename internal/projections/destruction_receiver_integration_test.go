@@ -217,6 +217,19 @@ func runDestructionReceiverFixture(t *testing.T, mode string) {
 	}), orchestrator.DestinationScope{IncludePrefixes: []string{store.EventKeyPreparationDestination}}); err != nil || !worked {
 		t.Fatalf("preparation: worked=%v err=%v", worked, err)
 	}
+	if mode == "normal" {
+		activated, found, err := log.EventByID(t.Context(), requested.KeyID)
+		if err != nil || !found {
+			t.Fatalf("read retained activation: found=%v err=%v", found, err)
+		}
+		t.Run("activation-custody-contention", func(t *testing.T) {
+			checkSettlementAfterCustodyContention(t, s, keys, func(custody *contendedSettlementCustody, settle func() error) error {
+				verifier := *activationVerifier
+				verifier.Custody = custody
+				return verifier.WithVerifiedActivation(t.Context(), activated, func(context.Context, store.EventKeyPreparationCommand) error { return settle() })
+			})
+		})
+	}
 	private, err := record(actor, events.Event{Type: projections.EventOwnerCreated, TenantID: tenantA, Data: ownerCreated("aaaaaaaa-0000-0000-0000-000000000001", "private-A")})
 	if err != nil {
 		t.Fatal(err)
@@ -504,6 +517,13 @@ func runDestructionReceiverFixture(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	if mode == "normal" {
+		t.Run("completion-custody-contention", func(t *testing.T) {
+			checkSettlementAfterCustodyContention(t, s, keys, func(custody *contendedSettlementCustody, settle func() error) error {
+				verifier := *completionVerifier
+				verifier.Custody = custody
+				return verifier.WithVerifiedCompletion(t.Context(), completion, func(context.Context, eventprotect.DestructionRequest) error { return settle() })
+			})
+		})
 		aliased := completion
 		aliased.TenantID = "{" + tenantA + "}"
 		visited := false
