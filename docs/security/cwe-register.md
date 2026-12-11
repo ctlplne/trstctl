@@ -830,9 +830,9 @@ not this file.
 | `internal/server/oidc_issuer.go:127` | the token endpoint's path and the token lifetime, no credential (CWE-798) |
 | `internal/server/opaque_access_token.go:27` | a token prefix, not a credential (CWE-798) |
 | `internal/server/operations_action_run_served_test.go:26` | fabricated test-only credential (CWE-798) |
-| `internal/server/operations_ledger_served_test.go:46` | fabricated test-only credential (CWE-798) |
-| `internal/server/operations_ledger_served_test.go:247` | fabricated test-only credential (CWE-798) |
-| `internal/server/operations_ledger_served_test.go:366` | fabricated test-only credential (CWE-798) |
+| `internal/server/operations_ledger_served_test.go:47` | fabricated test-only credential (CWE-798) |
+| `internal/server/operations_ledger_served_test.go:336` | fabricated test-only credential (CWE-798) |
+| `internal/server/operations_ledger_served_test.go:455` | fabricated test-only credential (CWE-798) |
 | `internal/server/outbound_credentials_test.go:26` | a reference name, no credential value (CWE-798) |
 | `internal/server/outbound_env_credential_binding_served_test.go:76` | fabricated fixture values; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/pam_discovery_ad_served_test.go:35` | fabricated password of a throwaway test domain (CWE-798) |
@@ -1550,10 +1550,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8671` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8688` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8701` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8736` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8692` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8709` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8722` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8757` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1653,7 +1653,7 @@ not this file.
 | `internal/store/archive_legal_hold.go:149` | event sequences fit int64 (CWE-190) |
 | `internal/store/archive_legal_hold.go:153` | event sequences fit int64 (CWE-190) |
 | `internal/store/archive_legal_hold.go:197` | positive by constraint (CWE-190) |
-| `internal/store/assurance_evidence.go:248` | non-negative by construction (CWE-190) |
+| `internal/store/assurance_evidence.go:250` | non-negative by construction (CWE-190) |
 | `internal/store/audit_anchor.go:47` | tenant-local audit ordinal fits a Postgres bigint (CWE-190) |
 | `internal/store/audit_anchor.go:49` | event-log sequence fits a Postgres bigint (CWE-190) |
 | `internal/store/audit_anchor.go:96` | the table CHECKs keep both positive (CWE-190) |
@@ -1700,9 +1700,9 @@ not this file.
 | `internal/store/compliance_report_run.go:294` | non-negative by constraint (CWE-190) |
 | `internal/store/compliance_report_run.go:312` | event sequence is a positive PostgreSQL bigint. |
 | `internal/store/compliance_report_run_lock.go:45` | advisory-lock keys intentionally use all 64 hash bits, including the sign bit. |
-| `internal/store/connector_lifecycle.go:472` | JetStream sequence fits PostgreSQL bigint by construction (CWE-190) |
-| `internal/store/connector_lifecycle.go:526` | constrained positive PostgreSQL bigint (CWE-190) |
-| `internal/store/connector_lifecycle.go:529` | constrained positive PostgreSQL bigint (CWE-190) |
+| `internal/store/connector_lifecycle.go:476` | JetStream sequence fits PostgreSQL bigint by construction (CWE-190) |
+| `internal/store/connector_lifecycle.go:532` | constrained positive PostgreSQL bigint (CWE-190) |
+| `internal/store/connector_lifecycle.go:535` | constrained positive PostgreSQL bigint (CWE-190) |
 | `internal/store/credential_usage.go:95` | bounded to int64 above (CWE-190) |
 | `internal/store/cryptoasset_migration_test.go:73` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/store/deployment_kek_domain.go:156` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
@@ -3936,7 +3936,7 @@ not this file.
 | `internal/discovery/adcs/membership_paths_test.go:48` | deterministic property-test permutations, never a cryptographic choice (CWE-330). |
 | `internal/discovery/cloudsecret/generic_entropy_test.go:18` | a seeded fixture generator: reproducible test data, not a secret (CWE-338) |
 | `internal/events/events.go:774` | retry backoff jitter, not a security decision (CWE-338) |
-| `internal/orchestrator/outbox.go:597` | retry backoff jitter, not a security decision (CWE-338) |
+| `internal/orchestrator/outbox.go:598` | retry backoff jitter, not a security decision (CWE-338) |
 | `internal/protocols/acme/property_test.go:90` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/protocols/acme/property_test.go:144` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/protocols/ari/ari.go:94` | deterministic per-certificate renewal jitter (int64 seed reinterpreted for the PCG); scheduling spread, not a security decision (CWE-338, CWE-190) |

@@ -46,6 +46,7 @@ type AgentJob struct {
 // AgentJobResultClaim is the server-authoritative binding for one reported
 // result. Destination and key come from the durable job, not agent input.
 type AgentJobResultClaim struct {
+	QueuedAt       time.Time
 	Destination    string
 	IdempotencyKey string
 	Payload        []byte
@@ -221,7 +222,7 @@ func (s *Store) AgentJobClaimForResult(ctx context.Context, tenantID, agentID st
 	found := false
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx,
-			`SELECT destination, idempotency_key, payload
+			`SELECT destination, idempotency_key, payload, created_at
 			   FROM outbox
 			  WHERE tenant_id = $1 AND id = $3
 			    AND claimed_by_agent_id = $2::uuid
@@ -229,7 +230,7 @@ func (s *Store) AgentJobClaimForResult(ctx context.Context, tenantID, agentID st
 			    AND claim_completed_at IS NULL
 			    AND agent_recalled_at IS NULL
 			    AND claim_expires_at >= $5`,
-			tenantID, agentID, jobID, attempt, now.UTC()).Scan(&out.Destination, &out.IdempotencyKey, &out.Payload)
+			tenantID, agentID, jobID, attempt, now.UTC()).Scan(&out.Destination, &out.IdempotencyKey, &out.Payload, &out.QueuedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

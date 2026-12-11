@@ -931,6 +931,7 @@ func (a *agentService) recordAgentConnectorDelivery(
 		// deliveries and belong to the same identity-bound connector.deploy
 		// timeline the lifecycle selector consumes.
 		Destination: "connector.deploy", Connector: intent.Connector, Target: intent.Target,
+		BoundTargetID: intent.TargetID, CommandQueuedAt: claim.QueuedAt,
 		Fingerprint: fingerprint, Status: receiptStatus,
 		Attempts: req.Attempt, Reason: reason,
 		Detail:             detail,
@@ -952,6 +953,7 @@ func (a *agentService) recordAgentConnectorDelivery(
 	}
 	result := report.Results[0]
 	verified := deploymentVerificationReceipt(intent, result.Transcript, result.Detail, result.ApplianceReadback)
+	verified.BoundTargetID, verified.CommandQueuedAt = intent.TargetID, claim.QueuedAt
 	verified.ID = evidenceID("connector-verification", info.TenantID, claim.IdempotencyKey, req.JobID)
 	// The delivery row owns the unique outbox correlation. Verification is a
 	// separate historical fact, linked by its stable ID and :verified key.

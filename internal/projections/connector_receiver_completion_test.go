@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,23 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
+
+func TestConnectorDeliveryRequiresRegisteredTargetForNamedReadback(t *testing.T) {
+	receipt := projections.ConnectorDeliveryRecorded{Target: "standalone-listener", Status: "delivered"}
+	queued := time.Now()
+	for _, legacy := range []string{"", "owned-target", uuid.Nil.String()} {
+		version, got := receipt.AtTarget(legacy, queued)
+		if version != projections.ConnectorDeliveryRefSchemaVersion || !reflect.DeepEqual(got, receipt) {
+			t.Fatalf("legacy target %q changed the original receipt: version=%d payload=%+v", legacy, version, got)
+		}
+	}
+	id := uuid.NewString()
+	version, got := receipt.AtTarget(id, queued)
+	bound, ok := got.(projections.ConnectorDeliveryAtTarget)
+	if version != projections.ConnectorDeliveryTargetSchemaVersion || !ok || bound.BoundTargetID != id || !bound.CommandQueuedAt.Equal(queued) {
+		t.Fatalf("registered target lost its binding: version=%d payload=%+v", version, got)
+	}
+}
 
 func connectorReceiverFixture(t *testing.T) (*store.Store, projections.ConnectorDeliveryRecorded, []string) {
 	t.Helper()

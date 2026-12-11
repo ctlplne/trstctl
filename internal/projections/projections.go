@@ -4216,6 +4216,27 @@ type LicensedCryptoMigrationRollbackCompleted struct {
 // ConnectorReceiverCompletionSchemaVersion binds terminal delivery to one invocation.
 const ConnectorReceiverCompletionSchemaVersion = 2
 
+// ConnectorDeliveryTargetSchemaVersion retains the intended listener and
+// original queue time after the completed outbox job has expired.
+const ConnectorDeliveryTargetSchemaVersion = 4
+
+type ConnectorDeliveryAtTarget struct {
+	ConnectorDeliveryRecorded
+	BoundTargetID   string    `json:"bound_target_id"`
+	CommandQueuedAt time.Time `json:"command_queued_at"`
+}
+
+// AtTarget selects the event shape supported by the dispatch evidence.
+func (r ConnectorDeliveryRecorded) AtTarget(targetID string, queuedAt time.Time) (int, any) {
+	// Older commands can name a connector's routing label without a
+	// registered target. Keep their original result and wire shape.
+	id, err := uuid.Parse(targetID)
+	if err != nil || id == uuid.Nil || queuedAt.IsZero() {
+		return ConnectorDeliveryRefSchemaVersion, r
+	}
+	return ConnectorDeliveryTargetSchemaVersion, ConnectorDeliveryAtTarget{r, id.String(), queuedAt.UTC()}
+}
+
 // ConnectorDeliveryRecorded is the payload of connector.delivery.recorded.
 // It is delivery evidence only: no certificate PEM, key PEM, token, or secret
 // bytes may appear here.
@@ -6515,7 +6536,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventDeploymentTargetUpserted:                 {1: true},
 	EventDeploymentTargetDeleted:                  {1: true},
 	EventIdentityConnectorTargetBound:             {1: true, 2: true},
-	EventConnectorDeliveryRecorded:                {1: true, ConnectorReceiverCompletionSchemaVersion: true, ConnectorDeliveryRefSchemaVersion: true},
+	EventConnectorDeliveryRecorded:                {1: true, ConnectorReceiverCompletionSchemaVersion: true, ConnectorDeliveryRefSchemaVersion: true, ConnectorDeliveryTargetSchemaVersion: true},
 	"endpoint.containment.requested":              {1: true, 2: true, EndpointContainmentRequestedRefSchemaVersion: true},
 	"endpoint.purge.requested":                    {1: true, EndpointPurgeRequestedRefSchemaVersion: true},
 	"connector.takedown.requested":                {1: true, ConnectorTakedownRequestedRefSchemaVersion: true},
@@ -9751,9 +9772,17 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		// overwriting a later independent observation of the endpoint.
 		return nil
 	case EventConnectorDeliveryRecorded:
-		var pl ConnectorDeliveryRecorded
+		var pl ConnectorDeliveryAtTarget
 		if err := decode(e, &pl); err != nil {
 			return err
+		}
+		if e.SchemaVersion == ConnectorDeliveryTargetSchemaVersion {
+			id, err := uuid.Parse(pl.BoundTargetID)
+			if err != nil || id == uuid.Nil || id.String() != pl.BoundTargetID || pl.CommandQueuedAt.IsZero() {
+				return fmt.Errorf("projections: %s requires a registered target ID and command queue time", e.Type)
+			}
+		} else if pl.BoundTargetID != "" || !pl.CommandQueuedAt.IsZero() {
+			return fmt.Errorf("projections: %s target binding requires version %d", e.Type, ConnectorDeliveryTargetSchemaVersion)
 		}
 		// Version 2 is the receiver-completion shape (attempt ID required);
 		// version 3 adds the outbox reference and allows either.
@@ -9776,6 +9805,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			ID: pl.ID, TenantID: e.TenantID, OutboxID: outboxRow, IdentityID: pl.IdentityID,
 			EventSequence: e.Sequence,
 			Destination:   pl.Destination, Connector: pl.Connector, Target: pl.Target,
+			BoundTargetID: pl.BoundTargetID, CommandQueuedAt: pl.CommandQueuedAt,
 			Fingerprint: pl.Fingerprint, Status: pl.Status, Attempts: pl.Attempts,
 			Reason: pl.Reason, Detail: pl.Detail, RollbackRef: pl.RollbackRef,
 			IdempotencyKey: pl.IdempotencyKey, CreatedAt: e.Time, UpdatedAt: e.Time,

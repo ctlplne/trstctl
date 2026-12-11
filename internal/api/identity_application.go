@@ -702,7 +702,8 @@ func applicationVerifyReadback(view identityApplicationView) []string {
 		return []string{"Open a fresh connection to " + view.Destination.VerifyAddress + " and confirm it presents the new certificate."}
 	}
 	if view.Served != nil {
-		return []string{"The " + view.Served.Vantage + " vantage that saw the destination last confirms it presents the new certificate."}
+		return []string{"The last " + view.Served.Vantage + " check saw the destination present " + view.Served.Fingerprint +
+			". After renewal, check the destination again and compare its fingerprint with the renewed certificate."}
 	}
 	return []string{"Nothing observes this destination: set verify_address on its deployment target to have the new certificate checked."}
 }

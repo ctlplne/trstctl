@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/acm"
 	"trstctl.com/trstctl/internal/connector/acm/acmtest"
+	"trstctl.com/trstctl/internal/outboxgc"
 )
 
 type servedOperation struct {
@@ -144,7 +145,17 @@ func TestServedOperationsLedgerNeedsConsumerEvidenceA245(t *testing.T) {
 	observed := transport.ProbeTranscript{Address: "127.0.0.1:443", ServerName: hostname, Vantage: transport.VantageRelay, Reached: true,
 		ExpectedFingerprint: active[0].Fingerprint, ObservedFingerprint: active[0].Fingerprint,
 		NotBeforeUnix: active[0].NotBefore.Unix(), NotAfterUnix: active[0].NotAfter.Unix(), ObservedAtUnix: time.Now().Unix()}
-	if err := h.srv.appendEndpointVerification(t.Context(), h.tenant, "a245-relay", "a245-endpoint", observed, ""); err != nil {
+	otherTarget := post("/api/v1/connectors/targets", "a245-neighbor", map[string]any{
+		"name": "arn:aws:acm:us-east-1:123456789012:certificate/a245-neighbor", "connector": "aws-acm", "enabled": true,
+		"config": map[string]any{"region": "us-east-1", "access_key_id": awsAccessKey, "secret_access_key_ref": "secret://connectors/aws-acm/a245"},
+	})
+	if err := h.srv.appendEndpointVerification(t.Context(), h.tenant, "a245-relay", otherTarget["id"].(string), observed, ""); err != nil {
+		t.Fatal(err)
+	}
+	if rows := deliveries(ledger("after probing a different destination")); len(rows) != 1 || rows[0].State != "delivered" || rows[0].ObservedVantage != "" {
+		t.Fatalf("a different listener verified this delivery: %+v", rows)
+	}
+	if err := h.srv.appendEndpointVerification(t.Context(), h.tenant, "a245-relay", target["id"].(string), observed, ""); err != nil {
 		t.Fatal(err)
 	}
 	if seen := deliveries(ledger("after a relay saw it")); len(seen) != 1 || seen[0].State != "verified" || seen[0].ObservedVantage != "relay" {
@@ -235,6 +246,84 @@ func TestServedOperationsLedgerNeedsConsumerEvidenceA245(t *testing.T) {
 	if status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/operations/ledger?state=green", tok, nil); status != http.StatusBadRequest {
 		t.Fatalf("an unknown state filter: %d %s", status, raw)
 	}
+
+	// The renewed leaf also needs a witness at its own destination. Both
+	// the renewal and its delivery use the same target-bound observation.
+	observed.ExpectedFingerprint, observed.ObservedFingerprint = rotation.Fingerprint, rotation.Fingerprint
+	assertRenewed := func(stage, state, vantage string) {
+		t.Helper()
+		sources := map[string]bool{}
+		for _, item := range ledger(stage) {
+			if item.Fingerprint != rotation.Fingerprint {
+				continue
+			}
+			sources[item.Source] = true
+			if item.State != state || item.ObservedVantage != vantage {
+				t.Fatalf("%s: renewed leaf state=%s vantage=%q on %s, want %s %q", stage, item.State, item.ObservedVantage, item.Source, state, vantage)
+			}
+		}
+		if !sources["certificate_rotation"] || !sources["connector_delivery"] {
+			t.Fatalf("%s: missing operation for the renewed leaf: %v", stage, sources)
+		}
+	}
+	for _, probe := range []struct {
+		targetID, wantState, wantVantage string
+	}{
+		{otherTarget["id"].(string), "delivered", ""},
+		{target["id"].(string), "verified", "relay"},
+	} {
+		observed.ObservedAtUnix++
+		if err := h.srv.appendEndpointVerification(t.Context(), h.tenant, "a245-relay", probe.targetID, observed, ""); err != nil {
+			t.Fatal(err)
+		}
+		assertRenewed("relay checked "+probe.targetID, probe.wantState, probe.wantVantage)
+	}
+	if n, err := outboxgc.New(h.store, time.Nanosecond).Sweep(t.Context()); err != nil || n == 0 {
+		t.Fatalf("sweep completed commands on the disposable installation: removed %d: %v", n, err)
+	}
+	assertRenewed("after completed commands expired", "verified", "relay")
+	if err := h.srv.proj.Rebuild(t.Context(), h.log); err != nil {
+		t.Fatal(err)
+	}
+	assertRenewed("after rebuilding from the event log", "verified", "relay")
+
+	// A migration can select a new target for this identity. The original
+	// operation keeps its history, while the new listener awaits a delivery.
+	replacement := post("/api/v1/connectors/targets", "a245-replacement", map[string]any{
+		"name": "arn:aws:acm:us-east-1:123456789012:certificate/a245-replacement", "connector": "aws-acm", "enabled": true,
+		"config": map[string]any{"region": "us-east-1", "access_key_id": awsAccessKey, "secret_access_key_ref": "secret://connectors/aws-acm/a245",
+			"verify_address": "127.0.0.1:8443"},
+	})
+	newTarget, err := h.store.GetDeploymentTarget(t.Context(), h.tenant, replacement["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.orch.BindIdentityDeploymentTarget(t.Context(), h.tenant, identityID, newTarget); err != nil {
+		t.Fatal(err)
+	}
+	status, raw = secretsReq(t, h, http.MethodGet, "/api/v1/identities/"+identityID+"/application", tok, nil)
+	var app struct {
+		InventoryState string           `json:"inventory_state"`
+		Served         *json.RawMessage `json:"served"`
+		Destination    struct {
+			TargetID           string `json:"target_id"`
+			LastDeliveryStatus string `json:"last_delivery_status"`
+		} `json:"destination"`
+	}
+	if err := json.Unmarshal(raw, &app); err != nil || status != http.StatusOK || app.Destination.TargetID != newTarget.ID ||
+		app.Destination.LastDeliveryStatus != "" || app.InventoryState != "issued" || app.Served != nil {
+		t.Fatalf("replacement without a delivery: HTTP %d application %+v error %v", status, app, err)
+	}
+	awaiting, err := h.store.DestinationsAwaitingVerification(t.Context(), h.tenant, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range awaiting {
+		if d.TargetID == newTarget.ID {
+			t.Fatal("queued a probe for a delivery made to the previous target")
+		}
+	}
+	assertRenewed("after selecting a new destination", "verified", "relay")
 }
 
 // A245: a revocation report keeps the CA status, the deployed material, new

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,15 +28,15 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 		return errors.New("orchestrator: rollback result has an invalid status")
 	}
 	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		var status string
+		var status, lane string
 		var currentAttempt int
 		var completed, released bool
 		err := tx.QueryRow(ctx, `SELECT status, claim_attempts,
     claim_completed_at IS NOT NULL,
-    claimed_by_agent_id IS NULL AND last_error IS NOT NULL
+    claimed_by_agent_id IS NULL AND last_error IS NOT NULL, created_at, effect_lane
    FROM outbox WHERE tenant_id=$1 AND id=$2 AND destination=$3 AND idempotency_key=$4
    FOR UPDATE`, tenantID, *r.OutboxID, DestinationConnectorRollback, jobKey).
-			Scan(&status, &currentAttempt, &completed, &released)
+			Scan(&status, &currentAttempt, &completed, &released, &r.CommandQueuedAt, &lane)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -52,17 +53,23 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 		if r.ID == "" {
 			r.ID = uuid.NewString()
 		}
-		payload, err := json.Marshal(projections.ConnectorDeliveryRecorded{
+		receipt := projections.ConnectorDeliveryRecorded{
 			ID: r.ID, OutboxRef: projections.EventOutboxRefOf(tenantID, r.OutboxID), IdentityID: r.IdentityID,
 			Destination: DestinationConnectorRollback, Connector: r.Connector, Target: r.Target,
 			Fingerprint: r.Fingerprint, Status: r.Status, Attempts: attempt,
 			Reason: r.Reason, Detail: r.Detail, RollbackRef: r.RollbackRef,
 			IdempotencyKey: jobKey + ":rollback-result",
-		})
+		}
+		var targetID string
+		if id, ok := strings.CutPrefix(lane, store.ConnectorTargetLanePrefix); ok {
+			targetID = id
+		}
+		version, record := receipt.AtTarget(targetID, r.CommandQueuedAt)
+		payload, err := json.Marshal(record)
 		if err != nil {
 			return err
 		}
-		ev, err := o.log.Append(ctx, events.Event{Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload})
+		ev, err := o.log.Append(ctx, events.Event{Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, SchemaVersion: version, Data: payload})
 		if err != nil {
 			return err
 		}

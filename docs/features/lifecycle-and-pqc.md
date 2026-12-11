@@ -677,6 +677,16 @@ endpoint verification observed the active certificate), `revoked` or `retired`.
 `GET /api/v1/identities` returns it on every item as `inventory_state`, and a
 renewal's new certificate starts over at `delivered` until something sees it.
 
+For a registered destination, the endpoint check must see the certificate's
+fingerprint on the destination that received the delivery. Two listeners can
+serve the same certificate. Observing one verifies only that listener.
+The delivery history keeps its destination when completed jobs are cleaned up
+or inventory is rebuilt. Changing the identity's destination preserves its
+earlier delivery history. The new destination needs its own delivery and check.
+Older receipts still show what their connector reported. If the original
+destination can no longer be established, the ledger leaves the endpoint
+observation empty.
+
 ### Operations ledger sources (A245-L1)
 
 The operations ledger (`GET /api/v1/operations/ledger`, `trstctl operations ledger`, the

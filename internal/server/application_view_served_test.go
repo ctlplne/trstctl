@@ -142,7 +142,19 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 	observed := transport.ProbeTranscript{Address: "127.0.0.1:443", ServerName: hostname, Vantage: transport.VantageRelay, Reached: true,
 		ExpectedFingerprint: active[0].Fingerprint, ObservedFingerprint: active[0].Fingerprint,
 		NotBeforeUnix: active[0].NotBefore.Unix(), NotAfterUnix: active[0].NotAfter.Unix(), ObservedAtUnix: time.Now().Unix()}
-	if err := h.srv.appendEndpointVerification(t.Context(), h.tenant, "a244-relay", "a244-orders-endpoint", observed, ""); err != nil {
+	// A second listener can serve the same certificate. Only the destination
+	// this identity delivered to can satisfy its independent readback.
+	neighbor := post("/api/v1/connectors/targets", "a244-neighbor", map[string]any{
+		"name": "arn:aws:acm:us-east-1:123456789012:certificate/a244-neighbor", "connector": "aws-acm", "enabled": true,
+		"config": map[string]any{"region": "us-east-1", "access_key_id": awsAccessKey, "secret_access_key_ref": "secret://connectors/aws-acm/a244"},
+	})
+	if err := h.srv.appendEndpointVerification(t.Context(), h.tenant, "a244-relay", neighbor["id"].(string), observed, ""); err != nil {
+		t.Fatal(err)
+	}
+	if other := view("after the other listener served the certificate"); other["inventory_state"] != "delivered" || other["served"] != nil {
+		t.Fatalf("another destination supplied this application's readback: state=%v served=%v", other["inventory_state"], other["served"])
+	}
+	if err := h.srv.appendEndpointVerification(t.Context(), h.tenant, "a244-relay", target["id"].(string), observed, ""); err != nil {
 		t.Fatalf("record the relay observation: %v", err)
 	}
 	seen := view("after a relay saw it")

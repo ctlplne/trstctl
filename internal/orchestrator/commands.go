@@ -2960,23 +2960,36 @@ func (o *Orchestrator) recordConnectorDelivery(
 	if r.Attempts == 0 && r.Status != "queued" {
 		r.Attempts = 1
 	}
-	payload, err := json.Marshal(projections.ConnectorDeliveryRecorded{
+	receipt := projections.ConnectorDeliveryRecorded{
 		ID: r.ID, OutboxRef: projections.EventOutboxRefOf(tenantID, r.OutboxID), IdentityID: r.IdentityID, Destination: r.Destination,
 		Connector: r.Connector, Target: r.Target, Fingerprint: r.Fingerprint,
 		Status: r.Status, Attempts: r.Attempts, Reason: r.Reason, Detail: r.Detail,
 		RollbackRef: r.RollbackRef, IdempotencyKey: r.IdempotencyKey,
 		AdoptedPredecessorFingerprint: r.AdoptedPredecessor,
-	})
+	}
+	version, record := receipt.AtTarget(r.BoundTargetID, r.CommandQueuedAt)
+	if eventID != "" && version == projections.ConnectorDeliveryTargetSchemaVersion {
+		// A rolling upgrade can retry a signed report already accepted by
+		// an older replica. Compare all fields that replica recorded.
+		old, found, err := o.log.EventByID(ctx, eventID)
+		if err != nil {
+			return store.ConnectorDeliveryReceipt{}, err
+		}
+		if found && old.SchemaVersion < version {
+			version, record = projections.ConnectorDeliveryRefSchemaVersion, receipt
+		}
+	}
+	payload, err := json.Marshal(record)
 	if err != nil {
 		return store.ConnectorDeliveryReceipt{}, err
 	}
 	var ev events.Event
 	if eventID == "" {
-		ev, err = o.emitVersioned(ctx, projections.EventConnectorDeliveryRecorded, tenantID, projections.ConnectorDeliveryRefSchemaVersion, payload)
+		ev, err = o.emitVersioned(ctx, projections.EventConnectorDeliveryRecorded, tenantID, version, payload)
 	} else {
 		ev, err = o.emitPreparedExact(ctx, events.Event{
 			ID: eventID, Type: projections.EventConnectorDeliveryRecorded,
-			TenantID: tenantID, SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload,
+			TenantID: tenantID, SchemaVersion: version, Data: payload,
 		})
 	}
 	if err != nil {

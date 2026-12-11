@@ -153,7 +153,7 @@ func (e *CredentialEvidence) readDeliveries(ctx context.Context, tx pgx.Tx, tena
 	rows, err := tx.Query(ctx,
 		`SELECT c.id::text, c.tenant_id::text, c.outbox_id, c.identity_id::text, c.destination,
 		        c.connector, c.target, c.fingerprint, c.status, c.attempts, c.reason, c.detail,
-		        c.rollback_ref, c.idempotency_key, c.created_at, c.updated_at, c.adopted_predecessor_fingerprint,
+		        c.rollback_ref, c.idempotency_key, c.created_at, c.updated_at, c.adopted_predecessor_fingerprint, coalesce(c.bound_target_id::text, ''), c.command_queued_at,
 		        coalesce(signed.agent, ''), coalesce(signed.signer_fingerprint, ''), signed.observed_at,
 		        coalesce(signed.job_id, 0)
 		   FROM connector_delivery_receipts c
@@ -179,14 +179,16 @@ func (e *CredentialEvidence) readDeliveries(ctx context.Context, tx pgx.Tx, tena
 			outboxID   sql.NullInt64
 			identityID sql.NullString
 			observedAt sql.NullTime
+			queuedAt   sql.NullTime
 		)
 		r := &d.Receipt
 		if err := rows.Scan(&r.ID, &r.TenantID, &outboxID, &identityID, &r.Destination, &r.Connector,
 			&r.Target, &r.Fingerprint, &r.Status, &r.Attempts, &r.Reason, &r.Detail,
-			&r.RollbackRef, &r.IdempotencyKey, &r.CreatedAt, &r.UpdatedAt, &r.AdoptedPredecessor,
+			&r.RollbackRef, &r.IdempotencyKey, &r.CreatedAt, &r.UpdatedAt, &r.AdoptedPredecessor, &r.BoundTargetID, &queuedAt,
 			&d.SignedBy, &d.SignerFingerprint, &observedAt, &d.AgentJobID); err != nil {
 			return err
 		}
+		r.CommandQueuedAt = queuedAt.Time
 		if outboxID.Valid {
 			r.OutboxID = &outboxID.Int64
 		}

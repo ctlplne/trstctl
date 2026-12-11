@@ -167,9 +167,13 @@ func TestHistoricalOnlineMigrationRecoversInterruptedBuilds(t *testing.T) {
 				remove := "-'latest_event_sequence'"
 				switch version {
 				case 211:
-					// 0294 (A45) adds the adopted-predecessor column to delivery
-					// receipts; a historical receipt carries its empty default.
-					remove = "-ARRAY['latest_event_sequence','adopted_predecessor_fingerprint']"
+					var defaultsOK bool
+					if err := pool.QueryRow(ctx, `SELECT bool_and(adopted_predecessor_fingerprint = ''
+						AND bound_target_id IS NULL AND command_queued_at IS NULL)
+						FROM connector_delivery_receipts WHERE tenant_id IN ($1::uuid,$2::uuid)`, tenantA, tenantB).Scan(&defaultsOK); err != nil || !defaultsOK {
+						t.Fatalf("historical delivery gained unrecorded evidence: defaults=%t err=%v", defaultsOK, err)
+					}
+					remove = "-ARRAY['latest_event_sequence','adopted_predecessor_fingerprint','bound_target_id','command_queued_at']"
 				case 219:
 					remove = "-ARRAY['routing_source','routing_policy_id','routing_policy_scope','routing_policy_digest']"
 				case 253:

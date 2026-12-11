@@ -15,6 +15,17 @@ import (
 // an endpoint serve it — the connector reading it back, or an endpoint
 // verification from a local or relay vantage.
 
+// Read the registered destination off the permanent receipt. A pre-v4
+// receipt can also establish its destination while the original command
+// remains. Host renewal commands order work by identity and carry the
+// target ID in their public routing data.
+const deliveryReceiptTargetID = `coalesce(r.bound_target_id::text, CASE
+	WHEN job.destination = r.destination AND starts_with(job.effect_lane, '` + ConnectorTargetLanePrefix + `')
+		THEN substr(job.effect_lane, length('` + ConnectorTargetLanePrefix + `') + 1)
+	WHEN job.destination = 'endpoint.renew' AND r.destination IN ('connector.deploy', 'endpoint.renew')
+		THEN convert_from(job.payload, 'UTF8')::jsonb ->> 'target_id'
+	END)`
+
 // InventoryEvidence is one identity's delivery evidence.
 type InventoryEvidence struct {
 	Fingerprint string
@@ -53,13 +64,17 @@ func (s *Store) IdentityInventoryEvidence(ctx context.Context, tenantID string, 
 			       coalesce(c.status = 'active', false),
 			       coalesce(v.vantage, ''), v.last_checked_at
 			  FROM connector_delivery_receipts r
+			  JOIN identities i ON i.tenant_id = r.tenant_id AND i.id = r.identity_id
+			  LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
+			  CROSS JOIN LATERAL (SELECT `+deliveryReceiptTargetID+` AS target_id) binding
 			  LEFT JOIN certificates c ON c.tenant_id = r.tenant_id AND c.fingerprint = r.fingerprint
 			  LEFT JOIN LATERAL (
 			        SELECT vantage, last_checked_at FROM endpoint_verifications ev
-			         WHERE ev.tenant_id = r.tenant_id AND ev.observed_fingerprint = r.fingerprint
+			         WHERE ev.tenant_id = r.tenant_id AND ev.endpoint_id = binding.target_id AND ev.observed_fingerprint = r.fingerprint
 			           AND ev.reached AND ev.mismatch = ''
 			         ORDER BY ev.last_checked_at DESC LIMIT 1) v ON true
 			 WHERE r.tenant_id = $1 AND r.identity_id = ANY($2::uuid[]) AND r.fingerprint <> ''
+			   AND (nullif(i.attributes->>'deployment_target_id', '') IS NULL OR i.attributes->>'deployment_target_id' = binding.target_id)
 			   AND ((r.destination IN ('connector.deploy', 'endpoint.renew') AND r.status IN ('delivered', 'verified'))
 			     OR (r.destination = 'connector.rollback' AND r.status = 'rolled_back'))
 			 ORDER BY r.identity_id, r.updated_at DESC, r.id DESC`, tenantID, ids)

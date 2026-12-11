@@ -91,15 +91,17 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorRollback(ctx context.Con
 	// that ran on the control plane and one an agent reported converge on
 	// one receipt row per command rather than one per attempt.
 	receipt := connectorDeliveryEvidence{
-		ID:             uuid.NewSHA1(rollbackReceiptNamespace, []byte(m.TenantID+"\x00"+m.IdempotencyKey)).String(),
-		OutboxID:       outboxPtr(m.ID),
-		IdentityID:     identityID,
-		Destination:    orchestrator.DestinationConnectorRollback,
-		Connector:      nonempty(req.Connector, "unconfigured"),
-		Target:         nonempty(req.Target, "unconfigured"),
-		Fingerprint:    req.PredecessorFingerprint,
-		Attempts:       m.Attempts,
-		IdempotencyKey: m.IdempotencyKey + ":rollback-result",
+		ID:              uuid.NewSHA1(rollbackReceiptNamespace, []byte(m.TenantID+"\x00"+m.IdempotencyKey)).String(),
+		OutboxID:        outboxPtr(m.ID),
+		IdentityID:      identityID,
+		Destination:     orchestrator.DestinationConnectorRollback,
+		BoundTargetID:   req.TargetID,
+		CommandQueuedAt: m.QueuedAt,
+		Connector:       nonempty(req.Connector, "unconfigured"),
+		Target:          nonempty(req.Target, "unconfigured"),
+		Fingerprint:     req.PredecessorFingerprint,
+		Attempts:        m.Attempts,
+		IdempotencyKey:  m.IdempotencyKey + ":rollback-result",
 	}
 	refuse := func(reason string, cause error) error {
 		receipt.Detail = "the control plane declined before contacting the provider: " + reason

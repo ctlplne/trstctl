@@ -1450,6 +1450,8 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 		OutboxID:          outboxPtr(m.ID),
 		ReceiverAttemptID: m.ReceiverAttemptID,
 		IdentityID:        identityID,
+		BoundTargetID:     p.TargetID,
+		CommandQueuedAt:   m.QueuedAt,
 		Destination:       m.Destination,
 		Connector:         nonempty(p.Connector, "unconfigured"),
 		Target:            nonempty(p.Target, "unconfigured"),
@@ -1698,6 +1700,8 @@ func sameOutboxID(a, b *int64) bool {
 }
 
 type connectorDeliveryEvidence struct {
+	BoundTargetID     string
+	CommandQueuedAt   time.Time
 	ReceiverAttemptID string
 	ID                string
 	OutboxID          *int64
@@ -1931,8 +1935,8 @@ func (d *issuanceDispatcher) recordConnectorDelivery(ctx context.Context, tenant
 	}
 	// Version 3 names the outbox row by reference and allows the receiver
 	// attempt ID that version 2 required (C0543).
-	return d.appendProjectedVersion(ctx, tenantID, projections.EventConnectorDeliveryRecorded,
-		projections.ConnectorDeliveryRefSchemaVersion, payload)
+	version, record := payload.AtTarget(r.BoundTargetID, r.CommandQueuedAt)
+	return d.appendProjectedVersion(ctx, tenantID, projections.EventConnectorDeliveryRecorded, version, record)
 }
 
 func (d *issuanceDispatcher) recordRotationRun(ctx context.Context, tenantID string, r rotationRunEvidence, status, msg string) error {

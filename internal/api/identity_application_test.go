@@ -3,10 +3,19 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/store"
 )
+
+func TestApplicationRenewalReadbackNamesThePreviouslyObservedLeaf(t *testing.T) {
+	view := identityApplicationView{Served: &applicationServed{Vantage: "connector", Fingerprint: "restored-leaf", MatchesCurrent: false}}
+	got := applicationVerifyReadback(view)
+	if len(got) != 1 || !strings.Contains(got[0], "restored-leaf") || !strings.Contains(got[0], "check the destination again") {
+		t.Fatalf("renewal preview for a restored predecessor: %v", got)
+	}
+}
 
 // A244: the inventory tells the six states apart from the identity's status
 // and its delivery evidence.

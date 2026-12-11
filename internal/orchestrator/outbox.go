@@ -30,6 +30,7 @@ import (
 // at-least-once redeliveries to a single effect (the AN-5 ↔ AN-6 bridge).
 type Message struct {
 	ID             int64
+	QueuedAt       time.Time
 	TenantID       string
 	Destination    string
 	IdempotencyKey string
@@ -1207,11 +1208,11 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		 WHERE o.id = candidate.id
 		 RETURNING o.id, o.tenant_id::text, o.destination, o.payload, o.idempotency_key, o.attempts,
 		           COALESCE(NULLIF(o.effect_lane, ''), o.destination),
-		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit`,
+		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
 		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations).
-		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit)
+		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 		return claimedOutboxEntry{}, false, tx.Commit(ctx)

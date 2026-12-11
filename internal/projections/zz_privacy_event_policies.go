@@ -2326,6 +2326,7 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 		{EventIdentityConnectorTargetBound, 2}:                                     privacyPayloadShape[IdentityConnectorTargetBound](),
 		{EventConnectorDeliveryRecorded, 1}:                                        privacyPayloadShape[privacyConnectorDeliveryRecordedV1](),
 		{EventConnectorDeliveryRecorded, ConnectorReceiverCompletionSchemaVersion}: privacyPayloadShape[ConnectorDeliveryRecorded](),
+		{EventConnectorDeliveryRecorded, ConnectorDeliveryTargetSchemaVersion}:     privacyPayloadShape[ConnectorDeliveryAtTarget](),
 		{EventLifecycleRotationRecorded, 1}:                                        privacyPayloadShape[LifecycleRotationRecorded](),
 		{EventOutboxReconciliationConflictRecorded, 1}:                             privacyPayloadShape[OutboxReconciliationConflictRecorded](),
 		{EventResponseIntegrationDispatched, 1}:                                    privacyPayloadShape[ResponseIntegrationDispatched](),

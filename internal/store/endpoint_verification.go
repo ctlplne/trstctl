@@ -379,7 +379,9 @@ func (s *Store) DestinationsAwaitingVerification(ctx context.Context, tenantID s
 			  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
 			  JOIN LATERAL (
 			        SELECT r.fingerprint, r.updated_at, r.id FROM connector_delivery_receipts r
+			          LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
 			         WHERE r.tenant_id = i.tenant_id AND r.identity_id = i.id AND r.fingerprint <> ''
+			           AND `+deliveryReceiptTargetID+` = t.id::text
 			           AND ((r.destination IN ('connector.deploy', 'endpoint.renew') AND r.status IN ('delivered', 'verified'))
 			             OR (r.destination = 'connector.rollback' AND r.status = 'rolled_back'))
 			         ORDER BY r.updated_at DESC, r.id DESC LIMIT 1) r ON true

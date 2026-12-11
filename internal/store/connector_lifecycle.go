@@ -18,21 +18,23 @@ import (
 // outbox row. It deliberately contains no certificate or private-key bytes.
 type ConnectorDeliveryReceipt struct {
 	// EventSequence comes from the authoritative envelope, never the event payload.
-	EventSequence  uint64
-	ID             string
-	TenantID       string
-	OutboxID       *int64
-	IdentityID     *string
-	Destination    string
-	Connector      string
-	Target         string
-	Fingerprint    string
-	Status         string
-	Attempts       int
-	Reason         string
-	Detail         string
-	RollbackRef    string
-	IdempotencyKey string
+	EventSequence   uint64
+	ID              string
+	TenantID        string
+	OutboxID        *int64
+	IdentityID      *string
+	Destination     string
+	Connector       string
+	Target          string
+	BoundTargetID   string    `json:"-"`
+	CommandQueuedAt time.Time `json:"-"`
+	Fingerprint     string
+	Status          string
+	Attempts        int
+	Reason          string
+	Detail          string
+	RollbackRef     string
+	IdempotencyKey  string
 	// AdoptedPredecessor is the fingerprint of the pair a host agent found installed
 	// before its first deploy to the target and retained as the rollback
 	// predecessor (A45); empty for every other receipt.
@@ -101,7 +103,9 @@ func (s *Store) ApplyConnectorDeliveryRecordedTx(ctx context.Context, tx pgx.Tx,
 		        idempotency_key = $14,
 		        updated_at = $15,
           latest_event_sequence = $16,
-		        adopted_predecessor_fingerprint = CASE WHEN $17 <> '' THEN $17 ELSE adopted_predecessor_fingerprint END
+		        adopted_predecessor_fingerprint = CASE WHEN $17 <> '' THEN $17 ELSE adopted_predecessor_fingerprint END,
+		        bound_target_id = coalesce(nullif($19, '')::uuid, bound_target_id),
+		        command_queued_at = CASE WHEN $19 <> '' THEN $20 ELSE command_queued_at END
 		  WHERE tenant_id = $2
 		    AND (($3::bigint IS NOT NULL AND outbox_id = $3)
 		      OR ($3::bigint IS NULL AND id = $1)
@@ -112,7 +116,7 @@ func (s *Store) ApplyConnectorDeliveryRecordedTx(ctx context.Context, tx pgx.Tx,
 		r.IdempotencyKey, r.UpdatedAt, r.EventSequence, r.AdoptedPredecessor,
 		// A237L4-L4: a receipt a rebuild re-projected without its command
 		// row (the sweep reclaimed it) takes the original id this event names.
-		effectsAlreadyQueued(ctx))
+		effectsAlreadyQueued(ctx), r.BoundTargetID, r.CommandQueuedAt)
 	if err != nil {
 		return err
 	}
@@ -490,13 +494,15 @@ func scanConnectorDeliveryReceipt(row pgx.Row, r *ConnectorDeliveryReceipt) erro
 	var (
 		outboxID   sql.NullInt64
 		identityID sql.NullString
+		queuedAt   sql.NullTime
 	)
 	err := row.Scan(&r.ID, &r.TenantID, &outboxID, &identityID, &r.Destination, &r.Connector,
 		&r.Target, &r.Fingerprint, &r.Status, &r.Attempts, &r.Reason, &r.Detail,
-		&r.RollbackRef, &r.IdempotencyKey, &r.CreatedAt, &r.UpdatedAt, &r.AdoptedPredecessor)
+		&r.RollbackRef, &r.IdempotencyKey, &r.CreatedAt, &r.UpdatedAt, &r.AdoptedPredecessor, &r.BoundTargetID, &queuedAt)
 	if err != nil {
 		return err
 	}
+	r.CommandQueuedAt = queuedAt.Time
 	if outboxID.Valid {
 		r.OutboxID = &outboxID.Int64
 	}
@@ -544,7 +550,7 @@ func (s *Store) ListConnectorDeliveryReceiptsMatchingPage(ctx context.Context, t
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, outbox_id, identity_id::text, destination,
 			        connector, target, fingerprint, status, attempts, reason, detail,
-			        rollback_ref, idempotency_key, created_at, updated_at, adopted_predecessor_fingerprint
+			        rollback_ref, idempotency_key, created_at, updated_at, adopted_predecessor_fingerprint, coalesce(bound_target_id::text, ''), command_queued_at
 			   FROM connector_delivery_receipts
 			  WHERE tenant_id = $1 AND id > $2
 			    AND ($3 = '' OR identity_id::text = $3)
@@ -576,7 +582,7 @@ func (s *Store) ListConnectorDeliveryReceiptsNewestPage(ctx context.Context, ten
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, outbox_id, identity_id::text, destination,
 			        connector, target, fingerprint, status, attempts, reason, detail,
-			        rollback_ref, idempotency_key, created_at, updated_at, adopted_predecessor_fingerprint
+			        rollback_ref, idempotency_key, created_at, updated_at, adopted_predecessor_fingerprint, coalesce(bound_target_id::text, ''), command_queued_at
 			   FROM connector_delivery_receipts
 			  WHERE tenant_id = $1
 			    AND ($6::timestamptz IS NULL OR (updated_at, id) < ($6, $2::uuid))
@@ -695,7 +701,7 @@ func (s *Store) GetConnectorDeliveryReceiptForOutboxTx(ctx context.Context, tx p
 	err := scanConnectorDeliveryReceipt(tx.QueryRow(ctx,
 		`SELECT id::text, tenant_id::text, outbox_id, identity_id::text, destination,
 		        connector, target, fingerprint, status, attempts, reason, detail,
-		        rollback_ref, idempotency_key, created_at, updated_at, adopted_predecessor_fingerprint
+		        rollback_ref, idempotency_key, created_at, updated_at, adopted_predecessor_fingerprint, coalesce(bound_target_id::text, ''), command_queued_at
 		   FROM connector_delivery_receipts
 		  WHERE tenant_id = $1 AND outbox_id = $2`, tenantID, outboxID), &r)
 	return r, err
@@ -721,7 +727,7 @@ func (s *Store) GetConnectorDeliveryReceipt(ctx context.Context, tenantID, id st
 		return scanConnectorDeliveryReceipt(tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, outbox_id, identity_id::text, destination,
 			        connector, target, fingerprint, status, attempts, reason, detail,
-			        rollback_ref, idempotency_key, created_at, updated_at, adopted_predecessor_fingerprint
+			        rollback_ref, idempotency_key, created_at, updated_at, adopted_predecessor_fingerprint, coalesce(bound_target_id::text, ''), command_queued_at
 			   FROM connector_delivery_receipts
 			  WHERE tenant_id = $1 AND id = $2`, tenantID, id), &r)
 	})
@@ -1128,7 +1134,7 @@ func (s *Store) LatestSignedDeliveryVerification(ctx context.Context, tenantID, 
 		return scanConnectorDeliveryReceipt(tx.QueryRow(ctx, `
 			SELECT c.id::text, c.tenant_id::text, c.outbox_id, c.identity_id::text, c.destination,
 			       c.connector, c.target, c.fingerprint, c.status, c.attempts, c.reason, c.detail,
-			       c.rollback_ref, c.idempotency_key, c.created_at, c.updated_at, c.adopted_predecessor_fingerprint
+			       c.rollback_ref, c.idempotency_key, c.created_at, c.updated_at, c.adopted_predecessor_fingerprint, coalesce(c.bound_target_id::text, ''), c.command_queued_at
 			  FROM connector_delivery_receipts c
 			  JOIN outbox o
 			    ON o.tenant_id = c.tenant_id

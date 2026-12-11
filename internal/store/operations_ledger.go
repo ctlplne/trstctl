@@ -39,8 +39,8 @@ type OperationLedgerRow struct {
 	Target      string
 	RollbackRef string
 	Fingerprint string
-	// ReadBack reports a connector readback (a verified receipt) of
-	// Fingerprint for the same identity.
+	// ReadBack reports the connector's readback for this delivery or for
+	// the renewal's successor at its delivery target.
 	ReadBack           bool
 	OutboxID           *int64
 	OutboxStatus       string
@@ -218,22 +218,39 @@ func (s *Store) operationLedgerRows(ctx context.Context, tenantID string, after 
 			)
 			SELECT p.source, p.id, p.subject_kind, p.subject_id, p.subject_name, p.status, p.detail,
 			       p.origin, p.target, p.rollback_ref, p.fingerprint,
-			       p.fingerprint <> '' AND p.identity_uuid IS NOT NULL AND EXISTS (
-			         SELECT 1 FROM connector_delivery_receipts v
-			          WHERE v.tenant_id = $1 AND v.identity_id = p.identity_uuid
-			            AND v.fingerprint = p.fingerprint AND v.status = 'verified'),
-			       p.outbox_id, coalesce(o.status, ''), coalesce(o.attempts, 0),
-			       coalesce(o.status = 'processing' AND o.lease_until IS NOT NULL AND o.lease_until < now(), false),
+			       (p.source = 'connector_delivery' AND p.status = 'verified') OR coalesce(rotation.read_back, false),
+			       p.outbox_id, coalesce(job.status, ''), coalesce(job.attempts, 0),
+			       coalesce(job.status = 'processing' AND job.lease_until IS NOT NULL AND job.lease_until < now(), false),
 			       p.outbox_id IS NOT NULL AND EXISTS (
 			         SELECT 1 FROM outbox_reconciliation_conflicts q
 			          WHERE q.tenant_id = $1 AND q.existing_outbox_id = p.outbox_id AND q.status = 'quarantined'),
-			       coalesce((SELECT ev.vantage FROM endpoint_verifications ev
-			                  WHERE ev.tenant_id = $1 AND p.fingerprint <> '' AND ev.observed_fingerprint = p.fingerprint
-			                    AND ev.reached AND ev.mismatch = ''
-			                  ORDER BY ev.last_checked_at DESC LIMIT 1), ''),
+			       coalesce(observation.vantage, ''),
 			       p.created_at, p.updated_at
 			  FROM page p
-			  LEFT JOIN outbox o ON o.tenant_id = $1 AND o.id = p.outbox_id
+			  LEFT JOIN outbox job ON job.tenant_id = $1 AND job.id = p.outbox_id
+			  LEFT JOIN connector_delivery_receipts r ON r.tenant_id = $1
+			    AND r.id = CASE WHEN p.source = 'connector_delivery' THEN p.id::uuid END
+			  -- A renewal records the successor fingerprint. Its delivery job
+			  -- must already have been queued when that renewal finished.
+			  LEFT JOIN LATERAL (
+			    SELECT min(binding.target_id) AS target_id, bool_or(r.status = 'verified') AS read_back
+			      FROM connector_delivery_receipts r
+			      LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
+			      CROSS JOIN LATERAL (SELECT `+deliveryReceiptTargetID+` AS target_id) binding
+			     WHERE p.source = 'certificate_rotation' AND p.status = 'succeeded' AND p.fingerprint <> ''
+			       AND r.tenant_id = $1 AND r.identity_id = p.identity_uuid AND r.fingerprint = p.fingerprint
+			       AND r.destination IN ('connector.deploy', 'endpoint.renew') AND r.status IN ('delivered', 'verified')
+			       AND coalesce(r.command_queued_at, job.created_at) <= p.updated_at
+			    HAVING count(*) = count(binding.target_id) AND count(DISTINCT binding.target_id) = 1
+			  ) rotation ON true
+			  LEFT JOIN LATERAL (
+			    SELECT ev.vantage FROM endpoint_verifications ev
+			     WHERE ev.tenant_id = $1 AND p.fingerprint <> '' AND ev.observed_fingerprint = p.fingerprint
+			       AND ev.endpoint_id = CASE WHEN p.source = 'connector_delivery' THEN `+deliveryReceiptTargetID+`
+			          ELSE rotation.target_id END
+			       AND ev.reached AND ev.mismatch = ''
+			     ORDER BY ev.last_checked_at DESC, ev.vantage LIMIT 1
+			  ) observation ON true
 			 ORDER BY p.updated_at DESC, p.source || ':' || p.id DESC
 			 LIMIT $4`, tenantID, afterAt, afterKey, limit, source, id)
 		if err != nil {
