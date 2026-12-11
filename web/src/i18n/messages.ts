@@ -39416,6 +39416,14 @@ export const messages = {
     description: "Application view of one certificate in identity detail.",
   },
   "identities.application.certificate": { defaultMessage: "Active certificate", description: "Application view of one certificate in identity detail." },
+  "identities.application.inventoryFingerprint": {
+    defaultMessage: "Inventory SHA-256 fingerprint",
+    description: "Fingerprint of the active certificate in inventory.",
+  },
+  "identities.application.observedFingerprint": {
+    defaultMessage: "Observed SHA-256 fingerprint",
+    description: "Fingerprint recorded by the observer that saw an endpoint present the certificate.",
+  },
   "identities.application.noCertificate": { defaultMessage: "No active certificate.", description: "Application view of one certificate in identity detail." },
   "identities.application.destination": { defaultMessage: "Destination", description: "Application view of one certificate in identity detail." },
   "identities.application.destinationDetail": {

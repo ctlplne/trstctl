@@ -126,6 +126,22 @@ describe("certificate application view (A244)", () => {
     });
   });
 
+  it("shows both complete fingerprints when the endpoint serves a different certificate after rollback", async () => {
+    const view = fixture();
+    const active = "a".repeat(64);
+    const restored = "a".repeat(32) + "b" + "a".repeat(31);
+    view.certificate = { ...view.certificate!, fingerprint: active };
+    view.served = { fingerprint: restored, vantage: "local", at: "2030-01-01T12:00:00Z", matches_current: false };
+    read.mockResolvedValue(view);
+    show();
+    const section = within(await screen.findByRole("region", { name: "Application view" }));
+    await section.findByText("Seen in use");
+    expect(section.getByText(active)).toBeVisible();
+    expect(section.getByText(restored)).toBeVisible();
+    expect(section.getByRole("button", { name: /copy inventory SHA-256 fingerprint/i })).toBeEnabled();
+    expect(section.getByRole("button", { name: /copy observed SHA-256 fingerprint/i })).toBeEnabled();
+  });
+
   it("names the method that enrolled the active certificate and the first one, apart from the profile's permitted methods (A244-L4)", async () => {
     const view = fixture();
     view.enrollment = { first_method: "est", first_certificate_id: "cert-1", current_method: "acme" };

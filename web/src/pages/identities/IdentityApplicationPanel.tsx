@@ -183,6 +183,7 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           {certificate ? (
             <>
               <CredentialChip value={certificate.serial || "-"} label={t("source.serial.8ea0949377")} />
+              {certificate.fingerprint && <Fingerprint label={t("identities.application.inventoryFingerprint")} value={certificate.fingerprint} />}
               <span className="block text-xs text-muted-foreground">
                 {t("identities.certificate.expires")}: {formatDateTime(certificate.not_after)}
               </span>
@@ -224,6 +225,7 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           {served ? (
             <>
               {t("identities.application.seenBy", { vantage: t(vantageCopy[served.vantage]), at: formatDateTime(served.at) })}
+              <Fingerprint label={t("identities.application.observedFingerprint")} value={served.fingerprint} />
               {!served.matches_current && <span className="block text-xs text-muted-foreground">{t("identities.application.seenEarlier")}</span>}
             </>
           ) : (
@@ -390,6 +392,15 @@ function MoreButton({ list, label }: { list: { cursor?: string; busy: boolean; f
         {label}
       </Button>
       {list.failed && <p className="text-xs text-destructive">{t("identities.application.moreFailed")}</p>}
+    </div>
+  );
+}
+
+function Fingerprint({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="mt-1 grid gap-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <CredentialChip label={label} value={value} fullValue className="w-fit" />
     </div>
   );
 }
