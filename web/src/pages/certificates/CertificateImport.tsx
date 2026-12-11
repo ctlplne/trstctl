@@ -85,7 +85,7 @@ export function CertificateImport({ user }: { user: Me | null | undefined }) {
 
 function ImportStart({ user, scope, select }: { user: Me; scope: Scope; select: (id: string) => void }) {
   const { t } = useTranslation();
-  const recent = useApiQuery(["certificate-imports", ...scope], ({ signal }) => api.listSwitchingImports(signal), { retry: false });
+  const recent = useApiQuery(["certificate-imports", ...scope], ({ signal }) => api.listSwitchingImports(scope[0], signal), { retry: false });
   const client = useQueryClient();
   function applied(record: SwitchingImport) {
     client.setQueryData(["certificate-import", ...scope, record.id], record);
@@ -179,7 +179,7 @@ function ImportForm({ user, applied }: { user: Me; applied: (record: SwitchingIm
       if (signal.aborted) return;
       if (/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/i.test(content)) throw new Error(t("certImport.private"));
       const input = { name, export: content, column_map };
-      const report = await api.previewSwitchingImport(input, signal);
+      const report = await api.previewSwitchingImport(input, user.tenant_id, signal);
       if (!signal.aborted) setReview({ request: { ...input, preview_digest: report.digest }, preview: report, key: newIdempotencyKey() });
     });
   }
@@ -237,7 +237,7 @@ function ImportForm({ user, applied }: { user: Me; applied: (record: SwitchingIm
               disabled={busy || ownerDenied}
               onClick={() =>
                 void request(async (signal) => {
-                  const record = await api.applySwitchingImport(review.request, review.key, signal);
+                  const record = await api.applySwitchingImport(review.request, review.key, user.tenant_id, signal);
                   if (!signal.aborted) applied(record);
                 })
               }
@@ -294,12 +294,12 @@ function ImportResult({ id, scope }: { id: string; scope: Scope }) {
   const after = cursors[cursors.length - 1]!;
   const record = useQuery({
     queryKey: ["certificate-import", ...scope, id],
-    queryFn: ({ signal }) => api.getSwitchingImport(id, signal),
+    queryFn: ({ signal }) => api.getSwitchingImport(id, scope[0], signal),
     retry: false,
     refetchInterval: (query) => (!isAccessDenied(query.state.error) && query.state.data?.status === "recording" ? liveRefetchInterval(2500) : false),
   });
   const complete = !record.error && record.data?.status === "completed";
-  const rows = useApiQuery(["certificate-import-rows", ...scope, id, after], ({ signal }) => api.switchingImportRows(id, after, signal), {
+  const rows = useApiQuery(["certificate-import-rows", ...scope, id, after], ({ signal }) => api.switchingImportRows(id, after, scope[0], signal), {
     enabled: complete,
     retry: false,
   });

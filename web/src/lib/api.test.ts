@@ -695,12 +695,13 @@ describe("exported API surface census", () => {
     // Cancellable reads have a real signal parameter, not another options bag.
     // Execute them too; do not weaken AbortSignal validation or skip the census.
     const signal = new AbortController().signal;
+    const tenantId = "11111111-1111-4111-8111-111111111111";
     const readInputs: Record<string, unknown[]> = {
-      getSwitchingImport: ["certificate/id", signal],
-      switchingImportRows: ["certificate/id", "25", signal],
-      listSwitchingImports: [signal],
-      previewSwitchingImport: [{ name: "stock", export: "common_name\nstock.example.test" }, signal],
-      applySwitchingImport: [{ name: "stock", export: "common_name\nstock.example.test", preview_digest: "reviewed" }, "review-key", signal],
+      getSwitchingImport: ["certificate/id", tenantId, signal],
+      switchingImportRows: ["certificate/id", "25", tenantId, signal],
+      listSwitchingImports: [tenantId, signal],
+      previewSwitchingImport: [{ name: "stock", export: "common_name\nstock.example.test" }, tenantId, signal],
+      applySwitchingImport: [{ name: "stock", export: "common_name\nstock.example.test", preview_digest: "reviewed" }, "review-key", tenantId, signal],
       certificateHealth: [signal],
       auditEvents: [optionBag, signal],
       auditWindow: [optionBag, signal],
@@ -892,6 +893,7 @@ describe("exported API surface census", () => {
         init?.body == null &&
         headers?.Authorization == null &&
         headers?.["Content-Type"] === "application/x-pki-message";
+      if (url.split("?")[0].startsWith("/api/v1/switching/imports")) expect(headers?.["X-Tenant-ID"]).toBe(tenantId);
       if (method === "POST" && url === "/api/v1/switching/imports/preview") {
         expect(headers?.["X-CSRF-Token"]).toBe("csrf-census");
         expect(headers?.["Idempotency-Key"]).toBeUndefined();
