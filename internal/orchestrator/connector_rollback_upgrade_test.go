@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -19,7 +22,8 @@ import (
 func TestRollbackLegacyCursorRebuiltBeforeLaggingTail(t *testing.T) {
 	for _, legacy := range []string{"zero", "null"} {
 		t.Run(legacy, func(t *testing.T) {
-			ctx := t.Context()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
 			s, log, _ := recordingSpine(t)
 			o := orchestrator.NewOrchestrator(log, s, orchestrator.NewOutbox(s))
 			seedRollbackPredecessor(t, o)
@@ -89,6 +93,15 @@ func TestRollbackLegacyCursorRebuiltBeforeLaggingTail(t *testing.T) {
 			if !errors.Is(err, pause) {
 				t.Fatalf("consumer prime: %v", err)
 			}
+			// A worker that already read this SQL checkpoint can still receive
+			// the old result after another replica has finished catching up.
+			if err := s.AdvanceProjectionCheckpoint(ctx, oldResult.Sequence-1); err != nil {
+				t.Fatal(err)
+			}
+			laggingCheckpoint, err := s.ProjectionCheckpoint(ctx)
+			if err != nil || laggingCheckpoint != oldResult.Sequence-1 {
+				t.Fatalf("prior worker checkpoint = %d, err = %v, want %d", laggingCheckpoint, err, oldResult.Sequence-1)
+			}
 			head, err := log.LastSequence(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -96,13 +109,13 @@ func TestRollbackLegacyCursorRebuiltBeforeLaggingTail(t *testing.T) {
 			if err := s.AdvanceProjectionCheckpoint(ctx, head); err != nil {
 				t.Fatal(err)
 			}
-			// Warm startup sees an already-current SQL checkpoint, so it does not
-			// backfill the newly added cursor from the already-projected older history.
+			// Warm startup must rebuild the receipt cursor from retained history
+			// even though the shared SQL checkpoint has already reached the head.
 			if err := projections.New(s).ProjectCatchUp(ctx, log); err != nil {
 				t.Fatal(err)
 			}
 			var resumed uint64
-			err = log.TailFrom(ctx, s.ProjectionCheckpoint, func(ev events.Event) error {
+			err = log.TailFrom(ctx, func(context.Context) (uint64, error) { return laggingCheckpoint, nil }, func(ev events.Event) error {
 				resumed = ev.Sequence
 				if err := projections.New(s).Apply(ctx, ev); err != nil {
 					return err
@@ -111,6 +124,25 @@ func TestRollbackLegacyCursorRebuiltBeforeLaggingTail(t *testing.T) {
 			})
 			if !errors.Is(err, pause) || resumed != oldResult.Sequence {
 				t.Fatalf("legacy tail did not resume old result: seq=%d err=%v", resumed, err)
+			}
+
+			// A newly started worker reads the current SQL checkpoint. JetStream
+			// still has the old unacknowledged result; the tail must acknowledge
+			// that prefix and deliver the next genuinely new event to the projector.
+			next, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: tenantB, Data: tenantRegisteredJSON("post-upgrade")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var delivered events.Event
+			err = log.TailFrom(ctx, s.ProjectionCheckpoint, func(ev events.Event) error {
+				delivered = ev
+				if err := projections.New(s).Apply(ctx, ev); err != nil {
+					return err
+				}
+				return pause
+			})
+			if !errors.Is(err, pause) || delivered.ID != next.ID || delivered.Sequence != next.Sequence {
+				t.Fatalf("first fresh callback after checkpoint %d = %q seq=%d err=%v, want %q seq=%d", head, delivered.ID, delivered.Sequence, err, next.ID, next.Sequence)
 			}
 
 			read, err := s.GetConnectorDeliveryReceipt(ctx, tenantA, second.ID)
