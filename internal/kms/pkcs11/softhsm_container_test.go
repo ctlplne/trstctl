@@ -29,12 +29,7 @@ func TestPKCS11SoftHSMContainerGenerateSign(t *testing.T) {
 		t.Fatalf("repo root: %v", err)
 	}
 	goModCache := hostGoModCache(t)
-	image := "trstctl-softhsm-go:aud-26-edge-custody"
-	if out, err := softHSMDockerOutput(t, softHSMDockerProbeTimeout, "image", "inspect", image); err != nil {
-		if buildOut, buildErr := softHSMDockerOutput(t, softHSMDockerBuildTimeout, "build", "-t", image, filepath.Join("testdata", "softhsm")); buildErr != nil {
-			t.Fatalf("build SoftHSM test image after inspect failed (%v, %s): %v\n%s", err, out, buildErr, buildOut)
-		}
-	}
+	image := buildTokenTestImage(t, "softhsm")
 
 	script := strings.Join([]string{
 		"set -euo pipefail",
@@ -103,12 +98,7 @@ func TestPKCS11SoftHSMContainerSealsUnderAnAESKey(t *testing.T) {
 		t.Fatalf("repo root: %v", err)
 	}
 	goModCache := hostGoModCache(t)
-	image := "trstctl-softhsm-go:aud-26-edge-custody"
-	if out, err := softHSMDockerOutput(t, softHSMDockerProbeTimeout, "image", "inspect", image); err != nil {
-		if buildOut, buildErr := softHSMDockerOutput(t, softHSMDockerBuildTimeout, "build", "-t", image, filepath.Join("testdata", "softhsm")); buildErr != nil {
-			t.Fatalf("build SoftHSM test image after inspect failed (%v, %s): %v\n%s", err, out, buildErr, buildOut)
-		}
-	}
+	image := buildTokenTestImage(t, "softhsm")
 
 	script := strings.Join([]string{
 		"set -euo pipefail",
@@ -154,6 +144,63 @@ func TestPKCS11SoftHSMContainerSealsUnderAnAESKey(t *testing.T) {
 			t.Fatalf("SoftHSM AES-GCM integration did not report %s:\n%s", marker, out)
 		}
 	}
+}
+
+// Both software-token fixtures compile offline with the host module cache
+// mounted read-only. BuildKit can reuse layers, but the compiler must follow
+// the current checkout even if another checkout built an older fixture.
+func buildTokenTestImage(t *testing.T, fixture string) string {
+	t.Helper()
+	module, err := os.ReadFile("../../../go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins, err := os.ReadFile("../../../.github/base-image-digests.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := ""
+	for line := range strings.SplitSeq(string(module), "\n") {
+		if v, ok := strings.CutPrefix(line, "toolchain go"); ok {
+			version = strings.TrimSpace(v)
+			break
+		}
+	}
+	if version == "" {
+		t.Fatal("go.mod must declare the Go toolchain for the token tests")
+	}
+	key := "GOLANG_" + strings.ReplaceAll(version, ".", "_") + "_BOOKWORM="
+	digest := ""
+	for line := range strings.SplitSeq(string(pins), "\n") {
+		if value, ok := strings.CutPrefix(line, key); ok {
+			digest = strings.TrimSpace(value)
+			break
+		}
+	}
+	if digest == "" {
+		t.Fatalf("missing %s in .github/base-image-digests.env", key)
+	}
+	base := "golang:" + version + "-bookworm@" + digest
+	dir, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := dir.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	out, err := softHSMDockerOutput(t, softHSMDockerBuildTimeout, "build", "--load",
+		"--build-arg", "BUILD_IMAGE="+base, "--iidfile", filepath.Join(dir.Name(), "image-id"),
+		filepath.Join("testdata", fixture))
+	if err != nil {
+		t.Fatalf("build %s with %s: %v\n%s", fixture, base, err, out)
+	}
+	id, err := dir.ReadFile("image-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(id))
 }
 
 func hostGoModCache(t *testing.T) string {

@@ -25,12 +25,7 @@ func TestPKCS11KryopticContainerMLDSA(t *testing.T) {
 		t.Fatalf("repo root: %v", err)
 	}
 	goModCache := hostGoModCache(t)
-	image := "trstctl-kryoptic-go:pq-1"
-	if out, err := softHSMDockerOutput(t, softHSMDockerProbeTimeout, "image", "inspect", image); err != nil {
-		if buildOut, buildErr := softHSMDockerOutput(t, softHSMDockerBuildTimeout, "build", "-t", image, filepath.Join("testdata", "kryoptic")); buildErr != nil {
-			t.Fatalf("build the Kryoptic test image after inspect failed (%v, %s): %v\n%s", err, out, buildErr, buildOut)
-		}
-	}
+	image := buildTokenTestImage(t, "kryoptic")
 
 	script := strings.Join([]string{
 		"set -euo pipefail",

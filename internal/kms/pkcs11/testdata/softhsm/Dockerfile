@@ -1,4 +1,5 @@
-FROM golang:1.26-bookworm
+ARG BUILD_IMAGE
+FROM ${BUILD_IMAGE}
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
