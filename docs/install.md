@@ -240,7 +240,9 @@ exact release tag identity on those bytes. For a registry install, replace
 reference.
 
 For offline or mirrored installs, also download `trstctl-helm-chart.intoto.jsonl`
-from the GitHub Release and verify the packaged chart bytes with `slsa-verifier`.
+from the GitHub Release. Before moving the chart into the offline environment,
+pass the release tag, this build record and the chart archive to the
+[release verification helper](supply-chain.md#verify-release-slsa-provenance).
 For a full no-phone-home Kubernetes install, use
 `deploy/helm/trstctl/values-airgap.yaml` as described in
 [Air-gapped install](airgap.md); it turns on `TRSTCTL_AIRGAP_ENABLED` and scopes

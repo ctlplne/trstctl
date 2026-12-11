@@ -17,9 +17,10 @@ Both install `trstctl-cli` from a published release the way the install guide do
 the archive must match the SHA-256 you supply from your own records (a trust anchor
 outside the release, so a substituted release asset is refused), the archive and
 manifest are checked against the release's checksums, and the binary must report the
-manifest's source commit. To verify the published SLSA provenance too, run
-`slsa-verifier verify-artifact --provenance-path trstctl-cli.intoto.jsonl
---source-uri github.com/ctlplne/trstctl --source-tag v<version>` on the archive.
+manifest's source commit. Verify the CLI archive and its `trstctl-cli.intoto.jsonl`
+build record with `scripts/verify-release-artifact.sh`. The helper takes the
+release tag, build record and archive path. See the
+[verification command](../../docs/supply-chain.md#verify-release-slsa-provenance).
 
 The token needs only `discovery:write`. Mint it for the pipeline, with an expiry:
 

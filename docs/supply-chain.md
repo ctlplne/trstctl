@@ -43,17 +43,23 @@ built by `release.yml` verifies.
 
 ### Verify release SLSA provenance
 
-Each tagged GitHub Release carries signed SLSA provenance from the official
-`slsa-github-generator` workflow, whose subjects are the artifact digests
-the release job computed from the actual published bytes. Download an
-artifact plus its matching `*.intoto.jsonl` and run:
+Before installing a release archive, verify that its bytes match the signed
+build record for the trstctl tag you chose. Download the archive and its
+matching `*.intoto.jsonl` file. Install the verification CLI from
+[slsa-framework/verifier](https://github.com/slsa-framework/verifier/releases/tag/v0.1.2).
+
+Run the helper from a trusted trstctl source checkout for the release. For
+the Linux amd64 CLI, set `tag` to the version you downloaded.
 
 ```bash
-slsa-verifier verify-artifact trstctl-agent.msi \
-  --provenance-path trstctl-agent-windows.intoto.jsonl \
-  --source-uri github.com/ctlplne/trstctl \
-  --source-tag vX.Y.Z
+tag=vX.Y.Z
+scripts/verify-release-artifact.sh "$tag" trstctl-cli.intoto.jsonl \
+  "trstctl-cli_${tag#v}_linux_amd64.tar.gz"
 ```
+
+The helper requires a verified signature, SLSA Build Level 3, the exact
+generator commit, the `ctlplne/trstctl` source repository, the requested tag
+and the digest of each file you pass. A failed check exits nonzero.
 
 Use the container-and-manifest bundle for the container digest and rendered
 Kubernetes agent manifest, and the Helm-chart bundle for the packaged chart.
