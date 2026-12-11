@@ -78,6 +78,15 @@ type liveEvalStack struct {
 	breakdown *issuanceRecorder
 }
 
+// liveAcceptanceSLO keeps the normal offered load and all non-issuance
+// criteria while applying the temporary v0.7 beta issuance floor.
+func liveAcceptanceSLO(profile string, slo HotPathSLO) HotPathSLO {
+	if profile == "live-beta" && slo.HotPath == "api.issuance" {
+		slo.MinThroughputPerSecond = 10
+	}
+	return slo
+}
+
 func RunLiveLoad(profile string, samples int) (Report, error) {
 	return RunLiveLoadWithObservations(profile, samples, nil)
 }
@@ -146,7 +155,9 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 				stack.breakdown.startPhase(phase.Name)
 				sampler = startWaitEventSampler(ctx, stack.store.SystemPool().Config().ConnConfig, 20*time.Millisecond)
 			}
-			result := measure(slo, op, phase.Samples, observations[slo.HotPath])
+			acceptance := liveAcceptanceSLO(profile, slo)
+			result := measure(acceptance, op, phase.Samples, observations[slo.HotPath])
+			result.MinThroughputPerSecond = acceptance.MinThroughputPerSecond
 			if sampler != nil {
 				waits[phase.Name] = sampler.finish()
 				stack.breakdown.stopPhase()

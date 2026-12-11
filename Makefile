@@ -527,10 +527,11 @@ perf-smoke: ## Run the committed hot-path performance SLO smoke gate (PERF-001/0
 .PHONY: perf-live
 perf-live: ## Run the served hot-path live load gate with realistic and peak phases (PERF-001)
 	@set -euo pipefail; out="$${PERF_LIVE_OUT:-$${TMPDIR:-/tmp}/trstctl-perf-live.json}"; \
-	echo ">> perf-live ($$out)"; \
+	case "$${PERF_BETA_ISSUANCE:-false}" in false) profile=live ;; true) profile=live-beta ;; *) echo "PERF_BETA_ISSUANCE must be true or false" >&2; exit 2 ;; esac; \
+	echo ">> perf-live ($$profile, $$out)"; \
 	mkdir -p $(BIN_DIR); \
 	$(GO_BUILD) -o $(PERF_SIGNER_BIN) ./cmd/trstctl-signer; \
-	env -u TRSTCTL_PERF_INSTRUMENTED_TIMEOUT TRSTCTL_PERF_SIGNER_BIN=$(PERF_SIGNER_BIN) scripts/perf/run-local.sh --profile live --out "$$out"
+	env -u TRSTCTL_PERF_INSTRUMENTED_TIMEOUT TRSTCTL_PERF_SIGNER_BIN=$(PERF_SIGNER_BIN) scripts/perf/run-local.sh --profile "$$profile" --out "$$out"
 
 .PHONY: perf-capacity
 perf-capacity: ## Recompute the measured capacity and cost calibration artifact (PERF-004)

@@ -82,8 +82,10 @@ func runProfile(profile string, samples int, observations map[string]perf.Observ
 	switch profile {
 	case "", "smoke":
 		return perf.RunSmokeWithObservations(profile, samples, observations)
-	case "live", "live-load":
+	case "live-load":
 		return perf.RunLiveLoadWithObservations("live", samples, observations)
+	case "live", "live-beta":
+		return perf.RunLiveLoadWithObservations(profile, samples, observations)
 	default:
 		return perf.Report{}, fmt.Errorf("unknown perf profile %q", profile)
 	}

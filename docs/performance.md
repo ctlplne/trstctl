@@ -15,6 +15,16 @@ not a substitute for the served live-load receipt, a multi-hour soak, or a
 customer-specific load test, but it turns the hot-path denominator into executable
 release evidence.
 
+## Beta issuance criterion
+
+The v0.7 beta release line requires 10 completed certificate issuances per second
+in both the realistic and peak phases. The full qualification target is 25 per
+second. Both profiles drive the same operations and sample counts. Each live
+receipt records the selected profile, measured rate and minimum passing rate.
+For a local beta rehearsal run `PERF_BETA_ISSUANCE=true make perf-live`.
+Nightly qualification uses the full target. The 50/sec secret-rotation floor,
+latency limits, error budgets and endurance checks apply to the beta.
+
 ## Served live-load gate
 
 The served live-load profile boots the local eval perf stack, drives each

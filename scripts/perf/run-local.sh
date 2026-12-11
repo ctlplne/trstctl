@@ -20,14 +20,19 @@ while [[ $# -gt 0 ]]; do
 			shift 2
 			;;
 		*)
-			echo "usage: scripts/perf/run-local.sh [--profile smoke|live] [--samples N] [--out path]" >&2
+			echo "usage: scripts/perf/run-local.sh [--profile smoke|live|live-beta] [--samples N] [--out path]" >&2
 			exit 2
 			;;
 	esac
 done
 
+live=false
+case "$profile" in
+	live|live-load|live-beta) live=true ;;
+esac
+
 if [[ -z "$samples" ]]; then
-	if [[ "$profile" == "live" || "$profile" == "live-load" ]]; then
+	if [[ "$live" == true ]]; then
 		samples="${PERF_LIVE_SAMPLES:-32}"
 	else
 		samples="${PERF_SMOKE_SAMPLES:-64}"
@@ -40,6 +45,6 @@ if [[ -n "$out" ]]; then
 fi
 
 go run "${args[@]}"
-if [[ "$profile" == "live" || "$profile" == "live-load" ]] && [[ -n "$out" ]]; then
+if [[ "$live" == true ]] && [[ -n "$out" ]]; then
 	python3 scripts/perf/live-baseline.py stamp "$out"
 fi

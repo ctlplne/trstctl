@@ -25,27 +25,28 @@ import (
 )
 
 type Result struct {
-	HotPath             string           `json:"hot_path"`
-	SLOID               string           `json:"slo_id"`
-	Benchmark           string           `json:"benchmark"`
-	Phase               string           `json:"phase,omitempty"`
-	Samples             int              `json:"samples"`
-	P50MS               float64          `json:"p50_ms"`
-	P95MS               float64          `json:"p95_ms"`
-	P99MS               float64          `json:"p99_ms"`
-	MaxMS               float64          `json:"max_ms"`
-	ThroughputPerSecond float64          `json:"throughput_per_second"`
-	TargetRatePerSecond float64          `json:"target_rate_per_second,omitempty"`
-	ErrorBudgetPercent  float64          `json:"error_budget_percent"`
-	QueueSaturation     float64          `json:"queue_saturation"`
-	ProjectionLagEvents int              `json:"projection_lag_events"`
-	Errors              int              `json:"errors"`
-	ServedStack         bool             `json:"served_stack,omitempty"`
-	StackProfile        string           `json:"stack_profile,omitempty"`
-	Transport           string           `json:"transport,omitempty"`
-	ResourceMetrics     *ResourceMetrics `json:"resource_metrics,omitempty"`
-	Met                 bool             `json:"met"`
-	Failures            []string         `json:"failures,omitempty"`
+	HotPath                string           `json:"hot_path"`
+	SLOID                  string           `json:"slo_id"`
+	Benchmark              string           `json:"benchmark"`
+	Phase                  string           `json:"phase,omitempty"`
+	Samples                int              `json:"samples"`
+	P50MS                  float64          `json:"p50_ms"`
+	P95MS                  float64          `json:"p95_ms"`
+	P99MS                  float64          `json:"p99_ms"`
+	MaxMS                  float64          `json:"max_ms"`
+	ThroughputPerSecond    float64          `json:"throughput_per_second"`
+	MinThroughputPerSecond float64          `json:"min_throughput_per_second,omitempty"`
+	TargetRatePerSecond    float64          `json:"target_rate_per_second,omitempty"`
+	ErrorBudgetPercent     float64          `json:"error_budget_percent"`
+	QueueSaturation        float64          `json:"queue_saturation"`
+	ProjectionLagEvents    int              `json:"projection_lag_events"`
+	Errors                 int              `json:"errors"`
+	ServedStack            bool             `json:"served_stack,omitempty"`
+	StackProfile           string           `json:"stack_profile,omitempty"`
+	Transport              string           `json:"transport,omitempty"`
+	ResourceMetrics        *ResourceMetrics `json:"resource_metrics,omitempty"`
+	Met                    bool             `json:"met"`
+	Failures               []string         `json:"failures,omitempty"`
 }
 
 type Observation struct {

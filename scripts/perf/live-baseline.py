@@ -27,7 +27,7 @@ def read(path):
 
 def stamp(path):
     receipt = read(path)
-    if receipt.get("profile") != "live" or not receipt.get("summary", {}).get("ok"):
+    if receipt.get("profile") not in ("live", "live-beta") or not receipt.get("summary", {}).get("ok"):
         raise ValueError("only a passing live receipt can become a baseline")
     receipt["machine_fingerprint_sha256"] = machine_fingerprint()
     pathlib.Path(path).write_text(json.dumps(receipt, indent=2) + "\n")

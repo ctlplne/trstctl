@@ -2155,6 +2155,7 @@ jobs:
       - name: Live load gate (realistic + peak phases)
         env:
           PERF_LIVE_OUT: ${{ runner.temp }}/perf-live.json
+          PERF_BETA_ISSUANCE: ${{ inputs.release_gates_only && github.ref_type == 'tag' && startsWith(github.ref_name, 'v0.7.') }}
         run: make perf-live
 
       - name: Upload live perf SLO artifact

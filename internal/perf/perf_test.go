@@ -635,3 +635,26 @@ func benchmarkOperation(b *testing.B, hotPath string) {
 		}
 	}
 }
+
+func TestBetaIssuanceAcceptancePreservesFullLoadContract(t *testing.T) {
+	sawIssuance := false
+	for _, full := range HotPaths() {
+		want := full
+		if full.HotPath == "api.issuance" {
+			sawIssuance = true
+			if full.MinThroughputPerSecond != 25 {
+				t.Fatalf("full issuance floor = %v, want 25", full.MinThroughputPerSecond)
+			}
+			want.MinThroughputPerSecond = 10
+		}
+		if got := liveAcceptanceSLO("live-beta", full); !reflect.DeepEqual(got, want) {
+			t.Errorf("beta criterion for %s = %+v, want %+v", full.HotPath, got, want)
+		}
+		if got := liveAcceptanceSLO("live", full); !reflect.DeepEqual(got, full) {
+			t.Errorf("full criterion changed for %s", full.HotPath)
+		}
+	}
+	if !sawIssuance {
+		t.Fatal("issuance route missing from the hot-path contract")
+	}
+}
