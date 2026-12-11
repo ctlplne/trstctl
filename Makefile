@@ -696,7 +696,7 @@ lint: ## Run the full lint gate: gofmt, go vet, architecture lint, golangci-lint
 vault-compat-gate: ## Run the Vault/OpenBao shim acceptance against a real CLI (TEST-VAULT-001)
 	@echo ">> vault-compat-gate (real vault/openbao CLI, non-skipped)"
 	@if [ -z "$${TRSTCTL_VAULT_BIN:-}" ] && ! command -v vault >/dev/null 2>&1; then 		echo "FAIL: TEST-VAULT-001 requires a real vault/openbao CLI; set TRSTCTL_VAULT_BIN or install 'vault'" >&2; 		exit 1; 	fi
-	@$(GO) test ./internal/server -run 'VaultCLICompatibility' -count=1
+	@$(GO) test ./internal/server -run '^(TestVaultCLICompatibilityAgainstServedHandler|TestServedVaultDatabaseCredentialsWithTheStockCLI|TestServedVaultEngineConfigPathsWithTheStockCLIA203L2)$$' -count=1
 
 .PHONY: ee-test
 ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)

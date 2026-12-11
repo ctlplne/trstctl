@@ -77,7 +77,7 @@ func TestServedVaultDatabaseCredentialsWithTheStockCLI(t *testing.T) {
 	first := decodeVaultLease(t, runVault(t, vault, home, h.ts.URL, token, "read", "-format=json", "database/creds/readonly"))
 	if !strings.HasPrefix(first.LeaseID, "database/creds/readonly/lease-") || !first.Renewable ||
 		first.LeaseDuration < 3590 || first.LeaseDuration > 3600 || first.Data["username"] == "" || first.Data["password"] == "" {
-		t.Fatalf("database/creds read = %+v", first)
+		t.Fatalf("unexpected lease metadata or missing credentials: duration=%d renewable=%t", first.LeaseDuration, first.Renewable)
 	}
 	user, password := first.Data["username"], first.Data["password"]
 	login := func(user, password string) error {
@@ -94,9 +94,16 @@ func TestServedVaultDatabaseCredentialsWithTheStockCLI(t *testing.T) {
 	if err := login(user, password); err != nil {
 		t.Fatalf("the Vault-path credential does not log in: %v", err)
 	}
+	// The leased roles live at the configured provider. The control plane
+	// stores the lease metadata in a separate PostgreSQL database.
+	providerAdmin, err := pgx.ConnectConfig(ctx, parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = providerAdmin.Close(ctx) }()
 	roleExists := func(name string) bool {
 		var n int
-		if err := h.store.SystemPool().QueryRow(ctx, "SELECT count(*) FROM pg_roles WHERE rolname = $1", name).Scan(&n); err != nil {
+		if err := providerAdmin.QueryRow(ctx, "SELECT count(*) FROM pg_roles WHERE rolname = $1", name).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n == 1
@@ -108,7 +115,7 @@ func TestServedVaultDatabaseCredentialsWithTheStockCLI(t *testing.T) {
 	// A second read is a second lease, and the provider's own ID is a mount.
 	second := decodeVaultLease(t, runVault(t, vault, home, h.ts.URL, token, "read", "-format=json", "app-postgres/creds/readonly"))
 	if second.LeaseID == first.LeaseID || second.Data["username"] == user || !strings.HasPrefix(second.LeaseID, "app-postgres/creds/readonly/") {
-		t.Fatalf("second read = %+v, want a new lease at the provider mount", second)
+		t.Fatal("the second read did not return a distinct lease at the provider mount")
 	}
 	if err := login(second.Data["username"], second.Data["password"]); err != nil {
 		t.Fatalf("the provider-mount credential does not log in: %v", err)
