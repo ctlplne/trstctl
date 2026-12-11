@@ -1026,7 +1026,17 @@ func (a *API) rollbackConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		statusReason := "rollback_queued_for_agent_execution"
 		var requiredAgentID string
 		if connector.CanRollbackOnHost(target.Type) {
-			evidence, found, evidenceErr := a.store.LastSuccessfulHostDeployEvidence(ctx, tenantID, target.ID)
+			evidence, found, evidenceErr := a.store.SettledHostRollbackEvidence(ctx, tenantID, target.ID)
+			if errors.Is(evidenceErr, store.ErrHostDeliveryUnsettled) {
+				// A delivery receipt can reach the operator just before the
+				// report handler retires the claim. Retry outside its transaction.
+				select {
+				case <-ctx.Done():
+					return 0, nil, ctx.Err()
+				case <-time.After(time.Second):
+					evidence, found, evidenceErr = a.store.SettledHostRollbackEvidence(ctx, tenantID, target.ID)
+				}
+			}
 			err = evidenceErr
 			if err != nil {
 				return 0, nil, err

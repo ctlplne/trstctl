@@ -78,6 +78,21 @@ type HostDeployEvidence struct {
 // only connector.deploy as a host deploy makes every host-generated renewal
 // impossible to roll back even though the same agent retained its predecessor.
 func (s *Store) LastSuccessfulHostDeployEvidence(ctx context.Context, tenantID, targetID string) (HostDeployEvidence, bool, error) {
+	return s.hostDeployEvidence(ctx, tenantID, targetID, false)
+}
+
+// ErrHostDeliveryUnsettled means the operator must wait before selecting a
+// predecessor. The host may already have replaced the certificate.
+var ErrHostDeliveryUnsettled = errors.New("the host is finishing a certificate change on this target; retry rollback after its job completes")
+
+// SettledHostRollbackEvidence is the operator-facing rollback decision. The
+// report handler itself still uses LastSuccessfulHostDeployEvidence when
+// reconciling a failed verification before its own claim is closed.
+func (s *Store) SettledHostRollbackEvidence(ctx context.Context, tenantID, targetID string) (HostDeployEvidence, bool, error) {
+	return s.hostDeployEvidence(ctx, tenantID, targetID, true)
+}
+
+func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID string, requireSettled bool) (HostDeployEvidence, bool, error) {
 	targetID = strings.TrimSpace(targetID)
 	if targetID == "" {
 		return HostDeployEvidence{}, false, nil
@@ -87,6 +102,21 @@ func (s *Store) LastSuccessfulHostDeployEvidence(ctx context.Context, tenantID, 
 	var deliveredAt time.Time
 	found := false
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if requireSettled {
+			var changing bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM outbox WHERE tenant_id=$1 AND status='pending'
+				AND destination IN ('connector.deploy','endpoint.renew','connector.rollback')
+				AND required_agent_role='host' AND claimed_by_agent_id IS NOT NULL
+				AND claim_completed_at IS NULL AND agent_recalled_at IS NULL
+				AND convert_from(payload,'UTF8')::jsonb->>'target_id'=$2)`,
+				tenantID, targetID).Scan(&changing); err != nil {
+				return err
+			}
+			if changing {
+				return ErrHostDeliveryUnsettled
+			}
+		}
 		// The reference form of a key names its job by the tenant's keyed
 		// reference, which only the application can compute: hand the SQL the
 		// references of this target's host renewal jobs.

@@ -74,7 +74,7 @@ func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) 
 	}
 	_ = json.Unmarshal(body, &ident)
 
-	deliver := func(agentID, key string, at time.Time) string {
+	deliver := func(agentID, key string, at time.Time, completed bool) (string, int64) {
 		t.Helper()
 		leafKey, err := crypto.GenerateHostSubjectKey("a45.example.test", []string{"a45.example.test"})
 		if err != nil {
@@ -104,9 +104,10 @@ func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) 
 			return tx.QueryRow(ctx,
 				`INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id,
 				                     status, delivered_at, claimed_by_agent_id, claim_expires_at, claim_completed_at, claim_attempts)
-				 VALUES ($1, 'connector.deploy', $2, $3, $4, 'host', $5::uuid, 'delivered', $6::timestamptz, $5::uuid, $6::timestamptz + interval '1 hour', $6::timestamptz, 1)
+				 VALUES ($1, 'connector.deploy', $2, $3, $4, 'host', $5::uuid, CASE WHEN $7 THEN 'delivered' ELSE 'pending' END,
+				         CASE WHEN $7 THEN $6::timestamptz END, $5::uuid, $6::timestamptz + interval '1 hour', CASE WHEN $7 THEN $6::timestamptz END, 1)
 				 RETURNING id`,
-				h.tenant, []byte(payload), key, store.ConnectorTargetLanePrefix+target.ID, agentID, at).Scan(&outboxID)
+				h.tenant, []byte(payload), key, store.ConnectorTargetLanePrefix+target.ID, agentID, at, completed).Scan(&outboxID)
 		}); err != nil {
 			t.Fatalf("seed delivered deploy: %v", err)
 		}
@@ -118,10 +119,10 @@ func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) 
 		}); err != nil {
 			t.Fatalf("record delivered receipt: %v", err)
 		}
-		return fingerprint
+		return fingerprint, outboxID
 	}
-	earlier := deliver(earlierAgent, "a45:deploy:earlier", time.Now().Add(-2*time.Hour))
-	current := deliver(currentAgent, "a45:deploy:current", time.Now().Add(-time.Hour))
+	earlier, _ := deliver(earlierAgent, "a45:deploy:earlier", time.Now().Add(-2*time.Hour), true)
+	current, _ := deliver(currentAgent, "a45:deploy:current", time.Now().Add(-time.Hour), true)
 
 	evidence, found, err := h.store.LastSuccessfulHostDeployEvidence(ctx, h.tenant, target.ID)
 	if err != nil || !found || evidence.AgentID != currentAgent || evidence.Fingerprint != current {
@@ -134,6 +135,42 @@ func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) 
 	if status != http.StatusOK || !strings.Contains(string(body), `"ready":true`) || !strings.Contains(string(body), earlier) {
 		t.Fatalf("readiness after one deploy by the re-enrolled agent = %d %s; want ready with the earlier delivery as predecessor", status, body)
 	}
+	t.Run("renewal reported before claim completion", func(t *testing.T) {
+		// The report handler commits the delivery receipt before completing
+		// its job. The host now retains current, and earlier is two leaves old.
+		_, jobID := deliver(currentAgent, "a45:deploy:next", time.Now(), false)
+		path := "/api/v1/connectors/targets/" + target.ID
+		req := map[string]any{"identity_id": ident.ID, "reason": "restore the previous served leaf"}
+		const key = "a45-rollback-after-report"
+		code, raw := secretsReqKey(t, h.servedHarness, http.MethodPost, path+"/rollback", token, key, req)
+		var count int
+		var requested string
+		readQueued := func() {
+			t.Helper()
+			if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT count(*),coalesce(max(convert_from(payload,'UTF8')::jsonb->>'predecessor_fingerprint'),'')
+					FROM outbox WHERE tenant_id=$1 AND destination='connector.rollback'`, h.tenant).Scan(&count, &requested)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		readQueued()
+		if code != http.StatusServiceUnavailable || count != 0 || !strings.Contains(string(raw), store.ErrHostDeliveryUnsettled.Error()) {
+			t.Fatalf("unfinished host report: HTTP %d, queued=%d requested=%q earlier=%q actual predecessor=%q", code, count, requested, earlier, current)
+		}
+		code, raw = secretsReq(t, h.servedHarness, http.MethodGet, path, token, nil)
+		if code != http.StatusOK || !strings.Contains(string(raw), `"ready":false`) || strings.Contains(string(raw), earlier) {
+			t.Fatalf("unfinished host report supplied rollback readiness: %d %.350s", code, raw)
+		}
+		if done, err := h.srv.outbox.CompleteAgentJobClaim(ctx, h.tenant, currentAgent, jobID, 1, time.Now()); err != nil || !done {
+			t.Fatalf("complete the signed host result: done=%t err=%v", done, err)
+		}
+		code, _ = secretsReqKey(t, h.servedHarness, http.MethodPost, path+"/rollback", token, key, req)
+		readQueued()
+		if (code != http.StatusAccepted && code != http.StatusOK) || count != 1 || requested != current {
+			t.Fatalf("completed report: HTTP %d, queued=%d predecessor=%q want %q", code, count, requested, current)
+		}
+	})
 }
 
 // A45 on the served route: a host agent's first deploy to a target reports the

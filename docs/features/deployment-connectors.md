@@ -1651,6 +1651,8 @@ no executable rollback because their APIs cannot address an installed object
 separately from uploading one; their support rows say so, the refusal names the
 reason, and no rollback-shaped success is recorded.
 
+While the enrolled host finishes a certificate change, the target shows that rollback is waiting for the current job. If the rollback request returns HTTP 503, wait for the `Retry-After` interval and resend it with the same `Idempotency-Key`. The agent can then restore the certificate immediately preceding the completed change.
+
 ### Confirm deployments from an external observer (A180)
 
 trstctl's own agents and relays verify what a listener serves. An external

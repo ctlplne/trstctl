@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -132,7 +133,10 @@ func (a *API) rollbackReadiness(ctx context.Context, tenantID string, target sto
 	}
 	switch {
 	case in.HostRollback:
-		evidence, found, err := a.store.LastSuccessfulHostDeployEvidence(ctx, tenantID, target.ID)
+		evidence, found, err := a.store.SettledHostRollbackEvidence(ctx, tenantID, target.ID)
+		if errors.Is(err, store.ErrHostDeliveryUnsettled) {
+			return rollbackReadiness{Model: "host", Reason: err.Error()}
+		}
 		if err != nil {
 			return rollbackReadiness{Model: "host", Reason: "host deploy evidence could not be read: " + err.Error()}
 		}

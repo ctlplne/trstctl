@@ -112,6 +112,9 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	case a.writeSSHWorkflowError(w, err):
 	case writeTenantCryptoError(a, w, err):
 	case a.writeBackpressureError(w, err):
+	case errors.Is(err, store.ErrHostDeliveryUnsettled):
+		w.Header().Set("Retry-After", "1")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, store.ErrHostDeliveryUnsettled.Error()))
 	case errors.Is(err, store.ErrResourceAdmissionBusy):
 		w.Header().Set("Retry-After", "1")
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "resource creation is in progress; retry the same request"))
