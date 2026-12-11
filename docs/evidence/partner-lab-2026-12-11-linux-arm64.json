@@ -26,7 +26,7 @@
     {
       "service": "apache",
       "version": "2.4.71",
-      "hostname": "",
+      "hostname": "apache.partner-lab.example.com",
       "target_id": "9e09b98b-ef06-4d4c-8638-13f52547d385",
       "identity_id": "d4ee1151-b759-4ce3-8b3f-7c924b5169cc",
       "baseline_sha256": "88bdf375f2792de4f6c528f9b4c451611d0274065c555dd3289a8b87abd1ba16",
@@ -54,7 +54,7 @@
     {
       "service": "nginx",
       "version": "1.30.9",
-      "hostname": "",
+      "hostname": "nginx.partner-lab.example.com",
       "target_id": "112548a9-fa16-455c-802f-17d8d8a36415",
       "identity_id": "a3a3b538-074a-4388-b46e-ef8a3b035dc1",
       "baseline_sha256": "6d56a14889380575d31c279f20e63b14b44cab5804e165a76bb00cb5671d51bc",
@@ -83,7 +83,7 @@
     {
       "service": "haproxy",
       "version": "3.4.9-ab5581f",
-      "hostname": "",
+      "hostname": "haproxy.partner-lab.example.com",
       "target_id": "fc2cce51-2a86-4110-b8c5-2f21c3ec66f5",
       "identity_id": "32cc63f5-1edd-45e0-a9b1-860c5f1b07f6",
       "baseline_sha256": "06027c4d333f912137dbec0373463363db6ea9f7419d1c94ade8f64feba09f78",
@@ -111,7 +111,7 @@
     {
       "service": "caddy",
       "version": "2.11.9",
-      "hostname": "",
+      "hostname": "caddy.partner-lab.example.com",
       "target_id": "40fba81d-a505-42cb-b793-262bf29128fe",
       "identity_id": "1392954c-7550-4ae3-a2e3-86bcb7ca8639",
       "baseline_sha256": "74ede8ca5376b3f67c2a9518dd09c91275a53f7195f7eea2586306d8c46ed4a5",
@@ -138,7 +138,7 @@
     {
       "service": "traefik",
       "version": "3.7.1",
-      "hostname": "",
+      "hostname": "traefik.partner-lab.example.com",
       "target_id": "b84738d1-3d94-4031-ad0e-4d99c79c4fdc",
       "identity_id": "16ae0e64-e9d2-41c1-ac46-c55322749302",
       "baseline_sha256": "b1dc8a3255b08178f2fe789dc6222ef329839dd09b9c02995942d52ca0985ac9",
@@ -167,7 +167,7 @@
     {
       "service": "postgresql",
       "version": "16.16",
-      "hostname": "",
+      "hostname": "postgresql.partner-lab.example.com",
       "target_id": "40e113ca-a9ad-403d-84db-15958c7125e5",
       "identity_id": "59fc668b-c654-4d57-b7b3-c1699cbf8ef2",
       "baseline_sha256": "776af9ab8937e4109f0e65f63b1db7a3ec80d712d80de8baaaafcd6f0b5f31f8",
