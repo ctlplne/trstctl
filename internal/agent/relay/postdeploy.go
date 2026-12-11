@@ -87,10 +87,10 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 			"verification address refused by the agent egress policy", ""
 	}
 	handshakeTimeout := time.Second
-	if intent.KeyCustody == HostKeyCustodyTPM {
-		// A TPM may serialize key operations while the listener is under load.
-		// Keep the same ten-second overall bound, but let one handshake use the
-		// endpoint verifier's bounded budget before judging the served leaf.
+	if intent.KeyCustody == HostKeyCustodyTPM || executable != "" {
+		// A TPM can serialize key operations. With a configured native probe,
+		// the Go handshake and the OpenSSL process share one deadline. Give
+		// both attempts the verifier's budget inside the ten-second outer bound.
 		handshakeTimeout = verify.DefaultTimeout
 	}
 

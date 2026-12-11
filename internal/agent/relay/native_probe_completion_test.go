@@ -4,12 +4,61 @@ package relay
 
 import (
 	"encoding/json"
+	"io"
+	"net"
+	"sync"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
 )
+
+func TestHostNativeReadbackAllowsBothHandshakesWithinVerificationBudget(t *testing.T) {
+	executable, upstream, serving := nativeHostProbeFixture(t)
+	// Delay the server's response to each handshake. The Go client must
+	// discover it cannot read this ML-DSA certificate before OpenSSL retries.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workers sync.WaitGroup
+	workers.Go(func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			workers.Go(func() {
+				defer func() { _ = client.Close() }()
+				server, err := net.DialTimeout("tcp", upstream, time.Second)
+				if err != nil {
+					return
+				}
+				defer func() { _ = server.Close() }()
+				bound := time.Now().Add(10 * time.Second)
+				_ = client.SetDeadline(bound)
+				_ = server.SetDeadline(bound)
+				workers.Go(func() {
+					_, _ = io.Copy(server, client)
+					_ = server.(*net.TCPConn).CloseWrite()
+				})
+				time.Sleep(1100 * time.Millisecond)
+				_, _ = io.Copy(client, server)
+			})
+		}
+	})
+	t.Cleanup(func() {
+		_ = listener.Close()
+		workers.Wait()
+	})
+	intent := DeployIntent{Connector: "nginx", TargetID: "budget-test", VerifyAddress: listener.Addr().String(), VerifyServerName: "api.example.test"}
+	outcome, detail, evidence := postDeployVerificationWithNative(t.Context(), intent, Material{"credential.cert_pem": serving}, executable)
+	if outcome != transport.OutcomeVerified || evidence == "" {
+		t.Fatalf("native verification of the matching listener: %s %s", outcome, detail)
+	}
+}
 
 func TestHostNativeReadbackRequiresExactDeployedCertificate(t *testing.T) {
 	executable, address, served := nativeHostProbeFixture(t)
