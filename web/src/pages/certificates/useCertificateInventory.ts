@@ -4,7 +4,12 @@ import { api, type Certificate, type CertificatePage } from "@/lib/api";
 
 /** Search and keyset pages share one tenant/actor/filter cache identity. Aborted
  * or late responses stay on their original key, including post-mutation reads. */
-export function useCertificateInventory(scope: readonly unknown[], query: string, limit: number, expiringBefore?: string) {
+export function useCertificateInventory(
+  scope: readonly unknown[],
+  query: string,
+  limit: number,
+  expiry: { expiringFrom?: string; expiringBefore?: string } = {},
+) {
   const client = useQueryClient();
   const normalized = query.trim();
   const [settledQuery, setSettledQuery] = useState(normalized);
@@ -14,11 +19,11 @@ export function useCertificateInventory(scope: readonly unknown[], query: string
   }, [normalized]);
   const waiting = normalized !== settledQuery;
   const queryPrefix = ["certificate-inventory", ...scope];
-  const queryKey = [...queryPrefix, { query: settledQuery, limit, expiringBefore }];
+  const queryKey = [...queryPrefix, { query: settledQuery, limit, ...expiry }];
   const result = useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => api.certificatePage({ limit, cursor: pageParam, query: settledQuery || undefined, expiringBefore, signal }),
+    queryFn: ({ pageParam, signal }) => api.certificatePage({ limit, cursor: pageParam, query: settledQuery || undefined, ...expiry, signal }),
     getNextPageParam: (lastPage) => lastPage.next_cursor || undefined,
     enabled: !waiting,
     retry: false,

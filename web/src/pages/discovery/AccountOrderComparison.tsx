@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -60,6 +61,18 @@ export function AccountOrderComparison({ run, onClose }: { run: DiscoveryRun; on
                   {t("discovery.account.after", { id: item.current_certificate_id, fingerprint: item.current_fingerprint ?? "" })}
                 </p>
               )}
+              <div className="mt-2 flex flex-wrap gap-3">
+                {item.previous_fingerprint && (
+                  <Link className="text-brand-accent underline" to={`/certificates?fingerprint=${encodeURIComponent(item.previous_fingerprint)}`}>
+                    {t("discovery.account.inspectPrevious")}
+                  </Link>
+                )}
+                {item.current_fingerprint && (
+                  <Link className="text-brand-accent underline" to={`/certificates?fingerprint=${encodeURIComponent(item.current_fingerprint)}`}>
+                    {t("discovery.account.inspectCurrent")}
+                  </Link>
+                )}
+              </div>
             </details>
           ))}
         </div>

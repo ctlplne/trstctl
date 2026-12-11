@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -126,6 +127,30 @@ func TestServedCertCentralAccountRefresh(t *testing.T) {
 			if first["status"] != "replaced" || first["previous_fingerprint"] != oldLeaf.SHA256Fingerprint ||
 				first["current_fingerprint"] != newLeaf.SHA256Fingerprint || second["order_id"] != "11" || second["status"] != "no_longer_reported" {
 				t.Fatalf("order comparison: %+v", comparison)
+			}
+			for _, fp := range []string{oldLeaf.SHA256Fingerprint, newLeaf.SHA256Fingerprint} {
+				record := call(http.MethodGet, "/api/v1/certificates/by-fingerprint?sha256="+strings.ToUpper(fp), nil, http.StatusOK)
+				if record["fingerprint"] != fp || record["tenant_id"] != h.tenant || record["id"] == "" {
+					t.Fatal("account inspection returned a different inventory certificate")
+				}
+				byID := call(http.MethodGet, "/api/v1/certificates/"+record["id"].(string), nil, http.StatusOK)
+				if byID["fingerprint"] != fp {
+					t.Fatal("certificate inspection and inventory ID disagree")
+				}
+			}
+			call(http.MethodGet, "/api/v1/certificates/by-fingerprint?sha256=10", nil, http.StatusBadRequest)
+			call(http.MethodGet, "/api/v1/certificates/by-fingerprint?sha256="+strings.Repeat("f", 64), nil, http.StatusNotFound)
+			limited := seedScopedToken(t, h.store, h.tenant, "discovery:read")
+			status, _ := secretsReq(t, h, http.MethodGet, "/api/v1/certificates/by-fingerprint?sha256="+newLeaf.SHA256Fingerprint, limited, nil)
+			if status != http.StatusForbidden {
+				t.Fatalf("inventory certificate without certs:read: HTTP %d", status)
+			}
+			const neighbor = "22222222-2222-2222-2222-222222222222"
+			registerServedTenantID(t, h, neighbor, "neighboring inventory")
+			neighborToken := seedScopedToken(t, h.store, neighbor, "certs:read")
+			status, _ = doBearer(t, h.ts, http.MethodGet, "/api/v1/certificates/by-fingerprint?sha256="+newLeaf.SHA256Fingerprint, neighborToken, "", nil)
+			if status != http.StatusNotFound {
+				t.Fatalf("read of another tenant's fingerprint: HTTP %d", status)
 			}
 		case 2:
 			if comparison["status"] != "unavailable" || len(items) != 0 {

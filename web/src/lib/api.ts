@@ -2375,7 +2375,14 @@ export interface Api {
     expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
   ): Promise<ManagedTenant>;
   certificates(): Promise<Certificate[]>;
-  certificatePage(options?: { limit?: number; cursor?: string; expiringBefore?: string; query?: string; signal?: AbortSignal }): Promise<CertificatePage>;
+  certificatePage(options?: {
+    limit?: number;
+    cursor?: string;
+    expiringFrom?: string;
+    expiringBefore?: string;
+    query?: string;
+    signal?: AbortSignal;
+  }): Promise<CertificatePage>;
   certificateHealth(signal?: AbortSignal): Promise<CertificateHealthDashboard>;
   crlDistributions(): Promise<CRLDistributionList>;
   revocationCaches(): Promise<RevocationCachePosture>;
@@ -2502,6 +2509,7 @@ export interface Api {
   /** I4/AUD-49: queue one network relay to re-check the exact failed target. */
   proveEnrollmentDiagnosticFixed(id: string): Promise<EnrollmentDiagnosticVerification>;
   getCertificate(id: string): Promise<Certificate>;
+  getCertificateByFingerprint(sha256: string): Promise<Certificate>;
   previewSwitchingImport: typeof certificateImports.previewSwitchingImport;
   applySwitchingImport: typeof certificateImports.applySwitchingImport;
   listSwitchingImports: typeof certificateImports.listSwitchingImports;
@@ -3477,6 +3485,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (options?.limit != null) qs.set("limit", String(options.limit));
     if (options?.cursor) qs.set("cursor", options.cursor);
     if (options?.expiringBefore) qs.set("expiring_before", options.expiringBefore);
+    if (options?.expiringFrom) qs.set("expiring_from", options.expiringFrom);
     if (options?.query) qs.set("q", options.query);
     const suffix = qs.toString();
     return req<CertificatePage>(`/api/v1/certificates${suffix ? `?${suffix}` : ""}`, {
@@ -3526,6 +3535,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   mdmSCEPStatus: () => req<MDMSCEPStatus>("/api/v1/mdm/scep/status"),
   mdmSCEPPolicies: () => req<MDMSCEPPolicyList>("/api/v1/mdm/scep/policies"),
   getCertificate: (id) => req<Certificate>(`/api/v1/certificates/${encodeURIComponent(id)}`),
+  getCertificateByFingerprint: (sha256) => req<Certificate>(`/api/v1/certificates/by-fingerprint?sha256=${encodeURIComponent(sha256)}`),
   ...certificateImports,
   recoverCertificateDER: certificateBytes.recoverCertificateDER,
   certificateKeyAttestation: (id) => req<CertificateKeyAttestation>(`/api/v1/certificates/${encodeURIComponent(id)}/key-attestation`),

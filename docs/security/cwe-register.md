@@ -2355,7 +2355,7 @@ not this file.
 | `internal/server/decoy_files_container_lab_q6o1_test.go:116` | the lab's own container name (CWE-78) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:148` | kind and kubectl with the lab's own arguments (CWE-78) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:158` | the lab's own cluster (CWE-78) |
-| `internal/server/discovery_certcentral_served_test.go:25` | runs this test executable with fixed arguments and no shell (CWE-78) |
+| `internal/server/discovery_certcentral_served_test.go:26` | runs this test executable with fixed arguments and no shell (CWE-78) |
 | `internal/server/docker_fixture_command_test.go:20` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/server/dod_signer_binary_test.go:85` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/dynamic_secret_access_databases_container_test.go:38` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -4038,7 +4038,7 @@ not this file.
 | `internal/server/codesign_pkcs11_lab_p9_test.go:83` | the lab runner names the local tool images (CWE-78) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:44` | docker with the lab's own arguments and the runner's image (CWE-78) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:148` | kind and kubectl with the lab's own arguments (CWE-78) |
-| `internal/server/discovery_certcentral_served_test.go:25` | runs this test executable with fixed arguments and no shell (CWE-78) |
+| `internal/server/discovery_certcentral_served_test.go:26` | runs this test executable with fixed arguments and no shell (CWE-78) |
 | `internal/server/est_libest_served_tls_policy_test.go:71` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/est_mtls_reenroll_served_test.go:169` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_command_clickhouse_served_test.go:68` | stock curl against this test's owned tunnel (CWE-78) |

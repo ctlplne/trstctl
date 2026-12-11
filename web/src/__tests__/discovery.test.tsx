@@ -1327,8 +1327,13 @@ describe("discovery control-plane surface", () => {
     await user.click(await dialog.findByText("Order 10 · Certificate replaced"));
     expect(dialog.getByText(/Previous certificate 12.*aa11/)).toBeVisible();
     expect(dialog.getByText(/Current certificate 19.*bb22/)).toBeVisible();
+    expect(dialog.getByRole("link", { name: "Open previous certificate" })).toHaveAttribute("href", "/certificates?fingerprint=aa11");
+    expect(dialog.getByRole("link", { name: "Open current certificate" })).toHaveAttribute("href", "/certificates?fingerprint=bb22");
     await user.click(dialog.getByRole("button", { name: "Next orders" }));
     expect(await dialog.findByText("Order 20 · No longer reported by this account")).toBeVisible();
+    await user.click(dialog.getByText("Order 20 · No longer reported by this account"));
+    expect(dialog.getByRole("link", { name: "Open previous certificate" })).toHaveAttribute("href", "/certificates?fingerprint=cc33");
+    expect(dialog.queryByRole("link", { name: "Open current certificate" })).not.toBeInTheDocument();
     expect(apiMock.getDiscoveryRun).toHaveBeenCalledWith("issuer-read", "10");
     await user.click(dialog.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

@@ -11,6 +11,7 @@ const { apiMock } = vi.hoisted(() => ({
     certificatePage: vi.fn(),
     certificateHealth: vi.fn(),
     getCertificate: vi.fn(),
+    getCertificateByFingerprint: vi.fn(),
     ingestCertificate: vi.fn(),
     rogueCertificates: vi.fn(),
     revocationHealth: vi.fn(),
@@ -24,9 +25,9 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: apiMock };
 });
 
-function renderCerts() {
+function renderCerts(path = "/certificates") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <ToastProvider>
         <Certificates />
       </ToastProvider>
@@ -43,11 +44,26 @@ describe("inventory search", () => {
     apiMock.certificatePage.mockReset();
     apiMock.certificateHealth.mockReset();
     apiMock.getCertificate.mockReset();
+    apiMock.getCertificateByFingerprint.mockReset();
     apiMock.ingestCertificate.mockReset();
     apiMock.rogueCertificates.mockReset();
     apiMock.revocationHealth.mockReset();
     apiMock.submitCertificateTransparency.mockReset();
     apiMock.externalCAs.mockReset().mockResolvedValue([]);
+  });
+
+  it("opens the exact public fingerprint from a CA order outside the loaded grid and returns to inventory", async () => {
+    const fingerprint = "ab".repeat(32);
+    apiMock.certificatePage.mockResolvedValue({ items: [] });
+    apiMock.getCertificateByFingerprint.mockResolvedValue({ subject: "CN=account-order.example.test", id: "exact-leaf", fingerprint, status: "active" });
+    const user = userEvent.setup();
+    renderCerts(`/certificates?fingerprint=${fingerprint}`);
+    const dialog = await screen.findByRole("dialog", { name: /certificate details/i });
+    expect(await within(dialog).findByText("CN=account-order.example.test")).toBeVisible();
+    expect(apiMock.getCertificateByFingerprint).toHaveBeenCalledWith(fingerprint);
+    expect(apiMock.getCertificate).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("filters the certificate inventory as you type", async () => {
@@ -393,8 +409,31 @@ describe("certificate inventory gap closure", () => {
         cursor: undefined,
         limit: 20,
         expiringBefore: expect.any(String),
+        expiringFrom: expect.any(String),
       }),
     );
+  });
+
+  it("offers cumulative 30, 60 and 90 day expiry queues and separates already expired records", async () => {
+    apiMock.certificatePage.mockResolvedValue({ items: [] });
+    const user = userEvent.setup();
+    renderCerts();
+    await user.click(await screen.findByRole("button", { name: "Filters" }));
+    for (const days of [30, 60, 90]) {
+      const label = `Next ${days} days`;
+      await user.click(screen.getByRole("button", { name: label }));
+      await waitFor(() => {
+        const bounds = apiMock.certificatePage.mock.lastCall?.[0];
+        expect(Date.parse(bounds.expiringBefore) - Date.parse(bounds.expiringFrom)).toBe(days * 86_400_000);
+      });
+      expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
+    }
+    await user.click(screen.getByRole("button", { name: "Already expired" }));
+    await waitFor(() => {
+      const bounds = apiMock.certificatePage.mock.lastCall?.[0];
+      expect(bounds.expiringFrom).toBeUndefined();
+      expect(Math.abs(Date.parse(bounds.expiringBefore) - Date.now())).toBeLessThan(60_000);
+    });
   });
 
   it("follows the expiry metric into the filtered inventory without retaining retired rows", async () => {

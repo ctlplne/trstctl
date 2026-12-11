@@ -2212,6 +2212,21 @@ describe("certificate inventory contract", () => {
     expect(page.next_cursor).toBe("cursor-2");
   });
 
+  it("sends the inclusive expiry start with the cursor and the deadline", async () => {
+    mockFetch(200, JSON.stringify({ items: [] }));
+    await api.certificatePage({
+      cursor: "page-two",
+      expiringFrom: "2026-06-01T00:00:00Z",
+      expiringBefore: "2026-07-01T00:00:00Z",
+    });
+    const target = new URL(String(vi.mocked(fetch).mock.calls[0][0]), "https://example.test");
+    expect(Object.fromEntries(target.searchParams)).toEqual({
+      cursor: "page-two",
+      expiring_from: "2026-06-01T00:00:00Z",
+      expiring_before: "2026-07-01T00:00:00Z",
+    });
+  });
+
   it("fetches an individual certificate detail by id", async () => {
     mockFetch(
       200,

@@ -64,27 +64,31 @@ import {
   ownerIsReachable,
   teamFacetOptions,
 } from "@/pages/certificates/certificateInventory";
-import { AppQueryProvider, useApiQuery, useHasAppQueryProvider } from "@/lib/query";
+import { AppQueryProvider, useApiQuery, useHasAppQueryProvider, useQueryClient } from "@/lib/query";
 import { useAuth } from "@/auth/AuthProvider";
 import { useCertificateInventory } from "@/pages/certificates/useCertificateInventory";
 import { HealthStat } from "@/pages/certificates/HealthStat";
+import { DAY_MS } from "@/lib/expiry";
 import { RogueCertificatePanel } from "@/pages/certificates/RogueCertificatePanel";
 import { formatNumber as formatNumberPolicy } from "@/i18n/format";
 
-type ExpiryFilter = "all" | "7d" | "30d" | "90d";
+type ExpiryFilter = "all" | "expired" | "7d" | "30d" | "60d" | "90d";
 
-const expiryFilters: Array<{ value: ExpiryFilter; label: string; days?: number }> = [
-  { value: "all", label: translateNow("source.all.a52ace420f") },
-  { value: "7d", label: translateNow("source.7d.bf8cc07ad6"), days: 7 },
-  { value: "30d", label: translateNow("source.7.30d.425b95671a"), days: 30 },
-  { value: "90d", label: translateNow("source.30.90d.f8499e46ac"), days: 90 },
+const expiryFilters: Array<{ value: ExpiryFilter; labelKey: MessageKey; days?: number }> = [
+  { value: "all", labelKey: "source.all.a52ace420f" },
+  { value: "expired", labelKey: "certificates.inventory.alreadyExpired", days: 0 },
+  { value: "7d", labelKey: "source.7d.bf8cc07ad6", days: 7 },
+  { value: "30d", labelKey: "certificates.inventory.withinDays", days: 30 },
+  { value: "60d", labelKey: "certificates.inventory.withinDays", days: 60 },
+  { value: "90d", labelKey: "certificates.inventory.withinDays", days: 90 },
 ];
 
-function expiringBefore(filter: ExpiryFilter): string | undefined {
+function expiryWindow(filter: ExpiryFilter) {
   const days = expiryFilters.find((f) => f.value === filter)?.days;
-  if (!days) return undefined;
-  const cutoff = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-  return cutoff.toISOString();
+  if (days === undefined) return {};
+  const now = Date.now();
+  const expiringBefore = new Date(now + days * DAY_MS).toISOString();
+  return days === 0 ? { expiringBefore } : { expiringBefore, expiringFrom: new Date(now).toISOString() };
 }
 
 function expiryFromSearchParam(value: string | null): ExpiryFilter {
@@ -551,14 +555,22 @@ function CertificateWorkspace() {
   const teamFilter = searchParams.get("team") ?? "all";
   const environmentFilter = searchParams.get("environment") ?? "all";
   const [limit, setLimit] = useState(20);
-  const expiryCutoff = useMemo(() => expiringBefore(expiry), [expiry]);
-  const inventory = useCertificateInventory([user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")], query, limit, expiryCutoff);
+  const expiryBounds = useMemo(() => expiryWindow(expiry), [expiry]);
+  const inventory = useCertificateInventory([user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")], query, limit, expiryBounds);
   const { certificates, loading, loadingMore, hasNextPage, loadNextPage } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
   const [detailID, setDetailID] = useState<string | null>(null);
-  const [detail, setDetail] = useState<Certificate | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<Notice | null>(null);
+  const inspectFingerprint = searchParams.get("fingerprint");
+  const inspectionOpen = Boolean(inspectFingerprint || detailID);
+  const queryClient = useQueryClient();
+  const inspectionKey = ["certificate-inspection", user?.tenant_id, user?.subject, (user?.permissions ?? []).join("|"), inspectFingerprint, detailID];
+  const inspection = useApiQuery(
+    inspectionKey,
+    () => (inspectFingerprint ? api.getCertificateByFingerprint(inspectFingerprint) : api.getCertificate(detailID!)),
+    { enabled: inspectionOpen, retry: false, gcTime: 0 },
+  );
+  const detail = inspection.data;
+  const detailError = inspection.errorValue ? noticeForError(inspection.errorValue, "read certificate detail") : null;
   const [showIngest, setShowIngest] = useState(false);
   const [ingestStep, setIngestStep] = useState(0);
   const [pem, setPem] = useState("");
@@ -732,17 +744,17 @@ function CertificateWorkspace() {
     );
   }
 
-  async function openDetail(c: Certificate) {
-    setDetailID(c.id);
-    setDetail(null);
-    setDetailLoading(true);
-    setDetailError(null);
-    try {
-      setDetail(await api.getCertificate(c.id));
-    } catch (err) {
-      setDetailError(noticeForError(err, "read certificate detail"));
-    } finally {
-      setDetailLoading(false);
+  function closeDetail() {
+    setDetailID(null);
+    if (inspectFingerprint) {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete("fingerprint");
+          return next;
+        },
+        { replace: true },
+      );
     }
   }
 
@@ -1338,7 +1350,7 @@ function CertificateWorkspace() {
                                   expiry === f.value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background"
                                 }`}
                               >
-                                {f.label}
+                                {t(f.labelKey, { days: String(f.days ?? "") })}
                               </button>
                             ))}
                           </div>
@@ -1362,7 +1374,7 @@ function CertificateWorkspace() {
                     columnChooser={columnChooser}
                   />
                 )}
-                onRowOpen={(c) => void openDetail(c)}
+                onRowOpen={(c) => setDetailID(c.id)}
                 rowActionLabel={certificateRowActionLabel}
               />
 
@@ -1468,12 +1480,12 @@ function CertificateWorkspace() {
       </Dialog>
 
       <DetailDrawer
-        open={!!detailID}
+        open={inspectionOpen}
         title={translateNow("source.certificate.details.fccff74faf")}
-        description={detailID ? `Fetched certificate ${detailID}.` : undefined}
-        onClose={() => setDetailID(null)}
+        description={detail ? t("certificates.inventory.inspected", { id: detail.id }) : undefined}
+        onClose={closeDetail}
       >
-        {detailLoading && <LoadingState>{translateNow("source.loading.certificate.details.a52129b338")}</LoadingState>}
+        {inspection.loading && <LoadingState>{translateNow("source.loading.certificate.details.a52129b338")}</LoadingState>}
         {detailError?.kind === "permission" && <PermissionDeniedState>{detailError.message}</PermissionDeniedState>}
         {detailError?.kind === "error" && (
           <ErrorState title={translateNow("source.could.not.load.certificate.details.7999752b96")}>{detailError.message}</ErrorState>
@@ -1611,7 +1623,7 @@ function CertificateWorkspace() {
               ) : null}
               <CertificateRevocationObservations observations={detail.revocation_observations} />
               <CertificateTransparency entries={detail.transparency} />
-              <CertificateBytesRecovery detail={detail} onRecovered={setDetail} />
+              <CertificateBytesRecovery key={detail.id} detail={detail} onRecovered={(updated) => queryClient.setQueryData(inspectionKey, updated)} />
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.source.0e570ca6fa")}</dt>
                 <dd>{detail.source || "-"}</dd>

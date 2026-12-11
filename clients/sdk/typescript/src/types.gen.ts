@@ -3710,6 +3710,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/certificates/by-fingerprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the inventoried certificate that exactly matches the signed leaf's SHA-256 fingerprint in this tenant */
+        get: operations["getCertificateByFingerprint"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/certificates/health": {
         parameters: {
             query?: never;
@@ -41939,6 +41956,8 @@ export interface operations {
                 cursor?: string;
                 /** @description RFC3339; return only certificates expiring before this time */
                 expiring_before?: string;
+                /** @description Inclusive RFC3339 start of the expiry queue. Supply an expiring_before later than this time. Keep both bounds on every page. */
+                expiring_from?: string;
             };
             header?: never;
             path?: never;
@@ -42043,6 +42062,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BulkRevokeResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getCertificateByFingerprint: {
+        parameters: {
+            query: {
+                /** @description 64 hexadecimal digits from the certificate's SHA-256 fingerprint */
+                sha256: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Certificate"];
                 };
             };
             /** @description client error */

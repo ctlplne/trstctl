@@ -4206,6 +4206,20 @@ export const messages = {
     defaultMessage: "{count} certificates loaded",
     description: "Certificate inventory result count when zero or multiple rows are loaded.",
   },
+  "certificates.inventory.alreadyExpired": {
+    defaultMessage: "Already expired",
+    description: "Inventory worklist for active records past their signed expiry.",
+  },
+  "certificates.inventory.withinDays": { defaultMessage: "Next {days} days", description: "Cumulative inventory horizon starting now." },
+  "certificates.inventory.inspected": { defaultMessage: "Inventory record {id}", description: "Identifier of the certificate shown in the detail drawer." },
+  "discovery.account.inspectPrevious": {
+    defaultMessage: "Open previous certificate",
+    description: "Open the exact prior CertCentral order leaf in inventory.",
+  },
+  "discovery.account.inspectCurrent": {
+    defaultMessage: "Open current certificate",
+    description: "Open the exact current CertCentral order leaf in inventory.",
+  },
   "certificates.inventory.filterOne": {
     defaultMessage: "1 active filter",
     description: "Certificate inventory filter disclosure summary when one filter is active.",

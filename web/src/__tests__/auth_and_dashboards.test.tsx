@@ -1208,6 +1208,7 @@ describe("auth + dashboards", () => {
         query: undefined,
         signal: expect.any(AbortSignal),
         expiringBefore: expect.any(String),
+        expiringFrom: expect.any(String),
       }),
     );
     expect(await screen.findByText("CN=soon.example.com")).toBeInTheDocument();

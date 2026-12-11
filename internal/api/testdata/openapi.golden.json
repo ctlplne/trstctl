@@ -83312,6 +83312,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Inclusive RFC3339 start of the expiry queue. Supply an expiring_before later than this time. Keep both bounds on every page.",
+            "in": "query",
+            "name": "expiring_from",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -83496,6 +83504,64 @@
           }
         ],
         "x-trstctl-permission": "identities:write"
+      }
+    },
+    "/api/v1/certificates/by-fingerprint": {
+      "get": {
+        "operationId": "getCertificateByFingerprint",
+        "parameters": [
+          {
+            "description": "64 hexadecimal digits from the certificate's SHA-256 fingerprint",
+            "in": "query",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Certificate"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get the inventoried certificate that exactly matches the signed leaf's SHA-256 fingerprint in this tenant",
+        "x-trstctl-permission": "certs:read"
       }
     },
     "/api/v1/certificates/health": {

@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -235,7 +236,7 @@ func toCertificateHealthDashboard(s store.CertificateHealthSnapshot) certificate
 	out := certificateHealthDashboard{
 		GeneratedAt:   s.GeneratedAt,
 		InventoryPath: "/api/v1/certificates",
-		ExpiringPath:  "/api/v1/certificates?expiring_before=" + s.GeneratedAt.Add(30*24*time.Hour).UTC().Format(time.RFC3339),
+		ExpiringPath:  "/api/v1/certificates?expiring_before=" + s.GeneratedAt.Add(30*24*time.Hour).UTC().Format(time.RFC3339Nano) + "&expiring_from=" + s.GeneratedAt.UTC().Format(time.RFC3339Nano),
 		Summary:       summary,
 	}
 	for _, b := range s.ExpiryBuckets {
@@ -387,6 +388,33 @@ func (a *API) getCertificate(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	a.writeCertificateDetail(w, r, tenantID, c)
+}
+
+func (a *API) getCertificateByFingerprint(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	fingerprint := r.URL.Query().Get("sha256")
+	if len(fingerprint) != 64 {
+		a.writeError(w, errStatus(http.StatusBadRequest, "sha256 must be 64 hexadecimal digits"))
+		return
+	}
+	if _, err := hex.DecodeString(fingerprint); err != nil {
+		a.writeError(w, errStatus(http.StatusBadRequest, "sha256 must be 64 hexadecimal digits"))
+		return
+	}
+	c, err := a.store.GetCertificateByFingerprint(r.Context(), tenantID, strings.ToLower(fingerprint))
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeCertificateDetail(w, r, tenantID, c)
+}
+
+func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, tenantID string, c store.Certificate) {
 	bindings, err := a.store.CertificateIdentityBindings(r.Context(), tenantID, []string{c.ID})
 	if err != nil {
 		a.writeError(w, err)
@@ -449,6 +477,15 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		}
 		expiringBefore = &ts
 	}
+	var expiringFrom *time.Time
+	if s := r.URL.Query().Get("expiring_from"); s != "" {
+		ts, err := time.Parse(time.RFC3339, s)
+		if err != nil || expiringBefore == nil || !ts.Before(*expiringBefore) {
+			a.writeError(w, errStatus(http.StatusBadRequest, "expiring_from must be RFC3339 and earlier than expiring_before"))
+			return
+		}
+		expiringFrom = &ts
+	}
 
 	limit, err := pageLimit(r)
 	if err != nil {
@@ -471,7 +508,7 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		afterNotAfter = na
 	}
 
-	certs, err := a.store.SearchCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringBefore, query)
+	certs, err := a.store.SearchCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query)
 	if err != nil {
 		a.writeError(w, err)
 		return

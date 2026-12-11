@@ -71,6 +71,14 @@ so it includes a JIT record until revocation or retirement even after its validi
 window closes. Issued, manually imported, and discovery-fed active certificates all
 count, including one found on a load balancer after a different CA issued it.
 
+In **Certificates → Inventory → Filters**, choose the next 7, 30, 60 or 90 days.
+Each queue starts now and shows the earliest deadlines first. **Already expired**
+lists active records whose signed deadline has passed. Open a row to review
+its owner, renewal and deployment evidence and available lifecycle action.
+For the same view over the API, send an inclusive `expiring_from` and an
+exclusive `expiring_before` to `GET /api/v1/certificates`. Reuse both timestamps
+with every cursor so the window stays fixed while you page through the estate.
+
 ### Find a certificate across the inventory
 
 Open **Certificates** and use **Search certificates** to find a known credential
@@ -257,7 +265,10 @@ account orders** in the Runs tab. The first complete read under the current
 source configuration establishes the baseline. The next read compares each
 order with the last complete read that finished before this one started.
 Expand an order to see the old and new provider certificate IDs and SHA-256
-fingerprints. An order can disappear from the issued-order list when the
+fingerprints. **Open previous certificate** and **Open current certificate**
+open the respective inventory records by exact SHA-256 fingerprint, including
+when the two certificates have the same subject. Reading the record requires
+`certs:read`. An order can disappear from the issued-order list when the
 credential's visibility or the order's status changes. This observation
 leaves renewal ownership, policy, deployment and revocation unchanged.
 Failed reads and dry runs cannot establish a baseline. Saving a new source

@@ -616,14 +616,14 @@ func (s *Store) GetIssuedCertificateRecovery(ctx context.Context, tenantID, key 
 // returns all certificates ordered by id, keyset on id alone (the plain page rides
 // the primary key). Tenant-scoped under RLS (AN-1).
 func (s *Store) ListCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringBefore *time.Time) ([]Certificate, error) {
-	return s.SearchCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, expiringBefore, "")
+	return s.SearchCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, nil, expiringBefore, "")
 }
 
 // SearchCertificatesPage applies a case-insensitive literal metadata search
 // before keyset pagination, within the same tenant/RLS boundary. Empty search
 // preserves the existing unfiltered and expiry-index query plans. Public
 // certificate material, custody receipts and issuance responses are not searched.
-func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringBefore *time.Time, query string) ([]Certificate, error) {
+func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string) ([]Certificate, error) {
 	query = strings.TrimSpace(query)
 	searchClause := func(position int) string {
 		if query == "" {
@@ -664,9 +664,10 @@ func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID st
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
 				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-				    AND (not_after, id) > ($3, $4)`+searchClause(6)+`
+				    AND not_after >= COALESCE($6::timestamptz, '-infinity'::timestamptz)
+				    AND (not_after, id) > ($3, $4)`+searchClause(7)+`
 				  ORDER BY not_after, certificates.id LIMIT $5`,
-				searchArgs(tenantID, *expiringBefore, *afterNotAfter, afterID, limit)...)
+				searchArgs(tenantID, *expiringBefore, *afterNotAfter, afterID, limit, expiringFrom)...)
 		case expiringBefore != nil:
 			// Expiry-ordered first page: no keyset lower bound yet, just the filter,
 			// ordered by (not_after, id) so it rides the same composite index.
@@ -674,9 +675,10 @@ func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID st
 				`SELECT `+certificateColumns+`
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
-				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'`+searchClause(4)+`
+				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+				    AND not_after >= COALESCE($4::timestamptz, '-infinity'::timestamptz)`+searchClause(5)+`
 				  ORDER BY not_after, certificates.id LIMIT $3`,
-				searchArgs(tenantID, *expiringBefore, limit)...)
+				searchArgs(tenantID, *expiringBefore, limit, expiringFrom)...)
 		default:
 			// Plain page: keyset on id alone, riding the primary key.
 			rows, qerr = tx.Query(ctx,

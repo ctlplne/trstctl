@@ -1293,6 +1293,7 @@ func (a *API) routes() []route {
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
 		{name: "expiring_before", typ: "string", desc: "RFC3339; return only certificates expiring before this time"},
+		{name: "expiring_from", typ: "string", desc: "Inclusive RFC3339 start of the expiry queue. Supply an expiring_before later than this time. Keep both bounds on every page."},
 	}
 	coverageQuery := []param{
 		{name: "class", typ: "string", desc: "return only this asset class"},
@@ -1537,6 +1538,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/identities/{id}/issuance-retry", opID: "retryFirstIssuance", summary: "Grant one audited retry of the exact failed issuance when retained recovery evidence is available", handler: a.retryFirstIssuance, pathParams: idPath, reqSchema: "FirstIssuanceRetryRequest", resSchema: "FirstIssuanceRetry", successCode: "202", mutation: true, perm: authz.CertsIssue},
 		{method: "GET", path: "/api/v1/identities/{id}/deployment-evidence", opID: "getIdentityDeploymentEvidence", summary: "Read the exact certificate and historical receipt of an identity's last completed deployment or rollback", handler: a.getIdentityDeploymentEvidence, pathParams: idPath, resSchema: "IdentityDeploymentEvidence", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/certificates/{id}", opID: "getCertificate", summary: "Get an inventoried certificate", handler: a.getCertificate, pathParams: idPath, resSchema: "Certificate", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/certificates/by-fingerprint", opID: "getCertificateByFingerprint", summary: "Get the inventoried certificate that exactly matches the signed leaf's SHA-256 fingerprint in this tenant", handler: a.getCertificateByFingerprint, query: []param{{name: "sha256", typ: "string", required: true, desc: "64 hexadecimal digits from the certificate's SHA-256 fingerprint"}}, resSchema: "Certificate", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/certificates/{id}/assurance-record", opID: "getCertificateAssuranceRecord", summary: "Get a certificate's signed lifecycle assurance record: every stage with its evidence, and which stages were independently observed", handler: a.getCertificateAssuranceRecord, pathParams: idPath, resSchema: "CertificateAssuranceRecord", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/certificates/{id}/key-attestation", opID: "getCertificateKeyAttestation", summary: "Get a certificate's device-bound custody evidence for offline re-verification", handler: a.getCertificateKeyAttestation, pathParams: idPath, resSchema: "CertificateKeyAttestation", successCode: "200", perm: authz.CertsRead},
 
