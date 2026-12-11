@@ -11,6 +11,22 @@ Existing retained labs keep their stored provider configuration. Edit the
 its CAA issuer domain to `trstctl.partner-lab.example.com` before using the
 served `/directory`; this is a tenant configuration change, not a restart flag.
 
+### Verified local service versions
+
+On December 11, 2026, commit `ebb82e893` deployed Pebble-issued certificates to
+Apache 2.4.71, NGINX 1.30.9, HAProxy 3.4.9-ab5581f, Caddy 2.11.9, Traefik
+3.7.1 and PostgreSQL 16.16 on Linux ARM64. Each service completed two requested
+renewals and two requested rollbacks on the same binding. A TLS client checked
+the renewed leaf and the restored predecessor after each operation. PostgreSQL
+negotiated TLS through its SSLRequest message.
+
+The [receipts](../../../docs/evidence/partner-lab-2026-12-11-linux-arm64.json) record the CA root, target
+versions, certificate fingerprints, delivery and rollback IDs, and certificates
+also observed by a separate OpenSSL client on the host. The test used an explicit
+operator request for each renewal and rollback. Timer-driven renewal, recovery
+after a failed deployment, commercial CAs and appliance firmware need separate
+qualification.
+
 ### Retained-lab DNS update
 
 Fresh labs register the Pebble DNS webhook automatically. It listens at

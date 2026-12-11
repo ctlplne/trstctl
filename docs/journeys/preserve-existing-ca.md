@@ -21,6 +21,14 @@ which authority issued it and never silently falls back to its built-in signer.
 This is the default CA-agnostic journey. Use it when changing the authority would be
 unnecessary, politically difficult, contractually prohibited, or unsafe.
 
+For a worked example, the Linux ARM64 lab registered a separate Pebble ACME
+CA and used it to deploy, renew and roll back certificates on six services.
+Each renewal produced a different certificate fingerprint. After each rollback
+a TLS client read the previous fingerprint from the running service.
+The [versioned results](../evidence/partner-lab-2026-12-11-linux-arm64.json)
+include two cycles per target. Follow the [lab instructions](https://github.com/ctlplne/trstctl/blob/ebb82e893e2581361d1a2f19d4fbbb02c80dfbe4/deploy/demo/lab/README.md)
+to repeat the exercise before testing your own CA and target versions.
+
 ## The trust boundary
 
 There are two different administrative jobs:

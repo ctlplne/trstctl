@@ -1,0 +1,196 @@
+{
+  "candidate_commit": "ebb82e893e2581361d1a2f19d4fbbb02c80dfbe4",
+  "platform": "Docker Linux arm64 on macOS arm64",
+  "issuer": "local-pebble",
+  "pebble_version": "2.10.1",
+  "ca_root_sha256": "551c33595d32d630513c3418c67721635233e6f108b2bc6b7bfebe396be09ff4",
+  "renewal_trigger": "operator request",
+  "rollback_trigger": "operator request",
+  "passes": [
+    {
+      "started_at": "2026-12-11T07:41:37.383Z",
+      "finished_at": "2026-12-11T07:43:37.753Z",
+      "tls_discovery_targets_found": 5,
+      "notification_sink_before": 44,
+      "notification_sink_after": 45
+    },
+    {
+      "started_at": "2026-12-11T07:43:39.526Z",
+      "finished_at": "2026-12-11T07:44:22.911Z",
+      "tls_discovery_targets_found": 5,
+      "notification_sink_before": 45,
+      "notification_sink_after": 46
+    }
+  ],
+  "targets": [
+    {
+      "service": "apache",
+      "version": "2.4.71",
+      "hostname": "",
+      "target_id": "9e09b98b-ef06-4d4c-8638-13f52547d385",
+      "identity_id": "d4ee1151-b759-4ce3-8b3f-7c924b5169cc",
+      "baseline_sha256": "88bdf375f2792de4f6c528f9b4c451611d0274065c555dd3289a8b87abd1ba16",
+      "initial_served_sha256": "3b79e6c3d845283e90055d1894025d8bacddaca21d875369d7edf14f05d16805",
+      "initial_delivery_id": "af6bf2c4-78bd-55f6-9a88-ced898db444b",
+      "cycles": [
+        {
+          "renewal_delivery_id": "85a8160a-ed3e-5a54-ba36-44060a70d7ee",
+          "renewed_sha256": "da755cb92824abfc1056003a0df12f7bd6160b871bf313489ebaaf6c3774aa01",
+          "rollback_receipt_id": "a020317d-b884-4c96-8023-683fbaa85308",
+          "restored_sha256": "3b79e6c3d845283e90055d1894025d8bacddaca21d875369d7edf14f05d16805"
+        },
+        {
+          "renewal_delivery_id": "700259d1-3019-54a4-b788-b2454697dc2d",
+          "renewed_sha256": "6d961d74d58991f0aff340344ba115c7f33fc0be546a29def95cccb1f70e6313",
+          "rollback_receipt_id": "8f73ff9a-8927-4c50-bf3a-9fb535b0b3dc",
+          "restored_sha256": "3b79e6c3d845283e90055d1894025d8bacddaca21d875369d7edf14f05d16805"
+        }
+      ],
+      "host_openssl_trusted_sha256": [
+        "3b79e6c3d845283e90055d1894025d8bacddaca21d875369d7edf14f05d16805",
+        "6d961d74d58991f0aff340344ba115c7f33fc0be546a29def95cccb1f70e6313"
+      ]
+    },
+    {
+      "service": "nginx",
+      "version": "1.30.9",
+      "hostname": "",
+      "target_id": "112548a9-fa16-455c-802f-17d8d8a36415",
+      "identity_id": "a3a3b538-074a-4388-b46e-ef8a3b035dc1",
+      "baseline_sha256": "6d56a14889380575d31c279f20e63b14b44cab5804e165a76bb00cb5671d51bc",
+      "initial_served_sha256": "d9c343663d65620ea25986131cb51d1c882e9ce372e49efef39643eb1b044a31",
+      "initial_delivery_id": "eef356b4-cf15-5f8e-9f16-22a01f14f685",
+      "cycles": [
+        {
+          "renewal_delivery_id": "5ffb6924-d629-519a-8992-3e037a3b6d5e",
+          "renewed_sha256": "3b132e4032a65c77585d53a36bb9b613bee98022e4182b470b8f8cb2c337183a",
+          "rollback_receipt_id": "60bab99a-70e3-48a5-8b8c-36a0e1dc6203",
+          "restored_sha256": "d9c343663d65620ea25986131cb51d1c882e9ce372e49efef39643eb1b044a31"
+        },
+        {
+          "renewal_delivery_id": "c6a4bebe-8804-5f43-9f29-974c8f9cd54d",
+          "renewed_sha256": "a301678239131738ea1acf1d97d83b43fdffdb3a10e6794c11268685936720c7",
+          "rollback_receipt_id": "f212e69b-e756-4658-b835-ceedf7afcaa5",
+          "restored_sha256": "d9c343663d65620ea25986131cb51d1c882e9ce372e49efef39643eb1b044a31"
+        }
+      ],
+      "host_openssl_trusted_sha256": [
+        "3b132e4032a65c77585d53a36bb9b613bee98022e4182b470b8f8cb2c337183a",
+        "a301678239131738ea1acf1d97d83b43fdffdb3a10e6794c11268685936720c7",
+        "d9c343663d65620ea25986131cb51d1c882e9ce372e49efef39643eb1b044a31"
+      ]
+    },
+    {
+      "service": "haproxy",
+      "version": "3.4.9-ab5581f",
+      "hostname": "",
+      "target_id": "fc2cce51-2a86-4110-b8c5-2f21c3ec66f5",
+      "identity_id": "32cc63f5-1edd-45e0-a9b1-860c5f1b07f6",
+      "baseline_sha256": "06027c4d333f912137dbec0373463363db6ea9f7419d1c94ade8f64feba09f78",
+      "initial_served_sha256": "bd379fc9423623fba215cac129909881aabba15d3dc2bac32d815b3952336993",
+      "initial_delivery_id": "aef04a55-692b-5d49-8ae0-7658f98272dc",
+      "cycles": [
+        {
+          "renewal_delivery_id": "72ab0309-9922-56f7-bee3-7556f3c78598",
+          "renewed_sha256": "75831cf276813bcadf57bc25a9b82516b9a839922fecb0ba656b471ca354dda7",
+          "rollback_receipt_id": "9ac20dcc-6976-4388-bee1-80cb10fe8b28",
+          "restored_sha256": "bd379fc9423623fba215cac129909881aabba15d3dc2bac32d815b3952336993"
+        },
+        {
+          "renewal_delivery_id": "29f73347-4427-556b-8d08-910b86e6daac",
+          "renewed_sha256": "125214f5837116f0424d7a78609dab9cfe957c9f1788c0ac391292028ad452e3",
+          "rollback_receipt_id": "6e44956b-cc62-4fff-aff0-37d355da8c30",
+          "restored_sha256": "bd379fc9423623fba215cac129909881aabba15d3dc2bac32d815b3952336993"
+        }
+      ],
+      "host_openssl_trusted_sha256": [
+        "125214f5837116f0424d7a78609dab9cfe957c9f1788c0ac391292028ad452e3",
+        "bd379fc9423623fba215cac129909881aabba15d3dc2bac32d815b3952336993"
+      ]
+    },
+    {
+      "service": "caddy",
+      "version": "2.11.9",
+      "hostname": "",
+      "target_id": "40fba81d-a505-42cb-b793-262bf29128fe",
+      "identity_id": "1392954c-7550-4ae3-a2e3-86bcb7ca8639",
+      "baseline_sha256": "74ede8ca5376b3f67c2a9518dd09c91275a53f7195f7eea2586306d8c46ed4a5",
+      "initial_served_sha256": "00f7e9ce1004a78d49b0df05bc8692918a4b8dc7ce1d795a386618c3fc1d22d0",
+      "initial_delivery_id": "94dfa135-fff8-5d54-901b-d6603b66f1ce",
+      "cycles": [
+        {
+          "renewal_delivery_id": "f85f58bc-be24-5f83-8cdd-5e2cd5269d98",
+          "renewed_sha256": "b7e25f379761fb2a7cd9af097b0b75ee3e77d831559c0ff4cc8f7ef55611e178",
+          "rollback_receipt_id": "a32b7aec-2ccc-447b-9343-2a9805411f60",
+          "restored_sha256": "00f7e9ce1004a78d49b0df05bc8692918a4b8dc7ce1d795a386618c3fc1d22d0"
+        },
+        {
+          "renewal_delivery_id": "197775f6-7740-5cee-8113-25e7b1e8b9d6",
+          "renewed_sha256": "5d9bec362f606ecbfcc2fdaf2d749329ad9bb04146ee78f341bf01680e6c7178",
+          "rollback_receipt_id": "5a17c615-6a0a-4c41-b954-cfb4e8a81a63",
+          "restored_sha256": "00f7e9ce1004a78d49b0df05bc8692918a4b8dc7ce1d795a386618c3fc1d22d0"
+        }
+      ],
+      "host_openssl_trusted_sha256": [
+        "00f7e9ce1004a78d49b0df05bc8692918a4b8dc7ce1d795a386618c3fc1d22d0"
+      ]
+    },
+    {
+      "service": "traefik",
+      "version": "3.7.1",
+      "hostname": "",
+      "target_id": "b84738d1-3d94-4031-ad0e-4d99c79c4fdc",
+      "identity_id": "16ae0e64-e9d2-41c1-ac46-c55322749302",
+      "baseline_sha256": "b1dc8a3255b08178f2fe789dc6222ef329839dd09b9c02995942d52ca0985ac9",
+      "initial_served_sha256": "b696f8adaee7f9dd56d11e155d2bb831a21c6fdb03121b9e2687ffce4f9b15b5",
+      "initial_delivery_id": "7802f0f8-0247-52b9-b632-19d7716c91fe",
+      "cycles": [
+        {
+          "renewal_delivery_id": "55d80afb-9b9f-5080-99f0-40709c7f340d",
+          "renewed_sha256": "48d30cdc9a9d02bbc00c64d1fd71aa0618c41f621da77a132a613ca9fc960832",
+          "rollback_receipt_id": "996687cf-6aa3-4d35-82b7-68a190773012",
+          "restored_sha256": "b696f8adaee7f9dd56d11e155d2bb831a21c6fdb03121b9e2687ffce4f9b15b5"
+        },
+        {
+          "renewal_delivery_id": "5fa4e8c0-db40-56bd-b373-789678a8e039",
+          "renewed_sha256": "e880450a7d9b785bacf8c94c71de850121218ba7df6a49c7b8fe82073df13288",
+          "rollback_receipt_id": "faac687c-b3ea-41c7-8af1-806cb94beca5",
+          "restored_sha256": "b696f8adaee7f9dd56d11e155d2bb831a21c6fdb03121b9e2687ffce4f9b15b5"
+        }
+      ],
+      "host_openssl_trusted_sha256": [
+        "48d30cdc9a9d02bbc00c64d1fd71aa0618c41f621da77a132a613ca9fc960832",
+        "b696f8adaee7f9dd56d11e155d2bb831a21c6fdb03121b9e2687ffce4f9b15b5",
+        "e880450a7d9b785bacf8c94c71de850121218ba7df6a49c7b8fe82073df13288"
+      ]
+    },
+    {
+      "service": "postgresql",
+      "version": "16.16",
+      "hostname": "",
+      "target_id": "40e113ca-a9ad-403d-84db-15958c7125e5",
+      "identity_id": "59fc668b-c654-4d57-b7b3-c1699cbf8ef2",
+      "baseline_sha256": "776af9ab8937e4109f0e65f63b1db7a3ec80d712d80de8baaaafcd6f0b5f31f8",
+      "initial_served_sha256": "06e29050cbfa9cbbbe30bc084dd454a83f2ee0f368876fa42f4a1cee7d9e2451",
+      "initial_delivery_id": "d75121f3-baf7-51fe-b4a7-1a9c514f0a1c",
+      "cycles": [
+        {
+          "renewal_delivery_id": "8d1be7aa-be4e-51e1-8f91-7270c0e7529a",
+          "renewed_sha256": "1c97322d841cb73ea69a0ca514b6537f95e59a6263d5fb4e754f921d97483b89",
+          "rollback_receipt_id": "47b1803b-b6a1-47bd-90d8-ae977f146053",
+          "restored_sha256": "06e29050cbfa9cbbbe30bc084dd454a83f2ee0f368876fa42f4a1cee7d9e2451"
+        },
+        {
+          "renewal_delivery_id": "357516fa-7bc7-5b3a-a301-4e6bcf3f2c92",
+          "renewed_sha256": "7e59fc6bab63b5c9aeac8827c86b70da761d9a81031c97f117755680f415e14c",
+          "rollback_receipt_id": "55ed78e8-f299-4870-82ab-649ba95aea53",
+          "restored_sha256": "06e29050cbfa9cbbbe30bc084dd454a83f2ee0f368876fa42f4a1cee7d9e2451"
+        }
+      ],
+      "host_openssl_trusted_sha256": [
+        "06e29050cbfa9cbbbe30bc084dd454a83f2ee0f368876fa42f4a1cee7d9e2451"
+      ]
+    }
+  ],
+  "verification": "A TLS client checked the hostname, CA and served leaf against the delivery receipt after each change. PostgreSQL used SSLRequest before TLS. The independent host OpenSSL column lists the trusted certificates captured by periodic sampling."
+}
