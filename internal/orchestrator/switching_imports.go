@@ -39,19 +39,23 @@ func SwitchingImportID(tenantID, command string) string {
 }
 
 func (o *Orchestrator) emitSwitching(ctx context.Context, tenantID, eventID, eventType string, payload any) error {
+	return o.emitSwitchingVersion(ctx, tenantID, eventID, eventType, 1, payload)
+}
+
+func (o *Orchestrator) emitSwitchingVersion(ctx context.Context, tenantID, eventID, eventType string, version int, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	if eventID == "" {
-		_, err = o.emit(ctx, eventType, tenantID, data)
+		_, err = o.emitVersioned(ctx, eventType, tenantID, version, data)
 		return err
 	}
-	ev, err := o.emitPrepared(ctx, events.Event{ID: eventID, Type: eventType, TenantID: tenantID, Data: data})
+	ev, err := o.emitPrepared(ctx, events.Event{ID: eventID, Type: eventType, TenantID: tenantID, SchemaVersion: version, Data: data})
 	if err != nil {
 		return err
 	}
-	if ev.ID != eventID || ev.Type != eventType || !bytes.Equal(ev.Data, data) {
+	if ev.ID != eventID || ev.Type != eventType || ev.TenantID != tenantID || ev.SchemaVersion != version || !bytes.Equal(ev.Data, data) {
 		return fmt.Errorf("%w: switching import event %s differs from the recorded one", store.ErrIdempotencyConflict, eventID)
 	}
 	return nil

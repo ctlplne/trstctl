@@ -19,6 +19,23 @@ import (
 // ErrSwitchingWaveNotFound is a wave this tenant does not have.
 var ErrSwitchingWaveNotFound = errors.New("store: switching wave not found")
 
+// WithSwitchingWaveLock serializes cutover and rollback within one tenant.
+// Different imports can share a target. A competing writer gets a retryable
+// error before reading a half-applied move or occupying a request connection.
+func (s *Store) WithSwitchingWaveLock(ctx context.Context, tenantID string, fn func() error) error {
+	return pgx.BeginFunc(ctx, s.lockSessionPool(ctx), func(tx pgx.Tx) error {
+		var acquired bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`,
+			"switching-wave:"+tenantID).Scan(&acquired); err != nil {
+			return err
+		}
+		if !acquired {
+			return ErrResourceAdmissionBusy
+		}
+		return fn()
+	})
+}
+
 // SwitchingWave is one renewal wave.
 type SwitchingWave struct {
 	ID             string
@@ -26,6 +43,7 @@ type SwitchingWave struct {
 	Name           string
 	Status         string
 	IssuerID       string
+	Authority      SwitchingWaveAuthority
 	PreviewDigest  string
 	RowsTotal      int
 	CreatedBy      string
@@ -33,6 +51,12 @@ type SwitchingWave struct {
 	RolledBackAt   *time.Time
 	RolledBackBy   string
 	RollbackReason string
+}
+
+// SwitchingWaveAuthority names the configured signer chosen at cutover.
+type SwitchingWaveAuthority struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
 }
 
 // SwitchingWaveRow is one row a wave moved to trstctl.
@@ -56,11 +80,11 @@ func (s *Store) ApplySwitchingWaveCutOverTx(ctx context.Context, tx pgx.Tx, tena
 	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO switching_waves (tenant_id, id, import_id, name, status, issuer_id, preview_digest, rows_total,
-		                             created_by, created_at, event_sequence)
-		VALUES ($1, $2, $3, $4, 'cut_over', $5, $6, $7, $8, $9, $10)
+		                             created_by, created_at, event_sequence, authority_source, authority_id)
+		VALUES ($1, $2, $3, $4, 'cut_over', $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (tenant_id, id) DO NOTHING`,
 		tenantID, wave.ID, wave.ImportID, wave.Name, wave.IssuerID, wave.PreviewDigest, len(rows), wave.CreatedBy,
-		wave.CreatedAt.UTC(), seq)
+		wave.CreatedAt.UTC(), seq, wave.Authority.Source, wave.Authority.ID)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -124,12 +148,12 @@ func (s *Store) IdentitiesWithIssuanceOrRenewalInFlight(ctx context.Context, ten
 }
 
 const switchingWaveColumns = `id::text, import_id::text, name, status, issuer_id, preview_digest, rows_total,
-	created_by, created_at, rolled_back_at, rolled_back_by, rollback_reason`
+	created_by, created_at, rolled_back_at, rolled_back_by, rollback_reason, authority_source, authority_id`
 
 func scanSwitchingWave(row pgx.Row) (SwitchingWave, error) {
 	var w SwitchingWave
 	err := row.Scan(&w.ID, &w.ImportID, &w.Name, &w.Status, &w.IssuerID, &w.PreviewDigest, &w.RowsTotal, &w.CreatedBy,
-		&w.CreatedAt, &w.RolledBackAt, &w.RolledBackBy, &w.RollbackReason)
+		&w.CreatedAt, &w.RolledBackAt, &w.RolledBackBy, &w.RollbackReason, &w.Authority.Source, &w.Authority.ID)
 	return w, err
 }
 

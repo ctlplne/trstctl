@@ -62672,6 +62672,9 @@
           "import_id": {
             "type": "string"
           },
+          "issuer": {
+            "$ref": "#/components/schemas/EndpointIssuer"
+          },
           "issuer_id": {
             "type": "string"
           },
@@ -62779,6 +62782,9 @@
                 },
                 "import_id": {
                   "type": "string"
+                },
+                "issuer": {
+                  "$ref": "#/components/schemas/EndpointIssuer"
                 },
                 "issuer_id": {
                   "type": "string"
@@ -62904,6 +62910,9 @@
           "import_id": {
             "type": "string"
           },
+          "issuer": {
+            "$ref": "#/components/schemas/EndpointIssuer"
+          },
           "issuer_id": {
             "type": "string"
           },
@@ -63012,6 +63021,9 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "issuer": {
+            "$ref": "#/components/schemas/EndpointIssuer"
           },
           "issuer_id": {
             "type": "string"

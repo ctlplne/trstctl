@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Renewal waves of a switching import (A265). A row moved to trstctl gets the
@@ -28,8 +29,13 @@ func SwitchingWaveID(tenantID, importID, command string) string {
 }
 
 // RecordSwitchingWaveCutOver records a wave and the identity of each row.
-func (o *Orchestrator) RecordSwitchingWaveCutOver(ctx context.Context, tenantID string, wave projections.SwitchingWaveCutOver) error {
-	return o.emitSwitching(ctx, tenantID, switchingEventID(wave.WaveID, "cut_over"), projections.EventSwitchingWaveCutOver, wave)
+func (o *Orchestrator) RecordSwitchingWaveCutOver(ctx context.Context, tenantID string, wave projections.SwitchingWaveCutOver, authority *store.SwitchingWaveAuthority) error {
+	id := switchingEventID(wave.WaveID, "cut_over")
+	if authority == nil {
+		return o.emitSwitching(ctx, tenantID, id, projections.EventSwitchingWaveCutOver, wave)
+	}
+	return o.emitSwitchingVersion(ctx, tenantID, id, projections.EventSwitchingWaveCutOver, projections.SwitchingWaveAuthorityVersion,
+		projections.SwitchingWaveCutOverAtAuthority{SwitchingWaveCutOver: wave, Authority: *authority})
 }
 
 // RecordSwitchingWaveRolledBack records that a wave's rows are watch-only again.

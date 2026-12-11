@@ -18289,6 +18289,7 @@ SwitchingWave = TypedDict(
         'created_by': str,
         'id': str,
         'import_id': str,
+        'issuer': dict[str, Any],
         'issuer_id': str,
         'name': str,
         'preview_digest': str,
@@ -18316,6 +18317,7 @@ SwitchingWavePreview = TypedDict(
         'digest': str,
         'excluded': list[dict[str, Any]],
         'import_id': str,
+        'issuer': dict[str, Any],
         'issuer_id': str,
         'name': str,
         'rows': list[dict[str, Any]],
@@ -18328,6 +18330,7 @@ SwitchingWaveRequest = TypedDict(
     'SwitchingWaveRequest',
     {
         'assignments': list[dict[str, Any]],
+        'issuer': dict[str, Any],
         'issuer_id': str,
         'name': str,
         'preview_digest': str,

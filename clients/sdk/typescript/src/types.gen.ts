@@ -29926,6 +29926,7 @@ export interface components {
             created_by: string;
             id: string;
             import_id: string;
+            issuer?: components["schemas"]["EndpointIssuer"];
             issuer_id?: string;
             name: string;
             preview_digest: string;
@@ -29955,6 +29956,7 @@ export interface components {
                 created_by: string;
                 id: string;
                 import_id: string;
+                issuer?: components["schemas"]["EndpointIssuer"];
                 issuer_id?: string;
                 name: string;
                 preview_digest: string;
@@ -29985,6 +29987,7 @@ export interface components {
                 row_number: number;
             }[];
             import_id: string;
+            issuer?: components["schemas"]["EndpointIssuer"];
             issuer_id?: string;
             name: string;
             rows: {
@@ -30011,6 +30014,7 @@ export interface components {
                 row_number: number;
                 target_id: string;
             }[];
+            issuer?: components["schemas"]["EndpointIssuer"];
             issuer_id?: string;
             name: string;
             preview_digest?: string;

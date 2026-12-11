@@ -357,6 +357,21 @@ func TestServedSwitchingWaveA265(t *testing.T) {
 	}
 
 	// A later wave moves row 1 again with the same identity and resumes it.
+	// An explicit issuer on a retry must agree with the retained identity.
+	otherIssuer := servedCreateID(t, h, admin, "a265-other-issuer-"+salt, "/api/v1/issuers",
+		map[string]any{"kind": "x509_ca", "name": "second-issuer-" + salt, "chain": []string{string(h.caPEM)}, "internal": false})
+	var conflict planView
+	changedIssuer := map[string]any{"name": "review other issuer", "issuer_id": otherIssuer, "assignments": assign(1, 1)}
+	if err := json.Unmarshal(call(http.MethodPost, wavesPath+"/preview", "", changedIssuer, http.StatusOK), &conflict); err != nil {
+		t.Fatal(err)
+	}
+	if len(conflict.Rows) != 0 || len(conflict.StopRenewing) != 0 || len(conflict.Excluded) != 1 ||
+		conflict.Excluded[0].Row != 1 || !strings.Contains(conflict.Excluded[0].Reason, "issuer") {
+		t.Fatalf("a different issuer was selected for an existing identity: %+v", conflict)
+	}
+	changedIssuer["preview_digest"] = conflict.Digest
+	call(http.MethodPost, wavesPath, "a265-no-alternate-"+salt, changedIssuer, http.StatusBadRequest)
+
 	var replan planView
 	if err := json.Unmarshal(call(http.MethodPost, wavesPath+"/preview", "", map[string]any{"name": "edge wave again",
 		"assignments": assign(1, 1, 4, 1)}, http.StatusOK), &replan); err != nil {

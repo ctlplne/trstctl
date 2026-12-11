@@ -2027,6 +2027,19 @@ withdraws its queued deploys, pauses each identity's renewal on its target and
 returns the rows to watch-only; the receipt lists what trstctl issued. A later
 wave that moves the row again finds the same identity and resumes it.
 
+To keep an existing signing authority, include its source and configured ID in
+the wave file, for example `"issuer": {"source": "external", "id": "orders-ca"}`.
+Review the selected authority and each included row before submitting the
+preview digest. The new identity retains that authority for later renewals.
+The older `issuer_id` field names an inventory record. Supply one of these
+fields per request. On a resumed row, a selection that conflicts with the
+retained identity excludes the row. Keep its previous renewal in place.
+
+If the server stops during a cutover, resend the same file and idempotency
+key. The server checks the reviewed rows, owner, destination and CA again
+before finishing the move. Rolling the wave back also releases rows whose
+identities were never created. A later move needs a fresh preview and key.
+
 ```bash
 trstctl-cli switching waves preview <import-id> -f wave.json   # {"name": "...", "assignments": [{"row_number": 2, "target_id": "..."}]}
 trstctl-cli switching waves cut-over <import-id> -f wave.json  # the same file with "preview_digest"
