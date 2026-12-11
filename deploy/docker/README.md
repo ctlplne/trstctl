@@ -7,6 +7,7 @@ Need a populated live-demo environment instead? Use
 [`deploy/demo`](../demo/README.md):
 
 ```bash
+sh scripts/check-compose.sh && \
 docker compose -f deploy/demo/docker-compose.yml up -d --build
 ```
 
@@ -18,6 +19,7 @@ PostgreSQL/NATS wiring without demo fixtures.
 ## Evaluate with Docker Compose
 
 ```bash
+sh scripts/check-compose.sh && \
 docker compose -f deploy/docker/docker-compose.yml up -d --build --wait --wait-timeout 180
 ```
 

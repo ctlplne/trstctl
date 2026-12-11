@@ -257,29 +257,25 @@ the architecture linter in CI.
 
 For a release with binary assets, [download and verify the standalone bundle](docs/install.md#download-the-standalone-bundle). It contains the control plane, signer, agent, and CLI for Linux or macOS. A release page showing only GitHub’s source archives requires a source build.
 
-Building from source requires Go 1.26.12+, Node 22+ (for the web UI), and Docker (for the evaluation stack).
+To issue your own first certificate with Docker Compose, clone the repository and start the blank evaluation. Docker builds the binaries and console inside containers. The control plane, PostgreSQL and NATS run together on your workstation.
 
 ```bash
 git clone https://github.com/ctlplne/trstctl
 cd trstctl
 
-make build    # control plane, signer, agent, operator, and CLI -> ./bin
-make web      # build the React UI into the binary's embed
-make test     # unit + property + embedded-PostgreSQL/NATS integration tests
-make lint     # full lint: gofmt, vet, architecture, golangci-lint, actionlint
-make lint-partial # explicit local subset when optional lint tools are absent
+sh scripts/check-compose.sh && \
+docker compose -f deploy/docker/docker-compose.yml up --build
 ```
 
-Choose the blank evaluation to issue your own first certificate. The seeded demo uses a bundled Provider evaluation license and sample data so you can explore the commercial features. The two stacks can run side by side. [Compare editions](docs/editions.md)
+Follow the guide to trust the local HTTPS certificate, sign in at `https://localhost:8443`, and issue your first certificate. [Getting started](docs/getting-started.md)
+
+For a populated demo, use the command below from the same checkout. The seeded demo uses a bundled Provider evaluation license and sample data so you can explore the commercial features. The two stacks can run side by side. [Compare editions](docs/editions.md)
 
 ```bash
 # Pre-populated click-through demo: local SSO, seeded data, UI at https://127.0.0.1:9443
 # Choose Continue with SSO and enter the operator ID eval-admin.
+sh scripts/check-compose.sh && \
 docker compose -f deploy/demo/docker-compose.yml up --build
-
-# Blank eval stack: PostgreSQL, NATS, control plane at https://localhost:8443 —
-# the recommended path; same external-datastore wiring as production.
-docker compose -f deploy/docker/docker-compose.yml up --build
 ```
 
 The seeded demo generates its password on your machine. Read the operator credentials privately with the installation-host command in the [demo sign-in guide](deploy/demo/README.md). The agent-backed standalone demo has its own [startup instructions](docs/getting-started.md#try-the-standalone-server-with-a-host-agent).
@@ -299,6 +295,8 @@ and embedded NATS: on first use it downloads the pinned PostgreSQL runtime,
 verifies it against
 `deploy/supply-chain/embedded-postgres.json` (`linux-amd64`, `linux-arm64v8`,
 `darwin-arm64v8`), and fails closed on an unpinned host archive.
+
+For a native source build, install Go 1.26.12+ and run `make build`. It places the control plane, signer, agent and CLI in `./bin`. To change the embedded console, install Node 22–26 and npm 10+, run `make web`, then rebuild the binaries. Developers can run `make test` and `make lint` from the checkout.
 
 The control plane is serving about two minutes later; issuance itself is
 sub-second — the end-to-end integration test mints a certificate into

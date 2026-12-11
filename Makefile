@@ -84,11 +84,11 @@ ACTIONLINT_VERSION ?= v1.7.7
 # Supply-chain tooling, pinned so the vulnerability gate and SBOM are deterministic.
 GOVULNCHECK_VERSION ?= v1.6.0
 CYCLONEDX_GOMOD_VERSION ?= v1.10.0
-GO_ENV_GOBIN := $(shell $(GO) env GOBIN)
-GO_ENV_GOPATH := $(shell $(GO) env GOPATH)
+GO_ENV_GOBIN = $(shell $(GO) env GOBIN)
+GO_ENV_GOPATH = $(shell $(GO) env GOPATH)
 GO_TOOL_BIN ?= $(if $(GO_ENV_GOBIN),$(GO_ENV_GOBIN),$(GO_ENV_GOPATH)/bin)
-GOVULNCHECK := $(GO_TOOL_BIN)/govulncheck
-CYCLONEDX_GOMOD := $(GO_TOOL_BIN)/cyclonedx-gomod
+GOVULNCHECK = $(GO_TOOL_BIN)/govulncheck
+CYCLONEDX_GOMOD = $(GO_TOOL_BIN)/cyclonedx-gomod
 WEB_NPM ?= npm --prefix web
 FEATURE_PARITY_REPORT_OUT ?= bin/frontend-parity-control-panel.html
 FEATURE_PARITY_CANDIDATE ?= $(shell git rev-parse HEAD)
@@ -142,6 +142,10 @@ help: ## Show this help
 
 .PHONY: build
 build: ## Build all binaries into ./bin
+	@command -v "$(firstword $(GO))" >/dev/null || { \
+		version=$$(awk '/^toolchain / {sub(/^go/, "", $$2); print $$2}' go.mod); \
+		echo "Building from source requires Go $$version or later. Install Go from https://go.dev/dl/ and retry make build. For a prebuilt binary, see docs/install.md." >&2; exit 1; \
+	}
 	@mkdir -p $(BIN_DIR)
 	@set -e; for cmd in $(CMDS); do \
 		echo ">> build $$cmd"; \
@@ -967,6 +971,7 @@ sdk-install-check: ## A250: build the SDK packages, serve them as local registri
 
 .PHONY: docker-context-check
 docker-context-check: ## Prove ignored caches/secrets cannot enter any Docker build stage
+	$(if $(filter yes,$(check_compose)),@sh scripts/check-compose.sh)
 	./scripts/ci/docker-context-audit.sh
 
 .PHONY: image
@@ -1001,6 +1006,7 @@ agent-pkcs11-image: ## Build the cgo agent image that inventories PKCS#11 tokens
 		-t trstctl-agent-pkcs11:$(VERSION) .
 
 .PHONY: compose-up
+compose-up: check_compose := yes
 compose-up: docker-context-check ## Bring up the evaluation stack (Postgres + NATS + trstctl)
 	docker compose -f deploy/docker/docker-compose.yml up --build
 

@@ -25,7 +25,8 @@ the optional agent-install step.
 To explore sample data and the features enabled by the bundled Provider evaluation license, start the seeded demo from the repository root. Its operator ID is `eval-admin`. Use **Continue with SSO** and enter the generated password. The commands below start the demo and read its operator credentials from a private volume. Run them in a private terminal on the installation host.
 
 ```bash
-docker compose -f deploy/demo/docker-compose.yml up -d --build
+sh scripts/check-compose.sh && \
+docker compose -f deploy/demo/docker-compose.yml up -d --build && \
 docker compose -f deploy/demo/docker-compose.yml run --rm --no-deps \
   --entrypoint cat oidc-keys /demo-oidc-credentials/operator-credentials.json
 ```
@@ -83,6 +84,7 @@ if test -n "$(git status --porcelain --untracked-files=normal)"; then
   export TRSTCTL_BUILD_COMMIT="${TRSTCTL_BUILD_COMMIT}-dirty"
 fi
 export TRSTCTL_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+sh scripts/check-compose.sh && \
 docker compose -f deploy/docker/docker-compose.yml up --build --detach --wait --wait-timeout 180
 ```
 

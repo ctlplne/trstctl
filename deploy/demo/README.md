@@ -7,6 +7,7 @@ sources), the web/API server, and a seed job that creates realistic demo data
 through served HTTPS APIs.
 
 ```bash
+sh scripts/check-compose.sh && \
 docker compose -f deploy/demo/docker-compose.yml up -d --build
 ```
 
