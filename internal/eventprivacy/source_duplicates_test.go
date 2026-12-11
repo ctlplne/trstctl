@@ -3,16 +3,17 @@
 package eventprivacy_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
 )
 
 func TestSourceLifetimeHistoricalDuplicatesKeepFirstCanonicalOffboard(t *testing.T) {
@@ -33,7 +34,6 @@ func TestSourceLifetimeHistoricalDuplicatesKeepFirstCanonicalOffboard(t *testing
 			first := appendSource(t, log, "duplicate-offboard", "tenant.offboarded", time.Now().UTC(), struct {
 				RowsDeleted int `json:"rows_deleted"`
 			}{0})
-			time.Sleep(150 * time.Millisecond)
 			repeat := first
 			repeat.Sequence = 0
 			if changed {
@@ -41,13 +41,7 @@ func TestSourceLifetimeHistoricalDuplicatesKeepFirstCanonicalOffboard(t *testing
 					RowsDeleted int `json:"rows_deleted"`
 				}{1})
 			}
-			second, err := log.Append(t.Context(), repeat)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if second.Sequence <= first.Sequence {
-				t.Fatal("fixture did not publish beyond broker dedup")
-			}
+			appendAfterBrokerDedup(t, log, repeat, first.Sequence)
 			life, err := (eventprivacy.SourcePolicy{Log: log}).LatestLifetime(t.Context(), sourceTenant)
 			if changed {
 				if !errors.Is(err, eventprivacy.ErrSource) {
@@ -59,5 +53,32 @@ func TestSourceLifetimeHistoricalDuplicatesKeepFirstCanonicalOffboard(t *testing
 				t.Fatalf("exact duplicate lost its first canonical authority: %v", err)
 			}
 		})
+	}
+}
+
+// JetStream expires its duplicate IDs on a background timer. Wait for its
+// acknowledgement of a second stored event before checking source authority.
+func appendAfterBrokerDedup(t *testing.T, log *events.Log, repeat events.Event, firstSequence uint64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		second, err := log.Append(ctx, repeat)
+		if err != nil {
+			t.Fatalf("publish historical duplicate after sequence %d: %v", firstSequence, err)
+		}
+		if second.Sequence != firstSequence {
+			if second.Sequence != firstSequence+1 {
+				t.Fatalf("historical duplicate at sequence %d, want %d", second.Sequence, firstSequence+1)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("broker still acknowledged only sequence %d: %v", firstSequence, ctx.Err())
+		case <-tick.C:
+		}
 	}
 }
