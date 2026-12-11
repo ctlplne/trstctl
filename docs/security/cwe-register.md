@@ -73,9 +73,9 @@ not this file.
 | `cmd/trstctl/reconcile_cloudkms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:18` | credential file paths only, no credential value (CWE-798) |
-| `deploy/demo/demo_test.go:280` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/demo/demo_test.go:406` | fixture paths name files; no credential value is embedded. |
-| `deploy/demo/demo_test.go:1977` | env: reference names mapped to integration kinds; no credential value (CWE-798) |
+| `deploy/demo/demo_test.go:330` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/demo/demo_test.go:456` | fixture paths name files; no credential value is embedded. |
+| `deploy/demo/demo_test.go:2027` | env: reference names mapped to integration kinds; no credential value (CWE-798) |
 | `deploy/deploycheck_test.go:1594` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/deploycheck_test.go:1596` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/deploycheck_test.go:1616` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -2231,7 +2231,7 @@ not this file.
 | `internal/dynsecret/active_directory_signin_lab_test.go:91` | the lab runner's own container, stock OpenLDAP tool, a deliberately wrong lab password (CWE-78) |
 | `internal/kmip/independent_verifier_test.go:119` | python is LookPath-resolved and module is a fixed repository verifier path (CWE-78). |
 | `internal/kmip/pykmip_client_test.go:63` | test-owned Docker image and fixed client arguments (CWE-78) |
-| `internal/kms/pkcs11/softhsm_container_test.go:193` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
+| `internal/kms/pkcs11/softhsm_container_test.go:240` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/kms/tpm/swtpm_container_test.go:110` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/kms/tpm/swtpm_host_key_provider_test.go:92` | fixed tool and test paths (CWE-78) |
 | `internal/kms/tpm/swtpm_host_key_provider_test.go:112` | fixed tool and arguments (CWE-78) |
@@ -2852,7 +2852,7 @@ not this file.
 | `cmd/trstctl/server_certificate.go:33` | configured public listener certificate, parsed before export (CWE-22) |
 | `cmd/trstctl/ssh.go:196` | operator-selected local proof file is matched to the checked private regular inode before reading |
 | `deploy/demo/aud66_test.go:105` | fixed repository test path (CWE-22) |
-| `deploy/demo/demo_test.go:71` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/demo/demo_test.go:72` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:98` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:212` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:294` | test reads its own fixture/tempdir path (CWE-22) |
