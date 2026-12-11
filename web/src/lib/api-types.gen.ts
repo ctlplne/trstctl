@@ -13118,7 +13118,7 @@ export interface SwitchingImportPreview {
   folders: { conflicts?: string[]; folder: string; key_algorithm?: string; profile: string; renewal_window_days?: number; rows: number }[];
   format: string;
   gap_counts: Record<string, unknown>;
-  items: ({ application?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints?: string[]; fingerprint_sha256?: string; folder?: string; gaps?: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; known_certificate_id?: string; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired"; owner_email?: string; owner_id?: string; owner_name?: string; reason?: string; renewal_window_days?: number; row: number; sans?: string[]; serial?: string; unmapped_columns?: string[]; unmapped_count?: number })[];
+  items: ({ application?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints?: string[]; fingerprint_sha256?: string; folder?: string; gaps?: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; known_certificate_id?: string; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired"; owner_email?: string; owner_id?: string; owner_name?: string; reason?: string; renewal_window_days?: number; row: number; sans?: string[]; serial?: string; source_route?: SwitchingSourceRoute; unmapped_columns?: string[]; unmapped_count?: number })[];
   items_truncated: boolean;
   known: number;
   owners: { application?: string; create: boolean; email: string; name?: string; owner_id?: string; rows: number }[];
@@ -13135,8 +13135,17 @@ export interface SwitchingImportRequest {
 }
 
 export interface SwitchingImportRowList {
-  items: ({ application?: string; applied_at?: string; certificate_id?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints: string[]; fingerprint_sha256?: string; folder?: string; gaps: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; linked: boolean; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired"; owner_email?: string; owner_id?: string; profile?: string; reason?: string; row_number: number; sans: string[]; serial?: string; served_fingerprint_sha256?: string; watch_detail?: string; watch_endpoint?: string; watch_status?: "matched" | "serves_other" | "unreachable" | "no_endpoint" | "serves_trstctl" | "renewed_by_other_product"; watched_at?: string })[];
+  items: ({ application?: string; applied_at?: string; certificate_id?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints: string[]; fingerprint_sha256?: string; folder?: string; gaps: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; linked: boolean; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired"; owner_email?: string; owner_id?: string; profile?: string; reason?: string; row_number: number; sans: string[]; serial?: string; served_fingerprint_sha256?: string; source_route?: SwitchingSourceRoute; watch_detail?: string; watch_endpoint?: string; watch_status?: "matched" | "serves_other" | "unreachable" | "no_endpoint" | "serves_trstctl" | "renewed_by_other_product"; watched_at?: string })[];
   next_after: string;
+}
+
+export interface SwitchingSourceRoute {
+  ca_account?: string;
+  ca_account_named?: boolean;
+  conflict?: boolean;
+  deployment_target?: string;
+  policy?: string;
+  policy_named?: boolean;
 }
 
 export interface SwitchingWatchRequest {
@@ -13158,13 +13167,13 @@ export interface SwitchingWave {
   rollback_reason?: string;
   rolled_back_at?: string;
   rolled_back_by?: string;
-  rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[];
+  rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; source_route?: SwitchingSourceRoute; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[];
   status: "cut_over" | "rolled_back";
   withdrawn?: number;
 }
 
 export interface SwitchingWaveList {
-  items: ({ can_resume?: boolean; created_at: string; created_by: string; id: string; import_id: string; issuer?: EndpointIssuer; issuer_id?: string; name: string; preparing?: boolean; preview_digest: string; rollback_reason?: string; rolled_back_at?: string; rolled_back_by?: string; rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[]; status: "cut_over" | "rolled_back"; withdrawn?: number })[];
+  items: ({ can_resume?: boolean; created_at: string; created_by: string; id: string; import_id: string; issuer?: EndpointIssuer; issuer_id?: string; name: string; preparing?: boolean; preview_digest: string; rollback_reason?: string; rolled_back_at?: string; rolled_back_by?: string; rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; source_route?: SwitchingSourceRoute; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[]; status: "cut_over" | "rolled_back"; withdrawn?: number })[];
 }
 
 export interface SwitchingWavePreview {
@@ -13174,7 +13183,7 @@ export interface SwitchingWavePreview {
   issuer?: EndpointIssuer;
   issuer_id?: string;
   name: string;
-  rows: { application?: string; approval_required: boolean; common_name: string; cutover_approval_required?: boolean; dns_names: string[]; folder?: string; identity_exists: boolean; identity_id: string; imported_fingerprint_sha256: string; issuance: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; issuer_id?: string; key_origin: string; owner_id: string; proposed_profile?: string; row_number: number; target: { connector: string; id: string; name: string }; watch_status?: string }[];
+  rows: { application?: string; approval_required: boolean; common_name: string; cutover_approval_required?: boolean; dns_names: string[]; folder?: string; identity_exists: boolean; identity_id: string; imported_fingerprint_sha256: string; issuance: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; issuer_id?: string; key_origin: string; owner_id: string; proposed_profile?: string; row_number: number; source_route?: SwitchingSourceRoute; target: { connector: string; id: string; name: string }; watch_status?: string }[];
   stop_renewing: string[];
 }
 

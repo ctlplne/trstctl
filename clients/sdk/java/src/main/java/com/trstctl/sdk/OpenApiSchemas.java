@@ -1300,6 +1300,7 @@ public final class OpenApiSchemas {
       "SwitchingImportPreview",
       "SwitchingImportRequest",
       "SwitchingImportRowList",
+      "SwitchingSourceRoute",
       "SwitchingWatchRequest",
       "SwitchingWave",
       "SwitchingWaveList",

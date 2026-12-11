@@ -431,7 +431,8 @@ import (
 // Version 158 preserves CA account order membership across certificate refreshes.
 // Version 159 retains an imported certificate's approval requirement for transfer.
 // Version 160 retains the reviewed CA order and selected owner of a staged import.
-const SnapshotFormatVersion = 160
+// Version 161 retains the named policy, CA account and target from an imported row.
+const SnapshotFormatVersion = 161
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

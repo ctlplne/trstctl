@@ -1,3 +1,4 @@
+import { SourceRouteSummary } from "./SourceRouteSummary";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useForm, useFieldArray, useWatch } from "react-hook-form";
@@ -126,6 +127,14 @@ export function HandoffForm({
                       <dd>{r.dns_names.join(", ")}</dd>
                     </>
                   )}
+                  {r.source_route && (
+                    <>
+                      <dt>{t("certHandoff.sourceRoute")}</dt>
+                      <dd>
+                        <SourceRouteSummary route={r.source_route} />
+                      </dd>
+                    </>
+                  )}
                   <dt>{t("certHandoff.owner")}</dt>
                   <dd>{r.owner_id}</dd>
                   <dt>{t("certHandoff.target")}</dt>
@@ -224,6 +233,7 @@ export function HandoffForm({
                       </Select>
                     )}
                   </Field>
+                  <SourceRouteSummary route={choices.find((row) => String(row.row_number) === selected[i]?.row)?.source_route} />
                   <Field label={t("certHandoff.target")} required error={errors.assignments?.[i]?.target?.message}>
                     {(props) => (
                       <Select {...props} {...register(`assignments.${i}.target` as const)}>

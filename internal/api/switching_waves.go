@@ -41,11 +41,11 @@ const maxSwitchingWaveRows = 100
 func (a *API) switchingWaveRoutes() []route {
 	idPath := []param{pathUUID("id")}
 	return []route{
-		{method: "POST", path: "/api/v1/switching/imports/{id}/waves/preview", opID: "previewSwitchingWave", summary: "Plan a renewal wave without changing state: the imported rows it moves to trstctl, each with the deployment target it is assigned and the identity it gets, every assigned row it leaves out and why, and the certificates the other product must stop renewing", handler: a.previewSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRequest", resSchema: "SwitchingWavePreview", successCode: "200", readOnly: true, perm: authz.ConnectorsWrite},
-		{method: "POST", path: "/api/v1/switching/imports/{id}/waves", opID: "cutOverSwitchingWave", summary: "Cut over a previewed renewal wave: each row's identity is bound to its deployment target and issued through the ordinary issuance policy, and trstctl renews it from then on; a changed plan refuses the stale digest", handler: a.cutOverSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRequest", resSchema: "SwitchingWave", successCode: "201", mutation: true, perm: authz.ConnectorsWrite},
+		{method: "POST", path: "/api/v1/switching/imports/{id}/waves/preview", opID: "previewSwitchingWave", summary: "Plan a renewal wave without changing state: the imported rows it moves to trstctl, each with the deployment target it is assigned and the identity it gets, every assigned row it leaves out and why, and the certificates the other product must stop renewing", handler: a.previewSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRequest", resSchema: "SwitchingWavePreview", successCode: "200", readOnly: true, perm: authz.ConnectorsWrite, alsoRequires: switchingAccountOrderPermissions()},
+		{method: "POST", path: "/api/v1/switching/imports/{id}/waves", opID: "cutOverSwitchingWave", summary: "Cut over a previewed renewal wave: each row's identity is bound to its deployment target and issued through the ordinary issuance policy, and trstctl renews it from then on; a changed plan refuses the stale digest", handler: a.cutOverSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRequest", resSchema: "SwitchingWave", successCode: "201", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: switchingAccountOrderPermissions()},
 		{method: "GET", path: "/api/v1/switching/imports/{id}/waves", opID: "listSwitchingWaves", summary: "List an import's renewal waves, newest first", handler: a.listSwitchingWaves, pathParams: idPath, resSchema: "SwitchingWaveList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/switching/waves/{id}", opID: "getSwitchingWave", summary: "Get a renewal wave: each row's identity and its state, the certificates trstctl issued for it and what its endpoint serves", handler: a.getSwitchingWave, pathParams: idPath, resSchema: "SwitchingWave", successCode: "200", perm: authz.CertsRead},
-		{method: "POST", path: "/api/v1/switching/waves/{id}/resume", opID: "resumeSwitchingWave", summary: "Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance.", handler: a.resumeSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveResumeRequest", resSchema: "SwitchingWave", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
+		{method: "POST", path: "/api/v1/switching/waves/{id}/resume", opID: "resumeSwitchingWave", summary: "Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance.", handler: a.resumeSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveResumeRequest", resSchema: "SwitchingWave", successCode: "200", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: switchingAccountOrderPermissions()},
 		{method: "POST", path: "/api/v1/switching/waves/{id}/rollback", opID: "rollbackSwitchingWave", summary: "Roll a renewal wave back once no issuance or renewal of it is in flight: withdraw its queued deploys, pause each identity's renewal on its target and return the rows to watch-only, with a receipt of what trstctl issued", handler: a.rollbackSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRollbackRequest", resSchema: "SwitchingWave", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 	}
 }
@@ -59,6 +59,7 @@ type switchingWaveRequest struct {
 }
 
 type switchingWaveRowPlan struct {
+	SourceRoute             *switchkit.SourceRoute                  `json:"source_route,omitempty"`
 	CutoverApprovalRequired *bool                                   `json:"cutover_approval_required,omitempty"`
 	DNSNames                []string                                `json:"dns_names"`
 	KeyOrigin               custody.KeyOrigin                       `json:"key_origin"`
@@ -345,6 +346,22 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			}
 			return switchingWavePreview{}, nil, err
 		}
+		if source := row.SourceRoute; source != nil {
+			var detail string
+			switch {
+			case source.Conflict:
+				detail = "Duplicate rows disagree on the source policy, CA account or deployment target. Correct the source export and import it again."
+			case (source.PolicyNamed || source.Policy != "") && as.ProfileName == "":
+				detail = "Choose the issuance profile that will replace the named source policy."
+			case (source.CAAccountNamed || source.CAAccount != "") && out.Issuer == nil:
+				detail = "Choose the signing authority that will replace the named source CA account."
+			}
+			if detail != "" {
+				out.Excluded = append(out.Excluded, switchingWaveExcluded{Row: as.Row, Code: "source_route_unresolved", Reason: detail})
+				continue
+			}
+			plan.SourceRoute = source
+		}
 		plan.ProposedProfile = row.Profile
 		plan.selectedProfile = as.ProfileName
 		plan.Issuance = requirement.IssuanceBinding()
@@ -373,6 +390,9 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 		if len(p.DNSNames) > 1 {
 			h = append(h, "dns_names", strconv.Itoa(len(p.DNSNames)))
 			h = append(h, p.DNSNames...)
+		}
+		if p.SourceRoute != nil {
+			h = append(h, "source_route", p.SourceRoute.Policy, p.SourceRoute.CAAccount, p.SourceRoute.DeploymentTarget, strconv.FormatBool(p.SourceRoute.PolicyNamed), strconv.FormatBool(p.SourceRoute.CAAccountNamed))
 		}
 		if p.CutoverApprovalRequired != nil {
 			h = append(h, "imported_cutover_approval", strconv.FormatBool(*p.CutoverApprovalRequired))
@@ -635,16 +655,17 @@ func boundTargetID(ident store.Identity) string {
 }
 
 type switchingWaveRowView struct {
-	ReviewedProfile     string   `json:"reviewed_profile_name,omitempty"`
-	Row                 int      `json:"row_number"`
-	IdentityID          string   `json:"identity_id"`
-	IdentityStatus      string   `json:"identity_status"`
-	TargetID            string   `json:"target_id"`
-	RenewalPaused       bool     `json:"renewal_paused"`
-	ImportedFingerprint string   `json:"imported_fingerprint_sha256"`
-	TrstctlFingerprints []string `json:"trstctl_fingerprints_sha256"`
-	WatchStatus         string   `json:"watch_status,omitempty"`
-	Live                bool     `json:"live"`
+	SourceRoute         *switchkit.SourceRoute `json:"source_route,omitempty"`
+	ReviewedProfile     string                 `json:"reviewed_profile_name,omitempty"`
+	Row                 int                    `json:"row_number"`
+	IdentityID          string                 `json:"identity_id"`
+	IdentityStatus      string                 `json:"identity_status"`
+	TargetID            string                 `json:"target_id"`
+	RenewalPaused       bool                   `json:"renewal_paused"`
+	ImportedFingerprint string                 `json:"imported_fingerprint_sha256"`
+	TrstctlFingerprints []string               `json:"trstctl_fingerprints_sha256"`
+	WatchStatus         string                 `json:"watch_status,omitempty"`
+	Live                bool                   `json:"live"`
 }
 
 type switchingWaveView struct {
@@ -697,9 +718,9 @@ func (a *API) switchingWaveDetail(ctx context.Context, tenantID, waveID string) 
 	if err != nil {
 		return switchingWaveView{}, err
 	}
-	watch := map[int]string{}
+	importByRow := make(map[int]store.SwitchingImportRow, len(imported))
 	for _, r := range imported {
-		watch[r.Row] = r.WatchStatus
+		importByRow[r.Row] = r
 	}
 	view := switchingWaveView{ID: wave.ID, ImportID: wave.ImportID, Name: wave.Name, Status: wave.Status,
 		IssuerID: wave.IssuerID, PreviewDigest: wave.PreviewDigest, CreatedBy: wave.CreatedBy, CreatedAt: wave.CreatedAt,
@@ -718,7 +739,7 @@ func (a *API) switchingWaveDetail(ctx context.Context, tenantID, waveID string) 
 	view.CanResume = view.Preparing && principal.Subject == wave.CreatedBy && principal.Can(authz.ConnectorsWrite, scope) && principal.Can(authz.CertsIssue, scope)
 	for _, r := range rows {
 		row := switchingWaveRowView{Row: r.Row, IdentityID: r.IdentityID, TargetID: r.TargetID, ReviewedProfile: profiles[r.Row], ImportedFingerprint: r.ImportedFingerprint,
-			TrstctlFingerprints: issued[r.IdentityID], WatchStatus: watch[r.Row], Live: r.Live}
+			TrstctlFingerprints: issued[r.IdentityID], WatchStatus: importByRow[r.Row].WatchStatus, SourceRoute: importByRow[r.Row].SourceRoute, Live: r.Live}
 		if row.TrstctlFingerprints == nil {
 			row.TrstctlFingerprints = []string{}
 		}
@@ -878,7 +899,7 @@ func switchingWaveSchemas() map[string]*Schema {
 	}
 	target := object(map[string]*Schema{"id": str(), "name": str(), "connector": str()}, "id", "name", "connector")
 	plan := object(map[string]*Schema{"dns_names": list(str()), "row_number": integer(), "common_name": str(), "owner_id": str(), "identity_id": str(),
-		"cutover_approval_required": boolean(), "identity_exists": boolean(), "target": target, "issuer_id": str(), "imported_fingerprint_sha256": str(), "folder": str(),
+		"source_route": ref("SwitchingSourceRoute"), "cutover_approval_required": boolean(), "identity_exists": boolean(), "target": target, "issuer_id": str(), "imported_fingerprint_sha256": str(), "folder": str(),
 		"application": str(), "watch_status": str(), "proposed_profile": str(), "approval_required": boolean(), "key_origin": str(),
 		"issuance": object(map[string]*Schema{
 			"profile_name": str(), "profile_id": {Type: "string", Format: "uuid"}, "profile_version": integer(),
@@ -886,7 +907,7 @@ func switchingWaveSchemas() map[string]*Schema {
 		}, "requested_ttl_seconds", "effective_ttl_seconds")},
 		"row_number", "common_name", "owner_id", "identity_id", "identity_exists", "target", "imported_fingerprint_sha256", "issuance", "approval_required", "key_origin", "dns_names")
 	excluded := object(map[string]*Schema{"row_number": integer(), "reason": str(), "code": str()}, "row_number", "reason")
-	row := object(map[string]*Schema{"reviewed_profile_name": str(), "row_number": integer(), "identity_id": str(), "target_id": str(), "identity_status": str(),
+	row := object(map[string]*Schema{"source_route": ref("SwitchingSourceRoute"), "reviewed_profile_name": str(), "row_number": integer(), "identity_id": str(), "target_id": str(), "identity_status": str(),
 		"renewal_paused":              boolean(),
 		"imported_fingerprint_sha256": str(), "trstctl_fingerprints_sha256": list(str()), "watch_status": str(), "live": boolean()},
 		"row_number", "identity_id", "target_id", "identity_status", "renewal_paused", "imported_fingerprint_sha256",

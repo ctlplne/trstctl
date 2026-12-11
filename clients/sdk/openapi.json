@@ -62527,6 +62527,9 @@
                 "serial": {
                   "type": "string"
                 },
+                "source_route": {
+                  "$ref": "#/components/schemas/SwitchingSourceRoute"
+                },
                 "unmapped_columns": {
                   "items": {
                     "type": "string"
@@ -62756,6 +62759,9 @@
                 "served_fingerprint_sha256": {
                   "type": "string"
                 },
+                "source_route": {
+                  "$ref": "#/components/schemas/SwitchingSourceRoute"
+                },
                 "watch_detail": {
                   "type": "string"
                 },
@@ -62799,6 +62805,29 @@
           "items",
           "next_after"
         ],
+        "type": "object"
+      },
+      "SwitchingSourceRoute": {
+        "properties": {
+          "ca_account": {
+            "type": "string"
+          },
+          "ca_account_named": {
+            "type": "boolean"
+          },
+          "conflict": {
+            "type": "boolean"
+          },
+          "deployment_target": {
+            "type": "string"
+          },
+          "policy": {
+            "type": "string"
+          },
+          "policy_named": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "SwitchingWatchRequest": {
@@ -62881,6 +62910,9 @@
                 },
                 "row_number": {
                   "type": "integer"
+                },
+                "source_route": {
+                  "$ref": "#/components/schemas/SwitchingSourceRoute"
                 },
                 "target_id": {
                   "type": "string"
@@ -63001,6 +63033,9 @@
                       },
                       "row_number": {
                         "type": "integer"
+                      },
+                      "source_route": {
+                        "$ref": "#/components/schemas/SwitchingSourceRoute"
                       },
                       "target_id": {
                         "type": "string"
@@ -63173,6 +63208,9 @@
                 },
                 "row_number": {
                   "type": "integer"
+                },
+                "source_route": {
+                  "$ref": "#/components/schemas/SwitchingSourceRoute"
                 },
                 "target": {
                   "properties": {
@@ -119684,11 +119722,23 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Apply a previewed export (needs owners:write too when it would create owners): record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest",
+        "summary": "Stage the reviewed certificates for observation. File imports can create owners. An account order uses its selected existing owner. A changed source or inventory requires a new preview.",
         "x-trstctl-also-requires": [
           {
+            "permission": "discovery:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "certs:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "owners:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
             "permission": "owners:write",
-            "when": "the preview lists an owner to create; without it the apply is refused with 403"
+            "when": "the export creates an owner"
           }
         ],
         "x-trstctl-permission": "certs:write"
@@ -119747,7 +119797,21 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Map another certificate-management product's export (CSV or JSON, with a column map) without changing state: every row's outcome, the folders, owners and application groups it carries, and the digest an import applies",
+        "summary": "Review a CSV or JSON export or a discovered CA account order. Inspect the certificate, owner, and named renewal settings before applying the review digest.",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "discovery:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "certs:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "owners:read",
+            "when": "the import uses a discovered CA account order"
+          }
+        ],
         "x-trstctl-permission": "certs:write",
         "x-trstctl-read-only": true
       }
@@ -119896,7 +119960,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Page an import's rows in export order: each row's outcome, reason, gaps and the certificate and owner it became",
+        "summary": "Page through the staged rows and their original renewal settings, mapping outcomes, certificate IDs and owners.",
         "x-trstctl-permission": "certs:read"
       }
     },
@@ -120106,6 +120170,20 @@
           }
         ],
         "summary": "Cut over a previewed renewal wave: each row's identity is bound to its deployment target and issued through the ordinary issuance policy, and trstctl renews it from then on; a changed plan refuses the stale digest",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "discovery:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "certs:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "owners:read",
+            "when": "the import uses a discovered CA account order"
+          }
+        ],
         "x-trstctl-permission": "connectors:write"
       }
     },
@@ -120174,6 +120252,20 @@
           }
         ],
         "summary": "Plan a renewal wave without changing state: the imported rows it moves to trstctl, each with the deployment target it is assigned and the identity it gets, every assigned row it leaves out and why, and the certificates the other product must stop renewing",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "discovery:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "certs:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "owners:read",
+            "when": "the import uses a discovered CA account order"
+          }
+        ],
         "x-trstctl-permission": "connectors:write",
         "x-trstctl-read-only": true
       }
@@ -120310,6 +120402,20 @@
           }
         ],
         "summary": "Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance.",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "discovery:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "certs:read",
+            "when": "the import uses a discovered CA account order"
+          },
+          {
+            "permission": "owners:read",
+            "when": "the import uses a discovered CA account order"
+          }
+        ],
         "x-trstctl-permission": "connectors:write"
       }
     },

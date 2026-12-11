@@ -98,14 +98,33 @@ it("requires owner creation permission only when the preview would create an own
 });
 
 it("maps the previous manager's approval column and displays the source rule on preview", async () => {
-  mocks.previewSwitchingImport.mockResolvedValue({ ...preview, items: [{ row: 2, outcome: "mapped", cutover_approval_required: true }] });
+  mocks.previewSwitchingImport.mockResolvedValue({
+    ...preview,
+    items: [
+      {
+        row: 2,
+        outcome: "mapped",
+        cutover_approval_required: true,
+        source_route: { policy: "Payroll TLS", ca_account: "Payroll account", deployment_target: "Payroll virtual server" },
+      },
+    ],
+  });
   render(view());
-  chooseFile("Thumbprint,Approval before transfer\nexample,yes");
+  chooseFile("Thumbprint,Approval before transfer,PKI policy,Issuer tenant,Load balancer\nexample,yes,Payroll TLS,Payroll account,Payroll virtual server");
   fireEvent.click(screen.getByText("Map column headings"));
   fireEvent.change(screen.getByLabelText("Approval required to transfer renewal"), { target: { value: "Approval before transfer" } });
+  fireEvent.change(screen.getByLabelText("Source policy name"), { target: { value: "PKI policy" } });
+  fireEvent.change(screen.getByLabelText("Source CA account name"), { target: { value: "Issuer tenant" } });
+  fireEvent.change(screen.getByLabelText("Source deployment target name"), { target: { value: "Load balancer" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
   expect(await screen.findByText("Source requires approval before transfer")).toBeVisible();
-  expect(mocks.previewSwitchingImport.mock.calls[0][0].column_map).toEqual({ "Approval before transfer": "cutover_approval_required" });
+  expect(mocks.previewSwitchingImport.mock.calls[0][0].column_map).toEqual({
+    "Approval before transfer": "cutover_approval_required",
+    "PKI policy": "source_policy",
+    "Issuer tenant": "source_ca_account",
+    "Load balancer": "source_deployment_target",
+  });
+  for (const name of ["Payroll TLS", "Payroll account", "Payroll virtual server"]) expect(screen.getByText(name)).toBeVisible();
   expect(mocks.applySwitchingImport).not.toHaveBeenCalled();
 });
 it("makes the operator preview again after a stale digest", async () => {
@@ -183,6 +202,7 @@ const reviewedRow = {
   issuance: { profile_name: "short-lived", profile_version: 2, effective_ttl_seconds: 129600 },
   approval_required: true,
   cutover_approval_required: true,
+  source_route: { policy: "Treasury policy", ca_account: "Treasury account", deployment_target: "Treasury endpoint" },
 };
 const handoffPreview = {
   name: "Finance handoff",
@@ -252,6 +272,7 @@ it("keeps the reviewed owner, issuer, target and approval on the same command af
   const apply = await openHandoffReview();
   expect(screen.getByText("app.example, billing.example")).toBeVisible();
   expect(screen.getByText("owner-finance")).toBeVisible();
+  for (const name of ["Treasury policy", "Treasury account", "Treasury endpoint"]) expect(screen.getByText(name)).toBeVisible();
   expect(screen.getByText("On the destination host")).toBeVisible();
   expect(screen.getByText("129600")).toBeVisible();
   expect(screen.getByText("Independent approval required")).toBeVisible();

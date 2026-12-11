@@ -77,8 +77,16 @@ func (o *Orchestrator) StartSwitchingImport(ctx context.Context, tenantID string
 	}
 	for i := 0; i < len(rows); i += projections.SwitchingImportRowsPerEvent {
 		end := min(i+projections.SwitchingImportRowsPerEvent, len(rows))
-		if err := o.emitSwitching(ctx, tenantID, switchingEventID(started.ID, "rows:"+strconv.Itoa(i)),
-			projections.EventSwitchingImportRowsRecorded, projections.SwitchingImportRowsRecorded{ImportID: started.ID, Rows: rows[i:end]}); err != nil {
+		batch := rows[i:end]
+		version := 1
+		for _, row := range batch {
+			if row.SourceRoute != nil {
+				version = projections.SwitchingSourceRouteVersion
+				break
+			}
+		}
+		if err := o.emitSwitchingVersion(ctx, tenantID, switchingEventID(started.ID, "rows:"+strconv.Itoa(i)),
+			projections.EventSwitchingImportRowsRecorded, version, projections.SwitchingImportRowsRecorded{ImportID: started.ID, Rows: batch}); err != nil {
 			return err
 		}
 	}

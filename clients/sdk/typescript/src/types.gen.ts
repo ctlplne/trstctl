@@ -12099,7 +12099,7 @@ export interface paths {
         /** List switching imports, newest first, with their counts and progress */
         get: operations["listSwitchingImports"];
         put?: never;
-        /** Apply a previewed export (needs owners:write too when it would create owners): record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest */
+        /** Stage the reviewed certificates for observation. File imports can create owners. An account order uses its selected existing owner. A changed source or inventory requires a new preview. */
         post: operations["applySwitchingImport"];
         delete?: never;
         options?: never;
@@ -12116,7 +12116,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Map another certificate-management product's export (CSV or JSON, with a column map) without changing state: every row's outcome, the folders, owners and application groups it carries, and the digest an import applies */
+        /** Review a CSV or JSON export or a discovered CA account order. Inspect the certificate, owner, and named renewal settings before applying the review digest. */
         post: operations["previewSwitchingImport"];
         delete?: never;
         options?: never;
@@ -12148,7 +12148,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Page an import's rows in export order: each row's outcome, reason, gaps and the certificate and owner it became */
+        /** Page through the staged rows and their original renewal settings, mapping outcomes, certificate IDs and owners. */
         get: operations["listSwitchingImportRows"];
         put?: never;
         post?: never;
@@ -29921,6 +29921,7 @@ export interface components {
                 row: number;
                 sans?: string[];
                 serial?: string;
+                source_route?: components["schemas"]["SwitchingSourceRoute"];
                 unmapped_columns?: string[];
                 unmapped_count?: number;
             }[];
@@ -29981,6 +29982,7 @@ export interface components {
                 sans: string[];
                 serial?: string;
                 served_fingerprint_sha256?: string;
+                source_route?: components["schemas"]["SwitchingSourceRoute"];
                 watch_detail?: string;
                 watch_endpoint?: string;
                 /** @enum {string} */
@@ -29989,6 +29991,14 @@ export interface components {
                 watched_at?: string;
             }[];
             next_after: string;
+        };
+        SwitchingSourceRoute: {
+            ca_account?: string;
+            ca_account_named?: boolean;
+            conflict?: boolean;
+            deployment_target?: string;
+            policy?: string;
+            policy_named?: boolean;
         };
         SwitchingWatchRequest: {
             allow_private_endpoint?: boolean;
@@ -30018,6 +30028,7 @@ export interface components {
                 renewal_paused: boolean;
                 reviewed_profile_name?: string;
                 row_number: number;
+                source_route?: components["schemas"]["SwitchingSourceRoute"];
                 target_id: string;
                 trstctl_fingerprints_sha256: string[];
                 watch_status?: string;
@@ -30051,6 +30062,7 @@ export interface components {
                     renewal_paused: boolean;
                     reviewed_profile_name?: string;
                     row_number: number;
+                    source_route?: components["schemas"]["SwitchingSourceRoute"];
                     target_id: string;
                     trstctl_fingerprints_sha256: string[];
                     watch_status?: string;
@@ -30095,6 +30107,7 @@ export interface components {
                 owner_id: string;
                 proposed_profile?: string;
                 row_number: number;
+                source_route?: components["schemas"]["SwitchingSourceRoute"];
                 target: {
                     connector: string;
                     id: string;

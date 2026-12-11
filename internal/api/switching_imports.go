@@ -36,15 +36,25 @@ const (
 	switchingPreviewItems = 2000
 )
 
+// Reviewing a discovered order reads three existing tenant records on every handoff.
+func switchingAccountOrderPermissions() []conditionalPermission {
+	const when = "the import uses a discovered CA account order"
+	return []conditionalPermission{
+		{Permission: authz.DiscoveryRead, When: when},
+		{Permission: authz.CertsRead, When: when},
+		{Permission: authz.OwnersRead, When: when},
+	}
+}
+
 func (a *API) switchingImportRoutes() []route {
 	idPath := []param{pathUUID("id")}
 	return []route{
-		{method: "POST", path: "/api/v1/switching/imports/preview", opID: "previewSwitchingImport", summary: "Map another certificate-management product's export (CSV or JSON, with a column map) without changing state: every row's outcome, the folders, owners and application groups it carries, and the digest an import applies", handler: a.previewSwitchingImport, reqSchema: "SwitchingImportRequest", resSchema: "SwitchingImportPreview", successCode: "200", readOnly: true, perm: authz.CertsWrite},
-		{method: "POST", path: "/api/v1/switching/imports", opID: "applySwitchingImport", summary: "Apply a previewed export (needs owners:write too when it would create owners): record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest", handler: a.applySwitchingImport, reqSchema: "SwitchingImportRequest", resSchema: "SwitchingImport", successCode: "201", mutation: true, perm: authz.CertsWrite, alsoRequires: []conditionalPermission{{Permission: authz.OwnersWrite, When: "the preview lists an owner to create; without it the apply is refused with 403"}}},
+		{method: "POST", path: "/api/v1/switching/imports/preview", opID: "previewSwitchingImport", summary: "Review a CSV or JSON export or a discovered CA account order. Inspect the certificate, owner, and named renewal settings before applying the review digest.", handler: a.previewSwitchingImport, reqSchema: "SwitchingImportRequest", resSchema: "SwitchingImportPreview", successCode: "200", readOnly: true, perm: authz.CertsWrite, alsoRequires: switchingAccountOrderPermissions()},
+		{method: "POST", path: "/api/v1/switching/imports", opID: "applySwitchingImport", summary: "Stage the reviewed certificates for observation. File imports can create owners. An account order uses its selected existing owner. A changed source or inventory requires a new preview.", handler: a.applySwitchingImport, reqSchema: "SwitchingImportRequest", resSchema: "SwitchingImport", successCode: "201", mutation: true, perm: authz.CertsWrite, alsoRequires: append(switchingAccountOrderPermissions(), conditionalPermission{Permission: authz.OwnersWrite, When: "the export creates an owner"})},
 		{method: "GET", path: "/api/v1/switching/imports", opID: "listSwitchingImports", summary: "List switching imports, newest first, with their counts and progress", handler: a.listSwitchingImports, query: []param{{name: "limit", typ: "integer", desc: "maximum imports (1-100, default 20)"}}, resSchema: "SwitchingImportList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/switching/imports/{id}", opID: "getSwitchingImport", summary: "Get one switching import: its counts, gaps and progress", handler: a.getSwitchingImport, pathParams: idPath, resSchema: "SwitchingImport", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/switching/imports/{id}/watch", opID: "watchSwitchingImport", summary: "Start a watch round of a completed import: read what every imported certificate's endpoints serve, from the control plane under its egress rules (private ranges only through the CIDRs granted here), and flag each row matched, serves_other, unreachable or no_endpoint; the round repeats daily", handler: a.watchSwitchingImport, pathParams: idPath, reqSchema: "SwitchingWatchRequest", reqOptional: true, resSchema: "SwitchingImport", successCode: "200", mutation: true, perm: authz.CertsWrite},
-		{method: "GET", path: "/api/v1/switching/imports/{id}/rows", opID: "listSwitchingImportRows", summary: "Page an import's rows in export order: each row's outcome, reason, gaps and the certificate and owner it became", handler: a.listSwitchingImportRows, pathParams: idPath, query: []param{{name: "outcome", typ: "string", desc: "only rows with this outcome (mapped, mapped_with_gaps, duplicate, unparseable, expired)"}, {name: "watch_status", typ: "string", desc: "only rows whose last watch round found this (matched, serves_other, unreachable, no_endpoint, serves_trstctl, renewed_by_other_product)"}, {name: "after", typ: "integer", desc: "rows after this row number (a CSV row's number is the line it starts on, the header being line 1; a JSON row's is its position from 1)"}, {name: "limit", typ: "integer", desc: "maximum rows (1-1000, default 200)"}}, resSchema: "SwitchingImportRowList", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/switching/imports/{id}/rows", opID: "listSwitchingImportRows", summary: "Page through the staged rows and their original renewal settings, mapping outcomes, certificate IDs and owners.", handler: a.listSwitchingImportRows, pathParams: idPath, query: []param{{name: "outcome", typ: "string", desc: "only rows with this outcome (mapped, mapped_with_gaps, duplicate, unparseable, expired)"}, {name: "watch_status", typ: "string", desc: "only rows whose last watch round found this (matched, serves_other, unreachable, no_endpoint, serves_trstctl, renewed_by_other_product)"}, {name: "after", typ: "integer", desc: "rows after this row number (a CSV row's number is the line it starts on, the header being line 1; a JSON row's is its position from 1)"}, {name: "limit", typ: "integer", desc: "maximum rows (1-1000, default 200)"}}, resSchema: "SwitchingImportRowList", successCode: "200", perm: authz.CertsRead},
 	}
 }
 
@@ -107,34 +117,35 @@ type switchingWatchRequest struct {
 }
 
 type switchingImportRowView struct {
-	CutoverApprovalRequired *bool      `json:"cutover_approval_required,omitempty"`
-	Row                     int        `json:"row_number"`
-	Outcome                 string     `json:"outcome"`
-	Gaps                    []string   `json:"gaps"`
-	Reason                  string     `json:"reason,omitempty"`
-	DuplicateOf             *int       `json:"duplicate_of,omitempty"`
-	Fingerprint             string     `json:"fingerprint_sha256,omitempty"`
-	CommonName              string     `json:"common_name,omitempty"`
-	SANs                    []string   `json:"sans"`
-	KeyAlgorithm            string     `json:"key_algorithm,omitempty"`
-	Serial                  string     `json:"serial,omitempty"`
-	Issuer                  string     `json:"issuer,omitempty"`
-	NotAfter                *time.Time `json:"not_after,omitempty"`
-	Folder                  string     `json:"folder,omitempty"`
-	Profile                 string     `json:"profile,omitempty"`
-	Application             string     `json:"application,omitempty"`
-	OwnerEmail              string     `json:"owner_email,omitempty"`
-	Endpoints               []string   `json:"endpoints"`
-	HasPEM                  bool       `json:"has_pem"`
-	CertificateID           string     `json:"certificate_id,omitempty"`
-	OwnerID                 string     `json:"owner_id,omitempty"`
-	Linked                  bool       `json:"linked"`
-	AppliedAt               *time.Time `json:"applied_at,omitempty"`
-	WatchStatus             string     `json:"watch_status,omitempty"`
-	WatchEndpoint           string     `json:"watch_endpoint,omitempty"`
-	ServedFP                string     `json:"served_fingerprint_sha256,omitempty"`
-	WatchDetail             string     `json:"watch_detail,omitempty"`
-	WatchedAt               *time.Time `json:"watched_at,omitempty"`
+	SourceRoute             *switchkit.SourceRoute `json:"source_route,omitempty"`
+	CutoverApprovalRequired *bool                  `json:"cutover_approval_required,omitempty"`
+	Row                     int                    `json:"row_number"`
+	Outcome                 string                 `json:"outcome"`
+	Gaps                    []string               `json:"gaps"`
+	Reason                  string                 `json:"reason,omitempty"`
+	DuplicateOf             *int                   `json:"duplicate_of,omitempty"`
+	Fingerprint             string                 `json:"fingerprint_sha256,omitempty"`
+	CommonName              string                 `json:"common_name,omitempty"`
+	SANs                    []string               `json:"sans"`
+	KeyAlgorithm            string                 `json:"key_algorithm,omitempty"`
+	Serial                  string                 `json:"serial,omitempty"`
+	Issuer                  string                 `json:"issuer,omitempty"`
+	NotAfter                *time.Time             `json:"not_after,omitempty"`
+	Folder                  string                 `json:"folder,omitempty"`
+	Profile                 string                 `json:"profile,omitempty"`
+	Application             string                 `json:"application,omitempty"`
+	OwnerEmail              string                 `json:"owner_email,omitempty"`
+	Endpoints               []string               `json:"endpoints"`
+	HasPEM                  bool                   `json:"has_pem"`
+	CertificateID           string                 `json:"certificate_id,omitempty"`
+	OwnerID                 string                 `json:"owner_id,omitempty"`
+	Linked                  bool                   `json:"linked"`
+	AppliedAt               *time.Time             `json:"applied_at,omitempty"`
+	WatchStatus             string                 `json:"watch_status,omitempty"`
+	WatchEndpoint           string                 `json:"watch_endpoint,omitempty"`
+	ServedFP                string                 `json:"served_fingerprint_sha256,omitempty"`
+	WatchDetail             string                 `json:"watch_detail,omitempty"`
+	WatchedAt               *time.Time             `json:"watched_at,omitempty"`
 }
 
 func switchingImportResponse(imp store.SwitchingImport, watchCounts map[string]int) switchingImportView {
@@ -244,10 +255,9 @@ func (a *API) previewSwitchingImport(w http.ResponseWriter, r *http.Request) {
 	if view.Applications == nil {
 		view.Applications = []string{}
 	}
-	// The rows worth reading before applying: every row not plainly mapped,
-	// and every row already in the inventory.
+	// Include mapped rows with a source policy or renewal route the operator needs to review.
 	for _, m := range report.Items {
-		if m.Outcome == switchkit.OutcomeMapped && m.KnownCertificateID == "" {
+		if m.Outcome == switchkit.OutcomeMapped && m.KnownCertificateID == "" && m.SourceRoute == nil && m.CutoverApprovalRequired == nil {
 			continue
 		}
 		if len(view.Items) == switchingPreviewItems {
@@ -295,7 +305,7 @@ func (a *API) applySwitchingImport(w http.ResponseWriter, r *http.Request) {
 			row := store.SwitchingImportRow{Row: m.Row, Outcome: m.Outcome, Gaps: m.Gaps, Reason: m.Reason, Fingerprint: m.Fingerprint,
 				CommonName: m.CommonName, SANs: m.SANs, KeyAlgorithm: m.KeyAlgorithm, Serial: m.Serial, Issuer: m.Issuer,
 				Folder: m.Folder, Application: m.Application, OwnerEmail: m.OwnerEmail, Endpoints: m.Endpoints, CertificateDER: m.DER,
-				CutoverApprovalRequired: m.CutoverApprovalRequired}
+				CutoverApprovalRequired: m.CutoverApprovalRequired, SourceRoute: m.SourceRoute}
 			if m.SANs == nil {
 				row.SANs = []string{}
 			}
@@ -500,7 +510,7 @@ func (a *API) listSwitchingImportRows(w http.ResponseWriter, r *http.Request) {
 			KeyAlgorithm: row.KeyAlgorithm, Serial: row.Serial, Issuer: row.Issuer, NotAfter: row.NotAfter, Folder: row.Folder,
 			Profile: row.Profile, Application: row.Application, OwnerEmail: row.OwnerEmail, Endpoints: endpoints,
 			HasPEM: len(row.CertificateDER) > 0, CertificateID: row.CertificateID, OwnerID: row.OwnerID,
-			CutoverApprovalRequired: row.CutoverApprovalRequired, Linked: row.Linked, AppliedAt: row.AppliedAt, WatchStatus: row.WatchStatus, WatchEndpoint: row.WatchEndpoint,
+			CutoverApprovalRequired: row.CutoverApprovalRequired, SourceRoute: row.SourceRoute, Linked: row.Linked, AppliedAt: row.AppliedAt, WatchStatus: row.WatchStatus, WatchEndpoint: row.WatchEndpoint,
 			ServedFP: row.ServedFingerprint, WatchDetail: row.WatchDetail, WatchedAt: row.WatchedAt})
 	}
 	next := ""
@@ -526,7 +536,7 @@ func switchingImportSchemas() map[string]*Schema {
 		"duplicate_of": integer(), "fingerprint_sha256": str(), "common_name": str(), "sans": list(str()), "serial": str(),
 		"issuer": str(), "not_after": ts(), "key_algorithm": str(), "folder": str(), "application": str(), "owner_email": str(),
 		"owner_name": str(), "owner_id": str(), "endpoints": list(str()), "renewal_window_days": integer(), "has_pem": boolean(),
-		"cutover_approval_required": boolean(), "known_certificate_id": str(), "unmapped_count": integer(), "unmapped_columns": list(str())}, "row", "outcome", "has_pem")
+		"source_route": ref("SwitchingSourceRoute"), "cutover_approval_required": boolean(), "known_certificate_id": str(), "unmapped_count": integer(), "unmapped_columns": list(str())}, "row", "outcome", "has_pem")
 	folder := object(map[string]*Schema{"folder": str(), "profile": str(), "rows": integer(), "renewal_window_days": integer(),
 		"key_algorithm": str(), "conflicts": list(str())}, "folder", "profile", "rows")
 	owner := object(map[string]*Schema{"email": str(), "name": str(), "application": str(), "owner_id": str(), "create": boolean(),
@@ -546,13 +556,14 @@ func switchingImportSchemas() map[string]*Schema {
 		"duplicate_of": integer(), "fingerprint_sha256": str(), "common_name": str(), "serial": str(), "issuer": str(),
 		"not_after": ts(), "folder": str(), "profile": str(), "application": str(), "owner_email": str(), "endpoints": list(str()),
 		"sans": list(str()), "key_algorithm": str(), "has_pem": boolean(), "certificate_id": str(), "owner_id": str(),
-		"cutover_approval_required": boolean(), "linked": boolean(), "applied_at": ts(), "watch_status": watchStatus, "watch_endpoint": str(),
+		"source_route": ref("SwitchingSourceRoute"), "cutover_approval_required": boolean(), "linked": boolean(), "applied_at": ts(), "watch_status": watchStatus, "watch_endpoint": str(),
 		"served_fingerprint_sha256": str(), "watch_detail": str(), "watched_at": ts()},
 		"row_number", "outcome", "gaps", "sans", "endpoints", "has_pem", "linked")
 	request := object(map[string]*Schema{"name": str(), "account_order": accountOrder, "public_certificate": str(), "export": str(), "column_map": {Type: "object", AdditionalProperties: str()}, "preview_digest": str()})
 	request.OneOf = []*Schema{{Required: []string{"export"}}, {Required: []string{"account_order"}}}
 	request.Description = "Choose one CSV or JSON export or one current CA account order. Account staging accepts an optional matching public leaf PEM and an existing tenant owner."
 	return map[string]*Schema{
+		"SwitchingSourceRoute":   object(map[string]*Schema{"policy": str(), "ca_account": str(), "deployment_target": str(), "conflict": boolean(), "policy_named": boolean(), "ca_account_named": boolean()}),
 		"SwitchingImportRequest": request,
 		"SwitchingImportPreview": object(map[string]*Schema{"format": str(), "rows": integer(), "counts": counts, "gap_counts": counts,
 			"known": integer(), "items": list(mapped), "items_truncated": boolean(), "folders": list(folder), "owners": list(owner),

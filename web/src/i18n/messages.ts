@@ -10,6 +10,18 @@ export type Locale = (typeof supportedLocales)[number];
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
+  "certHandoff.sourceNameRemoved": {
+    defaultMessage: "Name removed. Choose its replacement before handoff.",
+    description: "Privacy erasure removed an external display name while preserving the need for an explicit assignment.",
+  },
+  "certHandoff.sourcePolicy": { defaultMessage: "Previous issuance policy", description: "Name of the issuance policy in an imported certificate export." },
+  "certHandoff.sourceAccount": { defaultMessage: "Previous CA account", description: "Original account responsible for renewal." },
+  "certHandoff.sourceTarget": { defaultMessage: "Previous deployment target", description: "Name of the destination from the previous certificate manager." },
+  "certHandoff.sourceRoute": { defaultMessage: "Previous renewal settings", description: "Groups the source settings alongside the new renewal assignment." },
+  "certHandoff.sourceConflict": {
+    defaultMessage: "Duplicate rows give different renewal settings. Correct the export and import it again before transferring this certificate.",
+    description: "Explains why an imported certificate cannot be handed off.",
+  },
   "discovery.account.reviewRenewal": { defaultMessage: "Review renewal handoff", description: "Action for the current leaf of a CA account order." },
   "certImport.accountPermissions": {
     defaultMessage: "Reviewing a CA account order requires permission to read discovery and owners.",
@@ -198,6 +210,12 @@ export const messages = {
   "certImport.loading": { defaultMessage: "Loading import…", description: "Certificate inventory import." },
   "certImport.rows": { defaultMessage: "Source rows", description: "Certificate inventory import." },
   "certImport.retry": { defaultMessage: "Retry", description: "Certificate inventory import." },
+  "certImport.fields.source_policy": { defaultMessage: "Source policy name", description: "Column containing the previous issuance policy." },
+  "certImport.fields.source_ca_account": { defaultMessage: "Source CA account name", description: "Column containing the previous CA account." },
+  "certImport.fields.source_deployment_target": {
+    defaultMessage: "Source deployment target name",
+    description: "Column containing the previous deployment destination.",
+  },
   "certImport.fields.certificate_pem": { defaultMessage: "Certificate PEM", description: "Certificate inventory import." },
   "certImport.fields.fingerprint_sha256": { defaultMessage: "SHA-256 fingerprint", description: "Certificate inventory import." },
   "certImport.fields.common_name": { defaultMessage: "Common name", description: "Certificate inventory import." },

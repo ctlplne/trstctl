@@ -27,7 +27,7 @@ import (
 // The buyer brings a public certificate from another manager. Inspect the
 // receiving provider after each issuance, including two scheduled renewals.
 func TestImportedWaveRenewsAtSelectedExternalAuthority(t *testing.T) {
-	for _, path := range []string{"fresh cutover", "two DNS names", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover", "retain imported cutover approval"} {
+	for _, path := range []string{"fresh cutover", "two DNS names", "interrupted cutover", "rollback before enrollment", "reviewed issuance policy", "resume in a new browser", "review key generation before cutover", "retain imported cutover approval", "reconcile named source route", "refuse conflicting source routes"} {
 		t.Run(path, func(t *testing.T) { verifyImportedAuthority(t, path) })
 	}
 }
@@ -84,13 +84,34 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	if path == "retain imported cutover approval" {
 		entry["cutover_approval_required"] = "true"
 	}
-	export, err := json.Marshal([]map[string]string{entry})
+	const sourcePolicy = "Edge TLS - approved"
+	const sourceAccount = "Payments production CA account"
+	const sourceTarget = "Payments production listener"
+	if path == "reconcile named source route" || path == "refuse conflicting source routes" {
+		entry["folder"] = "Payments"
+		entry["endpoints"] = hostname + ":443"
+		entry["source_policy"] = sourcePolicy
+		entry["source_ca_account"] = sourceAccount
+		entry["source_deployment_target"] = sourceTarget
+	}
+	entries := []map[string]string{entry}
+	if path == "refuse conflicting source routes" {
+		entries = append(entries, map[string]string{"certificate_pem": original, "source_deployment_target": "Different production listener"})
+	}
+	export, err := json.Marshal(entries)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req := map[string]any{"name": "Orders from previous manager", "export": string(export)}
 	const imports = "/api/v1/switching/imports"
-	req["preview_digest"] = post(imports+"/preview", "", req)["digest"]
+	review := post(imports+"/preview", "", req)
+	if path == "reconcile named source route" {
+		items := review["items"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["outcome"] != "mapped" || items[0].(map[string]any)["source_route"].(map[string]any)["ca_account"] != sourceAccount {
+			t.Fatalf("a fully mapped row hid its source route before apply: %v", items)
+		}
+	}
+	req["preview_digest"] = review["digest"]
 	batch := post(imports, "orders-import", req)
 	ctx := t.Context()
 	applySwitchingImportsPass(t, h, ctx)
@@ -99,6 +120,47 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	waves := imports + "/" + batch["id"].(string) + "/waves"
 	cutover := map[string]any{"name": "Orders cutover", "issuer": map[string]string{"source": "external", "id": authority},
 		"assignments": []map[string]any{{"row_number": 1, "target_id": dest["id"]}}}
+	if path == "refuse conflicting source routes" {
+		probe := post(waves+"/preview", "", cutover)
+		excluded := probe["excluded"].([]any)
+		if len(excluded) != 1 || excluded[0].(map[string]any)["code"] != "source_route_unresolved" || len(probe["rows"].([]any)) != 0 || len(probe["stop_renewing"].([]any)) != 0 {
+			t.Fatalf("inconsistent source destinations were accepted: %v", probe)
+		}
+		cutover["preview_digest"] = probe["digest"]
+		if status, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "conflicting-source", cutover); status != http.StatusBadRequest {
+			t.Fatalf("applied conflicting route: HTTP %d", status)
+		}
+		if _, ok := target.Imported(arn); ok {
+			t.Fatal("conflicting source destinations changed the receiver")
+		}
+		return
+	}
+	if path == "reconcile named source route" {
+		probe := post(waves+"/preview", "", cutover)
+		if len(probe["rows"].([]any)) > 0 || len(probe["stop_renewing"].([]any)) > 0 {
+			t.Fatal("the operator was told to stop the original renewal without assigning a replacement for its named policy")
+		}
+		const profile = "payments-production"
+		post("/api/v1/profiles", "explicitly-mapped-profile", map[string]any{"name": profile, "spec": map[string]any{"max_validity": "1440h"}})
+		cutover["assignments"].([]map[string]any)[0]["profile_name"] = profile
+		signer := cutover["issuer"]
+		delete(cutover, "issuer")
+		probe = post(waves+"/preview", "", cutover)
+		if len(probe["rows"].([]any)) > 0 || len(probe["stop_renewing"].([]any)) > 0 {
+			t.Fatal("the named source CA silently mapped to the default signer")
+		}
+		cutover["issuer"] = signer
+		probe = post(waves+"/preview", "", cutover)
+		rows := probe["rows"].([]any)
+		if len(rows) != 1 {
+			t.Fatalf("reviewed target, policy and CA were excluded: %v", probe["excluded"])
+		}
+		row := rows[0].(map[string]any)
+		source, ok := row["source_route"].(map[string]any)
+		if !ok || source["policy"] != sourcePolicy || source["ca_account"] != sourceAccount || source["deployment_target"] != sourceTarget {
+			t.Fatalf("operator cannot compare the original policy, account and target with their replacements: %v", row)
+		}
+	}
 	if path == "retain imported cutover approval" {
 		blocked := post(waves+"/preview", "", cutover)
 		if len(blocked["rows"].([]any)) != 0 || len(blocked["stop_renewing"].([]any)) != 0 || len(blocked["excluded"].([]any)) != 1 {
@@ -332,7 +394,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 			t.Fatalf("cutover with a different CA than the preview returned %d", code)
 		}
 		cutover["issuer"] = map[string]string{"source": "external", "id": authority}
-		if path != "fresh cutover" && path != "two DNS names" {
+		if path != "fresh cutover" && path != "two DNS names" && path != "reconcile named source route" {
 			// Persist exactly the first event of a cutover, as if the process had
 			// stopped before creating the identity or returning an HTTP result.
 			importID := batch["id"].(string)
@@ -366,6 +428,15 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	checkReceiptIssuer(wave)
 	replayed := post(waves, waveKey, cutover)
 	checkReceiptIssuer(replayed)
+	if path == "reconcile named source route" {
+		for _, record := range []map[string]any{wave, replayed} {
+			row := record["rows"].([]any)[0].(map[string]any)
+			source, ok := row["source_route"].(map[string]any)
+			if !ok || source["policy"] != sourcePolicy || source["ca_account"] != sourceAccount || source["deployment_target"] != sourceTarget || row["reviewed_profile_name"] != "payments-production" || row["target_id"] != dest["id"] {
+				t.Fatalf("durable receipt lost the original or replacement route: %v", row)
+			}
+		}
+	}
 	if replayed["id"] != wave["id"] {
 		t.Fatalf("retry returned a different wave")
 	}
@@ -460,6 +531,12 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	}
 	if err := h.srv.proj.Rebuild(ctx, h.log); err != nil {
 		t.Fatal(err)
+	}
+	if path == "reconcile named source route" {
+		rows, err := h.store.ListSwitchingImportRows(ctx, h.tenant, batch["id"].(string), "", "", 0, 2)
+		if err != nil || len(rows) != 1 || rows[0].SourceRoute == nil || rows[0].SourceRoute.Policy != sourcePolicy || rows[0].SourceRoute.CAAccount != sourceAccount || rows[0].SourceRoute.DeploymentTarget != sourceTarget {
+			t.Fatalf("event replay lost the original renewal configuration: %v", err)
+		}
 	}
 	after, err := h.store.GetSwitchingWave(ctx, h.tenant, wave["id"].(string))
 	if err != nil || after.Authority.Source != "external" || after.Authority.ID != authority || (path == "resume in a new browser" && (len(after.ReviewedAssignments) != 1 || after.CompletedAt == nil)) {

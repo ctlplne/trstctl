@@ -98,6 +98,7 @@
                 "listCertificates",
                 "getCertificateHealth",
                 "getCertificate",
+                "getCertificateByFingerprint",
                 "getCertificateKeyAttestation",
                 "getCertificateAssuranceRecord",
                 "disableKeyVaultCertificate",
@@ -183,6 +184,7 @@
                         "OpenAPI operationId: listCertificates",
                         "OpenAPI operationId: getCertificateHealth",
                         "OpenAPI operationId: getCertificate",
+                        "OpenAPI operationId: getCertificateByFingerprint",
                         "OpenAPI operationId: getCertificateKeyAttestation"
                     ],
                     "refs": [
@@ -336,6 +338,7 @@
                             "OpenAPI operationId: listCertificates",
                             "OpenAPI operationId: getCertificateHealth",
                             "OpenAPI operationId: getCertificate",
+                            "OpenAPI operationId: getCertificateByFingerprint",
                             "OpenAPI operationId: getCertificateKeyAttestation",
                             "CLI command: certificates ingest",
                             "CLI command: certificates list",

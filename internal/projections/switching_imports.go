@@ -27,6 +27,7 @@ const (
 	EventSwitchingWatchRequested = "switching.import.watch_requested"
 	EventSwitchingWatchObserved  = "switching.import.watch_observed"
 	SwitchingImportRowsPerEvent  = 250
+	SwitchingSourceRouteVersion  = 2
 	SwitchingAccountOrderVersion = 2
 )
 
@@ -87,6 +88,7 @@ func init() {
 		EventSwitchingImportCompleted, EventSwitchingWatchRequested, EventSwitchingWatchObserved} {
 		knownSchemaVersions[typ] = map[int]bool{1: true}
 	}
+	knownSchemaVersions[EventSwitchingImportRowsRecorded][SwitchingSourceRouteVersion] = true
 	knownSchemaVersions[EventSwitchingImportStarted][SwitchingAccountOrderVersion] = true
 }
 
@@ -114,6 +116,13 @@ func (p *Projector) applySwitchingImportTx(ctx context.Context, tx pgx.Tx, e eve
 		var d SwitchingImportRowsRecorded
 		if err := decode(&d); err != nil {
 			return true, err
+		}
+		if e.SchemaVersion == 1 {
+			for _, row := range d.Rows {
+				if row.SourceRoute != nil {
+					return true, fmt.Errorf("projections: named renewal settings require row event version %d", SwitchingSourceRouteVersion)
+				}
+			}
 		}
 		return true, p.store.ApplySwitchingImportRowsRecordedTx(ctx, tx, e.TenantID, d.ImportID, d.Rows, e.Sequence)
 	case EventSwitchingImportRowsApplied:
@@ -168,6 +177,11 @@ func addSwitchingImportPrivacyPolicies(policies map[privacyEventPolicyKey]events
 		privacyRule("/rows/*/certificate_der", opaque), privacyRule("/rows/*/not_after", opaque), privacyRule("/rows/*/folder", text),
 		privacyRule("/rows/*/profile", opaque), privacyRule("/rows/*/application", text), privacyRule("/rows/*/owner_email", exact),
 		privacyRule("/rows/*/endpoints/*", text), privacyRule("/rows/*/cutover_approval_required", opaque))
+	previous := policies[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, 1}]
+	policies[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingSourceRouteVersion}] = privacyRules(append(slices.Clone(previous.Rules),
+		privacyRule("/rows/*/source_route/policy", text), privacyRule("/rows/*/source_route/ca_account", text),
+		privacyRule("/rows/*/source_route/deployment_target", text), privacyRule("/rows/*/source_route/conflict", opaque),
+		privacyRule("/rows/*/source_route/policy_named", opaque), privacyRule("/rows/*/source_route/ca_account_named", opaque))...)
 	policies[privacyEventPolicyKey{EventSwitchingImportRowsApplied, 1}] = privacyRules(
 		privacyRule("/import_id", opaque), privacyRule("/rows/*/row_number", opaque), privacyRule("/rows/*/certificate_id", opaque),
 		privacyRule("/rows/*/owner_id", opaque), privacyRule("/rows/*/linked", opaque))
@@ -182,10 +196,38 @@ func addSwitchingImportPrivacyPolicies(policies map[privacyEventPolicyKey]events
 		privacyRule("/rows/*/detail", text))
 }
 
+// Freeze the original row shape. A newer struct cannot admit new fields into historical imports.
+type switchingImportRowV1 struct {
+	CutoverApprovalRequired *bool      `json:"cutover_approval_required,omitempty"`
+	Row                     int        `json:"row_number"`
+	Outcome                 string     `json:"outcome"`
+	Gaps                    []string   `json:"gaps"`
+	Reason                  string     `json:"reason"`
+	DuplicateOf             *int       `json:"duplicate_of,omitempty"`
+	Fingerprint             string     `json:"fingerprint"`
+	CommonName              string     `json:"common_name"`
+	SANs                    []string   `json:"sans"`
+	KeyAlgorithm            string     `json:"key_algorithm"`
+	Serial                  string     `json:"serial"`
+	Issuer                  string     `json:"issuer"`
+	NotAfter                *time.Time `json:"not_after,omitempty"`
+	Folder                  string     `json:"folder"`
+	Profile                 string     `json:"profile"`
+	Application             string     `json:"application"`
+	OwnerEmail              string     `json:"owner_email"`
+	Endpoints               []string   `json:"endpoints"`
+	CertificateDER          []byte     `json:"certificate_der,omitempty"`
+}
+type switchingImportRowsV1 struct {
+	ImportID string                 `json:"import_id"`
+	Rows     []switchingImportRowV1 `json:"rows"`
+}
+
 func addSwitchingImportPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
 	shapes[privacyEventPolicyKey{EventSwitchingImportStarted, 1}] = privacyPayloadShape[SwitchingFileImportStarted]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportStarted, SwitchingAccountOrderVersion}] = privacyPayloadShape[SwitchingImportStarted]()
-	shapes[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, 1}] = privacyPayloadShape[SwitchingImportRowsRecorded]()
+	shapes[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, 1}] = privacyPayloadShape[switchingImportRowsV1]()
+	shapes[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingSourceRouteVersion}] = privacyPayloadShape[SwitchingImportRowsRecorded]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportRowsApplied, 1}] = privacyPayloadShape[SwitchingImportRowsApplied]()
 	shapes[privacyEventPolicyKey{EventSwitchingImportCompleted, 1}] = privacyPayloadShape[SwitchingImportCompleted]()
 	shapes[privacyEventPolicyKey{EventSwitchingWatchRequested, 1}] = privacyPayloadShape[SwitchingWatchRequested]()

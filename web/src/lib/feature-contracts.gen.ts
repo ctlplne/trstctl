@@ -119,6 +119,7 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: listCertificates",
             "OpenAPI operationId: getCertificateHealth",
             "OpenAPI operationId: getCertificate",
+            "OpenAPI operationId: getCertificateByFingerprint",
             "OpenAPI operationId: getCertificateKeyAttestation",
             "CLI command: certificates ingest",
             "CLI command: certificates list",

@@ -34,7 +34,7 @@ const Format = "trstctl.switching-export/v1"
 var Fields = []string{
 	"certificate_pem", "fingerprint_sha256", "common_name", "sans", "serial", "issuer", "not_after",
 	"folder", "application", "owner_email", "owner_name", "renewal_managed", "renewal_window_days",
-	"key_algorithm", "endpoints", "cutover_approval_required",
+	"key_algorithm", "endpoints", "cutover_approval_required", "source_policy", "source_ca_account", "source_deployment_target",
 }
 
 // Limits on one export.
@@ -63,31 +63,72 @@ type Row struct {
 	UnmappedColumns []string
 }
 
+// SourceRoute carries the names the previous manager used for this certificate.
+// Destination IDs are chosen separately by the operator.
+type SourceRoute struct {
+	// The choice remains mandatory if privacy erasure clears a former manager's display name.
+	PolicyNamed      bool   `json:"policy_named,omitempty"`
+	CAAccountNamed   bool   `json:"ca_account_named,omitempty"`
+	Policy           string `json:"policy,omitempty"`
+	CAAccount        string `json:"ca_account,omitempty"`
+	DeploymentTarget string `json:"deployment_target,omitempty"`
+	Conflict         bool   `json:"conflict,omitempty"`
+}
+
+func mergeRouteName(existing *string, name string) bool {
+	if name == "" {
+		return false
+	}
+	if *existing == "" {
+		*existing = name
+	}
+	return *existing != name
+}
+
+func (r *Mapped) mergeSourceRoute(route *SourceRoute) {
+	if route == nil {
+		return
+	}
+	if r.SourceRoute == nil {
+		copy := *route
+		r.SourceRoute = &copy
+		return
+	}
+	existing := r.SourceRoute
+	existing.PolicyNamed = existing.PolicyNamed || route.PolicyNamed
+	existing.CAAccountNamed = existing.CAAccountNamed || route.CAAccountNamed
+	policy := mergeRouteName(&existing.Policy, route.Policy)
+	account := mergeRouteName(&existing.CAAccount, route.CAAccount)
+	target := mergeRouteName(&existing.DeploymentTarget, route.DeploymentTarget)
+	existing.Conflict = existing.Conflict || route.Conflict || policy || account || target
+}
+
 // Mapped is one row's outcome and what it maps to.
 type Mapped struct {
-	CutoverApprovalRequired *bool     `json:"cutover_approval_required,omitempty"`
-	UnmappedCount           int       `json:"unmapped_count,omitempty"`
-	UnmappedColumns         []string  `json:"unmapped_columns,omitempty"`
-	Row                     int       `json:"row"`
-	Outcome                 string    `json:"outcome"`
-	Gaps                    []string  `json:"gaps,omitempty"`
-	Reason                  string    `json:"reason,omitempty"`
-	DuplicateOf             int       `json:"duplicate_of,omitempty"`
-	Fingerprint             string    `json:"fingerprint_sha256,omitempty"`
-	CommonName              string    `json:"common_name,omitempty"`
-	SANs                    []string  `json:"sans,omitempty"`
-	Serial                  string    `json:"serial,omitempty"`
-	Issuer                  string    `json:"issuer,omitempty"`
-	NotAfter                time.Time `json:"not_after,omitempty"`
-	KeyAlgorithm            string    `json:"key_algorithm,omitempty"`
-	Folder                  string    `json:"folder,omitempty"`
-	Application             string    `json:"application,omitempty"`
-	OwnerEmail              string    `json:"owner_email,omitempty"`
-	OwnerName               string    `json:"owner_name,omitempty"`
-	OwnerID                 string    `json:"owner_id,omitempty"`
-	Endpoints               []string  `json:"endpoints,omitempty"`
-	RenewalDays             int       `json:"renewal_window_days,omitempty"`
-	HasPEM                  bool      `json:"has_pem"`
+	SourceRoute             *SourceRoute `json:"source_route,omitempty"`
+	CutoverApprovalRequired *bool        `json:"cutover_approval_required,omitempty"`
+	UnmappedCount           int          `json:"unmapped_count,omitempty"`
+	UnmappedColumns         []string     `json:"unmapped_columns,omitempty"`
+	Row                     int          `json:"row"`
+	Outcome                 string       `json:"outcome"`
+	Gaps                    []string     `json:"gaps,omitempty"`
+	Reason                  string       `json:"reason,omitempty"`
+	DuplicateOf             int          `json:"duplicate_of,omitempty"`
+	Fingerprint             string       `json:"fingerprint_sha256,omitempty"`
+	CommonName              string       `json:"common_name,omitempty"`
+	SANs                    []string     `json:"sans,omitempty"`
+	Serial                  string       `json:"serial,omitempty"`
+	Issuer                  string       `json:"issuer,omitempty"`
+	NotAfter                time.Time    `json:"not_after,omitempty"`
+	KeyAlgorithm            string       `json:"key_algorithm,omitempty"`
+	Folder                  string       `json:"folder,omitempty"`
+	Application             string       `json:"application,omitempty"`
+	OwnerEmail              string       `json:"owner_email,omitempty"`
+	OwnerName               string       `json:"owner_name,omitempty"`
+	OwnerID                 string       `json:"owner_id,omitempty"`
+	Endpoints               []string     `json:"endpoints,omitempty"`
+	RenewalDays             int          `json:"renewal_window_days,omitempty"`
+	HasPEM                  bool         `json:"has_pem"`
 	// DER is the certificate's own bytes when the export carried them.
 	DER []byte `json:"-"`
 	// KnownCertificateID is the inventory certificate a mapped row already
@@ -231,6 +272,13 @@ func canonical(header string, columnMap map[string]string) string {
 func (r *Row) setField(field, value string) {
 	if field == "" || value == "" || r.Fields["_error"] != "" {
 		return
+	}
+	switch field {
+	case "source_policy", "source_ca_account", "source_deployment_target":
+		if len(value) > 512 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			r.Fields["_error"] = field + " must be a single name of at most 512 bytes"
+			return
+		}
 	}
 	if field == "cutover_approval_required" {
 		switch strings.ToLower(value) {
@@ -578,6 +626,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 		if m.Outcome == "" {
 			if first, dup := seen[m.Fingerprint]; dup {
 				primary := &report.Items[first]
+				primary.mergeSourceRoute(m.SourceRoute)
 				m.Outcome, m.DuplicateOf, m.Reason = OutcomeDuplicate, primary.Row, fmt.Sprintf("the same certificate as row %d", primary.Row)
 				if m.CutoverApprovalRequired != nil && *m.CutoverApprovalRequired {
 					primary.CutoverApprovalRequired = m.CutoverApprovalRequired
@@ -686,6 +735,10 @@ func mapRow(row Row, now time.Time) Mapped {
 	if msg, bad := f["_error"]; bad {
 		m.Outcome, m.Reason = OutcomeUnparseable, msg
 		return m
+	}
+	route := SourceRoute{PolicyNamed: f["source_policy"] != "", CAAccountNamed: f["source_ca_account"] != "", Policy: f["source_policy"], CAAccount: f["source_ca_account"], DeploymentTarget: f["source_deployment_target"]}
+	if route != (SourceRoute{}) {
+		m.SourceRoute = &route
 	}
 	m.Folder = normalizeFolder(f["folder"])
 	if value := f["cutover_approval_required"]; value != "" {

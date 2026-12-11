@@ -2025,6 +2025,16 @@ issuance profile. If the source requires approval and the destination does not,
 the certificate stays with the old manager. Choose a profile that requires approval
 and preview again. An optional source approval never relaxes tenant or profile policy.
 
+Map the old manager's renewal policy, issuing account and deployment destination to
+`source_policy`, `source_ca_account` and `source_deployment_target`. The import
+retains these names so you can compare them with the new profile, signing authority
+and registered target before moving renewal. Choose an explicit profile for a named
+source policy and an explicit signing authority for a named CA account. Compare the
+old policy's rules with the selected profile, including its validity and approval
+requirements. An account name alone grants no signing rights. If duplicate rows
+name different routes for the same certificate, correct the export and preview it
+again. The handoff receipt keeps the previous names with the reviewed assignments.
+
 **Preview changes nothing.** Every row gets exactly one outcome — `mapped`,
 `mapped_with_gaps` (each gap named: no owner, no application, no folder policy,
 no endpoint, a folder with conflicting renewal settings), `duplicate` (naming

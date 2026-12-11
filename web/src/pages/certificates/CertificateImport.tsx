@@ -1,3 +1,4 @@
+import { SourceRouteSummary } from "./SourceRouteSummary";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -33,6 +34,9 @@ const fields = [
   "renewal_managed",
   "renewal_window_days",
   "cutover_approval_required",
+  "source_policy",
+  "source_ca_account",
+  "source_deployment_target",
   "key_algorithm",
   "endpoints",
 ] as const;
@@ -341,6 +345,7 @@ function Rows({ items }: { items: ImportRow[] }) {
             {item.common_name && <span>{item.common_name}</span>}
             {item.fingerprint_sha256 && <code className="break-all">{item.fingerprint_sha256}</code>}
             {item.owner_email && <span>{item.owner_email}</span>}
+            <SourceRouteSummary route={item.source_route} />
             {item.cutover_approval_required != null && (
               <span>{t(item.cutover_approval_required ? "certImport.sourceApprovalRequired" : "certImport.sourceApprovalOptional")}</span>
             )}

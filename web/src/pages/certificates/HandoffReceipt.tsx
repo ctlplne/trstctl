@@ -1,3 +1,4 @@
+import { SourceRouteSummary } from "./SourceRouteSummary";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -143,6 +144,7 @@ export function HandoffReceipt({
             <p>
               {t("certHandoff.details", { row: row.row_number, state: row.identity_status || t("certHandoff.reserved") })} · {row.target_id}
             </p>
+            <SourceRouteSummary route={row.source_route} />
             {row.reviewed_profile_name && (
               <p>
                 {t("certHandoff.profile")} · {row.reviewed_profile_name}

@@ -18277,6 +18277,19 @@ SwitchingImportRowList = TypedDict(
     total=False,
 )
 
+SwitchingSourceRoute = TypedDict(
+    'SwitchingSourceRoute',
+    {
+        'ca_account': str,
+        'ca_account_named': bool,
+        'conflict': bool,
+        'deployment_target': str,
+        'policy': str,
+        'policy_named': bool,
+    },
+    total=False,
+)
+
 SwitchingWatchRequest = TypedDict(
     'SwitchingWatchRequest',
     {
