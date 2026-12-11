@@ -412,7 +412,7 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "System health" })).toBeInTheDocument();
     expect(screen.getByText("Whether the control plane is securely configured for this environment.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Fix first issue" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Fix first issue" })).toBeInTheDocument();
     expect(screen.getByText("Checks")).toBeInTheDocument();
     expect(screen.getByText("Configuration evidence")).toBeInTheDocument();
     expect(screen.getByText("Dependency health")).toBeInTheDocument();
