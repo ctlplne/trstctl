@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -26,6 +27,22 @@ func TestServerFixtureResetClearsLeaseAccess(t *testing.T) {
 	observations, err := st.DynamicSecretLeaseAccessFor(ctx, servedTestTenant, []string{leaseID})
 	if err != nil || len(observations) != 0 {
 		t.Fatalf("fresh lease fixture has %d previous observations, error=%v", len(observations), err)
+	}
+}
+
+func TestServerFixtureResetClearsMigrationRuns(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	run := migration.Run{ID: "3501c227-0467-414c-9188-682bf367868b", Status: migration.RunComplete}
+	if err := st.WithTenant(ctx, servedTestTenant, func(tx pgx.Tx) error {
+		return st.ApplyMigrationRunRecordedTx(ctx, tx, servedTestTenant, run, 42, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resetServerTestStore(t, st)
+	runs, err := st.ListMigrationRuns(ctx, servedTestTenant, 1)
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("fresh server fixture has %d previous migration runs, error=%v", len(runs), err)
 	}
 }
 
