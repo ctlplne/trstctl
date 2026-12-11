@@ -2267,7 +2267,7 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		}
 		if !principal.Can(perm, target) {
 			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, principal, perm))
-			a.writeProblem(w, problem.New(http.StatusForbidden, "forbidden: requires "+string(perm)))
+			a.writeProblem(w, deniedRoutePermission(perm))
 			return
 		}
 		// approvals:review and secrets:members.manage are computed

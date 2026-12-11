@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/authz"
 )
 
 const defaultProblemLocale = "en-US"
@@ -152,9 +153,41 @@ var problemCatalog = map[string]problemCatalogEntry{
 	},
 }
 
+// Tag only denials from the authenticated route guard. Resource-specific, hidden
+// and Vault-compatible errors keep their existing disclosure rules.
+func deniedRoutePermission(perm authz.Permission) *problem.Problem {
+	p := problem.New(http.StatusForbidden, "forbidden: requires "+string(perm))
+	if authz.IsComputed(perm) {
+		return p.WithExtension("code", "problem.auth.scoped_access_required")
+	}
+	return p.WithExtension("code", "problem.auth.permission_required").WithExtension("required_permission", string(perm))
+}
+
 func localizeProblemResponse(w http.ResponseWriter, p *problem.Problem) bool {
 	if p == nil {
 		return false
+	}
+	if p.Status == http.StatusForbidden {
+		switch p.Extensions["code"] {
+		case "problem.auth.permission_required":
+			perm, ok := p.Extensions["required_permission"].(string)
+			if !ok || perm == "" {
+				return false
+			}
+			if problemLocaleFromWriter(w) == "es-ES" {
+				p.Detail = "Esta operación requiere " + perm + " para este recurso. Pide a tu administrador que revise el rol de tu cuenta o los permisos del token."
+			} else {
+				p.Detail = "forbidden: requires " + perm + " for this resource. Ask your administrator to review your account role or API token scopes."
+			}
+			return true
+		case "problem.auth.scoped_access_required":
+			if problemLocaleFromWriter(w) == "es-ES" {
+				p.Detail = "Tu cuenta no tiene acceso a esta operación para este recurso. Pide a tu administrador que revise los permisos asignados para esta tarea."
+			} else {
+				p.Detail = "Your account lacks access to this operation for the selected resource. Ask your administrator to review the permissions assigned for this task."
+			}
+			return true
+		}
 	}
 	entry, ok := problemCatalog[p.Detail]
 	if !ok {

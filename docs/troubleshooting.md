@@ -184,9 +184,15 @@ without manual recovery.
 
 - **401** — the token is missing or unknown. Set `TRSTCTL_TOKEN` (or `--token`)
   to a valid trstctl API token.
-- **403** — the token is valid but lacks the scope for the operation (for
-  example, a read-only token attempting a write). Use a token with the required
-  scope. See the [CLI reference](cli.md).
+- **403** means the request was refused. For a missing route permission, the API
+  returns `problem.auth.permission_required` with a `required_permission`
+  field such as `certs:read`. Give the administrator that permission and the
+  resource you were trying to use. They can check the account role or issue a
+  token scoped to that task. A browser session shows its roles and permissions
+  at `GET /auth/me`. An operation with several possible authorization paths
+  returns `problem.auth.scoped_access_required` and asks for a review of
+  access to that task. Other refusals, including policy and approval
+  requirements, have their own details. See the [CLI reference](cli.md).
 
 For an API request, sign in through the console or send your organization's API
 token in the `Authorization: Bearer <token>` header. The credential identifies
