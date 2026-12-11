@@ -210,11 +210,15 @@ describe("ownership operations cockpit", () => {
     await user.type(within(dialog).getByLabelText("Why is this ownership correct?"), "Platform Trust operates both production assets.");
     await user.click(within(dialog).getByRole("button", { name: "Assign owner" }));
 
-    expect(apiMock.assignOwnership).toHaveBeenCalledWith({
-      owner_id: "owner-platform",
-      inventory_ids: ["finding/finding-token", "identity/identity-worker"],
-      reason: "Platform Trust operates both production assets.",
-    });
+    expect(apiMock.assignOwnership).toHaveBeenCalledWith(
+      {
+        owner_id: "owner-platform",
+        inventory_ids: ["finding/finding-token", "identity/identity-worker"],
+        reason: "Platform Trust operates both production assets.",
+      },
+      expect.any(String),
+      { tenant_id: "tenant-1", subject: "operator-ownership" },
+    );
     expect(await screen.findByText("2 assets now belong to Platform Trust")).toBeInTheDocument();
   });
 
@@ -243,11 +247,15 @@ describe("ownership operations cockpit", () => {
     await user.type(within(dialog).getByLabelText("Why is this ownership correct?"), "Mobile MDM now operates this production identity.");
     await user.click(within(dialog).getByRole("button", { name: "Assign owner" }));
 
-    expect(apiMock.assignOwnership).toHaveBeenCalledWith({
-      owner_id: "owner-mobile",
-      inventory_ids: ["identity/identity-api"],
-      reason: "Mobile MDM now operates this production identity.",
-    });
+    expect(apiMock.assignOwnership).toHaveBeenCalledWith(
+      {
+        owner_id: "owner-mobile",
+        inventory_ids: ["identity/identity-api"],
+        reason: "Mobile MDM now operates this production identity.",
+      },
+      expect.any(String),
+      { tenant_id: "tenant-1", subject: "operator-ownership" },
+    );
     expect(await screen.findByText("1 asset now belongs to Mobile MDM")).toBeInTheDocument();
   });
 
@@ -296,10 +304,14 @@ describe("ownership operations cockpit", () => {
     expect(within(dialog).getByText(/effective owner for 1 asset\./)).toBeInTheDocument();
     await user.type(within(dialog).getByLabelText("Why is this ownership correct?"), "Platform Trust owns this agent.");
     await user.click(within(dialog).getByRole("button", { name: "Assign owner" }));
-    expect(apiMock.assignOwnership).toHaveBeenCalledWith({
-      owner_id: "owner-platform",
-      inventory_ids: ["agent/agent-29"],
-      reason: "Platform Trust owns this agent.",
-    });
+    expect(apiMock.assignOwnership).toHaveBeenCalledWith(
+      {
+        owner_id: "owner-platform",
+        inventory_ids: ["agent/agent-29"],
+        reason: "Platform Trust owns this agent.",
+      },
+      expect.any(String),
+      { tenant_id: "tenant-1", subject: "operator-ownership" },
+    );
   });
 });

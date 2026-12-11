@@ -56121,6 +56121,10 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the selection. Required when asserting the reviewing subject. */
+                "X-Tenant-ID"?: string;
+                /** @description Optional percent-encoded reviewing subject. A changed account returns 409 before assignment or receipt replay. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path?: never;
             cookie?: never;

@@ -1759,7 +1759,7 @@ not this file.
 | `internal/store/operation_approvals.go:367` | the explicit MaxInt64 bound above prevents narrowing (CWE-190). |
 | `internal/store/outbox_reconciliation_checkpoint.go:34` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/outbox_reconciliation_conflicts.go:76` | JetStream sequence fits PostgreSQL bigint by construction (CWE-190). |
-| `internal/store/ownership_assignment.go:65` | event sequences fit PostgreSQL bigint |
+| `internal/store/ownership_assignment.go:78` | event sequences fit PostgreSQL bigint |
 | `internal/store/ownership_readiness.go:205` | event sequences fit PostgreSQL bigint |
 | `internal/store/ownership_readiness.go:226` | event sequences fit PostgreSQL bigint |
 | `internal/store/ownership_readiness.go:254` | persisted event sequences fit PostgreSQL bigint |

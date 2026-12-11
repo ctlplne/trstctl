@@ -8,8 +8,14 @@ import { createAppQueryClient } from "@/lib/query";
 import { useCertificateInventory } from "@/pages/certificates/useCertificateInventory";
 import type { CertificatePage } from "@/lib/api";
 
-const { apiMock } = vi.hoisted(() => ({ apiMock: { certificatePage: vi.fn(), getCertificate: vi.fn(), owners: vi.fn(), identities: vi.fn() } }));
+const { apiMock, account } = vi.hoisted(() => ({
+  account: { tenant_id: "tenant-a", subject: "operator", permissions: ["owners:write", "owners:read", "certs:read"] },
+  apiMock: { certificatePage: vi.fn(), getCertificate: vi.fn(), owners: vi.fn(), identities: vi.fn(), assignOwnership: vi.fn() },
+}));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: apiMock }));
+vi.mock("@/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: account }),
+}));
 function page(name: string, next?: string): CertificatePage {
   return { items: [{ id: name, subject: `CN=${name}`, fingerprint: name, serial: name, status: "active" }], next_cursor: next } as CertificatePage;
 }
@@ -20,22 +26,69 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function mount() {
-  return render(
+function workspace() {
+  return (
     <MemoryRouter>
       <ToastProvider>
         <Certificates />
       </ToastProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
 }
+const mount = () => render(workspace());
 const search = () => screen.getByRole("searchbox", { name: /Search/ });
 describe("certificate inventory server search", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    account.tenant_id = "tenant-a";
+    account.subject = "operator";
+    account.permissions = ["owners:write", "owners:read", "certs:read"];
     localStorage.clear();
     apiMock.owners.mockResolvedValue([]);
     apiMock.identities.mockResolvedValue([]);
+  });
+  it("assigns the checked certificates to an existing owner in one attributed request", async () => {
+    apiMock.certificatePage.mockResolvedValue({ items: [...page("one").items, ...page("two").items] });
+    apiMock.owners.mockResolvedValue([{ id: "payments", name: "Payments", kind: "team" }]);
+    apiMock.assignOwnership
+      .mockRejectedValueOnce(new Error("Receipt unavailable"))
+      .mockResolvedValue({ owner_id: "payments", assigned: ["certificate/one", "certificate/two"] });
+    mount();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select CN=one" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select CN=two" }));
+    fireEvent.click(screen.getByRole("button", { name: /Assign owner/i }));
+    const form = within(screen.getByRole("dialog"));
+    fireEvent.change(form.getByRole("combobox"), { target: { value: "payments" } });
+    fireEvent.change(form.getByRole("textbox"), { target: { value: "Payments owns these listeners" } });
+    fireEvent.click(form.getByRole("button", { name: /^Assign owner$/i }));
+    await form.findByText("Receipt unavailable");
+    const firstKey = apiMock.assignOwnership.mock.calls[0][1];
+    expect(firstKey).toEqual(expect.any(String));
+    fireEvent.click(form.getByRole("button", { name: /^Assign owner$/i }));
+    await waitFor(() =>
+      expect(apiMock.assignOwnership).toHaveBeenCalledWith(
+        { owner_id: "payments", inventory_ids: ["certificate/one", "certificate/two"], reason: "Payments owns these listeners" },
+        firstKey,
+        { tenant_id: "tenant-a", subject: "operator" },
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+  it.each(["tenant", "subject", "permission"])("discards the reviewed selection on a %s change", async (change) => {
+    apiMock.certificatePage.mockResolvedValue(page("one"));
+    apiMock.owners.mockResolvedValue([{ id: "prior", name: "Prior owner", kind: "team" }]);
+    const view = mount();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select CN=one" }));
+    fireEvent.click(screen.getByRole("button", { name: /Assign owner/i }));
+    expect(await within(screen.getByRole("dialog")).findByText(/Prior owner/)).toBeInTheDocument();
+    if (change === "tenant") account.tenant_id = "tenant-b";
+    if (change === "subject") account.subject = "another";
+    if (change === "permission") account.permissions = ["certs:read"];
+    apiMock.owners.mockResolvedValue([]);
+    view.rerender(workspace());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await screen.findByRole("checkbox", { name: "Select CN=one" })).not.toBeChecked();
+    expect(apiMock.assignOwnership).not.toHaveBeenCalled();
   });
   it("finds a certificate outside the loaded page and keeps search usable for no matches", async () => {
     apiMock.certificatePage.mockImplementation(({ query }: { query?: string }) =>

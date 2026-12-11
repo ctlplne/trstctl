@@ -344,6 +344,12 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded authenticated subject that reviewed the request, paired with X-Tenant-ID. Required for requests carrying a browser session cookie; optional for other callers. Missing browser assertions or a changed operator return 409 before mutation or replay; duplicate, empty or malformed values return 400. This assertion does not authenticate the caller."},
 			)
 		}
+		if r.opID == "assignOwnership" {
+			op.Parameters = append(op.Parameters,
+				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the selection. Required when asserting the reviewing subject."},
+				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Optional percent-encoded reviewing subject. A changed account returns 409 before assignment or receipt replay."},
+			)
+		}
 		for _, pp := range r.pathParams {
 			op.Parameters = append(op.Parameters, Parameter{Name: pp.name, In: "path", Required: true, Description: pp.desc, Schema: schemaForParam(pp)})
 		}

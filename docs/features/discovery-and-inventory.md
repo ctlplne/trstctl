@@ -1670,6 +1670,15 @@ audit or investigation. See [The web console](../web-console.md).
 
 ## Use it
 
+In **Certificates**, select up to 100 rows, choose **Assign owner**, pick a team or
+service from the owner directory, and record why it owns those certificates. The
+console requires `owners:read` and `owners:write` as well as certificate inventory
+access. It sends the selected `certificate/<uuid>` values together to
+`POST /api/v1/ownership/assignments`. If one certificate is missing, the whole
+selection stays as it was. An unchanged retry uses the original request key. An
+imported certificate stays under its existing renewal manager until an operator
+separately reviews and transfers renewal.
+
 The certificate inventory (F1) is live today. Drive it from the CLI:
 
 ```sh

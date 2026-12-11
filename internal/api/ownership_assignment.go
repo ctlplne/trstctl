@@ -28,6 +28,10 @@ type ownershipAssignmentResponse struct {
 
 //trstctl:mutation
 func (a *API) assignOwnership(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req ownershipAssignmentRequest
@@ -44,19 +48,15 @@ func (a *API) assignOwnership(w http.ResponseWriter, r *http.Request) {
 			}
 			return 0, nil, err
 		}
-		inventory, err := a.nhiInventory(ctx, tenantID)
+		for i := range req.InventoryIDs {
+			req.InventoryIDs[i] = strings.TrimSpace(req.InventoryIDs[i])
+		}
+		known, err := a.ownershipRecordsExist(ctx, tenantID, req.InventoryIDs)
 		if err != nil {
 			return 0, nil, err
 		}
-		known := make(map[string]bool, len(inventory.Items))
-		for _, item := range inventory.Items {
-			known[item.ID] = true
-		}
-		for i := range req.InventoryIDs {
-			req.InventoryIDs[i] = strings.TrimSpace(req.InventoryIDs[i])
-			if !known[req.InventoryIDs[i]] {
-				return 0, nil, errStatus(http.StatusUnprocessableEntity, "inventory_ids contains an unknown tenant inventory record")
-			}
+		if !known {
+			return 0, nil, errStatus(http.StatusUnprocessableEntity, "inventory_ids contains an unknown tenant inventory record")
 		}
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 		assignment, err := a.orch.AssignOwnership(ctx, tenantID, req.OwnerID, req.InventoryIDs, req.Reason, principal.Subject)
@@ -68,4 +68,44 @@ func (a *API) assignOwnership(w http.ResponseWriter, r *http.Request) {
 			AssignedBy: assignment.AssignedBy, AssignedAt: assignment.AssignedAt,
 		}, nil
 	})
+}
+
+// The operator can select a certificate on any inventory page. Validate the
+// exact IDs in this request independently of the NHI overview's display limit.
+func (a *API) ownershipRecordsExist(ctx context.Context, tenantID string, ids []string) (bool, error) {
+	var certificates, others []string
+	for _, id := range ids {
+		ref, isCertificate := strings.CutPrefix(id, "certificate/")
+		if !isCertificate {
+			others = append(others, id)
+			continue
+		}
+		if !validUUIDText(ref) || strings.ToLower(ref) != ref {
+			return false, nil
+		}
+		certificates = append(certificates, ref)
+	}
+	if len(certificates) > 0 {
+		ok, err := a.store.AllCertificatesPresent(ctx, tenantID, certificates)
+		if err != nil || !ok {
+			return false, err
+		}
+	}
+	if len(others) == 0 {
+		return true, nil
+	}
+	inventory, err := a.nhiInventory(ctx, tenantID)
+	if err != nil {
+		return false, err
+	}
+	known := make(map[string]bool, len(inventory.Items))
+	for _, item := range inventory.Items {
+		known[item.ID] = true
+	}
+	for _, id := range others {
+		if !known[id] {
+			return false, nil
+		}
+	}
+	return true, nil
 }

@@ -1,12 +1,9 @@
+import { OwnershipAssignmentDialog } from "./OwnershipAssignmentDialog";
 import { useMemo, useState } from "react";
-import { api, type Owner, type OwnershipAttribution, type OwnershipAttributionItem, type UnownedQueue } from "@/lib/api";
-import { useQueryClient } from "@/lib/query";
-import { useToast } from "@/components/ToastProvider";
-import { Dialog } from "@/components/Dialog";
+import { type Owner, type OwnershipAttribution, type OwnershipAttributionItem, type UnownedQueue } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Eyebrow } from "@/components/typography";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
@@ -48,14 +45,8 @@ function readinessLabelKey(reason: string | undefined): MessageKey {
 
 export function OwnershipCockpit(props: OwnershipCockpitProps) {
   const { t, formatDate } = useTranslation();
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [assignmentOpen, setAssignmentOpen] = useState(false);
-  const [assignmentOwnerID, setAssignmentOwnerID] = useState("");
-  const [assignmentReason, setAssignmentReason] = useState("");
-  const [assignmentBusy, setAssignmentBusy] = useState(false);
-  const [assignmentError, setAssignmentError] = useState<string | null>(null);
   const [queueScope, setQueueScope] = useState<"gaps" | "all">("gaps");
   const [queueOwner, setQueueOwner] = useState("all");
   const [queueSearch, setQueueSearch] = useState("");
@@ -100,44 +91,7 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
 
   function openAssignment(itemsToAssign: OwnershipAttributionItem[]) {
     setSelected(new Set(itemsToAssign.map((item) => item.id)));
-    setAssignmentOwnerID(props.owners.find((owner) => owner.kind === "team" || owner.kind === "service")?.id ?? props.owners[0]?.id ?? "");
-    setAssignmentReason("");
-    setAssignmentError(null);
     setAssignmentOpen(true);
-  }
-
-  async function submitAssignment() {
-    if (!assignmentOwnerID || selectedItems.length === 0 || !assignmentReason.trim()) {
-      setAssignmentError(t("owners.cockpit.assignment.validation"));
-      return;
-    }
-    setAssignmentBusy(true);
-    setAssignmentError(null);
-    try {
-      const result = await api.assignOwnership({
-        owner_id: assignmentOwnerID,
-        inventory_ids: selectedItems.map((item) => item.id),
-        reason: assignmentReason.trim(),
-      });
-      const owner = props.owners.find((candidate) => candidate.id === result.owner_id);
-      void queryClient.invalidateQueries({ queryKey: ["owners"] });
-      void queryClient.invalidateQueries({ queryKey: ["ownership-attribution"] });
-      void queryClient.invalidateQueries({ queryKey: ["unowned-identities"] });
-      void queryClient.invalidateQueries({ queryKey: ["certificates"] });
-      toast({
-        kind: "success",
-        title:
-          result.assigned.length === 1
-            ? t("owners.cockpit.assignment.success.one", { owner: owner?.name ?? result.owner_id })
-            : t("owners.cockpit.assignment.success", { count: String(result.assigned.length), owner: owner?.name ?? result.owner_id }),
-      });
-      setSelected(new Set());
-      setAssignmentOpen(false);
-    } catch (err) {
-      setAssignmentError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAssignmentBusy(false);
-    }
   }
 
   return (
@@ -403,80 +357,19 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
         )}
       </section>
 
-      <Dialog
-        open={assignmentOpen}
-        onClose={() => {
-          if (!assignmentBusy) setAssignmentOpen(false);
-        }}
-        titleId="ownership-assignment-title"
-        panelClassName="fixed left-1/2 top-1/2 grid max-h-[calc(100dvh-2rem)] w-[min(92vw,34rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-panel border border-border bg-card p-5 shadow-elevation3"
-      >
-        {assignmentOpen && (
-          <form
-            className="grid gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submitAssignment();
-            }}
-          >
-            <div>
-              <h2 id="ownership-assignment-title" className="text-title font-semibold">
-                {t("owners.cockpit.assignment.title")}
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {selectedItems.length === 1
-                  ? t("owners.cockpit.assignment.body.one")
-                  : t("owners.cockpit.assignment.body", { count: String(selectedItems.length) })}
-              </p>
-            </div>
-            {props.owners.length === 0 ? (
-              <div className="rounded-control border border-dashed border-border p-4 text-sm">
-                <p>{t("owners.cockpit.assignment.noOwners")}</p>
-                <Button type="button" className="mt-3" variant="outline" onClick={props.onCreateOwner}>
-                  {t("owners.readiness.create")}
-                </Button>
-              </div>
-            ) : (
-              <label className="grid gap-1 text-body font-medium" htmlFor="ownership-assignment-owner">
-                {t("owners.cockpit.assignment.owner")}
-                <Select
-                  id="ownership-assignment-owner"
-                  className="font-normal"
-                  value={assignmentOwnerID}
-                  onChange={(event) => setAssignmentOwnerID(event.target.value)}
-                  required
-                >
-                  {props.owners.map((owner) => (
-                    <option key={owner.id} value={owner.id}>
-                      {owner.name} · {owner.kind} · {owner.environment || t("owners.cockpit.scope.unrecorded")}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
-            <label className="grid gap-1 text-body font-medium" htmlFor="ownership-assignment-reason">
-              {t("owners.cockpit.assignment.reason")}
-              <Textarea
-                id="ownership-assignment-reason"
-                className="min-h-24 font-normal"
-                value={assignmentReason}
-                onChange={(event) => setAssignmentReason(event.target.value)}
-                maxLength={2000}
-                required
-              />
-            </label>
-            {assignmentError && <p className="text-sm font-medium text-risk-critical">{assignmentError}</p>}
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button type="button" variant="ghost" disabled={assignmentBusy} onClick={() => setAssignmentOpen(false)}>
-                {t("source.cancel.19766ed6cc")}
-              </Button>
-              <Button type="submit" disabled={assignmentBusy || props.owners.length === 0}>
-                {t("owners.design.assign")}
-              </Button>
-            </div>
-          </form>
-        )}
-      </Dialog>
+      {assignmentOpen && (
+        <OwnershipAssignmentDialog
+          inventoryIDs={selectedItems.map((item) => item.id)}
+          owners={props.owners}
+          defaultOwnerID={props.owners.find((owner) => owner.kind === "team" || owner.kind === "service")?.id ?? props.owners[0]?.id}
+          onCreateOwner={props.onCreateOwner}
+          onClose={() => setAssignmentOpen(false)}
+          onAssigned={() => {
+            setSelected(new Set());
+            setAssignmentOpen(false);
+          }}
+        />
+      )}
     </section>
   );
 }

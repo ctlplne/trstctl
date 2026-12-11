@@ -27,6 +27,14 @@ export const messages = {
     defaultMessage: "Reviewing a CA account order requires permission to read discovery and owners.",
     description: "Permission needed to stage a discovered order.",
   },
+  "certificates.manageDirectoryOwners": {
+    defaultMessage: "Open the owner directory",
+    description: "Link from certificate ownership assignment when the tenant has no owners.",
+  },
+  "certificates.bulkOwnerLimit": {
+    defaultMessage: "Select up to 100 certificates to assign an owner.",
+    description: "Maximum size of one reviewed ownership assignment.",
+  },
   "certImport.chooseOwner": { defaultMessage: "Select an existing owner", description: "Prompt for an accountable team or workload." },
   "certImport.accountLeafError": {
     defaultMessage: "Choose a public leaf PEM file between 1 byte and 1 MiB.",

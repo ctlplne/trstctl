@@ -28,6 +28,7 @@ import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
+import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
 import { CertificateImport } from "@/pages/certificates/CertificateImport";
@@ -532,13 +533,10 @@ export function Certificates() {
   // The app supplies a shared cache. Isolated component workbenches use the
   // same provider, never a second implementation of the live read behavior.
   const hasQueryProvider = useHasAppQueryProvider();
-  return hasQueryProvider ? (
-    <CertificateWorkspace />
-  ) : (
-    <AppQueryProvider>
-      <CertificateWorkspace />
-    </AppQueryProvider>
-  );
+  const { user } = useAuth();
+  const scope = JSON.stringify([user?.tenant_id, user?.subject, user?.permissions]);
+  const workspace = <CertificateWorkspace key={scope} />;
+  return hasQueryProvider ? workspace : <AppQueryProvider>{workspace}</AppQueryProvider>;
 }
 
 function CertificateWorkspace() {
@@ -626,10 +624,14 @@ function CertificateWorkspace() {
   const [ctError, setCTError] = useState<Notice | null>(null);
   const [ctResult, setCTResult] = useState<CTSubmission | null>(null);
   const [ctDialogOpen, setCTDialogOpen] = useState(false);
+  const [assignmentIDs, setAssignmentIDs] = useState<string[]>([]);
+  const canAssignOwner = hasPermission(user, "owners:write") && hasPermission(user, "owners:read");
+  const grantScope = (user?.permissions ?? []).join("|");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [query, expiry, limit, issuerFilter, profileFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
+    setAssignmentIDs([]);
+  }, [grantScope, query, expiry, limit, issuerFilter, profileFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
   const [bulkRevokeOpen, setBulkRevokeOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -1220,6 +1222,18 @@ function CertificateWorkspace() {
                 />
               )}
               <BulkActionBar count={selectedIds.size} onClear={() => setSelectedIds(new Set())} className="sticky top-0 z-10 mb-3 shadow-elevation1">
+                {canAssignOwner && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={selectedIds.size > 100}
+                    onClick={() => setAssignmentIDs([...selectedIds].map((id) => "certificate/" + id))}
+                  >
+                    {t("owners.design.assign")}
+                  </Button>
+                )}
+                {canAssignOwner && selectedIds.size > 100 && <span>{t("certificates.bulkOwnerLimit")}</span>}
                 <Button
                   type="button"
                   size="sm"
@@ -1399,6 +1413,19 @@ function CertificateWorkspace() {
         </>
       }
 
+      {canAssignOwner && assignmentIDs.length > 0 && (
+        <OwnershipAssignmentDialog
+          inventoryIDs={assignmentIDs}
+          owners={owners}
+          onClose={() => setAssignmentIDs([])}
+          onAssigned={() => {
+            setAssignmentIDs([]);
+            setSelectedIds(new Set());
+            void inventory.refresh();
+            void queryClient.invalidateQueries({ queryKey: ["certificate-inspection", user?.tenant_id, user?.subject] });
+          }}
+        />
+      )}
       <Dialog
         open={bulkRevokeOpen}
         onClose={() => {

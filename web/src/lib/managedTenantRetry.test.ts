@@ -39,3 +39,20 @@ describe("managed tenant registration recovery", () => {
     }
   });
 });
+
+it("sends the reviewed ownership selection under the authenticated session", async () => {
+  const principal = { tenant_id: "11111111-1111-4111-8111-111111111111", subject: "operator+東京" };
+  const selection = { owner_id: "payments", reason: "Operates this listener", inventory_ids: ["certificate/a"] };
+  const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  await api.assignOwnership(selection, "assignment-review", principal);
+  const [path, options] = fetchMock.mock.calls[0];
+  expect(path).toBe("/api/v1/ownership/assignments");
+  expect(options.credentials).toBe("include");
+  const headers = new Headers(options.headers);
+  expect(headers.get("X-Tenant-ID")).toBe(principal.tenant_id);
+  expect(headers.get("X-Trstctl-Expected-Subject")).toBe(encodeURIComponent(principal.subject));
+  expect(headers.get("Idempotency-Key")).toBe("assignment-review");
+  expect(headers.has("Authorization")).toBe(false);
+  expect(JSON.parse(options.body)).toEqual(selection);
+});

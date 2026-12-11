@@ -14,6 +14,69 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
+func TestServedBulkOwnerAssignmentChangesOnlyTheSelectedCertificateRows(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	const base = "/api/v1/switching/imports"
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "estate-importer", "certs:write", "certs:read", "owners:write")
+	owner := servedCreateID(t, h, admin, "payments-owner", "/api/v1/owners", map[string]any{"kind": "team", "name": "Payments"})
+	first, second := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+	input := map[string]any{"name": "Payments listener inventory", "export": "fingerprint_sha256,common_name\n" + first + ",first.example.test\n" + second + ",second.example.test\n"}
+	code, body := doBearer(t, h.ts, http.MethodPost, base+"/preview", admin, "", input)
+	var preview struct{ Digest string }
+	if code != http.StatusOK || json.Unmarshal(body, &preview) != nil || preview.Digest == "" {
+		t.Fatalf("estate preview HTTP %d", code)
+	}
+	input["preview_digest"] = preview.Digest
+	if code, _ = doBearer(t, h.ts, http.MethodPost, base, admin, "owner-import", input); code != http.StatusCreated {
+		t.Fatalf("estate import HTTP %d", code)
+	}
+	applySwitchingImportsPass(t, h, t.Context())
+	var selected []string
+	for _, fingerprint := range []string{first, second} {
+		cert, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, fingerprint)
+		if err != nil || cert.OwnerID != nil {
+			t.Fatalf("expected an observed certificate with no owner: %v", err)
+		}
+		selected = append(selected, "certificate/"+cert.ID)
+	}
+	const path = "/api/v1/ownership/assignments"
+	cmd := map[string]any{"owner_id": owner, "reason": "Payments operates the two TLS listeners.",
+		"inventory_ids": []string{selected[0], "certificate/00000000-0000-4000-8000-000000000001"}}
+	if code, _ = doBearer(t, h.ts, http.MethodPost, path, admin, "all-must-exist", cmd); code != http.StatusUnprocessableEntity {
+		t.Fatalf("partly stale selection HTTP %d", code)
+	}
+	original, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, first)
+	if err != nil || original.OwnerID != nil {
+		t.Fatalf("incomplete selection assigned its first certificate: %v", err)
+	}
+	cmd["inventory_ids"] = selected
+	review := map[string]string{"Idempotency-Key": "pair-owner", "X-Trstctl-Expected-Subject": "previous-operator"}
+	if code, _ := servedMutationRequestWithHeaders(t, h, http.MethodPost, path, admin, review, cmd); code != http.StatusConflict {
+		t.Fatalf("changed reviewing account before assignment HTTP %d", code)
+	}
+	review["X-Trstctl-Expected-Subject"] = "estate-importer"
+	code, receipt := servedMutationRequestWithHeaders(t, h, http.MethodPost, path, admin, review, cmd)
+	if code != http.StatusOK {
+		t.Fatalf("bulk assignment HTTP %d", code)
+	}
+	if code, body = doBearer(t, h.ts, http.MethodPost, path, admin, "pair-owner", cmd); code != http.StatusOK || string(body) != string(receipt) {
+		t.Fatalf("assignment retry lost the original receipt, HTTP %d", code)
+	}
+	review["X-Trstctl-Expected-Subject"] = "previous-operator"
+	if code, _ := servedMutationRequestWithHeaders(t, h, http.MethodPost, path, admin, review, cmd); code != http.StatusConflict {
+		t.Fatalf("changed reviewing account replayed another receipt, HTTP %d", code)
+	}
+	if err := h.srv.proj.Rebuild(t.Context(), h.log); err != nil {
+		t.Fatal(err)
+	}
+	for _, fingerprint := range []string{first, second} {
+		cert, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, fingerprint)
+		if err != nil || cert.OwnerID == nil || *cert.OwnerID != owner || cert.IssuanceEventID != "" {
+			t.Fatalf("replayed ownership or observed certificate provenance changed: %v", err)
+		}
+	}
+}
+
 // TestServedOwnershipAssignmentIsTenantSafeReplayableAndAuthoritative proves
 // that the ownership cockpit changes real lifecycle authority. The same bulk
 // decision updates native identity rows, attribution, immutable history, and a

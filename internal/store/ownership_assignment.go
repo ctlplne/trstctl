@@ -11,6 +11,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// AllCertificatesPresent checks every selected ID against the tenant's
+// inventory. Duplicate selections refer to the same certificate.
+func (s *Store) AllCertificatesPresent(ctx context.Context, tenantID string, ids []string) (bool, error) {
+	var present bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT NOT EXISTS (
+			SELECT 1 FROM unnest($2::uuid[]) AS selected(id)
+			 WHERE NOT EXISTS (SELECT 1 FROM certificates c WHERE c.tenant_id = $1 AND c.id = selected.id)
+		)`, tenantID, ids).Scan(&present)
+	})
+	return present, err
+}
+
 // OwnershipAssignment is the current projection of the most specific owner
 // decision for one canonical NHI inventory record. The event log retains the
 // attributed reason and every prior decision; this row answers only who owns

@@ -205,10 +205,20 @@ export function newIdempotencyKey(): string {
 
 /** mutate issues a state-changing request with an optional JSON body and an
  * Idempotency-Key. */
-export function mutate<T>(method: string, path: string, body?: unknown, idempotencyKey = newIdempotencyKey()): Promise<T> {
+export function mutate<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  idempotencyKey = newIdempotencyKey(),
+  reviewedBy?: { tenant_id: string; subject: string },
+): Promise<T> {
   return req<T>(path, {
     method,
-    headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+      ...(reviewedBy ? { "X-Tenant-ID": reviewedBy.tenant_id, "X-Trstctl-Expected-Subject": encodeURIComponent(reviewedBy.subject) } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }

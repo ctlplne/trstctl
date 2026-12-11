@@ -1,0 +1,1 @@
+import{h as s,t}from"./schemas-4WT6pQG2.js";function r(r){return s(t,r)}export{r as t};

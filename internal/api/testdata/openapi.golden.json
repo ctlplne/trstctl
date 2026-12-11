@@ -104277,6 +104277,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Tenant that reviewed the selection. Required when asserting the reviewing subject.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional percent-encoded reviewing subject. A changed account returns 409 before assignment or receipt replay.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

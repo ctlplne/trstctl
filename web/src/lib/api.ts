@@ -2527,7 +2527,11 @@ export interface Api {
   ingestCertificate(input: CertificateIngestRequest): Promise<Certificate>;
   owners(init?: RequestInit): Promise<Owner[]>;
   createOwner(input: OwnerRequest): Promise<Owner>;
-  assignOwnership(input: OwnershipAssignmentRequest): Promise<OwnershipAssignmentResult>;
+  assignOwnership(
+    input: OwnershipAssignmentRequest,
+    idempotencyKey?: string,
+    expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
+  ): Promise<OwnershipAssignmentResult>;
   attestOwner(id: string): Promise<Owner>;
   ownershipExceptions(identityId: string): Promise<OwnershipException[]>;
   grantOwnershipException(identityId: string, input: OwnershipExceptionRequest): Promise<OwnershipException>;
@@ -3468,18 +3472,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   deploymentKEK: () => req<DeploymentKEKStatus>("/api/v1/platform/deployment-kek"),
   rotateDeploymentKEK: (input) => mutate<DeploymentKEKStatus>("POST", "/api/v1/platform/deployment-kek/rotate", input),
   activeActiveIssuance: () => req<ActiveActiveIssuancePlan>("/api/v1/scale/ha-issuance"),
-  provisionManagedTenant: (input, idempotencyKey = newIdempotencyKey(), expectedPrincipal) =>
-    req<ManagedTenant>("/api/v1/managed-offering/tenants", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": idempotencyKey,
-        ...(expectedPrincipal
-          ? { "X-Tenant-ID": expectedPrincipal.tenant_id, "X-Trstctl-Expected-Subject": encodeURIComponent(expectedPrincipal.subject) }
-          : {}),
-      },
-      body: JSON.stringify(input),
-    }),
+  provisionManagedTenant: (input, idempotencyKey, expectedPrincipal) =>
+    mutate<ManagedTenant>("POST", "/api/v1/managed-offering/tenants", input, idempotencyKey, expectedPrincipal),
   certificatePage: (options) => {
     const qs = new URLSearchParams();
     if (options?.limit != null) qs.set("limit", String(options.limit));
@@ -3543,7 +3537,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   ingestCertificate: (input) => mutate<Certificate>("POST", "/api/v1/certificates", input),
   owners: allOwners,
   createOwner: (input) => mutate<Owner>("POST", "/api/v1/owners", input),
-  assignOwnership: (input) => mutate<OwnershipAssignmentResult>("POST", "/api/v1/ownership/assignments", input),
+  assignOwnership: (input, idempotencyKey, expectedPrincipal) =>
+    mutate<OwnershipAssignmentResult>("POST", "/api/v1/ownership/assignments", input, idempotencyKey, expectedPrincipal),
   attestOwner: (id) => mutate<Owner>("POST", `/api/v1/owners/${encodeURIComponent(id)}/attest`, {}),
   ownershipExceptions: (identityId) =>
     req<OwnershipExceptionList>(`/api/v1/identities/${encodeURIComponent(identityId)}/ownership-exceptions`).then((result) => result.items ?? []),
