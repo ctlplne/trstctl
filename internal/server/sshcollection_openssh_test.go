@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,9 +34,11 @@ import (
 )
 
 type sshCollectionServedChannel struct {
-	t       *testing.T
-	h       *roleHarness
-	reports []*transport.ReportJobResultRequest
+	t *testing.T
+	h *roleHarness
+	// Multiple gateway sessions can report at once. Tests inspect reports after the relay returns.
+	reportsMu sync.Mutex
+	reports   []*transport.ReportJobResultRequest
 }
 
 func (c *sshCollectionServedChannel) ClaimJobs(ctx context.Context, kinds []string, limit, lease int) ([]relay.Job, error) {
@@ -72,7 +75,9 @@ func (c *sshCollectionServedChannel) ExtendJobClaim(ctx context.Context, id int6
 }
 func (c *sshCollectionServedChannel) ReportJobResult(ctx context.Context, id int64, attempt int, outcome, detail, digest string) (bool, error) {
 	request := c.h.report(c.t, id, attempt, outcome, detail, digest)
+	c.reportsMu.Lock()
 	c.reports = append(c.reports, request)
+	c.reportsMu.Unlock()
 	response, err := c.h.client.ReportJobResult(ctx, request)
 	if err != nil {
 		return false, err
