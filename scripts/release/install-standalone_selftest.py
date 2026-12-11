@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BUSL-1.1
+"""Exercise the installer offline with a download fixture and a test verifier."""
+
+import hashlib
+import io
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+
+scripts = Path(__file__).resolve().parents[1]
+programs = ("trstctl", "trstctl-signer", "trstctl-agent", "trstctl-cli")
+system = platform.system().lower()
+arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine().lower()]
+target = f"{system}_{arch}"
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def release(files, tag):
+    name = f"trstctl_{tag[1:]}_{target}"
+    archive = files / f"{name}.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for program in programs:
+            data = f"#!/bin/sh\necho '{program} {tag} (commit fixture, built fixture, {system}/{arch}, fixture)'\n".encode()
+            info = tarfile.TarInfo(program)
+            info.mode, info.size = 0o755, len(data)
+            tar.addfile(info, io.BytesIO(data))
+    sbom = files / f"{name}.cdx.json"
+    sbom.write_text('{"bomFormat":"CycloneDX"}\n')
+    (files / f"{name}_SHA256SUMS").write_text("".join(f"{sha(p)}  {p.name}\n" for p in (archive, sbom)))
+    return archive, sbom
+
+
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory).resolve()
+    files, tools, root = base / "assets", base / "commands", base / "install"
+    files.mkdir()
+    tools.mkdir()
+    env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", TRSTCTL_INSTALL_DIR=str(root), ASSETS=str(files))
+    installer = base / "install.sh"
+    trusted = scripts / "install-standalone.sh"
+    pinned = subprocess.check_output(["bash", trusted, "--verifier-sha256", target], text=True).strip()
+    # Only this temporary copy trusts the fixture verifier. Run the real, pinned
+    # policy helper to check its executable, tag and artifact arguments.
+    verifier = files / f"slsa-verifier-v0.1.2-{system}-{arch}"
+    verifier.write_text("""#!/usr/bin/env bash
+set -eu
+[[ "$1" == build && "$2" == --level && "$3" == 3 && "$4" == --require-signatures ]]
+while [[ "$1" != -- ]]; do
+  if [[ "$1" == --param && "$2" == expected_tag:* ]]; then tag="${2#expected_tag:}"; fi
+  shift
+done
+shift
+[[ $# == 4 && "$1" == trstctl-standalone.intoto.jsonl ]]
+[[ "$2" == trstctl_"${tag#v}"_*.tar.gz && "$3" == "${2%.tar.gz}.cdx.json" && "$4" == "${2%.tar.gz}_SHA256SUMS" ]]
+[[ "$(cat "$1")" == "fixture $tag" ]]
+""")
+    assert trusted.read_text().count(pinned) == 1
+    installer.write_text(trusted.read_text().replace(pinned, sha(verifier)))
+    shutil.copyfile(scripts / "verify-release-artifact.sh", files / "verify-release-artifact.sh")
+    curl = tools / "curl"
+    curl.write_text("""#!/usr/bin/env bash
+set -eu
+while [[ "$1" != --output ]]; do shift; done
+output="$2"
+url="${!#}"
+case "$url" in
+  https://github.com/ctlplne/trstctl/releases/latest) printf 'https://github.com/ctlplne/trstctl/releases/tag/v0.7.3' ;;
+  https://github.com/ctlplne/trstctl/releases/download/v0.7.*/*|https://github.com/slsa-framework/verifier/releases/download/v0.1.2/slsa-verifier-*|https://raw.githubusercontent.com/ctlplne/trstctl/95fbd9ddb849ea4f61e190260d7bb5792bcbda8b/scripts/verify-release-artifact.sh)
+    cp "$ASSETS/${url##*/}" "$output" ;;
+  *) exit 1 ;;
+esac
+""")
+    curl.chmod(0o700)
+
+    def install(*args, ok=True):
+        run = subprocess.run(["bash", installer, *args], env=env, capture_output=True, text=True)
+        assert (run.returncode == 0) == ok, (args, run.stderr)
+
+    tag = "v0.7.2"
+    release(files, tag)
+    provenance = files / "trstctl-standalone.intoto.jsonl"
+    provenance.write_text(f"fixture {tag}\n")
+    install(tag)
+    original = (root / "bin").resolve()
+    install(tag)
+    assert (root / "bin").resolve() == original and list((root / "versions").iterdir()) == [original]
+
+    new = "v0.7.3"
+    archive, sbom = release(files, new)
+    install(new, ok=False)  # Previous tag's provenance.
+    provenance.write_text(f"fixture {new}\n")
+    sbom.write_text("altered inventory\n")
+    install(new, ok=False)
+    archive.unlink()
+    install(new, ok=False)
+    release(files, new)
+    original_verifier = verifier.read_bytes()
+    verifier.write_bytes(original_verifier + b"# changed")
+    install(new, ok=False)
+    verifier.write_bytes(original_verifier)
+    assert (root / "bin").resolve() == original and list((root / "versions").iterdir()) == [original]
+    install()
+    assert (root / "bin").resolve() != original
+    for program in programs:
+        output = subprocess.check_output([root / "bin" / program, "--version"], text=True)
+        assert output.startswith(f"{program} {new} ")
+    assert not list(root.glob(".install.*"))
+    env["TRSTCTL_RELEASE_DIR"] = str(files)
+    install(new)
+    provenance.write_text("fixture wrong-tag\n")
+    install(new, ok=False)
+print("standalone installer: verified argument binding, repeat install, interrupted upgrades and complete activation")

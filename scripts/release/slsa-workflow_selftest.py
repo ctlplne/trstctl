@@ -40,6 +40,10 @@ assert 'tags: ["v*"]' in workflow
 platforms = {"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"}
 for platform in platforms:
     assert f"platform: {platform}" in jobs["standalone-build"], platform
+    assert f"platform: {platform}" in jobs["standalone-install"], platform
+assert "bash scripts/install-standalone.sh" in jobs["standalone-install"]
+assert "trstctl-standalone.intoto.jsonl" in jobs["standalone-install"]
+assert "standalone-install" in jobs["publish-release"]
 assert "standalone-provenance" in jobs["publish-release"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["standalone-provenance"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["publish-release"]
@@ -50,6 +54,7 @@ assert "check-standalone-downloads.sh" in jobs["publish-release"]
 check_downloads = repo / "scripts/release/check-standalone-downloads.sh"
 expected = sorted(f"trstctl_1.2.3_{platform}{suffix}" for platform in platforms
                   for suffix in (".tar.gz", ".cdx.json", "_SHA256SUMS"))
+expected.extend(["slsa-verifier-v0.1.2-darwin-amd64", "slsa-verifier-v0.1.2-LICENSE.txt"])
 for omitted in [None, *expected]:
     assets = [name for name in expected if name != omitted]
     assets.append("trstctl-standalone.intoto.jsonl")

@@ -306,6 +306,12 @@ jobs:
           set -euo pipefail
           jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' "${PREFIX}.cdx.json"
           shasum -a 256 "${PREFIX}.tar.gz" "${PREFIX}.cdx.json" > "${PREFIX}_SHA256SUMS"
+      - name: Build and run the pinned SLSA verifier for Intel macOS
+        if: matrix.platform == 'darwin_amd64'
+        run: |
+          python3 scripts/release/intel-macos-verifier.py dist/standalone
+          dist/standalone/slsa-verifier-v0.1.2-darwin-amd64 --version
+
       - name: Stage the standalone downloads
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -365,6 +371,43 @@ jobs:
       upload-assets: true
       draft-release: "true"
       upload-tag-name: ${{ github.ref_name }}
+
+  standalone-install:
+    name: standalone / verify signed install on ${{ matrix.platform }}
+    needs: [standalone-provenance]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux_amd64
+            runner: ubuntu-24.04
+          - platform: linux_arm64
+            runner: ubuntu-24.04-arm
+          - platform: darwin_amd64
+            runner: macos-15-intel
+          - platform: darwin_arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: standalone-${{ matrix.platform }}
+          path: ${{ runner.temp }}/release-inputs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: trstctl-standalone.intoto.jsonl
+          path: ${{ runner.temp }}/release-inputs
+      - name: Install the signed release with the operator installer
+        env:
+          TRSTCTL_RELEASE_DIR: ${{ runner.temp }}/release-inputs
+          TRSTCTL_INSTALL_DIR: ${{ runner.temp }}/verified-install
+        run: bash scripts/install-standalone.sh "$GITHUB_REF_NAME"
 
   cli-client:
     name: CLI client / exact-candidate build + publish
@@ -1929,6 +1972,7 @@ jobs:
       - standalone-build
       - standalone-upload
       - standalone-provenance
+      - standalone-install
       - cli-client
       - cli-client-provenance
       - agent-unix
@@ -2020,13 +2064,16 @@ jobs:
           existing="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""')"
           project="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           downloads="${project}/releases/download/${GITHUB_REF_NAME}"
+          installer_url="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/$(git rev-parse HEAD)/scripts/install-standalone.sh"
           archive="trstctl_${GITHUB_REF_NAME#v}"
           notes="$(printf '%s\n\n' "$existing"
             printf '## Standalone downloads\n\n'
             printf '| Platform | AMD64 (Intel or AMD) | ARM64 |\n| --- | --- | --- |\n'
             printf '| Linux | [Download](%s/%s_linux_amd64.tar.gz) | [Download](%s/%s_linux_arm64.tar.gz) |\n' "$downloads" "$archive" "$downloads" "$archive"
             printf '| macOS | [Download](%s/%s_darwin_amd64.tar.gz) | [Download](%s/%s_darwin_arm64.tar.gz) |\n\n' "$downloads" "$archive" "$downloads" "$archive"
-            printf '[Verify and install](%s/blob/%s/docs/install.md#download-the-standalone-bundle) · [Signed build provenance](%s/trstctl-standalone.intoto.jsonl)\n' "$project" "$GITHUB_REF_NAME" "$downloads"
+            printf 'Install this release on Linux or macOS as your own user.\n\n```bash\n'
+            printf 'installer=$(curl -fsSL --proto "=https" --proto-redir "=https" "%s") && bash -c "$installer" -- "%s"\n' "$installer_url" "$GITHUB_REF_NAME"
+            printf '```\n\n[Verify and install](%s/blob/%s/docs/install.md#download-the-standalone-bundle) · [Signed build provenance](%s/trstctl-standalone.intoto.jsonl)\n' "$project" "$GITHUB_REF_NAME" "$downloads"
             printf '\n- %s\n- %s\n- %s' "$WINDOWS_DISTRIBUTION" "$TERRAFORM_DISTRIBUTION" "$PYTHON_DISTRIBUTION")"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false -f body="$notes" >/dev/null
           [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.draft')" = "false" ]

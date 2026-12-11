@@ -2956,6 +2956,9 @@ jobs:
       - name: Verify pinned SLSA builder configuration
         run: python3 scripts/release/slsa-workflow_selftest.py
 
+      - name: Exercise standalone installation and failed upgrades
+        run: python3 scripts/release/install-standalone_selftest.py
+
       - name: Verify tag-only image publication and attestations
         run: python3 scripts/release/image-publication_selftest.py
 
