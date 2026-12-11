@@ -14,6 +14,9 @@ import (
 // ErrPAMFolderNotFound is a folder that does not exist (or was deleted).
 var ErrPAMFolderNotFound = errors.New("store: PAM folder not found")
 
+// ErrPAMCatalogInUse means another operation holds this tenant's catalog.
+var ErrPAMCatalogInUse = fmt.Errorf("%w: privileged access catalog is in use", ErrDatastoreBusy)
+
 // PAMFolder names the access template every account in it takes (A261 part 3).
 type PAMFolder struct {
 	Name, TemplateID, Description string
@@ -118,15 +121,40 @@ func (s *Store) CountPAMTargetsInFolder(ctx context.Context, tenantID, folder st
 // The transaction holds only the advisory fence; changes still use events and
 // their projections. The key includes tenant_id, so tenants do not share a lock.
 func (s *Store) WithPAMCatalogLock(ctx context.Context, tenantID string, fn func() error) error {
-	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	_, err := s.tryPAMCatalogLock(ctx, tenantID, fn)
+	return err
+}
+
+// WithPAMTemplateWriteLock gives a template author one retry when an account
+// scan or another catalog writer has the fence. Wait outside the transaction
+// for the same one-second interval the API advertises. Once the callback has
+// started, its result is final, including on transaction or projection errors.
+func (s *Store) WithPAMTemplateWriteLock(ctx context.Context, tenantID string, fn func() error) error {
+	contended, err := s.tryPAMCatalogLock(ctx, tenantID, fn)
+	if !contended {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(time.Second):
+		return s.WithPAMCatalogLock(ctx, tenantID, fn)
+	}
+}
+
+func (s *Store) tryPAMCatalogLock(ctx context.Context, tenantID string, fn func() error) (bool, error) {
+	var contended bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var acquired bool
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`,
 			"trstctl:pam-catalog:v1:"+tenantID).Scan(&acquired); err != nil {
 			return err
 		}
 		if !acquired {
-			return fmt.Errorf("%w: PAM account configuration is in use; retry", ErrDatastoreBusy)
+			contended = true
+			return ErrPAMCatalogInUse
 		}
 		return fn()
 	})
+	return contended, err
 }

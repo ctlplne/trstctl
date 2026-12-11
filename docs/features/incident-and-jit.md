@@ -1801,6 +1801,13 @@ through this transport.
 
 #### Desktop clipboard policy
 
+Saving a template can overlap an account inventory scan. The control plane
+gives the scan a second to release the tenant's configuration lock and tries
+once more before starting the template change. If another operation still
+holds the lock, the API returns HTTP 503 with code `pam_catalog_busy`.
+Retry the same request with its original `Idempotency-Key` after the
+`Retry-After` interval. An accepted replay returns the original template.
+
 A desktop session's clipboard follows the access template it was requested
 through: set `desktop_clipboard` on the template (`deny`, the default;
 `to_target`; `from_target`; or `both`), in the console's template table or with

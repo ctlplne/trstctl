@@ -64,7 +64,7 @@ func emergencyView(g store.PAMEmergencyGrant) api.PAMEmergencyGrant {
 // the caller read.
 func (s *pamService) SavePAMTemplate(ctx context.Context, tenantID, actor string, t api.PAMAccessTemplate) (api.PAMAccessTemplate, error) {
 	var saved api.PAMAccessTemplate
-	err := s.store.WithPAMCatalogLock(ctx, tenantID, func() error { var err error; saved, err = s.savePAMTemplate(ctx, tenantID, actor, t); return err })
+	err := s.store.WithPAMTemplateWriteLock(ctx, tenantID, func() error { var err error; saved, err = s.savePAMTemplate(ctx, tenantID, actor, t); return err })
 	return saved, err
 }
 func (s *pamService) savePAMTemplate(ctx context.Context, tenantID, actor string, t api.PAMAccessTemplate) (api.PAMAccessTemplate, error) {
@@ -154,7 +154,7 @@ func (s *pamService) GetPAMTemplate(ctx context.Context, tenantID, id string) (a
 }
 
 func (s *pamService) DeletePAMTemplate(ctx context.Context, tenantID, id, actor string) error {
-	return s.store.WithPAMCatalogLock(ctx, tenantID, func() error { return s.deletePAMTemplate(ctx, tenantID, id, actor) })
+	return s.store.WithPAMTemplateWriteLock(ctx, tenantID, func() error { return s.deletePAMTemplate(ctx, tenantID, id, actor) })
 }
 func (s *pamService) deletePAMTemplate(ctx context.Context, tenantID, id, actor string) error {
 	if _, err := s.store.GetPAMTemplate(ctx, tenantID, id); err != nil {

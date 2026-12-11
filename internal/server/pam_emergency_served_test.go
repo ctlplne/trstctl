@@ -14,6 +14,50 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// An account scan holds the tenant catalog while it records its observations.
+// A template author can save a reviewed policy through that brief contention.
+func TestPAMTemplateCreationDuringCatalogScan(t *testing.T) {
+	f := startGatewayFixture(t, gatewayFixtureOptions{})
+	h := f.h
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "template-author", "access:targets.write")
+	locked := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- h.store.WithPAMCatalogLock(t.Context(), h.tenant, func() error {
+			close(locked)
+			select {
+			case <-t.Context().Done():
+				return t.Context().Err()
+			case <-time.After(350 * time.Millisecond):
+				return nil
+			}
+		})
+	}()
+	select {
+	case <-locked:
+	case err := <-done:
+		t.Fatalf("acquire the catalog for the account scan: %v", err)
+	}
+	path, key := "/api/v1/access/templates", "clipboard-during-scan"
+	body := map[string]any{"name": "desktop-policy", "reason": "desktop support", "required_approvals": 2, "max_ttl_seconds": 60, "desktop_clipboard": "both"}
+	status, response := secretsReqKey(t, h.servedHarness, http.MethodPost, path, admin, key, body)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		ID               string `json:"id"`
+		Revision         int    `json:"revision"`
+		DesktopClipboard string `json:"desktop_clipboard"`
+	}
+	if status != http.StatusCreated || json.Unmarshal(response, &saved) != nil || saved.ID == "" || saved.Revision != 1 || saved.DesktopClipboard != "both" {
+		t.Fatalf("save the clipboard policy through a brief catalog hold: %d %s", status, response)
+	}
+	status, replay := secretsReqKey(t, h.servedHarness, http.MethodPost, path, admin, key, body)
+	if status != http.StatusCreated || string(replay) != string(response) {
+		t.Fatalf("replay did not return the same template: %d %s", status, replay)
+	}
+}
+
 // a258Session is an opened session with its start, for its length.
 type a258Session struct {
 	servedPAMSessionResponse

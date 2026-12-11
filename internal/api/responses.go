@@ -44,6 +44,11 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		// and names its check (owner decision, batch 11).
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, crypto.SubjectKeyRefusalDetail(err)).
 			WithExtension("code", "subject_key_refused"))
+	case errors.Is(err, store.ErrPAMCatalogInUse):
+		w.Header().Set("Retry-After", "1")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"Another operation is using this tenant's privileged access configuration. Retry with the same Idempotency-Key.").
+			WithExtension("code", "pam_catalog_busy"))
 	case store.IsBusy(err):
 		// A busy datastore answers as retryable even under a handler's own
 		// status: wrapping it as 400 told the caller to change a request that

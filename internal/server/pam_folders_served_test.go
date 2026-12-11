@@ -214,7 +214,7 @@ func TestServedFolderTemplatesApplyToEveryAccountA261(t *testing.T) {
 		t.Fatalf("neighbor template = %d %s", status, raw)
 	}
 	if err := h.store.WithPAMCatalogLock(t.Context(), h.tenant, func() error {
-		if status, raw := call(http.MethodPost, "/api/v1/access/targets/postgres/folder-one/folder", "folder-busy-move", map[string]any{"folder": ""}); status != http.StatusServiceUnavailable {
+		if status, raw := call(http.MethodPost, "/api/v1/access/targets/postgres/folder-one/folder", "folder-busy-move", map[string]any{"folder": ""}); status != http.StatusServiceUnavailable || !strings.Contains(string(raw), `"code":"pam_catalog_busy"`) {
 			t.Fatalf("catalog contention = %d %s", status, raw)
 		}
 		if status, raw := secretsReqKey(t, h.servedHarness, http.MethodPut, "/api/v1/access/folders/neighbor", foreign, "folder-neighbor-write", map[string]any{"template_id": neighborPolicy.ID}); status != http.StatusOK {
