@@ -38,7 +38,7 @@ export function AccountOrderComparison({ run, onClose }: { run: DiscoveryRun; on
     <Dialog open titleId={titleID} onClose={onClose} panelClassName="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-lg bg-background p-5">
       <div className="flex items-center justify-between gap-4">
         <h2 id={titleID} className="text-lg font-semibold">
-          {t("discovery.account.title")}
+          {run.target_results?.[0]?.target === "sectigo-scm" ? t("discovery.account.sectigoTitle") : t("discovery.account.title")}
         </h2>
         <Button type="button" variant="outline" onClick={onClose}>
           {t("discovery.account.close")}

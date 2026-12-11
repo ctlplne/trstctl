@@ -274,7 +274,7 @@ time and run ID. The CLI exposes the same mode with
 `trstctl discovery runs list --order recent --limit 50` and accepts the returned
 cursor with `--cursor`. Omitting `order` keeps the original ID-order contract.
 
-For a successful read of one DigiCert CertCentral account, choose **Compare
+For a successful read of one DigiCert CertCentral or Sectigo SCM account, choose **Compare
 account orders** in the Runs tab. The first complete read under the current
 source configuration establishes the baseline. The next read compares each
 order with the last complete read that finished before this one started.
@@ -1216,6 +1216,24 @@ referrer is deleted, and a code scanning analysis is uploaded again with no resu
 closes its alert. The finding shows the settlement under `provider_actions.resolve_annotation`.
 
 ### Cloud certificate services
+
+To read certificates from Sectigo Certificate Manager, open **Discovery**, create
+a cloud certificate source and choose **Sectigo Certificate Manager**. Use a
+credential reference for an SCM Admin API bearer token scoped to the intended
+organization and departments. The worker needs permission to list SSL records
+and download public certificates. Set the endpoint to the HTTPS origin of your
+SCM Admin API instance. The default is `https://admin.enterprise.sectigo.com`.
+Supply a current token through the bound reference each time the worker runs.
+
+The worker requests issued records in SSL ID order and checks each public
+certificate against SCM's listed SHA-256 fingerprint. A failed fetch, changed
+count or fingerprint mismatch fails the read as a whole. In **Compare account
+orders**, the row ID is SCM's SSL ID. A new SSL ID is a separate record even
+when it shares a DNS name with an older one. A complete empty listing records
+zero findings. Moving renewal to trstctl requires a separate operator review.
+The read supports up to 50,000 records and 64 MiB of DER per run.
+[SCM list reference](https://scm.devx.sectigo.com/reference/get-ssl-certificates-list)
+and [public certificate collection](https://scm.devx.sectigo.com/reference/collect-ssl-certificate).
 
 To inventory certificates issued through a DigiCert CertCentral account, open Discovery,
 create a cloud certificate source and choose **DigiCert CertCentral**. Give it a

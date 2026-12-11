@@ -357,7 +357,7 @@ const setupSchema = z
       requireField(ctx, value.vaultURL, "vaultURL", translateNow("discovery.setup.validation.vaultUrl"));
       requireField(ctx, value.tokenRef, "tokenRef", translateNow("discovery.setup.validation.tokenRef"));
     }
-    if (value.provider === "digicert-certcentral") {
+    if (value.provider === "digicert-certcentral" || value.provider === "sectigo-scm") {
       requireField(ctx, value.tokenRef, "tokenRef", translateNow("discovery.setup.validation.tokenRef"));
     }
     if (value.provider === "gcp-certmanager") {
@@ -1306,7 +1306,7 @@ function buildConfig(values: SetupValues): Record<string, unknown> {
       token_ref: values.tokenRef,
       ...(values.provider === "azure-keyvault" && values.kind === "cloud_certificate" ? { write_token_ref: values.writeTokenRef } : {}),
     });
-  } else if (values.provider === "digicert-certcentral") {
+  } else if (values.provider === "digicert-certcentral" || values.provider === "sectigo-scm") {
     provider = compact({ ...providerBase, token_ref: values.tokenRef });
   } else if (values.provider === "gcp-certmanager") {
     provider = compact({ ...providerBase, project: values.project, location: values.location, token_ref: values.tokenRef });

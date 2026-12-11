@@ -98,7 +98,8 @@ export function RunTable({
       header: "Discovered",
       cell: (run) => {
         const outcomes = run.target_results ?? [];
-        if (run.status !== "succeeded" || outcomes.length !== 1 || outcomes[0]?.target !== "digicert-certcentral") return run.discovered;
+        if (run.status !== "succeeded" || outcomes.length !== 1 || !["digicert-certcentral", "sectigo-scm"].includes(outcomes[0]?.target ?? ""))
+          return run.discovered;
         return (
           <div className="grid justify-items-start gap-1">
             <span>{run.discovered}</span>

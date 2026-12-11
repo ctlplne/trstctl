@@ -1352,7 +1352,10 @@ describe("discovery control-plane surface", () => {
     expect(screen.getByText("Control plane")).toBeInTheDocument();
   });
 
-  it("compares completed CertCentral runs and shows the fingerprints on a replaced order", async () => {
+  it.each([
+    ["digicert-certcentral", "CertCentral account orders"],
+    ["sectigo-scm", "Sectigo SCM certificate records"],
+  ])("compares completed %s runs and shows the fingerprints on a replaced record", async (provider, title) => {
     const user = userEvent.setup();
     const seed = (await apiMock.discoveryRuns()).items[0];
     const run = {
@@ -1361,7 +1364,7 @@ describe("discovery control-plane surface", () => {
       tenant_id: "tenant-a",
       status: "succeeded",
       execution: "control_plane",
-      target_results: [{ kind: "cloud_provider", target: "digicert-certcentral", status: "succeeded" }],
+      target_results: [{ kind: "cloud_provider", target: provider, status: "succeeded" }],
     };
     apiMock.discoveryRuns.mockResolvedValue({ items: [run] });
     apiMock.getDiscoveryRun.mockImplementation(async (id, after) => ({
@@ -1392,7 +1395,7 @@ describe("discovery control-plane surface", () => {
     }));
     renderDiscovery(["/discovery?tab=runs"]);
     await user.click(await screen.findByRole("button", { name: "Compare account orders" }));
-    const dialog = within(screen.getByRole("dialog", { name: "CertCentral account orders" }));
+    const dialog = within(screen.getByRole("dialog", { name: title }));
     await user.click(await dialog.findByText("Order 10 · Certificate replaced"));
     expect(dialog.getByText(/Previous certificate 12.*aa11/)).toBeVisible();
     expect(dialog.getByText(/Current certificate 19.*bb22/)).toBeVisible();
@@ -1411,7 +1414,7 @@ describe("discovery control-plane surface", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     apiMock.getDiscoveryRun.mockRejectedValue(new ApiError(403, "discovery access revoked"));
     await user.click(await screen.findByRole("button", { name: "Compare account orders" }));
-    const reopened = within(screen.getByRole("dialog", { name: "CertCentral account orders" }));
+    const reopened = within(screen.getByRole("dialog", { name: title }));
     expect(reopened.queryByText("Order 10 · Certificate replaced")).not.toBeInTheDocument();
     expect(await reopened.findByRole("alert")).toBeVisible();
     expect(apiMock.getDiscoveryRun).toHaveBeenCalledWith("issuer-read", "10", { headers: { "X-Tenant-ID": "tenant-a" }, signal: expect.any(AbortSignal) });

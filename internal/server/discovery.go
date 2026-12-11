@@ -387,9 +387,8 @@ func (d *issuanceDispatcher) executeCloudCertificateDiscoveryRun(ctx context.Con
 			msg = "all cloud certificate providers failed" + cloudProviderFailureSummary(outcomes)
 		}
 	}
-	// CertCentral returns an explicit total on every page. A complete read of
-	// a single empty account is a valid inventory observation.
-	emptyIssuedAccount := len(rep.Outcomes) == 1 && rep.Outcomes[0].Provider == "digicert-certcentral"
+	// Both account APIs return explicit totals, including for an empty account.
+	emptyIssuedAccount := len(rep.Outcomes) == 1 && (rep.Outcomes[0].Provider == "digicert-certcentral" || rep.Outcomes[0].Provider == "sectigo-scm")
 	if rep.Discovered == 0 && failed == 0 && !emptyIssuedAccount {
 		status = "failed"
 		msg = "cloud certificate providers returned no certificates"
@@ -1259,6 +1258,8 @@ func cloudCertificateProvider(ctx context.Context, p cloudCertificateProviderCon
 	switch strings.TrimSpace(p.Provider) {
 	case "digicert-certcentral":
 		return newCertCentralDiscovery(ctx, p)
+	case "sectigo-scm":
+		return newSectigoDiscovery(ctx, p)
 	case "aws-acm":
 		region := strings.TrimSpace(p.Region)
 		if region == "" {

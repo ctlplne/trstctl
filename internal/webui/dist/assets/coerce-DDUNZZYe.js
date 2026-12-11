@@ -1,1 +1,0 @@
-import{h as s,t}from"./schemas-D9gd3C_O.js";function r(r){return s(t,r)}export{r as t};

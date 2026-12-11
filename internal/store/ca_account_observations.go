@@ -22,7 +22,11 @@ func recordCAAccountOrderTx(ctx context.Context, tx pgx.Tx, f DiscoveryFinding) 
 	if err != nil || resource.Scheme != "https" || resource.Host == "" || json.Unmarshal(f.Metadata, &meta) != nil {
 		return nil
 	}
-	id, ok := strings.CutPrefix(resource.Path, "/services/v2/order/certificate/")
+	prefix := "/services/v2/order/certificate/"
+	if f.Provenance == "cloud:sectigo-scm:"+f.Ref {
+		prefix = "/api/ssl/v3/collect/"
+	}
+	id, ok := strings.CutPrefix(resource.Path, prefix)
 	orderID, err := strconv.ParseInt(id, 10, 64)
 	if !ok || err != nil || orderID <= 0 {
 		return nil
@@ -62,7 +66,8 @@ const completeCAAccountRuns = `SELECT r.id, r.source_id, r.started_at, r.complet
 			  AND r.status = 'succeeded' AND NOT r.dry_run AND r.execution = 'control_plane'
 			  AND r.started_at >= s.updated_at AND r.completed_at >= r.started_at
 			  AND r.failed = 0 AND r.rejected = 0 AND r.blocked = 0 AND r.targets = 1
-			  AND r.target_results = '[{"kind":"cloud_provider","target":"digicert-certcentral","status":"succeeded"}]'::jsonb`
+			  AND r.target_results IN ('[{"kind":"cloud_provider","target":"digicert-certcentral","status":"succeeded"}]'::jsonb,
+			                          '[{"kind":"cloud_provider","target":"sectigo-scm","status":"succeeded"}]'::jsonb)`
 
 // CompareCAAccountRun compares two non-overlapping complete reads from the
 // same source declaration. Disappearance means only that the account no

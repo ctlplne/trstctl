@@ -652,6 +652,16 @@
             "endpoint",
             "token_ref"
           ]
+        },
+        {
+          "id": "sectigo-scm",
+          "label": "Sectigo Certificate Manager",
+          "least_privilege": "List issued SSL certificates and collect their public leaves in the authorized SCM organization",
+          "preferred_credential": "token_ref for a scoped SCM Admin API bearer token",
+          "fields": [
+            "endpoint",
+            "token_ref"
+          ]
         }
       ],
       "lifecycle": [

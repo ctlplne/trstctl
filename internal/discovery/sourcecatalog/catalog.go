@@ -215,6 +215,7 @@ func cloudCertificateCapability() Capability {
 			provider("azure-keyvault", "Azure Key Vault certificates", "certificates/list and certificates/get on the authorized vault", "token_ref", "vault_url", "token_ref", "write_token_ref"),
 			provider("gcp-certmanager", "Google Cloud Certificate Manager", "certificatemanager.certificates.list/get on the authorized project/location", "token_ref", "project", "location", "token_ref"),
 			provider("digicert-certcentral", "DigiCert CertCentral", "List issued orders and download their public certificates in the authorized account", "token_ref for a read-only CertCentral API key", "endpoint", "token_ref"),
+			provider("sectigo-scm", "Sectigo Certificate Manager", "List issued SSL certificates and collect their public leaves in the authorized SCM organization", "token_ref for a scoped SCM Admin API bearer token", "endpoint", "token_ref"),
 		},
 		Lifecycle: standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#cloud-certificate-services",
 	}

@@ -8218,6 +8218,10 @@ export const messages = {
   },
   "discovery.account.compare": { defaultMessage: "Compare account orders", description: "CertCentral account order comparison in the discovery run view." },
   "discovery.account.title": { defaultMessage: "CertCentral account orders", description: "CertCentral account order comparison in the discovery run view." },
+  "discovery.account.sectigoTitle": {
+    defaultMessage: "Sectigo SCM certificate records",
+    description: "Title of the comparison between two SCM account reads.",
+  },
   "discovery.account.observed": { defaultMessage: "Observed", description: "CertCentral account order comparison in the discovery run view." },
   "discovery.account.replaced": { defaultMessage: "Certificate replaced", description: "CertCentral account order comparison in the discovery run view." },
   "discovery.account.unchanged": { defaultMessage: "Same certificate", description: "CertCentral account order comparison in the discovery run view." },

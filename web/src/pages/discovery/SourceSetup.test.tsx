@@ -67,6 +67,13 @@ const catalog: DiscoveryCapabilityCatalog = {
         preferred_credential: "token_ref",
         fields: ["token_ref", "endpoint"],
       },
+      {
+        id: "sectigo-scm",
+        label: "Sectigo Certificate Manager",
+        least_privilege: "List and collect public certificates",
+        preferred_credential: "token_ref",
+        fields: ["token_ref", "endpoint"],
+      },
       { id: "aws-acm", label: "AWS Certificate Manager", least_privilege: "List certificates", preferred_credential: "env: references", fields: [] },
       {
         id: "azure-keyvault",
@@ -487,21 +494,24 @@ describe("typed discovery source setup", () => {
     );
   });
 
-  it("reviews and saves CertCentral account discovery using the read-only credential reference", async () => {
+  it.each([
+    ["digicert-certcentral", "env:PAYMENTS_CERTCENTRAL"],
+    ["sectigo-scm", "env:PAYMENTS_SCM"],
+  ])("reviews and saves %s account discovery using the read-only credential reference", async (provider, ref) => {
     const user = userEvent.setup();
     renderSetup();
     await screen.findByText("What this source does");
     await user.selectOptions(screen.getByRole("combobox", { name: "What should trstctl inspect?" }), "cloud_certificate");
-    await user.type(screen.getByRole("textbox", { name: "Source name" }), "Payments CertCentral");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Provider" }), "digicert-certcentral");
-    await user.type(screen.getByRole("textbox", { name: /^Token reference/ }), "env:PAYMENTS_CERTCENTRAL");
+    await user.type(screen.getByRole("textbox", { name: "Source name" }), "Payments inventory");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Provider" }), provider);
+    await user.type(screen.getByRole("textbox", { name: /^Token reference/ }), ref);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Save source" }));
     await waitFor(() =>
       expect(apiMock.createDiscoverySource).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: "cloud_certificate",
-          config: { providers: [expect.objectContaining({ provider: "digicert-certcentral", token_ref: "env:PAYMENTS_CERTCENTRAL" })] },
+          config: { providers: [expect.objectContaining({ provider, token_ref: ref })] },
         }),
       ),
     );
