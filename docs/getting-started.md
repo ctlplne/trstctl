@@ -1,16 +1,45 @@
 # Getting started
 
-This walkthrough is for a first-time evaluator on a disposable workstation. It
-takes a fresh machine to a healthy blank control plane and its first issued
-certificate. It does not prepare a production deployment.
-
-**Outcome:** verified HTTPS, local single sign-on (SSO), a signer-backed
-certificate, and visible inventory/audit readback. **Time:** about 10 minutes after
-the first image build. **Safest next diagnostic:** if a step fails, keep the stack
-running and use [Troubleshooting](troubleshooting.md); do not delete volumes before
-you preserve the error and inspect service health.
+On a disposable Linux or macOS workstation, start a blank control plane, claim
+the first administrator account and issue a certificate for a key you control.
+You can check the returned certificate against the key and issuing CA.
 
 ## Shortest safe path
+
+Choose the standalone binaries or Docker Compose. Both installers verify the
+release tag and signed build record before installing. Run one of these commands
+as your own user.
+
+**Standalone.** Install the control plane, signer, agent and CLI for this machine.
+
+```bash
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer"
+```
+
+[Start the binaries and open your private administrator setup link](#bare-binary-first-boot).
+
+**Docker Compose.** With Docker running, install the signed stack and start its
+three pinned images.
+
+```bash
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+```
+
+[Check HTTPS and open the Compose administrator setup link](install.md#start-a-blank-evaluation-from-a-tagged-release).
+
+**In the browser.** Claim your administrator account and sign in. In the setup
+wizard, save your organization name, check signing health and select **Decide
+later — use the setup issuer** for the evaluation. Continue through enrollment
+protocols to **Issue your first certificate**, then [create the public request
+on your workstation](#make-the-public-request).
+
+If the download page lists only source archives, use the source-build path below.
+If startup fails, keep the installation and [check service health and logs](troubleshooting.md).
+
+### Build the blank Compose stack from source
+
+This source walkthrough uses the bundled single sign-on provider. Allow about
+10 minutes for setup after the first image build.
 
 Use a disposable workstation with Git, Docker Compose, curl, OpenSSL, jq and
 at least 8 GB of free space. Start in a new checkout (`git clone https://github.com/ctlplne/trstctl`,
@@ -569,9 +598,14 @@ protocol profile**. The UI calls the authenticated mutation
 `POST /api/v1/setup/protocols/activate`; the server records the activation in
 the event log before opening ACME, EST, SCEP, CMP, SSH, TSA, and SPIFFE. The
 state survives restart and cannot activate another tenant's profile. A
-production deployment using individual protocol toggles reports the eval
-profile unavailable, and the wizard continues without changing operator
-configuration.
+standalone or production installation using host settings can issue its first
+certificate immediately. To enroll a client, choose **Open protocol setup and
+readiness (new tab)** in the wizard. Select the enrollment method to see its
+tenant binding, prerequisites and live status. Check the proposed settings on
+the control-plane host with `trstctl --check-config`, using the same environment
+and `--config` file as the service. Restart the service with the validated
+settings, then refresh the guide and check the responder before enrolling a
+client. The original tab keeps your place in setup.
 
 ### Issue your first cert
 

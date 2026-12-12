@@ -147,6 +147,13 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
     const activate = page.getByRole("button", { name: /activate eval protocol profile/i });
     await expect(activate.or(next.and(page.locator(":enabled"))).first()).toBeVisible();
     if (await activate.isVisible()) await activate.click();
+    const [guide] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: /open protocol setup and readiness/i }).click()]);
+    try {
+      await expect(guide.getByRole("heading", { name: "Choose how each machine asks" })).toBeVisible();
+      await expect(guide.getByRole("list", { name: "Credential request methods" }).getByText(/ACME/).first()).toBeVisible();
+    } finally {
+      await guide.close();
+    }
     await next.click();
 
     const csr = join(work, "workload.csr");

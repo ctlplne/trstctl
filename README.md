@@ -43,7 +43,7 @@ installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githu
 
 Set `BIN="$HOME/.local/share/trstctl/bin"` and [start the server and claim your administrator account](docs/getting-started.md#bare-binary-first-boot).
 
-Download the latest archives directly for [Linux x86-64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_amd64.tar.gz) · [Linux ARM64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_arm64.tar.gz) · [macOS Apple silicon](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_arm64.tar.gz) · [macOS Intel](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_amd64.tar.gz). [Verify a manual download](docs/install.md#manual-verification-and-extraction). If the latest release has only source archives, use the [blank Docker Compose installation](docs/getting-started.md#shortest-safe-path).
+Download the latest archives directly for [Linux x86-64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_amd64.tar.gz) · [Linux ARM64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_arm64.tar.gz) · [macOS Apple silicon](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_arm64.tar.gz) · [macOS Intel](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_amd64.tar.gz). [Verify a manual download](docs/install.md#manual-verification-and-extraction). If the latest release has only source archives, use the [source-build instructions for Docker Compose](docs/getting-started.md#build-the-blank-compose-stack-from-source).
 
 ### Start with Docker Compose
 

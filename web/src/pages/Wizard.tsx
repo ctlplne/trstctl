@@ -420,7 +420,23 @@ function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }
           )}
         </div>
       )}
-      {unavailable && <p className="text-sm text-muted-foreground">{t("wizard.protocols.unavailable")}</p>}
+      {unavailable && (
+        <div className="grid justify-items-start gap-2">
+          <p className="text-sm text-muted-foreground">{t("wizard.protocols.unavailable")}</p>
+          <p className="text-sm text-muted-foreground">{t("wizard.protocols.validateHost")}</p>
+          <code className="text-sm">trstctl --check-config</code>
+        </div>
+      )}
+      {(unavailable || status?.active) && (
+        <Link
+          className="justify-self-start text-sm font-medium underline underline-offset-2"
+          to="/protocols#protocol-guide-heading"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("wizard.protocols.openGuide")}
+        </Link>
+      )}
       {error && (
         <div className="grid justify-items-start gap-2">
           <p role="alert" className="text-sm text-destructive">

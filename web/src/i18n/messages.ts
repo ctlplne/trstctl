@@ -10386,8 +10386,17 @@ export const messages = {
   },
   "wizard.protocols.unavailable": {
     defaultMessage:
-      "This deployment did not select the eval profile. Protocol exposure remains under the operator's explicit production configuration, so setup can continue without changing it.",
+      "This installation uses host settings for enrollment protocols. You can issue your first certificate here now. To connect a client, open the setup guide and choose its enrollment method.",
     description: "First-run explanation when production uses explicit per-protocol configuration.",
+  },
+  "wizard.protocols.validateHost": {
+    defaultMessage:
+      "On the control-plane host, check the proposed settings with the same environment and configuration file as the service. After validation, restart the service and check the method’s readiness in the guide.",
+    description: "How to validate host-controlled protocol settings and verify the running listener.",
+  },
+  "wizard.protocols.openGuide": {
+    defaultMessage: "Open protocol setup and readiness (new tab)",
+    description: "Opens the enrollment method guide while preserving the current setup step.",
   },
   "wizard.protocols.retry": {
     defaultMessage: "Retry protocol status",

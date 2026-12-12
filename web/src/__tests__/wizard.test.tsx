@@ -1,3 +1,4 @@
+import { ApiError } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
 import { installWizardWireFixture, wizardFixtureCSR } from "@/test/wizardWireFixture";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -220,6 +221,26 @@ describe("first-run wizard", () => {
     expect(apiMock.renameTenant).toHaveBeenCalledTimes(1);
     expect(apiMock.putSingleOperator).toHaveBeenCalledTimes(2);
     expect(apiMock.putSingleOperator.mock.calls[1]).toEqual(apiMock.putSingleOperator.mock.calls[0]);
+  });
+
+  it("opens the live protocol setup guide from a configuration-controlled installation and preserves the first certificate step", async () => {
+    const user = userEvent.setup();
+    apiMock.protocolProfileStatus.mockRejectedValue(new ApiError(404, "Eval profile unavailable"));
+    renderWizard();
+    await user.click(await screen.findByRole("button", { name: "Skip for now" }));
+    await user.click(await screen.findByRole("button", { name: "Check signing health" }));
+    await screen.findByText(/separate signer health check passed/i);
+    await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
+    await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
+    await screen.findByText(/uses host settings for enrollment protocols/i);
+    const guide = screen.getByRole("link", { name: /open protocol setup and readiness/i });
+    expect(guide).toHaveAttribute("href", "/protocols#protocol-guide-heading");
+    expect(guide).toHaveAttribute("target", "_blank");
+    expect(screen.getByText("trstctl --check-config")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /activate eval protocol profile/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next: issue certificate" }));
+    expect(await screen.findByRole("heading", { name: /issue your first certificate/i })).toBeInTheDocument();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
   });
 
   it("saves an available external authority and sends the operator to its pinned request", async () => {
