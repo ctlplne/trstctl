@@ -1,9 +1,13 @@
+import { Link } from "react-router-dom";
+import { useAuth } from "@/auth/AuthProvider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
-import type { ComplianceReportSchedulePreview, ComplianceReportScheduleRequest } from "@/lib/api";
+import { hasPermission } from "@/lib/access";
+import { api, type ComplianceReportSchedulePreview, type ComplianceReportScheduleRequest } from "@/lib/api";
+import { useApiQuery } from "@/lib/query";
 import { EvidenceList } from "./ComplianceReportingPanels";
 
 // ServiceNow tables a report ticket can open in (A103); API identifiers, not copy.
@@ -51,18 +55,56 @@ export function complianceDispatchRequest(form: ComplianceDispatchForm): Complia
 
 export function ComplianceDispatchFields({ form, onChange }: { form: ComplianceDispatchForm; onChange: (patch: Partial<ComplianceDispatchForm>) => void }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const canRead = hasPermission(user, "notifications:read");
+  const catalog = useApiQuery(["report-delivery-channels", user?.tenant_id, user?.subject], api.notificationChannels, {
+    enabled: canRead,
+    retry: false,
+    live: { intervalMs: 60_000 },
+  });
+  const ready = catalog.data?.items.filter((channel) => channel.configured && channel.enabled);
+  const selected = form.dispatchChannels
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
   return (
     <>
-      <Field className="lg:col-span-3" label={t("policy.reporting.dispatchChannels")} description={t("policy.reporting.dispatchChannelsHint")}>
-        {(control) => (
-          <Input
-            {...control}
-            value={form.dispatchChannels}
-            placeholder={t("policy.reporting.dispatchChannelsPlaceholder")}
-            onChange={(event) => onChange({ dispatchChannels: event.target.value })}
-          />
+      <div className="grid gap-2 lg:col-span-3">
+        <Field label={t("policy.reporting.dispatchChannels")} description={t("policy.reporting.dispatchChannelsHint")}>
+          {(control) => (
+            <Input
+              {...control}
+              value={form.dispatchChannels}
+              placeholder={t("policy.reporting.dispatchChannelsPlaceholder")}
+              onChange={(event) => onChange({ dispatchChannels: event.target.value })}
+            />
+          )}
+        </Field>
+        {canRead && (
+          <fieldset className="grid gap-2">
+            <legend className="text-sm font-medium">{t("policy.reporting.availableChannels")}</legend>
+            {catalog.error && <p role="status">{t("notifications.channels.loadError")}</p>}
+            {!catalog.error && ready?.length === 0 && <p>{t("policy.reporting.noReadyChannels")}</p>}
+            {ready?.map((channel) => (
+              <label key={channel.id} className="flex items-center gap-2">
+                <Checkbox
+                  checked={selected.some((id) => id.toLowerCase() === channel.id)}
+                  onChange={(event) => {
+                    const rest = selected.filter((id) => id.toLowerCase() !== channel.id);
+                    onChange({ dispatchChannels: (event.target.checked ? [...rest, channel.id] : rest).join(", ") });
+                  }}
+                />
+                {channel.label}
+              </label>
+            ))}
+            {hasPermission(user, "notifications:write") && (
+              <Link to="/notifications" target="_blank" rel="noopener noreferrer" className="text-brand-accent underline">
+                {t("policy.reporting.configureChannels")}
+              </Link>
+            )}
+          </fieldset>
         )}
-      </Field>
+      </div>
       <label className="flex items-center gap-2 self-end text-body font-medium lg:col-span-3">
         <Checkbox checked={form.ticketEnabled} onChange={(event) => onChange({ ticketEnabled: event.target.checked })} />
         {t("policy.reporting.ticketEnabled")}

@@ -10389,6 +10389,10 @@ export const messages = {
       "This installation uses host settings for enrollment protocols. You can issue your first certificate here now. To connect a client, open the setup guide and choose its enrollment method.",
     description: "First-run explanation when production uses explicit per-protocol configuration.",
   },
+  "wizard.protocols.checkCommand": {
+    defaultMessage: "trstctl --check-config",
+    description: "Literal CLI command to validate the host protocol configuration.",
+  },
   "wizard.protocols.validateHost": {
     defaultMessage:
       "On the control-plane host, check the proposed settings with the same environment and configuration file as the service. After validation, restart the service and check the method’s readiness in the guide.",
@@ -20606,6 +20610,18 @@ export const messages = {
   "policy.reporting.dispatchChannelsPlaceholder": {
     defaultMessage: "webhook, email",
     description: "Example notification channel IDs shown in the empty channels field.",
+  },
+  "policy.reporting.availableChannels": {
+    defaultMessage: "Available delivery channels",
+    description: "Tenant channels enabled to receive signed report notifications.",
+  },
+  "policy.reporting.noReadyChannels": {
+    defaultMessage: "No delivery channels are enabled. Review the schedule to check the report signer and archive.",
+    description: "Report routing guidance when a tenant has no enabled channels.",
+  },
+  "policy.reporting.configureChannels": {
+    defaultMessage: "Configure delivery channels",
+    description: "Open the alert center in a separate tab while keeping the report draft.",
   },
   "policy.reporting.ticketInstanceURLPlaceholder": {
     defaultMessage: "https://example.service-now.com",
@@ -32835,14 +32851,6 @@ export const messages = {
     defaultMessage: "30–90d",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Dashboard.tsx.",
   },
-  "source.30.90d.f8499e46ac": {
-    defaultMessage: "30-90d",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Certificates.tsx.",
-  },
-  "source.7.30d.425b95671a": {
-    defaultMessage: "7-30d",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Certificates.tsx.",
-  },
   "source.7.30d.59a2cd28cb": {
     defaultMessage: "7–30d",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Dashboard.tsx.",
@@ -34831,10 +34839,6 @@ export const messages = {
   "source.no.attributes.returned.for.this.node.5b22b96afd": {
     defaultMessage: "No attributes returned for this node.",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Graph.tsx.",
-  },
-  "source.no.cbom.assets.returned.yet.6164e1adf5": {
-    defaultMessage: "No CBOM assets returned yet",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Posture.tsx.",
   },
   "source.no.cbom.readiness.assets.returned.yet.e6abce03d0": {
     defaultMessage: "No CBOM readiness assets returned yet",

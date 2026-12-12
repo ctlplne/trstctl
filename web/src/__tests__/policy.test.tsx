@@ -15,6 +15,7 @@ const { apiMock, authSubject, authPermissions } = vi.hoisted(() => ({
     createAccessChangeRequest: vi.fn(),
     nhiComplianceReport: vi.fn(),
     complianceReportSchedules: vi.fn(),
+    notificationChannels: vi.fn(),
     complianceReportRuns: vi.fn(),
     requeueComplianceReportRun: vi.fn(),
     placeComplianceReportLegalHold: vi.fn(),
@@ -432,6 +433,7 @@ describe("policy governance surface", () => {
     apiMock.createAccessChangeRequest.mockReset().mockResolvedValue(accessChangeRequest());
     apiMock.nhiComplianceReport.mockReset().mockResolvedValue(nhiComplianceReport());
     apiMock.complianceReportSchedules.mockReset().mockResolvedValue({ items: [complianceSchedule()] });
+    apiMock.notificationChannels.mockReset().mockResolvedValue({ items: [] });
     apiMock.complianceReportRuns.mockReset().mockResolvedValue({ items: [] });
     apiMock.requeueComplianceReportRun.mockReset();
     apiMock.placeComplianceReportLegalHold.mockReset();
@@ -1263,6 +1265,38 @@ describe("policy governance surface", () => {
     await user.click(screen.getByRole("button", { name: "Release legal hold" }));
     await waitFor(() => expect(apiMock.releaseComplianceReportLegalHold).toHaveBeenCalledWith(completed.id));
     expect(await screen.findByText(/Hold released\./)).toBeInTheDocument();
+  });
+
+  it("offers the tenant's enabled report destinations and invalidates the review when one changes", async () => {
+    apiMock.notificationChannels.mockResolvedValue({
+      items: [
+        { id: "webhook", label: "PKI operations", configured: true, enabled: true },
+        { id: "email", label: "Retired mailbox", configured: false, enabled: false },
+      ],
+    });
+    const user = userEvent.setup();
+    renderPolicy();
+    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
+    const destination = await screen.findByRole("checkbox", { name: "PKI operations" });
+    expect(screen.queryByRole("checkbox", { name: "Retired mailbox" })).toBeNull();
+    await user.click(destination);
+    expect(screen.getByLabelText("Announce on notification channels (optional)")).toHaveValue("webhook");
+    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
+    await waitFor(() => expect(apiMock.previewComplianceReportSchedule).toHaveBeenCalledWith(expect.objectContaining({ dispatch: { channels: ["webhook"] } })));
+    expect(await screen.findByText("sha256:reviewed-compliance-schedule")).toBeInTheDocument();
+    await user.click(destination);
+    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
+    expect(screen.getByLabelText("Announce on notification channels (optional)")).toHaveValue("");
+  });
+
+  it("keeps report authoring available without listing channels for a reader lacking notification access", async () => {
+    authPermissions.current = ["audit:read"];
+    const user = userEvent.setup();
+    renderPolicy();
+    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
+    expect(await screen.findByLabelText("Announce on notification channels (optional)")).toBeEnabled();
+    expect(apiMock.notificationChannels).not.toHaveBeenCalled();
+    expect(screen.queryByRole("link", { name: "Configure delivery channels" })).toBeNull();
   });
 
   // A103: a schedule can announce each completed run on named channels and in

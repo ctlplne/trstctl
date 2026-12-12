@@ -593,8 +593,11 @@ includes PCI-DSS, HIPAA, SOC 2, FedRAMP, FIPS 140, CA/B Forum BR, and more, with
 signed tenant/window, exact event/object references, and missing prerequisites. It
 also shows signed certificate-custody totals and the exact fingerprint/fields for
 every incomplete custody row, the CAP-OBS-02 inventory report, report schedules, and
-the dry-run workbench. A new report schedule can name notification channels and a
-ServiceNow ticket that announce each completed run; the review lists those
+the dry-run workbench. When creating a schedule, choose an enabled channel by the
+name shown under **Available delivery channels**. An administrator can open
+**Configure delivery channels** in a separate tab and keep the schedule draft.
+Selecting or removing a channel requires a fresh review. A schedule can also open
+a ServiceNow ticket for each completed run. The review lists those
 announcements under **After each completed run**, the schedule list shows
 **Announced on**, and each signed run says where it was announced or why its ticket
 was skipped.

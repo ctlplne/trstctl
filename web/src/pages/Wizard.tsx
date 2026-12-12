@@ -424,7 +424,7 @@ function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }
         <div className="grid justify-items-start gap-2">
           <p className="text-sm text-muted-foreground">{t("wizard.protocols.unavailable")}</p>
           <p className="text-sm text-muted-foreground">{t("wizard.protocols.validateHost")}</p>
-          <code className="text-sm">trstctl --check-config</code>
+          <code className="text-sm">{t("wizard.protocols.checkCommand")}</code>
         </div>
       )}
       {(unavailable || status?.active) && (
