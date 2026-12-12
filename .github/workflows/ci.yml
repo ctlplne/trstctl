@@ -3780,6 +3780,10 @@ jobs:
       # helper, and the crypto boundary. The PostgreSQL/NATS integration tests
       # stay on the Linux job.
       - name: Test (Windows agent surface, incl. real certificate store)
+        # A fatal Windows runtime exception can stop a package before Go
+        # prints a failed test. Keep the RUN markers for the active cases.
+        env:
+          GOFLAGS: -v
         run: go test ./internal/agent/... ./internal/dist/... ./internal/crypto/...
 
       # The MSI build and the installer lifecycle below are their own proof: they
