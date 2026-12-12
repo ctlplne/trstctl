@@ -2063,7 +2063,16 @@ The same file works with `trstctl-cli switching import preview --file report.csv
 Keep the original file through apply so the reviewed bytes and column mapping match.
 
 The v0.7 beta can import public certificate inventory from VMware Avi and Akamai CPS.
-Keep using each platform to deploy, renew and roll back certificates on its listeners.
+Keep deployment and renewal with the existing operator. Importing the report
+does not change a listener or transfer authority to trstctl.
+
+For Avi, confirm which certificate the virtual service uses and check it on
+the live listener. For Akamai, check staging and production separately.
+[Akamai's recovery guidance](https://techdocs.akamai.com/cps/docs/manage-certs)
+says CPS cannot roll back to a previously deployed certificate version.
+If a new deployment causes errors, contact support through Control Center.
+Keep the incident open until a fresh check confirms the intended certificate
+on the affected network.
 
 | Source | What to select in the previous manager | What to check in preview |
 | --- | --- | --- |
