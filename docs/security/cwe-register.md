@@ -311,26 +311,26 @@ not this file.
 | `internal/config/deny_credential_test.go:17` | test-only file reference paths, no credential values (CWE-798) |
 | `internal/config/deny_credential_test.go:19` | test-only file reference paths, no credential values (CWE-798) |
 | `internal/config/deny_credential_test.go:49` | test-only file reference paths, no credential values (CWE-798) |
-| `internal/config/external_ca_test.go:26` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/config/external_ca_test.go:33` | fabricated fixture reference, no credential (CWE-798) |
-| `internal/config/external_ca_test.go:65` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/config/external_ca_test.go:67` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/config/external_ca_test.go:27` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/config/external_ca_test.go:34` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:66` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/external_ca_test.go:68` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/external_ca_test.go:69` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/external_ca_test.go:70` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/config/external_ca_test.go:71` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:71` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/external_ca_test.go:72` | fabricated fixture reference, no credential (CWE-798) |
-| `internal/config/external_ca_test.go:73` | a deliberately malformed reference the validator must refuse; no credential (CWE-798) |
-| `internal/config/external_ca_test.go:74` | fabricated fixture reference, no credential (CWE-798) |
-| `internal/config/external_ca_test.go:77` | fabricated fixture reference, no credential (CWE-798) |
-| `internal/config/external_ca_test.go:79` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/config/external_ca_test.go:80` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:73` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:74` | a deliberately malformed reference the validator must refuse; no credential (CWE-798) |
+| `internal/config/external_ca_test.go:75` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:78` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:80` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/external_ca_test.go:81` | fabricated fixture reference, no credential (CWE-798) |
-| `internal/config/external_ca_test.go:82` | a deliberately malformed reference the validator must refuse; no credential (CWE-798) |
-| `internal/config/external_ca_test.go:83` | fabricated fixture reference, no credential (CWE-798) |
-| `internal/config/external_ca_test.go:87` | fabricated fixture reference, no credential (CWE-798) |
-| `internal/config/external_ca_test.go:104` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/config/external_ca_test.go:128` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/config/external_ca_test.go:82` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:83` | a deliberately malformed reference the validator must refuse; no credential (CWE-798) |
+| `internal/config/external_ca_test.go:84` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:88` | fabricated fixture reference, no credential (CWE-798) |
+| `internal/config/external_ca_test.go:105` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/config/external_ca_test.go:129` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/kerberos_test.go:8` | fabricated fixture paths and identifiers; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/ldap_test.go:8` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/managed_keys_azure_workload_test.go:15` | fixture tenant/client UUIDs and a token path, no credential value (CWE-798) |
