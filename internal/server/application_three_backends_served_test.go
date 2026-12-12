@@ -481,6 +481,79 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		t.Logf("supplied key manager %s, 5 assets, 3 listeners, 3 processes, saved and offline application %s", step.status, step.want)
 	}
 
+	// Identify the same ticket in the catalog and the ticket system. This
+	// stand-in supplies the business decision only. The listener observations
+	// still come from the enrolled relay and the real TLS servers.
+	stamp := time.Now().UTC()
+	casePlan := &cbom.ServiceChange{System: "operations", TicketID: "CHG-42", Reason: "Restore the served certificate", WindowStart: stamp.Add(-time.Hour), WindowEnd: stamp.Add(time.Hour), DueAt: stamp.Add(2 * time.Hour)}
+	svc.Change = casePlan
+	svc.BusinessImpact = "Orders cannot settle"
+	catalog.Revision = "case-1"
+	previewChange := readEstate(t, h, tok, &catalog).Comparison.Services[0].Change
+	if previewChange == nil || previewChange.Action != "refresh" || previewChange.ScopeSHA256 == "" {
+		t.Fatal("the catalog preview did not identify the work to review")
+	}
+	casePlan.Report = &cbom.TicketReport{Revision: "1", Assignee: "old-team", Status: "open", ReportedAt: stamp, ValidUntil: stamp.Add(time.Hour)}
+	saveScope()
+	firstCase := readScope().Comparison.Services[0].Change
+	if firstCase == nil || firstCase.Action != "reassign" || firstCase.CaseID != previewChange.CaseID {
+		t.Fatal("incorrect ticket assignment was not reported")
+	}
+	checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "open")
+	catalog.Revision = "case-2"
+	casePlan.Report.Assignee = owner
+	casePlan.Report.Revision = "2"
+	casePlan.Report.ReportedAt = time.Now().UTC()
+	casePlan.Report.Status = "closed"
+	casePlan.Report.Approval = &cbom.ChangeDecision{ID: "decision-42", By: "ops-board", Decision: "approved", At: stamp.Add(-time.Hour), ScopeSHA256: firstCase.ScopeSHA256}
+	saveScope()
+	confirmCase := func(want string) {
+		t.Helper()
+		item := readScope().Comparison.Services[0].Change
+		if item == nil || item.CaseID != firstCase.CaseID || item.Action != want || item.ScopeSHA256 != firstCase.ScopeSHA256 {
+			t.Fatalf("ticket result %v, want %s", item, want)
+		}
+	}
+	confirmCase("none")
+	// A newer inventory must not silently replace a closed ticket with
+	// an older observation, or change the facts on the same ticket revision.
+	for _, kind := range []string{"older", "changed"} {
+		rejected := catalog
+		rejected.Revision = "case-" + kind
+		rejected.Services = append([]cbom.CatalogService(nil), catalog.Services...)
+		plan, report := *casePlan, *casePlan.Report
+		report.Status = "open"
+		if kind == "older" {
+			report.Revision = "1"
+			report.ReportedAt = stamp.Add(-time.Minute)
+		} else {
+			report.ReportedAt = time.Now().UTC()
+		}
+		plan.Report = &report
+		rejected.Services[0].Change = &plan
+		file, err := json.Marshal(rejected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := estateURL + "/reviews?catalog_sha256=" + url.QueryEscape("sha256:"+crypto.SHA256Hex(file)) + "&previous_review_id=" + url.QueryEscape(activeReview)
+		status, _ := secretsReqKey(t, h, http.MethodPost, path, tok, "reject-"+kind, rejected)
+		if status != http.StatusConflict {
+			t.Fatalf("%s ticket report returned HTTP %d, want 409", kind, status)
+		}
+		confirmCase("none")
+	}
+	recoveredCase := checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "rolled_back")
+	// Start an independent archive comparison from the new business review.
+	recoveredCase.observed = earlier.observed
+	earlier = &recoveredCase
+	backends[2].serve(after)
+	check(old.Fingerprint, 2, "open")
+	confirmCase("reopen")
+	backends[2].serve(before)
+	check(old.Fingerprint, 3, "rolled_back")
+	confirmCase("none")
+	t.Log("same ticket survived reassignment, drift reopened it and three new listener observations confirmed recovery")
+
 	// After a membership change, historical relay rows must not put the
 	// removed listener back into future sweeps or satisfy the new review.
 	review, _, err := h.store.ApplicationBackends(ctx, h.tenant, id)

@@ -15063,6 +15063,50 @@ export interface components {
                         target_id: string;
                     }[];
                 }[];
+                change?: {
+                    /** Format: date-time */
+                    due_at: string;
+                    reason: string;
+                    report?: {
+                        approval?: {
+                            /** Format: date-time */
+                            at: string;
+                            by: string;
+                            /** @enum {string} */
+                            decision: "approved" | "denied";
+                            id: string;
+                            scope_digest: string;
+                        };
+                        assignee: string;
+                        exception?: {
+                            /** Format: date-time */
+                            at: string;
+                            by: string;
+                            /** Format: date-time */
+                            expires_at: string;
+                            id: string;
+                            reason: string;
+                            scope_digest: string;
+                        };
+                        /** Format: date-time */
+                        reported_at: string;
+                        revision: string;
+                        /** @enum {string} */
+                        status: "open" | "closed";
+                        /** Format: date-time */
+                        valid_until: string;
+                    };
+                    system: string;
+                    ticket_id: string;
+                    /** Format: date-time */
+                    window_end: string;
+                    /** Format: date-time */
+                    window_start: string;
+                };
+                depends_on?: {
+                    environment: string;
+                    service: string;
+                }[];
                 environment: string;
                 owner_id?: string;
                 service: string;
@@ -15124,6 +15168,10 @@ export interface components {
             gaps: {
                 asset_id?: string;
                 asset_kind?: string;
+                dependency?: {
+                    environment: string;
+                    service: string;
+                };
                 environment?: string;
                 identity_id?: string;
                 reason: string;
@@ -15161,6 +15209,60 @@ export interface components {
                     state: string;
                 }[];
                 business_impact?: string;
+                change?: {
+                    action: string;
+                    case_id: string;
+                    deadline: string;
+                    exception_state?: string;
+                    plan: {
+                        /** Format: date-time */
+                        due_at: string;
+                        reason: string;
+                        report?: {
+                            approval?: {
+                                /** Format: date-time */
+                                at: string;
+                                by: string;
+                                /** @enum {string} */
+                                decision: "approved" | "denied";
+                                id: string;
+                                scope_digest: string;
+                            };
+                            assignee: string;
+                            exception?: {
+                                /** Format: date-time */
+                                at: string;
+                                by: string;
+                                /** Format: date-time */
+                                expires_at: string;
+                                id: string;
+                                reason: string;
+                                scope_digest: string;
+                            };
+                            /** Format: date-time */
+                            reported_at: string;
+                            revision: string;
+                            /** @enum {string} */
+                            status: "open" | "closed";
+                            /** Format: date-time */
+                            valid_until: string;
+                        };
+                        system: string;
+                        ticket_id: string;
+                        /** Format: date-time */
+                        window_end: string;
+                        /** Format: date-time */
+                        window_start: string;
+                    };
+                    scope_digest: string;
+                    window: string;
+                };
+                dependencies?: {
+                    environment: string;
+                    owner_id?: string;
+                    service: string;
+                    state: string;
+                }[];
                 environment: string;
                 expected_targets: number;
                 owner_id: string;

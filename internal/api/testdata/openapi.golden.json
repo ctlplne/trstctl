@@ -8282,6 +8282,157 @@
                   "maxItems": 250,
                   "type": "array"
                 },
+                "change": {
+                  "properties": {
+                    "due_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "report": {
+                      "properties": {
+                        "approval": {
+                          "properties": {
+                            "at": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "by": {
+                              "type": "string"
+                            },
+                            "decision": {
+                              "enum": [
+                                "approved",
+                                "denied"
+                              ],
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "scope_digest": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "by",
+                            "decision",
+                            "at",
+                            "scope_digest"
+                          ],
+                          "type": "object"
+                        },
+                        "assignee": {
+                          "type": "string"
+                        },
+                        "exception": {
+                          "properties": {
+                            "at": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "by": {
+                              "type": "string"
+                            },
+                            "expires_at": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "scope_digest": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "by",
+                            "reason",
+                            "at",
+                            "expires_at",
+                            "scope_digest"
+                          ],
+                          "type": "object"
+                        },
+                        "reported_at": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "open",
+                            "closed"
+                          ],
+                          "type": "string"
+                        },
+                        "valid_until": {
+                          "format": "date-time",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "assignee",
+                        "status",
+                        "reported_at",
+                        "valid_until"
+                      ],
+                      "type": "object"
+                    },
+                    "system": {
+                      "type": "string"
+                    },
+                    "ticket_id": {
+                      "type": "string"
+                    },
+                    "window_end": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "window_start": {
+                      "format": "date-time",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "system",
+                    "ticket_id",
+                    "reason",
+                    "window_start",
+                    "window_end",
+                    "due_at"
+                  ],
+                  "type": "object"
+                },
+                "depends_on": {
+                  "items": {
+                    "properties": {
+                      "environment": {
+                        "type": "string"
+                      },
+                      "service": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "service",
+                      "environment"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 250,
+                  "type": "array"
+                },
                 "environment": {
                   "type": "string"
                 },
@@ -8528,6 +8679,21 @@
                 "asset_kind": {
                   "type": "string"
                 },
+                "dependency": {
+                  "properties": {
+                    "environment": {
+                      "type": "string"
+                    },
+                    "service": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "environment"
+                  ],
+                  "type": "object"
+                },
                 "environment": {
                   "type": "string"
                 },
@@ -8664,6 +8830,195 @@
                 },
                 "business_impact": {
                   "type": "string"
+                },
+                "change": {
+                  "properties": {
+                    "action": {
+                      "type": "string"
+                    },
+                    "case_id": {
+                      "type": "string"
+                    },
+                    "deadline": {
+                      "type": "string"
+                    },
+                    "exception_state": {
+                      "type": "string"
+                    },
+                    "plan": {
+                      "properties": {
+                        "due_at": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "report": {
+                          "properties": {
+                            "approval": {
+                              "properties": {
+                                "at": {
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                "by": {
+                                  "type": "string"
+                                },
+                                "decision": {
+                                  "enum": [
+                                    "approved",
+                                    "denied"
+                                  ],
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "scope_digest": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "by",
+                                "decision",
+                                "at",
+                                "scope_digest"
+                              ],
+                              "type": "object"
+                            },
+                            "assignee": {
+                              "type": "string"
+                            },
+                            "exception": {
+                              "properties": {
+                                "at": {
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                "by": {
+                                  "type": "string"
+                                },
+                                "expires_at": {
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "scope_digest": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "by",
+                                "reason",
+                                "at",
+                                "expires_at",
+                                "scope_digest"
+                              ],
+                              "type": "object"
+                            },
+                            "reported_at": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "revision": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "open",
+                                "closed"
+                              ],
+                              "type": "string"
+                            },
+                            "valid_until": {
+                              "format": "date-time",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "revision",
+                            "assignee",
+                            "status",
+                            "reported_at",
+                            "valid_until"
+                          ],
+                          "type": "object"
+                        },
+                        "system": {
+                          "type": "string"
+                        },
+                        "ticket_id": {
+                          "type": "string"
+                        },
+                        "window_end": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "window_start": {
+                          "format": "date-time",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "system",
+                        "ticket_id",
+                        "reason",
+                        "window_start",
+                        "window_end",
+                        "due_at"
+                      ],
+                      "type": "object"
+                    },
+                    "scope_digest": {
+                      "type": "string"
+                    },
+                    "window": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "plan",
+                    "case_id",
+                    "scope_digest",
+                    "action",
+                    "window",
+                    "deadline"
+                  ],
+                  "type": "object"
+                },
+                "dependencies": {
+                  "items": {
+                    "properties": {
+                      "environment": {
+                        "type": "string"
+                      },
+                      "owner_id": {
+                        "type": "string"
+                      },
+                      "service": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "service",
+                      "environment",
+                      "state"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 250,
+                  "type": "array"
                 },
                 "environment": {
                   "type": "string"

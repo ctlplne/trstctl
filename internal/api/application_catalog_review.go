@@ -94,7 +94,7 @@ func (a *API) reviewApplicationCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := a.orch.ReviewApplicationCatalog(ctx, tenantID, projections.ApplicationCatalogReviewed{PreviousReviewID: prev, CatalogSHA256: digest, Catalog: cat})
 		switch {
-		case errors.Is(err, store.ErrCatalogReviewConflict):
+		case errors.Is(err, store.ErrCatalogReviewConflict), errors.Is(err, orchestrator.ErrTicketConflict):
 			return 0, nil, errWithStatus(http.StatusConflict, err)
 		case errors.Is(err, orchestrator.ErrCatalogUnavailable):
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)

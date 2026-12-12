@@ -68,6 +68,80 @@ describe("Application coverage", () => {
     live.mockResolvedValue(snapshot);
     compare.mockResolvedValue({ ...snapshot, comparison: summary });
   });
+  it("names the blocking dependency, accountable team and closed ticket while listener readings stay visible", async () => {
+    const user = setup();
+    const dependency = { service: "orders", environment: "prod", owner_id: "orders-team", state: "open" };
+    compare.mockResolvedValue({
+      ...snapshot,
+      comparison: {
+        ...summary,
+        expected_services: 1,
+        covered_services: 0,
+        gaps: [{ service: "ledger", environment: "prod", reason: "dependency_open", dependency: { service: "orders", environment: "prod" } }],
+        services: [
+          {
+            ...summary.services[0],
+            verified_targets: 2,
+            owner_id: "accounts-team",
+            dependencies: [dependency],
+            change: {
+              action: "reopen",
+              scope_digest: "sha256:work",
+              case_id: "sha256:case",
+              window: "ended",
+              deadline: "met",
+              exception_state: "expired",
+              plan: {
+                system: "Operations",
+                ticket_id: "CHG-42",
+                reason: "Restore checkout",
+                window_start: now,
+                window_end: "2026-12-12T11:00:00Z",
+                due_at: "2026-12-12T12:00:00Z",
+                report: {
+                  revision: "r7",
+                  assignee: "earlier-team",
+                  status: "closed",
+                  reported_at: now,
+                  valid_until: "2026-12-12T14:00:00Z",
+                  approval: { id: "A-3", by: "ops-board", at: now, decision: "approved", scope_digest: "sha256:old" },
+                  exception: {
+                    id: "E-5",
+                    by: "team-lead",
+                    reason: "Maintenance freeze",
+                    at: now,
+                    expires_at: "2026-12-12T10:05:00Z",
+                    scope_digest: "sha256:work",
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    await user.upload(screen.getByLabelText("Service catalog (JSON)"), catalog());
+    await user.click(screen.getByRole("button", { name: "Compare catalog" }));
+    expect(await screen.findByText(/A required service still has open findings/)).toBeVisible();
+    expect(screen.getByText("orders · prod")).toBeVisible();
+    await user.click(screen.getByText("Expected services"));
+    for (const label of [
+      /2 of 2 listeners match/,
+      /Reopen CHG-42/,
+      /Owner · accounts-team/,
+      /Assigned to · earlier-team/,
+      /Depends on · orders · prod · orders-team/,
+      /Approved by ops-board/,
+      /Expired exception/,
+      /Maintenance freeze/,
+    ]) {
+      expect(screen.getByText(label)).toBeVisible();
+    }
+    await user.click(screen.getByText("Compare change fingerprints"));
+    for (const digest of ["sha256:work", "sha256:old", "sha256:case"]) {
+      expect(screen.getAllByText(digest)[0]).toBeVisible();
+    }
+  });
   it("keeps missing evidence separate from listener matches and shows when each source last reported", async () => {
     const user = setup();
     const asset = { kind: "database", id: "ledger-primary", source: "db-west", key_id: "billing-key" };

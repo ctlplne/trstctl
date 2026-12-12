@@ -10,10 +10,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
+
+var ErrTicketConflict = errors.New("ticket report is older than the active report or contradicts its revision. Refresh the ticket and compare the service list again")
 
 var ErrCatalogUnavailable = errors.New("review requires a complete current service catalog for this tenant")
 
@@ -34,10 +37,27 @@ func (o *Orchestrator) ReviewApplicationCatalog(ctx context.Context, tenantID st
 		return review, events.ErrEventPayloadTooLarge
 	}
 	err = o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		if err := o.store.CheckApplicationCatalogTx(ctx, tx, tenantID, c.ApplicationID, in.PreviousReviewID, c.Source, c.Revision, c.ObservedAt); err != nil {
+		head, err := o.store.CheckApplicationCatalogTx(ctx, tx, tenantID, c.ApplicationID, in.PreviousReviewID, c.Source, c.Revision, c.ObservedAt)
+		if err != nil {
 			return err
 		}
+		// Compare under the same application lock used to select the active
+		// review. Reject conflicts before the event becomes durable.
+		if len(head) > 0 {
+			var previous cbom.ApplicationCatalog
+			if err := json.Unmarshal(head, &previous); err != nil {
+				return err
+			}
+			if !c.TicketsFollow(previous) {
+				return ErrTicketConflict
+			}
+		}
 		now := time.Now().UTC()
+		for _, s := range c.Services {
+			if p := s.Change; p != nil && p.Report != nil && p.Report.ReportedAt.After(now) {
+				return ErrCatalogUnavailable
+			}
+		}
 		if now.Before(c.ObservedAt) || !now.Before(c.ValidUntil) {
 			return ErrCatalogUnavailable
 		}

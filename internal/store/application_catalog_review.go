@@ -34,39 +34,40 @@ type CatalogHistory struct {
 
 // Lock even the first review. A row lock on an empty inventory would let
 // two writers append competing roots before the projection rejected one.
-func (s *Store) CheckApplicationCatalogTx(ctx context.Context, tx pgx.Tx, tenantID, app, previous, source, revision string, observed time.Time) error {
+func (s *Store) CheckApplicationCatalogTx(ctx context.Context, tx pgx.Tx, tenantID, app, previous, source, revision string, observed time.Time) (json.RawMessage, error) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "application-catalog/"+tenantID+"/"+app); err != nil {
-		return err
+		return nil, err
 	}
 	var current string
+	var catalog json.RawMessage
 	var seen bool
 	var last *string
-	err := tx.QueryRow(ctx, `SELECT coalesce(head.review_id,''), head.seen_at, EXISTS (
+	err := tx.QueryRow(ctx, `SELECT coalesce(head.review_id,''), head.seen_at, head.catalog, EXISTS (
  SELECT 1 FROM application_catalog_reviews
  WHERE tenant_id=$1 AND application_id=$2 AND catalog->>'source'=$3 AND catalog->>'revision'=$4
  ) FROM (SELECT 1) root
  LEFT JOIN LATERAL (
- SELECT review_id,catalog->>'observed_at' AS seen_at FROM application_catalog_reviews
+ SELECT review_id,catalog,catalog->>'observed_at' AS seen_at FROM application_catalog_reviews
  WHERE tenant_id=$1 AND application_id=$2 ORDER BY sequence DESC LIMIT 1
- ) head ON true`, tenantID, app, source, revision).Scan(&current, &last, &seen)
+ ) head ON true`, tenantID, app, source, revision).Scan(&current, &last, &catalog, &seen)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if current != previous || seen {
-		return ErrCatalogReviewConflict
+		return nil, ErrCatalogReviewConflict
 	}
 	if last != nil {
 		// Preserve the producer's precision. Converting to timestamptz
 		// would round different observations to the same microsecond.
 		instant, err := time.Parse(time.RFC3339Nano, *last)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if observed.Before(instant) {
-			return ErrCatalogReviewConflict
+			return nil, ErrCatalogReviewConflict
 		}
 	}
-	return nil
+	return catalog, nil
 }
 
 func (s *Store) ApplyApplicationCatalogReviewTx(ctx context.Context, tx pgx.Tx, tenantID, app string, sequence uint64, r ApplicationCatalogReview, catalog json.RawMessage) error {

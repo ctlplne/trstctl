@@ -9,6 +9,11 @@ import { useQueryClient } from "@/lib/query";
 type OpenReview = (application: string, reviewID?: string) => void;
 
 const changes = {
+  dependencies_changed: "posture.change.dependencies_changed",
+  ticket_changed: "posture.change.ticket_changed",
+  plan_changed: "posture.change.plan_changed",
+  assignee_changed: "posture.change.assignee_changed",
+  ticket_report_changed: "posture.change.ticket_report_changed",
   asset_changed: "posture.assets.asset_changed",
   asset_added: "posture.assets.asset_added",
   asset_removed: "posture.assets.asset_removed",

@@ -29,6 +29,8 @@ type ApplicationCatalog struct {
 }
 
 type CatalogService struct {
+	DependsOn      []ServiceRef         `json:"depends_on,omitempty"`
+	Change         *ServiceChange       `json:"change,omitempty"`
 	Assets         []CatalogAsset       `json:"assets,omitempty"`
 	AssetReports   []AssetReport        `json:"asset_reports,omitempty"`
 	Trace          *BuildTrace          `json:"trace,omitempty"`
@@ -99,26 +101,29 @@ type CatalogComparison struct {
 }
 
 type ServiceCoverage struct {
-	AssetChecks     []AssetCheck   `json:"asset_checks,omitempty"`
-	Trace           *TraceCoverage `json:"trace,omitempty"`
-	Service         string         `json:"service"`
-	Environment     string         `json:"environment"`
-	OwnerID         string         `json:"owner_id"`
-	BusinessImpact  string         `json:"business_impact,omitempty"`
-	State           string         `json:"state"`
-	ExpectedTargets int            `json:"expected_targets"`
-	VerifiedTargets int            `json:"verified_targets"`
+	Dependencies    []DependencyCheck `json:"dependencies,omitempty"`
+	Change          *ChangeCheck      `json:"change,omitempty"`
+	AssetChecks     []AssetCheck      `json:"asset_checks,omitempty"`
+	Trace           *TraceCoverage    `json:"trace,omitempty"`
+	Service         string            `json:"service"`
+	Environment     string            `json:"environment"`
+	OwnerID         string            `json:"owner_id"`
+	BusinessImpact  string            `json:"business_impact,omitempty"`
+	State           string            `json:"state"`
+	ExpectedTargets int               `json:"expected_targets"`
+	VerifiedTargets int               `json:"verified_targets"`
 }
 
 type CatalogGap struct {
-	AssetKind   string `json:"asset_kind,omitempty"`
-	AssetID     string `json:"asset_id,omitempty"`
-	Source      string `json:"source,omitempty"`
-	Service     string `json:"service,omitempty"`
-	Environment string `json:"environment,omitempty"`
-	IdentityID  string `json:"identity_id,omitempty"`
-	TargetID    string `json:"target_id,omitempty"`
-	Reason      string `json:"reason"`
+	Dependency  *ServiceRef `json:"dependency,omitempty"`
+	AssetKind   string      `json:"asset_kind,omitempty"`
+	AssetID     string      `json:"asset_id,omitempty"`
+	Source      string      `json:"source,omitempty"`
+	Service     string      `json:"service,omitempty"`
+	Environment string      `json:"environment,omitempty"`
+	IdentityID  string      `json:"identity_id,omitempty"`
+	TargetID    string      `json:"target_id,omitempty"`
+	Reason      string      `json:"reason"`
 }
 
 func present(s string) bool {
@@ -141,7 +146,11 @@ func (cat ApplicationCatalog) validate() (string, error) {
 	services := map[[2]string]bool{}
 	identities := map[string]bool{}
 	direction := ""
+	tickets := map[[2]string]bool{}
 	for _, s := range cat.Services {
+		if err := s.validateChange(tickets); err != nil {
+			return "", err
+		}
 		if err := s.validateAssets(); err != nil {
 			return "", err
 		}
@@ -230,6 +239,7 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 		if len(svc.Certificates) == 0 {
 			gap("", "", "identities_unknown")
 		}
+		var deliveries []time.Time
 		var checked map[[2]string]BackendVerification
 		if svc.Trace != nil {
 			checked = make(map[[2]string]BackendVerification)
@@ -248,9 +258,12 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 			}
 			if !report.Destination.matches(cert, report.Verification.StartedAt) {
 				gap(cert.IdentityID, "", "delivery_unconfirmed")
+			} else if svc.Change != nil {
+				deliveries = append(deliveries, report.Destination.At)
 			}
 			coverage.VerifiedTargets += compareTargets(now, cat.ObservedAt, cert, *report.Verification, goal, gap, checked)
 		}
+		coverage.Change = cat.assessChange(now, svc, deliveries, func(reason string) { gap("", "", reason) })
 		if svc.Trace != nil {
 			coverage.Trace = svc.assessTrace(now, cat.ObservedAt, checked, gap)
 			if start != len(out.Gaps) || out.Expected == nil {
@@ -268,6 +281,7 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 			out.Gaps = append(out.Gaps, CatalogGap{IdentityID: r.IdentityID, Reason: "unexpected_identity"})
 		}
 	}
+	cat.applyDependencies(&out)
 	if out.Expected != nil {
 		out.State = "open"
 		if len(out.Gaps) == 0 && out.Covered == *out.Expected {

@@ -201,6 +201,185 @@ export const messages = {
       "The builder and the runtime observer supplied these records. They can show which files shipped, but cannot prove which functions ran. Check the originals with cbom trace-application --check.",
     description: "Application source, build and process evidence.",
   },
+  "posture.change.dependency_missing": {
+    defaultMessage: "A required service is missing. Add it to the catalog and review its evidence.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.dependency_open": {
+    defaultMessage: "A required service still has open findings. Check its owner and listeners.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.ticket_missing": {
+    defaultMessage: "Obtain the ticket decision for this change fingerprint.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.ticket_stale": {
+    defaultMessage: "The ticket report has expired. Refresh it before relying on the decision.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.ticket_future": {
+    defaultMessage: "The ticket report is dated in the future. Check the source clock.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.ticket_owner": {
+    defaultMessage: "The assigned team differs from the service owner. Reconcile the assignment.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.approval_missing": {
+    defaultMessage: "No approval was supplied for this change.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.approval_changed": {
+    defaultMessage: "The approval covers different work. Ask for a decision on the current fingerprint.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.approval_denied": {
+    defaultMessage: "The change was denied. Review the decision with the approver.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.approval_late": {
+    defaultMessage: "Delivery preceded approval. Check the change history.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.delivery_outside_window": {
+    defaultMessage: "A delivery occurred outside the stated change window.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.delivery_overdue": {
+    defaultMessage: "A delivery missed the deadline. Review the delay with the owner.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.exception_expired": {
+    defaultMessage: "The exception expired. Review the outstanding work.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.exception_changed": {
+    defaultMessage: "The exception covers a different change.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.exception_incomplete": {
+    defaultMessage: "The exception has no explanation. Request a complete report.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.change_reason_missing": {
+    defaultMessage: "Explain why the service needs this change.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.impact_missing": {
+    defaultMessage: "Record the business impact for this service.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.dependencies_changed": {
+    defaultMessage: "Required services changed",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.plan_changed": {
+    defaultMessage: "Change plan updated",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.ticket_changed": {
+    defaultMessage: "Linked ticket changed",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.ticket_report_changed": {
+    defaultMessage: "Ticket evidence changed",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.assignee_changed": {
+    defaultMessage: "Assigned team changed",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.owner": { defaultMessage: "Owner · {team}", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.depends": {
+    defaultMessage: "Depends on · {service} · {environment} · {owner}",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.noOwner": { defaultMessage: "Unknown owner", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.open": { defaultMessage: "Unresolved", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.missing": { defaultMessage: "Missing", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.verified": { defaultMessage: "Replacement verified", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.rolled_back": { defaultMessage: "Rollback verified", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.reopen": {
+    defaultMessage: "Reopen {ticket}. The ticket is closed but the evidence is incomplete.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.none": {
+    defaultMessage: "{ticket} is closed and the service checks passed.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.confirm": {
+    defaultMessage: "Review {ticket} for closure. The service checks passed.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.reassign": {
+    defaultMessage: "Assign {ticket} to the current owner.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.review": {
+    defaultMessage: "Review the open findings for {ticket}.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.refresh": {
+    defaultMessage: "Collect current evidence for {ticket}.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.notice": {
+    defaultMessage: "The catalog supplied this ticket. Its decisions do not grant permission to deploy.",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.assignee": { defaultMessage: "Assigned to · {team}", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.from": { defaultMessage: "{system} · {ticket}", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.closedTicket": { defaultMessage: "Closed", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.openTicket": { defaultMessage: "Open", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.reported": {
+    defaultMessage: "Revision {revision} · Reported {time} · Valid until {expiry}",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.approved": {
+    defaultMessage: "Approved by {by} · {id} · {time}",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.denied": {
+    defaultMessage: "Denied by {by} · {id} · {time}",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.exception": {
+    defaultMessage: "Exception {id} · {by} · {time} to {end}",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.activeEx": { defaultMessage: "Active exception", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.expiredEx": { defaultMessage: "Expired exception", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.mismatchEx": {
+    defaultMessage: "Exception for another change",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.unknownEx": {
+    defaultMessage: "Incomplete exception",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.scope": {
+    defaultMessage: "Compare change fingerprints",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.expected": { defaultMessage: "Proposed work", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.approvalDigest": {
+    defaultMessage: "Work covered by the decision",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.exceptionDigest": {
+    defaultMessage: "Work covered by the exception",
+    description: "Application change review, reported approvals and service dependencies.",
+  },
+  "posture.change.case": { defaultMessage: "Case identifier", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.upcoming": { defaultMessage: "Upcoming window", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.ended": { defaultMessage: "Past window", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.current": { defaultMessage: "Current window", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.period": { defaultMessage: "{start} to {end}", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.pending": { defaultMessage: "Due", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.overdue": { defaultMessage: "Overdue", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.met": { defaultMessage: "Delivered on time", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.late": { defaultMessage: "Delivered late", description: "Application change review, reported approvals and service dependencies." },
+  "posture.change.deadline": { defaultMessage: "Deadline · {time}", description: "Application change review, reported approvals and service dependencies." },
   "posture.assets.asset_source_missing": {
     defaultMessage: "No report from this source. Collect the inventory and submit a fresh catalog.",
     description: "Application infrastructure evidence and review.",

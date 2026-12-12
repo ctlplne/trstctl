@@ -1000,6 +1000,96 @@ The ZIP is a container. The reviewer must supply a trusted copy of the final
 list and the audit keys separately. The verifier checks both reports and
 recomputes the difference without extracting files or contacting a server.
 
+**Check the change ticket and the services that depend on it.** If payments
+still serves the old certificate, orders may fail even when every orders
+server has the new one. The service list can record this dependency and the
+decision to make the change. A closed ticket alone cannot clear a failed
+listener.
+
+Add these optional fields to an existing service in `change.json`. Keep its
+certificate list and other evidence. Use your own dates, system and ticket.
+
+```json
+{
+  "business_impact": "Orders cannot settle",
+  "depends_on": [{"service": "payments", "environment": "prod"}],
+  "change": {
+    "system": "operations",
+    "ticket_id": "CHG-42",
+    "reason": "Replace the orders certificate before expiry",
+    "window_start": "2026-12-12T11:00:00Z",
+    "window_end": "2026-12-12T13:00:00Z",
+    "due_at": "2026-12-12T14:00:00Z"
+  }
+}
+```
+
+1. Run `trstctl-cli cbom compare-live -f change.json`. Find the service by
+   name and environment in `comparison.services`. Expect an open finding
+   until the ticket report arrives. Record its `change.scope_digest` with
+   the decision in your ticket system. The digest identifies the plan,
+   owner, impact, dependencies, expected assets, build, certificates and
+   destinations. A new owner or a different target revision needs a fresh
+   decision. Refreshing a listener reading leaves the digest unchanged.
+2. Collect a fresh observation of the ticket. Add a `report` object inside
+   `change`. Use the actual decision, including the digest the reviewer saw.
+   Never copy a new digest onto an earlier approval. The following example
+   shows the fields in `report`. Replace the placeholder with the full
+   `sha256:` value from that decision.
+3. Compare again and inspect any gaps. Save the exact file with
+   `cbom review-catalog` as described above. Repeat after a handoff or
+   recovery, using a fresh catalog revision and the active review ID.
+
+```json
+{
+  "revision": "2",
+  "assignee": "orders-team",
+  "status": "closed",
+  "reported_at": "2026-12-12T13:02:00Z",
+  "valid_until": "2026-12-12T14:02:00Z",
+  "approval": {
+    "id": "decision-42",
+    "by": "operations",
+    "decision": "approved",
+    "at": "2026-12-12T10:50:00Z",
+    "scope_digest": "REPLACE_WITH_THE_REVIEWED_DIGEST"
+  }
+}
+```
+
+Use RFC 3339 timestamps. Delivery must occur at or after approval and
+`window_start`, before `window_end`, and no later than `due_at`. A missing
+decision or a decision of `denied` keeps the service open. The assignee
+must match `owner_id`. An optional `report.exception` records `id`, `by`,
+`reason`, `at`, `expires_at` and `scope_digest`. Even an active exception
+cannot waive an approval, a missed deadline or failed technical evidence.
+
+Supply up to 250 distinct direct dependencies per service within the same
+application, excluding the service itself. A missing or open dependency
+keeps all downstream services open. The listener counts still show exactly
+which servers passed. Unlisted dependencies remain unknown.
+
+Use each system and ticket pair once per list. Its `case_id` stays stable
+within the tenant and application. A new observation of the same revision
+may refresh the timestamps. Give changed decisions, exceptions, assignments
+and statuses a new ticket revision. Saving an older or contradictory report
+for the same ticket in the active review returns HTTP 409. Fetch the current
+ticket before comparing again. A future observation cannot be saved.
+
+| Suggested action | Operator step |
+| --- | --- |
+| `refresh` | Obtain a current service list and ticket report. |
+| `reassign` | Check the handoff and correct the assignment. |
+| `review` | Resolve outstanding gaps on the open ticket. |
+| `confirm` | Evidence matches. Review the open ticket before closing it. |
+| `reopen` | A closed ticket conflicts with the evidence. Investigate the listed gaps. |
+| `none` | The closed ticket and this service's evidence agree at comparison time. |
+
+These actions are suggestions. trstctl compares the supplied records and
+includes the result in the signed application report. Check the records
+against the issuing ticket system independently. This comparison neither
+updates that system nor grants permission to issue or deploy a certificate.
+
 **Check which certificate received approval.** A renewal can leave the new
 certificate active in inventory even after every server has returned to
 the previous one. Keep the signed history for both certificates. Check the

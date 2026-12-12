@@ -71,12 +71,21 @@ func applicationCatalogPolicy() events.PrivacyEventPolicy {
 	const input = trace + "/inputs/*"
 	const process = trace + "/instances/*"
 	const exact = events.PrivacyFieldOpaqueExact
+	const plan = group + "/change"
+	const report = plan + "/report"
+	const decision = report + "/approval"
+	const exception = report + "/exception"
 	return privacyRules(
 		privacyRule("/previous_review_id", exact), privacyRule("/catalog_sha256", exact),
 		privacyRule("/catalog/tenant_id", exact), privacyRule("/catalog/application_id", exact),
 		privacyRule("/catalog/source", exact), privacyRule("/catalog/revision", exact),
 		privacyRule(group+"/service", exact), privacyRule(group+"/environment", exact), privacyRule(group+"/owner_id", exact),
 		privacyRule(group+"/business_impact", events.PrivacyFieldFreeTextClear),
+		privacyRule(group+"/depends_on/*/service", exact), privacyRule(group+"/depends_on/*/environment", exact),
+		privacyRule(plan+"/system", exact), privacyRule(plan+"/ticket_id", exact), privacyRule(plan+"/reason", events.PrivacyFieldFreeTextClear),
+		privacyRule(report+"/revision", exact), privacyRule(report+"/status", exact), privacyRule(report+"/assignee", events.PrivacyFieldIdentityExact),
+		privacyRule(decision+"/id", exact), privacyRule(decision+"/by", events.PrivacyFieldIdentityExact), privacyRule(decision+"/scope_digest", exact), privacyRule(decision+"/decision", exact),
+		privacyRule(exception+"/id", exact), privacyRule(exception+"/by", events.PrivacyFieldIdentityExact), privacyRule(exception+"/scope_digest", exact), privacyRule(exception+"/reason", events.PrivacyFieldFreeTextClear),
 		privacyRule(trace+"/source_report", exact), privacyRule(trace+"/build_record", exact), privacyRule(trace+"/runtime_record", exact),
 		privacyRule(trace+"/repository", exact), privacyRule(trace+"/commit", exact), privacyRule(trace+"/image_digest", exact),
 		privacyRule(call+"/file", exact), privacyRule(call+"/digest", exact), privacyRule(call+"/symbol", exact),

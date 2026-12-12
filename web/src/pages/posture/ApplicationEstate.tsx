@@ -15,12 +15,14 @@ import {
   type CBOMCycloneDXExport,
 } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { ServiceChange, changeReasons } from "./ServiceChange";
 import { CatalogReview } from "./CatalogReview";
 import { ServiceAssets, assetReasons } from "./ServiceAssets";
 import { ServiceTrace, traceReasons } from "./ServiceTrace";
 
 const reasons = {
   ...traceReasons,
+  ...changeReasons,
   ...assetReasons,
   catalog_stale: "posture.estate.catalog_stale",
   catalog_incomplete: "posture.estate.catalog_incomplete",
@@ -218,6 +220,11 @@ function Coverage({ value }: { value: ApplicationCatalogComparison }) {
                   </span>
                 )}
                 <span>{t(reasonLabel(g.reason))}</span>
+                {g.dependency && (
+                  <span className="text-caption">
+                    {g.dependency.service} · {g.dependency.environment}
+                  </span>
+                )}
                 {g.asset_id && <code className="text-caption">{[g.asset_id, g.source].filter(Boolean).join(" · ")}</code>}
                 {g.identity_id && <code className="text-caption">{g.identity_id}</code>}
                 {g.target_id && <code className="text-caption">{g.target_id}</code>}
@@ -238,6 +245,7 @@ function Coverage({ value }: { value: ApplicationCatalogComparison }) {
                 {t(stateLabel(s.state))} · {t("posture.estate.progress", { count: s.verified_targets, total: s.expected_targets })}
               </span>
               {s.business_impact && <span>{s.business_impact}</span>}
+              <ServiceChange service={s} />
               <ServiceAssets checks={s.asset_checks ?? []} />
               {s.trace ? <ServiceTrace value={s.trace} /> : <p className="text-caption text-muted-foreground">{t("posture.trace.absent")}</p>}
             </li>

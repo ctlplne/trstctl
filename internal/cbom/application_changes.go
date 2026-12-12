@@ -52,6 +52,7 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 		k := key{s.Service, s.Environment}
 		before, found := old[k]
 		out = assetChanges(out, before, s)
+		out = serviceChanges(out, before, s)
 		delete(old, k)
 		change := func(kind, id, target, from, to string) {
 			out = append(out, CatalogChange{Kind: kind, Service: k.service, Environment: k.env, IdentityID: id, TargetID: target, Before: from, After: to})
@@ -121,6 +122,7 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 	for _, k := range order {
 		if s, remains := old[k]; remains {
 			out = assetChanges(out, s, CatalogService{})
+			out = serviceChanges(out, s, CatalogService{})
 			if s.Trace != nil {
 				out = append(out, CatalogChange{Kind: "trace_changed", Service: k.service, Environment: k.env, Before: traceDigest(s.Trace)})
 			}

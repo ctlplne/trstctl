@@ -55,11 +55,16 @@ func (c ApplicationCatalog) EvidenceLimits() []string {
 	limits := []string{"stored_observations_only", "client_compatibility_unassessed", "unlisted_services_unknown", "inventory_review_only"}
 	count := 0
 	hasAssets := false
+	hasChanges := false
 	for _, s := range c.Services {
+		hasChanges = hasChanges || s.Change != nil || len(s.DependsOn) > 0
 		hasAssets = hasAssets || len(s.Assets)+len(s.AssetReports) > 0
 		if s.Trace != nil {
 			count++
 		}
+	}
+	if hasChanges {
+		limits = append(limits, "change_records_supplied", "no_deployment_authority")
 	}
 	if hasAssets {
 		limits = append(limits, "asset_reports_supplied")
@@ -87,7 +92,7 @@ func (p ApplicationProof) Validate() error {
 	if p.Previous != nil {
 		prev = p.Previous.Catalog
 		prior := p.Previous.Review
-		if r.PreviousReviewID == "" || prior.ReviewID != r.PreviousReviewID || prior.ReviewID == r.ReviewID || prior.CatalogSHA256 == "" || prior.Reviewer == "" || prior.ReviewedAt.IsZero() || prev.TenantID != c.TenantID || prev.ApplicationID != c.ApplicationID || !prev.Complete || prev.Validate() != nil || prev.ObservedAt.After(c.ObservedAt) {
+		if r.PreviousReviewID == "" || prior.ReviewID != r.PreviousReviewID || prior.ReviewID == r.ReviewID || prior.CatalogSHA256 == "" || prior.Reviewer == "" || prior.ReviewedAt.IsZero() || prev.TenantID != c.TenantID || prev.ApplicationID != c.ApplicationID || !prev.Complete || prev.Validate() != nil || prev.ObservedAt.After(c.ObservedAt) || !c.TicketsFollow(prev) {
 			return errors.New("previous catalog and review do not match this application")
 		}
 	} else if r.PreviousReviewID != "" {
@@ -97,6 +102,9 @@ func (p ApplicationProof) Validate() error {
 		return errors.New("catalog changes do not match the reviewed lists")
 	}
 	limits := c.EvidenceLimits()
+	if slices.Contains(limits, "change_records_supplied") && !slices.Equal(p.Limits, limits) {
+		return errors.New("disclose the limits of supplied dependency and ticket records")
+	}
 	if slices.Contains(limits, "asset_reports_supplied") && !slices.Equal(p.Limits, limits) {
 		return errors.New("the application must disclose that its asset reports were supplied")
 	}

@@ -53,7 +53,10 @@ func applicationEstateSchemas() map[string]*Schema {
 	assetCheck := object(map[string]*Schema{
 		"asset": asset, "source_status": str(), "reported_at": timestamp(), "observation": observation, "state": str(), "reason": str(),
 	}, "asset", "source_status", "state")
+	plan, check, dependency := serviceChangeSchemas()
+	linkedService := object(map[string]*Schema{"service": str(), "environment": str(), "owner_id": str(), "state": str()}, "service", "environment", "state")
 	service := object(map[string]*Schema{
+		"depends_on": array(dependency, cbom.MaxServiceDependencies), "change": plan,
 		"assets": entries(asset), "asset_reports": entries(report),
 		"trace":   trace,
 		"service": str(), "environment": str(), "owner_id": str(), "business_impact": str(), "certificates": array(certificate, store.MaxApplicationIdentities),
@@ -75,11 +78,12 @@ func applicationEstateSchemas() map[string]*Schema {
 		"owner": owner, "current": leaf, "predecessor": leaf, "destination": destination, "backend_verification": applicationVerificationSchema(),
 	}, "version", "tenant_id", "identity_id", "name", "status", "generated_at", "owner", "owner_name")
 	coverage := object(map[string]*Schema{
+		"dependencies": array(linkedService, cbom.MaxServiceDependencies), "change": check,
 		"asset_checks": entries(assetCheck),
 		"trace":        linked,
 		"service":      str(), "environment": str(), "owner_id": str(), "business_impact": str(), "state": str(), "expected_targets": n, "verified_targets": n,
 	}, "service", "environment", "owner_id", "state", "expected_targets", "verified_targets")
-	gap := object(map[string]*Schema{"asset_id": str(), "asset_kind": str(), "source": str(), "reason": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str()}, "reason")
+	gap := object(map[string]*Schema{"dependency": dependency, "asset_id": str(), "asset_kind": str(), "source": str(), "reason": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str()}, "reason")
 	comparison := object(map[string]*Schema{
 		"tenant_id": uuid(), "application_id": str(), "source": str(), "revision": str(), "as_of": timestamp(), "state": str(),
 		"expected_services": {OneOf: []*Schema{n, {Type: "null"}}}, "covered_services": n, "services": array(coverage, store.MaxApplicationIdentities), "gaps": array(gap, 0),
