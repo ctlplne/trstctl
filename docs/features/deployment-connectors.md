@@ -112,11 +112,14 @@ Each catalog row also carries `qualification`, one rung of a ladder (A242):
 nothing in this estate executes it), `served` (the product executes it, proven through
 its served path against a stand-in of the device API or service), `locally-proven`
 (also against the vendor's own software, locally or on a CI runner) and
-`vendor-qualified` (also against the vendor's live service or hardware). Today every
-shipped family is `served` or `implemented`: the census runs each against an emulator,
-the device proofs run against faithful doubles, and no family has a lab run of the real
-software or hardware yet. The Connectors catalog shows the rung beside the device
-proof.
+`vendor-qualified` (also against the vendor's live service or hardware).
+
+The host-agent MySQL and Tomcat labs each install a certificate, replace it twice,
+then restore its predecessor and verify the live service using a stock client.
+Their catalog rows show `locally-proven`. The `executor` field separately names
+who can run a deployment in your installation. You can repeat these checks
+by running `scripts/labs/mysql-tls.sh` and `scripts/labs/tomcat-tls.sh`
+from the checkout after pulling the image digest shown in each script. The labs use disposable containers with loopback networking.
 
 ### Connector modules (A242)
 

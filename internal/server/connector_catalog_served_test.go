@@ -26,6 +26,7 @@ func TestServedConnectorCatalogReflectsConfiguredNativeRegistry(t *testing.T) {
 	var catalog struct {
 		Items []struct {
 			Name          string   `json:"name"`
+			Qualification string   `json:"qualification"`
 			Native        bool     `json:"native"`
 			ReplaySafety  string   `json:"replay_safety"`
 			TargetVantage string   `json:"target_vantage"`
@@ -50,6 +51,10 @@ func TestServedConnectorCatalogReflectsConfiguredNativeRegistry(t *testing.T) {
 			if item.GrantSource != "registry" || len(item.Capabilities) == 0 || item.Executor != "host_agent" {
 				t.Errorf("enabled factory connector reports no declared grant: %+v", item)
 			}
+		case "mysql", "tomcat":
+			if item.Qualification != "locally-proven" || item.Executor != "host_agent" {
+				t.Errorf("%s must report its stock-service proof and host executor: %+v", item.Name, item)
+			}
 		case "nginx":
 			if item.Native {
 				t.Error("disabled nginx was advertised as a native connector")
@@ -67,7 +72,7 @@ func TestServedConnectorCatalogReflectsConfiguredNativeRegistry(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"postfix", "envoy", "nginx"} {
+	for _, name := range []string{"postfix", "envoy", "nginx", "mysql", "tomcat"} {
 		if !seen[name] {
 			t.Errorf("catalog omitted %s", name)
 		}

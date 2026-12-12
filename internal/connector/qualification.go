@@ -24,13 +24,12 @@ const (
 	QualificationVendorQualified Qualification = "vendor-qualified"
 )
 
-// locallyProvenFamilies are the deployment connector families with a
-// repository proof against the vendor's real software, each with the test
-// that proves it. None today: the census runs every family against an
-// emulator of its API or service and the device proofs against faithful
-// doubles, which is what "served" means. A family enters this map only with
-// a lab test that runs the real software.
-var locallyProvenFamilies = map[string]string{}
+// Each entry names the checkout command that exercises a host connector against
+// a pinned stock server and independently verifies the live listener.
+var locallyProvenFamilies = map[string]string{
+	"mysql":  "scripts/labs/mysql-tls.sh",
+	"tomcat": "scripts/labs/tomcat-tls.sh",
+}
 
 // QualificationFor places a deployment connector family on the ladder:
 // implemented says the build carries its code, executes that something in

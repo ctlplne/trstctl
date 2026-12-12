@@ -31,3 +31,14 @@ func TestQualificationLadderA242(t *testing.T) {
 		}
 	}
 }
+
+func TestQualificationShowsStockMySQLAndTomcatEvidence(t *testing.T) {
+	for _, family := range []string{"mysql", "tomcat"} {
+		if got := QualificationFor(family, true, true); got != QualificationLocallyProven {
+			t.Errorf("%s catalog qualification = %s, want locally-proven", family, got)
+		}
+		if got := QualificationFor(family, false, false); got != QualificationDiscovered {
+			t.Errorf("uninstalled %s qualification = %s", family, got)
+		}
+	}
+}
