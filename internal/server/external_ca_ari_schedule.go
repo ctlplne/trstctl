@@ -35,19 +35,19 @@ func (s *Server) lifecycleRenewalReasonForCertificate(
 	if observation.AuthorityID != cert.IssuingExternalCAID || observation.Fingerprint != cert.Fingerprint {
 		return "", false, errors.New("server: upstream ARI observation differs from served certificate")
 	}
-	reason, due := upstreamARIRenewalReason(cert, observation, now, fixedCutoff)
+	reason, due := upstreamARIRenewalReason(cert, observation, now, fixedCutoff, s.lifecycleSweepInterval())
 	return reason, due, nil
 }
 
 // The CA's fetched window is authoritative while it is available. Spread work
 // deterministically within the window, but retain a short expiry emergency
 // fallback so an impossible or stale CA hint cannot expire a serving leaf.
-func upstreamARIRenewalReason(cert store.Certificate, observation store.ACMEUpstreamARI, now, fixedCutoff time.Time) (string, bool) {
+func upstreamARIRenewalReason(cert store.Certificate, observation store.ACMEUpstreamARI, now, fixedCutoff time.Time, interval time.Duration) (string, bool) {
 	if cert.NotAfter == nil {
 		return "", false
 	}
 	if observation.Status == "queued" && !observation.CanSchedule() && now.Sub(observation.UpdatedAt) < upstreamARIQueuedGrace {
-		if !externalARIEmergencyDue(cert, now) {
+		if !externalARIEmergencyDue(cert, now, interval) {
 			return "", false
 		}
 		return lifecycleFixedRenewalReasonPrefix + cert.NotAfter.UTC().Format(time.RFC3339), true
@@ -66,21 +66,25 @@ func upstreamARIRenewalReason(cert store.Certificate, observation store.ACMEUpst
 			window.SuggestedWindow.Start.Format(time.RFC3339),
 			window.SuggestedWindow.End.Format(time.RFC3339)), true
 	}
-	if externalARIEmergencyDue(cert, now) {
+	if externalARIEmergencyDue(cert, now, interval) {
 		return lifecycleFixedRenewalReasonPrefix + cert.NotAfter.UTC().Format(time.RFC3339), true
 	}
 	return "", false
 }
 
-func externalARIEmergencyDue(cert store.Certificate, now time.Time) bool {
+func externalARIEmergencyDue(cert store.Certificate, now time.Time, interval time.Duration) bool {
 	if cert.NotAfter == nil {
 		return false
 	}
 	lead := 24 * time.Hour
 	if cert.NotBefore != nil {
 		lifetime := cert.NotAfter.Sub(*cert.NotBefore)
-		if lifetime > 0 && lifetime/10 < lead {
-			lead = lifetime / 10
+		if lifetime > 0 {
+			// A sweep can miss the start of the fallback by almost one tick.
+			// Reserve another tick for issuance and delivery. Limit the reserve
+			// to half the signed lifetime so a fresh leaf does not renew at once.
+			reserve := 2 * min(interval, lifetime/4)
+			lead = max(min(lead, lifetime/10), reserve)
 		}
 	}
 	return !now.Before(cert.NotAfter.Add(-lead))

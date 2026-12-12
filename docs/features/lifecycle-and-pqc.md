@@ -80,6 +80,15 @@ three signals, tenant-isolated at the database layer:
   authorized CSR through renewal; the requester keeps the private key. The deprecated
   server-generated path records its separate custody and key-generation event.
 
+  An upstream CA can suggest a window that runs right up to expiry. If its chosen
+  renewal time is still in the future, trstctl normally starts the fallback in the
+  last tenth of the signed lifetime, up to 24 hours before expiry. For short
+  certificates it reserves two scheduler intervals, up to half the lifetime.
+  One interval allows for the next check and one for issuance and delivery.
+  With an eight-minute certificate and one-minute checks, the fallback opens
+  two minutes before expiry. Earlier CA renewal times still apply. Slow delivery
+  or a closed maintenance window can still delay completion.
+
   A fallback longer than the certificate's entire lifetime must not cause renewal on
   every sweep. New endpoint leaves issued by the platform or a selected private CA
   retain the actual signing constructor's validity timestamp. For a selected external

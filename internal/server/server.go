@@ -4663,6 +4663,13 @@ const (
 	lifecycleTransitionOriginScheduler      = "lifecycle_scheduler"
 )
 
+func (s *Server) lifecycleSweepInterval() time.Duration {
+	if s.lifecycleInterval > 0 {
+		return s.lifecycleInterval
+	}
+	return defaultLifecycleSchedulerInterval
+}
+
 // RunLifecycleScheduler runs the leader-only certificate renewal scheduler until
 // ctx is canceled (JOURNEY-002/F6/NOTIF-01). It does not sign certificates or send
 // notifications directly. It scans deployed X.509 identities with active served
@@ -4678,11 +4685,7 @@ func (s *Server) RunLifecycleScheduler(ctx context.Context) {
 		return
 	}
 	_, _ = s.RunLifecycleOnce(ctx)
-	interval := s.lifecycleInterval
-	if interval <= 0 {
-		interval = defaultLifecycleSchedulerInterval
-	}
-	t := time.NewTicker(interval)
+	t := time.NewTicker(s.lifecycleSweepInterval())
 	defer t.Stop()
 	for {
 		select {

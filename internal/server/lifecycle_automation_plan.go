@@ -16,10 +16,7 @@ import (
 // already-running F6 scheduler. It performs tenant-scoped reads only.
 func (s *Server) LifecycleAutomationPlan(ctx context.Context, tenantID string, at time.Time) (api.LifecycleAutomationPlan, error) {
 	at = at.UTC()
-	interval := s.lifecycleInterval
-	if interval <= 0 {
-		interval = defaultLifecycleSchedulerInterval
-	}
+	interval := s.lifecycleSweepInterval()
 	status := "running"
 	maintenanceStatus := "open"
 	deferral := s.maintenanceWindows.DeferralReason(at)
