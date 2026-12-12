@@ -6,13 +6,16 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/cbom/sourcescan"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/store"
@@ -67,6 +70,9 @@ func TestApplicationEvidencePair(t *testing.T) {
 			prior = prev.Catalog
 		}
 		p := cbom.ApplicationProof{Version: 1, AsOf: at, Selected: selected, Previous: prev, ActiveReviewID: active, Changes: cbom.CatalogChanges(prior, c), Readings: readings, Comparison: comparison, Limits: []string{"stored_observations_only"}}
+		if c.Services[0].Trace != nil {
+			p.Limits = c.EvidenceLimits()
+		}
 		doc, err := cbom.NewApplicationBill(c.TenantID).CoverageDocument(cbom.CycloneDXMeta{SerialUUID: "3f2f1c1e-7c1a-5b7e-9a1d-3e2c1b0a9f8e", GeneratedAt: at}, p)
 		checked(t, err)
 		template, err := jose.JSFTemplateFromJWKS(jwks)
@@ -183,6 +189,128 @@ func TestApplicationEvidencePair(t *testing.T) {
 			checked(t, out.Close())
 			run(t, 1, "r2", "--bundle", write(t, fault+".zip", buf.Bytes()))
 		})
+	}
+	t.Run("original source build and runtime files", func(t *testing.T) {
+		digest := func(b []byte) string { return "sha256:" + crypto.SHA256Hex(b) }
+		script := []byte("import hashlib\ndef receipt(b): return hashlib.sha256(b).digest()\n")
+		source := t.TempDir()
+		checked(t, os.WriteFile(filepath.Join(source, "price.py"), script, 0600))
+		uses, scope, err := sourcescan.Inspect(t.Context(), source)
+		checked(t, err)
+		raw, err := scope.CBOM(uses, "4c2f1c1e-7c1a-5b7e-9a1d-3e2c1b0a9f8e")
+		checked(t, err)
+		ev, err := sourcescan.ReadSourceEvidence(raw)
+		checked(t, err)
+		if len(ev.Calls) != 1 {
+			t.Fatal("missing checkout source call")
+		}
+		code := write(t, "source.cdx.json", raw)
+		process := marshal(map[string]any{"version": 1, "tenant_id": "t1", "application_id": "shop", "service": "checkout", "environment": "prod", "instances": []any{}})
+		runtimePath := write(t, "runtime.json", process)
+		trace := func(id, prior string, at time.Time) cbom.ReviewedScope {
+			r := review(id, prior, at)
+			manifest := marshal(map[string]any{"version": 1, "tenant_id": "t1", "application_id": "shop", "service": "checkout", "environment": "prod", "built_at": at.Add(-time.Hour), "repository": "example/checkout", "commit": strings.Repeat("a", 40), "image_digest": digest([]byte(id)), "source_report": digest(raw), "inputs": []cbom.BuildInput{{File: "price.py", Digest: digest(script), Library: "hashlib", Version: "3.13"}}})
+			write(t, "build-"+id+".json", manifest)
+			linked, e := r.Catalog.WithTrace(ev, manifest, process, false)
+			checked(t, e)
+			r.Catalog = linked
+			original := marshal(linked)
+			write(t, id+".json", original)
+			r.Review.CatalogSHA256 = digest(original)
+			return r
+		}
+		a := trace("a", "", now.Add(-3*time.Minute))
+		b := trace("b", "a", now.Add(-time.Minute))
+		earlier := sign("first-trace", now.Add(-2*time.Minute), a, nil, "a", "old")
+		current := sign("last-trace", now, b, &a, "b", "new")
+		archive := filepath.Join(root, "with-files.zip")
+		files := []string{"--trace-file", runtimePath, "--trace-file", code, "--trace-file", path("build-b")}
+		args := []string{"--export", current, "--before-export", earlier, "--previous-catalog", path("a"), "--bundle-out", archive}
+		run(t, 1, "b", append(args, files...)...)
+		run(t, 1, "b", append(args, "--require-traces")...)
+		run(t, 1, "b", append([]string{"--export", current}, append(files, "--trace-file", trusted)...)...)
+		altered := write(t, "changed-process.json", append(process, '\n'))
+		run(t, 1, "b", "--export", current, "--trace-file", code, "--trace-file", path("build-b"), "--trace-file", altered)
+		run(t, 1, "b", append([]string{"--export", current}, append(files, "--trace-file", code)...)...)
+		run(t, 1, "r2", "--bundle", bundle, "--require-traces")
+		run(t, 3, "b", append([]string{"--export", current, "--require-traces"}, files...)...)
+		all := append(append(args, files...), "--trace-file", path("build-a"), "--require-traces")
+		written := run(t, 3, "b", all...)
+		replayed := run(t, 3, "b", "--bundle", archive, "--require-traces")
+		for _, out := range [][]byte{written, replayed} {
+			if bytes.Count(out, []byte(`"verified_services": 1`)) != 2 || !bytes.Contains(out, []byte("function_execution_unconfirmed")) {
+				t.Fatal("expected the original inputs for both reviews without implying execution")
+			}
+		}
+		run(t, 2, "b", "--bundle", archive, "--trace-file", code)
+		packed, e := dir.ReadFile("with-files.zip")
+		checked(t, e)
+		if bytes.Contains(packed, jwks) || bytes.Contains(packed, []byte(root)) || bytes.Count(packed, raw) != 1 || bytes.Count(packed, process) != 1 {
+			t.Fatal("archive did not deduplicate original bytes or included local material")
+		}
+		z, e := zip.NewReader(bytes.NewReader(packed), int64(len(packed)))
+		checked(t, e)
+		if len(z.File) != 8 {
+			t.Fatalf("got %d archive members, expected four original inputs plus four signed reports and catalogs", len(z.File))
+		}
+		for _, fault := range []string{"remove-one", "change", "rename", "remove-all", "duplicate", "unexpected"} {
+			var data bytes.Buffer
+			zw := zip.NewWriter(&data)
+			add := func(name string, content []byte) {
+				w, e := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+				checked(t, e)
+				_, e = w.Write(content)
+				checked(t, e)
+			}
+			for _, f := range z.File {
+				member, e := fs.ReadFile(z, f.Name)
+				checked(t, e)
+				name := f.Name
+				if fault == "remove-all" && strings.HasPrefix(name, "traces/") {
+					continue
+				}
+				if bytes.Equal(member, process) {
+					switch fault {
+					case "remove-one":
+						continue
+					case "change":
+						member = append(member, ' ')
+					case "rename":
+						name = "traces/runtime.json"
+					case "duplicate":
+						add(name, member)
+					case "unexpected":
+						add("traces/"+crypto.SHA256Hex(jwks)+".json", jwks)
+					}
+				}
+				add(name, member)
+			}
+			checked(t, zw.Close())
+			run(t, 1, "b", "--bundle", write(t, "trace-"+fault+".zip", data.Bytes()), "--require-traces")
+		}
+	})
+}
+
+func TestTraceOriginalLimits(t *testing.T) {
+	// Each admitted file contributes to a single 64 MiB allowance.
+	files := applicationTraceFiles{size: cbomVerifyFileLimit - 1}
+	if err := files.add([]byte{'x'}, ""); err != nil || files.size != cbomVerifyFileLimit {
+		t.Fatalf("last byte was refused: %v", err)
+	}
+	if err := files.add([]byte{'y'}, ""); err == nil || files.size != cbomVerifyFileLimit || len(files.byDigest) != 1 {
+		t.Fatal("over-limit file altered the accepted set")
+	}
+	files = applicationTraceFiles{}
+	if err := files.add(nil, ""); err == nil {
+		t.Fatal("accepted an empty original")
+	}
+	for i := range maxTraceFiles {
+		if err := files.add([]byte(strconv.Itoa(i)), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := files.add([]byte("another"), ""); err == nil || len(files.byDigest) != maxTraceFiles {
+		t.Fatal("too many original files")
 	}
 }
 

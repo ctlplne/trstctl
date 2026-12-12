@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/cbom"
@@ -18,6 +20,8 @@ import (
 
 type applicationFiles struct {
 	export, catalog, pin, previous, baseline, bundle, output string
+	traceFiles                                               []string
+	requireTraces                                            bool
 }
 
 type listenerChange struct {
@@ -103,6 +107,9 @@ func verifyApplicationFiles(paths applicationFiles, now time.Time) (checkedAppli
 		return empty, err
 	}
 	if pair.before == nil {
+		if err := pair.files.check(paths, &after); err != nil {
+			return empty, err
+		}
 		return after, nil
 	}
 	before, err := checkApplicationProof(pair.before, pair.beforeList, nil, keys, now)
@@ -122,6 +129,9 @@ func verifyApplicationFiles(paths applicationFiles, now time.Time) (checkedAppli
 	}
 	after.Before = &before
 	after.ListenerChanges = changedListeners(before.proof.Readings, after.proof.Readings)
+	if err := pair.files.check(paths, &after); err != nil {
+		return empty, err
+	}
 	if paths.output != "" {
 		if err := pair.writeNew(paths.output); err != nil {
 			return empty, err
@@ -130,7 +140,10 @@ func verifyApplicationFiles(paths applicationFiles, now time.Time) (checkedAppli
 	return after, nil
 }
 
-type applicationPair struct{ before, beforeList, after, afterList []byte }
+type applicationPair struct {
+	before, beforeList, after, afterList []byte
+	files                                applicationTraceFiles
+}
 
 func readApplicationPair(paths applicationFiles, catalog []byte) (applicationPair, error) {
 	var p applicationPair
@@ -165,7 +178,7 @@ func (p *applicationPair) members() map[string]*[]byte {
 	return map[string]*[]byte{"before.json": &p.before, "before-catalog.json": &p.beforeList, "after.json": &p.after, "after-catalog.json": &p.afterList}
 }
 
-// Read four uncompressed documents directly. Never extract an archive
+// Read the four documents and optional original inputs directly. Never extract an archive
 // path to disk or read the verification keys from this package.
 func readApplicationArchive(path string) (applicationPair, error) {
 	var p applicationPair
@@ -178,7 +191,7 @@ func readApplicationArchive(path string) (applicationPair, error) {
 	if err != nil {
 		return p, err
 	}
-	if !stat.Mode().IsRegular() || stat.Size() > 4*cbomVerifyFileLimit+65536 {
+	if !stat.Mode().IsRegular() || stat.Size() > 5*cbomVerifyFileLimit+(512<<10) {
 		return p, errors.New("expected a bounded application evidence ZIP file")
 	}
 	z, err := zip.NewReader(f, stat.Size())
@@ -186,12 +199,16 @@ func readApplicationArchive(path string) (applicationPair, error) {
 		return p, err
 	}
 	wanted := p.members()
-	if len(z.File) != len(wanted) {
+	if len(z.File) < len(wanted) || len(z.File) > len(wanted)+maxTraceFiles {
 		return p, errors.New("expected exactly two exports and two catalogs")
 	}
 	for _, item := range z.File {
 		dest, ok := wanted[item.Name]
-		if !ok || !item.Mode().IsRegular() || item.Method != zip.Store || item.UncompressedSize64 == 0 || item.UncompressedSize64 > cbomVerifyFileLimit || item.CompressedSize64 != item.UncompressedSize64 {
+		trace := strings.HasPrefix(item.Name, "traces/")
+		if trace && item.UncompressedSize64 > cbomVerifyFileLimit-p.files.size {
+			return p, errors.New("trace files exceed 64 MiB")
+		}
+		if (!ok && !trace) || !item.Mode().IsRegular() || item.Method != zip.Store || item.UncompressedSize64 == 0 || item.UncompressedSize64 > cbomVerifyFileLimit || item.CompressedSize64 != item.UncompressedSize64 {
 			return p, errors.New("unexpected, repeated, compressed, empty or oversized application document")
 		}
 		delete(wanted, item.Name)
@@ -204,7 +221,16 @@ func readApplicationArchive(path string) (applicationPair, error) {
 		if err != nil || closeErr != nil || uint64(len(b)) != item.UncompressedSize64 {
 			return p, errors.New("application evidence archive contains a damaged file")
 		}
-		*dest = b
+		if trace {
+			if err := p.files.add(b, item.Name); err != nil {
+				return p, err
+			}
+		} else {
+			*dest = b
+		}
+	}
+	if len(wanted) != 0 {
+		return p, errors.New("expected exactly two exports and two catalogs")
 	}
 	return p, nil
 }
@@ -216,7 +242,14 @@ func (p applicationPair) writeNew(path string) error {
 	}
 	z := zip.NewWriter(f)
 	members := p.members()
-	for _, name := range []string{"before.json", "before-catalog.json", "after.json", "after-catalog.json"} {
+	names := []string{"before.json", "before-catalog.json", "after.json", "after-catalog.json"}
+	for digest, raw := range p.files.byDigest {
+		name := traceMember(digest)
+		names = append(names, name)
+		members[name] = &raw
+	}
+	slices.Sort(names[4:])
+	for _, name := range names {
 		var w io.Writer
 		w, err = z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
 		if err != nil {

@@ -934,6 +934,42 @@ The ZIP is a container. The reviewer must supply a trusted copy of the final
 list and the audit keys separately. The verifier checks both reports and
 recomputes the difference without extracting files or contacting a server.
 
+**Verify the original build and process records.** A signed report can say
+that checkout used a given image. To check how that claim was made, give
+the reviewer the source scan report, the build record and the process
+record used for that service. The following example uses two captures of
+one reviewed service and a single set of original records.
+
+```sh
+trstctl-cli cbom verify-application --before-export before.json \
+  --export after.json --catalog approved.json --audit-jwks audit.jwks.json \
+  --trace-file code.cdx.json --trace-file build.json --trace-file runtime.json \
+  --require-traces --bundle-out checkout.zip
+trstctl-cli cbom verify-application --bundle checkout.zip \
+  --catalog approved.json --audit-jwks audit.jwks.json --require-traces
+```
+
+Supply each distinct file once across the two reviews. If checkout changed
+builds, include both build records and the corresponding process records.
+Use the original bytes, including line endings. The command matches each
+file's SHA-256 digest and reconstructs the service evidence. A single
+report can also be checked with `--export` and the original files.
+
+Each comparison shows the service count in `trace_files.services`. The
+`traced_services` count covers entries that describe a build. The
+`verified_services` count covers entries whose original files matched.
+A matching record cannot establish who produced it, whether a function
+ran or whether a listener served the intended certificate. Check the
+comparison and the exit status for delivery and recovery.
+
+The extra files travel uncompressed under `traces/<sha256>.json`. The
+limit is 1,024 distinct files totaling 64 MiB. Once any file is included,
+all referenced records for the selected reports must match. An extra,
+repeated or missing record fails verification. Keep `--require-traces`
+on the reviewer's command to reject a service without a trace or a package
+with all originals removed. Without that flag a four-document archive
+still verifies the signed reports and counts zero verified originals.
+
 **Compare a whole rollout offline.** A service can have multiple certificates,
 each on several listeners. Start with an independent list from the application
 owner, deployment registry or change record. A missing service must stay on

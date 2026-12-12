@@ -1537,6 +1537,15 @@ trstctl-cli cbom verify-application --before-export earlier-report.json \
 trstctl-cli cbom verify-application --bundle rollout.zip \
   --catalog change.json --audit-jwks audit.jwks.json
 
+# Include the original source scan, build and runtime files from that review.
+# Repeat --trace-file once per distinct input across both reports.
+trstctl-cli cbom verify-application --before-export earlier-report.json \
+  --export application.json --catalog change.json --audit-jwks audit.jwks.json \
+  --trace-file code.cdx.json --trace-file build.json --trace-file runtime.json \
+  --require-traces --bundle-out with-inputs.zip
+trstctl-cli cbom verify-application --bundle with-inputs.zip --require-traces \
+  --catalog change.json --audit-jwks audit.jwks.json
+
 # Export the inventory as a signed CycloneDX 1.6 CBOM and verify it offline
 # against the audit evidence keys you pinned (audit verification-keys). The BOM
 # also carries its own JSF signature, so a BOM saved on its own verifies with --bom.
