@@ -331,6 +331,7 @@ const (
 	EventDeploymentTargetUpserted                 = "deployment_target.upserted"
 	EventDeploymentTargetDeleted                  = "deployment_target.deleted"
 	EventIdentityConnectorTargetBound             = "identity.connector_target_bound"
+	EventApplicationBackendsReviewed              = "application.backends_reviewed"
 	EventConnectorDeliveryRecorded                = "connector.delivery.recorded"
 	EventLifecycleRotationRecorded                = "lifecycle.rotation.recorded"
 	EventOutboxReconciliationConflictRecorded     = "outbox.reconciliation_conflict.recorded"
@@ -4286,6 +4287,14 @@ type DeploymentTargetDeleted struct {
 	ID string `json:"id"`
 }
 
+// ApplicationBackendsReviewed freezes the destinations a certificate change
+// must reach. The stored revisions retain names and verification addresses.
+type ApplicationBackendsReviewed struct {
+	IdentityID       string                  `json:"identity_id"`
+	PreviousReviewID string                  `json:"previous_review_id,omitempty"`
+	Backends         []store.BackendRevision `json:"backends"`
+}
+
 // IdentityConnectorTargetBound is the payload of identity.connector_target_bound.
 type IdentityConnectorTargetBound struct {
 	IdentityID string                        `json:"identity_id"`
@@ -6540,6 +6549,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventDeploymentTargetUpserted:                 {1: true},
 	EventDeploymentTargetDeleted:                  {1: true},
 	EventIdentityConnectorTargetBound:             {1: true, 2: true},
+	EventApplicationBackendsReviewed:              {1: true},
 	EventConnectorDeliveryRecorded:                {1: true, ConnectorReceiverCompletionSchemaVersion: true, ConnectorDeliveryRefSchemaVersion: true, ConnectorDeliveryTargetSchemaVersion: true},
 	"endpoint.containment.requested":              {1: true, 2: true, EndpointContainmentRequestedRefSchemaVersion: true},
 	"endpoint.purge.requested":                    {1: true, EndpointPurgeRequestedRefSchemaVersion: true},
@@ -9885,6 +9895,17 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: %s requires id", e.Type)
 		}
 		return p.store.ApplyDeploymentTargetDeletedTx(ctx, tx, e.TenantID, pl.ID)
+	case EventApplicationBackendsReviewed:
+		var pl ApplicationBackendsReviewed
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.IdentityID == "" {
+			return fmt.Errorf("projections: %s requires identity_id", e.Type)
+		}
+		return p.store.ApplyApplicationBackendReviewTx(ctx, tx, e.TenantID, pl.IdentityID, store.ApplicationBackendReview{
+			ReviewID: e.ID, ReviewedAt: e.Time, Backends: pl.Backends,
+		}, e.Sequence)
 	case EventIdentityConnectorTargetBound:
 		var pl IdentityConnectorTargetBound
 		if err := decode(e, &pl); err != nil {

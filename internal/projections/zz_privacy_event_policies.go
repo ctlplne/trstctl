@@ -1423,6 +1423,9 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	addAccessBundlePrivacyPolicies(policies)
 	addSwitchingImportPrivacyPolicies(policies)
 	addSwitchingWavePrivacyPolicies(policies)
+	policies[privacyEventPolicyKey{EventApplicationBackendsReviewed, 1}] = privacyRules(
+		privacyRule("/identity_id", events.PrivacyFieldOpaqueExact), privacyRule("/previous_review_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/backends/*/target_id", events.PrivacyFieldOpaqueExact), privacyRule("/backends/*/revision", events.PrivacyFieldOpaqueExact))
 	for _, eventType := range []string{EventIdentityDeployed, EventIdentityRenewed, EventIdentityRenewalRecovered} {
 		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleOwnershipReadinessEventSchemaVersion}] = identityTransitionV6
 	}
@@ -2107,6 +2110,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addAccessBundlePrivacyShapes(shapes)
 	addSwitchingImportPrivacyShapes(shapes)
 	addSwitchingWavePrivacyShapes(shapes)
+	shapes[privacyEventPolicyKey{EventApplicationBackendsReviewed, 1}] = privacyPayloadShape[ApplicationBackendsReviewed]()
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatSSHTrustSchemaVersion}] = privacyPayloadShape[agentHeartbeatBeforeRelayEgress]()
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = privacyPayloadShape[AgentHeartbeat]()
 	copyOutboxRefPolicies(shapes)

@@ -162,6 +162,8 @@ public final class OpenApiSchemas {
       "AgentUpgradeCampaignInput",
       "AgentWorkloadAPIStatus",
       "AlertRecipient",
+      "ApplicationBackendReview",
+      "ApplicationBackendReviewRequest",
       "Approval",
       "ApprovalDecision",
       "ApprovalDecisionInput",

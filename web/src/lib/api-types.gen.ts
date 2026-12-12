@@ -1507,6 +1507,17 @@ export interface AlertRecipient {
   subject: string;
 }
 
+export interface ApplicationBackendReview {
+  backends: { revision: string; target_id: string }[];
+  review_id: string;
+  reviewed_at: string;
+}
+
+export interface ApplicationBackendReviewRequest {
+  backends: { revision: string; target_id: string }[];
+  previous_review_id?: string;
+}
+
 export interface Approval {
   action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
   approval_count: number;
@@ -6148,6 +6159,8 @@ export interface IdentityApplicationView {
   alerts_next_cursor?: string;
   approvals: ({ action: string; changed: ("profile" | "destination" | "issuer" | "identity")[]; created_at: string; expires_at: string; id: string; status: string })[];
   approvals_next_cursor?: string;
+  backend_verification?: { as_of: string; backends: { address: string; agent?: string; checked_at?: string; evidence_digest?: string; name: string; next_action?: string; observed_fingerprint?: string; revision: string; revision_changed?: boolean; state: string; target_id: string }[]; direction: string; expected: number; fingerprint?: string; previous?: string; review_id: string; started_at: string; state: string; verified: number };
+  can_review_backends?: boolean;
   certificate?: { fingerprint: string; id: string; not_after?: string; serial: string; status: string };
   defaults: { connector?: string; issuer_id?: string; issuer_source?: string; owner_id?: string; profile_name?: string };
   destination?: { connector: string; enabled: boolean; last_delivery_at?: string; last_delivery_fingerprint?: string; last_delivery_status?: string; name: string; revision: string; target_id: string; verify_address?: string };

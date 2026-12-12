@@ -43,12 +43,16 @@ func (o *Orchestrator) recordEndpointVerification(ctx context.Context, tenantID,
 		}
 		superseded := false
 		if observation.Vantage == "relay" {
-			currentFingerprint, currentAddress, err := o.store.CurrentLocalEndpointExpectationTx(ctx, tx, tenantID, observation.EndpointID)
+			currentFingerprint, currentAddress, err := o.store.CurrentEndpointExpectationTx(ctx, tx, tenantID, observation.EndpointID)
 			if err != nil {
 				return err
 			}
-			superseded = currentFingerprint != "" &&
-				(currentFingerprint != observation.ExpectedFingerprint || currentAddress != observation.Address)
+			if currentFingerprint != "" {
+				superseded = currentFingerprint != observation.ExpectedFingerprint || currentAddress != observation.Address
+			} else {
+				// A removed or edited member cannot establish current state.
+				superseded = store.IsApplicationReading(observation.EndpointID)
+			}
 		}
 		candidate := projections.EndpointVerificationObservedWithAlert{
 			EndpointVerificationObserved: observation,

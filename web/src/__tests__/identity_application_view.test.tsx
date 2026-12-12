@@ -7,6 +7,7 @@ import { IntlProvider } from "@/i18n/I18nProvider";
 import type { IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
+import { api } from "@/lib/api";
 
 const { read, approvalsPage, alertsPage } = vi.hoisted(() => ({ read: vi.fn(), approvalsPage: vi.fn(), alertsPage: vi.fn() }));
 vi.mock("@/lib/api", async (original) => {
@@ -89,6 +90,96 @@ describe("certificate application view (A244)", () => {
     read.mockReset();
     approvalsPage.mockReset();
     alertsPage.mockReset();
+  });
+
+  it("keeps an unverified backend visible even when the inventory says served", async () => {
+    const view = fixture();
+    const old = "b".repeat(64);
+    const current = "a".repeat(64);
+    view.backend_verification = {
+      review_id: "review-13",
+      direction: "replace",
+      state: "open",
+      expected: 3,
+      verified: 2,
+      fingerprint: current,
+      previous: old,
+      started_at: "2030-01-01T00:00:00Z",
+      as_of: "2030-01-01T00:30:00Z",
+      backends: ["a", "b", "c"].map((id) => ({
+        target_id: id,
+        revision: "rev-1",
+        address: id + ".test:443",
+        name: "cart-" + id,
+        state: id === "c" ? "previous" : "verified",
+        checked_at: "2030-01-01T00:29:00Z",
+        agent: "relay",
+        observed_fingerprint: id === "c" ? old : current,
+        next_action: id === "c" ? "Check the listener reload." : undefined,
+      })),
+    };
+    read.mockResolvedValue(view);
+    show();
+    const evidence = within(await screen.findByRole("region", { name: "Backend verification" }));
+    expect(evidence.getByText("2 of 3 verified")).toBeInTheDocument();
+    expect(evidence.getByText("Change open")).toBeInTheDocument();
+    const last = within(evidence.getByText("cart-c").closest("li")!);
+    expect(last.getByText(old)).toBeInTheDocument();
+    expect(last.getByText("Previous certificate still served")).toBeInTheDocument();
+    expect(last.getByText("Check the listener reload.")).toBeInTheDocument();
+    expect(evidence.queryByRole("button", { name: "Review backends" })).not.toBeInTheDocument();
+  });
+
+  it("saves the exact reviewed membership and keeps the same operation key for a retry", async () => {
+    const user = userEvent.setup();
+    const view = fixture();
+    view.can_review_backends = true;
+    read.mockResolvedValue(view);
+    const list = vi.spyOn(api, "connectorTargets").mockResolvedValue({
+      items: [1, 2].map((i) => ({
+        id: "target-" + i,
+        tenant_id: "t1",
+        name: "cart-" + i,
+        connector: "file",
+        enabled: true,
+        config: { verify_address: "cart-" + i + ".test:443" },
+        revision_id: "r" + i,
+        created_at: "2030-01-01T00:00:00Z",
+      })),
+    });
+    const save = vi.spyOn(api, "reviewApplicationBackends").mockRejectedValueOnce(new Error("response unavailable")).mockResolvedValue({
+      review_id: "review-1",
+      reviewed_at: "2030-01-01T00:00:00Z",
+      backends: [],
+    });
+    try {
+      show();
+      await user.click(await screen.findByRole("button", { name: "Review backends" }));
+      const first = await screen.findByRole("checkbox", { name: /cart-1/ });
+      expect(screen.getByText(/the network relay will check these addresses/i)).toBeInTheDocument();
+      expect(first).toBeChecked();
+      expect(first).toBeDisabled();
+      await user.click(screen.getByRole("checkbox", { name: /cart-2/ }));
+      const button = screen.getByRole("button", { name: "Save reviewed backends" });
+      await user.click(button);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the review");
+      await user.click(button);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
+      expect(save.mock.calls[0]).toEqual([
+        "app-1",
+        {
+          backends: [
+            { target_id: "target-1", revision: "r1" },
+            { target_id: "target-2", revision: "r2" },
+          ],
+        },
+        expect.any(String),
+      ]);
+    } finally {
+      list.mockRestore();
+      save.mockRestore();
+    }
   });
 
   it("shows the exact CA, destination, what was seen and from where, the next action and the actions", async () => {

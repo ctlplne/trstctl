@@ -11544,6 +11544,9 @@
                 "/api/v1/notifications",
                 "/api/v1/identities/{id}/transitions",
                 "/api/v1/identities/{id}/application",
+                "/api/v1/identities/{id}/application/backends",
+                "internal/api/application_backends.go",
+                "internal/cbom/application.go",
                 "/api/v1/operations/ledger",
                 "/api/v1/identities/{id}/revocation-report",
                 "/api/v1/operations/ledger/{id}",
@@ -11553,6 +11556,7 @@
                 "web/src/pages/Identities.tsx",
                 "web/src/pages/identities/LifecycleAutomationPanel.tsx",
                 "web/src/pages/identities/IdentityApplicationPanel.tsx",
+                "web/src/pages/identities/ApplicationBackends.tsx",
                 "web/src/pages/Connectors.tsx",
                 "web/src/pages/connectors/EndpointBindingWorkflow.tsx",
                 "web/src/pages/Notifications.tsx"
@@ -11562,6 +11566,7 @@
             "api_surface": [
                 "listIdentities",
                 "getIdentityApplicationView",
+                "reviewApplicationBackends",
                 "listIdentityApplicationApprovals",
                 "listIdentityApplicationAlerts",
                 "transitionIdentity",
@@ -11586,6 +11591,7 @@
                 "identities application",
                 "identities application approvals",
                 "identities application alerts",
+                "identities application backends",
                 "identities deployment-evidence",
                 "identities list",
                 "identities transition",

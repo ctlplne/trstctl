@@ -9,6 +9,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
+import { ApplicationBackends } from "./ApplicationBackends";
 
 const stateCopy = {
   requested: "identities.application.state.requested",
@@ -104,7 +105,10 @@ export function IdentityApplicationPanel({ identityId }: { identityId: string })
           <Skeleton className="h-12" />
         </div>
       ) : (
-        <ApplicationDetails view={view} formatDateTime={formatDateTime} />
+        <>
+          <ApplicationBackends view={view} refresh={result.refetch} />
+          <ApplicationDetails view={view} formatDateTime={formatDateTime} />
+        </>
       )}
     </section>
   );

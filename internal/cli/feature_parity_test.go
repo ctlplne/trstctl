@@ -468,8 +468,12 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// The tenant local sign-in policy adds one authenticated read command.
 	// The exact certificate fingerprint lookup is the 940th CLI command.
 	// Selected certificate export adds a read-only switching command.
-	if len(out) != 941 {
-		t.Fatalf("CLI commands = %d, want 941", len(out))
+	// Application backend review records the expected destinations for a rollout.
+	if !out["identities application backends"] {
+		t.Fatal("missing command for reviewing application backends")
+	}
+	if len(out) != 942 {
+		t.Fatalf("CLI commands = %d, want 942", len(out))
 	}
 	return out
 }

@@ -439,6 +439,8 @@ import type {
   Identity as GenIdentity,
   IdentityList,
   IdentityDeploymentEvidence,
+  ApplicationBackendReview,
+  ApplicationBackendReviewRequest,
   IdentityApplicationAlertPage,
   IdentityApplicationApprovalPage,
   IdentityApplicationView,
@@ -2579,6 +2581,7 @@ export interface Api {
   getIdentity(id: string): Promise<Identity>;
   identityDeploymentEvidence(id: string): Promise<IdentityDeploymentEvidence>;
   identityApplication(id: string): Promise<IdentityApplicationView>;
+  reviewApplicationBackends(id: string, input: ApplicationBackendReviewRequest, idempotencyKey: string): Promise<ApplicationBackendReview>;
   /** A244-L3: the view's approvals and alerts past its first page. */
   identityApplicationApprovals(id: string, cursor: string): Promise<IdentityApplicationApprovalPage>;
   identityApplicationAlerts(id: string, cursor: string): Promise<IdentityApplicationAlertPage>;
@@ -3633,6 +3636,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getIdentity: (id) => req<Identity>(`/api/v1/identities/${encodeURIComponent(id)}`),
   identityDeploymentEvidence: (id) => req<IdentityDeploymentEvidence>(`/api/v1/identities/${encodeURIComponent(id)}/deployment-evidence`),
   identityApplication: (id) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`),
+  reviewApplicationBackends: (id, input, key) =>
+    mutate<ApplicationBackendReview>("POST", `/api/v1/identities/${encodeURIComponent(id)}/application/backends`, input, key),
   identityApplicationApprovals: (id, cursor) =>
     req<IdentityApplicationApprovalPage>(`/api/v1/identities/${encodeURIComponent(id)}/application/approvals?cursor=${encodeURIComponent(cursor)}`),
   identityApplicationAlerts: (id, cursor) =>

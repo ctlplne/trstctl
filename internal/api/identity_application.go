@@ -15,6 +15,7 @@ import (
 	googleuuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -228,16 +229,18 @@ type applicationDefaults struct {
 }
 
 type identityApplicationView struct {
-	Identity       identityResponse        `json:"identity"`
-	InventoryState string                  `json:"inventory_state"`
-	Owner          *applicationOwner       `json:"owner,omitempty"`
-	Issuer         applicationIssuer       `json:"issuer"`
-	Profile        *applicationProfile     `json:"profile,omitempty"`
-	Certificate    *applicationCertificate `json:"certificate,omitempty"`
-	Enrollment     *applicationEnrollment  `json:"enrollment,omitempty"`
-	Destination    *applicationDestination `json:"destination,omitempty"`
-	Served         *applicationServed      `json:"served,omitempty"`
-	Approvals      []applicationApproval   `json:"approvals"`
+	CanReviewBackends   bool                          `json:"can_review_backends,omitempty"`
+	BackendVerification *cbom.ApplicationVerification `json:"backend_verification,omitempty"`
+	Identity            identityResponse              `json:"identity"`
+	InventoryState      string                        `json:"inventory_state"`
+	Owner               *applicationOwner             `json:"owner,omitempty"`
+	Issuer              applicationIssuer             `json:"issuer"`
+	Profile             *applicationProfile           `json:"profile,omitempty"`
+	Certificate         *applicationCertificate       `json:"certificate,omitempty"`
+	Enrollment          *applicationEnrollment        `json:"enrollment,omitempty"`
+	Destination         *applicationDestination       `json:"destination,omitempty"`
+	Served              *applicationServed            `json:"served,omitempty"`
+	Approvals           []applicationApproval         `json:"approvals"`
 	// ApprovalsNextCursor continues the approvals past the newest ten
 	// (GET .../application/approvals?cursor=, A244-L3); empty when none are
 	// older.
@@ -392,11 +395,18 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			return identityApplicationView{}, store.Identity{}, err
 		}
 	}
+	view.CanReviewBackends = (identity.Kind == store.KindX509Certificate || string(identity.Kind) == "x509") &&
+		applicationSectionAllowed(ctx, tenantID, authz.ConnectorsRead) && applicationSectionAllowed(ctx, tenantID, authz.CertsRead) &&
+		applicationSectionAllowed(ctx, tenantID, authz.ConnectorsWrite) && applicationSectionAllowed(ctx, tenantID, authz.IdentitiesWrite)
 	evidence, err := a.store.IdentityInventoryEvidence(ctx, tenantID, []string{id})
 	if err != nil {
 		return identityApplicationView{}, store.Identity{}, err
 	}
 	e, found := evidence[id]
+	view.BackendVerification, err = a.applicationVerification(ctx, tenantID, id, attrs.Target, c, hasActive, e)
+	if err != nil {
+		return identityApplicationView{}, store.Identity{}, err
+	}
 	view.InventoryState = inventoryState(identity.Status, e, found)
 	view.Identity.InventoryState = view.InventoryState
 	if found {
@@ -880,6 +890,10 @@ func (a *API) listIdentityApplicationAlerts(w http.ResponseWriter, r *http.Reque
 
 func identityApplicationRoutes(a *API) []route {
 	return []route{
+		{method: "POST", path: "/api/v1/identities/{id}/application/backends", opID: "reviewApplicationBackends",
+			summary: "Record the exact backend revisions a certificate rollout must reach. This leaves deployment routes unchanged.",
+			handler: a.reviewApplicationBackends, pathParams: []param{pathString("id", "identity ID")}, reqSchema: "ApplicationBackendReviewRequest",
+			resSchema: "ApplicationBackendReview", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "GET", path: "/api/v1/identities/{id}/application", opID: "getIdentityApplicationView",
 			summary: "Show one certificate's application view: owner, profile, exact issuer, destination, served evidence and vantage, approvals, next automated action, alerts and actions",
 			handler: a.getIdentityApplicationView, pathParams: []param{pathString("id", "identity ID")},
@@ -898,6 +912,7 @@ func identityApplicationRoutes(a *API) []route {
 }
 
 func identityApplicationSchemas() map[string]*Schema {
+	backends := &Schema{Type: "array", MinItems: 1, MaxItems: store.MaxApplicationBackends, Items: object(map[string]*Schema{"target_id": uuid(), "revision": str()}, "target_id", "revision")}
 	strs := &Schema{Type: "array", Items: str()}
 	approval := object(map[string]*Schema{
 		"id": uuid(), "status": str(), "action": str(), "created_at": timestamp(), "expires_at": timestamp(),
@@ -908,9 +923,13 @@ func identityApplicationSchemas() map[string]*Schema {
 	}, "id", "destination", "status", "created_at")
 	states := []string{inventoryRequested, inventoryIssued, inventoryDelivered, inventoryServed, inventoryRevoked, inventoryRetired}
 	return map[string]*Schema{
+		"ApplicationBackendReviewRequest": object(map[string]*Schema{"backends": backends, "previous_review_id": str()}, "backends"),
+		"ApplicationBackendReview":        object(map[string]*Schema{"review_id": str(), "reviewed_at": timestamp(), "backends": backends}, "review_id", "reviewed_at", "backends"),
 		"IdentityApplicationView": object(map[string]*Schema{
-			"identity":        ref("Identity"),
-			"inventory_state": {Type: "string", Enum: states},
+			"backend_verification": applicationVerificationSchema(),
+			"can_review_backends":  {Type: "boolean"},
+			"identity":             ref("Identity"),
+			"inventory_state":      {Type: "string", Enum: states},
 			"owner": object(map[string]*Schema{
 				"id": uuid(), "name": str(), "kind": str(), "application": str(), "service": str(), "environment": str(),
 			}, "id", "name", "kind"),

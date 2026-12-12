@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/agent/verify"
+	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/connector/gcpcm"
+	"trstctl.com/trstctl/internal/connector/gcpcm/gcpcmtest"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/crypto/tlsprobe"
+	"trstctl.com/trstctl/internal/store"
+)
+
+// The provider's map can change while one of its three TLS listeners lags.
+// Only the selected object changes in the fixture. The application issues,
+// renews, uploads and rolls the map back through the ordinary outbox paths.
+func TestServedApplicationThreeLiveBackends(t *testing.T) {
+	const name = "orders.served.test"
+	const entryName = "orders-map/orders-entry"
+	ctx := t.Context()
+	provider := gcpcmtest.New(t.Name())
+	t.Cleanup(provider.Close)
+	entry, err := gcpcm.ParseCertificateMapEntry(entryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := connector.NewRegistry(func(string) connector.Ops { return connector.NewHTTPOps(provider.Client()) })
+	registry.Register(gcpcm.New("orders-project", "global", gcpcm.StaticToken([]byte(t.Name())), gcpcm.WithEndpoint(provider.URL()), gcpcm.WithPollInterval(0), gcpcm.WithCertificateMapEntry(entry)))
+	if err := registry.DeclareTargetVantage("gcp-certificate-manager", connector.VantageNetworkRelay); err != nil {
+		t.Fatal(err)
+	}
+	network := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork}, []string{relay.KindEndpointVerify, "connector.deploy", "connector.rollback"}, withIsolatedTenant, func(d *Deps) {
+		d.LifecycleRenewBefore = 31 * 24 * time.Hour
+		d.EndpointVerificationInterval = time.Second
+		d.ConnectorRegistry = registry
+	})
+	h := network.servedHarness
+	sealed, err := h.srv.sealTenantSecretForTest(ctx, h.tenant, "connectors/gcp/orders", []byte(t.Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedApplicationSecretFixture(t, h.store, h.tenant, "connectors/gcp/orders", sealed)
+	if _, err := network.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: network.agent, Version: "orders-test", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	tok := seedScopedToken(t, h.store, h.tenant, "owners:read", "owners:write", "identities:read", "identities:write", "certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read")
+	post := func(path, key string, body any) {
+		t.Helper()
+		code, raw := secretsReqKey(t, h, http.MethodPost, path, tok, key, body)
+		if code != http.StatusOK {
+			t.Fatalf("%s HTTP %d %s", path, code, raw)
+		}
+	}
+	owner := servedCreateID(t, h, tok, "orders-owner", "/api/v1/owners", map[string]any{"kind": "workload", "name": "Orders"})
+	id := servedCreateID(t, h, tok, "orders-cert", "/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": name, "owner_id": owner})
+	base := "/api/v1/identities/" + id
+	var backends []*cloudLoadBalancer
+	var refs []store.BackendRevision
+	for i, label := range []string{"orders-a", "orders-b", "orders-c"} {
+		var lb *cloudLoadBalancer
+		if i == 0 {
+			// The primary follows the provider map immediately, including
+			// during the relay's own post-deploy readback.
+			primary, err := tlsprobe.NewSwitchingTestServer(func() ([]byte, []byte, bool) {
+				links := provider.MapEntry(entryName)
+				if len(links) != 1 {
+					return nil, nil, false
+				}
+				_, key, ok := strings.Cut(links[0], "/certificates/")
+				if !ok {
+					return nil, nil, false
+				}
+				entry, exists := provider.Imported(key)
+				return entry.PEMCertificate, entry.PEMPrivateKey, exists
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(primary.Close)
+			lb = &cloudLoadBalancer{addr: primary.Addr}
+		} else {
+			lb = newCloudLoadBalancer(t, provider)
+		}
+		backends = append(backends, lb)
+		target := servedCreateID(t, h, tok, "target-"+label, "/api/v1/connectors/targets", map[string]any{
+			"name": label, "connector": "gcp-certificate-manager", "config": map[string]any{
+				"endpoint": provider.URL(), "poll_interval": "1ms",
+				"project": "orders-project", "location": "global", "bearer_token_ref": "secret://connectors/gcp/orders",
+				"certificate_map_entry": entryName, "verify_address": lb.addr, "verify_server_name": name, "verify_private_egress_cidrs": []string{"127.0.0.1/32"},
+			},
+		})
+		dest, err := h.store.GetDeploymentTarget(ctx, h.tenant, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, store.BackendRevision{TargetID: target, Revision: dest.RevisionID})
+	}
+	post(base+"/connector-target", "bind-orders", map[string]any{"target_id": refs[0].TargetID})
+	post(base+"/application/backends", "review-orders", map[string]any{"backends": refs})
+	post(base+"/transitions", "issue-orders", map[string]any{"to": "issued", "reason": "deploy orders certificate"})
+	drain := func() {
+		t.Helper()
+		if err := h.srv.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		channel := &servedHostRelayChannel{client: network.client, identity: network.identity}
+		n, err := relay.RunOnce(ctx, channel, provider.Client(), 1, 120)
+		if err != nil || n != 1 || !channel.lastAccepted || channel.lastReportErr != nil {
+			t.Fatalf("provider jobs=%d outcome=%q accepted=%t err=%v report=%v", n, channel.lastOutcome, channel.lastAccepted, err, channel.lastReportErr)
+		}
+	}
+	drain()
+	active := func() store.Certificate {
+		t.Helper()
+		c, ok, err := h.store.LatestActiveIdentityCertificate(ctx, h.tenant, id)
+		if err != nil || !ok || c.NotAfter == nil {
+			t.Fatalf("no current certificate %v", err)
+		}
+		return c
+	}
+	bound := func(fp string) string {
+		t.Helper()
+		expected := connector.DeployedObjectName("orders-a", fp)
+		linked := provider.MapEntry(entryName)
+		if len(linked) != 1 || !strings.HasSuffix(linked[0], "/certificates/"+expected) {
+			t.Fatalf("provider did not bind %s", expected)
+		}
+		return expected
+	}
+	old := active()
+	before := bound(old.Fingerprint)
+	for _, lb := range backends[1:] {
+		lb.serve(before)
+	}
+	if n, err := h.srv.runLifecycleOnceAt(ctx, old.NotAfter.Add(-12*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("scheduled %d %v", n, err)
+	}
+	drain()
+	next := active()
+	after := bound(next.Fingerprint)
+	if before == after {
+		t.Fatal("renewal kept the predecessor")
+	}
+	check := func(want string, count int, state string) {
+		t.Helper()
+		// Transcript times have second precision. A new observation must
+		// unambiguously follow the receipt it is verifying.
+		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		if n, err := h.srv.queueEndpointVerificationSweep(ctx, h.tenant); err != nil || n != len(refs) {
+			t.Fatalf("scheduled %d of %d reviewed listeners: %v", n, len(refs), err)
+		}
+		channel := &servedHostRelayChannel{client: network.client, identity: network.identity}
+		n, err := relay.RunOnce(ctx, channel, http.DefaultClient, 1, 60)
+		if err != nil || n != 1 || channel.lastOutcome != relay.OutcomeExecuted || !channel.lastAccepted || channel.lastReportErr != nil {
+			t.Fatalf("relay jobs=%d outcome=%q accepted=%t err=%v report=%v", n, channel.lastOutcome, channel.lastAccepted, err, channel.lastReportErr)
+		}
+		// These extra TLS handshakes are an independent comparison only.
+		// The application view must rely on the signed report above.
+		observed := make(map[string]string)
+		for i, lb := range backends {
+			result, err := verify.Endpoint(ctx, verify.Request{Address: lb.addr, ServerName: name, Vantage: transport.VantageRelay, Expect: certinfo.Expectation{SHA256Fingerprint: want}})
+			if err != nil || !result.Transcript.Reached {
+				t.Fatalf("listener %d failed %v", i, err)
+			}
+			observed[refs[i].TargetID] = result.Transcript.ObservedFingerprint
+		}
+		code, raw := secretsReq(t, h, http.MethodGet, base+"/application", tok, nil)
+		var response struct {
+			Verification cbom.ApplicationVerification `json:"backend_verification"`
+		}
+		if code != http.StatusOK || json.Unmarshal(raw, &response) != nil {
+			t.Fatalf("application HTTP %d", code)
+		}
+		v := response.Verification
+		if v.State != state || v.Expected != 3 || v.Verified != count || v.Fingerprint != want || len(v.Backends) != 3 {
+			t.Fatalf("want %d of 3, %s, got %+v", count, state, v)
+		}
+		for i, b := range v.Backends {
+			if b.Name != fmt.Sprintf("orders-%c", 'a'+i) || b.ObservedFingerprint != observed[b.TargetID] || b.EvidenceDigest == "" || b.Agent != network.identity.Identity().CommonName() {
+				t.Fatalf("wrong member evidence %+v", b)
+			}
+		}
+		t.Logf("observed %d/%d %s, third backend %s", v.Verified, v.Expected, v.State, v.Backends[2].State)
+	}
+	backends[1].serve(after)
+	check(next.Fingerprint, 2, "open")
+	backends[2].serve(after)
+	check(next.Fingerprint, 3, "verified")
+	backends[2].serve(before)
+	check(next.Fingerprint, 2, "open")
+	backends[2].serve(after)
+	check(next.Fingerprint, 3, "verified")
+	post("/api/v1/connectors/targets/"+refs[0].TargetID+"/rollback", "rollback-orders", map[string]any{"identity_id": id, "reason": "restore known working configuration"})
+	drain()
+	bound(old.Fingerprint)
+	check(old.Fingerprint, 1, "open")
+	backends[1].serve(before)
+	check(old.Fingerprint, 2, "open")
+	backends[2].serve(before)
+	check(old.Fingerprint, 3, "rolled_back")
+
+	// After a membership change, historical relay rows must not put the
+	// removed listener back into future sweeps or satisfy the new review.
+	review, _, err := h.store.ApplicationBackends(ctx, h.tenant, id)
+	if err != nil || review.ReviewID == "" {
+		t.Fatalf("reload backend review: %v", err)
+	}
+	post(base+"/application/backends", "remove-orders-c", map[string]any{"previous_review_id": review.ReviewID, "backends": refs[:2]})
+	code, raw := secretsReq(t, h, http.MethodGet, base+"/application", tok, nil)
+	var refreshed struct {
+		Verification cbom.ApplicationVerification `json:"backend_verification"`
+	}
+	if code != http.StatusOK || json.Unmarshal(raw, &refreshed) != nil || refreshed.Verification.Expected != 2 ||
+		refreshed.Verification.Verified != 0 || refreshed.Verification.State != "open" || refreshed.Verification.ReviewID == review.ReviewID {
+		t.Fatalf("new review reused old observations: %+v", refreshed.Verification)
+	}
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+	if n, err := h.srv.queueEndpointVerificationSweep(ctx, h.tenant); err != nil || n != 2 {
+		t.Fatalf("removed member was still scheduled, queued=%d err=%v", n, err)
+	}
+}

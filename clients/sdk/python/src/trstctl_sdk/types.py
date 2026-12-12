@@ -2105,6 +2105,25 @@ AlertRecipient = TypedDict(
     total=False,
 )
 
+ApplicationBackendReview = TypedDict(
+    'ApplicationBackendReview',
+    {
+        'backends': list[dict[str, Any]],
+        'review_id': str,
+        'reviewed_at': str,
+    },
+    total=False,
+)
+
+ApplicationBackendReviewRequest = TypedDict(
+    'ApplicationBackendReviewRequest',
+    {
+        'backends': list[dict[str, Any]],
+        'previous_review_id': str,
+    },
+    total=False,
+)
+
 Approval = TypedDict(
     'Approval',
     {
@@ -8524,6 +8543,8 @@ IdentityApplicationView = TypedDict(
         'alerts_next_cursor': str,
         'approvals': list[dict[str, Any]],
         'approvals_next_cursor': str,
+        'backend_verification': dict[str, Any],
+        'can_review_backends': bool,
         'certificate': dict[str, Any],
         'defaults': dict[str, Any],
         'destination': dict[str, Any],

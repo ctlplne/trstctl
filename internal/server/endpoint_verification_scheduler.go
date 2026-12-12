@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -107,6 +108,10 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 	if err != nil {
 		return 0, err
 	}
+	reviewed, err := s.store.ReviewedApplicationDestinations(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
 
 	// Display ordering puts mismatches first. It must not select the expected
 	// certificate: a relay can observe a newer deployment while still comparing
@@ -122,8 +127,17 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 		}
 	}
 	seen := map[string]bool{}
+	// The completed, route-bound delivery supersedes an older relay
+	// expectation, including after rollback. Reserve the ordinary batch
+	// for unrelated work so a large review cannot displace it.
+	for _, target := range reviewed {
+		seen[target.EndpointID] = true
+	}
 	intent := relay.EndpointVerifyIntent{}
 	for _, r := range rows {
+		if store.IsApplicationReading(r.EndpointID) {
+			continue
+		}
 		if deployed, ok := local[r.EndpointID]; ok {
 			r = deployed
 		}
@@ -171,14 +185,16 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 			intent.Endpoints = append(intent.Endpoints, expectation)
 		}
 	}
+	for _, target := range reviewed {
+		intent.Endpoints = append(intent.Endpoints, relay.EndpointExpectation{
+			EndpointID: target.EndpointID, Address: target.Address, ServerName: target.ServerName,
+			Connector: target.Connector, Fingerprint: target.Fingerprint,
+		})
+	}
 	if len(intent.Endpoints) == 0 {
 		return 0, nil
 	}
 
-	payload, err := json.Marshal(intent)
-	if err != nil {
-		return 0, err
-	}
 	// The idempotency key carries the interval bucket, so a scheduler that runs
 	// twice inside one interval — a restart, an overlapping tick — enqueues one
 	// sweep rather than two. Without it a flapping process would queue work
@@ -186,13 +202,26 @@ func (s *Server) queueEndpointVerificationSweep(ctx context.Context, tenantID st
 	bucket := time.Now().UTC().Truncate(s.effectiveEndpointVerificationInterval()).Format(time.RFC3339)
 	idem := "endpoint-verify-sweep:" + bucket
 	err = s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		_, qerr := s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
-			TenantID:       tenantID,
-			Destination:    relay.KindEndpointVerify,
-			IdempotencyKey: idem,
-			Payload:        payload,
-		})
-		return qerr
+		// The ordinary sweep plus at most 100 reviewed destinations fit
+		// in three bounded jobs. Commit them together or queue none.
+		for start := 0; start < len(intent.Endpoints); start += endpointVerificationBatch {
+			key := idem
+			if start != 0 {
+				key += ":" + strconv.Itoa(start/endpointVerificationBatch)
+			}
+			end := min(start+endpointVerificationBatch, len(intent.Endpoints))
+			payload, err := json.Marshal(relay.EndpointVerifyIntent{Endpoints: intent.Endpoints[start:end]})
+			if err != nil {
+				return err
+			}
+			if _, err := s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
+				TenantID: tenantID, Destination: relay.KindEndpointVerify,
+				IdempotencyKey: key, Payload: payload,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return 0, err

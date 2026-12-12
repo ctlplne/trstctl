@@ -508,7 +508,7 @@ not this file.
 | `internal/projections/discovery_secret_move.go:26` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/projections/local_signin.go:25` | an event type name, not a credential (CWE-798) |
 | `internal/projections/local_signin.go:27` | an event type name, not a credential (CWE-798) |
-| `internal/projections/projections.go:362` | an event type name, not a credential (CWE-798) |
+| `internal/projections/projections.go:363` | an event type name, not a credential (CWE-798) |
 | `internal/projections/secret_deliveries.go:16` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/projections/secret_integrations.go:244` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/projections/secret_integrations.go:246` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
@@ -1551,10 +1551,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8697` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8714` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8727` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8762` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8707` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8724` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8737` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8772` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1726,9 +1726,9 @@ not this file.
 | `internal/store/endpoint_recovery_check.go:102` | positive by constraint (CWE-190) |
 | `internal/store/endpoint_recovery_check.go:103` | positive by constraint (CWE-190) |
 | `internal/store/endpoint_recovery_check.go:146` | a projected event sequence (CWE-190) |
-| `internal/store/endpoint_verification.go:172` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/endpoint_verification.go:219` | non-negative by construction (CWE-190) |
-| `internal/store/endpoint_verification.go:263` | constrained positive database sequence (CWE-190) |
+| `internal/store/endpoint_verification.go:182` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/endpoint_verification.go:260` | non-negative by construction (CWE-190) |
+| `internal/store/endpoint_verification.go:304` | constrained positive database sequence (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:95` | JetStream sequence fits positive bigint (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:234` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:275` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |

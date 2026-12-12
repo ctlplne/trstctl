@@ -629,6 +629,56 @@ TLS certificate's own lifetime, by its issuance date.
 
 ### Application view for certificates (A244)
 
+**Check a rollout on several backends.** In the identity's **Application view**,
+choose **Review backends**. Select each enabled destination that serves this
+certificate, including the configured delivery target. Each needs a distinct
+`verify_address` with a host and port. A shared load balancer address can only
+prove what that listener presented. Select each backend's own address to
+identify one that missed the rollout. Saving records the expected destinations
+and their configuration revisions. Delivery routes stay unchanged.
+
+For automation, read the target IDs and `revision_id` values from
+`GET /api/v1/connectors/targets`. Put the reviewed pairs in `backends.json`.
+
+```json
+{
+  "backends": [
+    {"target_id": "9ea6ecbc-3286-42cc-b967-5665b3e27bf0", "revision": "revision-from-the-target"}
+  ]
+}
+```
+
+Use `trstctl-cli --idempotency-key orders-review-1 identities application backends <id> -f backends.json`
+or `POST /api/v1/identities/{id}/application/backends`. Supply the current
+`review_id` as `previous_review_id` on a later edit. Reuse the original key only
+when retrying the same change. Review requires read and write access to
+identities and connectors, and read access to certificates.
+
+Run `trstctl-cli identities application <id>` to read `backend_verification`.
+With identity, certificate and connector read access, a reviewer can see the
+expected certificate, each last reported fingerprint, the observation time,
+the reporting relay and its evidence digest. A result of **2 of 3 verified**
+keeps the change open. Check the remaining member's name and next action.
+A new revision, a missing reading, an unreachable endpoint or a reading at
+least two hours old cannot satisfy the review. Duplicate receipts for the
+same backend count once. Rollback requires fresh readings of the predecessor
+after the recorded restore. A later mismatch reopens the comparison.
+
+After a completed delivery on the configured route, the next scheduled
+check asks an enrolled network relay to compare each reviewed listener
+with the delivered certificate. The default interval is one hour. On
+rollback the expected certificate comes from the restore receipt. A
+reading of the wrong certificate never becomes the new expectation.
+Allow the relay to reach each named listener. Give each application its
+own targets. A target shared with another live identity cannot be assigned
+a single expectation safely. Edited and disabled targets need a new review.
+
+Without a delivery route the comparison uses existing observations only.
+Saving a review leaves delivery and load balancer membership unchanged.
+Update the review when the pool changes. A verified count covers only
+the selected listeners. The inventory state still describes the individual
+certificate's delivery evidence.
+
 `GET /api/v1/identities/{id}/application` (`trstctl identities application <id>`,
 and the **Application view** section of an identity's detail in the console) reads
 everything one certificate's application depends on in one answer:

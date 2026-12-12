@@ -1,0 +1,1 @@
+import{h as s,t}from"./schemas-DXSIoRjf.js";function r(r){return s(t,r)}export{r as t};

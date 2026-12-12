@@ -10,12 +10,22 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// CurrentLocalEndpointExpectationTx reads the latest host deployment decision
-// under the caller's certificate metadata fence. An absent local vantage leaves
-// relay-only appliances to the normal relay comparison path.
-func (s *Store) CurrentLocalEndpointExpectationTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID string) (string, string, error) {
+// CurrentEndpointExpectationTx reads the authoritative delivery or host
+// expectation under the caller's certificate metadata fence. Look up the
+// exact listener independently of its place in the scheduler's next batch.
+func (s *Store) CurrentEndpointExpectationTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID string) (string, string, error) {
+	if endpointID == "" {
+		return "", "", errors.New("missing endpoint identity")
+	}
+	reviewed, err := reviewedDestinationsTx(ctx, tx, tenantID, endpointID)
+	if err != nil {
+		return "", "", err
+	}
+	if len(reviewed) == 1 {
+		return reviewed[0].Fingerprint, reviewed[0].Address, nil
+	}
 	var fingerprint, address string
-	err := tx.QueryRow(ctx, `SELECT expected_fingerprint, address FROM endpoint_verifications
+	err = tx.QueryRow(ctx, `SELECT expected_fingerprint, address FROM endpoint_verifications
 	 WHERE tenant_id=$1 AND endpoint_id=$2 AND vantage='local'`, tenantID, endpointID).Scan(&fingerprint, &address)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", nil
@@ -176,6 +186,37 @@ func (s *Store) ApplyEndpointVerificationTx(ctx context.Context, tx pgx.Tx, v En
 // ListEndpointVerifications returns the tenant's endpoint state, divergences
 // first, then whatever has gone longest without a good observation.
 func (s *Store) ListEndpointVerifications(ctx context.Context, tenantID string) ([]EndpointVerification, error) {
+	return s.listEndpointVerifications(ctx, tenantID, nil)
+}
+
+// ApplicationEndpointVerifications reads both vantages for the reviewed
+// destinations. Empty membership must never expand to the whole tenant.
+func (s *Store) ApplicationEndpointVerifications(ctx context.Context, tenantID, identityID string, ids []string) ([]EndpointVerification, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if identityID == "" || len(ids) > MaxApplicationBackends {
+		return nil, ErrBackendReviewConflict
+	}
+	// Keep host observations and ordinary verification evidence in the
+	// comparison even when a backend also has an application reading.
+	scope := make([]string, 0, 2*len(ids))
+	members := make(map[string]string, len(ids))
+	for _, id := range ids {
+		key := applicationReadingPrefix + identityID + "/" + id
+		scope = append(scope, id, key)
+		members[key] = id
+	}
+	rows, err := s.listEndpointVerifications(ctx, tenantID, scope)
+	for i := range rows {
+		if id, ok := members[rows[i].EndpointID]; ok {
+			rows[i].EndpointID = id
+		}
+	}
+	return rows, err
+}
+
+func (s *Store) listEndpointVerifications(ctx context.Context, tenantID string, ids []string) ([]EndpointVerification, error) {
 	var out []EndpointVerification
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -186,9 +227,9 @@ func (s *Store) ListEndpointVerifications(ctx context.Context, tenantID string) 
 			        COALESCE(replaced_fingerprint, ''), replaced_at, traffic_observed_at, COALESCE(traffic_finding_id, ''),
 			        traffic_unobserved_since
 			   FROM endpoint_verifications
-			  WHERE tenant_id = $1
+			  WHERE tenant_id = $1 AND ($2::text[] IS NULL OR endpoint_id=ANY($2::text[]))
 			  ORDER BY (mismatch <> '') DESC, last_good_at ASC NULLS FIRST, endpoint_id, vantage`,
-			tenantID)
+			tenantID, ids)
 		if err != nil {
 			return err
 		}

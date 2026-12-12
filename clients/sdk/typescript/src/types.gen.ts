@@ -6021,6 +6021,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/identities/{id}/application/backends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record the exact backend revisions a certificate rollout must reach. This leaves deployment routes unchanged. */
+        post: operations["reviewApplicationBackends"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identities/{id}/approvals": {
         parameters: {
             query?: never;
@@ -14897,6 +14914,24 @@ export interface components {
             roles?: string[];
             subject: string;
         };
+        ApplicationBackendReview: {
+            backends: {
+                revision: string;
+                /** Format: uuid */
+                target_id: string;
+            }[];
+            review_id: string;
+            /** Format: date-time */
+            reviewed_at: string;
+        };
+        ApplicationBackendReviewRequest: {
+            backends: {
+                revision: string;
+                /** Format: uuid */
+                target_id: string;
+            }[];
+            previous_review_id?: string;
+        };
         Approval: {
             /** @enum {string} */
             action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
@@ -21072,6 +21107,35 @@ export interface components {
             }[];
             /** @description Continues the approvals past the newest ten (A244-L3); absent when none are older. */
             approvals_next_cursor?: string;
+            backend_verification?: {
+                /** Format: date-time */
+                as_of: string;
+                backends: {
+                    address: string;
+                    agent?: string;
+                    /** Format: date-time */
+                    checked_at?: string;
+                    evidence_digest?: string;
+                    name: string;
+                    next_action?: string;
+                    observed_fingerprint?: string;
+                    revision: string;
+                    revision_changed?: boolean;
+                    state: string;
+                    /** Format: uuid */
+                    target_id: string;
+                }[];
+                direction: string;
+                expected: number;
+                fingerprint?: string;
+                previous?: string;
+                review_id: string;
+                /** Format: date-time */
+                started_at: string;
+                state: string;
+                verified: number;
+            };
+            can_review_backends?: boolean;
             certificate?: {
                 fingerprint: string;
                 /** Format: uuid */
@@ -48719,6 +48783,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdentityApplicationApprovalPage"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reviewApplicationBackends: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description identity ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplicationBackendReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationBackendReview"];
                 };
             };
             /** @description client error */

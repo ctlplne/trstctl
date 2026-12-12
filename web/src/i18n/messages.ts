@@ -39703,6 +39703,134 @@ export const messages = {
     description: "Inventory state: a destination accepted the active certificate and nothing has seen an endpoint present it yet.",
   },
   "identities.inventory.served": { defaultMessage: "Seen in use", description: "Inventory state: an endpoint was seen presenting the active certificate." },
+  "identities.backends.heading": {
+    defaultMessage: "Backend verification",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.scope": {
+    defaultMessage: "Compare this certificate with independent readings from every reviewed destination. This does not change delivery routes.",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.count": {
+    defaultMessage: "{verified} of {expected} verified",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.desired": {
+    defaultMessage: "Expected certificate",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.observed": {
+    defaultMessage: "Certificate seen by the relay",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.unknown": { defaultMessage: "Unknown", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.needsReview": {
+    defaultMessage: "Select the backends that must serve this certificate.",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.review": { defaultMessage: "Review backends", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.loading": {
+    defaultMessage: "Loading deployment targets…",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.none": {
+    defaultMessage: "No targets with a verification address are available.",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.select": {
+    defaultMessage:
+      "Select each listener that must serve this certificate. After delivery, the network relay will check these addresses on its next scheduled run. Each review needs fresh readings.",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.save": {
+    defaultMessage: "Save reviewed backends",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.cancel": { defaultMessage: "Cancel", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.failed": {
+    defaultMessage: "Could not save the review. Reload the target list and check that every destination has a distinct address and a current revision.",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.loadFailed": {
+    defaultMessage: "Could not load the full list of deployment targets. Retry after checking access.",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.rollback": {
+    defaultMessage: "Rollback verified",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.open": { defaultMessage: "Change open", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.verified": {
+    defaultMessage: "Rollout verified",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.incomplete": {
+    defaultMessage: "Evidence incomplete",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.checked": {
+    defaultMessage: "Checked {time} by {agent}",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.receipt": { defaultMessage: "Evidence digest", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.waiting": {
+    defaultMessage: "Waiting for a relay reading",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.success": { defaultMessage: "Verified", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.changed": { defaultMessage: "Revision changed", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.previous": {
+    defaultMessage: "Previous certificate still served",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.different": {
+    defaultMessage: "Different certificate",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.stale": {
+    defaultMessage: "Reading out of date",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.unreachable": { defaultMessage: "Unreachable", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.invalid": {
+    defaultMessage: "Certificate check failed",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.conflict": {
+    defaultMessage: "Conflicting readings",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.superseded": {
+    defaultMessage: "Old expectation",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.wrongAddress": {
+    defaultMessage: "Address changed",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.proof": { defaultMessage: "Unconfirmed", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.revision": { defaultMessage: "Revision", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.removeAck": {
+    defaultMessage: "I reviewed the destinations that will leave this comparison.",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.selected": {
+    defaultMessage: "{count} selected",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.removedLabel": {
+    defaultMessage: "Leaving this review",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.prior": {
+    defaultMessage: "Previous certificate",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
+  "identities.backends.checkpoint": { defaultMessage: "Review {id}", description: "Independent certificate readings for the reviewed application backends." },
+  "identities.backends.rollbackOpen": {
+    defaultMessage: "Rollback open",
+    description: "Independent certificate readings for the reviewed application backends.",
+  },
   "identities.application.title": { defaultMessage: "Application view", description: "Application view of one certificate in identity detail." },
   "identities.application.scope": {
     defaultMessage:

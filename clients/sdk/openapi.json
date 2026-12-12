@@ -8031,6 +8031,76 @@
         ],
         "type": "object"
       },
+      "ApplicationBackendReview": {
+        "properties": {
+          "backends": {
+            "items": {
+              "properties": {
+                "revision": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "target_id",
+                "revision"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "review_id": {
+            "type": "string"
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "review_id",
+          "reviewed_at",
+          "backends"
+        ],
+        "type": "object"
+      },
+      "ApplicationBackendReviewRequest": {
+        "properties": {
+          "backends": {
+            "items": {
+              "properties": {
+                "revision": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "target_id",
+                "revision"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "previous_review_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "backends"
+        ],
+        "type": "object"
+      },
       "Approval": {
         "properties": {
           "action": {
@@ -30330,6 +30400,103 @@
           "approvals_next_cursor": {
             "description": "Continues the approvals past the newest ten (A244-L3); absent when none are older.",
             "type": "string"
+          },
+          "backend_verification": {
+            "properties": {
+              "as_of": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "backends": {
+                "items": {
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "checked_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "evidence_digest": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "next_action": {
+                      "type": "string"
+                    },
+                    "observed_fingerprint": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "revision_changed": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "target_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "target_id",
+                    "name",
+                    "address",
+                    "revision",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "direction": {
+                "type": "string"
+              },
+              "expected": {
+                "type": "integer"
+              },
+              "fingerprint": {
+                "type": "string"
+              },
+              "previous": {
+                "type": "string"
+              },
+              "review_id": {
+                "type": "string"
+              },
+              "started_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "verified": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "review_id",
+              "started_at",
+              "as_of",
+              "direction",
+              "state",
+              "verified",
+              "expected",
+              "backends"
+            ],
+            "type": "object"
+          },
+          "can_review_backends": {
+            "type": "boolean"
           },
           "certificate": {
             "properties": {
@@ -93630,6 +93797,83 @@
         ],
         "summary": "List one certificate's approval requests past the application view's newest ten, newest first, each naming what changed since it was asked",
         "x-trstctl-permission": "identities:read"
+      }
+    },
+    "/api/v1/identities/{id}/application/backends": {
+      "post": {
+        "operationId": "reviewApplicationBackends",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "identity ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationBackendReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationBackendReview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Record the exact backend revisions a certificate rollout must reach. This leaves deployment routes unchanged.",
+        "x-trstctl-permission": "connectors:write"
       }
     },
     "/api/v1/identities/{id}/approvals": {
