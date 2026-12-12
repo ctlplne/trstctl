@@ -2893,7 +2893,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        embedded-postgres-arch: [linux-amd64, linux-arm64v8, darwin-arm64v8]
+        embedded-postgres-arch: [linux-amd64, linux-arm64v8, darwin-amd64, darwin-arm64v8]
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

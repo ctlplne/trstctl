@@ -76,6 +76,7 @@ func TestServedPlatformDistributionCAPMODEL01(t *testing.T) {
 	requirePlatformRunMode(t, got.RunModes, "kubernetes-helm", "external", "external")
 	requirePlatformArchive(t, got.SupportedHostArchives, "linux-amd64")
 	requirePlatformArchive(t, got.SupportedHostArchives, "linux-arm64v8")
+	requirePlatformArchive(t, got.SupportedHostArchives, "darwin-amd64")
 	requirePlatformArchive(t, got.SupportedHostArchives, "darwin-arm64v8")
 	for _, want := range []string{"make lint test", "embedded-postgres scan receipts", "architecture linter"} {
 		if !containsString(got.ReleaseGates, want) {

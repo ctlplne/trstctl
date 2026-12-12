@@ -286,8 +286,7 @@ func bundledPGArchiveDir(cacheRoot string) string {
 }
 
 func bundledPGSupportedPlatform() bool {
-	return runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") ||
-		runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
+	return embeddedpostgres.SupportsVerifiedPlatform(runtime.GOOS, runtime.GOARCH)
 }
 
 // bundledPGArchiveIdentity is the served trust authority. Empty or unsupported

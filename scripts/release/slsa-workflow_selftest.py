@@ -40,9 +40,24 @@ for name, body in jobs.items():
 assert found == 13, found
 assert 'tags: ["v*"]' in workflow
 platforms = {"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"}
+# The --version check never starts the database. Require a pinned runtime
+# and a scan for every platform the release builds and installs.
+for job in ("standalone-build", "standalone-install"):
+    targets = re.findall(r"(?m)^ +- platform: (\S+)$", jobs[job])
+    assert sorted(targets) == sorted(platforms), (job, targets)
+manifest = json.loads((repo / "deploy/supply-chain/embedded-postgres.json").read_text())
+archives = {item["arch"] for item in manifest["archives"]}
+ci = (repo / ".github/workflows/ci.yml").read_text()
+matrix = re.search(r"(?m)^ +embedded-postgres-arch: \[([^\]]+)\]$", ci)
+assert matrix, "missing PostgreSQL scan matrix"
+scanned = {item.strip() for item in matrix.group(1).split(",")}
+assert archives == scanned, (archives, scanned)
 for platform in platforms:
     assert f"platform: {platform}" in jobs["standalone-build"], platform
     assert f"platform: {platform}" in jobs["standalone-install"], platform
+    system, arch = platform.split("_")
+    archive = f"{system}-{'arm64v8' if arch == 'arm64' else arch}"
+    assert archive in archives, f"{platform} has no pinned PostgreSQL archive for first boot"
 assert 'bash scripts/install-standalone.sh --start "$GITHUB_REF_NAME"' in jobs["standalone-install"]
 assert 'data/tls/internal-server.crt' in jobs["standalone-install"]
 assert 'curl' in jobs["standalone-install"] and '--cacert' in jobs["standalone-install"]

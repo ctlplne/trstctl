@@ -317,7 +317,7 @@ Running the bare `trstctl` binary instead uses bundled single-node PostgreSQL
 and embedded NATS: on first use it downloads the pinned PostgreSQL runtime,
 verifies it against
 `deploy/supply-chain/embedded-postgres.json` (`linux-amd64`, `linux-arm64v8`,
-`darwin-arm64v8`), and fails closed on an unpinned host archive.
+`darwin-amd64`, `darwin-arm64v8`), and fails closed on an unpinned host archive.
 
 For a native source build, install Go 1.26.12+ and run `make build`. It places the control plane, signer, agent and CLI in `./bin`. To change the embedded console, install Node.js 22.x (22.13 or later), 24.x, or 26.x with npm 10 or later. Run `make web`, then rebuild the binaries. Developers can run `make test` and `make lint` from the checkout.
 

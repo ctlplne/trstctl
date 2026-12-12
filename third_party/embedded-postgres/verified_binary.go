@@ -59,10 +59,14 @@ func NewVerifiedDatabase(config Config, identity ArchiveIdentity) (*EmbeddedPost
 	return ep, nil
 }
 
+// SupportsVerifiedPlatform reports which Go targets support the private
+// executable tree. The caller must also pin the exact archive for that target.
+func SupportsVerifiedPlatform(goos, goarch string) bool {
+	return (goos == "linux" || goos == "darwin") && (goarch == "amd64" || goarch == "arm64")
+}
+
 func validateArchiveIdentity(config Config, identity ArchiveIdentity) error {
-	supported := runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
-	supported = supported || runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
-	if !supported {
+	if !SupportsVerifiedPlatform(runtime.GOOS, runtime.GOARCH) {
 		return errors.New("verified postgres platform ownership is unsupported")
 	}
 	if config.dataPath == "" {

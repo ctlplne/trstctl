@@ -179,10 +179,10 @@ developer's machine as well as in CI.
 - `deploy/supply-chain/embedded-postgres.json` records the exact version,
   Maven coordinates, source URLs, and a committed per-arch SHA-256 pin for
   both the Maven jar and the inner `.txz` archive, covering linux/amd64,
-  linux/arm64, and darwin/arm64. The pin is populated, so the gate is a
-  hard fail, not a no-op. The 16.16.0 pins were captured only after Maven
-  Central published all three architectures; each jar matched its Maven
-  SHA-256 sidecar and each inner `.txz` was hashed independently.
+  linux/arm64, darwin/amd64 and darwin/arm64. Each 16.16.0 jar matched its
+  Maven SHA-256 sidecar and each inner `.txz` was hashed independently.
+  The Intel and Apple silicon jars have different checksums and entry names.
+  Both contain the same universal macOS archive with both CPU architectures.
 - Before downloading or launching PostgreSQL, the served path resolves its
   platform, version and committed archive digest. A missing archive requests
   acquisition; it never means verification succeeded. Downloaded bytes remain

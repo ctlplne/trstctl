@@ -1909,7 +1909,7 @@ func TestHighTrafficClaimLedgerMatchesCodeReality(t *testing.T) {
 			t.Errorf("features/platform-and-api.md still makes an overbroad bundled-eval claim: %q", stale)
 		}
 	}
-	for _, want := range []string{"embedded-postgres.json", "linux-amd64", "linux-arm64v8", "darwin-arm64v8", "fails closed"} {
+	for _, want := range []string{"embedded-postgres.json", "linux-amd64", "linux-arm64v8", "darwin-amd64", "darwin-arm64v8", "fails closed"} {
 		if !strings.Contains(platform, want) {
 			t.Errorf("features/platform-and-api.md should bind bundled eval to runtime pin/fail-closed detail %q", want)
 		}

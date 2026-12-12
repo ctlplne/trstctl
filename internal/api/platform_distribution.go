@@ -154,6 +154,13 @@ func buildPlatformDistributionStatus() platformDistributionStatus {
 				EvaluationOnly:  true,
 			},
 			{
+				OSArch:          "darwin-amd64",
+				PostgresVersion: "16.16.0",
+				RuntimePin:      "deploy/supply-chain/embedded-postgres.json",
+				RuntimeCheck:    "cached embedded-postgres .txz SHA-256 is verified before startup",
+				EvaluationOnly:  true,
+			},
+			{
 				OSArch:          "darwin-arm64v8",
 				PostgresVersion: "16.16.0",
 				RuntimePin:      "deploy/supply-chain/embedded-postgres.json",

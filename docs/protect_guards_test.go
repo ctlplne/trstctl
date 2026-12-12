@@ -4110,7 +4110,7 @@ func TestSupplyChainStrengthGuardsStayRequired(t *testing.T) {
 	check("internal/server/bundled_pg_pins.go", pins,
 		`"linux-amd64"`,
 		`"linux-arm64v8"`,
-		`"darwin-arm64v8"`,
+		`"darwin-amd64"`, `"darwin-arm64v8"`,
 		`const bundledPGVersion = "16.16.0"`,
 	)
 	verifyPG := read(t, "../internal/server/bundled_pg_verify.go")
@@ -4142,7 +4142,7 @@ func TestSupplyChainStrengthGuardsStayRequired(t *testing.T) {
 		`"runtimeEnforced": true`,
 		`"linux-amd64"`,
 		`"linux-arm64v8"`,
-		`"darwin-arm64v8"`,
+		`"darwin-amd64"`, `"darwin-arm64v8"`,
 		`"failOnFixableHighOrCritical": true`,
 		`"exactVersionRequired": true`,
 		`"failOnAffectedHighOrCritical": true`,

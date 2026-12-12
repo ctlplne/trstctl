@@ -15,6 +15,7 @@
 #
 #   ARCH=linux-amd64 ./verify-embedded-postgres.sh   # default
 #   ARCH=linux-arm64v8 ./verify-embedded-postgres.sh
+#   ARCH=darwin-amd64 ./verify-embedded-postgres.sh
 #   ARCH=darwin-arm64v8 ./verify-embedded-postgres.sh
 set -euo pipefail
 

@@ -16,10 +16,10 @@ import (
 // The authenticated macOS release has a known 8 MiB XZ dictionary and
 // an independently pinned decoded TAR. Other releases use the Go decoder's
 // dictionary limit before allocating decompression state.
-const darwinArm64Postgres1616XZ = "4b1a2377d4d647bde3ff5581c9d1af48aae3a57f5cd4e00171007555c47bcba3"
+const darwinPostgres1616XZ = "4b1a2377d4d647bde3ff5581c9d1af48aae3a57f5cd4e00171007555c47bcba3"
 
 func extractAuthenticatedArchive(archive []byte, authenticatedDigest string, root *os.Root) error {
-	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" || authenticatedDigest != darwinArm64Postgres1616XZ {
+	if runtime.GOOS != "darwin" || authenticatedDigest != darwinPostgres1616XZ {
 		return extractVerifiedArchive(archive, root)
 	}
 	reader, err := openPinnedPostgresXZ(archive)

@@ -233,11 +233,11 @@ then check again, or sign in with an authorized account.
 ### Single-binary distribution (F14)
 
 For evaluation, the one `trstctl` binary **can supervise its own datastores**: bundled
-PostgreSQL (downloaded once, checksum-pinned, run on loopback) and embedded,
+PostgreSQL (downloaded once, checksum-pinned, served over a private Unix socket) and embedded,
 file-backed NATS JetStream. Bundled PostgreSQL is allowed only for host archives with
 committed runtime pins in `deploy/supply-chain/embedded-postgres.json` (summarized in
-[Supply chain](../supply-chain.md)) (`linux-amd64`, `linux-arm64v8`, `darwin-arm64v8`
-today), and startup fails closed if
+[Supply chain](../supply-chain.md)). Those archives are `linux-amd64`, `linux-arm64v8`,
+`darwin-amd64` and `darwin-arm64v8`. Startup fails closed if
 the archive is unsupported, unpinned, or hash-mismatched. Even bundled, Postgres runs
 under the non-superuser `trstctl_app` role so row-level security still applies — per-tenant
 isolation is enforced at the database layer even for eval, not relaxed. The
@@ -250,7 +250,7 @@ The CAP-MODEL-01 receipt (Self-hostable, run-anywhere): the served
 command return the self-hostable run-anywhere posture directly from the product. The
 receipt lists the host-archive eval path, Docker Compose eval path, Kubernetes/Helm
 path, and external-datastore production path; supported host archives
-(`linux-amd64`, `linux-arm64v8`, `darwin-arm64v8`); the embedded-PostgreSQL runtime
+(`linux-amd64`, `linux-arm64v8`, `darwin-amd64`, `darwin-arm64v8`); the embedded-PostgreSQL runtime
 pin; release gates such as `make lint test`, embedded-Postgres scan receipts,
 OpenAPI/CLI route parity, and the architecture linter; and the editions guard that
 offline license verification plus audit/export stay in core.

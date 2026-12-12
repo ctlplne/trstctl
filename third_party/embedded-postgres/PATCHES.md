@@ -36,9 +36,11 @@ Version/digest cache identity and verified publication prevent stale extracted
 binaries from being accepted on a later start. Existing data and legacy caches
 are preserved. Failure cleanup removes only resources created by this path.
 
-On macOS ARM64 the authenticated 16.16.0 archive specifies an 8 MiB XZ
-dictionary. Builds with cgo stream this archive through Apple's Compression
-library in-process. Pure-Go builds use the dictionary-bounded XZ reader.
+The macOS Intel and Apple silicon 16.16.0 JARs wrap the same universal archive
+with an 8 MiB XZ dictionary. The server and verified loader share a platform
+check. Apple silicon builds with cgo stream this archive through Apple's
+Compression library in-process. Intel and pure-Go builds use the
+dictionary-bounded XZ reader.
 Both verify the complete decoded TAR size and SHA-256 before publishing the
 private tree. File types, paths, modes and expansion limits use the same
 rooted extractor. Other archive identities use the dictionary-bounded Go reader.

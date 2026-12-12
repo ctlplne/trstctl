@@ -22,6 +22,27 @@ import (
 //go:embed testdata/verified-postgres-fixture.txz
 var verifiedFixtureArchive []byte
 
+func TestVerifiedArchivePlatforms(t *testing.T) {
+	for _, tc := range []struct{ system, arch, entry string }{
+		{"darwin", "amd64", "postgres-darwin-x86_64.txz"},
+		{"darwin", "arm64", "postgres-darwin-arm_64.txz"},
+		{"linux", "amd64", "postgres-linux-x86_64.txz"},
+		{"linux", "arm64", "postgres-linux-arm_64.txz"},
+	} {
+		if !SupportsVerifiedPlatform(tc.system, tc.arch) {
+			t.Errorf("missing verified runtime for %s/%s", tc.system, tc.arch)
+		}
+		strategy := defaultVersionStrategy(DefaultConfig().Version("16.16.0"), tc.system, tc.arch,
+			func() string { return "" }, func() bool { return false })
+		if got := expectedTXZName(strategy); got != tc.entry {
+			t.Errorf("%s/%s selects %q, want %q", tc.system, tc.arch, got, tc.entry)
+		}
+	}
+	if SupportsVerifiedPlatform("windows", "amd64") || SupportsVerifiedPlatform("darwin", "386") {
+		t.Fatal("unexpected support for an unverified platform")
+	}
+}
+
 func verifiedTestConfig(dir string) Config {
 	return DefaultConfig().Version("16.16.0").Port(0).DataPath(filepath.Join(dir, "data")).
 		RuntimePath(filepath.Join(dir, "old-runtime")).BinariesPath(filepath.Join(dir, "old-binaries")).CachePath(filepath.Join(dir, "cache"))

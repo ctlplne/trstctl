@@ -248,7 +248,7 @@ blank stack also enables the agent mTLS gRPC channel for the wizard at
     (`TRSTCTL_NATS_MODE=embedded`, default); the bundled runtime downloads
     once on first use against the provenance pins in
     `deploy/supply-chain/embedded-postgres.json` (`linux-amd64`,
-    `linux-arm64v8`, `darwin-arm64v8`) and fails closed if the host archive
+    `linux-arm64v8`, `darwin-amd64`, `darwin-arm64v8`) and fails closed if the host archive
     is unsupported, unpinned, or hash-mismatched. To use managed datastores,
     set the same env vars the Compose file sets
     (`TRSTCTL_POSTGRES_MODE=external` / `TRSTCTL_POSTGRES_DSN`,

@@ -25,7 +25,8 @@ var bundledPGTxzSHA256 = map[string]string{
 	"linux-amd64": "5249931b61bf525f65bc79c5e108f83393351c40bd9e1a2f7fd0608f1ef553e5",
 	// PostgreSQL 16.16.0, linux/arm64 (zonky names it arm64v8).
 	"linux-arm64v8": "b62bf0b4094df8e6bedb66b7aaaf81526f7f9cec227542ac99ce64ec836be784",
-	// PostgreSQL 16.16.0, darwin/arm64 (zonky names it arm64v8).
+	// PostgreSQL 16.16.0 uses different macOS JARs with the same universal TXZ.
+	"darwin-amd64":   "4b1a2377d4d647bde3ff5581c9d1af48aae3a57f5cd4e00171007555c47bcba3",
 	"darwin-arm64v8": "4b1a2377d4d647bde3ff5581c9d1af48aae3a57f5cd4e00171007555c47bcba3",
 }
 

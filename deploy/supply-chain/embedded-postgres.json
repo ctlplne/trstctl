@@ -36,6 +36,13 @@
       "jarUrl": "https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-linux-arm64v8/16.16.0/embedded-postgres-binaries-linux-arm64v8-16.16.0.jar"
     },
     {
+      "arch": "darwin-amd64",
+      "jar_sha256": "551a49cfc9997905b271bc49e06e5e55f2874e1606d8ff88993700520addab30",
+      "txz_sha256": "4b1a2377d4d647bde3ff5581c9d1af48aae3a57f5cd4e00171007555c47bcba3",
+      "txz_name": "postgres-darwin-x86_64.txz",
+      "jarUrl": "https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-darwin-amd64/16.16.0/embedded-postgres-binaries-darwin-amd64-16.16.0.jar"
+    },
+    {
       "arch": "darwin-arm64v8",
       "jar_sha256": "f8c8cbd962a25a15e918fe094813a9ad48e6c99e0c9e93a1cf98b986cb840dd7",
       "txz_sha256": "4b1a2377d4d647bde3ff5581c9d1af48aae3a57f5cd4e00171007555c47bcba3",

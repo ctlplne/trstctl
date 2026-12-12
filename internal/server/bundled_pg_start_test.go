@@ -171,6 +171,9 @@ func TestBundledPostgresRejectsMismatchedArchiveBeforeCachedInit(t *testing.T) {
 
 func bundledPGTestRoot(t *testing.T) (string, *os.Root) {
 	t.Helper()
+	// Exercise this test's archive even when the caller has an offline cache.
+	t.Setenv("TRSTCTL_BUNDLED_PG_ARCHIVE_DIR", "")
+	t.Setenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT", "")
 	// TempDir creates a private directory with mode 0700.
 	path := t.TempDir()
 	root, err := os.OpenRoot(path)

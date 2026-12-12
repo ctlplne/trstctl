@@ -35,11 +35,11 @@ policy. `scripts/supply-chain/verify-embedded-postgres.sh` enforces it:
    advisories fixed after the pin fail. A Maven wrapper coordinate is not server
    vulnerability coverage by itself.
 
-The manifest currently covers `linux-amd64`, `linux-arm64v8`, and
-`darwin-arm64v8`. Run a non-default architecture with, for example:
+The manifest covers `linux-amd64`, `linux-arm64v8`, `darwin-amd64` and
+`darwin-arm64v8`. To check Intel macOS, run
 
 ```bash
-ARCH=darwin-arm64v8 scripts/supply-chain/verify-embedded-postgres.sh
+ARCH=darwin-amd64 scripts/supply-chain/verify-embedded-postgres.sh
 ```
 
 It is **not** bundled in the shipped distroless image; the bundled eval path

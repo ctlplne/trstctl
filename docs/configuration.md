@@ -85,7 +85,7 @@ lives in **NATS JetStream**). PostgreSQL is the datastore in every deployment mo
     file-backed JetStream). Bundled PostgreSQL is available only for host archives
     with committed runtime pins in `deploy/supply-chain/embedded-postgres.json`
     (summarized in [Supply chain](supply-chain.md)):
-    currently `linux-amd64`, `linux-arm64v8`, and `darwin-arm64v8`. It downloads
+    currently `linux-amd64`, `linux-arm64v8`, `darwin-amd64`, and `darwin-arm64v8`. It downloads
     that pinned PostgreSQL runtime once on first use, verifies the cached archive
     before execution, and fails closed if the host archive is unsupported, unpinned,
     or hash-mismatched. For **production**, use `external` for both:
@@ -144,6 +144,7 @@ On a connected machine, open the release's [PostgreSQL archive manifest](https:/
 | --- | --- | --- |
 | Linux x86-64 | `postgres-linux-x86_64.txz` | `embedded-postgres-binaries-linux-amd64-16.16.0.txz` |
 | Linux ARM64 | `postgres-linux-arm_64.txz` | `embedded-postgres-binaries-linux-arm64v8-16.16.0.txz` |
+| macOS Intel | `postgres-darwin-x86_64.txz` | `embedded-postgres-binaries-darwin-amd64-16.16.0.txz` |
 | macOS Apple silicon | `postgres-darwin-arm_64.txz` | `embedded-postgres-binaries-darwin-arm64v8-16.16.0.txz` |
 
 Copy the verified file to the evaluation machine under the name in the last column. Set `TRSTCTL_BUNDLED_PG_ARCHIVE_DIR` to its containing directory. The service user must be able to traverse that directory and read the file. For a private cache, create a separate directory you own with mode `0700` on an executable filesystem and set `TRSTCTL_BUNDLED_PG_CACHE_ROOT` to it. Start trstctl as that user. The server checks the archive digest before extracting or executing PostgreSQL.

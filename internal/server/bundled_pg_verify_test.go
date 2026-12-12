@@ -219,7 +219,7 @@ func TestUnpinnedArchFailsClosed(t *testing.T) {
 	// branch by checking that an unknown key is absent and that the error path is
 	// taken via a direct lookup. The pure verifier is covered above; here we assert
 	// the policy: every arch we ship must be pinned (no silent unverified run).
-	for _, archKey := range []string{"linux-amd64", "linux-arm64v8", "darwin-arm64v8"} {
+	for _, archKey := range []string{"linux-amd64", "linux-arm64v8", "darwin-amd64", "darwin-arm64v8"} {
 		if _, ok := bundledPGTxzSHA256[archKey]; !ok {
 			t.Errorf("shipped arch %q must have a committed provenance pin (SUPPLY-003)", archKey)
 		}
