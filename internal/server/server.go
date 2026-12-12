@@ -5314,6 +5314,45 @@ func (s *Server) DispatchIssuanceOnce(ctx context.Context) (bool, error) {
 	return s.outbox.DispatchOneScoped(ctx, s.obHandler, scope)
 }
 
+const drainPollInterval = 25 * time.Millisecond
+
+type outboxDrainWorker struct {
+	initialized     bool
+	busy            bool
+	lastN           int
+	quietGeneration uint64
+	wake            uint64
+	idleDelay       time.Duration
+	nextPoll        time.Time
+	err             error
+}
+
+// A long delivery can leave dozens of unrelated workers polling empty queues
+// against the same database pool it needs. Space out only those empty polls.
+// A committed wake, useful work or the final quiet check bypasses the delay.
+func (w outboxDrainWorker) shouldScan(active bool, generation, wake uint64, now time.Time) bool {
+	if !w.initialized || w.lastN != 0 {
+		return true
+	}
+	if !active {
+		return w.quietGeneration != generation
+	}
+	return w.wake != wake || !now.Before(w.nextPoll)
+}
+
+func (w *outboxDrainWorker) finish(n int, err error, generation, wake uint64, now time.Time) {
+	previousDelay := w.idleDelay
+	*w = outboxDrainWorker{
+		initialized: true, lastN: n, quietGeneration: generation, wake: wake, err: err,
+	}
+	if n == 0 {
+		// Keep polling even without a wake. A parent can wait for a child
+		// committed by another family before the parent itself returns.
+		w.idleDelay = min(200*time.Millisecond, max(drainPollInterval, 2*previousDelay))
+		w.nextPoll = now.Add(w.idleDelay)
+	}
+}
+
 // Drain delivers pending outbox entries through the configured handler. Families
 // sweep concurrently during shutdown as well: a slow connector cannot delay the
 // final notification or external-CA sweep until its own family deadline expires.
@@ -5355,19 +5394,12 @@ func (s *Server) Drain(ctx context.Context) error {
 	// to happen to be between queries at the same instant.
 	s.outboxDrainers.Add(1)
 	defer s.outboxDrainers.Add(-1)
-	type drainWorkerState struct {
-		initialized     bool
-		busy            bool
-		lastN           int
-		quietGeneration uint64
-		err             error
-	}
 	drainCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	states := make([]drainWorkerState, 0)
+	states := make([]outboxDrainWorker, 0)
 	for _, family := range outboxDispatchFamilies {
 		for range s.outboxFamilyConcurrency(family) {
-			states = append(states, drainWorkerState{})
+			states = append(states, outboxDrainWorker{})
 		}
 	}
 	var (
@@ -5385,9 +5417,8 @@ func (s *Server) Drain(ctx context.Context) error {
 				defer wg.Done()
 				for drainCtx.Err() == nil {
 					stateMu.Lock()
-					active, generation := s.outboxActivity()
-					previous := states[workerIndex]
-					scan := active || !previous.initialized || previous.lastN != 0 || previous.quietGeneration != generation
+					active, generation, wake := s.outboxActivity()
+					scan := states[workerIndex].shouldScan(active, generation, wake, time.Now())
 					if scan {
 						states[workerIndex].busy = true
 					}
@@ -5397,9 +5428,7 @@ func (s *Server) Drain(ctx context.Context) error {
 						stateMu.Lock()
 						// Use the start generation: the snapshot can predate a
 						// child enqueue committed while this query was running.
-						states[workerIndex] = drainWorkerState{
-							initialized: true, lastN: n, quietGeneration: generation, err: err,
-						}
+						states[workerIndex].finish(n, err, generation, wake, time.Now())
 						stateMu.Unlock()
 						if err != nil {
 							return
@@ -5408,7 +5437,7 @@ func (s *Server) Drain(ctx context.Context) error {
 							continue
 						}
 					}
-					timer := time.NewTimer(25 * time.Millisecond)
+					timer := time.NewTimer(drainPollInterval)
 					select {
 					case <-drainCtx.Done():
 						timer.Stop()
@@ -5430,7 +5459,7 @@ func (s *Server) Drain(ctx context.Context) error {
 			return ctx.Err()
 		case <-ticker.C:
 			stateMu.Lock()
-			active, generation := s.outboxActivity()
+			active, generation, _ := s.outboxActivity()
 			allQuiet := len(states) > 0 && !active
 			var dispatchErr error
 			for _, state := range states {
@@ -5462,7 +5491,7 @@ func (s *Server) Drain(ctx context.Context) error {
 
 // outboxActivity includes live and drain dispatchers, including the two
 // separately admitted event-key outboxes. Either can invalidate an empty scan.
-func (s *Server) outboxActivity() (bool, uint64) {
+func (s *Server) outboxActivity() (bool, uint64, uint64) {
 	active, finished := s.outbox.DeliveryActivity()
 	if keys := s.eventKeyDelivery; keys != nil {
 		preparing, prepared := keys.preparationOutbox.DeliveryActivity()
@@ -5470,7 +5499,8 @@ func (s *Server) outboxActivity() (bool, uint64) {
 		active = active || preparing || destroying
 		finished += prepared + destroyed
 	}
-	return active, finished + s.outboxChanges.Load()
+	wake := s.outboxChanges.Load()
+	return active, finished + wake, wake
 }
 
 // backgroundOutboxActive observes dispatch jobs submitted to the bounded live

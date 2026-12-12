@@ -52,6 +52,44 @@ func (s *staggeredOutboxClaims) TraceQueryStart(ctx context.Context, _ *pgx.Conn
 
 func (*staggeredOutboxClaims) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+func TestOutboxDrainBacksOffOnlyRepeatedEmptyPolls(t *testing.T) {
+	var worker outboxDrainWorker
+	now := time.Unix(1, 0)
+	const wake = 3
+	if !worker.shouldScan(false, 0, wake, now) {
+		t.Fatal("a fresh worker must sweep even when no delivery is active")
+	}
+	for i, delay := range []time.Duration{25, 50, 100, 200, 200} {
+		generation := uint64(i + 1)
+		worker.finish(0, nil, generation, wake, now)
+		now = now.Add(delay * time.Millisecond)
+		early := now.Add(-time.Nanosecond)
+		if worker.shouldScan(true, generation+1, wake, early) {
+			t.Fatalf("empty poll %d restarted on an unrelated completion before %dms", i, delay)
+		}
+		if !worker.shouldScan(true, generation+1, wake, now) {
+			t.Fatalf("poll %d would strand a child while the parent waits", i)
+		}
+		if !worker.shouldScan(true, generation+1, wake+1, early) {
+			t.Fatal("a committed wake must interrupt idle polling")
+		}
+		if !worker.shouldScan(false, generation+1, wake, early) {
+			t.Fatal("the last delivery must invalidate the old quiet scan immediately")
+		}
+		if worker.shouldScan(false, generation, wake, now) {
+			t.Fatal("a valid quiet scan must survive the polling deadline")
+		}
+	}
+	worker.finish(1, nil, 9, wake, now)
+	if !worker.shouldScan(true, 9, wake, now) {
+		t.Fatal("a worker that delivered must immediately check for more work")
+	}
+	worker.finish(0, nil, 9, wake, now)
+	if !worker.shouldScan(true, 9, wake, now.Add(25*time.Millisecond)) {
+		t.Fatal("a successful delivery must reset the empty poll delay")
+	}
+}
+
 func TestOutboxDrainFinishesWithStaggeredEmptyQueries(t *testing.T) {
 	tracer := &staggeredOutboxClaims{lane: make(chan struct{}, 1)}
 	st := newServerTestStore(t, store.WithQueryTracer(tracer))
