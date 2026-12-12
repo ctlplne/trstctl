@@ -71,7 +71,7 @@ func (t *applicationTickets) Queue(ctx context.Context, tenantID, key string, se
 	if strings.TrimSpace(key) == "" || !sel.Valid() {
 		return out, cbom.ErrTicketChanged
 	}
-	_, update, err := api.CurrentTicketUpdate(ctx, t.server.store, tenantID, sel)
+	_, update, err := t.server.api.CurrentTicketUpdate(ctx, tenantID, sel)
 	if err != nil {
 		return out, err
 	}
@@ -214,7 +214,7 @@ func (t *applicationTickets) Deliver(ctx context.Context, msg orchestrator.Messa
 	if found, err := t.result(ctx, tenantID, cmd, &api.ApplicationTicketStatus{}, true); err != nil || found {
 		return err
 	}
-	cat, update, err := api.CurrentTicketUpdate(ctx, t.server.store, tenantID, cmd.Selection)
+	cat, update, err := t.server.api.CurrentTicketUpdate(ctx, tenantID, cmd.Selection)
 	if errors.Is(err, cbom.ErrTicketChanged) {
 		return t.server.orch.StopApplicationTicket(ctx, tenantID, cmd.ID, "superseded")
 	}

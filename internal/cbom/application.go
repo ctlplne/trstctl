@@ -31,6 +31,7 @@ type ReviewedBackend struct {
 	Name            string `json:"name"`
 	Revision        string `json:"revision"`
 	Address         string `json:"address"`
+	ServerName      string `json:"server_name,omitempty"`
 }
 
 // ApplicationVerification is a point-in-time claim about live service.

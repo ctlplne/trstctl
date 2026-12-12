@@ -70,6 +70,9 @@ type Result struct {
 // Cohort is the set of clients a pilot wave targeted.
 type Cohort struct {
 	Name string
+	// EndpointProbes identifies a relay testing servers by fingerprint.
+	// That evidence alone cannot identify client versions or algorithms.
+	EndpointProbes bool `json:"-"`
 	// Targeted is who the wave was SUPPOSED to reach. Kept separate from the
 	// results so a wave that silently reached fewer clients than intended
 	// cannot pass as complete.
@@ -148,6 +151,10 @@ func Assess(c Cohort) Verdict {
 
 	if v.Rejected > 0 {
 		v.Halt = true
+		if c.EndpointProbes {
+			v.Summary = fmt.Sprintf("HALT. The relay recorded a refusal or a different certificate on %d of %d listeners.", v.Rejected, len(c.Targeted))
+			return v
+		}
 		v.Summary = fmt.Sprintf(
 			"HALT: %d of %d targeted clients REFUSED the PQ leaf. A rollout would break "+
 				"connections that work today, and one refusal is the signal this canary exists to "+
@@ -156,6 +163,10 @@ func Assess(c Cohort) Verdict {
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
+		if c.EndpointProbes {
+			v.Summary = fmt.Sprintf("NOT READY. The relay has no result for %s.", strings.Join(missing, ", "))
+			return v
+		}
 		v.Summary = fmt.Sprintf(
 			"NOT READY: %d of %d targeted clients were never handshaked (%s). Silence is not "+
 				"compatibility — a wave that reached fewer clients than it targeted must not "+
@@ -164,6 +175,10 @@ func Assess(c Cohort) Verdict {
 		return v
 	}
 	if v.Unreachable > 0 {
+		if c.EndpointProbes {
+			v.Summary = fmt.Sprintf("NOT READY. The relay could not reach %d of %d listeners.", v.Unreachable, len(c.Targeted))
+			return v
+		}
 		v.Summary = fmt.Sprintf(
 			"NOT READY: %d of %d clients were unreachable. That is not a rejection and not a "+
 				"success — it says nothing about PQ compatibility, so it cannot be netted out of "+
@@ -171,6 +186,10 @@ func Assess(c Cohort) Verdict {
 		return v
 	}
 	if v.Negotiated == 0 {
+		if c.EndpointProbes {
+			v.Summary = "NOT READY. The relay verified no listeners."
+			return v
+		}
 		v.Summary = "NOT READY: nothing negotiated. A cohort that demonstrated nothing is not " +
 			"evidence of readiness, however few failures it recorded."
 		return v
@@ -179,6 +198,10 @@ func Assess(c Cohort) Verdict {
 		return assessObservedTraffic(c, byClient, v)
 	}
 	v.Ready = true
+	if c.EndpointProbes {
+		v.Summary = fmt.Sprintf("Ready. The relay verified the expected certificate on all %d listeners.", v.Negotiated)
+		return v
+	}
 	v.Summary = fmt.Sprintf(
 		"Ready: all %d targeted clients negotiated the PQ leaf.", v.Negotiated)
 	return v
@@ -201,6 +224,10 @@ func assessObservedTraffic(c Cohort, byClient map[string]Result, v Verdict) Verd
 	v.AwaitingTraffic, v.Unobserved = len(awaiting), len(unobserved)
 	if len(unobserved) > 0 {
 		sort.Strings(unobserved)
+		if c.EndpointProbes {
+			v.Summary = fmt.Sprintf("NOT READY. After the relay check, the observation window ended without traffic at %s.", strings.Join(unobserved, ", "))
+			return v
+		}
 		v.Summary = fmt.Sprintf(
 			"NOT READY: %d of %d targeted clients negotiated the PQ leaf, but no real client was "+
 				"observed connecting at %s within the observed-traffic window. The probe is one "+
@@ -210,6 +237,10 @@ func assessObservedTraffic(c Cohort, byClient map[string]Result, v Verdict) Verd
 	}
 	if len(awaiting) > 0 {
 		sort.Strings(awaiting)
+		if c.EndpointProbes {
+			v.Summary = fmt.Sprintf("AWAITING TRAFFIC. The relay check passed. Waiting for observed connections at %s.", strings.Join(awaiting, ", "))
+			return v
+		}
 		v.Summary = fmt.Sprintf(
 			"AWAITING TRAFFIC: %d of %d targeted clients negotiated the PQ leaf; waiting for an "+
 				"observer to see real clients connect at %s.",
@@ -217,6 +248,10 @@ func assessObservedTraffic(c Cohort, byClient map[string]Result, v Verdict) Verd
 		return v
 	}
 	v.Ready = true
+	if c.EndpointProbes {
+		v.Summary = fmt.Sprintf("Ready. The relay verified the expected certificate on all %d listeners. Observers reported traffic on each one.", v.Negotiated)
+		return v
+	}
 	v.Summary = fmt.Sprintf(
 		"Ready: all %d targeted clients negotiated the PQ leaf, and real clients were observed "+
 			"connecting at each.", v.Negotiated)

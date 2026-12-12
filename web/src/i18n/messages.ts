@@ -568,6 +568,79 @@ export const messages = {
     defaultMessage: "Client compatibility has not been assessed. List client versions in the service inventory to track their results.",
     description: "Supplied application client test records.",
   },
+  "posture.appPilot.pilot_missing": {
+    defaultMessage: "The reviewed pilot is missing. Check the pilot ID in this tenant.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_scope_changed": {
+    defaultMessage: "The pilot covers a different certificate or listener. Check the address, server name and target list.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_issuer_unconfirmed": {
+    defaultMessage: "The issuing authority could not be confirmed for this certificate. Check its issuance record.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_running": {
+    defaultMessage: "The pilot is waiting for probes or traffic. Refresh the review after the final wave.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_incomplete": {
+    defaultMessage: "The pilot has incomplete evidence. Review the remaining listeners.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_signature_unconfirmed": {
+    defaultMessage: "The pilot signature or evidence did not match. Check the trusted key and use a report that binds the listener details.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_stale": {
+    defaultMessage: "The pilot observations fall outside this review. Repeat the pilot with the current certificate.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_listener_unconfirmed": {
+    defaultMessage: "The independent listener check is missing or no longer matches.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_probe_unconfirmed": {
+    defaultMessage: "The relay did not confirm the expected certificate. Review the handshake result.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_traffic_unconfirmed": {
+    defaultMessage: "A distinct traffic observation is missing for this listener. Check the observer and its address mapping.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_needs_readback": {
+    defaultMessage: "Wait for a new listener check after the pilot report is signed.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_halted": {
+    defaultMessage: "The pilot stopped. Review the failing wave before continuing.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.pilot_added": { defaultMessage: "Compatibility pilot added", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.pilot_removed": { defaultMessage: "Compatibility pilot removed", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.pilot_changed": { defaultMessage: "Pilot, issuer or trusted key changed", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.heading": { defaultMessage: "Compatibility pilot", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.signed": { defaultMessage: "Pilot signature verified", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.unconfirmed": { defaultMessage: "Pilot signature unconfirmed", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.confirmed": { defaultMessage: "Pilot evidence confirmed", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.total": {
+    defaultMessage: "Listeners with confirmed pilot evidence · {count} of {total}",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.hint": {
+    defaultMessage: "A relay checks the certificate. Observed traffic shows that someone connected. Check named client results separately.",
+    description: "Application compatibility pilot evidence.",
+  },
+  "posture.appPilot.expected": { defaultMessage: "Expected issuer", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.actual": { defaultMessage: "Certificate issuer", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.relay": { defaultMessage: "Relay result", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.traffic": { defaultMessage: "Observed traffic", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.unknown": { defaultMessage: "Unknown", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.negotiated": { defaultMessage: "Handshake succeeded", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.unreachable": { defaultMessage: "Listener unreachable", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.rejected": { defaultMessage: "Handshake rejected", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.observed": { defaultMessage: "Connection observed", description: "Application compatibility pilot evidence." },
+  "posture.appPilot.unobserved": { defaultMessage: "No connection observed", description: "Application compatibility pilot evidence." },
   "posture.clients.title": { defaultMessage: "Client compatibility", description: "Supplied application client test records." },
   "posture.clients.summary": {
     defaultMessage: "Supplied client results confirm {count} of {total} planned connections.",

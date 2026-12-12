@@ -2197,6 +2197,7 @@ ApplicationEstateIdentity = TypedDict(
         'name': str,
         'owner': dict[str, Any],
         'owner_name': str,
+        'pilot': dict[str, Any],
         'predecessor': dict[str, Any],
         'status': str,
         'tenant_id': str,

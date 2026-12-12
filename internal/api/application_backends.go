@@ -82,7 +82,7 @@ func evaluateApplication(now time.Time, tenantID, bound string, review store.App
 	change := cbom.ApplicationChange{TenantID: tenantID, ReviewID: review.ReviewID, Direction: "replace", StartedAt: review.ReviewedAt}
 	included := bound == ""
 	for _, member := range members {
-		change.Backends = append(change.Backends, cbom.ReviewedBackend{TargetID: member.TargetID, Name: member.Name, Address: strings.TrimSpace(member.Address), Revision: member.Revision, RevisionChanged: !member.Current})
+		change.Backends = append(change.Backends, cbom.ReviewedBackend{TargetID: member.TargetID, Name: member.Name, Address: strings.TrimSpace(member.Address), ServerName: strings.TrimSpace(member.ServerName), Revision: member.Revision, RevisionChanged: !member.Current})
 		included = included || member.TargetID == bound
 	}
 	if hasActive && included {
@@ -115,7 +115,7 @@ func evaluateApplication(now time.Time, tenantID, bound string, review store.App
 
 func applicationVerificationSchema() *Schema {
 	member := object(map[string]*Schema{
-		"target_id": uuid(), "name": str(), "address": str(), "revision": str(), "revision_changed": {Type: "boolean"},
+		"target_id": uuid(), "name": str(), "address": str(), "server_name": str(), "revision": str(), "revision_changed": {Type: "boolean"},
 		"observed_fingerprint": str(), "checked_at": timestamp(), "agent": str(), "evidence_digest": str(), "state": str(), "next_action": str(),
 	}, "target_id", "name", "address", "revision", "state")
 	return object(map[string]*Schema{

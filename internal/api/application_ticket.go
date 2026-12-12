@@ -11,7 +11,6 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/cbom"
-	"trstctl.com/trstctl/internal/store"
 )
 
 type ApplicationTicketStatus struct {
@@ -35,10 +34,10 @@ func WithApplicationTickets(t ApplicationTickets) Option {
 
 // CurrentTicketUpdate is shared by admission and delivery. The selected
 // action has to follow from the live comparison at both points in time.
-func CurrentTicketUpdate(ctx context.Context, db *store.Store, tenantID string, selection cbom.TicketSelection) (cbom.ApplicationCatalog, cbom.TicketUpdate, error) {
+func (a *API) CurrentTicketUpdate(ctx context.Context, tenantID string, selection cbom.TicketSelection) (cbom.ApplicationCatalog, cbom.TicketUpdate, error) {
 	var cat cbom.ApplicationCatalog
 	var update cbom.TicketUpdate
-	facts, h, err := db.ApplicationEstate(ctx, tenantID, selection.ApplicationID, "")
+	facts, h, err := a.store.ApplicationEstateWithPilots(ctx, tenantID, selection.ApplicationID, "", applicationPilots(cat, false))
 	if err != nil {
 		return cat, update, err
 	}
@@ -52,7 +51,7 @@ func CurrentTicketUpdate(ctx context.Context, db *store.Store, tenantID string, 
 	bill := cbom.NewApplicationBill(tenantID)
 	readings := make([]cbom.ApplicationReading, 0, len(facts))
 	for i := range facts {
-		item, err := e.readIdentity(&facts[i], bill)
+		item, err := a.readApplicationIdentity(ctx, e, &facts[i], bill)
 		if err != nil {
 			return cat, update, err
 		}

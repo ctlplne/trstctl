@@ -42,6 +42,7 @@ type CatalogService struct {
 }
 
 type CatalogCertificate struct {
+	Pilot         *PilotPlan      `json:"pilot,omitempty"`
 	Clients       []string        `json:"clients,omitempty"`
 	ClientReports []ClientReport  `json:"client_reports,omitempty"`
 	IdentityID    string          `json:"identity_id"`
@@ -59,6 +60,7 @@ type CatalogTarget struct {
 // ApplicationReading is the subset needed from a signed application bill.
 // The caller must verify each export with the separately trusted audit key.
 type ApplicationReading struct {
+	Pilot        *PilotEvidence           `json:"pilot,omitempty"`
 	Status       string                   `json:"status,omitempty"`
 	Version      int                      `json:"version"`
 	TenantID     string                   `json:"tenant_id"`
@@ -103,6 +105,7 @@ type CatalogComparison struct {
 }
 
 type ServiceCoverage struct {
+	PilotChecks     []PilotCheck      `json:"pilot_checks,omitempty"`
 	ClientChecks    []ClientCheck     `json:"client_checks,omitempty"`
 	Dependencies    []DependencyCheck `json:"dependencies,omitempty"`
 	Change          *ChangeCheck      `json:"change,omitempty"`
@@ -153,6 +156,7 @@ func (cat ApplicationCatalog) validate() (string, error) {
 	tickets := map[[2]string]bool{}
 	remaining := MaxClientChecks
 	receipts := map[string]bool{}
+	pilots := map[string]bool{}
 	for _, s := range cat.Services {
 		if err := s.validateChange(tickets); err != nil {
 			return "", err
@@ -193,6 +197,9 @@ func (cat ApplicationCatalog) validate() (string, error) {
 					return "", fmt.Errorf("identity %q needs distinct target IDs and their revisions", c.IdentityID)
 				}
 				targets[b.TargetID] = true
+			}
+			if err := c.validatePilot(pilots); err != nil {
+				return "", err
 			}
 			if err := c.validateClients(targets, receipts, &remaining); err != nil {
 				return "", err
@@ -251,7 +258,7 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 		}
 		var deliveries []time.Time
 		var checked map[[2]string]BackendVerification
-		if svc.Trace != nil || svc.hasClients() {
+		if svc.Trace != nil || svc.hasClients() || svc.hasPilot() {
 			checked = make(map[[2]string]BackendVerification)
 		}
 		for _, cert := range svc.Certificates {
@@ -271,6 +278,9 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 					deliveries = append(deliveries, report.Destination.At)
 				}
 				coverage.VerifiedTargets += compareTargets(now, cat.ObservedAt, cert, *report.Verification, goal, gap, checked)
+			}
+			if cert.Pilot != nil {
+				coverage.PilotChecks = append(coverage.PilotChecks, cat.assessPilot(now, started, cert, report.Pilot, checked, gap))
 			}
 			if len(cert.Clients) != 0 {
 				coverage.ClientChecks = append(coverage.ClientChecks, cat.assessClients(now, started, svc, cert, checked, &out))

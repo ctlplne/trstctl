@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/pqc/compatlab"
@@ -486,7 +487,7 @@ func pqcPilotTimeout(store.PQCPilot) int { return 0 }
 // pqcPilotCohort accumulates every wave through the given one: the verdict is
 // over everything probed so far, so a canary refusal colors every later wave.
 func pqcPilotCohort(pilot store.PQCPilot, through int, latest []projections.PQCPilotResult) compatlab.Cohort {
-	cohort := compatlab.Cohort{Name: pilot.Name, RequireObservedTraffic: pilot.RequireObservedTraffic}
+	cohort := compatlab.Cohort{Name: pilot.Name, EndpointProbes: true, RequireObservedTraffic: pilot.RequireObservedTraffic}
 	for i := 0; i < through && i < len(pilot.Waves); i++ {
 		w := pilot.Waves[i]
 		for _, target := range w.Targets {
@@ -522,10 +523,10 @@ func (o *Orchestrator) signPQCPilotReport(ctx context.Context, tenantID string, 
 	if o.pqcPilotReportSigner == nil || pilot.SignedReport != "" {
 		return nil
 	}
-	cohort := pqcPilotCohort(pilot, len(pilot.Waves), nil)
-	// Waves that never ran are absent from the results and therefore counted
-	// as not attempted by the verdict, which is what a halt means.
-	report, err := compatlab.BuildReport(tenantID, pilot.AuthorityID, cohort, time.Now().UTC().Unix())
+	if pilot.TenantID != tenantID {
+		return errors.New("pilot signing tenant mismatch")
+	}
+	report, err := cbom.SnapshotPilot(pilot).Report(time.Now().UTC().Unix())
 	if err != nil {
 		return err
 	}

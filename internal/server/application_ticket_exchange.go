@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"time"
 
-	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -85,7 +84,7 @@ func (t *applicationTickets) exchange(ctx context.Context, b config.ApplicationT
 	}
 	// The remote read can take seconds. A changed review or a recovered
 	// listener can make the requested action obsolete in that time.
-	if _, _, err := api.CurrentTicketUpdate(ctx, t.server.store, u.TenantID, u.TicketSelection); err != nil {
+	if _, _, err := t.server.api.CurrentTicketUpdate(ctx, u.TenantID, u.TicketSelection); err != nil {
 		if errors.Is(err, cbom.ErrTicketChanged) {
 			return zero, errTicketSuperseded
 		}

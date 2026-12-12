@@ -19,10 +19,12 @@ import { TicketSync } from "./TicketSync";
 import { ServiceChange, changeReasons } from "./ServiceChange";
 import { CatalogReview } from "./CatalogReview";
 import { ServiceAssets, assetReasons } from "./ServiceAssets";
+import { ServicePilot, pilotReasons } from "./ServicePilot";
 import { ServiceClients, clientReasons } from "./ServiceClients";
 import { ServiceTrace, traceReasons } from "./ServiceTrace";
 
 const reasons = {
+  ...pilotReasons,
   ...clientReasons,
   ...traceReasons,
   ...changeReasons,
@@ -270,6 +272,7 @@ function Coverage({
                   open={open}
                 />
               )}
+              <ServicePilot checks={s.pilot_checks ?? []} />
               <ServiceClients checks={s.client_checks ?? []} />
               <ServiceAssets checks={s.asset_checks ?? []} />
               {s.trace ? <ServiceTrace value={s.trace} /> : <p className="text-caption text-muted-foreground">{t("posture.trace.absent")}</p>}

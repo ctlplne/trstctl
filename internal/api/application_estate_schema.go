@@ -45,7 +45,24 @@ func applicationEstateSchemas() map[string]*Schema {
 	clientCheck := object(map[string]*Schema{
 		"identity_id": str(), "scope_digest": str(), "expected": n, "accepted": n, "results": array(clientResult, cbom.MaxClientChecks),
 	}, "identity_id", "scope_digest", "expected", "accepted", "results")
+	pilotPlan := object(map[string]*Schema{"id": uuid(), "authority_id": str(), "key_digest": str()}, "id", "authority_id", "key_digest")
+	pilotWave := object(map[string]*Schema{
+		"index": n, "name": str(), "status": str(), "targets": array(ref("PQCPilotTarget"), 64), "results": array(ref("PQCPilotResult"), 64),
+	}, "index", "name", "status", "targets")
+	pilotSnapshot := object(map[string]*Schema{
+		"id": uuid(), "tenant_id": uuid(), "authority_id": str(), "name": str(), "status": str(),
+		"created_at": timestamp(), "require_observed_traffic": flag, "waves": array(pilotWave, 16),
+	}, "id", "tenant_id", "authority_id", "name", "status", "created_at", "require_observed_traffic", "waves")
+	pilotEvidence := object(map[string]*Schema{"issuer": str(), "observation": pilotSnapshot, "signed_report": str()}, "observation")
+	pilotEndpoint := object(map[string]*Schema{
+		"target_id": str(), "state": str(), "relay": str(), "traffic": str(), "finding_id": str(), "last_seen": timestamp(),
+	}, "target_id", "state")
+	pilotCheck := object(map[string]*Schema{
+		"identity_id": str(), "id": uuid(), "authority_id": str(), "issuer": str(), "state": str(), "signature_verified": flag,
+		"expected": n, "confirmed": n, "results": array(pilotEndpoint, store.MaxApplicationBackends),
+	}, "identity_id", "id", "authority_id", "state", "signature_verified", "expected", "confirmed")
 	certificate := object(map[string]*Schema{
+		"pilot":       pilotPlan,
 		"identity_id": str(), "review_id": str(), "direction": {Type: "string", Enum: []string{"replace", "rollback"}}, "fingerprint": str(),
 		"targets": array(target, store.MaxApplicationBackends),
 		"clients": array(str(), cbom.MaxClientsPerCertificate), "client_reports": array(clientReport, cbom.MaxClientChecks),
@@ -83,10 +100,12 @@ func applicationEstateSchemas() map[string]*Schema {
 		"target_id": str(), "revision": str(), "enabled": flag, "last_delivery_fingerprint": str(), "last_delivery_status": str(), "last_delivery_at": timestamp(),
 	}, "target_id", "revision", "enabled", "last_delivery_fingerprint", "last_delivery_status", "last_delivery_at")
 	identity := object(map[string]*Schema{
+		"pilot":   pilotEvidence,
 		"version": n, "tenant_id": uuid(), "identity_id": uuid(), "name": str(), "owner_name": str(), "status": str(), "generated_at": timestamp(),
 		"owner": owner, "current": leaf, "predecessor": leaf, "destination": destination, "backend_verification": applicationVerificationSchema(),
 	}, "version", "tenant_id", "identity_id", "name", "status", "generated_at", "owner", "owner_name")
 	coverage := object(map[string]*Schema{
+		"pilot_checks": array(pilotCheck, store.MaxApplicationIdentities),
 		"dependencies": array(linkedService, cbom.MaxServiceDependencies), "change": check,
 		"client_checks": array(clientCheck, store.MaxApplicationIdentities),
 		"asset_checks":  entries(assetCheck),

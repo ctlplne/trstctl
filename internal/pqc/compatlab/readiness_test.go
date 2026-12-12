@@ -112,3 +112,38 @@ func TestARejectionOutranksAnIncompleteCohort(t *testing.T) {
 			"urgent fact and must lead")
 	}
 }
+
+func TestEndpointPilotDescribesOnlyObservedFacts(t *testing.T) {
+	for _, tc := range []struct {
+		want           string
+		outcome        Outcome
+		requireTraffic bool
+		traffic        string
+	}{
+		{"no result for west", "", false, ""},
+		{"different certificate", OutcomeRejected, false, ""},
+		{"could not reach", OutcomeUnreachable, false, ""},
+		{"expected certificate", OutcomeNegotiated, false, ""},
+		{"Waiting for observed connections at west", OutcomeNegotiated, true, ""},
+		{"ended without traffic at west", OutcomeNegotiated, true, TrafficUnobserved},
+		{"Observers reported traffic", OutcomeNegotiated, true, TrafficObserved},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			c := cohort([]string{"west"})
+			if tc.outcome != "" {
+				c.Results = []Result{{ClientID: "west", Outcome: tc.outcome, Traffic: tc.traffic}}
+			}
+			c.RequireObservedTraffic = tc.requireTraffic
+			lab := Assess(c)
+			c.EndpointProbes = true
+			relay := Assess(c)
+			if !strings.Contains(relay.Summary, tc.want) || !strings.Contains(relay.Summary, "relay") || strings.Contains(relay.Summary, "clients") || strings.Contains(relay.Summary, "PQ leaf") {
+				t.Fatalf("relay evidence overstated or unclear: %s", relay.Summary)
+			}
+			lab.Summary, relay.Summary = "", ""
+			if lab != relay {
+				t.Fatalf("the wording changed the decision: lab %+v relay %+v", lab, relay)
+			}
+		})
+	}
+}

@@ -8301,6 +8301,26 @@
                       "identity_id": {
                         "type": "string"
                       },
+                      "pilot": {
+                        "properties": {
+                          "authority_id": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          "key_digest": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "authority_id",
+                          "key_digest"
+                        ],
+                        "type": "object"
+                      },
                       "review_id": {
                         "type": "string"
                       },
@@ -9174,6 +9194,81 @@
                 "owner_id": {
                   "type": "string"
                 },
+                "pilot_checks": {
+                  "items": {
+                    "properties": {
+                      "authority_id": {
+                        "type": "string"
+                      },
+                      "confirmed": {
+                        "type": "integer"
+                      },
+                      "expected": {
+                        "type": "integer"
+                      },
+                      "id": {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      "identity_id": {
+                        "type": "string"
+                      },
+                      "issuer": {
+                        "type": "string"
+                      },
+                      "results": {
+                        "items": {
+                          "properties": {
+                            "finding_id": {
+                              "type": "string"
+                            },
+                            "last_seen": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "relay": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string"
+                            },
+                            "target_id": {
+                              "type": "string"
+                            },
+                            "traffic": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target_id",
+                            "state"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 100,
+                        "type": "array"
+                      },
+                      "signature_verified": {
+                        "type": "boolean"
+                      },
+                      "state": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "identity_id",
+                      "id",
+                      "authority_id",
+                      "state",
+                      "signature_verified",
+                      "expected",
+                      "confirmed"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 250,
+                  "type": "array"
+                },
                 "service": {
                   "type": "string"
                 },
@@ -9559,6 +9654,9 @@
                     "revision_changed": {
                       "type": "boolean"
                     },
+                    "server_name": {
+                      "type": "string"
+                    },
                     "state": {
                       "type": "string"
                     },
@@ -9753,6 +9851,97 @@
           },
           "owner_name": {
             "type": "string"
+          },
+          "pilot": {
+            "properties": {
+              "issuer": {
+                "type": "string"
+              },
+              "observation": {
+                "properties": {
+                  "authority_id": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "require_observed_traffic": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "tenant_id": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "waves": {
+                    "items": {
+                      "properties": {
+                        "index": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "results": {
+                          "items": {
+                            "$ref": "#/components/schemas/PQCPilotResult"
+                          },
+                          "maxItems": 64,
+                          "type": "array"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "targets": {
+                          "items": {
+                            "$ref": "#/components/schemas/PQCPilotTarget"
+                          },
+                          "maxItems": 64,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "index",
+                        "name",
+                        "status",
+                        "targets"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 16,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "id",
+                  "tenant_id",
+                  "authority_id",
+                  "name",
+                  "status",
+                  "created_at",
+                  "require_observed_traffic",
+                  "waves"
+                ],
+                "type": "object"
+              },
+              "signed_report": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation"
+            ],
+            "type": "object"
           },
           "predecessor": {
             "properties": {
@@ -32308,6 +32497,9 @@
                     },
                     "revision_changed": {
                       "type": "boolean"
+                    },
+                    "server_name": {
+                      "type": "string"
                     },
                     "state": {
                       "type": "string"

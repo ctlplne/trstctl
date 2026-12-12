@@ -4,6 +4,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -53,11 +54,13 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var applicationDeps Deps
 	network := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork}, []string{relay.KindEndpointVerify, "connector.deploy", "connector.rollback"}, withIsolatedTenant, func(d *Deps) {
 		d.LifecycleRenewBefore = 31 * 24 * time.Hour
 		d.EndpointVerificationInterval = time.Second
 		d.AuditSigningKey = signer
 		d.ConnectorRegistry = registry
+		applicationDeps = *d
 	})
 	h := network.servedHarness
 	sealed, err := h.srv.sealTenantSecretForTest(ctx, h.tenant, "connectors/gcp/orders", []byte(t.Name()))
@@ -221,7 +224,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		}
 		earlier = &capture
 	}
-	check := func(want string, count int, state string) {
+	refreshThree := func() {
 		t.Helper()
 		// Transcript times have second precision. A new observation must
 		// unambiguously follow the receipt it is verifying.
@@ -234,6 +237,10 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		if err != nil || n != 1 || channel.lastOutcome != relay.OutcomeExecuted || !channel.lastAccepted || channel.lastReportErr != nil {
 			t.Fatalf("relay jobs=%d outcome=%q accepted=%t err=%v report=%v", n, channel.lastOutcome, channel.lastAccepted, err, channel.lastReportErr)
 		}
+	}
+	check := func(want string, count int, state string) {
+		t.Helper()
+		refreshThree()
 		// These extra TLS handshakes are an independent comparison only.
 		// The application view must rely on the signed report above.
 		observed := make(map[string]string)
@@ -280,6 +287,19 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	}
 	backends[1].serve(after)
 	check(next.Fingerprint, 2, "open")
+	// Read the saved decision first. Scheduling a fresh sweep before
+	// this check could hide a restart that discarded the partial rollout.
+	restartApplicationControlPlane(t, network, applicationDeps)
+	partial := readScope().Comparison.Services[0]
+	if partial.State != "open" || partial.ExpectedTargets != 3 || partial.VerifiedTargets != 2 {
+		t.Fatalf("lost partial deployment across restart: %+v", partial)
+	}
+	if current := active(); current.ID != next.ID || current.Fingerprint != next.Fingerprint {
+		t.Fatal("partial rollout restart changed the issued certificate")
+	}
+	bound(next.Fingerprint)
+	check(next.Fingerprint, 2, "open")
+	t.Log("the same issued certificate, controller assignment and 2/3 open review survived an API and relay channel restart")
 	backends[2].serve(after)
 	check(next.Fingerprint, 3, "verified")
 	backends[2].serve(before)
@@ -610,6 +630,54 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	check(old.Fingerprint, 3, "rolled_back")
 	confirmCase("none")
 	t.Log("same ticket survived reassignment, drift reopened it and three new listener observations confirmed recovery")
+
+	// The same rollback must also pass the reviewed canary. A completed
+	// client list alone cannot close the ticket while the pilot is pending.
+	pilot, finishPilot := startApplicationPilot(t, network, name, *tested, backends)
+	tested.Pilot = pilot
+	previewPilot := readEstate(t, h, tok, &catalog).Comparison.Services[0]
+	if len(previewPilot.PilotChecks) != 1 || previewPilot.PilotChecks[0].State != "pilot_running" || previewPilot.Change.ScopeSHA256 == firstCase.ScopeSHA256 {
+		t.Fatalf("new pilot did not bind to the change: %+v", previewPilot.PilotChecks)
+	}
+	planned = previewPilot.ClientChecks[0]
+	processTime = time.Now().UTC()
+	for i := range planned.Results {
+		supply(i, "accepted")
+	}
+	casePlan.Report.Revision = "3"
+	casePlan.Report.ReportedAt = processTime
+	casePlan.Report.Approval = &cbom.ChangeDecision{ID: "decision-43", By: "ops-board", Decision: "approved", At: stamp.Add(-time.Hour), ScopeSHA256: previewPilot.Change.ScopeSHA256}
+	catalog.Revision = "orders-pilot"
+	saveScope()
+	selection := cbom.TicketSelection{ApplicationID: catalog.ApplicationID, ReviewID: activeReview, CaseID: previewPilot.Change.CaseID, ScopeDigest: previewPilot.Change.ScopeSHA256, Action: "reopen"}
+	finishPilot(func() {
+		restartApplicationControlPlane(t, network, applicationDeps)
+		current := readScope().Comparison.Services[0]
+		if current.State != "open" || current.Change == nil || current.Change.Action != "reopen" || len(current.PilotChecks) != 1 || current.PilotChecks[0].State != "pilot_running" {
+			t.Fatalf("interrupted pilot was lost: %+v", current.PilotChecks)
+		}
+		if _, update, err := h.srv.api.CurrentTicketUpdate(ctx, h.tenant, selection); err != nil || update.TicketSelection != selection {
+			t.Fatalf("ticket worker lost pending pilot: %v", err)
+		}
+		checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "open", clientReceipts...)
+		t.Log("resumed same review and open ticket after restarting API and relay channel during canary traffic wait")
+	})
+	pending := readScope().Comparison.Services[0]
+	if pending.State != "open" || pending.Change.Action != "reopen" || !pending.PilotChecks[0].SignatureVerified {
+		t.Fatalf("change closed without fresh listener evidence: %+v", pending.PilotChecks)
+	}
+	checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "open", clientReceipts...)
+	refreshThree()
+	complete := readScope().Comparison
+	result := complete.Services[0]
+	if complete.State != "rolled_back" || result.ClientChecks[0].Accepted != 6 || result.Change.Action != "none" || result.PilotChecks[0].Confirmed != 3 || !result.PilotChecks[0].SignatureVerified {
+		t.Fatalf("verified pilot missing in restored application: %+v %+v", result.PilotChecks, complete.Gaps)
+	}
+	checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "rolled_back", clientReceipts...)
+	if _, _, err := h.srv.api.CurrentTicketUpdate(ctx, h.tenant, selection); !errors.Is(err, cbom.ErrTicketChanged) {
+		t.Fatalf("ticket worker accepted an obsolete reopen after recovery: %v", err)
+	}
+	t.Log("signed pilot, selected issuer, three traffic observations and six named client receipts required a fresh independent listener check")
 
 	// After a membership change, historical relay rows must not put the
 	// removed listener back into future sweeps or satisfy the new review.

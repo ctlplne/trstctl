@@ -44,6 +44,9 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 			out = append(out, edit)
 		}
 		record("identity", "", c.Fingerprint)
+		if c.Pilot != nil {
+			record("pilot", "", c.Pilot.digest())
+		}
 		if len(c.Clients) > 0 {
 			record("clients", "", c.clientListDigest())
 		}
@@ -90,6 +93,9 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 			if !ok {
 				membership(k, c, true)
 				continue
+			}
+			if left, right := p.Pilot.digest(), c.Pilot.digest(); left != right {
+				change("pilot_changed", id, "", left, right)
 			}
 			if left, right := p.clientListDigest(), c.clientListDigest(); left != right {
 				change("clients_changed", id, "", left, right)

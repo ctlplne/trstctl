@@ -391,8 +391,10 @@ applied to a newly different blast radius.
 
 ### Post-quantum pilot waves (A28/A29)
 
-A pilot proves a post-quantum leaf against real clients in stages before a
-rollout. `POST /api/v1/pqc/pilots` (`trstctl-cli pqc pilots create`) records an
+A pilot tests the expected certificate on a small group of servers before
+moving to the next group. The relay checks a fingerprint. To assess a
+post-quantum migration, verify the certificate algorithm separately and
+collect results from the client versions you support. `POST /api/v1/pqc/pilots` (`trstctl-cli pqc pilots create`) records an
 ordered plan: a name, the issuing authority whose leaf is being proven, and
 waves of endpoint targets, each bound to the exact leaf it must present (its
 SHA-256 fingerprint, address and SNI). The first wave is the canary. Each wave
@@ -748,6 +750,59 @@ identities, 100 listeners per identity and 1,500 listener bindings in total.
 An invalid or oversized catalog is rejected. If the observed application
 exceeds the identity or listener limits, the request returns HTTP 422 without
 a partial count. Use the offline command below for larger catalogs.
+
+**Require a signed compatibility pilot.** When a change needs a staged
+trial, the application can stay open until the trial finishes and every
+listener has been checked again. A relay handshake, an observer seeing
+traffic and a named client accepting a certificate answer different
+questions. Require both `pilot` and `clients` when you need all three.
+
+1. Start the [pilot](#post-quantum-pilot-waves-a28a29) after the catalog
+   observation and the listener review. Set `require_observed_traffic` to
+   `true`. Use exactly the reviewed target IDs, addresses, TLS server
+   names and expected leaf fingerprint. Include any translated addresses
+   in `observed_addresses`. Each listener needs its own observer finding
+   after its probe.
+2. Ask the administrator for the trusted SHA-256 digest of the
+   `pqc-readiness-report` signing public key. Use a separately authenticated
+   copy of that key, such as a previously approved reference from the same
+   signer. Hash the DER bytes after decoding `public_key_der` from base64.
+   A key supplied solely by the report being checked cannot establish trust.
+3. Add `pilot` beside `targets` on the certificate. Replace every example
+   value. Use the external CA ID or local issuing authority ID of the
+   intended certificate. For a rollback use the issuer of the restored leaf.
+
+   ```json
+   {
+     "pilot": {
+       "id": "c404c43e-4189-4c70-bad0-066713765acc",
+       "authority_id": "orders-issuer",
+       "key_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+     }
+   }
+   ```
+
+4. Run `trstctl-cli cbom compare-live -f change.json` or expand
+   **Expected services** and **Compatibility pilot**. Review the new scope
+   before approval. Changing the pilot also changes the scope of any named
+   client tests. Collect those receipts against the new digest.
+
+The API reports `comparison.services[].pilot_checks[]`. A verified
+signature covers the pilot ID, tenant, issuer, waves, listener details,
+probe results and traffic through `pilot_digest`. A signed refusal can
+have `signature_verified` set to `true` and still halt the change.
+A missing or different issuer, an untrusted key or an older report without
+that digest leaves the application open. Use a fresh pilot if the required
+evidence has expired. Keep the independently trusted key for offline
+verification of earlier reports.
+
+Wait for each listener to be checked in a later second than the signature.
+The report records whole seconds, so two events in the same second cannot
+establish order. Probes, observed traffic and listener readings must each
+be less than two hours old. A successful trial establishes neither the
+client version nor the use of a post-quantum algorithm by every client.
+`trstctl-cli cbom verify-application` repeats the comparison as of the
+signed export time. It cannot tell you what a listener serves today.
 
 **Check client versions on each listener.** A relay can reach a server
 even when an older application rejects its certificate. List the versions

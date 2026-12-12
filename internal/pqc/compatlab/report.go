@@ -62,6 +62,9 @@ type Report struct {
 	// GeneratedAt is a caller-supplied unix timestamp. The lab has no clock of
 	// its own here; the caller stamps it so the report is reproducible.
 	GeneratedAt int64 `json:"generated_at"`
+	// PilotDigest commits a served pilot to the precise listeners, leaves,
+	// probes and traffic observations. Earlier standalone reports omit it.
+	PilotDigest string `json:"pilot_digest,omitempty"`
 }
 
 // BuildReport assembles a report from a cohort, re-running Assess so the signed

@@ -141,8 +141,8 @@ func (s *Store) ApplyApplicationBackendReviewTx(ctx context.Context, tx pgx.Tx, 
 // Deleted, disabled or changed members are retained in the comparison.
 type ApplicationBackend struct {
 	BackendRevision
-	Name, Address string
-	Current       bool
+	Name, Address, ServerName string
+	Current                   bool
 }
 
 func (s *Store) ApplicationBackends(ctx context.Context, tenantID, identityID string) (ApplicationBackendReview, []ApplicationBackend, error) {
@@ -161,8 +161,8 @@ func applicationBackendsTx(ctx context.Context, tx pgx.Tx, tenantID string, iden
 	var members []ApplicationBackend
 	rows, err := tx.Query(ctx, `SELECT i.application_backend_review->>'review_id',
 			(i.application_backend_review->>'reviewed_at')::timestamptz,
-			b.item->>'target_id',b.item->>'revision',coalesce(r.name,''),coalesce(r.config->>'verify_address',''),
-			coalesce(d.enabled AND d.revision_id=r.revision_id,false)
+			b.item->>'target_id',b.item->>'revision',coalesce(r.name,''),coalesce(r.config->>'verify_address',''),coalesce(r.config->>'verify_server_name',''),
+            coalesce(d.enabled AND d.revision_id=r.revision_id,false)
 			FROM identities i
 			CROSS JOIN LATERAL jsonb_array_elements(i.application_backend_review->'backends') WITH ORDINALITY AS b(item,n)
 			LEFT JOIN deployment_target_revisions r ON r.tenant_id=i.tenant_id AND r.target_id=(b.item->>'target_id')::uuid AND r.revision_id=b.item->>'revision'
@@ -174,7 +174,7 @@ func applicationBackendsTx(ctx context.Context, tx pgx.Tx, tenantID string, iden
 	defer rows.Close()
 	for rows.Next() {
 		var member ApplicationBackend
-		if err := rows.Scan(&review.ReviewID, &review.ReviewedAt, &member.TargetID, &member.Revision, &member.Name, &member.Address, &member.Current); err != nil {
+		if err := rows.Scan(&review.ReviewID, &review.ReviewedAt, &member.TargetID, &member.Revision, &member.Name, &member.Address, &member.ServerName, &member.Current); err != nil {
 			return ApplicationBackendReview{}, nil, err
 		}
 		review.Backends = append(review.Backends, member.BackendRevision)

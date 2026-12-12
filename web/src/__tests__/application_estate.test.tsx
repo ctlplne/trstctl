@@ -72,6 +72,41 @@ describe("Application coverage", () => {
     live.mockResolvedValue(snapshot);
     compare.mockResolvedValue({ ...snapshot, comparison: summary });
   });
+  it("keeps a signed pilot open until the listener has a new reading", async () => {
+    const user = setup();
+    const step = { target_id: "west", state: "pilot_needs_readback", relay: "negotiated", traffic: "observed", finding_id: "traffic-88", last_seen: now };
+    const check = {
+      id: "canary-7",
+      identity_id: "orders-cert",
+      state: "pilot_incomplete",
+      authority_id: "issuing-1",
+      issuer: "issuing-1",
+      signature_verified: true,
+      expected: 1,
+      confirmed: 0,
+      results: [step],
+    };
+    live.mockResolvedValueOnce({
+      ...snapshot,
+      comparison: {
+        ...summary,
+        services: [{ ...summary.services[0], pilot_checks: [check] }],
+        gaps: [{ service: "ledger", target_id: "west", reason: step.state }],
+      },
+    });
+    await user.type(screen.getByLabelText("Application ID"), "commerce");
+    await user.click(screen.getByRole("button", { name: "Find certificates" }));
+    expect(await screen.findByText("Wait for a new listener check after the pilot report is signed.")).toBeVisible();
+    await user.click(await screen.findByText("Expected services"));
+    await user.click(await screen.findByText(/Listeners with confirmed pilot evidence · 0 of 1/));
+    expect(screen.getByText("Pilot signature verified")).toBeVisible();
+    expect(screen.getByText("traffic-88")).toBeVisible();
+    expect(screen.getByText("west · Wait for a new listener check after the pilot report is signed.")).toBeVisible();
+    expect(screen.getByText(/Handshake succeeded/)).toBeVisible();
+    expect(screen.getByText(/Connection observed/)).toBeVisible();
+    expect(screen.getByText(/Client compatibility has not been assessed/)).toBeVisible();
+  });
+
   it("shows a refused client independently of successful listener checks", async () => {
     const user = setup();
     const report = {

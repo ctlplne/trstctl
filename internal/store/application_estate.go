@@ -29,12 +29,26 @@ type ApplicationIdentityFacts struct {
 	Review                                   ApplicationBackendReview
 	Members                                  []ApplicationBackend
 	Readings                                 []EndpointVerification
+	Pilot                                    *PQCPilot
+	PilotRollback                            bool
 }
 
 // ApplicationEstate reads the complete observed application from one
 // tenant snapshot. An expected inventory must never filter this query:
 // doing so would hide new or moved identities from the comparison.
 func (s *Store) ApplicationEstate(ctx context.Context, tenantID, application, selected string) ([]ApplicationIdentityFacts, CatalogHistory, error) {
+	return s.ApplicationEstateWithPilots(ctx, tenantID, application, selected, nil)
+}
+
+type ApplicationPilotRef struct {
+	ID       string
+	Rollback bool
+}
+
+// ApplicationEstateWithPilots reads the review, listeners, certificate and
+// requested pilots in one repeatable-read transaction. A missing pilot does
+// not remove the corresponding identity from the snapshot.
+func (s *Store) ApplicationEstateWithPilots(ctx context.Context, tenantID, application, selected string, selectPilots func(CatalogHistory) (map[string]ApplicationPilotRef, error)) ([]ApplicationIdentityFacts, CatalogHistory, error) {
 	var history CatalogHistory
 	var facts []ApplicationIdentityFacts
 	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -42,6 +56,13 @@ func (s *Store) ApplicationEstate(ctx context.Context, tenantID, application, se
 		history, err = readCatalogHistory(ctx, tx, tenantID, application, selected)
 		if err != nil {
 			return err
+		}
+		var pilots map[string]ApplicationPilotRef
+		if selectPilots != nil {
+			pilots, err = selectPilots(history)
+			if err != nil {
+				return err
+			}
 		}
 		rows, err := tx.Query(ctx, `SELECT i.id::text,i.name,i.status,o.id::text,o.name,
  coalesce(o.environment,''),coalesce(o.service,''),coalesce(i.attributes->>'deployment_target_id',''),
@@ -85,9 +106,26 @@ func (s *Store) ApplicationEstate(ctx context.Context, tenantID, application, se
 			target string
 		}
 		byEndpoint := make(map[string][]binding)
+		pilotTargets := 0
 		for i := range facts {
 			f := &facts[i]
 			f.Delivery = deliveries[f.ID]
+			if plan, ok := pilots[f.ID]; ok {
+				pilot, err := s.GetPQCPilotTx(ctx, tx, tenantID, plan.ID)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if err == nil {
+					for _, w := range pilot.Waves {
+						pilotTargets += len(w.Targets)
+						if pilotTargets > MaxApplicationListeners {
+							return ErrApplicationTooLarge
+						}
+					}
+					f.Pilot = &pilot
+					f.PilotRollback = plan.Rollback
+				}
+			}
 			if err := readApplicationIdentityTx(ctx, tx, tenantID, f); err != nil {
 				return err
 			}

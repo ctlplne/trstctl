@@ -96,7 +96,7 @@ func (a *API) applicationSnapshot(w http.ResponseWriter, r *http.Request, export
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	facts, history, err := a.store.ApplicationEstate(ctx, tenantID, out.ApplicationID, selected)
+	facts, history, err := a.store.ApplicationEstateWithPilots(ctx, tenantID, out.ApplicationID, selected, applicationPilots(cat, preview))
 	if errors.Is(err, store.ErrCatalogReviewMissing) {
 		a.writeError(w, errStatus(404, "No matching catalog review for this application."))
 		return
@@ -140,7 +140,7 @@ func (a *API) applicationSnapshot(w http.ResponseWriter, r *http.Request, export
 	bill := cbom.NewApplicationBill(tenantID)
 	readings := make([]cbom.ApplicationReading, 0, len(facts))
 	for i := range facts {
-		item, err := out.readIdentity(&facts[i], bill)
+		item, err := a.readApplicationIdentity(ctx, out, &facts[i], bill)
 		if err != nil {
 			a.writeError(w, err)
 			return
@@ -199,7 +199,34 @@ func validateEstateCatalog(cat cbom.ApplicationCatalog) error {
 	return cat.Validate()
 }
 
-func (e applicationEstate) readIdentity(f *store.ApplicationIdentityFacts, bill *cbom.ApplicationBill) (estateIdentity, error) {
+func applicationPilots(cat cbom.ApplicationCatalog, preview bool) func(store.CatalogHistory) (map[string]store.ApplicationPilotRef, error) {
+	return func(history store.CatalogHistory) (map[string]store.ApplicationPilotRef, error) {
+		if !preview {
+			if len(history.Catalog) == 0 {
+				return nil, nil
+			}
+			if err := json.Unmarshal(history.Catalog, &cat); err != nil {
+				return nil, err
+			}
+		}
+		if err := cat.Validate(); err != nil {
+			return nil, err
+		}
+		refs := map[string]store.ApplicationPilotRef{}
+		for _, s := range cat.Services {
+			for _, c := range s.Certificates {
+				if c.Pilot != nil {
+					refs[c.IdentityID] = store.ApplicationPilotRef{ID: c.Pilot.ID, Rollback: c.Direction == "rollback"}
+				}
+			}
+		}
+		return refs, nil
+	}
+}
+
+// Use the issuer of the actual leaf, including the restored predecessor.
+// The authority typed into a pilot cannot supply this fact.
+func (a *API) readApplicationIdentity(ctx context.Context, e applicationEstate, f *store.ApplicationIdentityFacts, bill *cbom.ApplicationBill) (estateIdentity, error) {
 	item := estateIdentity{Name: f.Name, OwnerName: f.OwnerName}
 	item.Status = f.Status
 	item.Version = 1
@@ -221,6 +248,23 @@ func (e applicationEstate) readIdentity(f *store.ApplicationIdentityFacts, bill 
 			}
 			*pair.result = &leaf
 		}
+	}
+	if f.Pilot != nil {
+		cert := f.Current
+		if f.PilotRollback {
+			cert = f.Previous
+		}
+		evidence := &cbom.PilotEvidence{Observation: cbom.SnapshotPilot(*f.Pilot), SignedReport: f.Pilot.SignedReport}
+		if cert.ID != "" && cert.TenantID == e.TenantID {
+			if cert.IssuingExternalCAID != "" {
+				evidence.Issuer = cert.IssuingExternalCAID
+			} else if a.certRevocationAuthority != nil {
+				if authority, err := a.certRevocationAuthority(ctx, cert); err == nil {
+					evidence.Issuer = authority
+				}
+			}
+		}
+		item.Pilot = evidence
 	}
 	item.Verification = evaluateApplication(e.AsOf, e.TenantID, f.Bound, f.Review, f.Members, f.Current, f.Previous, f.Current.ID != "", f.Delivery, f.Readings)
 	return item, nil

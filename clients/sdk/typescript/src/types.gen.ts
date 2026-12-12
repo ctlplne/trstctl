@@ -15087,6 +15087,12 @@ export interface components {
                     direction: "replace" | "rollback";
                     fingerprint?: string;
                     identity_id: string;
+                    pilot?: {
+                        authority_id: string;
+                        /** Format: uuid */
+                        id: string;
+                        key_digest: string;
+                    };
                     review_id?: string;
                     targets?: {
                         revision: string;
@@ -15319,6 +15325,26 @@ export interface components {
                 environment: string;
                 expected_targets: number;
                 owner_id: string;
+                pilot_checks?: {
+                    authority_id: string;
+                    confirmed: number;
+                    expected: number;
+                    /** Format: uuid */
+                    id: string;
+                    identity_id: string;
+                    issuer?: string;
+                    results?: {
+                        finding_id?: string;
+                        /** Format: date-time */
+                        last_seen?: string;
+                        relay?: string;
+                        state: string;
+                        target_id: string;
+                        traffic?: string;
+                    }[];
+                    signature_verified: boolean;
+                    state: string;
+                }[];
                 service: string;
                 state: string;
                 trace?: {
@@ -15421,6 +15447,7 @@ export interface components {
                     observed_fingerprint?: string;
                     revision: string;
                     revision_changed?: boolean;
+                    server_name?: string;
                     state: string;
                     /** Format: uuid */
                     target_id: string;
@@ -15477,6 +15504,29 @@ export interface components {
                 service: string;
             };
             owner_name: string;
+            pilot?: {
+                issuer?: string;
+                observation: {
+                    authority_id: string;
+                    /** Format: date-time */
+                    created_at: string;
+                    /** Format: uuid */
+                    id: string;
+                    name: string;
+                    require_observed_traffic: boolean;
+                    status: string;
+                    /** Format: uuid */
+                    tenant_id: string;
+                    waves: {
+                        index: number;
+                        name: string;
+                        results?: components["schemas"]["PQCPilotResult"][];
+                        status: string;
+                        targets: components["schemas"]["PQCPilotTarget"][];
+                    }[];
+                };
+                signed_report?: string;
+            };
             predecessor?: {
                 algorithm?: string;
                 assessment?: {
@@ -21720,6 +21770,7 @@ export interface components {
                     observed_fingerprint?: string;
                     revision: string;
                     revision_changed?: boolean;
+                    server_name?: string;
                     state: string;
                     /** Format: uuid */
                     target_id: string;
