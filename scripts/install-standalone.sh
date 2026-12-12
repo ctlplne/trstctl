@@ -153,6 +153,7 @@ if [[ "$mode" == compose ]]; then
     [[ -f "$stack/compose.yaml" && ! -L "$stack/compose.yaml" ]] && cmp -s trstctl-compose.yaml "$stack/compose.yaml" ||
       fail "A different Compose configuration exists at $stack. Keep it for the existing deployment; choose a fresh TRSTCTL_INSTALL_DIR for a new evaluation."
   fi
+  created_settings=false
   if [[ ! -e "$stack/.env" ]]; then
     openssl rand -hex 32 > db-password
     IFS= read -r db_password < db-password
@@ -161,7 +162,11 @@ if [[ "$mode" == compose ]]; then
     [[ "$suffix" =~ ^[a-f0-9]{16}$ ]] || fail "Could not generate the Compose project name."
     printf 'COMPOSE_PROJECT_NAME=trstctl-eval-%s\nTRSTCTL_EVAL_DB_PASSWORD=%s\n' "$suffix" "$db_password" > stack.env
     unset db_password
-    ln stack.env "$stack/.env" 2>/dev/null || [[ -f "$stack/.env" ]] || fail "Could not install the private Compose settings."
+    if ln stack.env "$stack/.env" 2>/dev/null; then
+      created_settings=true
+    elif [[ ! -f "$stack/.env" ]]; then
+      fail "Could not install the private Compose settings."
+    fi
   fi
   [[ -f "$stack/.env" && -O "$stack/.env" && ! -L "$stack/.env" ]] || fail "A private regular .env is required in $stack."
   case "$platform" in
@@ -176,7 +181,16 @@ if [[ "$mode" == compose ]]; then
     unset COMPOSE_PROJECT_NAME TRSTCTL_EVAL_DB_PASSWORD
     docker compose --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300
   )
-  printf 'Open https://localhost:8443. Read your private first-administrator link with:\n  cd %q && docker compose exec -T trstctl /usr/local/bin/trstctl setup-link\n' "$stack"
+  # Existing settings survive an interrupted pull as well as a completed
+  # installation. Only the operator knows whether setup finished.
+  if [[ "$created_settings" == true ]]; then
+    printf 'Create your first administrator for https://localhost:8443.\n'
+    printf 'Run this command in a private terminal and open the one-time link it prints.\n'
+  else
+    printf 'Open https://localhost:8443 and sign in with your existing account.\n'
+    printf 'Only if setup is unfinished, run this command in a private terminal and open the one-time link it prints.\n'
+  fi
+  printf '  cd %q && docker compose exec -T trstctl /usr/local/bin/trstctl setup-link\n' "$stack"
   exit 0
 fi
 printf 'Verifying the signed build record, release tag and file checksums\n'

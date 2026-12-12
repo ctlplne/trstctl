@@ -96,6 +96,7 @@ esac
     def install(*args, ok=True):
         run = subprocess.run(["bash", installer, *args], env=env, capture_output=True, text=True)
         assert (run.returncode == 0) == ok, (args, run.stderr)
+        return run.stdout
 
     tag = "v0.7.2"
     release(files, tag)
@@ -152,6 +153,7 @@ case "$*" in
   'compose version'|'info') exit 0 ;;
   'compose --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300')
     [[ "$(cat compose.yaml)" == "fixture manifest" && -s .env && -z "${TRSTCTL_EVAL_DB_PASSWORD:-}" ]]
+    [[ ! -f "$ASSETS/interrupt" ]] || exit 1
     echo started >> "$ASSETS/starts" ;;
   *) exit 1 ;;
 esac
@@ -166,10 +168,19 @@ esac
     assert not stack.exists()
     proof.write_text(f"fixture {new}\n")
     env["TRSTCTL_EVAL_DB_PASSWORD"] = "test-environment-override"
-    install("--compose", new)
+    first_start = install("--compose", new)
+    assert "Create your first administrator" in first_start
+    assert "https://localhost:8443" in first_start and "trstctl setup-link" in first_start
     previous_settings = (stack / ".env").read_bytes()
     assert (stack / ".env").stat().st_mode & 0o077 == 0
-    install("--compose", new)
+    reopened = install("--compose", new)
+    assert "Create your first administrator" not in reopened
+    assert "https://localhost:8443" in reopened
+    assert reopened.index("sign in with your existing account") < reopened.index("Only if setup is unfinished")
+    assert "trstctl setup-link" in reopened
+    for message in (first_start, reopened):
+        assert "TRSTCTL_EVAL_DB_PASSWORD=" not in message
+        assert "trstctl-eval-" not in message
     assert (stack / ".env").read_bytes() == previous_settings
     manifest.write_text("changed after signing\n")
     install("--compose", new, ok=False)
@@ -178,4 +189,19 @@ esac
     (stack / ".env").chmod(0o644)
     install("--compose", new, ok=False)
     assert (files / "starts").read_text().splitlines() == ["started", "started"]
-print("standalone installer: verified argument binding, repeat install, interrupted upgrades and complete activation")
+
+    # A stopped first pull leaves private settings but no administrator.
+    interrupted = base / "interrupted"
+    env["TRSTCTL_INSTALL_DIR"] = str(interrupted)
+    (files / "interrupt").touch()
+    install("--compose", new, ok=False)
+    settings = interrupted / "compose" / ".env"
+    saved_settings = settings.read_bytes()
+    assert saved_settings and settings.stat().st_mode & 0o077 == 0
+    (files / "interrupt").unlink()
+    resumed = install("--compose", new)
+    assert "Only if setup is unfinished" in resumed and "trstctl setup-link" in resumed
+    assert "TRSTCTL_EVAL_DB_PASSWORD=" not in resumed and "trstctl-eval-" not in resumed
+    assert settings.read_bytes() == saved_settings
+    assert (files / "starts").read_text().splitlines() == ["started"] * 3
+print("Verified argument binding, repeat installs, interrupted upgrades, activation and Compose recovery")
