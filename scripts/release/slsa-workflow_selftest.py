@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Check release provenance publication and the trust settings for consumers."""
 
+import base64
 import hashlib
 import json
 import os
@@ -58,8 +59,36 @@ assert "check-standalone-downloads.sh" in jobs["publish-release"]
 assert "service: [postgres, nats]" in jobs["compose-data-images"]
 assert "cosign sign" in jobs["compose-data-images"] and "cosign attest" in jobs["compose-data-images"]
 assert "needs: [image, compose-data-images]" in jobs["compose-manifest"]
-assert "needs.image.outputs.slsa_subjects" in jobs["compose-manifest"]
-assert "files compose.subjects trstctl-compose.yaml" in jobs["compose-manifest"] and "cat compose.subjects >> image.subjects" in jobs["compose-manifest"]
+assert "name: trstctl-agent-kubernetes" in jobs["image"] and "name: trstctl-agent-kubernetes" in jobs["compose-manifest"]
+subjects_step = jobs["compose-manifest"].split("        id: subjects\n", 1)[1].split("      - uses:", 1)[0]
+assert "CONTROL_DIGEST: ${{ needs.image.outputs.image_digest }}" in subjects_step
+subject_script = dedent(subjects_step.split("        run: |\n", 1)[1])
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    (work / "scripts").symlink_to(repo / "scripts", target_is_directory=True)
+    manifests = [work / "dist/kubernetes/trstctl-agent-daemonset.yaml",
+                 work / "dist/kubernetes/trstctl-issuer-controller.yaml", work / "trstctl-compose.yaml"]
+    manifests[0].parent.mkdir(parents=True)
+    for manifest in manifests:
+        manifest.write_text(f"fixture for {manifest.name}\n")
+    digest = hashlib.sha256(b"release image").hexdigest()
+    image_name = "ghcr.io/ctlplne/trstctl"
+    output = work / "output"
+    env = dict(os.environ, GHCR_IMAGE=image_name, CONTROL_DIGEST=f"sha256:{digest}", GITHUB_OUTPUT=str(output))
+    subprocess.run(["bash", "-c", subject_script], cwd=work, env=env, check=True)
+    key, encoded = output.read_text().strip().split("=", 1)
+    assert key == "encoded"
+    assert base64.b64decode(encoded, validate=True).decode().splitlines() == [
+        f"{digest}  {image_name}@sha256:{digest}",
+        *(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in manifests),
+    ]
+    for manifest in manifests:
+        value = manifest.read_bytes()
+        manifest.unlink()
+        output.unlink(missing_ok=True)
+        attempt = subprocess.run(["bash", "-c", subject_script], cwd=work, env=env, capture_output=True)
+        assert attempt.returncode != 0 and not output.exists(), manifest.name
+        manifest.write_bytes(value)
 assert "needs.compose-manifest.outputs.slsa_subjects" in jobs["image-provenance"]
 assert "image-provenance" in jobs["compose-install"] and "gh release download" in jobs["compose-install"]
 assert 'cmp compose-built/trstctl-compose.yaml compose-download/trstctl-compose.yaml' in jobs["compose-install"]
