@@ -4,6 +4,7 @@ package connector
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"sort"
 	"strings"
@@ -157,9 +158,8 @@ const (
 	ReadbackAbsent ReadbackVerdict = "absent"
 	// ReadbackDiverged: the device has something bound that is not ours.
 	ReadbackDiverged ReadbackVerdict = "diverged"
-	// ReadbackUnknown: the device answered without a fingerprint, so what is
-	// bound cannot be compared. NOT a pass — it is the absence of an answer, and
-	// collapsing it into "serving" is the overclaim this workstream removes.
+	// ReadbackUnknown: the device answered but the evidence cannot identify
+	// the certificate or compare it with the intended deployment.
 	ReadbackUnknown ReadbackVerdict = "unknown"
 )
 
@@ -176,11 +176,19 @@ func ClassifyReadback(got Installed, deployedFingerprint string) ReadbackVerdict
 		// That is a limit of the API, not evidence of success.
 		return ReadbackUnknown
 	}
-	// PREFIX comparison, because an object name carries a fingerprint prefix
-	// rather than the whole digest. Requiring equality would classify every
-	// correctly-bound listener as diverged — the failure mode that would get
-	// this surface switched off in a week.
-	if want != "" && !strings.HasPrefix(want, have) && !strings.HasPrefix(have, want) {
+	// The deployment identifies the whole leaf. Devices return either that
+	// SHA-256 digest or the fixed prefix used in our versioned object names.
+	const digestLength = 64
+	if len(want) != digestLength || (len(have) != digestLength && len(have) != objectNameFingerprintLen) {
+		return ReadbackUnknown
+	}
+	if _, err := hex.DecodeString(want); err != nil {
+		return ReadbackUnknown
+	}
+	if _, err := hex.DecodeString(have); err != nil {
+		return ReadbackUnknown
+	}
+	if !strings.HasPrefix(want, have) {
 		return ReadbackDiverged
 	}
 	if !got.Bound {

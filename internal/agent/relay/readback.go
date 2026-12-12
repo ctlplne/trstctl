@@ -86,8 +86,8 @@ func readbackDetail(verdict connector.ReadbackVerdict, installed connector.Insta
 	case connector.ReadbackAbsent:
 		return "the appliance reports nothing installed for this target"
 	case connector.ReadbackUnknown:
-		return "the appliance named an installed object but not which certificate it is, so the " +
-			"binding could not be compared"
+		return "the reported certificate could not be matched to the deployment's SHA-256 fingerprint. " +
+			"Check the expected fingerprint and read the certificate from the listener."
 	default:
 		return ""
 	}

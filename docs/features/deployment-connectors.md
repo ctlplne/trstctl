@@ -434,6 +434,13 @@ If an operator withdraws that allowlist entry after accepting a command, the
 existing host job remains queued; restore the entry to let the enrolled host
 claim it, then verify the signed receipt and listener independently.
 
+For an appliance, the relay compares the intended leaf's full SHA-256 fingerprint
+with the one returned by the management API. Some appliances expose only the
+12 hexadecimal characters that trstctl put in the certificate object's name.
+The receipt reports `unknown` if either value is missing or too short to
+compare and the appliance reports an installed object. Check the deployment
+fingerprint, then connect to the named listener and read the certificate it serves.
+
 For a host that serves ML-DSA certificates, the optional `tls_probe_openssl`
 property in that same local profile names an absolute OpenSSL executable, for
 example `"tls_probe_openssl": "/opt/openssl-3.5/bin/openssl"`. Install a build that
