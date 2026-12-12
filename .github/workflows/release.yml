@@ -2238,8 +2238,8 @@ jobs:
             printf '| Platform | AMD64 (Intel or AMD) | ARM64 |\n| --- | --- | --- |\n'
             printf '| Linux | [Download](%s/%s_linux_amd64.tar.gz) | [Download](%s/%s_linux_arm64.tar.gz) |\n' "$downloads" "$archive" "$downloads" "$archive"
             printf '| macOS | [Download](%s/%s_darwin_amd64.tar.gz) | [Download](%s/%s_darwin_arm64.tar.gz) |\n\n' "$downloads" "$archive" "$downloads" "$archive"
-            printf 'Install this release on Linux or macOS as your own user.\n\n```bash\n'
-            printf "installer=\$(curl -fsSL --proto \"=https\" --proto-redir \"=https\" \"%s\") && bash -c \"\$installer\" -- \"%s\"\n" "$installer_url" "$GITHUB_REF_NAME"
+            printf 'Install and start a local evaluation as your own user. Keep the terminal open for the private setup link. On macOS, confirm the local signer settings when prompted.\n\n```bash\n'
+            printf "installer=\$(curl -fsSL --proto \"=https\" --proto-redir \"=https\" \"%s\") && bash -c \"\$installer\" -- --start \"%s\"\n" "$installer_url" "$GITHUB_REF_NAME"
             printf '```\n\n[Verify and install](%s/blob/%s/docs/install.md#download-the-standalone-bundle) · [Signed build provenance](%s/trstctl-standalone.intoto.jsonl)\n' "$project" "$GITHUB_REF_NAME" "$downloads"
             printf '\n## Start with Docker Compose\n\nRun the verified installer on a workstation with Docker Compose. It pulls three pinned images and starts the blank installation.\n\n```bash\n'
             printf "installer=\$(curl -fsSL --proto \"=https\" --proto-redir \"=https\" \"%s\") && bash -c \"\$installer\" -- --compose \"%s\"\n" "$installer_url" "$GITHUB_REF_NAME"

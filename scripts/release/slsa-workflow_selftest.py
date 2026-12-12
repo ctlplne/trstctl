@@ -73,7 +73,8 @@ direct_downloads = [f"trstctl_{platform}.tar.gz" for platform in sorted(platform
 readme_start = (repo / "README.md").read_text().split("## The 60-second version")[0]
 for name in direct_downloads:
     assert f"https://github.com/ctlplne/trstctl/releases/latest/download/{name}" in readme_start, name
-assert "scripts/install-standalone.sh" in readme_start
+assert any("scripts/install-standalone.sh" in line and line.endswith(' -- --start') for line in readme_start.splitlines())
+assert "-- --start" in jobs["publish-release"]
 required_assets = expected + direct_downloads
 for omitted in [None, *required_assets]:
     assets = [name for name in required_assets if name != omitted]

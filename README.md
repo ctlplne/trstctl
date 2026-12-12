@@ -35,13 +35,13 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 
 ## Install on Linux or macOS
 
-Run this command as your own user. It selects your platform and verifies the release signature and checksums before installing the server, signer, agent and CLI.
+Run this command as your own user to verify the release, install the server, signer, agent and CLI, and start a local evaluation. On macOS, review the signer protections described in the terminal and confirm before starting.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer"
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/b6a029a3c2b3b4e9ff16ff5f7fb150cb1a0911e5/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
-Set `BIN="$HOME/.local/share/trstctl/bin"` and [start the server and claim your administrator account](docs/getting-started.md#bare-binary-first-boot).
+Keep this terminal open and follow the private setup link to [claim your administrator account](docs/getting-started.md#claim-the-install). Press Ctrl-C to stop. Running the same command again reopens the evaluation in `$HOME/.local/share/trstctl/evaluation`.
 
 Download the latest archives directly for [Linux x86-64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_amd64.tar.gz) · [Linux ARM64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_arm64.tar.gz) · [macOS Apple silicon](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_arm64.tar.gz) · [macOS Intel](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_amd64.tar.gz). [Verify a manual download](docs/install.md#manual-verification-and-extraction). If the latest release has only source archives, use the [source-build instructions for Docker Compose](docs/getting-started.md#build-the-blank-compose-stack-from-source).
 
