@@ -41,23 +41,24 @@ func TestOfflineCompletionAndReference(t *testing.T) {
 			if !strings.Contains(script, "switching imports") || !strings.Contains(script, "--expiring-in") {
 				t.Fatal("missing nested commands or list flags")
 			}
-			path, err := exec.LookPath(shell)
-			if err != nil {
+			if _, err := exec.LookPath(shell); err != nil {
 				t.Logf("validated generated completion; native %s is unavailable on this host", shell)
 				return
 			}
 			setup := ""
+			cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc")
 			check := `COMP_WORDS=(trstctl-cli --tenant fixture certs li)
 COMP_CWORD=4
 _trstctl_cli_complete
 printf '%s\n' "${COMPREPLY[@]}"`
 			if shell == "zsh" {
+				cmd = exec.CommandContext(t.Context(), "zsh", "-f")
 				setup = "compdef() { :; }\ncompadd() { shift; printf '%s\\n' \"$@\"; }\n"
 				check = `words=(trstctl-cli --tenant fixture certs li)
 CURRENT=5
 _trstctl_cli_complete`
 			}
-			cmd := exec.CommandContext(t.Context(), path, "-c", setup+script+"\n"+check)
+			cmd.Stdin = strings.NewReader(setup + script + "\n" + check + "\n")
 			result, err := cmd.CombinedOutput()
 			if err != nil || !strings.Contains("\n"+string(result)+"\n", "\nlist\n") {
 				t.Fatalf("shell completion: %s, %v", result, err)
