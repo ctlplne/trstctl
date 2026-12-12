@@ -1457,6 +1457,13 @@ restores the complete previous certificate/key pair and activates that pair
 again. It reports a missing predecessor or failed recovery explicitly. A failed
 attempt remains failed even when the predecessor is recovered.
 
+A Linux ARM64 rehearsal with Apache Tomcat 10.1.63 and JDK 21 exercised this
+PEM connector and the shipped Manager client. The host installed three distinct
+certificates in succession and then restored the second certificate from its
+encrypted rollback store. At every step the agent matched the live fingerprint
+and a separate curl client verified the CA and hostname and read an application
+response. This result covers one Tomcat listener with a loopback Manager.
+
 ### Reload a Java application
 
 Writing a keystore does not make an application use it. Set `reload_action` to a
