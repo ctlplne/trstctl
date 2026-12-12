@@ -37,9 +37,18 @@ func applicationEstateSchemas() map[string]*Schema {
 		"skipped": entries(skipped), "targets": array(link, store.MaxApplicationListeners), "linked": n,
 	}, "state", "repository", "commit", "image_digest", "examined", "calls", "targets", "linked")
 	target := object(map[string]*Schema{"target_id": str(), "revision": str()}, "target_id", "revision")
+	clientReport := object(map[string]*Schema{
+		"client": str(), "target_id": str(), "scope_digest": str(), "observed_at": timestamp(), "observed_fingerprint": str(), "evidence_digest": str(),
+		"outcome": {Type: "string", Enum: []string{"accepted", "rejected", "unreachable"}},
+	}, "client", "target_id", "scope_digest", "observed_at", "evidence_digest", "outcome")
+	clientResult := object(map[string]*Schema{"client": str(), "target_id": str(), "state": str(), "report": clientReport}, "client", "target_id", "state")
+	clientCheck := object(map[string]*Schema{
+		"identity_id": str(), "scope_digest": str(), "expected": n, "accepted": n, "results": array(clientResult, cbom.MaxClientChecks),
+	}, "identity_id", "scope_digest", "expected", "accepted", "results")
 	certificate := object(map[string]*Schema{
 		"identity_id": str(), "review_id": str(), "direction": {Type: "string", Enum: []string{"replace", "rollback"}}, "fingerprint": str(),
 		"targets": array(target, store.MaxApplicationBackends),
+		"clients": array(str(), cbom.MaxClientsPerCertificate), "client_reports": array(clientReport, cbom.MaxClientChecks),
 	}, "identity_id", "direction")
 	asset := object(map[string]*Schema{
 		"kind": {Type: "string", Enum: []string{"volume", "database", "kms_key", "supplier_device", "directory"}}, "id": str(), "source": str(), "key_id": str(), "revision": str(),
@@ -79,11 +88,12 @@ func applicationEstateSchemas() map[string]*Schema {
 	}, "version", "tenant_id", "identity_id", "name", "status", "generated_at", "owner", "owner_name")
 	coverage := object(map[string]*Schema{
 		"dependencies": array(linkedService, cbom.MaxServiceDependencies), "change": check,
-		"asset_checks": entries(assetCheck),
-		"trace":        linked,
-		"service":      str(), "environment": str(), "owner_id": str(), "business_impact": str(), "state": str(), "expected_targets": n, "verified_targets": n,
+		"client_checks": array(clientCheck, store.MaxApplicationIdentities),
+		"asset_checks":  entries(assetCheck),
+		"trace":         linked,
+		"service":       str(), "environment": str(), "owner_id": str(), "business_impact": str(), "state": str(), "expected_targets": n, "verified_targets": n,
 	}, "service", "environment", "owner_id", "state", "expected_targets", "verified_targets")
-	gap := object(map[string]*Schema{"dependency": dependency, "asset_id": str(), "asset_kind": str(), "source": str(), "reason": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str()}, "reason")
+	gap := object(map[string]*Schema{"client": str(), "dependency": dependency, "asset_id": str(), "asset_kind": str(), "source": str(), "reason": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str()}, "reason")
 	comparison := object(map[string]*Schema{
 		"tenant_id": uuid(), "application_id": str(), "source": str(), "revision": str(), "as_of": timestamp(), "state": str(),
 		"expected_services": {OneOf: []*Schema{n, {Type: "null"}}}, "covered_services": n, "services": array(coverage, store.MaxApplicationIdentities), "gaps": array(gap, 0),

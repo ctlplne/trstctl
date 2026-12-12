@@ -72,6 +72,47 @@ describe("Application coverage", () => {
     live.mockResolvedValue(snapshot);
     compare.mockResolvedValue({ ...snapshot, comparison: summary });
   });
+  it("shows a refused client independently of successful listener checks", async () => {
+    const user = setup();
+    const report = {
+      client: "mobile/12",
+      target_id: "west",
+      outcome: "rejected",
+      scope_digest: "sha256:scope",
+      evidence_digest: "sha256:receipt",
+      observed_at: now,
+      observed_fingerprint: "reported-leaf",
+    };
+    const check = {
+      identity_id: "orders-cert",
+      scope_digest: report.scope_digest,
+      expected: 2,
+      accepted: 1,
+      results: [
+        { client: "desktop/3", target_id: "west", state: "accepted" },
+        { client: report.client, target_id: "west", state: "client_rejected", report },
+      ],
+    };
+    live.mockResolvedValueOnce({
+      ...snapshot,
+      comparison: {
+        ...summary,
+        services: [{ ...summary.services[0], verified_targets: 2, client_checks: [check] }],
+        gaps: [{ client: report.client, service: "ledger", target_id: "west", reason: "client_rejected" }],
+      },
+    });
+    await user.type(screen.getByLabelText("Application ID"), "commerce");
+    await user.click(screen.getByRole("button", { name: "Find certificates" }));
+    expect(await screen.findByText("mobile/12")).toBeVisible();
+    await user.click(await screen.findByText("Expected services"));
+    await user.click(await screen.findByText(/Supplied client results confirm 1 of 2 planned connections/));
+    expect(screen.getByText("mobile/12 · west")).toBeVisible();
+    expect(screen.getAllByText(/This client rejected the certificate/)).toHaveLength(2);
+    expect(screen.getByText("sha256:receipt")).toBeVisible();
+    expect(screen.getByText("reported-leaf")).toBeVisible();
+    expect(screen.getByText("Accepted the expected certificate")).toBeVisible();
+  });
+
   it("keeps a ticket command stable after a lost response and opens only the observed revision", async () => {
     const user = setup();
     const command = { application_id: "commerce", review_id: "r1", case_id: "sha256:case", scope_digest: "sha256:scope", action: "reopen" };

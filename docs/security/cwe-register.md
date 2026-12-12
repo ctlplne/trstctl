@@ -3139,8 +3139,8 @@ not this file.
 | `internal/cli/audit_verify.go:254` | path is the explicit read-only local artifact selected by this CLI command (CWE-22). |
 | `internal/cli/ca_key_wrap.go:157` | operator-named local file (CWE-22) |
 | `internal/cli/ca_key_wrap_test.go:120` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/cli/cbom_evidence_pair.go:188` | operator-selected application evidence archive (CWE-22) |
-| `internal/cli/cbom_evidence_pair.go:247` | new operator-named evidence archive, exclusive creation (CWE-22) |
+| `internal/cli/cbom_evidence_pair.go:191` | operator-selected application evidence archive (CWE-22) |
+| `internal/cli/cbom_evidence_pair.go:256` | new operator-named evidence archive, exclusive creation (CWE-22) |
 | `internal/cli/cbom_scan_test.go:78` | the test's own temp file (CWE-22) |
 | `internal/cli/cbom_verify.go:154` | operator-named local file (CWE-22) |
 | `internal/cli/cbom_verify_test.go:66` | a file this test wrote under t.TempDir (CWE-22) |

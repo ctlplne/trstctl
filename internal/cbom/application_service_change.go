@@ -144,8 +144,7 @@ func (c ApplicationCatalog) changeScope(s CatalogService) string {
 	})
 	certs := slices.Clone(s.Certificates)
 	for i, v := range certs {
-		certs[i].Targets = slices.Clone(v.Targets)
-		slices.SortFunc(certs[i].Targets, func(a, b CatalogTarget) int { return strings.Compare(a.TargetID, b.TargetID) })
+		certs[i] = v.expectedScope()
 	}
 	slices.SortFunc(certs, func(a, b CatalogCertificate) int { return strings.Compare(a.IdentityID, b.IdentityID) })
 	assets := append([]CatalogAsset(nil), s.Assets...)

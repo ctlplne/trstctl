@@ -19,6 +19,8 @@ import (
 )
 
 type applicationFiles struct {
+	clientFile                                               string
+	requireClients                                           bool
 	assuranceFiles                                           []string
 	requireAssurance                                         bool
 	export, catalog, pin, previous, baseline, bundle, output string
@@ -143,6 +145,7 @@ func verifyApplicationFiles(paths applicationFiles, now time.Time) (checkedAppli
 }
 
 type applicationPair struct {
+	clientReceipts                       []byte
 	records                              applicationAssuranceFiles
 	before, beforeList, after, afterList []byte
 	files                                applicationTraceFiles
@@ -209,10 +212,14 @@ func readApplicationArchive(path string) (applicationPair, error) {
 		dest, ok := wanted[item.Name]
 		trace := strings.HasPrefix(item.Name, "traces/")
 		record := strings.HasPrefix(item.Name, "assurance/")
-		if (record || trace) && item.UncompressedSize64 > cbomVerifyFileLimit-p.files.size-p.records.size {
+		clients := item.Name == clientReceiptMember
+		if clients && (p.clientReceipts != nil || item.UncompressedSize64 > maxClientReceiptBytes) {
+			return p, errors.New("repeated or oversized client receipt file")
+		}
+		if (record || trace || clients) && item.UncompressedSize64 > cbomVerifyFileLimit-p.files.size-p.records.size-uint64(len(p.clientReceipts)) {
 			return p, errors.New("application attachments exceed 64 MiB")
 		}
-		if (!ok && !trace && !record) || !item.Mode().IsRegular() || item.Method != zip.Store || item.UncompressedSize64 == 0 || item.UncompressedSize64 > cbomVerifyFileLimit || item.CompressedSize64 != item.UncompressedSize64 {
+		if (!ok && !trace && !record && !clients) || !item.Mode().IsRegular() || item.Method != zip.Store || item.UncompressedSize64 == 0 || item.UncompressedSize64 > cbomVerifyFileLimit || item.CompressedSize64 != item.UncompressedSize64 {
 			return p, errors.New("unexpected, repeated, compressed, empty or oversized application document")
 		}
 		delete(wanted, item.Name)
@@ -225,7 +232,9 @@ func readApplicationArchive(path string) (applicationPair, error) {
 		if err != nil || closeErr != nil || uint64(len(b)) != item.UncompressedSize64 {
 			return p, errors.New("application evidence archive contains a damaged file")
 		}
-		if record {
+		if clients {
+			p.clientReceipts = b
+		} else if record {
 			if err := p.records.add(b, item.Name); err != nil {
 				return p, err
 			}
@@ -251,6 +260,10 @@ func (p applicationPair) writeNew(path string) error {
 	z := zip.NewWriter(f)
 	members := p.members()
 	names := []string{"before.json", "before-catalog.json", "after.json", "after-catalog.json"}
+	if p.clientReceipts != nil {
+		names = append(names, clientReceiptMember)
+		members[clientReceiptMember] = &p.clientReceipts
+	}
 	for digest, raw := range p.files.byDigest {
 		name := traceMember(digest)
 		names = append(names, name)

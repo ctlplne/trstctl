@@ -22,7 +22,7 @@ type signedListenerCapture struct {
 	observed        map[string]string
 }
 
-func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []byte, catalog cbom.ApplicationCatalog, review string, count, total int, state string) signedListenerCapture {
+func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []byte, catalog cbom.ApplicationCatalog, review string, count, total int, state string, receipts ...json.RawMessage) signedListenerCapture {
 	t.Helper()
 	path := estateURL + "/export?application_id=" + url.QueryEscape(catalog.ApplicationID) + "&review_id=" + url.QueryEscape(review)
 	code, raw := secretsReq(t, h, http.MethodGet, path, tok, nil)
@@ -56,6 +56,17 @@ func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []by
 	run := func(archive, source []byte, expected int) {
 		t.Helper()
 		args := []string{"cbom", "verify-application"}
+		if len(receipts) > 0 {
+			file := filepath.Join(work, "receipts.json")
+			data, err := json.Marshal(receipts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(file, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args = append(args, "--client-receipts", file, "--require-clients")
+		}
 		for _, item := range []struct {
 			name string
 			data []byte
@@ -78,6 +89,7 @@ func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []by
 			return
 		}
 		var output struct {
+			Receipts   int                    `json:"verified_client_receipts"`
 			Review     string                 `json:"review_id"`
 			Active     bool                   `json:"active_at_export"`
 			Comparison cbom.CatalogComparison `json:"comparison"`
@@ -86,6 +98,9 @@ func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []by
 		}
 		if json.Unmarshal(stdout.Bytes(), &output) != nil || output.Review != review || !output.Active || len(output.Changes) == 0 {
 			t.Fatal("lost review or membership changes")
+		}
+		if output.Receipts != len(receipts) {
+			t.Fatalf("verified %d of %d supplied client receipts", output.Receipts, len(receipts))
 		}
 		for _, result := range []cbom.CatalogComparison{output.Comparison, output.Current} {
 			if result.State != state || result.TenantID != h.tenant || len(result.Services) != 1 || result.Services[0].ExpectedTargets != total || result.Services[0].VerifiedTargets != count {
@@ -210,6 +225,7 @@ func checkIncompleteReport(t *testing.T, h *servedHarness, tok string, pin, sour
 			return
 		}
 		var result struct {
+			Receipts   int                    `json:"verified_client_receipts"`
 			Review     string                 `json:"review_id"`
 			Active     bool                   `json:"active_at_export"`
 			Previous   string                 `json:"previous_review_id"`

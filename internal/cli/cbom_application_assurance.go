@@ -116,6 +116,9 @@ func (p *applicationPair) verifyInputs(paths applicationFiles, after *checkedApp
 			return err
 		}
 	}
+	if err := p.checkClientReceipts(paths, after); err != nil {
+		return err
+	}
 	records := map[string]assurance.Verified{}
 	for _, data := range f.byDigest {
 		verified, err := assurance.Verify(data, keys)

@@ -19,9 +19,11 @@ import { TicketSync } from "./TicketSync";
 import { ServiceChange, changeReasons } from "./ServiceChange";
 import { CatalogReview } from "./CatalogReview";
 import { ServiceAssets, assetReasons } from "./ServiceAssets";
+import { ServiceClients, clientReasons } from "./ServiceClients";
 import { ServiceTrace, traceReasons } from "./ServiceTrace";
 
 const reasons = {
+  ...clientReasons,
   ...traceReasons,
   ...changeReasons,
   ...assetReasons,
@@ -236,6 +238,7 @@ function Coverage({
                     {g.dependency.service} · {g.dependency.environment}
                   </span>
                 )}
+                {g.client && <span className="font-medium">{g.client}</span>}
                 {g.asset_id && <code className="text-caption">{[g.asset_id, g.source].filter(Boolean).join(" · ")}</code>}
                 {g.identity_id && <code className="text-caption">{g.identity_id}</code>}
                 {g.target_id && <code className="text-caption">{g.target_id}</code>}
@@ -267,6 +270,7 @@ function Coverage({
                   open={open}
                 />
               )}
+              <ServiceClients checks={s.client_checks ?? []} />
               <ServiceAssets checks={s.asset_checks ?? []} />
               {s.trace ? <ServiceTrace value={s.trace} /> : <p className="text-caption text-muted-foreground">{t("posture.trace.absent")}</p>}
             </li>

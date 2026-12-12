@@ -749,6 +749,54 @@ An invalid or oversized catalog is rejected. If the observed application
 exceeds the identity or listener limits, the request returns HTTP 422 without
 a partial count. Use the offline command below for larger catalogs.
 
+**Check client versions on each listener.** A relay can reach a server
+even when an older application rejects its certificate. List the versions
+you support in `clients` on each certificate in the service catalog. Two
+versions and three listeners require six separate observations.
+
+1. Add `"clients": ["desktop/3", "mobile/12"]` beside `targets`. Compare
+   the catalog and expand **Expected services** and **Client compatibility**.
+   Copy the client test scope digest for the identity. The API reports it in
+   `comparison.services[].client_checks[].scope_digest`. A missing result
+   keeps the change open.
+2. Have each listed client test each target after delivery and the start of
+   the listener review. Save one JSON object per test. Preserve the exact
+   bytes from the opening brace through the closing brace. This example
+   shows a rejection before the client recorded a certificate.
+
+   ```json
+   {
+     "client": "mobile/12",
+     "target_id": "west",
+     "scope_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+     "outcome": "rejected",
+     "observed_at": "2026-12-12T12:00:00Z"
+   }
+   ```
+
+3. Use your actual digest, target ID and observation time. An `accepted`
+   result also requires `observed_fingerprint`, the 64 hexadecimal digits
+   of the SHA-256 fingerprint of the certificate the client saw. Record
+   `rejected` or `unreachable` for failures. Do not include credentials.
+4. Put the results in `client_reports` beside `clients`. To each copy add
+   `evidence_digest` set to `sha256:` followed by the 64 lowercase hexadecimal
+   digits of the original object's SHA-256 hash. Keep the original objects
+   separately for the offline check. Wait for an independent listener
+   reading at or after each test, then compare and save the reviewed list.
+
+Use 1 to 64 distinct version labels per tested certificate, up to 128 bytes
+each. The application limit is 1,500 client and listener pairs. Supply one
+distinct receipt per pair. Each result must fall within the current catalog
+and listener review, be less than two hours old and match the intended
+fingerprint. A changed owner, client list, certificate, direction, listener
+review or target revision requires fresh tests. Refreshing a receipt alone
+preserves the change approval. The console identifies any failing pair.
+
+The comparison covers only listed clients. It records the operator's supplied
+observations. A relay handshake or traffic at a listener cannot identify a
+specific client version. With no listed clients the signed report retains
+`client_compatibility_unassessed`. Mixed coverage adds `some_clients_unassessed`.
+
 **Check storage and key reports.** A service can return the right TLS
 certificate while a database still uses a previous key. In **Expected services**,
 expand the asset count to compare each requirement with the last observation
@@ -1188,9 +1236,32 @@ predecessor during rollback. A missing, duplicated, unrelated or mismatched
 record fails verification with exit 1 when required. Supplied records must
 always verify, even without the flag. The archive stores these reports as
 `assurance/<sha256>.json`. They share the limit of 1,024 attachments and
-64 MiB with original trace files. The application report and the credential
+64 MiB with original trace files and client receipts. The application report and the credential
 records carry separate signatures. Treat the whole archive as private
 operational data, including names and approval history.
+
+**Verify the client receipts.** Collect the original client result objects
+in one JSON array. Keep the bytes inside each object unchanged. Include
+each distinct receipt once across both reviews, without the catalog's
+`evidence_digest` field. The file can be up to 4 MiB.
+
+```sh
+trstctl-cli cbom verify-application --before-export before.json \
+  --export after.json --catalog approved.json --audit-jwks audit.jwks.json \
+  --client-receipts clients.json --require-clients --bundle-out clients.zip
+trstctl-cli cbom verify-application --bundle clients.zip \
+  --catalog approved.json --audit-jwks audit.jwks.json --require-clients
+```
+
+The verifier compares each object's digest and fields with the signed
+review. `verified_client_receipts` counts matching records, including
+rejections. A verified rejection keeps the rollout open. The check establishes
+what the supplied record says. It cannot authenticate the test runner.
+The archive stores the array as `client-receipts.json`. Include
+`--require-clients` on both commands to require a client list and original
+results for every certificate and listener in both reviews. Missing or
+conflicting originals then exit 1. Without originals or that flag, the
+verifier checks the signed assertions and counts zero verified receipts.
 
 **Verify the original build and process records.** A signed report can say
 that checkout used a given image. To check how that claim was made, give

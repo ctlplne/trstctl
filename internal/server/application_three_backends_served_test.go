@@ -481,6 +481,63 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		t.Logf("supplied key manager %s, 5 assets, 3 listeners, 3 processes, saved and offline application %s", step.status, step.want)
 	}
 
+	// The listeners and relay are real. Two stand-in client versions
+	// supply test receipts independently of the listener observations.
+	tested := &svc.Certificates[0]
+	tested.Clients = []string{"desktop/3", "mobile/12"}
+	catalog.Revision = "client-plan"
+	saveScope()
+	previewClients := readScope().Comparison
+	if len(previewClients.Services[0].ClientChecks) != 1 || previewClients.State != "open" || len(previewClients.Gaps) != 6 {
+		t.Fatal("a verified relay was treated as a named client")
+	}
+	planned := previewClients.Services[0].ClientChecks[0]
+	if planned.Expected != 6 || planned.Accepted != 0 || len(planned.Results) != 6 || planned.ScopeDigest == "" {
+		t.Fatal("missing client expectations")
+	}
+	clientReceipts := make([]json.RawMessage, len(planned.Results))
+	tested.ClientReports = make([]cbom.ClientReport, len(planned.Results))
+	supply := func(i int, outcome string) {
+		t.Helper()
+		row := planned.Results[i]
+		receipt, err := json.Marshal(map[string]any{
+			"client": row.Client, "target_id": row.TargetID, "scope_digest": planned.ScopeDigest,
+			"observed_at": processTime, "outcome": outcome, "observed_fingerprint": old.Fingerprint,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clientReceipts[i] = receipt
+		var report cbom.ClientReport
+		if err = json.Unmarshal(receipt, &report); err != nil {
+			t.Fatal(err)
+		}
+		report.EvidenceDigest = "sha256:" + crypto.SHA256Hex(receipt)
+		tested.ClientReports[i] = report
+	}
+	for i := 0; i < 5; i++ {
+		supply(i, "accepted")
+	}
+	supply(5, "rejected")
+	last := &tested.ClientReports[5]
+	catalog.Revision = "client-rejection"
+	saveScope()
+	refused := readScope().Comparison
+	if refused.State != "open" || len(refused.Gaps) != 1 || refused.Gaps[0].Client != "mobile/12" || refused.Gaps[0].TargetID != last.TargetID || refused.Gaps[0].Reason != "client_rejected" ||
+		refused.Services[0].ClientChecks[0].Accepted != 5 || refused.Services[0].VerifiedTargets != 3 {
+		t.Fatal("the rejected client was hidden by three matching listeners")
+	}
+	checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "open", clientReceipts...)
+	supply(5, "accepted")
+	catalog.Revision = "client-recovery"
+	saveScope()
+	confirmed := readScope().Comparison
+	if confirmed.State != "rolled_back" || confirmed.Services[0].ClientChecks[0].Accepted != 6 {
+		t.Fatal("the final client result did not confirm the rollback")
+	}
+	checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "rolled_back", clientReceipts...)
+	t.Log("three verified listeners, six independently checked client results, one rejection kept rollback open until six accepted")
+
 	// Identify the same ticket in the catalog and the ticket system. This
 	// stand-in supplies the business decision only. The listener observations
 	// still come from the enrolled relay and the real TLS servers.

@@ -42,11 +42,13 @@ type CatalogService struct {
 }
 
 type CatalogCertificate struct {
-	IdentityID  string          `json:"identity_id"`
-	ReviewID    string          `json:"review_id"`
-	Direction   string          `json:"direction"`
-	Fingerprint string          `json:"fingerprint"`
-	Targets     []CatalogTarget `json:"targets"`
+	Clients       []string        `json:"clients,omitempty"`
+	ClientReports []ClientReport  `json:"client_reports,omitempty"`
+	IdentityID    string          `json:"identity_id"`
+	ReviewID      string          `json:"review_id"`
+	Direction     string          `json:"direction"`
+	Fingerprint   string          `json:"fingerprint"`
+	Targets       []CatalogTarget `json:"targets"`
 }
 
 type CatalogTarget struct {
@@ -101,6 +103,7 @@ type CatalogComparison struct {
 }
 
 type ServiceCoverage struct {
+	ClientChecks    []ClientCheck     `json:"client_checks,omitempty"`
 	Dependencies    []DependencyCheck `json:"dependencies,omitempty"`
 	Change          *ChangeCheck      `json:"change,omitempty"`
 	AssetChecks     []AssetCheck      `json:"asset_checks,omitempty"`
@@ -115,6 +118,7 @@ type ServiceCoverage struct {
 }
 
 type CatalogGap struct {
+	Client      string      `json:"client,omitempty"`
 	Dependency  *ServiceRef `json:"dependency,omitempty"`
 	AssetKind   string      `json:"asset_kind,omitempty"`
 	AssetID     string      `json:"asset_id,omitempty"`
@@ -147,6 +151,8 @@ func (cat ApplicationCatalog) validate() (string, error) {
 	identities := map[string]bool{}
 	direction := ""
 	tickets := map[[2]string]bool{}
+	remaining := MaxClientChecks
+	receipts := map[string]bool{}
 	for _, s := range cat.Services {
 		if err := s.validateChange(tickets); err != nil {
 			return "", err
@@ -188,6 +194,9 @@ func (cat ApplicationCatalog) validate() (string, error) {
 				}
 				targets[b.TargetID] = true
 			}
+			if err := c.validateClients(targets, receipts, &remaining); err != nil {
+				return "", err
+			}
 		}
 	}
 	return direction, nil
@@ -195,7 +204,8 @@ func (cat ApplicationCatalog) validate() (string, error) {
 
 // CompareApplication separately counts services and the listeners they
 // require. The result concerns this specific rollout and its supplied
-// inventory. It does not attest to client compatibility or deployment policy.
+// inventory. Client observations are supplied by the operator. A relay
+// observation alone cannot stand in for any named client.
 func CompareApplication(now time.Time, cat ApplicationCatalog, reports []ApplicationReading) (CatalogComparison, error) {
 	direction, err := cat.validate()
 	if err != nil {
@@ -241,27 +251,30 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 		}
 		var deliveries []time.Time
 		var checked map[[2]string]BackendVerification
-		if svc.Trace != nil {
+		if svc.Trace != nil || svc.hasClients() {
 			checked = make(map[[2]string]BackendVerification)
 		}
 		for _, cert := range svc.Certificates {
 			coverage.ExpectedTargets += len(cert.Targets)
 			report, ok := byID[cert.IdentityID]
+			delete(byID, cert.IdentityID)
+			var started time.Time
 			if !ok {
 				gap(cert.IdentityID, "", "missing_export")
-				continue
-			}
-			delete(byID, cert.IdentityID)
-			if reason := report.unavailable(now, cat.ApplicationID, svc, cert); reason != "" {
+			} else if reason := report.unavailable(now, cat.ApplicationID, svc, cert); reason != "" {
 				gap(cert.IdentityID, "", reason)
-				continue
+			} else {
+				started = report.Verification.StartedAt
+				if !report.Destination.matches(cert, started) {
+					gap(cert.IdentityID, "", "delivery_unconfirmed")
+				} else if svc.Change != nil {
+					deliveries = append(deliveries, report.Destination.At)
+				}
+				coverage.VerifiedTargets += compareTargets(now, cat.ObservedAt, cert, *report.Verification, goal, gap, checked)
 			}
-			if !report.Destination.matches(cert, report.Verification.StartedAt) {
-				gap(cert.IdentityID, "", "delivery_unconfirmed")
-			} else if svc.Change != nil {
-				deliveries = append(deliveries, report.Destination.At)
+			if len(cert.Clients) != 0 {
+				coverage.ClientChecks = append(coverage.ClientChecks, cat.assessClients(now, started, svc, cert, checked, &out))
 			}
-			coverage.VerifiedTargets += compareTargets(now, cat.ObservedAt, cert, *report.Verification, goal, gap, checked)
 		}
 		coverage.Change = cat.assessChange(now, svc, deliveries, func(reason string) { gap("", "", reason) })
 		if svc.Trace != nil {

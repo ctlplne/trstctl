@@ -15071,6 +15071,18 @@ export interface components {
                 }[];
                 business_impact?: string;
                 certificates?: {
+                    client_reports?: {
+                        client: string;
+                        evidence_digest: string;
+                        /** Format: date-time */
+                        observed_at: string;
+                        observed_fingerprint?: string;
+                        /** @enum {string} */
+                        outcome: "accepted" | "rejected" | "unreachable";
+                        scope_digest: string;
+                        target_id: string;
+                    }[];
+                    clients?: string[];
                     /** @enum {string} */
                     direction: "replace" | "rollback";
                     fingerprint?: string;
@@ -15186,6 +15198,7 @@ export interface components {
             gaps: {
                 asset_id?: string;
                 asset_kind?: string;
+                client?: string;
                 dependency?: {
                     environment: string;
                     service: string;
@@ -15275,6 +15288,28 @@ export interface components {
                     scope_digest: string;
                     window: string;
                 };
+                client_checks?: {
+                    accepted: number;
+                    expected: number;
+                    identity_id: string;
+                    results: {
+                        client: string;
+                        report?: {
+                            client: string;
+                            evidence_digest: string;
+                            /** Format: date-time */
+                            observed_at: string;
+                            observed_fingerprint?: string;
+                            /** @enum {string} */
+                            outcome: "accepted" | "rejected" | "unreachable";
+                            scope_digest: string;
+                            target_id: string;
+                        };
+                        state: string;
+                        target_id: string;
+                    }[];
+                    scope_digest: string;
+                }[];
                 dependencies?: {
                     environment: string;
                     owner_id?: string;

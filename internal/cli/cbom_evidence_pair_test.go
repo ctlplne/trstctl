@@ -70,7 +70,7 @@ func TestApplicationEvidencePair(t *testing.T) {
 			prior = prev.Catalog
 		}
 		p := cbom.ApplicationProof{Version: 1, AsOf: at, Selected: selected, Previous: prev, ActiveReviewID: active, Changes: cbom.CatalogChanges(prior, c), Readings: readings, Comparison: comparison, Limits: []string{"stored_observations_only"}}
-		if c.Services[0].Trace != nil {
+		if c.Services[0].Trace != nil || len(c.Services[0].Certificates[0].Clients) > 0 {
 			p.Limits = c.EvidenceLimits()
 		}
 		doc, err := cbom.NewApplicationBill(c.TenantID).CoverageDocument(cbom.CycloneDXMeta{SerialUUID: "3f2f1c1e-7c1a-5b7e-9a1d-3e2c1b0a9f8e", GeneratedAt: at}, p)
@@ -190,6 +190,48 @@ func TestApplicationEvidencePair(t *testing.T) {
 			run(t, 1, "r2", "--bundle", write(t, fault+".zip", buf.Bytes()))
 		})
 	}
+	t.Run("carry the client runner receipts and verify the original observations", func(t *testing.T) {
+		selected := review("client", "", now.Add(-3*time.Minute))
+		c := &selected.Catalog.Services[0].Certificates[0]
+		c.Clients = []string{"mobile/12"}
+		c.ReviewID = "listener-set"
+		c.Targets = []cbom.CatalogTarget{{TargetID: "west", Revision: "cfg"}}
+		c.Fingerprint = strings.Repeat("a", 64)
+		preview, err := cbom.CompareInventory(now, selected.Catalog, nil)
+		checked(t, err)
+		receipt := map[string]any{"client": "mobile/12", "target_id": "west", "scope_digest": preview.Services[0].ClientChecks[0].ScopeDigest, "observed_at": now.Add(-4 * time.Minute), "outcome": "rejected"}
+		raw := marshal(receipt)
+		var row cbom.ClientReport
+		checked(t, json.Unmarshal(raw, &row))
+		row.EvidenceDigest = "sha256:" + crypto.SHA256Hex(raw)
+		receipts := write(t, "clients.json", marshal([]json.RawMessage{raw}))
+		c.ClientReports = []cbom.ClientReport{row}
+		save := func() {
+			data := marshal(selected.Catalog)
+			selected.Review.CatalogSHA256 = "sha256:" + crypto.SHA256Hex(data)
+			write(t, "client.json", data)
+		}
+		save()
+		baseline := sign("first-client", now.Add(-time.Minute), selected, nil, "client", "old")
+		current := sign("latest-client", now, selected, nil, "client", "new")
+		archive := filepath.Join(root, "client-evidence.zip")
+		run(t, 1, "client", "--export", current, "--require-clients")
+		run(t, 1, "r2", "--bundle", bundle, "--require-clients")
+		run(t, 3, "client", "--export", current, "--before-export", baseline, "--client-receipts", receipts, "--require-clients", "--bundle-out", archive)
+		replayed := run(t, 3, "client", "--bundle", archive, "--require-clients")
+		if bytes.Count(replayed, []byte(`"verified_client_receipts": 1`)) != 2 {
+			t.Fatal("lost original receipts across snapshots")
+		}
+		run(t, 2, "client", "--bundle", archive, "--client-receipts", receipts)
+		run(t, 1, "client", "--export", current, "--client-receipts", write(t, "repeat.json", marshal([]json.RawMessage{raw, raw})))
+		receipt["client"] = "desktop/3"
+		run(t, 1, "client", "--export", current, "--client-receipts", write(t, "changed.json", marshal([]any{receipt})))
+		// A matching digest cannot justify recording a different outcome.
+		c.ClientReports[0].Outcome = "unreachable"
+		save()
+		other := sign("different-client", now, selected, nil, "client", "new")
+		run(t, 1, "client", "--export", other, "--client-receipts", receipts)
+	})
 	t.Run("original source build and runtime files", func(t *testing.T) {
 		digest := func(b []byte) string { return "sha256:" + crypto.SHA256Hex(b) }
 		script := []byte("import hashlib\ndef receipt(b): return hashlib.sha256(b).digest()\n")

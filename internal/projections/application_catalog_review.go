@@ -72,6 +72,7 @@ func applicationCatalogPolicy() events.PrivacyEventPolicy {
 	const group = "/catalog/services/*"
 	const cert = group + "/certificates/*"
 	const target = cert + "/targets/*"
+	const client = cert + "/client_reports/*"
 	const trace = group + "/trace"
 	const call = trace + "/calls/*"
 	const input = trace + "/inputs/*"
@@ -100,6 +101,8 @@ func applicationCatalogPolicy() events.PrivacyEventPolicy {
 		privacyRule(input+"/file", exact), privacyRule(input+"/digest", exact), privacyRule(input+"/library", exact), privacyRule(input+"/version", exact),
 		privacyRule(process+"/identity_id", exact), privacyRule(process+"/target_id", exact), privacyRule(process+"/revision", exact),
 		privacyRule(process+"/address", exact), privacyRule(process+"/process", exact), privacyRule(process+"/image_digest", exact),
+		privacyRule(cert+"/clients/*", exact), privacyRule(client+"/client", exact), privacyRule(client+"/target_id", exact),
+		privacyRule(client+"/scope_digest", exact), privacyRule(client+"/outcome", exact), privacyRule(client+"/observed_fingerprint", exact), privacyRule(client+"/evidence_digest", exact),
 		privacyRule(cert+"/identity_id", exact), privacyRule(cert+"/review_id", exact), privacyRule(cert+"/direction", exact), privacyRule(cert+"/fingerprint", exact),
 		privacyRule(target+"/target_id", exact), privacyRule(target+"/revision", exact))
 }

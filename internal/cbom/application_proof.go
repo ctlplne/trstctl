@@ -56,11 +56,24 @@ func (c ApplicationCatalog) EvidenceLimits() []string {
 	count := 0
 	hasAssets := false
 	hasChanges := false
+	withClients, withoutClients := false, false
 	for _, s := range c.Services {
+		withoutClients = withoutClients || len(s.Certificates) == 0
+		for _, c := range s.Certificates {
+			withClients = withClients || len(c.Clients) > 0
+			withoutClients = withoutClients || len(c.Clients) == 0
+		}
 		hasChanges = hasChanges || s.Change != nil || len(s.DependsOn) > 0
 		hasAssets = hasAssets || len(s.Assets)+len(s.AssetReports) > 0
 		if s.Trace != nil {
 			count++
+		}
+	}
+	if withClients {
+		limits[1] = "listed_clients_only"
+		limits = append(limits, "client_reports_supplied")
+		if withoutClients {
+			limits = append(limits, "some_clients_unassessed")
 		}
 	}
 	if hasChanges {
@@ -102,6 +115,9 @@ func (p ApplicationProof) Validate() error {
 		return errors.New("catalog changes do not match the reviewed lists")
 	}
 	limits := c.EvidenceLimits()
+	if (slices.Contains(limits, "client_reports_supplied") || slices.Contains(p.Limits, "client_reports_supplied") || slices.Contains(p.Limits, "listed_clients_only")) && !slices.Equal(p.Limits, limits) {
+		return errors.New("disclose the limits of supplied client observations")
+	}
 	if slices.Contains(limits, "change_records_supplied") && !slices.Equal(p.Limits, limits) {
 		return errors.New("disclose the limits of supplied dependency and ticket records")
 	}

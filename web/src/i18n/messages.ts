@@ -525,6 +525,61 @@ export const messages = {
     defaultMessage: "Infrastructure checks cover {count} of {total} listed services.",
     description: "Application infrastructure evidence and review.",
   },
+  "posture.clients.client_missing": {
+    defaultMessage: "Run this client against this listener and include its receipt.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.client_scope_changed": {
+    defaultMessage: "The client result belongs to a different review. Repeat it using the current scope digest.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.client_stale": {
+    defaultMessage: "The client result falls outside the current review period. Run the test again.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.client_rejected": {
+    defaultMessage: "This client rejected the certificate. Check its trust and algorithm support.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.client_unreachable": {
+    defaultMessage: "This client could not reach the listener. Check connectivity and retry.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.client_wrong_certificate": {
+    defaultMessage: "The client saw a different certificate. Check the route and certificate assignment.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.client_target_unverified": {
+    defaultMessage: "The listener still needs an independent check.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.client_needs_readback": {
+    defaultMessage: "Refresh the listener check after this client test.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.accepted": { defaultMessage: "Accepted the expected certificate", description: "Supplied application client test records." },
+  "posture.clients.clients_added": { defaultMessage: "Client list added", description: "Supplied application client test records." },
+  "posture.clients.clients_removed": { defaultMessage: "Client list removed", description: "Supplied application client test records." },
+  "posture.clients.clients_changed": { defaultMessage: "Client list changed", description: "Supplied application client test records." },
+  "posture.clients.client_reports_added": { defaultMessage: "Client receipts added", description: "Supplied application client test records." },
+  "posture.clients.client_reports_removed": { defaultMessage: "Client receipts removed", description: "Supplied application client test records." },
+  "posture.clients.client_reports_changed": { defaultMessage: "Client receipts changed", description: "Supplied application client test records." },
+  "posture.clients.absent": {
+    defaultMessage: "Client compatibility has not been assessed. List client versions in the service inventory to track their results.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.title": { defaultMessage: "Client compatibility", description: "Supplied application client test records." },
+  "posture.clients.summary": {
+    defaultMessage: "Supplied client results confirm {count} of {total} planned connections.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.limits": {
+    defaultMessage: "Only listed client versions are covered. A listener check alone cannot confirm client compatibility.",
+    description: "Supplied application client test records.",
+  },
+  "posture.clients.scope": { defaultMessage: "Client test scope", description: "Supplied application client test records." },
+  "posture.clients.observed": { defaultMessage: "Certificate reported by the client", description: "Supplied application client test records." },
+  "posture.clients.evidence": { defaultMessage: "Client receipt digest", description: "Supplied application client test records." },
   "posture.trace.absent": {
     defaultMessage: "Source, build and process records are missing. The link to the running software is unconfirmed.",
     description: "Application source, build and process evidence.",

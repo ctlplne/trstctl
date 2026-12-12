@@ -8237,6 +8237,57 @@
                 "certificates": {
                   "items": {
                     "properties": {
+                      "client_reports": {
+                        "items": {
+                          "properties": {
+                            "client": {
+                              "type": "string"
+                            },
+                            "evidence_digest": {
+                              "type": "string"
+                            },
+                            "observed_at": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "observed_fingerprint": {
+                              "type": "string"
+                            },
+                            "outcome": {
+                              "enum": [
+                                "accepted",
+                                "rejected",
+                                "unreachable"
+                              ],
+                              "type": "string"
+                            },
+                            "scope_digest": {
+                              "type": "string"
+                            },
+                            "target_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "client",
+                            "target_id",
+                            "scope_digest",
+                            "observed_at",
+                            "evidence_digest",
+                            "outcome"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 1500,
+                        "type": "array"
+                      },
+                      "clients": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 64,
+                        "type": "array"
+                      },
                       "direction": {
                         "enum": [
                           "replace",
@@ -8679,6 +8730,9 @@
                 "asset_kind": {
                   "type": "string"
                 },
+                "client": {
+                  "type": "string"
+                },
                 "dependency": {
                   "properties": {
                     "environment": {
@@ -8993,6 +9047,97 @@
                     "deadline"
                   ],
                   "type": "object"
+                },
+                "client_checks": {
+                  "items": {
+                    "properties": {
+                      "accepted": {
+                        "type": "integer"
+                      },
+                      "expected": {
+                        "type": "integer"
+                      },
+                      "identity_id": {
+                        "type": "string"
+                      },
+                      "results": {
+                        "items": {
+                          "properties": {
+                            "client": {
+                              "type": "string"
+                            },
+                            "report": {
+                              "properties": {
+                                "client": {
+                                  "type": "string"
+                                },
+                                "evidence_digest": {
+                                  "type": "string"
+                                },
+                                "observed_at": {
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                "observed_fingerprint": {
+                                  "type": "string"
+                                },
+                                "outcome": {
+                                  "enum": [
+                                    "accepted",
+                                    "rejected",
+                                    "unreachable"
+                                  ],
+                                  "type": "string"
+                                },
+                                "scope_digest": {
+                                  "type": "string"
+                                },
+                                "target_id": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "client",
+                                "target_id",
+                                "scope_digest",
+                                "observed_at",
+                                "evidence_digest",
+                                "outcome"
+                              ],
+                              "type": "object"
+                            },
+                            "state": {
+                              "type": "string"
+                            },
+                            "target_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "client",
+                            "target_id",
+                            "state"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 1500,
+                        "type": "array"
+                      },
+                      "scope_digest": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "identity_id",
+                      "scope_digest",
+                      "expected",
+                      "accepted",
+                      "results"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 250,
+                  "type": "array"
                 },
                 "dependencies": {
                   "items": {
