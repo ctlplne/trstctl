@@ -647,6 +647,39 @@ func TestRequiredClusterFuzzContextMatchesRunName(t *testing.T) {
 	}
 }
 
+func TestValidatedTransferUsesThePostValidationTreeOnEveryEvent(t *testing.T) {
+	ci := readCIWorkflow(t)
+	build := ci.Jobs["clusterfuzzlite-build"]
+	if build.Outputs["artifact-id"] != "${{ steps.checked-transfer.outputs.artifact-id }}" {
+		t.Error("the transfer receipt must always come from the checked tree, even when the history upload returned an ID")
+	}
+	var validated, fingerprinted, packed, uploaded bool
+	for _, step := range build.Steps {
+		switch step.ID {
+		case "cflite-build":
+			validated = step.If == "" && step.With["upload-build"] == "${{ github.event_name != 'pull_request' }}"
+		case "checked-tree":
+			fingerprinted = validated && step.If == "" && strings.Contains(step.Run, "tar -C build-out ")
+		case "checked-pack":
+			packed = fingerprinted && step.If == "" && strings.Contains(step.Run, `tar -C build-out -cf "$RUNNER_TEMP/checked-address.tar" .`)
+		case "checked-transfer":
+			uploaded = packed && step.If == "" && strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
+				step.With["name"] == "checked-address-${{ github.run_id }}-${{ github.run_attempt }}" &&
+				step.With["path"] == "${{ runner.temp }}/checked-address.tar" && step.With["if-no-files-found"] == "error"
+		}
+	}
+	if !uploaded {
+		t.Fatal("after validation, fingerprint and transfer the same directory on every event under a run-specific name")
+	}
+	for _, step := range ci.Jobs["clusterfuzzlite"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/download-artifact@") &&
+			step.With["artifact-ids"] == "${{ needs.clusterfuzzlite-build.outputs.artifact-id }}" {
+			return
+		}
+	}
+	t.Fatal("the consumer must use the checked transfer's immutable artifact ID")
+}
+
 func TestAddressExecutionChecksTheValidatedArtifactBeforeRunning(t *testing.T) {
 	ci := readCIWorkflow(t)
 	build := ci.Jobs["clusterfuzzlite-build"]

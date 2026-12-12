@@ -2263,7 +2263,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
-      artifact-id: ${{ steps.cflite-build.outputs.artifact-id || steps.pr-transfer.outputs.artifact-id }}
+      artifact-id: ${{ steps.checked-transfer.outputs.artifact-id }}
       tree-sha256: ${{ steps.checked-tree.outputs.sha256 }}
     steps:
       - name: Checkout
@@ -2287,8 +2287,8 @@ jobs:
           # runs could select by name (C0189); only push/schedule runs upload.
           upload-build: ${{ github.event_name != 'pull_request' }}
 
-      # Keep the validated file set, contents and executable bits across runners.
-      # The history archive is sealed before native validation and reused by ID.
+      # The history archive is sealed before validation can move files. Only
+      # transfer the directory that exists after successful native validation.
       - name: Fingerprint the validated test binaries
         id: checked-tree
         shell: bash
@@ -2298,15 +2298,13 @@ jobs:
             --numeric-owner --mode='u=rwX,go=rX' -cf - . | sha256sum)
           echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
 
-      # Pull requests publish no reusable history archive. Transfer their native
-      # outputs only to this run, under a name outside the upstream store.
-      - name: Pack checked pull-request binaries
-        if: github.event_name == 'pull_request'
+      # Keep this run's transfer outside the reusable history store on all events.
+      - name: Pack the validated file set
+        id: checked-pack
         run: tar -C build-out -cf "$RUNNER_TEMP/checked-address.tar" .
 
-      - name: Transfer checked pull-request binaries
-        id: pr-transfer
-        if: github.event_name == 'pull_request'
+      - name: Transfer the validated file set
+        id: checked-transfer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: checked-address-${{ github.run_id }}-${{ github.run_attempt }}

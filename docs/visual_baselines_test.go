@@ -47,6 +47,7 @@ var playwrightPlatformForRunner = map[string]string{
 var baselineSuffixRE = regexp.MustCompile(`-([a-z0-9]+)-([a-z0-9]+)\.png$`)
 
 type ciStep struct {
+	ID               string            `yaml:"id"`
 	WorkingDirectory string            `yaml:"working-directory"`
 	Name             string            `yaml:"name"`
 	If               string            `yaml:"if"`
@@ -57,10 +58,11 @@ type ciStep struct {
 }
 
 type ciJob struct {
-	Name     string  `yaml:"name"`
-	RunsOn   any     `yaml:"runs-on"`
-	If       string  `yaml:"if"`
-	Needs    ciNeeds `yaml:"needs"`
+	Outputs  map[string]string `yaml:"outputs"`
+	Name     string            `yaml:"name"`
+	RunsOn   any               `yaml:"runs-on"`
+	If       string            `yaml:"if"`
+	Needs    ciNeeds           `yaml:"needs"`
 	Strategy struct {
 		Matrix map[string]any `yaml:"matrix"`
 	} `yaml:"strategy"`
