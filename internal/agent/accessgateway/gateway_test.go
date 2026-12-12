@@ -23,6 +23,7 @@ type fakeChannel struct {
 	material map[string][]byte
 	recalled bool
 	reports  []string
+	reported chan struct{}
 }
 
 func TestDesktopClaimsRequireConfiguredHelper(t *testing.T) {
@@ -60,6 +61,9 @@ func (f *fakeChannel) ReportJobResult(_ context.Context, _ int64, _ int, outcome
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reports = append(f.reports, outcome+" "+detail)
+	if f.reported != nil && len(f.reports) == 1 {
+		close(f.reported)
+	}
 	return true, nil
 }
 
@@ -134,7 +138,8 @@ func awaitSession(t *testing.T, g *Gateway, id string, held bool) {
 func TestGatewayAdmitsOnlyTheTicketAndEndsOnRecallA254(t *testing.T) {
 	const id, ticket = "11111111-1111-4111-8111-111111111111", "the-session-ticket"
 	ch := &fakeChannel{jobs: []relay.Job{sessionJob(t, id, ticket, time.Now().Add(time.Minute))},
-		material: map[string][]byte{CredentialRef(id): []byte("postgres://login:pw@127.0.0.1:1/db")}}
+		material: map[string][]byte{CredentialRef(id): []byte("postgres://login:pw@127.0.0.1:1/db")},
+		reported: make(chan struct{})}
 	g, addr := startGateway(t, ch)
 	awaitSession(t, g, id, true)
 
@@ -168,15 +173,36 @@ func TestGatewayAdmitsOnlyTheTicketAndEndsOnRecallA254(t *testing.T) {
 	ch.recalled = true
 	ch.mu.Unlock()
 	awaitSession(t, g, id, false)
-	_ = held.SetReadDeadline(time.Now().Add(5 * time.Second))
+	// The gateway closes the connection and removes the session before
+	// reporting completion. Check both events within the same deadline.
+	endBy := time.Now().Add(5 * time.Second)
+	if err := held.SetReadDeadline(endBy); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := held.Read(make([]byte, 1)); err == nil {
 		t.Fatal("a recalled session's connection stayed open")
+	} else if e, ok := err.(net.Error); ok && e.Timeout() {
+		t.Fatal("timed out waiting for the recalled connection to close")
 	}
 	_ = held.Close()
+	select {
+	case <-ch.reported:
+	case <-time.After(time.Until(endBy)):
+		t.Fatal("missing completion report after recall")
+	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	if len(ch.reports) == 0 || !strings.Contains(ch.reports[len(ch.reports)-1], `"ended":"recalled"`) {
+	if len(ch.reports) != 1 || !strings.HasPrefix(ch.reports[0], relay.OutcomeExecuted+" ") {
 		t.Fatalf("reports = %v", ch.reports)
+	}
+	var got SessionReport
+	detail := strings.TrimPrefix(ch.reports[0], relay.OutcomeExecuted+" ")
+	if err := json.Unmarshal([]byte(detail), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := SessionReport{SessionID: id, Ended: "recalled", Connections: 1}
+	if got != want {
+		t.Fatalf("completion report = %+v, want %+v", got, want)
 	}
 }
 
