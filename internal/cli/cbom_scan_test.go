@@ -5,11 +5,57 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestCBOMSourceIdentifiesUnexaminedFiles(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"ok.py":      "import hashlib\nprint(hashlib.sha256(b'').hexdigest())",
+		"bad.go":     "package ",
+		"large.js":   strings.Repeat(" ", (2<<20)+1),
+		"readme.txt": "Documentation",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, diag bytes.Buffer
+	if code := runCBOMScanSource(t.Context(), []string{root}, &out, &diag); code != 0 || !strings.Contains(diag.String(), "2 source files skipped") {
+		t.Fatalf("scan %d: %s", code, diag.String())
+	}
+	var bill struct {
+		Metadata struct {
+			Properties []struct{ Name, Value string }
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &bill); err != nil {
+		t.Fatal(err)
+	}
+	var scope struct {
+		Files   int
+		Skipped []struct{ File, Reason string }
+	}
+	for _, p := range bill.Metadata.Properties {
+		if p.Name == "trstctl:source:scope:v1" {
+			if err := json.Unmarshal([]byte(p.Value), &scope); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if scope.Files != 1 || len(scope.Skipped) != 2 || scope.Skipped[0].File != "bad.go" || scope.Skipped[0].Reason != "parse_error" || scope.Skipped[1].File != "large.js" || scope.Skipped[1].Reason != "too_large" {
+		t.Fatalf("unknowns were lost: %+v", scope)
+	}
+	out.Reset()
+	diag.Reset()
+	if code := runCBOMScanSource(t.Context(), []string{filepath.Join(root, "missing")}, &out, &diag); code != 1 || out.Len() != 0 || strings.Contains(diag.String(), "no crypto use") {
+		t.Fatalf("missing root exit %d: %s", code, diag.String())
+	}
+}
 
 // X6: scan-image runs the scanner the operator names with the arguments after
 // --, keeps its CBOM only when it is one trstctl can import, and writes it;

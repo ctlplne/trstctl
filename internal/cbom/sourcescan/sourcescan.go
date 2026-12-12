@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package sourcescan finds where a repository's source code uses
-// cryptography (X6): Go through its syntax tree, Java and Python through the
-// JCA and pyca/cryptography call patterns. It reads files and executes
-// nothing, and it reports each use with the file and line it came from, as a
-// CycloneDX CBOM the inventory imports.
+// Package sourcescan locates cryptographic calls using Go syntax trees
+// and language-specific call patterns. It never executes project code.
 package sourcescan
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,6 +19,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/crypto"
 )
 
 // Use is one place the source uses an algorithm.
@@ -33,6 +32,9 @@ type Use struct {
 	Algorithm string `json:"algorithm"` // RSA, ECDH-P256, ECDSA-P384, 3DES, MD5, ...
 	KeyBits   int    `json:"key_bits,omitempty"`
 	API       string `json:"api"`
+	Library   string `json:"library"`
+	Digest    string `json:"digest"`
+	Generated bool   `json:"generated,omitempty"`
 }
 
 const maxSourceFileBytes = 2 << 20
@@ -43,76 +45,145 @@ var skipDirs = map[string]bool{".git": true, "vendor": true, "node_modules": tru
 // Scan walks root and returns every crypto use it recognizes, ordered by file
 // and line. Paths are relative to root.
 func Scan(ctx context.Context, root string) ([]Use, error) {
+	out, _, err := Inspect(ctx, root)
+	return out, err
+}
+
+// Scope names supported files that could not be examined. Files outside
+// the language and directory selection never contribute to either count.
+type Scope struct {
+	Files   int           `json:"files"`
+	Skipped []SkippedFile `json:"skipped"`
+}
+
+type SkippedFile struct {
+	File   string `json:"file"`
+	Reason string `json:"reason"`
+}
+
+// Inspect reads only files underneath the selected root. The byte limit
+// applies to the actual read, even when the file has changed since listing.
+func Inspect(ctx context.Context, root string) ([]Use, Scope, error) {
 	var out []Use
-	goDirs := map[string][]goSource{} // Go files by directory, read as packages
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	scope := Scope{Skipped: []SkippedFile{}}
+	tree, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, scope, err
+	}
+	defer func() { _ = tree.Close() }()
+	read := func(name string) []byte {
+		f, err := tree.Open(filepath.FromSlash(name))
 		if err != nil {
+			scope.Skipped = append(scope.Skipped, SkippedFile{name, "unreadable"})
 			return nil
+		}
+		defer func() { _ = f.Close() }()
+		body, err := io.ReadAll(io.LimitReader(f, maxSourceFileBytes+1))
+		if err != nil {
+			scope.Skipped = append(scope.Skipped, SkippedFile{name, "unreadable"})
+			return nil
+		}
+		if len(body) > maxSourceFileBytes {
+			scope.Skipped = append(scope.Skipped, SkippedFile{name, "too_large"})
+			return nil
+		}
+		return body
+	}
+	goDirs := map[string][]string{}
+	err = fs.WalkDir(tree.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if d.IsDir() {
-			if path != root && skipDirs[d.Name()] {
+			if rel != "." && skipDirs[d.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
 		}
+		ext := strings.ToLower(filepath.Ext(rel))
+		if ext != ".go" && languages[ext] == "" {
+			return nil
+		}
 		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSourceFileBytes {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
 		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			scope.Skipped = append(scope.Skipped, SkippedFile{rel, "not_regular"})
 			return nil
 		}
-		rel = filepath.ToSlash(rel)
-		switch strings.ToLower(filepath.Ext(path)) {
-		case ".go":
-			dir := filepath.Dir(path)
-			goDirs[dir] = append(goDirs[dir], goSource{path: path, rel: rel})
-		case ".java", ".kt":
-			out = append(out, scanPatterns(path, rel, "java", javaPatterns)...)
-		case ".py":
-			out = append(out, scanPatterns(path, rel, "python", pythonPatterns)...)
+		if info.Size() > maxSourceFileBytes {
+			scope.Skipped = append(scope.Skipped, SkippedFile{rel, "too_large"})
+			return nil
+		}
+		if ext == ".go" {
+			dir := filepath.Dir(rel)
+			goDirs[dir] = append(goDirs[dir], rel)
+		} else if data := read(rel); data != nil {
+			out = append(out, scanPatterns(data, rel, languages[ext])...)
+			scope.Files++
+		}
+		if len(out) > cbom.MaxImportFindings {
+			return fmt.Errorf("more than %d source calls, scan smaller directories", cbom.MaxImportFindings)
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, scope, err
+	}
 	dirs := make([]string, 0, len(goDirs))
 	for dir := range goDirs {
 		dirs = append(dirs, dir)
 	}
 	sort.Strings(dirs)
 	for _, dir := range dirs {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
+		var files []*goFile
+		for _, rel := range goDirs[dir] {
+			if ctx.Err() != nil {
+				return nil, scope, ctx.Err()
+			}
+			body := read(rel)
+			if body == nil {
+				continue
+			}
+			f := parseGo(rel, body)
+			if f == nil {
+				scope.Skipped = append(scope.Skipped, SkippedFile{rel, "parse_error"})
+				continue
+			}
+			scope.Files++
+			files = append(files, f)
 		}
-		out = append(out, scanGoDir(goDirs[dir])...)
+		out = append(out, scanGoDir(files)...)
+		if len(out) > cbom.MaxImportFindings {
+			return nil, scope, fmt.Errorf("more than %d source calls, scan smaller directories", cbom.MaxImportFindings)
+		}
 	}
+	sort.Slice(scope.Skipped, func(i, j int) bool { return scope.Skipped[i].File < scope.Skipped[j].File })
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].File != out[j].File {
 			return out[i].File < out[j].File
 		}
 		return out[i].Line < out[j].Line
 	})
-	return out, err
+	return out, scope, nil
 }
 
 // ---------------------------------------------------------------- Go
 
 var goCurves = map[string]string{"P224": "P224", "P256": "P256", "P384": "P384", "P521": "P521", "X25519": "X25519"}
 
-// goSource is one Go file of a directory.
-type goSource struct {
-	path, rel string
-}
-
 // goFile is a parsed Go file with its import names.
 type goFile struct {
-	rel     string
-	fset    *token.FileSet
-	file    *ast.File
-	imports map[string]string // local name → import path
+	rel       string
+	digest    string
+	generated bool
+	fset      *token.FileSet
+	file      *ast.File
+	imports   map[string]string // local name → import path
 }
 
 // scanGoDir reads one directory's Go files as the packages they declare
@@ -121,14 +192,10 @@ type goFile struct {
 // package that passes its own parameter to a key generator is followed one
 // level to its callers in the package, which report the size or curve they
 // pass at their own line.
-func scanGoDir(sources []goSource) []Use {
+func scanGoDir(sources []*goFile) []Use {
 	packages := map[string][]*goFile{}
 	var names []string
-	for _, src := range sources {
-		f := parseGo(src)
-		if f == nil {
-			continue
-		}
+	for _, f := range sources {
 		name := f.file.Name.Name
 		if packages[name] == nil {
 			names = append(names, name)
@@ -143,13 +210,9 @@ func scanGoDir(sources []goSource) []Use {
 	return out
 }
 
-func parseGo(src goSource) *goFile {
+func parseGo(rel string, body []byte) *goFile {
 	fset := token.NewFileSet()
-	body, err := os.ReadFile(src.path) // #nosec G304 -- a repository the operator named; reading its files is the product function (CWE-22)
-	if err != nil {
-		return nil
-	}
-	file, err := parser.ParseFile(fset, src.path, body, parser.SkipObjectResolution)
+	file, err := parser.ParseFile(fset, rel, body, parser.SkipObjectResolution)
 	if err != nil {
 		return nil
 	}
@@ -162,7 +225,8 @@ func parseGo(src goSource) *goFile {
 		}
 		imports[name] = p
 	}
-	return &goFile{rel: src.rel, fset: fset, file: file, imports: imports}
+	return &goFile{rel: rel, fset: fset, file: file, imports: imports,
+		digest: "sha256:" + crypto.SHA256Hex(body), generated: generatedHeader(body)}
 }
 
 // generatorKind is what a key generator's resolved argument means.
@@ -272,7 +336,10 @@ func paramIndex(ft *ast.FuncType) map[string]int {
 func scanGoFile(f *goFile, pkg *goScope, wrappers map[string]wrapper) []Use {
 	var out []Use
 	add := func(n ast.Node, algorithm string, bits int, api string) {
-		out = append(out, Use{File: f.rel, Line: f.fset.Position(n.Pos()).Line, Language: "go", Algorithm: algorithm, KeyBits: bits, API: api})
+		// The file digest names the physical bytes. A //line directive
+		// must not redirect the reader to an unrelated location.
+		out = append(out, Use{File: f.rel, Line: f.fset.PositionFor(n.Pos(), false).Line, Language: "go", Algorithm: algorithm, KeyBits: bits, API: api,
+			Digest: f.digest, Library: "Go standard library", Generated: f.generated})
 	}
 	visit := func(scope *goScope, body ast.Node) {
 		ast.Inspect(body, func(n ast.Node) bool {
@@ -304,6 +371,10 @@ func scanGoFile(f *goFile, pkg *goScope, wrappers map[string]wrapper) []Use {
 				return true
 			}
 			path, fn := f.imports[pkgName.Name], sel.Sel.Name
+			if algorithm := goCalls[path+"."+fn]; algorithm != "" {
+				add(call, algorithm, 0, path+"."+fn)
+				return true
+			}
 			switch {
 			case path == "crypto/rsa" && fn == "GenerateKey":
 				bits := 0
@@ -638,7 +709,7 @@ var javaPatterns = []pattern{
 		use: func(m []string) (string, int) { return m[1], 0 }},
 	{re: regexp.MustCompile(`Cipher\.getInstance\(\s*"(RSA|DESede|DES|RC4|AES)[/"]`), api: "Cipher.getInstance",
 		use: func(m []string) (string, int) { return javaCipher(m[1]), 0 }},
-	{re: regexp.MustCompile(`MessageDigest\.getInstance\(\s*"(MD5|SHA-1|SHA1)"`), api: "MessageDigest.getInstance",
+	{re: regexp.MustCompile(`MessageDigest\.getInstance\(\s*"(MD5|SHA-?(?:1|224|256|384|512))"`), api: "MessageDigest.getInstance",
 		use: func(m []string) (string, int) { return strings.ReplaceAll(m[1], "-", ""), 0 }},
 	{re: regexp.MustCompile(`new\s+ECGenParameterSpec\(\s*"(secp256r1|secp384r1|secp521r1|prime256v1)"`), api: "ECGenParameterSpec",
 		use: func(m []string) (string, int) { c := pyCurve(m[1]); return "EC-" + c, curveBits(c) }},
@@ -653,7 +724,7 @@ var pythonPatterns = []pattern{
 	{re: regexp.MustCompile(`X25519PrivateKey\.generate\(\)`), api: "X25519PrivateKey.generate",
 		use: func([]string) (string, int) { return "ECDH-X25519", 256 }},
 	{re: regexp.MustCompile(`algorithms\.TripleDES\(`), api: "algorithms.TripleDES", use: func([]string) (string, int) { return "3DES", 168 }},
-	{re: regexp.MustCompile(`hashlib\.(md5|sha1)\(`), api: "hashlib", use: func(m []string) (string, int) { return strings.ToUpper(m[1]), 0 }},
+	{re: regexp.MustCompile(`hashlib\.(md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512)\s*\(`), api: "hashlib", use: func(m []string) (string, int) { return strings.ToUpper(m[1]), 0 }},
 }
 
 func javaCipher(name string) string {
@@ -676,27 +747,42 @@ func pyCurve(name string) string {
 	return strings.ToUpper(name)
 }
 
-func scanPatterns(path, rel, language string, patterns []pattern) []Use {
-	src, err := os.ReadFile(path) // #nosec G304 -- a repository the operator named; reading its files is the product function (CWE-22)
-	if err != nil {
+func scanPatterns(src []byte, rel, language string) []Use {
+	digest := "sha256:" + crypto.SHA256Hex(src)
+	generated := generatedHeader(src)
+	maskExamples(src, language)
+	patterns := filePatterns(src, language)
+	if len(patterns) == 0 {
 		return nil
 	}
+	code := string(src)
 	var lines []string
-	sc := bufio.NewScanner(bytes.NewReader(src))
-	sc.Buffer(make([]byte, 64*1024), maxSourceFileBytes)
-	for sc.Scan() {
-		lines = append(lines, sc.Text())
-	}
 	var out []Use
 	var constants map[string]int
-	for i, line := range lines {
-		for _, p := range patterns {
-			m := p.re.FindStringSubmatch(line)
-			if m == nil {
+	for _, p := range patterns {
+		// Keep the original start line when a literal argument is on
+		// the following line. Advance once per pattern through the file.
+		i, offset := 0, 0
+		for _, indexes := range p.re.FindAllStringSubmatchIndex(code, -1) {
+			if indexes[0] > 0 && (identifierByte(code[indexes[0]-1]) || p.re == nodeFunction && code[indexes[0]-1] == '.') {
 				continue
 			}
+			i += strings.Count(code[offset:indexes[0]], "\n")
+			offset = indexes[0]
+			m := make([]string, len(indexes)/2)
+			for k := range m {
+				if indexes[2*k] >= 0 {
+					m[k] = code[indexes[2*k]:indexes[2*k+1]]
+				}
+			}
 			algorithm, bits := p.use(m)
+			if algorithm == "" {
+				continue
+			}
 			if p.sizes != nil && bits == 0 {
+				if lines == nil {
+					lines = strings.Split(code, "\n")
+				}
 				for j := i; j < len(lines) && j <= i+5; j++ {
 					if s := p.sizes.FindStringSubmatch(lines[j]); s != nil {
 						if n, err := strconv.Atoi(s[1]); err == nil {
@@ -711,7 +797,9 @@ func scanPatterns(path, rel, language string, patterns []pattern) []Use {
 					}
 				}
 			}
-			out = append(out, Use{File: rel, Line: i + 1, Language: language, Algorithm: algorithm, KeyBits: bits, API: p.api})
+			api, lib := callOrigin(language, p.api, m)
+			out = append(out, Use{File: rel, Line: i + 1, Language: language, Algorithm: algorithm, KeyBits: bits, API: api,
+				Digest: digest, Library: lib, Generated: generated})
 		}
 	}
 	return out
@@ -760,12 +848,23 @@ func fileConstants(lines []string, language string) map[string]int {
 
 // ---------------------------------------------------------------- CycloneDX
 
-// CBOM renders uses as a CycloneDX 1.6 BOM: one algorithm component per
-// algorithm and size, with an evidence occurrence per use.
+// CBOM groups calls by algorithm and size. Long lists are split into
+// independently referenceable components within the importer's limit.
 func CBOM(uses []Use, serialUUID string) ([]byte, error) {
+	return render(uses, serialUUID, nil)
+}
+
+// CBOM retains the supported source count and individual omissions.
+func (s Scope) CBOM(uses []Use, serialUUID string) ([]byte, error) {
+	return render(uses, serialUUID, &s)
+}
+
+func render(uses []Use, serialUUID string, scope *Scope) ([]byte, error) {
 	type occurrence struct {
 		Location string `json:"location"`
 		Line     int    `json:"line,omitempty"`
+		Symbol   string `json:"symbol,omitempty"`
+		Context  string `json:"additionalContext,omitempty"`
 	}
 	type component struct {
 		Type             string         `json:"type"`
@@ -776,32 +875,52 @@ func CBOM(uses []Use, serialUUID string) ([]byte, error) {
 			Occurrences []occurrence `json:"occurrences"`
 		} `json:"evidence"`
 	}
-	byKey := map[string]*component{}
+	byKey := map[string][]*component{}
 	var order []string
 	for _, u := range uses {
 		name := u.Algorithm
 		if u.KeyBits > 0 && !strings.Contains(name, "-") {
 			name = fmt.Sprintf("%s-%d", u.Algorithm, u.KeyBits)
 		}
-		c := byKey[name]
-		if c == nil {
+		group := byKey[name]
+		if len(group) == 0 || len(group[len(group)-1].Evidence.Occurrences) == cbom.MaxImportOccurrences {
 			props := map[string]any{"assetType": "algorithm"}
 			if u.KeyBits > 0 {
 				props["algorithmProperties"] = map[string]any{"parameterSetIdentifier": strconv.Itoa(u.KeyBits)}
 			}
-			c = &component{Type: "cryptographic-asset", BOMRef: "alg:" + name, Name: name, CryptoProperties: props}
-			byKey[name] = c
-			order = append(order, name)
+			ref := "alg:" + name
+			if len(group) == 0 {
+				order = append(order, name)
+			} else {
+				ref += ":part-" + strconv.Itoa(len(group)+1)
+			}
+			group = append(group, &component{Type: "cryptographic-asset", BOMRef: ref, Name: name, CryptoProperties: props})
+			byKey[name] = group
 		}
-		c.Evidence.Occurrences = append(c.Evidence.Occurrences, occurrence{Location: u.File, Line: u.Line})
+		c := group[len(group)-1]
+		detail, err := json.Marshal(SourceOrigin{Basis: "source_call", Language: u.Language, Library: u.Library, Digest: u.Digest, Generated: u.Generated})
+		if err != nil {
+			return nil, err
+		}
+		c.Evidence.Occurrences = append(c.Evidence.Occurrences, occurrence{Location: u.File, Line: u.Line, Symbol: u.API, Context: string(detail)})
 	}
 	sort.Strings(order)
 	components := make([]component, 0, len(order))
 	for _, name := range order {
-		components = append(components, *byKey[name])
+		for _, c := range byKey[name] {
+			components = append(components, *c)
+		}
 	}
-	return json.Marshal(map[string]any{
+	doc := map[string]any{
 		"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
 		"serialNumber": "urn:uuid:" + serialUUID, "components": components,
-	})
+	}
+	if scope != nil {
+		raw, err := json.Marshal(scope)
+		if err != nil {
+			return nil, err
+		}
+		doc["metadata"] = map[string]any{"properties": []map[string]string{{"name": "trstctl:source:scope:v1", "value": string(raw)}}}
+	}
+	return json.Marshal(doc)
 }

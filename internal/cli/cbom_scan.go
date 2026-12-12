@@ -29,11 +29,10 @@ const cbomScanOutputLimit = 64 << 20
 
 func cbomScanSourceUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli cbom scan-source <directory> [--out <file>]")
-	_, _ = fmt.Fprintln(w, "\nFinds where a repository's code uses cryptography (Go through its syntax tree; Java and Python through the")
-	_, _ = fmt.Fprintln(w, "JCA and pyca/cryptography calls): RSA and its key size, ECDH and ECDSA curves, 3DES, RC4, MD5, SHA-1 and more,")
-	_, _ = fmt.Fprintln(w, "each with its file and line. Writes a CycloneDX CBOM; nothing is executed or sent.")
+	_, _ = fmt.Fprintln(w, "\nFinds calls in Go, Java, Kotlin, Python, C/C++, C#, JavaScript, TypeScript and Dart without executing or sending code.")
+	_, _ = fmt.Fprintln(w, "The CycloneDX report records the file, line, API, source digest and skipped files. Build and runtime use need separate evidence.")
 	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli cbom scan-source ./payments --out payments.cdx.json")
-	_, _ = fmt.Fprintln(w, "         trstctl cbom import --source source:payments -f payments.cdx.json")
+	_, _ = fmt.Fprintln(w, "         trstctl-cli cbom import --source source:payments -f payments.cdx.json")
 }
 
 func runCBOMScanSource(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -47,21 +46,32 @@ func runCBOMScanSource(ctx context.Context, args []string, stdout, stderr io.Wri
 		_, _ = fmt.Fprintln(stderr, "error: give exactly one directory")
 		return 2
 	}
-	uses, err := sourcescan.Scan(ctx, fs.Args()[0])
+	uses, scope, err := sourcescan.Inspect(ctx, fs.Args()[0])
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
+	}
+	if len(scope.Skipped) > 0 {
+		_, _ = fmt.Fprintf(stderr, "warning: %d source files skipped. First omission %q (%s).\n", len(scope.Skipped), scope.Skipped[0].File, scope.Skipped[0].Reason)
 	}
 	if len(uses) == 0 {
-		_, _ = fmt.Fprintln(stderr, "no crypto use found; nothing to import")
+		_, _ = fmt.Fprintf(stderr, "no recognized cryptographic calls in %d source files. Nothing to import.\n", scope.Files)
 		return 1
 	}
-	doc, err := sourcescan.CBOM(uses, uuid.NewString())
+	doc, err := scope.CBOM(uses, uuid.NewString())
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	return writeCBOM(doc, *out, stdout, stderr, fmt.Sprintf("%d crypto uses", len(uses)))
+	if len(doc)+1 > cbom.MaxImportBytes {
+		_, _ = fmt.Fprintln(stderr, "error: the source report exceeds the import size limit. Scan smaller directories.")
+		return 1
+	}
+	if _, err := cbom.ParseCycloneDXImport(doc, "source:scan", cbom.DefaultPolicy()); err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: cannot import the source report: %v\n", err)
+		return 1
+	}
+	return writeCBOM(doc, *out, stdout, stderr, fmt.Sprintf("%d source calls in %d examined files", len(uses), scope.Files))
 }
 
 func cbomScanImageUsage(w io.Writer) {

@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4004 annotated sites across 35 rules. Each row is
+4002 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2207,7 +2207,7 @@ not this file.
 | `internal/api/headerauth_guard_test.go:39` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/ca/shellca/shellca.go:120` | the shell-CA backend exists to run the operator's configured signing command (CWE-78) |
 | `internal/cli/access_tunnel_cap_cr037_test.go:88` | fixed stock-client command and this test's private kubeconfig (CWE-78) |
-| `internal/cli/cbom_scan.go:91` | the operator names the scanner and its arguments; running it is the command's purpose (CWE-78) |
+| `internal/cli/cbom_scan.go:101` | the operator names the scanner and its arguments; running it is the command's purpose (CWE-78) |
 | `internal/cli/cli_test.go:2675` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/connector/localops.go:553` | operator-configured local-ops action command; running it is the feature (CWE-78) |
 | `internal/connector/wasm/host/host_test.go:44` | fixed toolchain and package; output confined to the temp dir (CWE-78). |
@@ -2733,7 +2733,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (950 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (948 sites)
 
 | Location | Reason |
 |---|---|
@@ -3125,8 +3125,6 @@ not this file.
 | `internal/cbom/cyclonedx_supplement_test.go:108` | the package's own golden test fixture (CWE-22) |
 | `internal/cbom/cyclonedx_test.go:104` | the package's own golden test fixture (CWE-22) |
 | `internal/cbom/hostsource/defaults.go:65` | a fixed system package database, or a test's (CWE-22) |
-| `internal/cbom/sourcescan/sourcescan.go:148` | a repository the operator named; reading its files is the product function (CWE-22) |
-| `internal/cbom/sourcescan/sourcescan.go:680` | a repository the operator named; reading its files is the product function (CWE-22) |
 | `internal/cbom/tlssource/tlssource_key_verdict_test.go:19` | a fixed test fixture, named by the test itself (CWE-22) |
 | `internal/cli/access_agent.go:172` | the operator names their own attestation payload file (CWE-22) |
 | `internal/cli/access_agent_test.go:129` | the file the test's own child wrote in the test's temp dir (CWE-22) |
@@ -3143,7 +3141,7 @@ not this file.
 | `internal/cli/ca_key_wrap_test.go:120` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/cli/cbom_evidence_pair.go:172` | operator-selected application evidence archive (CWE-22) |
 | `internal/cli/cbom_evidence_pair.go:213` | new operator-named evidence archive, exclusive creation (CWE-22) |
-| `internal/cli/cbom_scan_test.go:32` | the test's own temp file (CWE-22) |
+| `internal/cli/cbom_scan_test.go:78` | the test's own temp file (CWE-22) |
 | `internal/cli/cbom_verify.go:145` | operator-named local file (CWE-22) |
 | `internal/cli/cbom_verify_test.go:61` | a file this test wrote under t.TempDir (CWE-22) |
 | `internal/cli/certificate_key_attestation.go:75` | operator-named local file (CWE-22) |
@@ -3751,8 +3749,8 @@ not this file.
 | `internal/ca/profilelint/profilelint_test.go:254` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/cbom/hostsource/hostsource_test.go:23` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/cli/access_tunnel_cap_cr037_test.go:24` | intentionally public old file proves the new kubeconfig is replaced with private mode (CWE-732) |
-| `internal/cli/cbom_scan_test.go:24` | the stand-in scanner must be executable (CWE-276) |
-| `internal/cli/cbom_scan_test.go:41` | executable stand-in (CWE-276) |
+| `internal/cli/cbom_scan_test.go:70` | the stand-in scanner must be executable (CWE-276) |
+| `internal/cli/cbom_scan_test.go:87` | executable stand-in (CWE-276) |
 | `internal/cli/cli_test.go:2705` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/cli/secret_scan_local.go:137` | a git hook must be executable; 0755 is the working minimum (CWE-276) |
 | `internal/connector/localops_test.go:159` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |

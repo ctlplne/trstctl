@@ -54,7 +54,7 @@ type CBOMImporter interface {
 // maxCBOMImportBytes bounds one imported document. The import reads its own
 // body under this limit: the shared mutation recorder's 1 MiB cap would refuse
 // an ordinary image scan's CBOM (a small Alpine image's is about 6 MiB).
-const maxCBOMImportBytes = 32 << 20
+const maxCBOMImportBytes = cbom.MaxImportBytes
 
 func (a *API) cbomImportRoutes() []route {
 	return []route{

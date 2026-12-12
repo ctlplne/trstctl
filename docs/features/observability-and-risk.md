@@ -567,9 +567,7 @@ Two commands produce a CBOM to import on your own machine, offline; neither send
 anything:
 
 ```bash
-# Code: Go through its syntax tree, Java's JCA calls and Python's cryptography package.
-# RSA with its key size, ECDH and ECDSA curves, DSA, 3DES, RC4, MD5 and SHA-1, each with
-# its file and line; vendored and generated directories are skipped.
+# Read source files locally and save the calls and their locations.
 trstctl-cli cbom scan-source ./payments --out payments.cdx.json
 trstctl-cli cbom import --source source:payments -f payments.cdx.json
 
@@ -579,6 +577,41 @@ trstctl-cli cbom import --source source:payments -f payments.cdx.json
 trstctl-cli cbom scan-image --scanner /usr/local/bin/cbomkit-theia --out app.cdx.json -- image registry.example/app:1.4
 trstctl-cli cbom import --source image:registry.example/app:1.4 -f app.cdx.json
 ```
+
+**Reading the source evidence.** An import or dependency declaration alone adds
+no call to the report. For example, if checkout imports Node's `createHash` but
+only the receipts worker calls it, the report points to the call in receipts.
+Use the build record to check which files and library versions shipped. An
+observed call in source can be unreachable or excluded by a build option.
+
+| Source | How trstctl identifies calls | Selected examples |
+| --- | --- | --- |
+| Go | Syntax tree and package imports, including aliases | RSA, ECDH, ECDSA, Ed25519, ML-KEM, AES, HMAC, SHA-2 and SHA-3 |
+| Java and Kotlin | JCA call patterns with literal names | KeyPairGenerator, KeyAgreement, Cipher and MessageDigest |
+| Python | cryptography and hashlib call patterns | RSA, EC, X25519, TripleDES, MD5, SHA-1, SHA-2 and SHA-3 |
+| C and C++ | OpenSSL header plus a matching call | SHA256, SHA512, EVP_sha256, EVP_aes_256_gcm |
+| C# | System.Security.Cryptography import and a matching call | SHA256.HashData, RSA.Create, AesGcm |
+| JavaScript and TypeScript | Literal Node crypto imports or require bindings, including named aliases | createHash, createHmac, createCipheriv and createDecipheriv with a recognized literal algorithm |
+| Dart | Direct package:crypto import | sha256.convert, sha512.startChunkedConversion |
+
+Each CycloneDX 1.6 occurrence records the repository-relative path, physical
+line and API symbol. Its `additionalContext` string contains JSON with the
+language, library family, `source_call` basis and SHA-256 digest of the bytes
+that trstctl read. A recognized generator comment near the start of a file
+adds `generated: true`. The inventory import keeps the algorithm and location.
+Retain the source report for the symbols, file digests and omissions.
+
+The `trstctl:source:scope:v1` metadata property counts examined source files
+and lists skipped paths and reasons. Files over 2 MiB, non-regular files,
+failed reads and invalid Go syntax appear there. The scanner excludes
+`.git`, `vendor`, `node_modules`, `.venv`, `venv`, `__pycache__`, `build`
+and `target` directories and ignores other file types. It can miss indirect
+calls and dynamic arguments. Pattern matches can mistake a local name for a
+library. A report with omissions cannot establish complete coverage.
+If no calls match, the command exits with status 1 and writes no report.
+More than 256 occurrences of one algorithm are split across components with
+unique references. Scan smaller directories if the report exceeds 50,000
+calls or 32 MiB.
 
 The source scan reads a key size or curve wherever it can be worked out without running
 the code (X6-L2). In Go it follows a package's constants and constant expressions

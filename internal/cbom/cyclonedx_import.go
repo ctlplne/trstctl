@@ -53,7 +53,8 @@ const MaxImportComponents = 50000
 // suite it names. Check all three bounds before constructing findings.
 const (
 	MaxImportFindings     = 50000
-	maxImportOccurrences  = 256
+	MaxImportOccurrences  = 256
+	MaxImportBytes        = 32 << 20
 	maxImportCipherSuites = 256
 	maxImportTextBytes    = 4096
 	maxImportSuiteBytes   = 256
@@ -286,8 +287,8 @@ func validateImportExpansion(c importComponent, source string, remaining int) er
 		return errors.New("cbom: component reference, name or version is too long")
 	}
 	if c.Evidence != nil {
-		if len(c.Evidence.Occurrences) > maxImportOccurrences {
-			return fmt.Errorf("cbom: a component holds at most %d occurrences", maxImportOccurrences)
+		if len(c.Evidence.Occurrences) > MaxImportOccurrences {
+			return fmt.Errorf("cbom: a component holds at most %d occurrences", MaxImportOccurrences)
 		}
 		for _, occurrence := range c.Evidence.Occurrences {
 			if len(occurrence.Location) > maxImportTextBytes {

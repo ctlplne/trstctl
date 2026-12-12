@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/cbom/sourcescan"
+	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/config"
 )
 
@@ -145,6 +147,49 @@ func TestServedCBOMImportX6(t *testing.T) {
 	}
 	if !found["source:demo-repo:cmd/server/keys.go:10|RSA"] || !found["source:demo-repo:cmd/server/keys.go:11|ECDH-P256"] {
 		t.Fatalf("the repository's RSA and ECDH uses are not in the inventory with their source: %v", found)
+	}
+
+	// Exercise the exported CLI document through the ordinary import and
+	// inventory routes. Both languages use the same algorithm in this build.
+	shop := t.TempDir()
+	for file, code := range map[string]string{
+		"checkout.ts": "import { createHash as digest } from 'node:crypto';\nconst sign = digest('sha256');",
+		"receipt.py":  "import hashlib\n# hashlib.md5(data)\nreceipt = hashlib.sha256(data)",
+		"unused.js":   "import { createHash } from 'node:crypto';",
+	} {
+		if err := os.WriteFile(filepath.Join(shop, file), []byte(code), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var export, diagnostics bytes.Buffer
+	if code := cli.Run(t.Context(), []string{"cbom", "scan-source", shop}, cli.Env{}, bytes.NewReader(nil), &export, &diagnostics); code != 0 {
+		t.Fatalf("local source export exit %d: %s", code, diagnostics.String())
+	}
+	source := importBOM("shop-source", "source:shop", export.Bytes(), http.StatusCreated)
+	if source.Findings != 2 || len(source.AssetIDs) != 2 || source.AssetIDs[0] == source.AssetIDs[1] {
+		t.Fatalf("wanted exactly two distinct source locations: %+v", source)
+	}
+	afterSource := inventory()
+	if err := json.Unmarshal([]byte(afterSource), &assets); err != nil {
+		t.Fatal(err)
+	}
+	var shopRows int
+	for _, a := range assets.Items {
+		if !strings.HasPrefix(a.Location, "source:shop:") {
+			continue
+		}
+		shopRows++
+		if a.Algorithm != "SHA256" || (a.Location != "source:shop:checkout.ts:2" && a.Location != "source:shop:receipt.py:3") || found[a.Location] {
+			t.Fatalf("incorrect or repeated source finding %s %s", a.Algorithm, a.Location)
+		}
+		found[a.Location] = true
+	}
+	if shopRows != 2 {
+		t.Fatalf("expected two distinct locations in the inventory, got %d", shopRows)
+	}
+	replay := importBOM("shop-replay", "source:shop", export.Bytes(), http.StatusOK)
+	if !replay.Replayed || replay.RunID != source.RunID || inventory() != afterSource {
+		t.Fatal("replaying a source file changed the inventory")
 	}
 
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/discovery/coverage", reader, nil)

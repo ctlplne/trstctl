@@ -1373,7 +1373,11 @@ never live in the API process. What you can do end to end against the running bi
   source and classified like trstctl's own scans; importing the same BOM again
   replays and writes nothing. `trstctl-cli cbom scan-source` finds RSA (with key
   size), ECDH, ECDSA and legacy algorithms in Go, Java and Python code with file
-  and line, and `trstctl-cli cbom scan-image` runs an installed CBOM scanner
+  and line. It also recognizes selected calls in Kotlin, C/C++, C#, JavaScript,
+  TypeScript and Dart. See the [source coverage table](features/observability-and-risk.md)
+  for supported libraries and omissions. File digests and API symbols stay in
+  the original source report. Build inclusion and runtime use require separate
+  evidence. `trstctl-cli cbom scan-image` runs an installed CBOM scanner
   (cbomkit-theia) over an image, directory or archive; both run offline. Coverage
   shows vendor, source-code and container-image crypto as observed while an
   import is recent, and vendor-embedded crypto is no longer listed as
