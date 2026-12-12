@@ -1518,6 +1518,16 @@ trstctl-cli cbom verify-application --audit-jwks audit.jwks.json \
 trstctl-cli cbom verify-application --audit-jwks audit.jwks.json \
   --export application.json --catalog change.json --previous-catalog before.json
 
+# Compare two reports captured during one rollout. Add --previous-catalog
+# with the earlier list if the reports cover two consecutive reviews.
+trstctl-cli cbom verify-application --before-export earlier-report.json \
+  --export application.json --catalog change.json --audit-jwks audit.jwks.json \
+  --bundle-out rollout.zip
+
+# Recompute the changes offline with the approved list and pinned audit keys.
+trstctl-cli cbom verify-application --bundle rollout.zip \
+  --catalog change.json --audit-jwks audit.jwks.json
+
 # Export the inventory as a signed CycloneDX 1.6 CBOM and verify it offline
 # against the audit evidence keys you pinned (audit verification-keys). The BOM
 # also carries its own JSF signature, so a BOM saved on its own verifies with --bom.

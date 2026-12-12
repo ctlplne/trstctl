@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package cli
+
+import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"reflect"
+	"time"
+
+	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/crypto/jose"
+)
+
+type applicationFiles struct {
+	export, catalog, pin, previous, baseline, bundle, output string
+}
+
+type listenerChange struct {
+	IdentityID string                    `json:"identity_id"`
+	TargetID   string                    `json:"target_id"`
+	Before     *cbom.BackendVerification `json:"before,omitempty"`
+	After      *cbom.BackendVerification `json:"after,omitempty"`
+}
+
+// Preserve both readings for an observed change. A removed observation
+// cannot establish that the service was retired. A later timestamp alone
+// does not mean the service changed.
+func changedListeners(before, after []cbom.ApplicationReading) []listenerChange {
+	type key struct{ identity, target string }
+	byKey := map[key]*cbom.BackendVerification{}
+	var ordered []key
+	for _, r := range before {
+		if r.Verification == nil {
+			continue
+		}
+		for i := range r.Verification.Backends {
+			b := &r.Verification.Backends[i]
+			k := key{r.IdentityID, b.TargetID}
+			ordered = append(ordered, k)
+			byKey[k] = b
+		}
+	}
+	var changes []listenerChange
+	for _, r := range after {
+		if r.Verification == nil {
+			continue
+		}
+		for i := range r.Verification.Backends {
+			b := &r.Verification.Backends[i]
+			k := key{r.IdentityID, b.TargetID}
+			a := byKey[k]
+			delete(byKey, k)
+			if a != nil && a.ReviewedBackend == b.ReviewedBackend && a.Agent == b.Agent && a.State == b.State && a.ObservedFingerprint == b.ObservedFingerprint {
+				continue
+			}
+			changes = append(changes, listenerChange{k.identity, k.target, a, b})
+		}
+	}
+	for _, k := range ordered {
+		if a := byKey[k]; a != nil {
+			changes = append(changes, listenerChange{k.identity, k.target, a, nil})
+		}
+	}
+	return changes
+}
+
+func verifyApplicationFiles(paths applicationFiles, now time.Time) (checkedApplication, error) {
+	var empty checkedApplication
+	raw, err := readCBOMVerifyFile(paths.pin)
+	if err != nil {
+		return empty, err
+	}
+	keys, err := jose.ParseJWKSet(raw)
+	if err != nil {
+		return empty, err
+	}
+	catalog, err := readCBOMVerifyFile(paths.catalog)
+	if err != nil {
+		return empty, err
+	}
+	pair, err := readApplicationPair(paths, catalog)
+	if err != nil {
+		return empty, err
+	}
+	// The final list always comes from the reviewer, even when a copy
+	// travels with a report. The archive cannot choose what was in scope.
+	if !bytes.Equal(catalog, pair.afterList) {
+		return empty, errors.New("the bundled service list differs from the approved catalog")
+	}
+	prior := pair.beforeList
+	// The same list can apply to two moments in one rollout. Never
+	// silently drop an explicit --previous-catalog assertion.
+	if paths.previous == "" && pair.before != nil && bytes.Equal(pair.beforeList, catalog) {
+		prior = nil
+	}
+	after, err := checkApplicationProof(pair.after, catalog, prior, keys, now)
+	if err != nil {
+		return empty, err
+	}
+	if pair.before == nil {
+		return after, nil
+	}
+	before, err := checkApplicationProof(pair.before, pair.beforeList, nil, keys, now)
+	if err != nil {
+		return empty, fmt.Errorf("before export: %w", err)
+	}
+	if !before.Active || !before.proof.AsOf.Before(after.proof.AsOf) {
+		return empty, errors.New("the before report must be an earlier capture of its then-active service list")
+	}
+	expected := &after.proof.Selected
+	if before.ReviewID != after.ReviewID {
+		expected = after.proof.Previous
+	}
+	if expected == nil || !reflect.DeepEqual(before.proof.Selected, *expected) ||
+		(before.ReviewID != after.ReviewID && before.proof.AsOf.After(after.ReviewedAt)) {
+		return empty, errors.New("the two reports must cover the same review or consecutive reviews of one application")
+	}
+	after.Before = &before
+	after.ListenerChanges = changedListeners(before.proof.Readings, after.proof.Readings)
+	if paths.output != "" {
+		if err := pair.writeNew(paths.output); err != nil {
+			return empty, err
+		}
+	}
+	return after, nil
+}
+
+type applicationPair struct{ before, beforeList, after, afterList []byte }
+
+func readApplicationPair(paths applicationFiles, catalog []byte) (applicationPair, error) {
+	var p applicationPair
+	if paths.bundle != "" {
+		return readApplicationArchive(paths.bundle)
+	}
+	p.afterList = catalog
+	var err error
+	p.after, err = readCBOMVerifyFile(paths.export)
+	if err != nil {
+		return p, err
+	}
+	if paths.previous != "" {
+		p.beforeList, err = readCBOMVerifyFile(paths.previous)
+		if err != nil {
+			return p, err
+		}
+	}
+	if paths.baseline != "" {
+		p.before, err = readCBOMVerifyFile(paths.baseline)
+		if err != nil {
+			return p, err
+		}
+		if paths.previous == "" {
+			p.beforeList = catalog
+		}
+	}
+	return p, nil
+}
+
+func (p *applicationPair) members() map[string]*[]byte {
+	return map[string]*[]byte{"before.json": &p.before, "before-catalog.json": &p.beforeList, "after.json": &p.after, "after-catalog.json": &p.afterList}
+}
+
+// Read four uncompressed documents directly. Never extract an archive
+// path to disk or read the verification keys from this package.
+func readApplicationArchive(path string) (applicationPair, error) {
+	var p applicationPair
+	f, err := os.Open(path) // #nosec G304 -- operator-selected application evidence archive (CWE-22)
+	if err != nil {
+		return p, err
+	}
+	defer func() { _ = f.Close() }()
+	stat, err := f.Stat()
+	if err != nil {
+		return p, err
+	}
+	if !stat.Mode().IsRegular() || stat.Size() > 4*cbomVerifyFileLimit+65536 {
+		return p, errors.New("expected a bounded application evidence ZIP file")
+	}
+	z, err := zip.NewReader(f, stat.Size())
+	if err != nil {
+		return p, err
+	}
+	wanted := p.members()
+	if len(z.File) != len(wanted) {
+		return p, errors.New("expected exactly two exports and two catalogs")
+	}
+	for _, item := range z.File {
+		dest, ok := wanted[item.Name]
+		if !ok || !item.Mode().IsRegular() || item.Method != zip.Store || item.UncompressedSize64 == 0 || item.UncompressedSize64 > cbomVerifyFileLimit || item.CompressedSize64 != item.UncompressedSize64 {
+			return p, errors.New("unexpected, repeated, compressed, empty or oversized application document")
+		}
+		delete(wanted, item.Name)
+		r, err := item.Open()
+		if err != nil {
+			return p, err
+		}
+		b, err := io.ReadAll(io.LimitReader(r, cbomVerifyFileLimit+1))
+		closeErr := r.Close()
+		if err != nil || closeErr != nil || uint64(len(b)) != item.UncompressedSize64 {
+			return p, errors.New("application evidence archive contains a damaged file")
+		}
+		*dest = b
+	}
+	return p, nil
+}
+
+func (p applicationPair) writeNew(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600) // #nosec G304 -- new operator-named evidence archive, exclusive creation (CWE-22)
+	if err != nil {
+		return err
+	}
+	z := zip.NewWriter(f)
+	members := p.members()
+	for _, name := range []string{"before.json", "before-catalog.json", "after.json", "after-catalog.json"} {
+		var w io.Writer
+		w, err = z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			break
+		}
+		if _, err = w.Write(*members[name]); err != nil {
+			break
+		}
+	}
+	err = errors.Join(err, z.Close(), f.Close())
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}

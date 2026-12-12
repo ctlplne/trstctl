@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4002 annotated sites across 35 rules. Each row is
+4004 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2733,7 +2733,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (948 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (950 sites)
 
 | Location | Reason |
 |---|---|
@@ -3141,8 +3141,10 @@ not this file.
 | `internal/cli/audit_verify.go:254` | path is the explicit read-only local artifact selected by this CLI command (CWE-22). |
 | `internal/cli/ca_key_wrap.go:157` | operator-named local file (CWE-22) |
 | `internal/cli/ca_key_wrap_test.go:120` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/cli/cbom_evidence_pair.go:172` | operator-selected application evidence archive (CWE-22) |
+| `internal/cli/cbom_evidence_pair.go:213` | new operator-named evidence archive, exclusive creation (CWE-22) |
 | `internal/cli/cbom_scan_test.go:32` | the test's own temp file (CWE-22) |
-| `internal/cli/cbom_verify.go:141` | operator-named local file (CWE-22) |
+| `internal/cli/cbom_verify.go:145` | operator-named local file (CWE-22) |
 | `internal/cli/cbom_verify_test.go:61` | a file this test wrote under t.TempDir (CWE-22) |
 | `internal/cli/certificate_key_attestation.go:75` | operator-named local file (CWE-22) |
 | `internal/cli/certificate_key_attestation.go:85` | operator-named local file (CWE-22) |

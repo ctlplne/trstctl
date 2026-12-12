@@ -17,10 +17,11 @@ import (
 )
 
 func verifyApplicationUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli cbom verify-application --export snapshot.json --catalog change.json --audit-jwks pinned.json [--previous-catalog before.json]")
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli cbom verify-application --catalog change.json --audit-jwks pinned.json (--bundle evidence.zip | --export snapshot.json [--previous-catalog before.json] [--before-export before.json [--bundle-out evidence.zip]])")
 	_, _ = fmt.Fprintln(w, "Use the original service list and independently pinned public audit keys. The recheck ages the saved observations without contacting live services.")
 	_, _ = fmt.Fprintln(w, "Exit 0 means complete evidence for the active review at capture that still meets the time limits. Exit 3 means historical, incomplete or stale evidence. Exit 1 means verification failed.")
 	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli cbom verify-application --export application.json --catalog change.json --audit-jwks audit.jwks.json --previous-catalog before.json")
+	_, _ = fmt.Fprintln(w, "Compare two captures of the same list, or add --previous-catalog for consecutive reviews. A bundle contains both exports and original lists. Keep trusted keys and the approved final list separately.")
 }
 
 type checkedApplication struct {
@@ -36,6 +37,9 @@ type checkedApplication struct {
 	Comparison           cbom.CatalogComparison `json:"comparison"`
 	Rechecked            cbom.CatalogComparison `json:"rechecked"`
 	Limits               []string               `json:"limits"`
+	Before               *checkedApplication    `json:"before,omitempty"`
+	ListenerChanges      []listenerChange       `json:"listener_changes,omitempty"`
+	proof                cbom.ApplicationProof
 }
 
 func runVerifyApplication(args []string, stdout, stderr io.Writer) int {
@@ -45,14 +49,18 @@ func runVerifyApplication(args []string, stdout, stderr io.Writer) int {
 	catalog := fs.String("catalog", "", "original reviewed service list")
 	pin := fs.String("audit-jwks", "", "previously pinned public audit keys")
 	before := fs.String("previous-catalog", "", "original file from the preceding review")
+	first := fs.String("before-export", "", "earlier signed export from the same review or the one it replaced")
+	bundle := fs.String("bundle", "", "offline archive of both signed exports and service lists")
+	out := fs.String("bundle-out", "", "save both checked exports and original lists to a new ZIP file")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 || *export == "" || *catalog == "" || *pin == "" {
+	if fs.NArg() != 0 || *catalog == "" || *pin == "" || (*bundle == "") == (*export == "") ||
+		(*out != "" && *first == "") || (*bundle != "" && (*before != "" || *first != "")) {
 		verifyApplicationUsage(stderr)
 		return 2
 	}
-	report, err := checkApplicationProof(*export, *catalog, *pin, *before, time.Now().UTC())
+	report, err := verifyApplicationFiles(applicationFiles{export: *export, catalog: *catalog, pin: *pin, previous: *before, baseline: *first, bundle: *bundle, output: *out}, time.Now().UTC())
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -69,11 +77,7 @@ func runVerifyApplication(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func matchReviewedFile(path string, scope cbom.ReviewedScope) error {
-	raw, err := readCBOMVerifyFile(path)
-	if err != nil {
-		return err
-	}
+func matchReviewedFile(raw []byte, scope cbom.ReviewedScope) error {
 	if "sha256:"+crypto.SHA256Hex(raw) != scope.Review.CatalogSHA256 {
 		return errors.New("original catalog file digest does not match the review")
 	}
@@ -84,17 +88,9 @@ func matchReviewedFile(path string, scope cbom.ReviewedScope) error {
 	return nil
 }
 
-func checkApplicationProof(export, catalog, pin, before string, now time.Time) (checkedApplication, error) {
+func checkApplicationProof(export, catalog, before []byte, keys *jose.JWKSet, now time.Time) (checkedApplication, error) {
 	var out checkedApplication
-	raw, err := readCBOMVerifyFile(pin)
-	if err != nil {
-		return out, err
-	}
-	keys, err := jose.ParseJWKSet(raw)
-	if err != nil {
-		return out, err
-	}
-	doc, err := verifyCBOMCycloneDXExport(export, keys)
+	doc, err := verifyCBOMExportBytes(export, keys)
 	if err != nil {
 		return out, err
 	}
@@ -127,7 +123,7 @@ func checkApplicationProof(export, catalog, pin, before string, now time.Time) (
 	if err := matchReviewedFile(catalog, p.Selected); err != nil {
 		return out, err
 	}
-	if before != "" {
+	if before != nil {
 		if p.Previous == nil {
 			return out, errors.New("the selected review has no preceding catalog")
 		}
@@ -142,7 +138,8 @@ func checkApplicationProof(export, catalog, pin, before string, now time.Time) (
 	r := p.Selected.Review
 	return checkedApplication{
 		ReviewID: r.ReviewID, Active: p.ActiveReviewID == r.ReviewID, Reviewer: r.Reviewer, ReviewedAt: r.ReviewedAt,
-		PreviousReviewID: r.PreviousReviewID, PreviousFileVerified: before != "", CatalogSHA256: r.CatalogSHA256,
+		PreviousReviewID: r.PreviousReviewID, PreviousFileVerified: before != nil, CatalogSHA256: r.CatalogSHA256,
+		proof:     p,
 		BOMSHA256: "sha256:" + crypto.SHA256Hex(doc), Changes: p.Changes, Comparison: p.Comparison, Rechecked: fresh, Limits: p.Limits,
 	}, nil
 }

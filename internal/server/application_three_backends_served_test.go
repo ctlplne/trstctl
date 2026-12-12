@@ -82,6 +82,21 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	base := "/api/v1/identities/" + id
 	var backends []*cloudLoadBalancer
 	var refs []store.BackendRevision
+	register := func(label string, lb *cloudLoadBalancer) store.BackendRevision {
+		t.Helper()
+		target := servedCreateID(t, h, tok, "target-"+label, "/api/v1/connectors/targets", map[string]any{
+			"name": label, "connector": "gcp-certificate-manager", "config": map[string]any{
+				"endpoint": provider.URL(), "poll_interval": "1ms",
+				"project": "orders-project", "location": "global", "bearer_token_ref": "secret://connectors/gcp/orders",
+				"certificate_map_entry": entryName, "verify_address": lb.addr, "verify_server_name": name, "verify_private_egress_cidrs": []string{"127.0.0.1/32"},
+			},
+		})
+		dest, err := h.store.GetDeploymentTarget(ctx, h.tenant, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.BackendRevision{TargetID: target, Revision: dest.RevisionID}
+	}
 	for i, label := range []string{"orders-a", "orders-b", "orders-c"} {
 		var lb *cloudLoadBalancer
 		if i == 0 {
@@ -108,18 +123,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 			lb = newCloudLoadBalancer(t, provider)
 		}
 		backends = append(backends, lb)
-		target := servedCreateID(t, h, tok, "target-"+label, "/api/v1/connectors/targets", map[string]any{
-			"name": label, "connector": "gcp-certificate-manager", "config": map[string]any{
-				"endpoint": provider.URL(), "poll_interval": "1ms",
-				"project": "orders-project", "location": "global", "bearer_token_ref": "secret://connectors/gcp/orders",
-				"certificate_map_entry": entryName, "verify_address": lb.addr, "verify_server_name": name, "verify_private_egress_cidrs": []string{"127.0.0.1/32"},
-			},
-		})
-		dest, err := h.store.GetDeploymentTarget(ctx, h.tenant, target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		refs = append(refs, store.BackendRevision{TargetID: target, Revision: dest.RevisionID})
+		refs = append(refs, register(label, lb))
 	}
 	for _, limited := range []string{seedScopedToken(t, h.store, h.tenant, "risk:read"), seedScopedToken(t, h.store, h.tenant, "identities:read", "certs:read", "connectors:read")} {
 		if code, _ := secretsReq(t, h, http.MethodGet, base+"/application/cbom", limited, nil); code != http.StatusForbidden {
@@ -207,6 +211,16 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	}
 	saveScope()
 
+	var earlier *signedListenerCapture
+	captureStep := func(observed map[string]string, count, total int, state string) {
+		t.Helper()
+		capture := checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, count, total, state)
+		capture.observed = observed
+		if earlier != nil {
+			checkListenerPair(t, pinned, *earlier, capture)
+		}
+		earlier = &capture
+	}
 	check := func(want string, count int, state string) {
 		t.Helper()
 		// Transcript times have second precision. A new observation must
@@ -250,7 +264,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		checkOfflineApplication(t, catalog, pinned, snapshot, count, state)
 		estate := readEstate(t, h, tok, &catalog)
 		saved := readScope()
-		checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, count, state)
+		captureStep(observed, count, 3, state)
 		if saved.Comparison.State != state || saved.Comparison.Services[0].VerifiedTargets != count || saved.Comparison.Services[0].ExpectedTargets != 3 {
 			t.Fatalf("saved catalog disagrees with the live listeners at %d/3 %s", count, state)
 		}
@@ -292,6 +306,95 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	backends[1].serve(before)
 	check(old.Fingerprint, 2, "open")
 	backends[2].serve(before)
+	check(old.Fingerprint, 3, "rolled_back")
+
+	// A service registry now includes a fourth listener. Its existence
+	// changes the denominator even before an operator approves a probe.
+	fourth := newCloudLoadBalancer(t, provider)
+	fourth.serve(after)
+	fourthRef := register("orders-d", fourth)
+	fourthID := fourthRef.TargetID
+	all := append(append([]store.BackendRevision{}, refs...), fourthRef)
+	item := &catalog.Services[0].Certificates[0]
+	catalog.Revision = "inventory-4"
+	item.Targets = append(item.Targets, cbom.CatalogTarget{TargetID: fourthID, Revision: fourthRef.Revision})
+	checkFourth := func(covered int, state, reason string) {
+		t.Helper()
+		current := readScope().Comparison
+		if current.State != state || current.Services[0].ExpectedTargets != 4 || current.Services[0].VerifiedTargets != covered {
+			t.Fatalf("fourth listener got %d of %d %s want %d of 4 %s", current.Services[0].VerifiedTargets, current.Services[0].ExpectedTargets, current.State, covered, state)
+		}
+		if reason != "" {
+			for _, g := range current.Gaps {
+				if g.TargetID == fourthID && g.Reason == reason {
+					return
+				}
+			}
+			t.Fatalf("missing expected reason %q for orders-d: %+v", reason, current.Gaps)
+		}
+	}
+	saveScope()
+	checkFourth(3, "open", "missing_target")
+	// The last three readings still apply. Neither the live nor the
+	// archived comparison may invent a fourth reading from the catalog.
+	captureStep(earlier.observed, 3, 4, "open")
+	// Reviewing the registry cannot authorize a new relay destination.
+	previous, stillApproved, err := h.store.ApplicationBackends(ctx, h.tenant, id)
+	if err != nil || len(stillApproved) != 3 || previous.ReviewID != item.ReviewID {
+		t.Fatal("the service list silently authorized the new listener")
+	}
+	post(base+"/application/backends", "approve-four", map[string]any{"previous_review_id": previous.ReviewID, "backends": all})
+	approved, members, err := h.store.ApplicationBackends(ctx, h.tenant, id)
+	if err != nil || approved.ReviewID == previous.ReviewID || len(members) != 4 {
+		t.Fatal("the new scope did not receive a separate review")
+	}
+	checkFourth(0, "open", "")
+	catalog.Revision = "approved-4"
+	item.ReviewID = approved.ReviewID
+	saveScope()
+	checkFourth(0, "open", "")
+	refreshFour := func(expectedFP string) map[string]string {
+		t.Helper()
+		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		if n, err := h.srv.queueEndpointVerificationSweep(ctx, h.tenant); err != nil || n != 4 {
+			t.Fatalf("expected four checks, queued=%d err=%v", n, err)
+		}
+		channel := &servedHostRelayChannel{client: network.client, identity: network.identity}
+		if n, err := relay.RunOnce(ctx, channel, http.DefaultClient, 1, 60); err != nil || n != 1 || !channel.lastAccepted || channel.lastReportErr != nil || channel.lastOutcome != relay.OutcomeExecuted {
+			t.Fatalf("fourth listener sweep count=%d err=%v outcome=%s", n, err, channel.lastOutcome)
+		}
+		observed := make(map[string]string)
+		for i, lb := range append(append([]*cloudLoadBalancer{}, backends...), fourth) {
+			want := old.Fingerprint
+			if all[i].TargetID == fourthID {
+				want = expectedFP
+			}
+			result, err := verify.Endpoint(ctx, verify.Request{Address: lb.addr, ServerName: name, Vantage: transport.VantageRelay, Expect: certinfo.Expectation{SHA256Fingerprint: want}})
+			if err != nil || !result.Transcript.Reached || result.Transcript.ObservedFingerprint != want {
+				t.Fatalf("independent readback disagreed with listener %d", i)
+			}
+			observed[all[i].TargetID] = result.Transcript.ObservedFingerprint
+		}
+		return observed
+	}
+	mixed := refreshFour(next.Fingerprint)
+	checkFourth(3, "open", "different")
+	captureStep(mixed, 3, 4, "open")
+	fourth.serve(before)
+	recovered := refreshFour(old.Fingerprint)
+	checkFourth(4, "rolled_back", "")
+	captureStep(recovered, 4, 4, "rolled_back")
+	t.Log("fourth listener kept recovery open until separately approved, freshly checked and independently observed serving the restored certificate")
+	// Restore the original three-member scope for the existing removal drill.
+	post(base+"/application/backends", "remove-orders-d", map[string]any{"previous_review_id": approved.ReviewID, "backends": refs})
+	restored, restoredMembers, err := h.store.ApplicationBackends(ctx, h.tenant, id)
+	if err != nil || len(restoredMembers) != 3 || restored.ReviewID == approved.ReviewID {
+		t.Fatal("three-listener scope did not return")
+	}
+	catalog.Revision = "restored-3"
+	item.ReviewID = restored.ReviewID
+	item.Targets = item.Targets[:3]
+	saveScope()
 	check(old.Fingerprint, 3, "rolled_back")
 
 	// After a membership change, historical relay rows must not put the

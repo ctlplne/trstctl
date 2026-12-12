@@ -119,6 +119,10 @@ func verifyCBOMCycloneDXExport(exportPath string, keys *jose.JWKSet) ([]byte, er
 	if err != nil {
 		return nil, fmt.Errorf("read export: %w", err)
 	}
+	return verifyCBOMExportBytes(raw, keys)
+}
+
+func verifyCBOMExportBytes(raw []byte, keys *jose.JWKSet) ([]byte, error) {
 	var export struct {
 		BOM       json.RawMessage `json:"bom"`
 		SignedBOM string          `json:"signed_bom"`

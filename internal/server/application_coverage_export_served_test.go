@@ -16,7 +16,13 @@ import (
 	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
-func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []byte, catalog cbom.ApplicationCatalog, review string, count int, state string) {
+type signedListenerCapture struct {
+	report, catalog []byte
+	review, state   string
+	observed        map[string]string
+}
+
+func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []byte, catalog cbom.ApplicationCatalog, review string, count, total int, state string) signedListenerCapture {
 	t.Helper()
 	path := estateURL + "/export?application_id=" + url.QueryEscape(catalog.ApplicationID) + "&review_id=" + url.QueryEscape(review)
 	code, raw := secretsReq(t, h, http.MethodGet, path, tok, nil)
@@ -82,8 +88,8 @@ func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []by
 			t.Fatal("lost review or membership changes")
 		}
 		for _, result := range []cbom.CatalogComparison{output.Comparison, output.Current} {
-			if result.State != state || result.TenantID != h.tenant || len(result.Services) != 1 || result.Services[0].ExpectedTargets != 3 || result.Services[0].VerifiedTargets != count {
-				t.Fatalf("independent calculation disagrees at %d/3 %s", count, state)
+			if result.State != state || result.TenantID != h.tenant || len(result.Services) != 1 || result.Services[0].ExpectedTargets != total || result.Services[0].VerifiedTargets != count {
+				t.Fatalf("independent calculation disagrees at %d/%d %s", count, total, state)
 			}
 		}
 	}
@@ -98,7 +104,75 @@ func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []by
 		t.Fatal("review evidence missing")
 	}
 	run(modified, original, 1)
-	t.Logf("signed application evidence %d/3 %s, original file and independent signature checks passed", count, state)
+	t.Logf("signed application evidence %d/%d %s, original file and independent signature checks passed", count, total, state)
+	return signedListenerCapture{report: raw, catalog: original, review: review, state: state}
+}
+
+func checkListenerPair(t *testing.T, pin []byte, before, after signedListenerCapture) {
+	t.Helper()
+	work := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(work, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	base := []string{"cbom", "verify-application", "--audit-jwks", write("trusted.json", pin), "--catalog", write("current.json", after.catalog)}
+	archive := filepath.Join(work, "evidence.zip")
+	options := []string{"--before-export", write("before.json", before.report), "--export", write("after.json", after.report), "--bundle-out", archive}
+	if before.review != after.review {
+		options = append(options, "--previous-catalog", write("previous.json", before.catalog))
+	}
+	for _, extra := range [][]string{options, {"--bundle", archive}} {
+		var stdout, stderr bytes.Buffer
+		exit := cli.Run(t.Context(), append(base, extra...), cli.Env{}, bytes.NewReader(nil), &stdout, &stderr)
+		want := 0
+		if after.state == "open" {
+			want = 3
+		}
+		if exit != want {
+			t.Fatalf("pair %d want %d: %s", exit, want, stderr.String())
+		}
+		var checked struct {
+			Before struct {
+				Comparison cbom.CatalogComparison `json:"comparison"`
+			} `json:"before"`
+			Comparison cbom.CatalogComparison `json:"comparison"`
+			Previous   bool                   `json:"previous_file_verified"`
+			Changes    []struct {
+				Target string                    `json:"target_id"`
+				From   *cbom.BackendVerification `json:"before"`
+				To     *cbom.BackendVerification `json:"after"`
+			} `json:"listener_changes"`
+		}
+		if json.Unmarshal(stdout.Bytes(), &checked) != nil || checked.Before.Comparison.State != before.state || checked.Comparison.State != after.state || checked.Previous != (before.review != after.review) {
+			t.Fatal("paired verdicts disagree with the two original snapshots")
+		}
+		seen := map[string]bool{}
+		for _, change := range checked.Changes {
+			prev, wasPresent := before.observed[change.Target]
+			next, present := after.observed[change.Target]
+			if seen[change.Target] || (!wasPresent && !present) ||
+				(change.From != nil) != wasPresent || (change.To != nil) != present ||
+				(wasPresent && change.From.ObservedFingerprint != prev) || (present && change.To.ObservedFingerprint != next) {
+				t.Fatal("wrong or repeated listener change in paired evidence")
+			}
+			seen[change.Target] = true
+		}
+		for id, fp := range before.observed {
+			if now, ok := after.observed[id]; (!ok || fp != now) && !seen[id] {
+				t.Fatal("a changed listener disappeared from the offline comparison")
+			}
+		}
+		for id := range after.observed {
+			if _, existed := before.observed[id]; !existed && !seen[id] {
+				t.Fatal("a new listener disappeared from the offline comparison")
+			}
+		}
+	}
+	t.Logf("paired reports agree with independent readings before %s and after %s", before.state, after.state)
 }
 
 func checkIncompleteReport(t *testing.T, h *servedHarness, tok string, pin, source, before []byte, receipt servedCatalogReceipt, active bool) {

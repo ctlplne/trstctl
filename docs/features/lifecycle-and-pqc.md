@@ -834,6 +834,41 @@ metadata property `trstctl:application:coverage:v1` carries the reviews,
 membership changes, readings, omissions and evidence limits. Unlisted systems,
 source code provenance and client compatibility need separate evidence.
 
+**Compare two signed reports.** Capture the first report while its review
+is active, before the change. Suppose the checkout service runs on three servers.
+Two have switched to the new certificate. Save the report, then capture
+another after the third switches. The comparison names the listener and
+shows both observed fingerprints. If you later download an earlier service
+list, it still describes today's readings and cannot serve as the baseline.
+
+```sh
+trstctl-cli cbom verify-application --before-export before.json \
+  --export after.json --catalog approved.json --audit-jwks audit.jwks.json \
+  --bundle-out rollout.zip
+trstctl-cli cbom verify-application --bundle rollout.zip \
+  --catalog approved.json --audit-jwks audit.jwks.json
+```
+
+Use the same service list for two captures of one review. If the review
+changed, add `--previous-catalog earlier-list.json` when creating the
+archive. The earlier review must be the direct predecessor of the later
+one. A rollback with a new review needs that earlier list too.
+
+The result includes the earlier comparison under `before`. Each entry
+in `listener_changes` identifies a certificate identity and target. An
+absent side means no reading was listed for that side. Check the gaps
+before concluding that a server was removed. A new check time alone
+does not count as a changed listener. Exit status describes the later
+report. An incomplete rollout still produces an archive and returns 3.
+
+The command creates a new, uncompressed ZIP and refuses to overwrite a file.
+It carries `before.json`, `after.json`, `before-catalog.json` and
+`after-catalog.json`. Treat it as private operational data. The two reports
+are signed independently and each binds the original list by its digest.
+The ZIP is a container. The reviewer must supply a trusted copy of the final
+list and the audit keys separately. The verifier checks both reports and
+recomputes the difference without extracting files or contacting a server.
+
 **Compare a whole rollout offline.** A service can have multiple certificates,
 each on several listeners. Start with an independent list from the application
 owner, deployment registry or change record. A missing service must stay on
