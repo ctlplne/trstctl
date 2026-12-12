@@ -249,3 +249,19 @@ func TestNativeAtlasAuthorityRequiresAnHTTPSClientIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNativeEntrustGatewayRequiresAProfileAndHTTPS(t *testing.T) {
+	row := ExternalCAConfig{ID: "entrust", Type: "entrust", Name: "CA Gateway", TenantID: externalCATestTenantID, CAID: "team", EntrustGatewayV1: true, Endpoint: "https://gateway.example.test", Network: ExternalCANetworkConfig{RootCAFile: "/ca/root.crt", ClientCertFile: "/ca/client.crt", ClientKeyFile: "/ca/client.key"}}
+	if err := ValidateExternalCAs([]ExternalCAConfig{row}); err == nil || !strings.Contains(err.Error(), "profile_id") {
+		t.Fatalf("missing enrollment profile: %v", err)
+	}
+	row.ProfileID = "web"
+	if err := ValidateExternalCAs([]ExternalCAConfig{row}); err != nil {
+		t.Fatal(err)
+	}
+	row.Endpoint = "http://gateway.example.test"
+	row.Network.AllowInsecureHTTP = true
+	if err := ValidateExternalCAs([]ExternalCAConfig{row}); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("insecure gateway: %v", err)
+	}
+}

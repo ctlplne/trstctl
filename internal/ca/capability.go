@@ -219,11 +219,10 @@ var issuerCapabilityMatrix = []IssuerCapabilities{
 		UnattendedDVNote: "Venafi issues against a policy folder the account is already scoped to; trstctl performs no domain validation.",
 	},
 	{
-		Issuer: "entrust", Discover: false, Issue: true, Renew: true, Revoke: false,
+		Issuer: "entrust", Discover: false, Issue: true, Renew: true, Revoke: true,
 		KeyHandling: KeyRequesterGenerated, Validation: ValidationOrganizational,
 		IssueProven:      true,
-		Evidence:         externalCAUniversalEvidence,
-		RevokeNote:       "No revocation implementation ships. Revoke from the Entrust console.",
+		Evidence:         externalCAUniversalEvidence + " Native CA Gateway v1 reads the exact public certificate and revocation reason from the selected authority. Legacy gateways require revocation in the Entrust console.",
 		UnattendedDVNote: "Entrust validation is an organizational step outside trstctl.",
 	},
 	{

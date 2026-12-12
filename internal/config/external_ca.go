@@ -99,8 +99,9 @@ type ExternalCAConfig struct {
 	KerberosSPN       string   `json:"kerberos_spn,omitempty"`
 
 	// Entrust.
-	CAID      string `json:"ca_id,omitempty"`
-	ProfileID string `json:"profile_id,omitempty"`
+	EntrustGatewayV1 bool   `json:"entrust_gateway_v1,omitempty"`
+	CAID             string `json:"ca_id,omitempty"`
+	ProfileID        string `json:"profile_id,omitempty"`
 
 	// Let's Encrypt or another ACME directory.
 	DirectoryURL string `json:"directory_url,omitempty"`
@@ -470,6 +471,12 @@ func validateExternalCAProvider(where string, c ExternalCAConfig) []error {
 		}
 	case "entrust":
 		require(c.CAID, "ca_id")
+		if c.EntrustGatewayV1 {
+			require(c.ProfileID, "profile_id")
+			if !strings.HasPrefix(c.Endpoint, "https://") {
+				errs = append(errs, fmt.Errorf("%s.endpoint requires HTTPS for Entrust CA Gateway v1", where))
+			}
+		}
 		if c.Network.ClientCertFile == "" {
 			errs = append(errs, fmt.Errorf("%s requires a network mTLS identity", where))
 		}
@@ -532,6 +539,9 @@ func validateExternalCAProvider(where string, c ExternalCAConfig) []error {
 // validation is automated right up until the reuse window closes.
 func validateExternalCAFieldScope(where string, c ExternalCAConfig) []error {
 	var errs []error
+	if c.EntrustGatewayV1 && c.Type != "entrust" {
+		errs = append(errs, fmt.Errorf("%s.entrust_gateway_v1 requires an entrust authority", where))
+	}
 	for _, field := range []struct {
 		name string
 		urls []string

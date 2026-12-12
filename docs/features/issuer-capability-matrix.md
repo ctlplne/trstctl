@@ -26,7 +26,7 @@ Before production, run the same scoped issuance with your configured account.
 | `azurekv` | yes | yes | yes | no | no | authority_generated |
 | `digicert` | yes | yes | yes | yes | yes | requester_csr |
 | `ejbca` | yes | yes | yes | yes | no | requester_csr |
-| `entrust` | yes | yes | yes | no | no | requester_csr |
+| `entrust` | yes | yes | yes | yes | no | requester_csr |
 | `gcpcas` | yes | yes | yes | yes | no | requester_csr |
 | `globalsign` | yes | yes | yes | yes | no | requester_csr |
 | `letsencrypt` | yes | yes | yes | yes | yes | requester_csr |
@@ -79,11 +79,9 @@ Before production, run the same scoped issuance with your configured account.
 
 ## entrust
 
-**Backed by:** internal/server: TestDODExternalCAUniversalProductionAssembly; internal/ca: TestRevokeMatrixMatchesTheImplementations, TestUnattendedDVMatrixMatchesTheImplementations, TestExternalCAHTTPDefaultsBlockSSRF
+**Backed by:** internal/server: TestDODExternalCAUniversalProductionAssembly; internal/ca: TestRevokeMatrixMatchesTheImplementations, TestUnattendedDVMatrixMatchesTheImplementations, TestExternalCAHTTPDefaultsBlockSSRF Native CA Gateway v1 reads the exact public certificate and revocation reason from the selected authority. Legacy gateways require revocation in the Entrust console.
 
 **Protocol issuance proof:** the universal DoD test drives this driver through its high-fidelity authority-protocol substrate and independently verifies the returned chain. This does not replace a scoped test against your real vendor account.
-
-**Revocation:** No revocation implementation ships. Revoke from the Entrust console.
 
 **Unattended domain validation:** Entrust validation is an organizational step outside trstctl.
 

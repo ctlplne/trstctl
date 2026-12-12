@@ -65,6 +65,8 @@ type ExternalCA struct {
 	ADCSRevocation ADCSRevocationRelay
 	// AtlasV2 selects certificate-bound revocation for native GlobalSign factories.
 	AtlasV2 bool
+	// EntrustGatewayV1 enables confirmed revocation on the native CA Gateway.
+	EntrustGatewayV1 bool
 	// RevokeBy is how a venafi authority's revocations address the
 	// certificate (OD-7): thumbprint or certificate_dn; empty for others.
 	RevokeBy string
@@ -157,8 +159,9 @@ type externalCAEntry struct {
 	// ariIssuerKeyIDs is the normalized ARIIssuerKeyIDs set (A51).
 	ariIssuerKeyIDs map[string]struct{}
 	// adcsRevocation is set when an adcs issuer revokes through its relay (A162).
-	adcsRevocation ADCSRevocationRelay
-	atlasV2        bool
+	adcsRevocation   ADCSRevocationRelay
+	atlasV2          bool
+	entrustGatewayV1 bool
 }
 
 func (e externalCAEntry) boundTo(tenantID string) bool {
@@ -190,6 +193,9 @@ func (e externalCAEntry) canRevoke() bool {
 		return capable.CanRevoke()
 	}
 	if _, ok := e.revocationCA.(factoryExternalCA); ok {
+		if e.meta.Type == "entrust" {
+			return e.entrustGatewayV1
+		}
 		if e.meta.Type == "globalsign" {
 			return e.atlasV2
 		}
@@ -276,7 +282,7 @@ func (s *Server) buildExternalCAService(d Deps, idem *orchestrator.Idempotency) 
 		}
 		reg.byID[id] = externalCAEntry{
 			meta: meta, tenantID: strings.TrimSpace(cfg.TenantID), revocationCA: implementation,
-			ariFetch: cfg.ARIFetch, ariIssuerKeyIDs: issuerKeyIDs, adcsRevocation: cfg.ADCSRevocation, atlasV2: cfg.AtlasV2,
+			ariFetch: cfg.ARIFetch, ariIssuerKeyIDs: issuerKeyIDs, adcsRevocation: cfg.ADCSRevocation, atlasV2: cfg.AtlasV2, entrustGatewayV1: cfg.EntrustGatewayV1,
 			svc: ca.NewIssuanceService(implementation, idem, s.outbox, d.Store, ca.WithAuditLog(d.Log), ca.WithLifetimeWarning(d.Logger, d.LifecycleAlertBefore),
 				ca.WithOutboxIssueWorker(id, s.wakeOutbox), ca.WithExternalIssueReplaySafety(replaySafety)),
 		}

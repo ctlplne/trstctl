@@ -41,7 +41,8 @@ type Config struct {
 	Name      string
 	BaseURL   string // Entrust CA Gateway API base URL
 	CAID      string // certificate authority ID in the URL path
-	ProfileID string // optional enrollment profile
+	ProfileID string // enrollment profile
+	GatewayV1 bool   // native CA Gateway v1.8 request and response format
 }
 
 type backend struct {
@@ -94,6 +95,9 @@ func New(cfg Config, opts ...Option) *catemplate.Plugin {
 	b := &backend{cfg: cfg, client: ca.DefaultExternalCAHTTPClient(ca.HTTPClientConfig{}), poll: defaultPoll}
 	for _, o := range opts {
 		o(b)
+	}
+	if cfg.GatewayV1 {
+		return catemplate.New(&gatewayV1{b})
 	}
 	return catemplate.New(b)
 }

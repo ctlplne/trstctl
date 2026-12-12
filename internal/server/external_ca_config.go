@@ -92,7 +92,7 @@ func externalCAsFromConfig(ctx context.Context, items []config.ExternalCAConfig,
 		if item.Type == "letsencrypt" {
 			ariFetch = externalARIFetchFromConfig(item, guard)
 		}
-		upstream := ExternalCA{AtlasV2: item.UsesGlobalSignAtlas(), ID: item.ID, Type: item.Type, Name: item.Name, TenantID: item.TenantID, Endpoint: item.Endpoint, Factory: factory, ARIFetch: ariFetch, ARIIssuerKeyIDs: append([]string(nil), item.ARIIssuerKeyIDs...), UpstreamDNS01: config.UpstreamDNS01Capable(item.Type) && item.UpstreamDNS01}
+		upstream := ExternalCA{EntrustGatewayV1: item.EntrustGatewayV1, AtlasV2: item.UsesGlobalSignAtlas(), ID: item.ID, Type: item.Type, Name: item.Name, TenantID: item.TenantID, Endpoint: item.Endpoint, Factory: factory, ARIFetch: ariFetch, ARIIssuerKeyIDs: append([]string(nil), item.ARIIssuerKeyIDs...), UpstreamDNS01: config.UpstreamDNS01Capable(item.Type) && item.UpstreamDNS01}
 		if item.Type == "adcs" && item.RevocationRelay != "" {
 			upstream.ADCSRevocation = ADCSRevocationRelay{CAConfig: item.CAConfig, Relay: item.RevocationRelay}
 		}
@@ -324,7 +324,7 @@ func buildCommercialExternalCA(item config.ExternalCAConfig, poll, defaultTTL ti
 			opts = append(opts, entrust.WithPollInterval(poll))
 		}
 		return entrust.New(entrust.Config{
-			Name: item.Name, BaseURL: item.Endpoint, CAID: item.CAID, ProfileID: item.ProfileID,
+			Name: item.Name, BaseURL: item.Endpoint, CAID: item.CAID, ProfileID: item.ProfileID, GatewayV1: item.EntrustGatewayV1,
 		}, opts...), nil
 	case "globalsign":
 		apiKey, err := secrets.Load(item.APIKeyRef)

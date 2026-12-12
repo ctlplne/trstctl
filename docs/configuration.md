@@ -389,6 +389,8 @@ a separate entry and credential or account for each tenant:
     "tenant_id": "11111111-1111-4111-8111-111111111111",
     "endpoint": "https://entrust-ca.internal",
     "ca_id": "production-ca",
+    "entrust_gateway_v1": true,
+    "profile_id": "tls-server",
     "network": {
       "root_ca_file": "/etc/trstctl/entrust-server-ca.pem",
       "client_cert_file": "/etc/trstctl/entrust-client.pem",
@@ -496,6 +498,28 @@ Supported `type` values are `adcs`, `awspca`, `azurekv`, `digicert`, `ejbca`,
 `smallstep`, `vaultpki`, and `venafi`. `trstctl -check-config` validates every
 provider's required fields before the server accepts traffic. The exact connector
 target schemas are listed in [Deployment connectors](features/deployment-connectors.md).
+
+For Entrust CA Gateway v1, select `type: entrust` and set `entrust_gateway_v1`
+to `true`. Use the CA identifier assigned to your account and a TLS server
+profile that accepts `cn` and DNS subject alternative names. The example above
+uses `tls-server`. Replace it with the profile name from your CA administrator.
+The requester keeps its private key. trstctl submits the public CSR and checks
+the returned certificate's public key, DNS names, lifetime and issuer chain.
+Gateway v1.8 documents synchronous issuance. If it reports a pending order,
+check the enrollment on the CA before resubmitting. The vendor reserves the
+list-enrollments and list-subjects endpoints for a future version. For estate
+import today, start from an exported certificate report containing SHA-256
+fingerprints or the public certificates.
+
+To revoke an inventory certificate, select the certificate and a permanent
+revocation reason. trstctl first reads the same public certificate from that
+CA, then submits the action. The job finishes when a second account read
+shows the exact certificate revoked with the selected reason. The gateway
+must return the public bytes in `certificateData` for this check. A pending
+action stays unconfirmed. Existing custom Entrust gateways retain their
+enrollment format and use the Entrust console for revocation. The native
+contract has been exercised against a local CA Gateway stand-in.
+[Entrust CA Gateway API](https://api.managed.entrust.com/doc/)
 
 For a GlobalSign Atlas account, set `type` to `globalsign` and `endpoint`
 to your regional HTTPS origin, for example `https://emea.api.hvca.globalsign.com:8443`.

@@ -103,6 +103,11 @@ func TestServedAtlasRevocationWaitsForAccountReadback(t *testing.T) {
 	legacy := native
 	legacy.ID = "header-gateway"
 	legacy.AtlasV2 = false
+	confirmNativeRevocationReadback(t, native, legacy, &selected, &changes, &confirmed, reason)
+}
+
+func confirmNativeRevocationReadback(t *testing.T, native, legacy config.ExternalCAConfig, selected *atomic.Pointer[store.Certificate], changes *atomic.Int32, confirmed *atomic.Bool, reason string) {
+	t.Helper()
 	bindings, err := externalCAsFromConfig(t.Context(), []config.ExternalCAConfig{native, legacy}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -113,13 +118,13 @@ func TestServedAtlasRevocationWaitsForAccountReadback(t *testing.T) {
 		t.Fatal("revocation capability differs from the configured account protocol")
 	}
 	harness := &issuanceDispatcherHarness{store: h.store, log: h.log, orch: h.srv.orch, outbox: h.srv.outbox, handler: dispatcher, tenant: h.tenant}
-	owner, err := h.srv.orch.CreateOwner(t.Context(), h.tenant, "service", "Atlas readback", "")
+	owner, err := h.srv.orch.CreateOwner(t.Context(), h.tenant, "service", native.Name+" readback", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert := recordRevocationTestLeaf(t, harness, owner.ID, "atlas.example.test", native.ID, "atlas-selected", "")
+	cert := recordRevocationTestLeaf(t, harness, owner.ID, native.Type+".example.test", native.ID, native.ID+"-selected", "")
 	selected.Store(&cert)
-	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/certificates/bulk-revoke", token, "atlas-revoke", map[string]any{"certificate_ids": []string{cert.ID}, "reason": reason})
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/certificates/bulk-revoke", token, native.ID+"-revoke", map[string]any{"certificate_ids": []string{cert.ID}, "reason": reason})
 	if status != http.StatusOK || !bytes.Contains(body, []byte(`"total_queued":1`)) {
 		t.Fatalf("queue HTTP %d %s", status, body)
 	}
