@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CredentialChip } from "@/components/CredentialChip";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { ApplicationCatalogComparison } from "@/lib/api";
+import type { TraceFiles } from "./traceFiles";
 
 type Trace = NonNullable<ApplicationCatalogComparison["services"][number]["trace"]>;
 
@@ -31,7 +32,35 @@ function explanation(key: string) {
   return Object.prototype.hasOwnProperty.call(reasons, key) ? reasons[key as keyof typeof reasons] : "posture.trace.unconfirmed";
 }
 
-export function ServiceTrace({ value }: { value: Trace }) {
+function OriginalRecords({ files }: { files?: TraceFiles }) {
+  const { t, formatDateTime } = useTranslation();
+  if (!files) return <p className="text-caption text-muted-foreground">{t("posture.trace.unavailable")}</p>;
+  const origin = { source: files.source, revision: files.revision };
+  const items = [
+    [t("posture.trace.sourceReport"), files.source_report],
+    [t("posture.trace.buildRecord"), files.build_record],
+    [t("posture.trace.runtimeRecord"), files.runtime_record],
+  ] as const;
+  return (
+    <div className="grid gap-2">
+      <h5 className="font-medium">{t("posture.trace.originals")}</h5>
+      <p>{files.reviewer ? t("posture.trace.savedBy", { ...origin, reviewer: files.reviewer }) : t("posture.trace.previewFrom", origin)}</p>
+      <p className="text-caption text-muted-foreground">{t("posture.trace.reportedBuild", { time: formatDateTime(files.built_at) })}</p>
+      <dl className="grid min-w-0 gap-1">
+        {items.map(([label, digest]) => (
+          <div className="grid min-w-0 gap-1" key={label}>
+            <dt className="font-medium">{label}</dt>
+            <dd>
+              <CredentialChip value={digest} label={label} fullValue />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+export function ServiceTrace({ value, files }: { value: Trace; files?: TraceFiles }) {
   const { t, formatDateTime } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -42,6 +71,7 @@ export function ServiceTrace({ value }: { value: Trace }) {
         {open && (
           <div className="mt-2 grid min-w-0 gap-3 rounded-control border border-border p-3 wrap-anywhere">
             <p className="text-caption text-muted-foreground">{t("posture.trace.scope")}</p>
+            <OriginalRecords files={files} />
             <dl className="grid min-w-0 gap-1">
               <dt className="font-medium">{t("posture.trace.repository")}</dt>
               <dd>{value.repository}</dd>

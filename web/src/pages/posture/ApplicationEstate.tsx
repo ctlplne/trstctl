@@ -22,6 +22,7 @@ import { ServiceAssets, assetReasons } from "./ServiceAssets";
 import { ServicePilot, pilotReasons } from "./ServicePilot";
 import { ServiceClients, clientReasons } from "./ServiceClients";
 import { ServiceTrace, traceReasons } from "./ServiceTrace";
+import { filesForService, traceFiles, type TraceFiles } from "./traceFiles";
 
 const reasons = {
   ...pilotReasons,
@@ -204,11 +205,13 @@ function ServiceCount({ value }: { value: ApplicationCatalogComparison }) {
 
 function Coverage({
   value,
+  records,
   reviewID,
   application,
   open,
 }: {
   value: ApplicationCatalogComparison;
+  records: Record<string, TraceFiles>;
   reviewID?: string;
   application: string;
   open: (app: string, reviewID?: string) => void;
@@ -275,7 +278,11 @@ function Coverage({
               <ServicePilot checks={s.pilot_checks ?? []} />
               <ServiceClients checks={s.client_checks ?? []} />
               <ServiceAssets checks={s.asset_checks ?? []} />
-              {s.trace ? <ServiceTrace value={s.trace} /> : <p className="text-caption text-muted-foreground">{t("posture.trace.absent")}</p>}
+              {s.trace ? (
+                <ServiceTrace value={s.trace} files={filesForService(records, s)} />
+              ) : (
+                <p className="text-caption text-muted-foreground">{t("posture.trace.absent")}</p>
+              )}
             </li>
           ))}
         </ul>
@@ -366,7 +373,7 @@ function Evidence({ selection, open }: { selection: Selection; open: (app: strin
   const key = useId();
   const client = useQueryClient();
   const saved = selection.reviewID ? client.getQueryData<ApplicationCatalogReview>(["application-review", selection.id, selection.reviewID]) : undefined;
-  const result = useApiQuery<ApplicationEstate>(
+  const result = useApiQuery<{ estate: ApplicationEstate; records: Record<string, TraceFiles> }>(
     ["application-estate", key, selection.version],
     async ({ signal }) => {
       if (!selection.file) {
@@ -375,16 +382,17 @@ function Evidence({ selection, open }: { selection: Selection; open: (app: strin
           : await api.getApplicationEstate(selection.id, signal);
         if (result.application_id !== selection.id || (selection.reviewID && result.catalog_review?.review_id !== selection.reviewID)) throw new Error();
         if (saved && result.catalog_review?.catalog_sha256 !== saved.catalog_sha256) throw new Error();
-        return result;
+        return { estate: result, records: traceFiles(result) };
       }
       const raw = await selection.file.text();
-      return api.compareApplicationEstate(raw, signal);
+      const estate = await api.compareApplicationEstate(raw, signal);
+      return { estate, records: traceFiles(estate, raw) };
     },
     { gcTime: 0, retry: false },
   );
   // A scope mismatch throws without a message. Even an empty message
   // must hide the previous result and all downloads for it.
-  const data = result.error === null ? result.data : null;
+  const data = result.error === null ? result.data?.estate : null;
   if (result.loading) return <p role="status">{t("posture.estate.waiting")}</p>;
   return (
     <div className="grid gap-3 border-t border-border pt-3">
@@ -397,6 +405,7 @@ function Evidence({ selection, open }: { selection: Selection; open: (app: strin
           {data.comparison ? (
             <Coverage
               value={data.comparison}
+              records={result.data?.records ?? {}}
               application={data.application_id}
               open={open}
               reviewID={!selection.file && data.active_review_id === data.catalog_review?.review_id ? data.active_review_id : undefined}

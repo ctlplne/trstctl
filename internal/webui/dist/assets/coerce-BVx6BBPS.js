@@ -1,1 +1,0 @@
-import{h as s,t}from"./schemas-DqJAz7_x.js";function r(r){return s(t,r)}export{r as t};

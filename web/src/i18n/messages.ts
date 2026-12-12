@@ -196,9 +196,26 @@ export const messages = {
     defaultMessage: "{count} of {total} processes match the build and listener records",
     description: "Application source, build and process evidence.",
   },
+  "posture.trace.originals": { defaultMessage: "Original file fingerprints", description: "Heading for the three supplied application records." },
+  "posture.trace.sourceReport": { defaultMessage: "Source report", description: "Digest of the source scan report." },
+  "posture.trace.buildRecord": { defaultMessage: "Build record", description: "Digest of the builder's record." },
+  "posture.trace.runtimeRecord": { defaultMessage: "Runtime record", description: "Digest of the process observer's record." },
+  "posture.trace.previewFrom": {
+    defaultMessage: "Preview from {source} · {revision}",
+    description: "Source and revision declared by an unsaved service list.",
+  },
+  "posture.trace.savedBy": {
+    defaultMessage: "Saved by {reviewer} from {source} · {revision}",
+    description: "Reviewer who saved the selected service list, its source and its revision.",
+  },
+  "posture.trace.reportedBuild": { defaultMessage: "Reported build time · {time}", description: "Time recorded by the builder." },
+  "posture.trace.unavailable": {
+    defaultMessage: "Original record fingerprints are unavailable. Check the service list for this revision.",
+    description: "A trace could not be matched to its original service records.",
+  },
   "posture.trace.scope": {
     defaultMessage:
-      "The builder and the runtime observer supplied these records. They can show which files shipped, but cannot prove which functions ran. Check the originals with cbom trace-application --check.",
+      "These records can show which files shipped, but cannot prove which functions ran. The original authors are unverified. Check the exact files with cbom trace-application --check.",
     description: "Application source, build and process evidence.",
   },
   "posture.ticketSync.start": { defaultMessage: "Review ticket update", description: "Application ticket delivery and confirmation." },

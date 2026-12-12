@@ -338,6 +338,80 @@ describe("Application coverage", () => {
     await user.click(await screen.findByText("Expected services"));
     expect(screen.getByText(/No infrastructure inventory was supplied/)).toBeVisible();
   });
+  describe("application evidence files", () => {
+    const hashes = ["1", "2", "3"].map((digit) => "sha256:" + digit.repeat(64));
+    const fileHash = "sha256:" + "4".repeat(64);
+    const context = { application_id: "commerce", tenant_id: "tenant-a", source: "team-registry", revision: "finance-12" };
+    const trace = {
+      repository: "shop/ledger",
+      commit: "a".repeat(40),
+      image_digest: "sha256:" + "8".repeat(64),
+      built_at: now,
+      source_report: hashes[0],
+      build_record: hashes[1],
+      runtime_record: hashes[2],
+    };
+    const file = {
+      ...context,
+      valid_until: now,
+      services: [
+        { service: "ledger", environment: "test", trace: { ...trace, source_report: "sha256:" + "0".repeat(64) } },
+        { service: "ledger", environment: "prod", trace },
+      ],
+    };
+    const { repository, commit, image_digest } = trace;
+    const reading = {
+      ...snapshot,
+      ...context,
+      catalog_sha256: fileHash,
+      comparison: {
+        ...summary,
+        ...context,
+        services: [{ ...summary.services[0], trace: { repository, commit, image_digest, linked: 0, state: "open", examined: 0, calls: [], targets: [] } }],
+      },
+    };
+    const review = { review_id: "old", reviewed_at: now, reviewer: "Operations", catalog_sha256: fileHash };
+    async function expand(user: ReturnType<typeof setup>) {
+      await user.click(await screen.findByText("Expected services"));
+      await user.click(screen.getByText("Source, build and processes"));
+    }
+    it("shows the three fingerprints of the exact service and environment in a preview without attributing a saved review", async () => {
+      const user = setup();
+      compare.mockResolvedValue(reading);
+      await user.upload(screen.getByLabelText("Service catalog (JSON)"), catalog("trial.json", JSON.stringify(file)));
+      await user.click(screen.getByRole("button", { name: "Compare catalog" }));
+      await expand(user);
+      for (const digest of hashes) expect(screen.getByText(digest)).toBeVisible();
+      expect(screen.queryByText(file.services[0].trace.source_report)).not.toBeInTheDocument();
+      expect(screen.getByText("Preview from team-registry · finance-12")).toBeVisible();
+      expect(screen.getByText(/original authors are unverified/)).toBeVisible();
+    });
+    it("shows who saved a historical review and identifies each original file", async () => {
+      const user = setup();
+      live.mockResolvedValue({ ...reading, catalog_review: review, active_review_id: "new", reviewed_catalog: file });
+      await user.type(screen.getByLabelText("Application ID"), "commerce");
+      await user.click(screen.getByRole("button", { name: "Find certificates" }));
+      await expand(user);
+      expect(screen.getByText("Saved by Operations from team-registry · finance-12")).toBeVisible();
+      for (const [i, name] of ["Source report", "Build record", "Runtime record"].entries()) {
+        expect(screen.getByText(name).closest("dt")?.nextElementSibling).toHaveTextContent(hashes[i]!);
+      }
+    });
+    it.each([
+      ["tenant", { tenant_id: "tenant-b" }],
+      ["revision", { revision: "old-revision" }],
+      ["environment", { services: [file.services[0]] }],
+      ["commit", { services: [{ ...file.services[1], trace: { ...trace, commit: "b".repeat(40) } }] }],
+    ])("keeps fingerprints out of a mismatched %s", async (_, change) => {
+      const user = setup();
+      live.mockResolvedValue({ ...reading, catalog_review: review, active_review_id: "old", reviewed_catalog: { ...file, ...change } });
+      await user.type(screen.getByLabelText("Application ID"), "commerce");
+      await user.click(screen.getByRole("button", { name: "Find certificates" }));
+      await expand(user);
+      expect(screen.getByText(/Original record fingerprints are unavailable/)).toBeVisible();
+      for (const digest of hashes) expect(screen.queryByText(digest)).not.toBeInTheDocument();
+    });
+  });
   it("explains why matching certificates still leave the application open and labels declared dependencies", async () => {
     const user = setup();
     const image = "sha256:" + "a".repeat(64);

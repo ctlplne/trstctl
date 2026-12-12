@@ -968,6 +968,16 @@ original list to replace a service's evidence. The limit is 2,048 calls,
 omissions, build inputs and process observations combined per service.
 The resulting list must fit in 1 MiB.
 
+In **Application coverage**, expand **Expected services** and open
+**Source, build and processes** for the service and environment you want.
+Compare the three SHA-256 fingerprints under **Original file fingerprints**
+with the files the reviewer received. The preview names the catalog source
+and revision. A saved review also names the account that saved it.
+The catalog source and build time come from the submitted records.
+The fingerprints identify the files. They cannot establish who wrote them.
+If a fingerprint is unavailable, check the selected service, environment,
+catalog revision, repository, commit and image before relying on the files.
+
 Keep the approved list and the three original files for each service.
 Run the following offline alongside the signature check below.
 
