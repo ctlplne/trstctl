@@ -50,8 +50,11 @@ Download the latest archives directly for [Linux x86-64](https://github.com/ctlp
 On a workstation with Docker Compose, this command verifies the release manifest, pulls the pinned images and starts a blank installation.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/e516ab4fbd204dbc18a0bbcdde644d31e564de3b/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
+
+If you already created an administrator, sign in at https://localhost:8443.
+For an unfinished installation, use the setup command the installer prints.
 
 [Claim the administrator account and issue the first certificate](docs/install.md#start-a-blank-evaluation-from-a-tagged-release).
 

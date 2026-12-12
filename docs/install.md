@@ -26,8 +26,12 @@ and keeps it across restarts. The default directory is
 To select the latest published release automatically, run this command.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/e516ab4fbd204dbc18a0bbcdde644d31e564de3b/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
+
+If you already claimed the administrator account, sign in at https://localhost:8443.
+If an earlier run stopped during startup, repeat the same command. It reuses your
+private settings. Complete the steps below only if setup is unfinished.
 
 From that directory, run the following in your private terminal. First check
 that the file copied from the stack authenticates its HTTPS health endpoint.

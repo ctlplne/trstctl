@@ -22,8 +22,11 @@ Keep the terminal open and [follow the private administrator setup link](#claim-
 three pinned images.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/91aba3cfb9a7df237989164aee33fd1d19468f8a/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/e516ab4fbd204dbc18a0bbcdde644d31e564de3b/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
+
+If you already created your administrator, sign in at https://localhost:8443.
+If startup was interrupted, repeat the same command and finish setup.
 
 [Check HTTPS and open the Compose administrator setup link](install.md#start-a-blank-evaluation-from-a-tagged-release).
 
