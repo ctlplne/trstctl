@@ -1000,6 +1000,51 @@ The ZIP is a container. The reviewer must supply a trusted copy of the final
 list and the audit keys separately. The verifier checks both reports and
 recomputes the difference without extracting files or contacting a server.
 
+**Check which certificate received approval.** A renewal can leave the new
+certificate active in inventory even after every server has returned to
+the previous one. Keep the signed history for both certificates. Check the
+replacement against the first review and the restored certificate against
+the rollback review. Confirm the fingerprint in each report.
+
+```sh
+trstctl-cli certificates assurance-record "$REPLACEMENT_ID" > replacement.json
+trstctl-cli certificates assurance-record "$PREDECESSOR_ID" > predecessor.json
+trstctl-cli cbom verify-application --before-export before.json \
+  --previous-catalog original.json --export restored.json --catalog recovery.json \
+  --assurance-file replacement.json --assurance-file predecessor.json \
+  --require-assurance --audit-jwks audit.jwks.json --bundle-out recovery.zip
+trstctl-cli cbom verify-application --bundle recovery.zip --require-assurance \
+  --catalog recovery.json --audit-jwks audit.jwks.json
+```
+
+Get each signed record by certificate ID while connected to the service.
+The API route is `GET /api/v1/certificates/{id}/assurance-record`. Keep the
+audit public keys you trusted before starting. The remaining commands run
+offline. For a single application report omit `--before-export`,
+`--previous-catalog` and `--bundle-out`. Supply each distinct certificate
+record once across both captures. The verifier uses the same trusted audit
+keys for each signature. It checks the tenant, identity, certificate ID and
+fingerprint against the leaf selected by the review direction.
+
+`identities_without_certificate_records` lists the certificate identities
+that could not be matched to a signed history. `certificate_records` identifies the matched certificates, report digests,
+record times, issuers and available profile revisions. An `approval_id`
+identifies the issuance approval consumed for that leaf. The recorded
+quorum describes how many approvals were required. A missing approval ID
+leaves authorization unconfirmed. An issuance approval cannot establish
+that a deployment succeeded or authorize another change. Compare the
+separate timestamps before drawing conclusions about the state at rollout.
+
+Repeat `--require-assurance` on the reviewer's command. It requires a
+record for every selected certificate in **both** reviews, including the
+predecessor during rollback. A missing, duplicated, unrelated or mismatched
+record fails verification with exit 1 when required. Supplied records must
+always verify, even without the flag. The archive stores these reports as
+`assurance/<sha256>.json`. They share the limit of 1,024 attachments and
+64 MiB with original trace files. The application report and the credential
+records carry separate signatures. Treat the whole archive as private
+operational data, including names and approval history.
+
 **Verify the original build and process records.** A signed report can say
 that checkout used a given image. To check how that claim was made, give
 the reviewer the source scan report, the build record and the process
@@ -1029,7 +1074,7 @@ ran or whether a listener served the intended certificate. Check the
 comparison and the exit status for delivery and recovery.
 
 The extra files travel uncompressed under `traces/<sha256>.json`. The
-limit is 1,024 distinct files totaling 64 MiB. Once any file is included,
+limit is 1,024 distinct files totaling 64 MiB. Once any trace is included,
 all referenced records for the selected reports must match. An extra,
 repeated or missing record fails verification. Keep `--require-traces`
 on the reviewer's command to reject a service without a trace or a package

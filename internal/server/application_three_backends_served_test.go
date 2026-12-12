@@ -286,6 +286,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	check(next.Fingerprint, 2, "open")
 	backends[2].serve(after)
 	check(next.Fingerprint, 3, "verified")
+	replacedCapture := *earlier
 	post("/api/v1/connectors/targets/"+refs[0].TargetID+"/rollback", "rollback-orders", map[string]any{"identity_id": id, "reason": "restore known working configuration"})
 	drain()
 	bound(old.Fingerprint)
@@ -308,6 +309,8 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	check(old.Fingerprint, 2, "open")
 	backends[2].serve(before)
 	check(old.Fingerprint, 3, "rolled_back")
+
+	checkServedApplicationAssurance(t, h, tok, pinned, replacedCapture, *earlier, next, old)
 
 	// A service registry now includes a fourth listener. Its existence
 	// changes the denominator even before an operator approves a probe.

@@ -1546,6 +1546,16 @@ trstctl-cli cbom verify-application --before-export earlier-report.json \
 trstctl-cli cbom verify-application --bundle with-inputs.zip --require-traces \
   --catalog change.json --audit-jwks audit.jwks.json
 
+# Match each signed certificate history to the replacement or restored certificate
+trstctl-cli certificates assurance-record "$REPLACEMENT_ID" > replacement.json
+trstctl-cli certificates assurance-record "$PREDECESSOR_ID" > predecessor.json
+trstctl-cli cbom verify-application --before-export before.json \
+  --previous-catalog original.json --export restored.json --catalog recovery.json \
+  --assurance-file replacement.json --assurance-file predecessor.json \
+  --require-assurance --audit-jwks audit.jwks.json --bundle-out recovery.zip
+trstctl-cli cbom verify-application --bundle recovery.zip --require-assurance \
+  --catalog recovery.json --audit-jwks audit.jwks.json
+
 # Export the inventory as a signed CycloneDX 1.6 CBOM and verify it offline
 # against the audit evidence keys you pinned (audit verification-keys). The BOM
 # also carries its own JSF signature, so a BOM saved on its own verifies with --bom.
