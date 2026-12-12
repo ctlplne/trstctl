@@ -30,6 +30,14 @@ def release(files, tag):
     with tarfile.open(archive, "w:gz") as tar:
         for program in programs:
             data = f"#!/bin/sh\necho '{program} {tag} (commit fixture, built fixture, {system}/{arch}, fixture)'\n".encode()
+            if program == "trstctl":
+                data = data.replace(b"#!/bin/sh\n", b"""#!/bin/sh
+if [ "$#" -eq 0 ]; then
+  [ "$TRSTCTL_SERVER_ADDR" = 127.0.0.1:8443 ] && [ "$TRSTCTL_AGENT_CHANNEL_ADDR" = 127.0.0.1:9443 ] || exit 1
+  pwd -P >> "$ASSETS/server-starts"
+  exit 0
+fi
+""")
             info = tarfile.TarInfo(program)
             info.mode, info.size = 0o755, len(data)
             tar.addfile(info, io.BytesIO(data))
@@ -93,14 +101,28 @@ esac
     release(files, tag)
     provenance = files / "trstctl-standalone.intoto.jsonl"
     provenance.write_text(f"fixture {tag}\n")
+    env.pop("TRSTCTL_SERVER_ADDR", None)
+    env.pop("TRSTCTL_AGENT_CHANNEL_ADDR", None)
+    if system == "darwin":
+        env.pop("TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX", None)
+        install("--start", tag, ok=False)
+        assert not (files / "server-starts").exists()
+        env["TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX"] = "true"
     install(tag)
+    assert not (files / "server-starts").exists()
+    install("--start", tag)
+    install("--start", tag)
+    assert (files / "server-starts").read_text().splitlines() == [str(root / "evaluation")] * 2
+    assert not list(root.glob(".install.*"))
     original = (root / "bin").resolve()
     install(tag)
     assert (root / "bin").resolve() == original and list((root / "versions").iterdir()) == [original]
 
     new = "v0.7.3"
     archive, sbom = release(files, new)
-    install(new, ok=False)  # Previous tag's provenance.
+    install("--start", new, ok=False)  # Previous tag's provenance.
+    assert len((files / "server-starts").read_text().splitlines()) == 2
+    install(new, ok=False)  # Install-only mode enforces the same check.
     provenance.write_text(f"fixture {new}\n")
     sbom.write_text("altered inventory\n")
     install(new, ok=False)

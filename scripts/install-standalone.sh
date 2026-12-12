@@ -21,14 +21,18 @@ if [[ "${1:-}" == --verifier-sha256 && $# == 2 ]]; then
   exit 0
 fi
 mode=standalone
-if [[ "${1:-}" == --compose ]]; then
+start=false
+if [[ "${1:-}" == --start ]]; then
+  start=true
+  shift
+elif [[ "${1:-}" == --compose ]]; then
   mode=compose
   shift
   command -v docker >/dev/null && docker compose version >/dev/null && docker info >/dev/null ||
     fail "Start Docker Engine or Docker Desktop with the Compose plugin, then run the installer again."
   command -v openssl >/dev/null || fail "Install OpenSSL to generate the evaluation database password."
 fi
-[[ $# -le 1 ]] || fail "Usage: install-standalone.sh [--compose] [vX.Y.Z]"
+[[ $# -le 1 ]] || fail "Usage: install-standalone.sh [--start | --compose] [vX.Y.Z]"
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64)                platform=linux_amd64 ;;
   Linux/aarch64|Linux/arm64)   platform=linux_arm64 ;;
@@ -36,6 +40,13 @@ case "$(uname -s)/$(uname -m)" in
   Darwin/arm64)                platform=darwin_arm64 ;;
   *) fail "Standalone bundles support Linux and macOS on Intel/AMD64 or ARM64." ;;
 esac
+if [[ "$start" == true && "$platform" == darwin_* && "${TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX:-}" != true ]]; then
+  printf '%s\n' 'For local macOS evaluation the signer runs without Linux process hardening, peer UID checks or locked key memory.' >&2
+  [[ -t 0 && -t 1 ]] || fail "Use --compose for the Linux stack, or explicitly set TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true for this local evaluation."
+  printf 'Start this local evaluation? Type yes to continue: ' >&2
+  read -r consent && [[ "$consent" == yes ]] || fail "Start cancelled."
+  export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
+fi
 if command -v sha256sum >/dev/null; then
   digest=(sha256sum)
 else
@@ -187,7 +198,10 @@ for p in "${programs[@]}"; do
   [[ "$version" == "$p $tag (commit "*", $target_pair, "*")" ]] || fail "$p reported an unexpected release or platform."
   if ! cmp -s "$root/bin/$p" "$release_dir/$p"; then same=false; fi
 done
-if [[ "$same" != true ]]; then
+if [[ "$same" == true ]]; then
+  active="$root/$previous"
+else
+  active="$release_dir"
   ln -s "versions/${release_dir##*/}" "$work/new-bin"
   # Once the switch starts, preserve the complete version even on interruption.
   release_dir=
@@ -197,4 +211,16 @@ if [[ "$same" != true ]]; then
   esac
 fi
 printf 'Installed %s. Your four executables are in %s/bin\n' "$tag" "$root"
+if [[ "$start" == true ]]; then
+  evaluation="$root/evaluation"
+  mkdir -p "$evaluation"
+  check_directory "$evaluation"
+  cd "$evaluation"
+  cleanup
+  trap - EXIT HUP INT TERM
+  printf 'Starting trstctl in %s. Keep this terminal open. Press Ctrl-C to stop.\n' "$evaluation"
+  export TRSTCTL_SERVER_ADDR="${TRSTCTL_SERVER_ADDR:-127.0.0.1:8443}"
+  export TRSTCTL_AGENT_CHANNEL_ADDR="${TRSTCTL_AGENT_CHANNEL_ADDR:-127.0.0.1:9443}"
+  exec "$active/trstctl"
+fi
 printf 'First start: %s/blob/%s/docs/getting-started.md#bare-binary-first-boot\n' "$project" "$tag"
