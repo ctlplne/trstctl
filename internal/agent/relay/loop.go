@@ -517,6 +517,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// A network deploy can spend its initial lease compiling the connector
 	// sandbox or waiting for the appliance. Keep the exact attempt current
 	// through redemption, the external write, readback and the signed report.
+	var deployClaim *hostRenewClaim
 	if hostJob || job.Kind == "connector.deploy" {
 		if maintainer, ok := ch.(JobLeaseMaintainer); ok {
 			claim, err := maintainHostRenewClaim(ctx, maintainer, job)
@@ -526,6 +527,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 			}
 			defer claim.stop()
 			ctx = claim.ctx
+			deployClaim = claim
 		}
 	}
 
@@ -671,6 +673,12 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 		// The deploy applied and did not verify. The detail goes to the control
 		// plane as it always has; the relay keeps the step beside it.
 		recordDeployFailure(job, intent, DeployStepVerify, scrubFailure(detail, material))
+	}
+	// All writes and readbacks have finished. Accepting either terminal
+	// report can retire the job before the reply reaches us. Allow that
+	// reply to arrive within the last confirmed lease.
+	if deployClaim != nil {
+		deployClaim.reporting.Store(true)
 	}
 	if adopted.ok {
 		if adoptive, ok := ch.(AdoptionReceiptChannel); ok {
