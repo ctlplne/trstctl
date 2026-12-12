@@ -6,6 +6,7 @@ package sourcescan
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -16,9 +17,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
@@ -859,6 +862,17 @@ func (s Scope) CBOM(uses []Use, serialUUID string) ([]byte, error) {
 	return render(uses, serialUUID, &s)
 }
 
+// reportLocation preserves the exact bytes of a path. JSON otherwise replaces
+// non-UTF-8 bytes with the same replacement character, merging distinct names
+// and making the writer's output fail the reader's byte-for-byte comparison.
+func reportLocation(file string) string {
+	const prefix = "~bytes~"
+	if utf8.ValidString(file) && !strings.HasPrefix(file, prefix) {
+		return file
+	}
+	return prefix + base64.RawURLEncoding.EncodeToString([]byte(file))
+}
+
 func render(uses []Use, serialUUID string, scope *Scope) ([]byte, error) {
 	byKey := map[string][]*reportComponent{}
 	var order []string
@@ -887,7 +901,7 @@ func render(uses []Use, serialUUID string, scope *Scope) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.Evidence.Occurrences = append(c.Evidence.Occurrences, reportOccurrence{Location: u.File, Line: u.Line, Symbol: u.API, Context: string(detail)})
+		c.Evidence.Occurrences = append(c.Evidence.Occurrences, reportOccurrence{Location: reportLocation(u.File), Line: u.Line, Symbol: u.API, Context: string(detail)})
 	}
 	sort.Strings(order)
 	components := make([]reportComponent, 0, len(order))
@@ -901,7 +915,12 @@ func render(uses []Use, serialUUID string, scope *Scope) ([]byte, error) {
 		"serialNumber": "urn:uuid:" + serialUUID, "components": components,
 	}
 	if scope != nil {
-		raw, err := json.Marshal(scope)
+		snapshot := *scope
+		snapshot.Skipped = slices.Clone(scope.Skipped)
+		for i := range snapshot.Skipped {
+			snapshot.Skipped[i].File = reportLocation(snapshot.Skipped[i].File)
+		}
+		raw, err := json.Marshal(snapshot)
 		if err != nil {
 			return nil, err
 		}

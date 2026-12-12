@@ -134,6 +134,8 @@ func TestTraceApplicationOffline(t *testing.T) {
 func FuzzApplicationSourceTraceRoundTrip(f *testing.F) {
 	f.Add("orders.py", "billing-07", true)
 	f.Add("folder/税 & totals.py", "worker-α", false)
+	f.Add("folder/\xff.py", "worker", true)
+	f.Add("~bytes~YWJj", "worker", false)
 	f.Fuzz(func(t *testing.T, filename, process string, generated bool) {
 		if len(filename) > 1024 || len(process) > 1024 {
 			return

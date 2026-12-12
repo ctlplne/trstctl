@@ -757,6 +757,13 @@ The certificate count and the process count can differ. A missing, stale or
 conflicting record keeps that service open. A service without these files
 has certificate coverage only.
 
+Copy the file location from the source report into the matching build input.
+Most names appear exactly as stored. A path containing invalid UTF-8 bytes
+or beginning with the reserved prefix `~bytes~` appears as `~bytes~` followed
+by its complete path bytes in unpadded URL-safe Base64. This keeps different
+file names distinct, including skipped files. Use the encoded location as
+printed when matching the build.
+
 Use a source report from the build you want to check. Collect a build
 record from the builder and a runtime record from the system observing
 the processes. Use stable repository names and process identifiers.
