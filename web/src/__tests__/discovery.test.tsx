@@ -1144,6 +1144,27 @@ describe("discovery control-plane surface", () => {
     expect(screen.getByLabelText("Managed identity")).toHaveValue("identity-created");
   });
 
+  it("shows a failed region and its last good report beside a current region", async () => {
+    const base = await apiMock.discoveryCoverage.getMockImplementation()?.();
+    apiMock.discoveryCoverage.mockResolvedValue({
+      ...base,
+      classes: [{ class: "cloud-kms-key", status: "OBSERVED", source_kinds: ["cloud_kms_key"], observed_by: ["kms-east"] }],
+      unknowns: [
+        {
+          kind: "source_failed",
+          subject: "kms-west",
+          detail: "Last successful run completed at 2026-06-19T10:00:00Z",
+          action: "Fix and re-run the west region",
+        },
+      ],
+    });
+    renderDiscovery(["/discovery?tab=sources"]);
+    const gap = (await screen.findByText("kms-west")).closest("li");
+    expect(gap).toHaveTextContent("Last successful run completed at 2026-06-19T10:00:00Z");
+    expect(gap).toHaveTextContent("Fix and re-run the west region");
+    expect(screen.getByRole("cell", { name: "Observed by kms-east" })).toBeInTheDocument();
+  });
+
   it("lists addresses seen outside every declared segment and declares one (A212)", async () => {
     const user = userEvent.setup();
     const base = await apiMock.discoveryCoverage.getMockImplementation()?.();

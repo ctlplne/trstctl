@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"trstctl.com/trstctl/internal/cbom/coverage"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
 	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -2617,6 +2618,7 @@ func componentSchemas() map[string]*Schema {
 			"segment_never_swept", "segment_stale", "segment_excluded",
 			"segment_read_failed", "class_unobservable", "inventory_unobserved",
 			"addresses_outside_segments",
+			coverage.GapNeverRun, coverage.GapFailed, coverage.GapStale, coverage.GapTimeConflict,
 		}},
 		"subject": str(),
 		"detail":  str(),

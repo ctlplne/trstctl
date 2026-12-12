@@ -25204,7 +25204,11 @@
               "segment_read_failed",
               "class_unobservable",
               "inventory_unobserved",
-              "addresses_outside_segments"
+              "addresses_outside_segments",
+              "source_never_run",
+              "source_failed",
+              "source_stale",
+              "source_time_conflict"
             ],
             "type": "string"
           },

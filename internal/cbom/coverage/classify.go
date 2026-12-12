@@ -38,6 +38,7 @@ type SourceState struct {
 	Name            string
 	LastRunStatus   string // "" when the source has never completed a run
 	LastCompletedAt *time.Time
+	LastSucceededAt *time.Time
 }
 
 // ClassCoverage is one asset class's computed bucket.
@@ -58,6 +59,7 @@ type Report struct {
 	Unobserved  int             `json:"unobserved"`
 	Structural  int             `json:"structurally_unobservable"`
 	Classes     []ClassCoverage `json:"classes"`
+	SourceGaps  []SourceGap     `json:"-"`
 }
 
 // Classify computes the three-bucket coverage of a tenant's estate at now.
@@ -80,16 +82,18 @@ func Classify(now time.Time, sources []SourceState) Report {
 	// record-manual-findings fallback. An analysis kind observes nothing of
 	// the estate, so its runs count toward no class (AUD-O1).
 	analysis := AnalysisKinds()
-	byKind := map[string][]SourceState{}
+	rep := Report{GeneratedAt: now}
+	byKind := map[string][]classifiedSource{}
 	for _, s := range sources {
 		if analysis[s.Kind] {
 			continue
 		}
-		kind := s.Kind
-		if _, ok := envs[kind]; !ok {
-			kind = ManualKind
+		kind := resolveKind(envs, s.Kind)
+		gap := classifySource(now, s, envs[kind])
+		if gap.Kind != "" {
+			rep.SourceGaps = append(rep.SourceGaps, gap)
 		}
-		byKind[kind] = append(byKind[kind], s)
+		byKind[kind] = append(byKind[kind], classifiedSource{state: s, gap: gap})
 	}
 
 	classes := make([]AssetClass, 0, len(kindsByClass))
@@ -98,33 +102,27 @@ func Classify(now time.Time, sources []SourceState) Report {
 	}
 	sort.Slice(classes, func(i, j int) bool { return classes[i] < classes[j] })
 
-	rep := Report{GeneratedAt: now}
 	for _, class := range classes {
 		kinds := kindsByClass[class]
 		cc := ClassCoverage{Class: class, Status: StatusUnobserved, SourceKinds: kinds}
 
 		var observedBy []string
 		var lastObserved time.Time
-		var staleSource, failedSource, neverRan *SourceState
-		configured := 0
+		// Keep the class summary concise. Every gap is separately available,
+		// including when a different region recently reported this class.
+		var summary SourceGap
 		for _, kind := range kinds {
-			env := envs[kind]
-			for i := range byKind[kind] {
-				s := byKind[kind][i]
-				configured++
-				switch {
-				case s.LastRunStatus == RunSucceeded && s.LastCompletedAt != nil &&
-					now.Sub(*s.LastCompletedAt) <= env.Freshness:
-					observedBy = append(observedBy, s.Name)
-					if s.LastCompletedAt.After(lastObserved) {
-						lastObserved = *s.LastCompletedAt
+			for _, entry := range byKind[kind] {
+				if entry.gap.Kind != "" {
+					if entry.gap.priority >= summary.priority {
+						summary = entry.gap
 					}
-				case s.LastRunStatus == RunSucceeded && s.LastCompletedAt != nil:
-					staleSource = &byKind[kind][i]
-				case s.LastRunStatus != "" && s.LastRunStatus != RunSucceeded:
-					failedSource = &byKind[kind][i]
-				default:
-					neverRan = &byKind[kind][i]
+					continue
+				}
+				s := entry.state
+				observedBy = append(observedBy, s.Name)
+				if s.LastCompletedAt.After(lastObserved) {
+					lastObserved = *s.LastCompletedAt
 				}
 			}
 		}
@@ -137,7 +135,7 @@ func Classify(now time.Time, sources []SourceState) Report {
 			t := lastObserved
 			cc.LastObservedAt = &t
 			rep.Observed++
-		case configured == 0:
+		case summary.Kind == "":
 			cc.Reason = "no configured source observes this class"
 			cc.Action = fmt.Sprintf("configure a discovery source of kind %s (needs: %s)",
 				strings.Join(kinds, " or "), preconditionsOf(envs, kinds))
@@ -155,20 +153,9 @@ func Classify(now time.Time, sources []SourceState) Report {
 					preconditionsOf(envs, kinds))
 			}
 			rep.Unobserved++
-		case staleSource != nil:
-			env := envs[resolveKind(envs, staleSource.Kind)]
-			cc.Reason = fmt.Sprintf("last successful run of %q completed %s, older than the %s freshness window",
-				staleSource.Name, staleSource.LastCompletedAt.UTC().Format(time.RFC3339), env.Freshness)
-			cc.Action = fmt.Sprintf("re-run discovery source %q", staleSource.Name)
-			rep.Unobserved++
-		case failedSource != nil:
-			cc.Reason = fmt.Sprintf("last run of %q finished %q, not %q",
-				failedSource.Name, failedSource.LastRunStatus, RunSucceeded)
-			cc.Action = fmt.Sprintf("fix and re-run discovery source %q", failedSource.Name)
-			rep.Unobserved++
 		default:
-			cc.Reason = fmt.Sprintf("source %q is configured but has never completed a run", neverRan.Name)
-			cc.Action = fmt.Sprintf("run discovery source %q", neverRan.Name)
+			cc.Reason = summary.Reason
+			cc.Action = summary.Action
 			rep.Unobserved++
 		}
 		rep.Classes = append(rep.Classes, cc)

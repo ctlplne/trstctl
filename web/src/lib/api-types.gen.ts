@@ -4842,7 +4842,7 @@ export interface DiscoverySourceRequest {
 export interface DiscoveryUnknown {
   action?: string;
   detail: string;
-  kind: "segment_never_swept" | "segment_stale" | "segment_excluded" | "segment_read_failed" | "class_unobservable" | "inventory_unobserved" | "addresses_outside_segments";
+  kind: "segment_never_swept" | "segment_stale" | "segment_excluded" | "segment_read_failed" | "class_unobservable" | "inventory_unobserved" | "addresses_outside_segments" | "source_never_run" | "source_failed" | "source_stale" | "source_time_conflict";
   subject: string;
 }
 

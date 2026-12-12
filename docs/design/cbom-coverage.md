@@ -20,7 +20,7 @@ describe a registry the code does not have.
 
 | Bucket | Means | What closes it |
 |---|---|---|
-| `OBSERVED` | A source whose envelope covers the class completed a run inside its freshness window | nothing — this is the good case |
+| `OBSERVED` | A source whose envelope covers the class completed a run inside its freshness window | check the other sources for this class in the list of unknowns |
 | `OBSERVABLE-UNOBSERVED` | The class is inside some configured source's envelope, but no run has covered it | the per-row action: configure, fix, or re-run the named source |
 | `STRUCTURALLY-UNOBSERVABLE` | No configured source can ever observe this class | a new source kind, or an honest statement that trstctl does not cover it |
 
@@ -28,6 +28,28 @@ The headline number is coverage, not asset count. An `OBSERVABLE-UNOBSERVED` row
 carries both the specific reason and the action that would close it; a
 `STRUCTURALLY-UNOBSERVABLE` row names the class and states plainly that no served
 source covers it.
+
+## Check the individual sources
+
+Open Discovery, choose Sources and read the list of unknowns. For example,
+a current report from the east region can confirm the cloud key class while
+the west region has failed and the north region has never reported.
+The class row names only the sources with current evidence.
+
+Run `trstctl-cli discovery coverage` or request
+`GET /api/v1/discovery/coverage?class=cloud-kms-key`. The `unknowns` array
+includes one entry per affected source, even if it covers several classes.
+Each entry gives the source name, the problem and an action.
+
+| Kind | What to check |
+|---|---|
+| `source_never_run` | Run the configured source for the first time. |
+| `source_failed` | Correct the failed run and retry. The last successful completion appears in UTC if available. |
+| `source_stale` | Refresh a successful report older than the source's freshness window. |
+| `source_time_conflict` | Check the clock and rerun. A future completion cannot confirm coverage. |
+
+A fresh successful report clears that source's warning. Historical times
+help an operator date the gap and never count as a fresh observation.
 
 ## Observability envelopes — 30 served source kinds
 

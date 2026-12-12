@@ -19,6 +19,7 @@ type DiscoveryCoverage struct {
 	SourceName      string
 	LastRunStatus   string
 	LastCompletedAt *time.Time
+	LastSucceededAt *time.Time // Read from the run history when a later attempt failed.
 	EventSequence   uint64
 }
 
@@ -64,10 +65,17 @@ func (s *Store) ListDiscoveryCoverage(ctx context.Context, tenantID string) ([]D
 	var out []DiscoveryCoverage
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT tenant_id::text, source_id::text, source_kind, source_name, last_run_status, last_completed_at, event_sequence
-			FROM discovery_coverage
-			WHERE tenant_id = $1
-			ORDER BY source_kind, source_id`, tenantID)
+			SELECT c.tenant_id::text, c.source_id::text, c.source_kind, c.source_name, c.last_run_status, c.last_completed_at, c.event_sequence,
+			       CASE WHEN c.last_run_status = 'succeeded' AND c.last_completed_at <= CURRENT_TIMESTAMP THEN c.last_completed_at
+			            WHEN c.last_run_status <> '' THEN (
+			                SELECT max(r.completed_at) FROM discovery_runs r
+			                WHERE r.tenant_id = $1 AND r.tenant_id = c.tenant_id AND r.source_id = c.source_id
+			                  AND r.status = 'succeeded' AND r.completed_at <= c.last_completed_at
+			                  AND r.completed_at <= CURRENT_TIMESTAMP
+			            ) END
+			FROM discovery_coverage c
+			WHERE c.tenant_id = $1
+			ORDER BY c.source_kind, c.source_id`, tenantID)
 		if err != nil {
 			return err
 		}
@@ -75,7 +83,7 @@ func (s *Store) ListDiscoveryCoverage(ctx context.Context, tenantID string) ([]D
 		for rows.Next() {
 			var c DiscoveryCoverage
 			var seq int64
-			if err := rows.Scan(&c.TenantID, &c.SourceID, &c.SourceKind, &c.SourceName, &c.LastRunStatus, &c.LastCompletedAt, &seq); err != nil {
+			if err := rows.Scan(&c.TenantID, &c.SourceID, &c.SourceKind, &c.SourceName, &c.LastRunStatus, &c.LastCompletedAt, &seq, &c.LastSucceededAt); err != nil {
 				return err
 			}
 			c.EventSequence = uint64(seq) // #nosec G115 -- event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190)

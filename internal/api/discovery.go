@@ -728,7 +728,8 @@ type DiscoveryProvenanceSummary struct {
 type DiscoveryUnknown struct {
 	// Kind distinguishes the reasons, because they need different responses:
 	// segment_never_swept, segment_stale, segment_excluded, class_unobservable,
-	// inventory_unobserved.
+	// inventory_unobserved, source_failed, source_stale, source_never_run,
+	// source_time_conflict.
 	Kind    string `json:"kind"`
 	Subject string `json:"subject"`
 	Detail  string `json:"detail"`
@@ -771,7 +772,7 @@ func (a *API) getDiscoveryCoverage(w http.ResponseWriter, r *http.Request) {
 		}
 		states = append(states, coverage.SourceState{
 			SourceID: row.SourceID, Kind: kind, Name: row.SourceName,
-			LastRunStatus: row.LastRunStatus, LastCompletedAt: row.LastCompletedAt,
+			LastRunStatus: row.LastRunStatus, LastCompletedAt: row.LastCompletedAt, LastSucceededAt: row.LastSucceededAt,
 		})
 	}
 	rep := coverage.Classify(time.Now().UTC(), states)
@@ -779,12 +780,16 @@ func (a *API) getDiscoveryCoverage(w http.ResponseWriter, r *http.Request) {
 	classFilter := strings.TrimSpace(r.URL.Query().Get("class"))
 	kindFilter := strings.TrimSpace(r.URL.Query().Get("source_kind"))
 	out := DiscoveryCoverageResponse{GeneratedAt: rep.GeneratedAt, Classes: []DiscoveryCoverageClass{}}
+	visibleKinds := map[string]bool{}
 	for _, c := range rep.Classes {
 		if classFilter != "" && string(c.Class) != classFilter {
 			continue
 		}
 		if kindFilter != "" && !sourceKindsContain(c.SourceKinds, kindFilter) {
 			continue
+		}
+		for _, kind := range c.SourceKinds {
+			visibleKinds[kind] = true
 		}
 		out.Classes = append(out.Classes, DiscoveryCoverageClass{
 			Class: string(c.Class), Status: string(c.Status), SourceKinds: c.SourceKinds,
@@ -805,6 +810,12 @@ func (a *API) getDiscoveryCoverage(w http.ResponseWriter, r *http.Request) {
 				Detail: c.Reason, Action: c.Action,
 			})
 		}
+	}
+	for _, g := range rep.SourceGaps {
+		if !visibleKinds[g.SourceKind] || (kindFilter != "" && kindFilter != g.SourceKind) {
+			continue
+		}
+		out.Unknowns = append(out.Unknowns, DiscoveryUnknown{Kind: g.Kind, Subject: g.Name, Detail: g.Reason, Action: g.Action})
 	}
 	a.appendSegmentCoverage(r.Context(), tenantID, &out)
 	a.appendCoverageCandidates(r.Context(), tenantID, &out)

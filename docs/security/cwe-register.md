@@ -230,7 +230,7 @@ not this file.
 | `internal/api/notifications.go:1006` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/notifications.go:1399` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/notifications_helpers_test.go:100` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/api/openapi.go:297` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/api/openapi.go:298` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/secret_reference_scope_test.go:27` | fabricated invalid reference fixture, no credential value (CWE-798) |
 | `internal/api/secret_scan_hooks_od3_test.go:26` | fabricated fixture signing token (CWE-798) |
 | `internal/api/secret_scan_known_decoy_test.go:18` | fabricated decoy fixture; no value is real (CWE-798) |
@@ -1710,9 +1710,9 @@ not this file.
 | `internal/store/deployment_kek_domain.go:191` | the column holds a non-negative event sequence (CWE-190) |
 | `internal/store/discovery.go:217` | JetStream event sequences are stored in PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/store/discovery.go:275` | the migration constrains this PostgreSQL bigint to non-negative values (CWE-190) |
-| `internal/store/discovery_coverage.go:37` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/discovery_coverage.go:57` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/discovery_coverage.go:81` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/discovery_coverage.go:38` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/discovery_coverage.go:58` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/discovery_coverage.go:89` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/discovery_secret_move.go:110` | bounded to int64 above (CWE-190) |
 | `internal/store/discovery_secret_move.go:125` | bounded to int64 above (CWE-190) |
 | `internal/store/discovery_secret_move.go:157` | bounded to int64 above (CWE-190) |
