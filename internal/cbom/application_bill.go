@@ -5,6 +5,7 @@ package cbom
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,16 +32,17 @@ type LeafEvidence struct {
 	Assessment  *Classification `json:"assessment,omitempty"`
 }
 
-// ApplicationBill holds exactly one certificate identity's current and
-// previous components. Its callers cannot add unrelated tenant supplements.
+// ApplicationBill holds the selected identities' current and previous
+// components. Its callers cannot add unrelated tenant supplements.
 type ApplicationBill struct {
-	tenantID string
-	assets   []CycloneDXAsset
-	extra    CycloneDXSupplement
+	tenantID      string
+	byFingerprint map[string]int
+	assets        []CycloneDXAsset
+	extra         CycloneDXSupplement
 }
 
 func NewApplicationBill(tenantID string) *ApplicationBill {
-	return &ApplicationBill{tenantID: tenantID}
+	return &ApplicationBill{tenantID: tenantID, byFingerprint: make(map[string]int)}
 }
 
 func (b *ApplicationBill) AddLeaf(c store.Certificate) (LeafEvidence, error) {
@@ -68,6 +70,16 @@ func (b *ApplicationBill) AddLeaf(c store.Certificate) (LeafEvidence, error) {
 	e.Assessment = &class
 	ref := store.StableCryptoAssetID(b.tenantID, "inventory-certificate:"+e.Fingerprint)
 	location := "certificate-inventory/" + c.ID
+	// Several identities can serve the same leaf. Keep one certificate
+	// component and one key reference with all observed locations.
+	if index, found := b.byFingerprint[e.Fingerprint]; found {
+		component := &b.extra.Certificates[index]
+		if !slices.Contains(component.Locations, location) {
+			component.Locations = append(component.Locations, location)
+		}
+		return e, nil
+	}
+	b.byFingerprint[e.Fingerprint] = len(b.extra.Certificates)
 	b.assets = append(b.assets, CycloneDXAsset{
 		ID: ref, Kind: string(AssetCertKey), Location: location,
 		Algorithm: e.Algorithm, KeyBits: e.Bits, CertificateFingerprint: e.Fingerprint,

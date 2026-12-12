@@ -701,6 +701,7 @@ describe("exported API surface census", () => {
     const catalog = JSON.stringify({ version: 1, application_id: "order/entry", tenant_id: tenantId }, null, 2) + "\n";
     const readInputs: Record<string, unknown[]> = {
       getApplicationEstate: ["order/entry", signal],
+      exportApplicationCoverage: ["order/entry", "approval+one", signal],
       compareApplicationEstate: [catalog, signal],
       profiles: [roster],
       caAuthorities: [roster],
@@ -755,6 +756,7 @@ describe("exported API surface census", () => {
     const applicationCalls = transport.mock.calls.filter(([url]) => String(url).startsWith("/api/v1/cbom/application"));
     expect(applicationCalls.map(([url, init]) => [url, init?.method ?? "GET"]).sort()).toEqual([
       ["/api/v1/cbom/application/compare", "POST"],
+      ["/api/v1/cbom/application/export?application_id=order%2Fentry&review_id=approval%2Bone", "GET"],
       ["/api/v1/cbom/application/reviews?catalog_sha256=reviewed%2Bdigest&previous_review_id=first%2Freview", "POST"],
       ["/api/v1/cbom/application?application_id=order%2Fentry", "GET"],
     ]);

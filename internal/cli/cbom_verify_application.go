@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"reflect"
+	"time"
+
+	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/jose"
+)
+
+func verifyApplicationUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli cbom verify-application --export snapshot.json --catalog change.json --audit-jwks pinned.json [--previous-catalog before.json]")
+	_, _ = fmt.Fprintln(w, "Use the original service list and independently pinned public audit keys. The recheck ages the saved observations without contacting live services.")
+	_, _ = fmt.Fprintln(w, "Exit 0 means complete evidence for the active review at capture that still meets the time limits. Exit 3 means historical, incomplete or stale evidence. Exit 1 means verification failed.")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli cbom verify-application --export application.json --catalog change.json --audit-jwks audit.jwks.json --previous-catalog before.json")
+}
+
+type checkedApplication struct {
+	ReviewID             string                 `json:"review_id"`
+	Active               bool                   `json:"active_at_export"`
+	Reviewer             string                 `json:"reviewer"`
+	ReviewedAt           time.Time              `json:"reviewed_at"`
+	CatalogSHA256        string                 `json:"catalog_sha256"`
+	PreviousReviewID     string                 `json:"previous_review_id,omitempty"`
+	PreviousFileVerified bool                   `json:"previous_file_verified"`
+	BOMSHA256            string                 `json:"bom_sha256"`
+	Changes              []cbom.CatalogChange   `json:"catalog_changes"`
+	Comparison           cbom.CatalogComparison `json:"comparison"`
+	Rechecked            cbom.CatalogComparison `json:"rechecked"`
+	Limits               []string               `json:"limits"`
+}
+
+func runVerifyApplication(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("cbom verify-application", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	export := fs.String("export", "", "signed application coverage export")
+	catalog := fs.String("catalog", "", "original reviewed service list")
+	pin := fs.String("audit-jwks", "", "previously pinned public audit keys")
+	before := fs.String("previous-catalog", "", "original file from the preceding review")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 || *export == "" || *catalog == "" || *pin == "" {
+		verifyApplicationUsage(stderr)
+		return 2
+	}
+	report, err := checkApplicationProof(*export, *catalog, *pin, *before, time.Now().UTC())
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(report); err != nil {
+		_, _ = fmt.Fprintf(stderr, "error writing verified application report: %v\n", err)
+		return 1
+	}
+	if !report.Active || report.Comparison.State != report.Rechecked.State || (report.Rechecked.State != "verified" && report.Rechecked.State != "rolled_back") {
+		return 3
+	}
+	return 0
+}
+
+func matchReviewedFile(path string, scope cbom.ReviewedScope) error {
+	raw, err := readCBOMVerifyFile(path)
+	if err != nil {
+		return err
+	}
+	if "sha256:"+crypto.SHA256Hex(raw) != scope.Review.CatalogSHA256 {
+		return errors.New("original catalog file digest does not match the review")
+	}
+	var c cbom.ApplicationCatalog
+	if cbom.DecodeApplicationCatalog(raw, &c) != nil || !reflect.DeepEqual(c, scope.Catalog) {
+		return errors.New("catalog contents do not match the signed service list")
+	}
+	return nil
+}
+
+func checkApplicationProof(export, catalog, pin, before string, now time.Time) (checkedApplication, error) {
+	var out checkedApplication
+	raw, err := readCBOMVerifyFile(pin)
+	if err != nil {
+		return out, err
+	}
+	keys, err := jose.ParseJWKSet(raw)
+	if err != nil {
+		return out, err
+	}
+	doc, err := verifyCBOMCycloneDXExport(export, keys)
+	if err != nil {
+		return out, err
+	}
+	if _, err := keys.VerifyJSF(doc); err != nil {
+		return out, err
+	}
+	var bill cbom.CycloneDXBOM
+	if json.Unmarshal(doc, &bill) != nil || bill.BOMFormat != "CycloneDX" || bill.SpecVersion != cbom.CycloneDXSpecVersion {
+		return out, errors.New("expected a signed CycloneDX application coverage document")
+	}
+	var applications, records []string
+	for _, property := range bill.Metadata.Properties {
+		switch property.Name {
+		case cbom.CoverageApplicationProperty:
+			applications = append(applications, property.Value)
+		case cbom.CoverageEvidenceProperty:
+			records = append(records, property.Value)
+		}
+	}
+	if len(applications) != 1 || len(records) != 1 {
+		return out, errors.New("expected exactly one application and its coverage evidence")
+	}
+	var p cbom.ApplicationProof
+	if json.Unmarshal([]byte(records[0]), &p) != nil || applications[0] != p.Selected.Catalog.ApplicationID || bill.Metadata.Timestamp != p.AsOf.UTC().Format(time.RFC3339) || p.AsOf.After(now) {
+		return out, errors.New("application name or observation time disagrees with the coverage document or local clock")
+	}
+	if err := p.Validate(); err != nil {
+		return out, err
+	}
+	if err := matchReviewedFile(catalog, p.Selected); err != nil {
+		return out, err
+	}
+	if before != "" {
+		if p.Previous == nil {
+			return out, errors.New("the selected review has no preceding catalog")
+		}
+		if err := matchReviewedFile(before, *p.Previous); err != nil {
+			return out, fmt.Errorf("earlier review: %w", err)
+		}
+	}
+	fresh, err := cbom.CompareInventory(now, p.Selected.Catalog, p.Readings)
+	if err != nil {
+		return out, err
+	}
+	r := p.Selected.Review
+	return checkedApplication{
+		ReviewID: r.ReviewID, Active: p.ActiveReviewID == r.ReviewID, Reviewer: r.Reviewer, ReviewedAt: r.ReviewedAt,
+		PreviousReviewID: r.PreviousReviewID, PreviousFileVerified: before != "", CatalogSHA256: r.CatalogSHA256,
+		BOMSHA256: "sha256:" + crypto.SHA256Hex(doc), Changes: p.Changes, Comparison: p.Comparison, Rechecked: fresh, Limits: p.Limits,
+	}, nil
+}

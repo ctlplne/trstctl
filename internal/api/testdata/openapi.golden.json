@@ -84343,6 +84343,73 @@
         "x-trstctl-read-only": true
       }
     },
+    "/api/v1/cbom/application/export": {
+      "get": {
+        "operationId": "exportApplicationCoverage",
+        "parameters": [
+          {
+            "description": "Application named by the reviewed service list",
+            "in": "query",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact saved review to compare against the latest readings",
+            "in": "query",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CBOMCycloneDXExport"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Export a signed CycloneDX application snapshot with the selected review, membership changes, gaps and latest stored readings",
+        "x-trstctl-permission": "risk:read"
+      }
+    },
     "/api/v1/cbom/application/reviews": {
       "post": {
         "operationId": "reviewApplicationCatalog",

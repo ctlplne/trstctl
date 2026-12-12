@@ -10,6 +10,25 @@ import (
 	"trstctl.com/trstctl/internal/cli"
 )
 
+func TestApplicationCoverageExportNamesTheExactReview(t *testing.T) {
+	var got capture
+	srv := mockServer(t, http.StatusOK, `{"signed_bom":"signed-snapshot"}`, &got)
+	env := cli.Env{Server: srv.URL, Token: "fixture", Tenant: "tenant-a", HTTPClient: srv.Client()}
+	for _, bad := range [][]string{{"--review-id", "r1"}, {"--application-id", "orders"}} {
+		if code, _, _ := run(t, append([]string{"cbom", "export-application"}, bad...), env, ""); code == 0 || got.Method != "" {
+			t.Fatal("requested an ambiguous export")
+		}
+	}
+	code, _, stderr := run(t, []string{"cbom", "export-application", "--application-id", "orders/shop", "--review-id", "r+1"}, env, "")
+	q, err := url.ParseQuery(got.Query)
+	if err != nil || code != 0 || q.Get("review_id") != "r+1" || q.Get("application_id") != "orders/shop" || got.Method != "GET" || got.Path != "/api/v1/cbom/application/export" {
+		t.Fatalf("application export lost its scope, exit=%d %s", code, stderr)
+	}
+	if code, _, _ := run(t, []string{"cbom", "verify-application", "--catalog", "list.json", "--export", "proof.json"}, cli.Env{}, ""); code != 2 {
+		t.Fatal("an offline report needs a trusted public key")
+	}
+}
+
 func TestApplicationReviewBindsCatalogAndPreviousDecision(t *testing.T) {
 	var got capture
 	srv := mockServer(t, http.StatusOK, `{"review_id":"review-2"}`, &got)

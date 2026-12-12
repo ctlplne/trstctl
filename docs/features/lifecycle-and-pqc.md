@@ -788,6 +788,52 @@ its validity window. An expired list shows an unknown total. Earlier lists
 are compared against current readings, so these views cannot reconstruct
 past network traffic. Retain signed exports for point-in-time evidence.
 
+**Keep a signed application report.** Open a saved service list and select
+**Prepare signed report**. Check the review ID, capture time and count before
+downloading. If only two of three listeners serve the new certificate, the
+change stays open. A service without a matching certificate also stays on the
+list. An earlier review shows a warning even if all its listeners match today.
+
+The server reads the selected list, its predecessor, linked certificates and
+stored listener observations in one database snapshot. New observations can
+arrive between the comparison and the export. The report therefore shows
+its own time and result. Preparing it does not start a new network check.
+Save the full download, both original list files when available and the
+public audit keys that you pinned separately before the change. The public
+key inside the report alone cannot establish who produced it.
+
+```sh
+# Use the review_id from the save receipt, or use the browser download instead.
+trstctl-cli cbom export-application --application-id commerce \
+  --review-id "$REVIEW_ID" > application.json
+trstctl-cli cbom verify-application --export application.json \
+  --catalog change.json --audit-jwks audit.jwks.json
+```
+
+Add `--previous-catalog before.json` to check the previous file as well.
+The verifier checks both the signed envelope and the embedded CycloneDX
+signature, checks the original file bytes including whitespace, recomputes
+the membership changes and compares the saved observations twice.
+`comparison` describes the result at capture. `rechecked` applies today's
+time limits to the same observations. `active_at_export` describes which list
+was current then. An offline check cannot see a newer review or later drift.
+`previous_file_verified` is true only when the optional file also matched.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The selected review was active at capture and the evidence still confirms the same complete replacement or rollback. Check the state to see which. |
+| 3 | The report verified, but the review is historical or the evidence is incomplete, stale or inconclusive. Read the gaps and refresh the evidence. |
+| 1 | Verification or file handling failed. Check the trusted keys, original files and local clock. |
+| 2 | A required argument is missing or invalid. |
+
+`GET /api/v1/cbom/application/export` requires one `application_id` and one
+`review_id`, with the same read permissions and scope limits as the live
+comparison. A missing review returns HTTP 404. Unavailable signing returns
+HTTP 503. Each verifier input is limited to 64 MiB. The CycloneDX 1.6
+metadata property `trstctl:application:coverage:v1` carries the reviews,
+membership changes, readings, omissions and evidence limits. Unlisted systems,
+source code provenance and client compatibility need separate evidence.
+
 **Compare a whole rollout offline.** A service can have multiple certificates,
 each on several listeners. Start with an independent list from the application
 owner, deployment registry or change record. A missing service must stay on

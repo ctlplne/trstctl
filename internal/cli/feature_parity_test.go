@@ -484,8 +484,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["cbom review-catalog"] {
 		t.Fatal("missing command for saving a reviewed application catalog")
 	}
-	if len(out) != 947 {
-		t.Fatalf("CLI commands = %d, want 947", len(out))
+	if !out["cbom export-application"] || !out["cbom verify-application"] {
+		t.Fatal("missing signed application export or offline verifier")
+	}
+	if len(out) != 949 {
+		t.Fatalf("CLI commands = %d, want 949", len(out))
 	}
 	return out
 }

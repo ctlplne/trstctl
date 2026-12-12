@@ -4,7 +4,14 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { api, type ApplicationEstate, type ApplicationEstateIdentity, type ApplicationCatalogComparison, type ApplicationCatalogReview } from "@/lib/api";
+import {
+  api,
+  type ApplicationEstate,
+  type ApplicationEstateIdentity,
+  type ApplicationCatalogComparison,
+  type ApplicationCatalogReview,
+  type CBOMCycloneDXExport,
+} from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { CatalogReview } from "./CatalogReview";
 
@@ -55,31 +62,130 @@ function stateLabel(state: string) {
   return state === "open" ? "posture.estate.open" : "posture.estate.unverified";
 }
 
-function download(result: ApplicationEstate) {
+function download(result: ApplicationEstate | CBOMCycloneDXExport) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
   try {
     const a = document.createElement("a");
     a.href = url;
-    a.download = "trstctl-application-comparison.json";
+    a.download = "signed_bom" in result ? "trstctl-application-signed.json" : "trstctl-application-comparison.json";
     a.click();
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-function Coverage({ value }: { value: ApplicationCatalogComparison }) {
+// Match the returned snapshot to the selected review. The offline verifier
+// checks the signatures using an audit key the operator already trusts.
+function reportSummary(doc: CBOMCycloneDXExport, data: ApplicationEstate, review: ApplicationCatalogReview) {
+  const metadata = doc.bom.metadata as { properties?: Array<{ name: string; value: string }> } | undefined;
+  const signature = doc.bom.signature as { value?: string } | undefined;
+  const apps = metadata?.properties?.filter((p) => p.name === "trstctl:application:application_id");
+  const proofs = metadata?.properties?.filter((p) => p.name === "trstctl:application:coverage:v1");
+  if (
+    doc.spec_version !== "1.6" ||
+    doc.bom.bomFormat !== "CycloneDX" ||
+    doc.bom.specVersion !== "1.6" ||
+    !doc.signed_bom ||
+    !signature?.value ||
+    apps?.length !== 1 ||
+    apps[0].value !== data.application_id ||
+    proofs?.length !== 1
+  )
+    throw new Error();
+  const proof = JSON.parse(proofs[0].value) as {
+    version: number;
+    as_of: string;
+    active_review_id: string;
+    selected: { review: ApplicationCatalogReview; catalog: { application_id: string; tenant_id: string } };
+    comparison: ApplicationCatalogComparison;
+  };
+  const { catalog, review: signed } = proof.selected;
+  const { expected_services: total, covered_services: count } = proof.comparison;
+  if (
+    proof.version !== 1 ||
+    !Number.isFinite(Date.parse(proof.as_of)) ||
+    !proof.active_review_id ||
+    !data.tenant_id ||
+    catalog.tenant_id !== data.tenant_id ||
+    catalog.application_id !== data.application_id ||
+    proof.comparison.application_id !== data.application_id ||
+    proof.comparison.tenant_id !== data.tenant_id ||
+    signed.review_id !== review.review_id ||
+    !review.catalog_sha256 ||
+    signed.catalog_sha256 !== review.catalog_sha256 ||
+    !Number.isSafeInteger(count) ||
+    count < 0 ||
+    (total != null && (typeof total !== "number" || !Number.isSafeInteger(total) || count > total))
+  )
+    throw new Error();
+  return { asOf: proof.as_of, historical: proof.active_review_id !== review.review_id, comparison: proof.comparison };
+}
+
+function SignedCoverage({ data, review }: { data: ApplicationEstate; review: ApplicationCatalogReview }) {
+  const { t, formatDateTime } = useTranslation();
+  const id = useId();
+  const [asked, setAsked] = useState(false);
+  const report = useApiQuery(
+    ["application-coverage-export", id, data.tenant_id, data.application_id, review.review_id],
+    async ({ signal }) => {
+      const doc = await api.exportApplicationCoverage(data.application_id, review.review_id, signal);
+      return { doc, ...reportSummary(doc, data, review) };
+    },
+    { enabled: asked, gcTime: 0, retry: false },
+  );
+  const failed = report.error !== null;
+  const ready = failed || report.fetching ? undefined : report.data;
+  return (
+    <div className="grid gap-2 border-t border-border pt-3">
+      <p className="max-w-3xl text-caption text-muted-foreground">{t("posture.estate.proofGuide")}</p>
+      {report.fetching ? (
+        <p role="status">{t("posture.estate.waiting")}</p>
+      ) : failed ? (
+        <p role="alert">{t("posture.estate.proofError")}</p>
+      ) : (
+        ready && (
+          <div className="grid gap-1 wrap-anywhere" role="status">
+            <p>{t("posture.estate.proofAt", { time: formatDateTime(ready.asOf), id: review.review_id })}</p>
+            {ready.historical && <p className="font-semibold">{t("posture.estate.proofOlder")}</p>}
+            <p>{t(stateLabel(ready.comparison.state))}</p>
+            <ServiceCount value={ready.comparison} />
+          </div>
+        )
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={report.fetching} onClick={asked ? report.refetch : () => setAsked(true)}>
+          {t(asked ? "posture.estate.refreshProof" : "posture.estate.prepareProof")}
+        </Button>
+        {ready && (
+          <Button type="button" size="sm" onClick={() => download(ready.doc)}>
+            {t("posture.estate.downloadProof")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ServiceCount({ value }: { value: ApplicationCatalogComparison }) {
   const { t } = useTranslation();
   const total = value.expected_services;
   const counts = { count: value.covered_services, total: typeof total === "number" ? total : 0 };
   return (
+    <p>
+      {typeof total === "number"
+        ? t(value.state === "rolled_back" ? "posture.estate.restored" : "posture.estate.verified", counts)
+        : t("posture.estate.unknown")}
+    </p>
+  );
+}
+
+function Coverage({ value }: { value: ApplicationCatalogComparison }) {
+  const { t } = useTranslation();
+  return (
     <div className="grid gap-3">
       <div className="rounded-control bg-muted p-3">
         <p className="font-semibold">{t(stateLabel(value.state))}</p>
-        <p>
-          {typeof total === "number"
-            ? t(value.state === "rolled_back" ? "posture.estate.restored" : "posture.estate.verified", counts)
-            : t("posture.estate.unknown")}
-        </p>
+        <ServiceCount value={value} />
         <p className="break-all text-caption text-muted-foreground">{t("posture.estate.revision", { source: value.source, revision: value.revision })}</p>
       </div>
       {value.gaps.length > 0 && (
@@ -219,11 +325,13 @@ function Evidence({ selection, open }: { selection: Selection; open: (app: strin
     },
     { gcTime: 0, retry: false },
   );
-  const data = result.data;
+  // A scope mismatch throws without a message. Even an empty message
+  // must hide the previous result and all downloads for it.
+  const data = result.error === null ? result.data : null;
   if (result.loading) return <p role="status">{t("posture.estate.waiting")}</p>;
   return (
     <div className="grid gap-3 border-t border-border pt-3">
-      {result.error || !data || (selection.file && !data.comparison) ? (
+      {!data || (selection.file && !data.comparison) ? (
         <p role="alert">{saved ? t("posture.reviews.savedUnavailable", { id: saved.review_id }) : t("posture.estate.failed")}</p>
       ) : (
         <>
@@ -246,12 +354,15 @@ function Evidence({ selection, open }: { selection: Selection; open: (app: strin
         <Button type="button" size="sm" variant="outline" disabled={result.fetching} onClick={result.refetch}>
           {t("posture.estate.refresh")}
         </Button>
-        {data?.comparison && !result.error && (
+        {data?.comparison && (
           <Button type="button" size="sm" variant="outline" disabled={result.fetching} onClick={() => download(data)}>
             {t("posture.estate.download")}
           </Button>
         )}
       </div>
+      {!selection.file && !result.fetching && data?.catalog_review?.review_id && (
+        <SignedCoverage key={data.catalog_review.review_id + "-" + data.as_of} data={data} review={data.catalog_review} />
+      )}
     </div>
   );
 }

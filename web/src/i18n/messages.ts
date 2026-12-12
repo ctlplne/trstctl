@@ -251,6 +251,23 @@ export const messages = {
   "posture.estate.expected": { defaultMessage: "Expected fingerprint", description: "Application certificate coverage and service catalog comparison." },
   "posture.estate.observed": { defaultMessage: "Observed fingerprint", description: "Application certificate coverage and service catalog comparison." },
   "posture.estate.download": { defaultMessage: "Download comparison", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.prepareProof": { defaultMessage: "Prepare signed report", description: "Request a new application snapshot for a saved review." },
+  "posture.estate.refreshProof": { defaultMessage: "Refresh signed report", description: "Request another snapshot for this application review." },
+  "posture.estate.downloadProof": { defaultMessage: "Download signed report", description: "Save the signed application report for offline review." },
+  "posture.estate.proofError": {
+    defaultMessage: "Could not prepare a signed report for this review. Refresh the comparison and try again.",
+    description: "A signed report failed or did not match the selected scope.",
+  },
+  "posture.estate.proofAt": { defaultMessage: "Report captured {time} for review {id}", description: "Time and review of a separate application snapshot." },
+  "posture.estate.proofOlder": {
+    defaultMessage: "This review had already been replaced when the report was created.",
+    description: "The report uses a previous service list.",
+  },
+  "posture.estate.proofGuide": {
+    defaultMessage:
+      "The report uses the latest stored readings, which may differ from those above. Check both signatures offline with trstctl-cli cbom verify-application, the original service list and a previously trusted audit key.",
+    description: "Explain the report and how to verify it independently.",
+  },
   "posture.estate.open": { defaultMessage: "Change still open", description: "Application certificate coverage and service catalog comparison." },
   "posture.estate.replaced": { defaultMessage: "Replacement verified", description: "Application certificate coverage and service catalog comparison." },
   "posture.estate.recovered": { defaultMessage: "Rollback verified", description: "Application certificate coverage and service catalog comparison." },

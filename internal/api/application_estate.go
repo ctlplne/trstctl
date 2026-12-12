@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"time"
 
+	gouuid "github.com/google/uuid"
+
+	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -35,6 +38,14 @@ type applicationEstate struct {
 // Compare a file or a specific reviewed inventory to current evidence.
 // Historical inventories never impersonate past listener observations.
 func (a *API) readApplicationEstate(w http.ResponseWriter, r *http.Request) {
+	a.applicationSnapshot(w, r, false)
+}
+
+func (a *API) exportApplicationCoverage(w http.ResponseWriter, r *http.Request) {
+	a.applicationSnapshot(w, r, true)
+}
+
+func (a *API) applicationSnapshot(w http.ResponseWriter, r *http.Request, export bool) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
 		a.writeProblem(w, problemUnauthorized())
@@ -48,6 +59,14 @@ func (a *API) readApplicationEstate(w http.ResponseWriter, r *http.Request) {
 	out := applicationEstate{TenantID: tenantID, Identities: []estateIdentity{}}
 	q := r.URL.Query()
 	selected := q.Get("review_id")
+	if export && (r.Method != http.MethodGet || selected == "") {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Select the saved review to export."))
+		return
+	}
+	if export && a.pqcCampaignSigner == nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "CBOM export signing is not configured"))
+		return
+	}
 	if ids, has := q["review_id"]; has && (len(ids) != 1 || selected == "" || len(selected) > 128 || r.Method != http.MethodGet) {
 		a.writeError(w, errStatus(400, "Select one saved review for an application."))
 		return
@@ -111,9 +130,10 @@ func (a *API) readApplicationEstate(w http.ResponseWriter, r *http.Request) {
 		out.Changes = cbom.CatalogChanges(previous, cat)
 	}
 	out.AsOf = time.Now().UTC()
+	bill := cbom.NewApplicationBill(tenantID)
 	readings := make([]cbom.ApplicationReading, 0, len(facts))
 	for i := range facts {
-		item, err := out.readIdentity(&facts[i])
+		item, err := out.readIdentity(&facts[i], bill)
 		if err != nil {
 			a.writeError(w, err)
 			return
@@ -122,19 +142,36 @@ func (a *API) readApplicationEstate(w http.ResponseWriter, r *http.Request) {
 		readings = append(readings, item.ApplicationReading)
 	}
 	if preview || out.CatalogReview != nil {
-		result, err := cbom.CompareApplication(out.AsOf, cat, readings)
+		result, err := cbom.CompareInventory(out.AsOf, cat, readings)
 		if err != nil {
 			a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 			return
 		}
-		for i := range result.Gaps {
-			if result.Gaps[i].Reason == "missing_export" {
-				result.Gaps[i].Reason = "missing_identity"
-			}
-		}
 		out.Comparison = &result
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if export {
+		if out.CatalogReview == nil || out.Comparison == nil || out.CatalogReview.ReviewID != selected {
+			a.writeError(w, errStatus(http.StatusNotFound, "No matching catalog review for this application."))
+			return
+		}
+		proof := cbom.ApplicationProof{
+			Version: 1, AsOf: out.AsOf, ActiveReviewID: out.ActiveReviewID,
+			Selected: cbom.ReviewedScope{Review: *out.CatalogReview, Catalog: cat},
+			Changes:  out.Changes, Readings: readings, Comparison: *out.Comparison,
+			Limits: []string{"stored_observations_only", "client_compatibility_unassessed", "unlisted_services_unknown", "inventory_review_only", "source_and_build_unlinked"},
+		}
+		if history.Predecessor != nil {
+			proof.Previous = &cbom.ReviewedScope{Review: *history.Predecessor, Catalog: previous}
+		}
+		doc, err := bill.CoverageDocument(cbom.CycloneDXMeta{SerialUUID: gouuid.NewString(), GeneratedAt: out.AsOf, ToolVersion: buildinfo.Version()}, proof)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		a.writeSignedCBOM(w, doc)
+		return
+	}
 	a.writeJSON(w, http.StatusOK, out)
 }
 
@@ -155,7 +192,7 @@ func validateEstateCatalog(cat cbom.ApplicationCatalog) error {
 	return cat.Validate()
 }
 
-func (e applicationEstate) readIdentity(f *store.ApplicationIdentityFacts) (estateIdentity, error) {
+func (e applicationEstate) readIdentity(f *store.ApplicationIdentityFacts, bill *cbom.ApplicationBill) (estateIdentity, error) {
 	item := estateIdentity{Name: f.Name, OwnerName: f.OwnerName}
 	item.Status = f.Status
 	item.Version = 1
@@ -166,7 +203,6 @@ func (e applicationEstate) readIdentity(f *store.ApplicationIdentityFacts) (esta
 	if f.Bound != "" {
 		item.Destination = &cbom.ReadingDestination{TargetID: f.Bound, Revision: f.Revision, Enabled: f.Enabled, Fingerprint: f.Delivery.Fingerprint, Status: f.Delivery.ReceiptStatus, At: f.Delivery.DeliveredAt}
 	}
-	bill := cbom.NewApplicationBill(e.TenantID)
 	for _, pair := range []struct {
 		cert   *store.Certificate
 		result **cbom.LeafEvidence

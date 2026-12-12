@@ -47,6 +47,10 @@ type CBOMExportSupplementer interface {
 
 func (a *API) cbomCycloneDXRoutes() []route {
 	return []route{
+		{method: "GET", path: "/api/v1/cbom/application/export", opID: "exportApplicationCoverage",
+			summary: "Export a signed CycloneDX application snapshot with the selected review, membership changes, gaps and latest stored readings",
+			handler: a.exportApplicationCoverage, query: []param{{name: "application_id", typ: "string", required: true, desc: "Application named by the reviewed service list"}, {name: "review_id", typ: "string", required: true, desc: "Exact saved review to compare against the latest readings"}},
+			resSchema: "CBOMCycloneDXExport", successCode: "200", perm: authz.RiskRead},
 		{method: "GET", path: "/api/v1/cbom/application", opID: "getApplicationEstate",
 			summary: "Read the certificate identities and listener evidence assigned to one application by its owners",
 			handler: a.readApplicationEstate, query: []param{{name: "application_id", typ: "string", required: true, desc: "Exact application ID recorded on the owner"}, {name: "review_id", typ: "string", desc: "Compare current evidence to this earlier inventory instead of the active one"}},

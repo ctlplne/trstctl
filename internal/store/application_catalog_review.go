@@ -25,10 +25,11 @@ type ApplicationCatalogReview struct {
 }
 
 type CatalogHistory struct {
-	Active   string
-	Selected ApplicationCatalogReview
-	Catalog  json.RawMessage
-	Previous json.RawMessage
+	Active      string
+	Selected    ApplicationCatalogReview
+	Predecessor *ApplicationCatalogReview
+	Catalog     json.RawMessage
+	Previous    json.RawMessage
 }
 
 // Lock even the first review. A row lock on an empty inventory would let
@@ -105,10 +106,13 @@ func readCatalogHistory(ctx context.Context, tx pgx.Tx, tenantID, app, selected 
 		selected = h.Active
 	}
 	r := &h.Selected
-	err = tx.QueryRow(ctx, `SELECT r.review_id,r.previous_review_id,r.reviewed_at,r.reviewer,r.catalog_sha256,r.catalog,p.catalog
+	err = tx.QueryRow(ctx, `SELECT r.review_id,r.previous_review_id,r.reviewed_at,r.reviewer,r.catalog_sha256,r.catalog,p.catalog,
+ CASE WHEN p.review_id IS NOT NULL THEN jsonb_build_object(
+ 'review_id',p.review_id, 'previous_review_id',p.previous_review_id, 'reviewed_at',p.reviewed_at,
+ 'reviewer',p.reviewer,'catalog_sha256',p.catalog_sha256) END
  FROM application_catalog_reviews r
  LEFT JOIN application_catalog_reviews p ON p.tenant_id=r.tenant_id AND p.application_id=r.application_id AND p.review_id=r.previous_review_id
- WHERE r.tenant_id=$1 AND r.application_id=$2 AND r.review_id=$3`, tenantID, app, selected).Scan(&r.ReviewID, &r.PreviousReviewID, &r.ReviewedAt, &r.Reviewer, &r.CatalogSHA256, &h.Catalog, &h.Previous)
+ WHERE r.tenant_id=$1 AND r.application_id=$2 AND r.review_id=$3`, tenantID, app, selected).Scan(&r.ReviewID, &r.PreviousReviewID, &r.ReviewedAt, &r.Reviewer, &r.CatalogSHA256, &h.Catalog, &h.Previous, &h.Predecessor)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.PreviousReviewID != "" && len(h.Previous) == 0) {
 		return h, ErrCatalogReviewMissing
 	}

@@ -3624,6 +3624,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cbom/application/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export a signed CycloneDX application snapshot with the selected review, membership changes, gaps and latest stored readings */
+        get: operations["exportApplicationCoverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cbom/application/reviews": {
         parameters: {
             query?: never;
@@ -42258,6 +42275,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplicationEstate"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportApplicationCoverage: {
+        parameters: {
+            query: {
+                /** @description Application named by the reviewed service list */
+                application_id: string;
+                /** @description Exact saved review to compare against the latest readings */
+                review_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CBOMCycloneDXExport"];
                 };
             };
             /** @description client error */

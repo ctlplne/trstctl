@@ -250,6 +250,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		checkOfflineApplication(t, catalog, pinned, snapshot, count, state)
 		estate := readEstate(t, h, tok, &catalog)
 		saved := readScope()
+		checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, count, state)
 		if saved.Comparison.State != state || saved.Comparison.Services[0].VerifiedTargets != count || saved.Comparison.Services[0].ExpectedTargets != 3 {
 			t.Fatalf("saved catalog disagrees with the live listeners at %d/3 %s", count, state)
 		}

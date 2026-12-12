@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
 type servedCatalogReceipt struct {
@@ -39,7 +40,15 @@ type servedCatalogEstate struct {
 }
 
 func TestServedApplicationCatalogReviewHistory(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
+	signer, err := jose.GenerateRSASigningKey("catalog-audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := signer.PublicJWKS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.AuditSigningKey = signer })
 	// The operating harness already registered the tenant in its event log.
 	read := []string{"owners:read", "identities:read", "certs:read", "connectors:read", "risk:read"}
 	write := append(append([]string{}, read...), "owners:write", "identities:write")
@@ -84,6 +93,10 @@ func TestServedApplicationCatalogReviewHistory(t *testing.T) {
 		return result
 	}
 	first := save(cat, "", "review-first", token, 200)
+	original, err := json.Marshal(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if again := save(cat, "", "review-first", token, 200); again != first {
 		t.Fatal("replay changed the approval")
 	}
@@ -137,6 +150,10 @@ func TestServedApplicationCatalogReviewHistory(t *testing.T) {
 		t.Fatal("preview changed or concealed reviewed membership")
 	}
 	second := save(cat, first.ReviewID, "review-second", token, 200)
+	revised, err := json.Marshal(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if second.ReviewID == first.ReviewID {
 		t.Fatal("two revisions share an ID")
 	}
@@ -178,6 +195,33 @@ func TestServedApplicationCatalogReviewHistory(t *testing.T) {
 	check()
 	other := uuid.NewString()
 	registerServedTenantID(t, h, other, "catalog isolation")
+	// The same read-only identity must be able to export a selected
+	// version after snapshot restore, even with no linked certificates.
+	const export = estateURL + "/export?application_id=commerce"
+	currentURL := export + "&review_id=" + url.QueryEscape(second.ReviewID)
+	for _, tc := range []struct {
+		path, auth string
+		want       int
+	}{
+		{export, token, 400},
+		{currentURL + "&review_id=" + first.ReviewID, token, 400},
+		{currentURL + "&application_id=other", token, 400},
+		{export + "&review_id=missing", token, 404},
+		{estateURL + "/export?application_id=other&review_id=" + first.ReviewID, token, 404},
+		{currentURL, seedScopedToken(t, h.store, other, read...), 404},
+	} {
+		if code, _ := secretsReq(t, h, http.MethodGet, tc.path, tc.auth, nil); code != tc.want {
+			t.Fatalf("report scope HTTP %d, want %d", code, tc.want)
+		}
+	}
+	for i := range read {
+		grants := append(append([]string{}, read[:i]...), read[i+1:]...)
+		if code, _ := secretsReq(t, h, http.MethodGet, currentURL, seedScopedToken(t, h.store, h.tenant, grants...), nil); code != 403 {
+			t.Fatalf("export without %s HTTP %d", read[i], code)
+		}
+	}
+	checkIncompleteReport(t, h, token, pinned, original, nil, first, false)
+	checkIncompleteReport(t, h, token, pinned, revised, original, second, true)
 	if code, _ := secretsReq(t, h, http.MethodGet, lookup+"&review_id="+first.ReviewID, seedScopedToken(t, h.store, other, read...), nil); code != 404 {
 		t.Fatalf("foreign review HTTP %d", code)
 	}

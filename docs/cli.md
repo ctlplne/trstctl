@@ -1507,6 +1507,17 @@ trstctl-cli --idempotency-key commerce-review-42 cbom review-catalog \
 # Check an earlier service list against today's readings.
 trstctl-cli cbom application --application-id commerce --review-id "$EARLIER_REVIEW_ID"
 
+# Use review_id from the saved receipt. Keep the original service list unchanged.
+trstctl-cli cbom export-application --application-id commerce --review-id "$REVIEW_ID" > application.json
+
+# Verify offline with previously trusted audit keys. Exit 3 means the signed
+# report is historical or the observations do not confirm the complete change.
+trstctl-cli cbom verify-application --audit-jwks audit.jwks.json \
+  --export application.json --catalog change.json
+# If this review replaced another, also check its original file.
+trstctl-cli cbom verify-application --audit-jwks audit.jwks.json \
+  --export application.json --catalog change.json --previous-catalog before.json
+
 # Export the inventory as a signed CycloneDX 1.6 CBOM and verify it offline
 # against the audit evidence keys you pinned (audit verification-keys). The BOM
 # also carries its own JSF signature, so a BOM saved on its own verifies with --bom.

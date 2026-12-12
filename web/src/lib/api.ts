@@ -3103,6 +3103,7 @@ export interface Api {
   /** X6-L4: import a CycloneDX CBOM file exactly as it is (its bytes are its identity). */
   importCBOM(source: string, document: string, idempotencyKey?: string): Promise<CBOMImport>;
   getApplicationEstate(applicationID: string, signal?: AbortSignal, reviewID?: string): Promise<ApplicationEstate>;
+  exportApplicationCoverage(applicationID: string, reviewID: string, signal?: AbortSignal): Promise<CBOMCycloneDXExport>;
   reviewApplicationCatalog(catalogJSON: string, digest: string, previous: string, idempotencyKey: string): Promise<ApplicationCatalogReview>;
   compareApplicationEstate(catalogJSON: string, signal?: AbortSignal): Promise<ApplicationEstate>;
   exportCBOMCycloneDX(): Promise<CBOMCycloneDXExport>;
@@ -4408,6 +4409,11 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getApplicationEstate: (applicationID, signal, reviewID) =>
     req<ApplicationEstate>(
       "/api/v1/cbom/application?application_id=" + encodeURIComponent(applicationID) + (reviewID ? "&review_id=" + encodeURIComponent(reviewID) : ""),
+      { signal },
+    ),
+  exportApplicationCoverage: (applicationID, reviewID, signal) =>
+    req<CBOMCycloneDXExport>(
+      "/api/v1/cbom/application/export?application_id=" + encodeURIComponent(applicationID) + "&review_id=" + encodeURIComponent(reviewID),
       { signal },
     ),
   reviewApplicationCatalog: (catalogJSON, digest, previous, key) =>

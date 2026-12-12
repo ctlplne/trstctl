@@ -5,7 +5,8 @@ import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
 import { ApplicationEstatePanel } from "@/pages/posture/ApplicationEstate";
 
-const { live, compare, review } = vi.hoisted(() => ({
+const { live, compare, review, signed } = vi.hoisted(() => ({
+  signed: vi.fn(),
   live: vi.fn(),
   compare: vi.fn(),
   review: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("@/lib/api", () => ({
     getApplicationEstate: live,
     compareApplicationEstate: compare,
     reviewApplicationCatalog: review,
+    exportApplicationCoverage: signed,
   },
 }));
 
@@ -66,6 +68,63 @@ describe("Application coverage", () => {
     live.mockResolvedValue(snapshot);
     compare.mockResolvedValue({ ...snapshot, comparison: summary });
   });
+  it("offers a signed report only for the selected review and clears it when a refresh returns another scope", async () => {
+    const user = setup();
+    const digest = "sha256:" + "d".repeat(64);
+    const record = { review_id: "r2", reviewer: "Operations", reviewed_at: now, catalog_sha256: digest };
+    live.mockResolvedValue({ ...snapshot, tenant_id: "tenant-a", comparison: summary, active_review_id: "r2", catalog_sha256: digest, catalog_review: record });
+    const proof = (reviewID: string) => ({
+      spec_version: "1.6",
+      signed_bom: "signed-fixture",
+      bom_sha256: "sha256:" + "a".repeat(64),
+      bom: {
+        bomFormat: "CycloneDX",
+        specVersion: "1.6",
+        signature: { value: "fixture" },
+        metadata: {
+          properties: [
+            { name: "trstctl:application:application_id", value: "commerce" },
+            {
+              name: "trstctl:application:coverage:v1",
+              value: JSON.stringify({
+                version: 1,
+                as_of: now,
+                selected: { review: { ...record, review_id: reviewID }, catalog: { application_id: "commerce", tenant_id: "tenant-a" } },
+                active_review_id: "r3",
+                comparison: { ...summary, covered_services: 83, application_id: "commerce", tenant_id: "tenant-a" },
+              }),
+            },
+          ],
+        },
+      },
+    });
+    signed.mockResolvedValueOnce(proof("r2")).mockResolvedValueOnce(proof("r1"));
+    await user.type(screen.getByLabelText("Application ID"), "commerce");
+    await user.click(screen.getByRole("button", { name: "Find certificates" }));
+    await user.click(await screen.findByRole("button", { name: "Prepare signed report" }));
+    expect(await screen.findByRole("button", { name: "Download signed report" })).toBeVisible();
+    expect(signed).toHaveBeenCalledWith("commerce", "r2", expect.any(AbortSignal));
+    expect(screen.getByText(/This review had already been replaced/)).toBeVisible();
+    expect(screen.getByText(/83 of 100 services verified/)).toBeVisible();
+    expect(screen.getByText(/85 of 100 services verified/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Refresh signed report" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not prepare/);
+    expect(screen.queryByRole("button", { name: "Download signed report" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/83 of 100 services verified/)).not.toBeInTheDocument();
+    expect(screen.getByText(/85 of 100 services verified/)).toBeVisible();
+  });
+  it("clears the last comparison if a refresh returns a different application", async () => {
+    const user = setup();
+    live.mockResolvedValueOnce({ ...snapshot, comparison: summary }).mockResolvedValueOnce({ ...snapshot, application_id: "different" });
+    await user.type(screen.getByLabelText("Application ID"), "commerce");
+    await user.click(screen.getByRole("button", { name: "Find certificates" }));
+    expect(await screen.findByText("85 of 100 services verified")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Refresh evidence" }));
+    await waitFor(() => expect(live).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("85 of 100 services verified")).not.toBeInTheDocument());
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Download comparison" })).not.toBeInTheDocument();
+  });
   it("shows removals before saving and follows history with current evidence", async () => {
     const user = setup();
     const digest = "sha256:" + "0".repeat(64);
@@ -113,6 +172,7 @@ describe("Application coverage", () => {
     await user.upload(screen.getByLabelText("Service catalog (JSON)"), catalog());
     await user.click(screen.getByRole("button", { name: "Compare catalog" }));
     expect(await screen.findByText("Service removed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Prepare signed report" })).not.toBeInTheDocument();
     expect(screen.getByText(/cart · prod/)).toBeInTheDocument();
     const commit = screen.getByRole("button", { name: "Save reviewed list" });
     expect(commit).toBeDisabled();
