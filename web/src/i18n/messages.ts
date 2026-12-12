@@ -206,6 +206,18 @@ export const messages = {
   },
   "certImport.nameError": { defaultMessage: "Enter a name of 1 to 200 UTF-8 bytes.", description: "Certificate inventory import." },
   "certImport.fileError": { defaultMessage: "Choose a nonempty export no larger than 20 MiB.", description: "Certificate inventory import." },
+  "certImport.managementParams": {
+    defaultMessage: "Export the public certificate fields and omit certificate management parameters. These can contain credentials.",
+    description: "A certificate inventory export contains settings for an external certificate manager.",
+  },
+  "certImport.invalidJSON": {
+    defaultMessage: "Choose a valid JSON certificate export and preview it again.",
+    description: "Invalid certificate inventory file.",
+  },
+  "certImport.duplicateJSON": {
+    defaultMessage: "The export repeats a JSON field. Export each public field once and preview again.",
+    description: "Ambiguous certificate inventory file.",
+  },
   "certImport.private": {
     defaultMessage: "This file contains a private key. Remove private keys before uploading your certificate inventory.",
     description: "Certificate inventory import.",

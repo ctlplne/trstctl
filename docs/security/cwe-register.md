@@ -3179,7 +3179,7 @@ not this file.
 | `internal/cli/report_verify_test.go:90` | the test's own temporary file (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:48` | the operator names their own secret file (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:57` | the operator names their own payload file (CWE-22) |
-| `internal/cli/switching_import.go:43` | the operator names the export file to read (CWE-22 not applicable) |
+| `internal/cli/switching_import.go:46` | the operator names the export file to read (CWE-22 not applicable) |
 | `internal/cli/transition_csr.go:21` | operator chooses their local CSR path (CWE-22) |
 | `internal/cli/transition_csr_test.go:23` | test reads its own generated public request (CWE-22) |
 | `internal/cloudauth/aws_credential_chain.go:164` | operator- or platform-configured projected token path (CWE-22) |

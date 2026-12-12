@@ -155,6 +155,17 @@ it("keeps a recognized private key off the network", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(/private key/i);
   expect(mocks.previewSwitchingImport).not.toHaveBeenCalled();
 });
+it.each([
+  ['{"count":1,"results":[{"type":"SSL_CERTIFICATE_TYPE_VIRTUALSERVICE","enckey_base64":"sample"}]}', /private key/i],
+  ['{"count":1,"results":[{"dynamic_params":[{"is_sensitive":true,"value":"sample"}]}]}', /omit certificate management parameters/i],
+  ['{"count":1,"results":[{"key":"sample","key":""}]}', /repeats a JSON field/i],
+])("keeps nonpublic or ambiguous appliance exports local", async (content, message) => {
+  render(view());
+  chooseFile(String(content));
+  fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(mocks.previewSwitchingImport).not.toHaveBeenCalled();
+});
 it("drops a late preview after the signed-in operator changes", async () => {
   let finish!: (value: typeof preview) => void;
   mocks.previewSwitchingImport.mockReturnValue(

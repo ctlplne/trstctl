@@ -49,6 +49,8 @@ func FuzzParseSwitchingExport(f *testing.F) {
 		"common_name,folder\nexample.test,prod\n",
 		`[{"common_name":"example.test","sans":["a.test","b.test"]}]`,
 		`{"certificates":[{"common_name":"example.test"}]}`,
+		`{"count":1,"results":[{"type":"SSL_CERTIFICATE_TYPE_VIRTUALSERVICE","certificate":{"certificate":"public leaf"}}]}`,
+		`{"production":{"primaryCertificate":{"certificate":"public leaf"}},"staging":null}`,
 		`[{"common_name":null},null]`,
 	} {
 		f.Add([]byte(seed))

@@ -10,6 +10,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+
+	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/switchkit"
 )
 
 // `trstctl-cli switching import preview|apply` (A265): read another
@@ -84,19 +87,28 @@ func runSwitchingImport(ctx context.Context, args []string, env Env, stdout, std
 		_, _ = fmt.Fprintf(stderr, "error: export: %v\n", err)
 		return 2
 	}
-	request := map[string]any{"export": string(export)}
+	defer secret.Wipe(export)
+	var mapping map[string]string
 	if *columnMap != "" {
 		raw, err := readSwitchingFile(*columnMap, 1<<20)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "error: column map: %v\n", err)
 			return 2
 		}
-		var m map[string]string
-		if err := json.Unmarshal(raw, &m); err != nil {
+		if err := json.Unmarshal(raw, &mapping); err != nil {
 			_, _ = fmt.Fprintf(stderr, "error: column map: %s is not a JSON object of column names to fields: %v\n", *columnMap, err)
 			return 2
 		}
-		request["column_map"] = m
+	}
+	// Validate locally before the request can send a private key or a complete
+	// appliance configuration to the service in place of a public inventory.
+	if _, err := switchkit.Parse(export, mapping); err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: export: %v\n", err)
+		return 2
+	}
+	request := map[string]any{"export": string(export)}
+	if mapping != nil {
+		request["column_map"] = mapping
 	}
 	path, idem, want := "/api/v1/switching/imports/preview", "", http.StatusOK
 	if mode == "apply" {

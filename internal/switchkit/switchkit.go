@@ -226,6 +226,9 @@ func Parse(data []byte, columnMap map[string]string) ([]Row, error) {
 	if len(data) > MaxBytes {
 		return nil, fmt.Errorf("switchkit: export is larger than %d bytes", MaxBytes)
 	}
+	if privateKeyPEMHeader.Match(data) {
+		return nil, errors.New("switchkit: remove private keys before importing a public certificate inventory")
+	}
 	for header, field := range columnMap {
 		if !validField(field) {
 			return nil, fmt.Errorf("switchkit: column map sends %q to unknown field %q", header, field)
@@ -485,41 +488,7 @@ func parseJSON(data []byte, columnMap map[string]string) ([]Row, error) {
 	case json.Delim('['):
 		rows, err = parseJSONArray(dec, columnMap)
 	case json.Delim('{'):
-		seenCertificates := false
-		for dec.More() {
-			key, tokenErr := dec.Token()
-			if tokenErr != nil {
-				return nil, fmt.Errorf("switchkit: read JSON export: %w", tokenErr)
-			}
-			if key == "certificates" {
-				if seenCertificates {
-					return nil, errors.New("switchkit: repeated certificates field")
-				}
-				seenCertificates = true
-				open, tokenErr := dec.Token()
-				if tokenErr != nil {
-					return nil, fmt.Errorf("switchkit: read JSON export: %w", tokenErr)
-				}
-				if open == nil {
-					continue
-				}
-				if open != json.Delim('[') {
-					return nil, errors.New("switchkit: certificates must be an array")
-				}
-				rows, err = parseJSONArray(dec, columnMap)
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				var ignored json.RawMessage
-				if err := dec.Decode(&ignored); err != nil {
-					return nil, fmt.Errorf("switchkit: read JSON export: %w", err)
-				}
-			}
-		}
-		if err == nil {
-			_, err = dec.Token()
-		}
+		rows, err = parseExportObject(dec, columnMap)
 	default:
 		return nil, errors.New("switchkit: JSON export must be an array or object")
 	}
@@ -662,6 +631,7 @@ func jsonFieldValue(raw []byte) (string, bool, error) {
 }
 
 var hexFingerprint = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var privateKeyPEMHeader = regexp.MustCompile(`(?i)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`)
 
 func normalizeFingerprint(s string) string {
 	return strings.ToLower(strings.NewReplacer(":", "", " ", "", "-", "").Replace(strings.TrimSpace(s)))

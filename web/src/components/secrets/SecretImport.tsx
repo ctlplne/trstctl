@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { rejectDuplicateImportJSONKeys } from "@/lib/importJSONKeys";
 import { SectionCard } from "@/components/dashboard";
 import { Button } from "@/components/ui/button";
 import { api, type SecretImportRequest, type SecretImportResponse } from "@/lib/api";
@@ -12,70 +13,9 @@ type SecretImportReview = {
   idempotencyKey: string;
 };
 
-// JSON.parse keeps only the final spelling of a duplicate object key. Check
-// the validated source text too, so the operator's reviewed name list cannot
-// differ from the bytes in the selected file before the request is sent.
-function rejectDuplicateImportJSONKeys(raw: string): void {
-  let index = 0;
-  const whitespace = () => {
-    while (/\s/.test(raw[index] ?? "") && index < raw.length) index += 1;
-  };
-  const stringToken = (decode: boolean): string => {
-    const start = index;
-    index += 1;
-    while (index < raw.length) {
-      if (raw[index] === "\\") {
-        index += 2;
-      } else if (raw[index] === '"') {
-        index += 1;
-        return decode ? (JSON.parse(raw.slice(start, index)) as string) : "";
-      } else {
-        index += 1;
-      }
-    }
-    throw new Error(translateNow("secrets.import.invalidFile"));
-  };
-  const value = (): void => {
-    whitespace();
-    if (raw[index] === "{") {
-      index += 1;
-      whitespace();
-      const seen = new Set<string>();
-      while (raw[index] !== "}") {
-        const key = stringToken(true);
-        if (seen.has(key)) throw new Error(translateNow("secrets.import.duplicateKey"));
-        seen.add(key);
-        whitespace();
-        index += 1; // JSON.parse already validated ':' at this position.
-        value();
-        whitespace();
-        if (raw[index] !== ",") break;
-        index += 1;
-        whitespace();
-      }
-      index += 1;
-    } else if (raw[index] === "[") {
-      index += 1;
-      whitespace();
-      while (raw[index] !== "]") {
-        value();
-        whitespace();
-        if (raw[index] !== ",") break;
-        index += 1;
-      }
-      index += 1;
-    } else if (raw[index] === '"') {
-      stringToken(false);
-    } else {
-      while (index < raw.length && !/[\s,\]}]/.test(raw[index] ?? "")) index += 1;
-    }
-  };
-  value();
-}
-
 function parseSecretImportFile(raw: string, fileName: string): SecretImportReview {
   const parsed: unknown = JSON.parse(raw);
-  rejectDuplicateImportJSONKeys(raw);
+  rejectDuplicateImportJSONKeys(raw, translateNow("secrets.import.invalidFile"), translateNow("secrets.import.duplicateKey"));
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(translateNow("secrets.import.invalidFile"));
   const object = parsed as Record<string, unknown>;
   const prefix = object.prefix === undefined ? "" : object.prefix;

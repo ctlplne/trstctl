@@ -1,3 +1,4 @@
+import { rejectDuplicateImportJSONKeys } from "@/lib/importJSONKeys";
 import { SourceRouteSummary } from "./SourceRouteSummary";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -209,6 +210,28 @@ function ImportForm({ user, applied, order }: { order?: AccountOrder; user: Me; 
       const content = (await file?.[0]?.text()) ?? "";
       if (signal.aborted) return;
       if (/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/i.test(content)) throw new Error(t("certImport.private"));
+      if (content.trimStart().startsWith("{")) {
+        let envelope: unknown;
+        try {
+          envelope = JSON.parse(content.trimStart());
+        } catch {
+          throw new Error(t("certImport.invalidJSON"));
+        }
+        rejectDuplicateImportJSONKeys(content.trimStart(), t("certImport.invalidJSON"), t("certImport.duplicateJSON"));
+        if (envelope && typeof envelope === "object" && "results" in envelope && Array.isArray(envelope.results)) {
+          for (const record of envelope.results as unknown[]) {
+            if (!record || typeof record !== "object") continue;
+            const fields = record as Record<string, unknown>;
+            if (["key", "key_passphrase", "enckey_base64"].some((key) => fields[key] != null && fields[key] !== "")) {
+              throw new Error(t("certImport.private"));
+            }
+            const params = fields.dynamic_params;
+            if (params != null && !(Array.isArray(params) && params.length === 0)) {
+              throw new Error(t("certImport.managementParams"));
+            }
+          }
+        }
+      }
       const input: SwitchingImportRequest = order
         ? { name, account_order: { ...order, owner_id: owner! }, ...(content ? { public_certificate: content } : {}) }
         : { name, export: content, column_map };

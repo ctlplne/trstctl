@@ -2,6 +2,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/switchkit"
 )
 
 func TestServedImportKeepsUnresolvedMappingsOutOfInventory(t *testing.T) {
@@ -172,5 +174,109 @@ func TestServedADCSReportAppliesOnlyIssuedCertificates(t *testing.T) {
 	}
 	if _, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, revoked); !store.IsNotFound(err) {
 		t.Fatalf("revoked record entered active inventory: %v", err)
+	}
+}
+
+func TestServedCPSDeploymentsRetainNetworkWithoutTransferringRenewal(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	token := seedScopedTokenSubject(t, h.store, h.tenant, "edge-inventory", "certs:write", "certs:read", "owners:write")
+	production := servedCloudCertPEM(t, "prod.cps.example.test")
+	staging := servedCloudCertPEM(t, "stage.cps.example.test")
+	raw, err := json.Marshal(map[string]any{
+		"production": map[string]any{"primaryCertificate": map[string]string{"certificate": production}, "multiStackedCertificates": []map[string]string{{"certificate": staging}}},
+		"staging":    map[string]string{"certificate": staging},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/switching/imports"
+	req := map[string]any{"name": "Edge enrollment 42", "export": string(raw)}
+	status, body := doBearer(t, h.ts, http.MethodPost, path+"/preview", token, "", req)
+	var review switchkit.Report
+	if status != http.StatusOK || json.Unmarshal(body, &review) != nil || len(review.Items) != 3 || review.Digest == "" {
+		t.Fatalf("CPS preview returned HTTP %d with %d rows", status, len(review.Items))
+	}
+	for i, want := range []string{"Akamai CPS production", "Akamai CPS production", "Akamai CPS staging"} {
+		item := review.Items[i]
+		if item.SourceRoute == nil || !item.SourceRoute.InventoryOnly || item.SourceRoute.DeploymentTarget != want {
+			t.Fatalf("CPS row %d lost its network or gained renewal authority", i+1)
+		}
+	}
+	if review.Items[2].Outcome != switchkit.OutcomeDuplicate || review.Items[2].DuplicateOf != 2 {
+		t.Fatal("the same certificate on two networks was counted twice")
+	}
+	req["preview_digest"] = review.Digest
+	status, _ = doBearer(t, h.ts, http.MethodPost, path, token, "public-cps-deployment", req)
+	if status != http.StatusCreated {
+		t.Fatalf("apply: HTTP %d", status)
+	}
+	applySwitchingImportsPass(t, h, t.Context())
+	for _, pem := range []string{production, staging} {
+		info, err := certinfo.Inspect([]byte(pem))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, info.SHA256Fingerprint)
+		if err != nil || cert.IssuingExternalCAID != "" || cert.OwnerID != nil {
+			t.Fatalf("public certificate was missing or acquired unreviewed authority: %v", err)
+		}
+	}
+}
+
+func TestServedAviImportsOnlyFinishedPublicInventory(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	token := seedScopedTokenSubject(t, h.store, h.tenant, "avi-inventory", "certs:write", "certs:read", "owners:write")
+	active := servedCloudCertPEM(t, "active.avi.example.test")
+	pending := servedCloudCertPEM(t, "pending.avi.example.test")
+	record := func(name, status, leaf string, encoded bool) map[string]any {
+		return map[string]any{
+			"name": name, "type": "SSL_CERTIFICATE_TYPE_VIRTUALSERVICE", "status": status,
+			"certificate": map[string]string{"certificate": leaf}, "certificate_base64": encoded,
+		}
+	}
+	revoked := servedCloudCertPEM(t, "revoked.avi.example.test")
+	revokedRecord := record("revoked-object", "SSL_CERTIFICATE_FINISHED", revoked, false)
+	revokedRecord["ocsp_error_status"] = "OCSP_ERR_CERTSTATUS_REVOKED"
+	export, err := json.Marshal(map[string]any{"count": 3, "results": []map[string]any{
+		record("controller-object", "SSL_CERTIFICATE_FINISHED", base64.StdEncoding.EncodeToString([]byte(active)), true),
+		record("pending-object", "SSL_CERTIFICATE_PENDING", pending, false),
+		revokedRecord,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/switching/imports"
+	req := map[string]any{"name": "Avi public certificate store", "export": string(export)}
+	status, body := doBearer(t, h.ts, http.MethodPost, path+"/preview", token, "", req)
+	var review switchkit.Report
+	if status != http.StatusOK || json.Unmarshal(body, &review) != nil || review.Digest == "" || len(review.Items) != 3 {
+		t.Fatalf("Avi preview returned HTTP %d with %d rows", status, len(review.Items))
+	}
+	first := review.Items[0]
+	if first.Outcome != switchkit.OutcomeMappedWithGaps || first.SourceRoute == nil || !first.SourceRoute.InventoryOnly || first.SourceRoute.DeploymentTarget != "" || review.Items[1].Outcome != switchkit.OutcomeWithheld || review.Items[2].Outcome != switchkit.OutcomeWithheld || !strings.Contains(review.Items[2].Reason, "revoked") {
+		t.Fatalf("unexpected mapping, listener binding or lifecycle for public inventory: %s, %s", first.Outcome, review.Items[1].Outcome)
+	}
+	req["preview_digest"] = review.Digest
+	status, _ = doBearer(t, h.ts, http.MethodPost, path, token, "avi-public-apply", req)
+	if status != http.StatusCreated {
+		t.Fatalf("apply: HTTP %d", status)
+	}
+	applySwitchingImportsPass(t, h, t.Context())
+	activeInfo, err := certinfo.Inspect([]byte(active))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, activeInfo.SHA256Fingerprint)
+	if err != nil || item.Subject != "CN=active.avi.example.test" || item.OwnerID != nil || item.IssuingExternalCAID != "" {
+		t.Fatalf("active certificate identity or management authority changed: %v", err)
+	}
+	for _, leaf := range []string{pending, revoked} {
+		info, err := certinfo.Inspect([]byte(leaf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, info.SHA256Fingerprint); !store.IsNotFound(err) {
+			t.Fatalf("withheld certificate entered active inventory: %v", err)
+		}
 	}
 }
