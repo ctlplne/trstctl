@@ -2056,6 +2056,26 @@ ever needed: `{"Thumbprint": "fingerprint_sha256", "Valid To": "not_after"}`.
 An expiry outside UTC years 0001-9999 is marked `unparseable` in preview and
 is not stored as a database timestamp.
 
+**Import a certificate report without renaming its columns**
+
+In **Certificates → Import inventory**, open the CSV report and select **Preview import**.
+The same file works with `trstctl-cli switching import preview --file report.csv`.
+Keep the original file through apply so the reviewed bytes and column mapping match.
+
+| Source | What to select in the previous manager | What to check in preview |
+| --- | --- | --- |
+| DigiCert Trust Lifecycle Manager | Export a certificate report from Inventory. The standard report includes `Thumbprint (SHA256)`, `Common name`, `Serial number` and `Seat ID`. | trstctl reads the fingerprint, name and serial. Seat ID stays visible as an unmapped heading. Choose an owner separately. [DigiCert report fields](https://docs.digicert.com/en/whats-new/release-notes/trust-lifecycle-manager-release-notes.html) |
+| Sectigo Certificate Manager | Include `SHA256 Hash`, `Status`, `Common Name`, `Serial Number` and `Expires` where the report offers them. | Check expiry and status. A revoked or unknown status withholds the certificate. Requester and Approver are historical identities. [Sectigo certificate fields](https://docs.sectigo.com/scm/scm-administrator/understanding-ssl-certificates) |
+| Venafi Certificate Manager SaaS | Show `Fingerprint`, `Issuing CA` and `Revocation Status` before exporting the visible inventory columns. | Confirm the fingerprint contains 64 hexadecimal digits. A shorter fingerprint needs the public leaf or a SHA-256 export. An unavailable revocation status stays withheld. [Venafi inventory export](https://docs.venafi.cloud/vaas/certificates/about-certificate-inventory/) |
+| AppViewX or GlobalSign | Export the inventory as CSV. Inspect the headings and include the public leaf in `certificate_pem` or its SHA-256 digest if the inventory view omits it. | A name and serial alone cannot identify the certificate for this import. Preview recognizes `Issuer Common Name`, `Valid To (GMT)` and `SHA256 Thumbprint`. Confirm the actual headings in your export. [AppViewX server inventory](https://docs.appviewx.com/2026.1.0/oxy_ex/server.html), [GlobalSign inventory export](https://docs.globalsign.com/discovery/view-inventory) |
+
+If the fingerprint and public leaf in one row disagree, preview marks the row
+unparseable. Apply leaves that row out of inventory and skips its proposed owner.
+Correct the source record and preview it again. For a custom column name,
+map it to the matching field and inspect the result before applying. To transfer
+renewal later, review the CA account, deployment target and approval settings
+for the selected certificate.
+
 When two columns supply different values for the same field, preview marks the
 row unparseable and names the field. Correct the export or the column map and
 preview again. Equal values and blank alternatives can coexist. A CSV row with

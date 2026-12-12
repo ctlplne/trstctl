@@ -229,7 +229,7 @@ func Parse(data []byte, columnMap map[string]string) ([]Row, error) {
 			return nil, fmt.Errorf("switchkit: column map sends %q to unknown field %q", header, field)
 		}
 	}
-	trimmed := bytes.TrimSpace(data)
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\uFEFF")))
 	if len(trimmed) == 0 {
 		return nil, errors.New("switchkit: export is empty")
 	}
@@ -264,8 +264,22 @@ func canonical(header string, columnMap map[string]string) string {
 	}
 	h := strings.ToLower(strings.TrimSpace(header))
 	h = strings.NewReplacer(" ", "_", "-", "_").Replace(h)
-	if h == "status" || h == "source_status" {
+	// These are public certificate facts found in ordinary inventory reports.
+	// Seat IDs, requesters, approvers and provider names do not identify local
+	// owners, approval policies or signing accounts.
+	switch h {
+	case "status", "source_status", "revocation_status":
 		return "certificate_status"
+	case "thumbprint_(sha256)", "sha256_hash", "sha256_thumbprint", "fingerprint":
+		return "fingerprint_sha256"
+	case "serial_number":
+		return "serial"
+	case "issuing_ca", "issuer_common_name":
+		return "issuer"
+	case "subject_alt_name", "subject_alternative_names":
+		return "sans"
+	case "expires", "valid_to_(gmt)":
+		return "not_after"
 	}
 	if validField(h) {
 		return h
@@ -851,8 +865,9 @@ func mapRow(row Row, now time.Time) Mapped {
 		if m.KeyAlgorithm == "" {
 			m.KeyAlgorithm = info.KeyAlgorithm
 		}
-		if given := normalizeFingerprint(f["fingerprint_sha256"]); given != "" && given != m.Fingerprint {
-			m.Gaps = append(m.Gaps, "the export's fingerprint disagrees with its certificate")
+		if supplied := f["fingerprint_sha256"]; supplied != "" && normalizeFingerprint(supplied) != m.Fingerprint {
+			m.Outcome, m.Reason = OutcomeUnparseable, "the fingerprint in this row differs from its public certificate; check the source and preview again"
+			return m
 		}
 	} else {
 		m.Fingerprint = normalizeFingerprint(f["fingerprint_sha256"])

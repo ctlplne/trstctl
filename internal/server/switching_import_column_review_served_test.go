@@ -2,12 +2,14 @@
 package server
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -64,6 +66,67 @@ func TestServedImportKeepsUnresolvedMappingsOutOfInventory(t *testing.T) {
 	for _, created := range owners {
 		if created.Email == "one@example.test" || created.Email == "two@example.test" {
 			t.Fatal("the ambiguous input created an owner")
+		}
+	}
+}
+
+func TestServedReportHeadingsImportOnlyTheReviewedCertificate(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	token := seedScopedTokenSubject(t, h.store, h.tenant, "report-operator", "certs:write", "certs:read", "owners:write")
+	const path = "/api/v1/switching/imports"
+	leaf := servedCloudCertPEM(t, "separate-record.example.test")
+	info, err := certinfo.Inspect([]byte(leaf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatch, good := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+	records := [][]string{
+		{"Common name", "Serial number", "Seat ID", "Thumbprint (SHA256)", "certificate_pem", "owner_email"},
+		{"separate-record.example.test", "12:34", "unmapped-seat", mismatch, leaf, "wrong@example.test"},
+		{"observed.example.test", "56:78", "another-seat", good, "", ""},
+	}
+	var export strings.Builder
+	w := csv.NewWriter(&export)
+	if err := w.WriteAll(records); err != nil {
+		t.Fatal(err)
+	}
+	request := map[string]any{"name": "Report from previous manager", "export": export.String()}
+	code, raw := doBearer(t, h.ts, http.MethodPost, path+"/preview", token, "", request)
+	var review struct {
+		Digest string
+		Items  []struct {
+			Outcome, Reason string
+			Columns         []string `json:"unmapped_columns"`
+		}
+	}
+	if code != http.StatusOK || json.Unmarshal(raw, &review) != nil || len(review.Items) != 2 || review.Digest == "" {
+		t.Fatalf("preview HTTP %d", code)
+	}
+	if review.Items[0].Outcome != "unparseable" || !strings.Contains(review.Items[0].Reason, "fingerprint") || review.Items[1].Outcome != "mapped_with_gaps" || strings.Join(review.Items[1].Columns, ",") != "Seat ID" {
+		t.Fatalf("unexpected review: %+v", review.Items)
+	}
+	request["preview_digest"] = review.Digest
+	code, _ = doBearer(t, h.ts, http.MethodPost, path, token, "apply-report", request)
+	if code != http.StatusCreated {
+		t.Fatalf("apply HTTP %d", code)
+	}
+	applySwitchingImportsPass(t, h, t.Context())
+	for _, fp := range []string{mismatch, info.SHA256Fingerprint} {
+		if _, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, fp); !store.IsNotFound(err) {
+			t.Fatalf("row with conflicting identities affected inventory: %v", err)
+		}
+	}
+	item, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, good)
+	if err != nil || item.Subject != "CN=observed.example.test" || item.Serial != "5678" || item.OwnerID != nil || item.IssuingExternalCAID != "" {
+		t.Fatalf("wrong report facts: subject=%q serial=%q err=%v", item.Subject, item.Serial, err)
+	}
+	owners, err := h.store.ListOwners(t.Context(), h.tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range owners {
+		if owner.Email == "wrong@example.test" {
+			t.Fatal("ambiguous report created an owner")
 		}
 	}
 }
