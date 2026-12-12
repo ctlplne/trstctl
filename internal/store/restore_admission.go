@@ -755,7 +755,19 @@ func (s *Store) requireRestoreOwnerRebuildScope(ctx context.Context) error {
 func (s *Store) WithRestoreActivityAfterDrain(ctx context.Context, tenantID, operationID, kind, lane string,
 	fn func(context.Context) error,
 ) error {
-	return s.withRestoreActivity(ctx, tenantID, operationID, kind, lane, "", fn)
+	// A worker cancelled during a PostgreSQL batch can lose its connection.
+	// Hold the lifetime session privately until drain. Pass cancellation and
+	// caller values on, so each worker obtains its own admission. Operations
+	// nested inside one worker still share that worker's session.
+	if s == nil || fn == nil || ctx.Value(restoreActivityContextKey{}) != nil {
+		return ErrRestoreAdmissionLost
+	}
+	if s.sizes.Restore < 2 {
+		return errors.New("store: server requires at least two postgres.restore_conns for its lifetime and worker admissions")
+	}
+	return s.withRestoreActivity(ctx, tenantID, operationID, kind, lane, "", func(context.Context) error {
+		return fn(ctx)
+	})
 }
 
 func (s *Store) withRestoreActivity(ctx context.Context, tenantID, operationID, kind, lane string,

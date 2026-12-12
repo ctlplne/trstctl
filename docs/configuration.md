@@ -122,7 +122,7 @@ data directory. The socket directory is removed after a clean stop.
 | `TRSTCTL_POSTGRES_RESERVED_CONNS` | `2` | Reserved pool: the durable projection tail's apply and checkpoint statements (`postgres.reserved_conns`). |
 | `TRSTCTL_POSTGRES_BOOKKEEPING_CONNS` | `4` | Bookkeeping pool: idempotency claim, record and release statements (`postgres.bookkeeping_conns`). |
 | `TRSTCTL_POSTGRES_LOCK_CONNS` | `8` | Lock pool: sessions holding the projection advisory lock while a command runs (`postgres.lock_conns`). |
-| `TRSTCTL_POSTGRES_RESTORE_CONNS` | `8` | Restore admission sessions for mutations, projection, backup and maintenance (`postgres.restore_conns`). The six pools total 40 connections per replica by default; see the connection budget in [operations](operations.md). |
+| `TRSTCTL_POSTGRES_RESTORE_CONNS` | `8` | Restore admission sessions for mutations, projection, backup and maintenance (`postgres.restore_conns`). The server needs at least two connections in this pool so it can record shutdown independently of worker queries. The six pools total 40 connections per replica by default. See the connection budget in [operations](operations.md). |
 | `TRSTCTL_NATS_MODE` | `embedded` | `embedded` (in-process file-backed JetStream for single-node eval) or `external` (NATS cluster; recommended for production). |
 | `TRSTCTL_NATS_URL` | — | External NATS endpoints; production requires `tls://` with verified server identity. URL credentials are rejected. |
 | `TRSTCTL_NATS_TLS_CA_FILE` | — | Optional private CA bundle for the broker TLS certificate. |

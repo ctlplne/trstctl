@@ -219,6 +219,13 @@ them:
 | lock | 8 | `TRSTCTL_POSTGRES_LOCK_CONNS` / `postgres.lock_conns` | projection, lifecycle issuance/revocation, host-result and compliance report locks. An issuance worker also uses its held session for shared history checks and CRL generation for its CA. |
 | restore | 8 | `TRSTCTL_POSTGRES_RESTORE_CONNS` / `postgres.restore_conns` | restore admission sessions around mutation, projection, backup and maintenance work, including durable event ingress records |
 
+The server needs at least two restore connections. It holds one until every
+worker has stopped. A worker uses a separate connection so cancelling a query
+cannot close the session that records clean shutdown. Nested steps of one
+operation can still use the same worker connection. If you set
+`postgres.restore_conns` to one, startup stops with a configuration error.
+Set it to at least two and check the total connection budget before retrying.
+
 The default budget is **40 connections per replica** (each small pool keeps one
 connection warm, so an idle replica holds about six). Size PostgreSQL so that
 `max_connections` ≥ replicas × 40 + `superuser_reserved_connections` + every
