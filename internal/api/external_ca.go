@@ -49,6 +49,9 @@ type ExternalCA struct {
 	Type   string `json:"type"`
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	// RevokesManagedCertificates describes this configured account, including
+	// its protocol and revocation relay, for certificates in its custody.
+	RevokesManagedCertificates bool `json:"revokes_managed_certificates"`
 	// RevokesBySerial and RevokesByCertificate say how this authority can
 	// revoke a certificate trstctl found but did not issue (A163-L3): by its
 	// serial alone, or from the certificate's bytes (an ACME authority, N10).

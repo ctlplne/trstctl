@@ -1384,6 +1384,14 @@ NIST CMVP product certificate as the external lab-certification residual.
 
 ## Use it
 
+On **CA Hierarchy**, the Revocation column reports whether the configured
+account can revoke a managed certificate through trstctl. Two accounts from
+the same CA vendor can give different answers when their gateway protocols
+or relay settings differ. Use the account ID to identify the one that manages
+the certificate. The API exposes this as `revokes_managed_certificates` on
+`GET /api/v1/external-cas`. The serial and certificate-byte fields on that
+route describe a separate operation for certificates found outside trstctl.
+
 Issue and govern through the served API and CLI:
 
 ```sh

@@ -2089,6 +2089,26 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(screen.queryByText(/capability matrix unavailable/i)).toBeNull();
   });
 
+  it("uses the selected account's revocation capability, including two accounts of the same kind", async () => {
+    apiMock.issuers.mockResolvedValue([
+      { id: "native-ca", name: "Production", kind: "x509_ca", internal: false, chain: [] },
+      { id: "legacy-ca", name: "Gateway", kind: "x509_ca", internal: false, chain: [] },
+    ]);
+    apiMock.externalCAs.mockResolvedValue([
+      { id: "legacy-ca", name: "Production", type: "entrust", status: "available", revokes_managed_certificates: false },
+      { id: "native-ca", name: "Production", type: "entrust", status: "available", revokes_managed_certificates: true },
+    ]);
+    apiMock.issuerCapabilities.mockResolvedValue({
+      issuers: [{ issuer: "entrust", revoke: true, issue: true, renew: true, unattended_dv: false }],
+      guidance: "",
+    });
+    renderCAHierarchy();
+    const native = await screen.findByRole("row", { name: /Production/ });
+    const legacy = await screen.findByRole("row", { name: /Gateway/ });
+    expect(within(native).getByText("trstctl can revoke here")).toBeInTheDocument();
+    expect(within(legacy).getByText("Revoke at the authority")).toBeInTheDocument();
+  });
+
   // An INTERNAL issuer is a third answer, not a missing one. trstctl is the CA,
   // so revocation runs through its own CRL/OCSP and there is no upstream
   // challenge to automate. Rendering "unknown" there would invite an operator

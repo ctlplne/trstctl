@@ -307,6 +307,7 @@ func (r *externalCARegistry) ListExternalCAs(_ context.Context, tenantID string)
 	for _, item := range r.items {
 		entry := r.byID[item.ID]
 		if entry.boundTo(tenantID) {
+			item.RevokesManagedCertificates = item.Status == "available" && entry.canRevoke()
 			out = append(out, item)
 		}
 	}

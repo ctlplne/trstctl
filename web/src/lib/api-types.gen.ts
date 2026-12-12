@@ -5647,6 +5647,7 @@ export interface ExternalCA {
   revoke_by?: "thumbprint" | "certificate_dn";
   revokes_by_certificate: boolean;
   revokes_by_serial: boolean;
+  revokes_managed_certificates?: boolean;
   status: string;
   type: string;
 }

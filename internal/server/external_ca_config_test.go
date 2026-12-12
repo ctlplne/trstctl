@@ -300,3 +300,29 @@ func TestExternalCAHTTPClientRejectsFreshOriginEscapeBeforeDial(t *testing.T) {
 		}
 	}
 }
+
+func TestConfiguredAccountListsInventoryRevocationSeparatelyFromFoundCertificate(t *testing.T) {
+	registry := &externalCARegistry{byID: map[string]externalCAEntry{}}
+	for _, row := range []struct {
+		id, tenant, status string
+		native             bool
+	}{
+		{"native", "tenant-a", "available", true},
+		{"custom", "tenant-a", "available", false},
+		{"offline", "tenant-a", "unavailable", true},
+		{"other", "tenant-b", "available", true},
+	} {
+		meta := api.ExternalCA{ID: row.id, Type: "globalsign", Name: "CA account", Status: row.status}
+		registry.items = append(registry.items, meta)
+		registry.byID[row.id] = externalCAEntry{meta: meta, tenantID: row.tenant, revocationCA: factoryExternalCA{name: row.id}, atlasV2: row.native}
+	}
+	items, err := registry.ListExternalCAs(t.Context(), "tenant-a")
+	if err != nil || len(items) != 3 {
+		t.Fatalf("own account list: %v, %v", items, err)
+	}
+	for _, item := range items {
+		if item.ID == "other" || item.RevokesManagedCertificates != (item.ID == "native") || item.RevokesBySerial || item.RevokesByCertificate {
+			t.Fatalf("wrong account evidence: %+v", item)
+		}
+	}
+}

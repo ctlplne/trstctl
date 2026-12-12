@@ -2648,13 +2648,15 @@ function IssuerTable({
                     if (cap === "internal") {
                       return <span className="text-status-success">{translateNow("source.revoke.internal.r2cap00005")}</span>;
                     }
-                    if (!cap) return <span className="text-muted-foreground">{translateNow("source.unknown.r2cap00004")}</span>;
-                    return cap.revoke ? (
+                    const upstream = findExternalCAForIssuer(issuer, externalCAs);
+                    const revokes = upstream?.revokes_managed_certificates ?? (cap?.revoke === false ? false : undefined);
+                    if (revokes === undefined) return <span className="text-muted-foreground">{translateNow("source.unknown.r2cap00004")}</span>;
+                    return revokes ? (
                       <span className="font-medium text-status-success">{translateNow("source.revoke.supported.r2cap00002")}</span>
                     ) : (
                       <>
                         <span className="text-status-warning">{translateNow("source.revoke.elsewhere.r2cap00003")}</span>
-                        {cap.revoke_note ? <span className="mt-1 block text-xs text-muted-foreground">{cap.revoke_note}</span> : null}
+                        {cap?.revoke_note ? <span className="mt-1 block text-xs text-muted-foreground">{cap.revoke_note}</span> : null}
                       </>
                     );
                   })()}
@@ -2813,7 +2815,10 @@ function splitTokenList(value: string): string[] {
 
 function findExternalCAForIssuer(issuer: Issuer, externalCAs: ExternalCA[]): ExternalCA | undefined {
   const issuerName = issuer.name.trim().toLowerCase();
-  return externalCAs.find((externalCA) => externalCA.id === issuer.id || externalCA.name.trim().toLowerCase() === issuerName);
+  const exact = externalCAs.find((externalCA) => externalCA.id === issuer.id);
+  if (exact) return exact;
+  const named = externalCAs.filter((externalCA) => externalCA.name.trim().toLowerCase() === issuerName);
+  return named.length === 1 ? named[0] : undefined;
 }
 
 function externalCAAvailable(externalCA: ExternalCA): boolean {

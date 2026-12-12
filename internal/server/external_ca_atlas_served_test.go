@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -113,6 +114,22 @@ func confirmNativeRevocationReadback(t *testing.T, native, legacy config.Externa
 		t.Fatal(err)
 	}
 	h, token, _ := servedPublicBrokerRevocationFixture(t, func(d *Deps) { d.ExternalCAs = bindings })
+	reader := seedScopedToken(t, h.store, h.tenant, "issuers:read")
+	listStatus, listBody := secretsReq(t, h, http.MethodGet, "/api/v1/external-cas", reader, nil)
+	var accounts struct {
+		Items []api.ExternalCA `json:"items"`
+	}
+	if listStatus != http.StatusOK || json.Unmarshal(listBody, &accounts) != nil {
+		t.Fatalf("account catalog: HTTP %d", listStatus)
+	}
+	advertised := map[string]bool{}
+	for _, account := range accounts.Items {
+		advertised[account.ID] = account.RevokesManagedCertificates
+	}
+	legacyRevokes, listed := advertised[legacy.ID]
+	if !listed || legacyRevokes || !advertised[native.ID] {
+		t.Fatalf("account catalog advertised %v", advertised)
+	}
 	dispatcher := h.srv.obHandler.(*issuanceDispatcher)
 	if dispatcher.externalCAs.byID[legacy.ID].canRevoke() || !dispatcher.externalCAs.byID[native.ID].canRevoke() {
 		t.Fatal("revocation capability differs from the configured account protocol")

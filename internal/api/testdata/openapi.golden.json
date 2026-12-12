@@ -27974,6 +27974,10 @@
             "description": "This authority, when available, revokes a certificate trstctl did not issue by its serial alone (A163).",
             "type": "boolean"
           },
+          "revokes_managed_certificates": {
+            "description": "Whether this configured account can revoke a managed inventory certificate through trstctl. Includes the selected account protocol and any configured AD CS revocation relay.",
+            "type": "boolean"
+          },
           "status": {
             "type": "string"
           },
