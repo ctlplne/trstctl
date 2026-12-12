@@ -149,7 +149,17 @@ func (s *Store) ApplicationBackends(ctx context.Context, tenantID, identityID st
 	var review ApplicationBackendReview
 	var members []ApplicationBackend
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT i.application_backend_review->>'review_id',
+		var err error
+		review, members, err = applicationBackendsTx(ctx, tx, tenantID, identityID)
+		return err
+	})
+	return review, members, err
+}
+
+func applicationBackendsTx(ctx context.Context, tx pgx.Tx, tenantID string, identityID string) (ApplicationBackendReview, []ApplicationBackend, error) {
+	var review ApplicationBackendReview
+	var members []ApplicationBackend
+	rows, err := tx.Query(ctx, `SELECT i.application_backend_review->>'review_id',
 			(i.application_backend_review->>'reviewed_at')::timestamptz,
 			b.item->>'target_id',b.item->>'revision',coalesce(r.name,''),coalesce(r.config->>'verify_address',''),
 			coalesce(d.enabled AND d.revision_id=r.revision_id,false)
@@ -158,19 +168,17 @@ func (s *Store) ApplicationBackends(ctx context.Context, tenantID, identityID st
 			LEFT JOIN deployment_target_revisions r ON r.tenant_id=i.tenant_id AND r.target_id=(b.item->>'target_id')::uuid AND r.revision_id=b.item->>'revision'
 			LEFT JOIN deployment_targets d ON d.tenant_id=i.tenant_id AND d.id=r.target_id
 			WHERE i.tenant_id=$1 AND i.id=$2 ORDER BY b.n`, tenantID, identityID)
-		if err != nil {
-			return err
+	if err != nil {
+		return ApplicationBackendReview{}, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var member ApplicationBackend
+		if err := rows.Scan(&review.ReviewID, &review.ReviewedAt, &member.TargetID, &member.Revision, &member.Name, &member.Address, &member.Current); err != nil {
+			return ApplicationBackendReview{}, nil, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var member ApplicationBackend
-			if err := rows.Scan(&review.ReviewID, &review.ReviewedAt, &member.TargetID, &member.Revision, &member.Name, &member.Address, &member.Current); err != nil {
-				return err
-			}
-			review.Backends = append(review.Backends, member.BackendRevision)
-			members = append(members, member)
-		}
-		return rows.Err()
-	})
-	return review, members, err
+		review.Backends = append(review.Backends, member.BackendRevision)
+		members = append(members, member)
+	}
+	return review, members, rows.Err()
 }

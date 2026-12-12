@@ -230,7 +230,7 @@ not this file.
 | `internal/api/notifications.go:1006` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/notifications.go:1399` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/notifications_helpers_test.go:100` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/api/openapi.go:294` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/api/openapi.go:297` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/secret_reference_scope_test.go:27` | fabricated invalid reference fixture, no credential value (CWE-798) |
 | `internal/api/secret_scan_hooks_od3_test.go:26` | fabricated fixture signing token (CWE-798) |
 | `internal/api/secret_scan_known_decoy_test.go:18` | fabricated decoy fixture; no value is real (CWE-798) |
@@ -1727,8 +1727,8 @@ not this file.
 | `internal/store/endpoint_recovery_check.go:103` | positive by constraint (CWE-190) |
 | `internal/store/endpoint_recovery_check.go:146` | a projected event sequence (CWE-190) |
 | `internal/store/endpoint_verification.go:182` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/endpoint_verification.go:260` | non-negative by construction (CWE-190) |
-| `internal/store/endpoint_verification.go:304` | constrained positive database sequence (CWE-190) |
+| `internal/store/endpoint_verification.go:269` | non-negative by construction (CWE-190) |
+| `internal/store/endpoint_verification.go:311` | constrained positive database sequence (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:95` | JetStream sequence fits positive bigint (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:234` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:275` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |

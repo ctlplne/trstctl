@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -79,7 +78,7 @@ func compareSignedExports(catalogPath, keyPath string, paths []string) (offlineC
 		return out, fmt.Errorf("read catalog: %w", err)
 	}
 	var catalog cbom.ApplicationCatalog
-	if err := decodeCatalog(raw, &catalog); err != nil {
+	if err := cbom.DecodeApplicationCatalog(raw, &catalog); err != nil {
 		return out, fmt.Errorf("invalid catalog: %w", err)
 	}
 	out.CatalogSHA256 = "sha256:" + crypto.SHA256Hex(raw)
@@ -110,51 +109,6 @@ func compareSignedExports(catalogPath, keyPath string, paths []string) (offlineC
 	}
 	out.CatalogComparison, err = cbom.CompareApplication(time.Now().UTC(), catalog, readings)
 	return out, err
-}
-
-// Canonicalization refuses repeated fields and additional documents.
-// Go also accepts case-insensitive aliases for struct fields. Restrict the
-// spelling of catalog keys before decoding to avoid a second "COMPLETE".
-func decodeCatalog(raw []byte, dst *cbom.ApplicationCatalog) error {
-	if _, err := jose.Canonicalize(raw); err != nil {
-		return err
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	var tree any
-	if err := json.Unmarshal(raw, &tree); err != nil {
-		return err
-	}
-	if !catalogKeyNames(tree) {
-		return errors.New("use lowercase catalog field names")
-	}
-	return nil
-}
-
-func catalogKeyNames(node any) bool {
-	switch value := node.(type) {
-	case []any:
-		for _, item := range value {
-			if !catalogKeyNames(item) {
-				return false
-			}
-		}
-	case map[string]any:
-		for key, item := range value {
-			for _, ch := range key {
-				if ch != '_' && (ch < 'a' || ch > 'z') {
-					return false
-				}
-			}
-			if !catalogKeyNames(item) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func readApplicationEvidence(doc []byte) (cbom.ApplicationReading, error) {

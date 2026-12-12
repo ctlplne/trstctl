@@ -1,0 +1,309 @@
+import { useId, useState } from "react";
+import { Link } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { useTranslation } from "@/i18n/I18nProvider";
+import { api, type ApplicationEstate, type ApplicationEstateIdentity, type ApplicationCatalogComparison } from "@/lib/api";
+import { useApiQuery } from "@/lib/query";
+
+const reasons = {
+  catalog_stale: "posture.estate.catalog_stale",
+  catalog_incomplete: "posture.estate.catalog_incomplete",
+  missing_identity: "posture.estate.missing_identity",
+  unexpected_identity: "posture.estate.unexpected_identity",
+  identity_inactive: "posture.estate.identity_inactive",
+  owner_unknown: "posture.estate.owner_unknown",
+  owner_changed: "posture.estate.owner_changed",
+  scope_changed: "posture.estate.scope_changed",
+  review_unconfirmed: "posture.estate.review_unconfirmed",
+  stale_export: "posture.estate.stale_export",
+  targets_unknown: "posture.estate.targets_unknown",
+  different_direction: "posture.estate.different_direction",
+  no_active_certificate: "posture.estate.no_active_certificate",
+  predecessor_unconfirmed: "posture.estate.predecessor_unconfirmed",
+  certificate_unconfirmed: "posture.estate.certificate_unconfirmed",
+  certificate_expired: "posture.estate.certificate_expired",
+  delivery_unconfirmed: "posture.estate.delivery_unconfirmed",
+  identities_unknown: "posture.estate.identities_unknown",
+  duplicate_target: "posture.estate.duplicate_target",
+  missing_target: "posture.estate.missing_target",
+  unexpected_target: "posture.estate.unexpected_target",
+  review_incomplete: "posture.estate.review_incomplete",
+  verified: "identities.backends.success",
+  previous: "identities.backends.previous",
+  missing: "identities.backends.waiting",
+  stale: "identities.backends.stale",
+  unreachable: "identities.backends.unreachable",
+  different: "identities.backends.different",
+  unconfirmed: "identities.backends.proof",
+  superseded: "identities.backends.superseded",
+  address_changed: "identities.backends.wrongAddress",
+  revision_changed: "identities.backends.changed",
+  invalid: "identities.backends.invalid",
+  conflict: "identities.backends.conflict",
+} as const;
+
+function reasonLabel(key: string) {
+  return Object.prototype.hasOwnProperty.call(reasons, key) ? reasons[key as keyof typeof reasons] : "posture.estate.failure";
+}
+
+function stateLabel(state: string) {
+  if (state === "verified") return "posture.estate.replaced";
+  if (state === "rolled_back") return "posture.estate.recovered";
+  return state === "open" ? "posture.estate.open" : "posture.estate.unverified";
+}
+
+function download(result: ApplicationEstate) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "trstctl-application-comparison.json";
+    a.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function Coverage({ value }: { value: ApplicationCatalogComparison }) {
+  const { t } = useTranslation();
+  const total = value.expected_services;
+  const counts = { count: value.covered_services, total: typeof total === "number" ? total : 0 };
+  return (
+    <div className="grid gap-3">
+      <div className="rounded-control bg-muted p-3">
+        <p className="font-semibold">{t(stateLabel(value.state))}</p>
+        <p>
+          {typeof total === "number"
+            ? t(value.state === "rolled_back" ? "posture.estate.restored" : "posture.estate.verified", counts)
+            : t("posture.estate.unknown")}
+        </p>
+        <p className="break-all text-caption text-muted-foreground">{t("posture.estate.revision", { source: value.source, revision: value.revision })}</p>
+      </div>
+      {value.gaps.length > 0 && (
+        <div>
+          <h4 className="font-semibold">{t("posture.estate.gapTitle")}</h4>
+          <ul className="max-h-72 divide-y divide-border overflow-auto">
+            {value.gaps.map((g, index) => (
+              <li key={index} className="grid gap-1 py-2 wrap-anywhere">
+                {g.service && (
+                  <span className="font-medium">
+                    {g.service} · {g.environment}
+                  </span>
+                )}
+                <span>{t(reasonLabel(g.reason))}</span>
+                {g.identity_id && <code className="text-caption">{g.identity_id}</code>}
+                {g.target_id && <code className="text-caption">{g.target_id}</code>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <details>
+        <summary className="cursor-pointer font-medium">{t("posture.estate.services")}</summary>
+        <ul className="max-h-80 divide-y divide-border overflow-auto">
+          {value.services.map((s, i) => (
+            <li key={i} className="grid gap-1 py-2 wrap-anywhere">
+              <span className="font-medium">
+                {s.service} · {s.environment}
+              </span>
+              <span>
+                {t(stateLabel(s.state))} · {t("posture.estate.progress", { count: s.verified_targets, total: s.expected_targets })}
+              </span>
+              {s.business_impact && <span>{s.business_impact}</span>}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+function CertificateEvidence({ item }: { item: ApplicationEstateIdentity }) {
+  const { t, formatDateTime } = useTranslation();
+  const current = item.current;
+  const check = item.backend_verification;
+  return (
+    <li className="grid gap-2 py-3 wrap-anywhere">
+      <Link className="font-semibold text-primary underline" to={"/identities?identity=" + encodeURIComponent(item.identity_id)}>
+        {item.name}
+      </Link>
+      <p>
+        {t("posture.estate.linked", {
+          service: item.owner.service || t("posture.estate.noService"),
+          environment: item.owner.environment || t("posture.estate.noEnvironment"),
+          owner: item.owner_name,
+        })}
+      </p>
+      {current ? (
+        <div className="grid gap-1">
+          {current.evidence !== "verified_leaf" && <span>{t("posture.estate.unknownLeaf")}</span>}
+          {current.issuer && <span>{t("posture.estate.issuer", { name: current.issuer })}</span>}
+          {current.algorithm && current.not_after && (
+            <span>{t("posture.estate.issued", { algorithm: current.algorithm, date: formatDateTime(current.not_after) })}</span>
+          )}
+          {current.assessment?.out_of_policy && <span className="font-medium">{t("posture.estate.bad")}</span>}
+          {current.assessment?.quantum_vulnerable && <span>{t("posture.estate.pqc")}</span>}
+          <span>{t("posture.estate.current")}</span>
+          <code className="break-all text-caption">{current.fingerprint}</code>
+          {item.predecessor && (
+            <>
+              <span>{t("posture.estate.before")}</span>
+              <code className="break-all text-caption">{item.predecessor.fingerprint}</code>
+            </>
+          )}
+        </div>
+      ) : (
+        <p>{t("posture.estate.waitingForLeaf")}</p>
+      )}
+      {check ? (
+        <details>
+          <summary className="cursor-pointer font-medium">
+            {t("posture.estate.progress", { count: check.verified, total: check.expected })} · {t(stateLabel(check.state))}
+          </summary>
+          {check.fingerprint && (
+            <p className="py-1">
+              {t("posture.estate.expected")} <code className="break-all text-caption">{check.fingerprint}</code>
+            </p>
+          )}
+          <ul className="divide-y divide-border">
+            {check.backends.map((b) => (
+              <li key={b.target_id} className="grid gap-1 py-2">
+                <span className="font-medium">{b.name || b.target_id}</span>
+                <span>{b.address}</span>
+                <span>{t(reasonLabel(b.state))}</span>
+                {b.checked_at && <span>{t("posture.estate.reading", { time: formatDateTime(b.checked_at) })}</span>}
+                {b.observed_fingerprint && (
+                  <>
+                    <span>{t("posture.estate.observed")}</span>
+                    <code className="break-all text-caption">{b.observed_fingerprint}</code>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : (
+        <p>{t("posture.estate.unknownMembers")}</p>
+      )}
+    </li>
+  );
+}
+
+type Selection = { id: string; file?: File; version: number };
+function Evidence({ selection }: { selection: Selection }) {
+  const { t, formatDateTime } = useTranslation();
+  const key = useId();
+  const result = useApiQuery<ApplicationEstate>(
+    ["application-estate", key, selection.version],
+    async ({ signal }) => {
+      if (!selection.file) return api.getApplicationEstate(selection.id, signal);
+      const raw = await selection.file.text();
+      return api.compareApplicationEstate(raw, signal);
+    },
+    { gcTime: 0, retry: false },
+  );
+  const data = result.data;
+  if (result.loading) return <p role="status">{t("posture.estate.waiting")}</p>;
+  return (
+    <div className="grid gap-3 border-t border-border pt-3">
+      {result.error || !data || (selection.file && !data.comparison) ? (
+        <p role="alert">{t("posture.estate.failed")}</p>
+      ) : (
+        <>
+          <p className="font-medium wrap-anywhere">{t("posture.estate.scope", { app: data.application_id, time: formatDateTime(data.as_of) })}</p>
+          {data.comparison ? <Coverage value={data.comparison} /> : <p>{t("posture.estate.unknown")}</p>}
+          <h4 className="font-semibold">{t("posture.estate.identities")}</h4>
+          {data.identities.length === 0 ? (
+            <p>{t("posture.estate.empty")}</p>
+          ) : (
+            <ul className="max-h-96 divide-y divide-border overflow-auto">
+              {data.identities.map((item) => (
+                <CertificateEvidence key={item.identity_id} item={item} />
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={result.fetching} onClick={result.refetch}>
+          {t("posture.estate.refresh")}
+        </Button>
+        {data?.comparison && !result.error && (
+          <Button type="button" size="sm" variant="outline" disabled={result.fetching} onClick={() => download(data)}>
+            {t("posture.estate.download")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ApplicationEstatePanel({ initialID = "" }: { initialID?: string }) {
+  const { t } = useTranslation();
+  const [id, setID] = useState(initialID);
+  const [file, setFile] = useState<File>();
+  const [selection, setSelection] = useState<Selection | null>(initialID ? { id: initialID, version: 0 } : null);
+  const start = (file?: File) => setSelection((previous) => ({ file, id: id.trim(), version: (previous?.version ?? 0) + 1 }));
+  return (
+    <section className="grid gap-3 rounded-panel border border-border bg-card p-4 text-sm" aria-labelledby="estate-heading">
+      <div>
+        <h3 className="font-semibold" id="estate-heading">
+          {t("posture.estate.title")}
+        </h3>
+        <p className="mt-1 max-w-3xl text-muted-foreground">{t("posture.estate.intro")}</p>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (id.trim()) start();
+          }}
+        >
+          <Field label={t("posture.estate.id")} controlId="estate-app">
+            {(control) => (
+              <Input
+                {...control}
+                value={id}
+                onChange={(e) => {
+                  setID(e.target.value);
+                  setSelection(null);
+                }}
+              />
+            )}
+          </Field>
+          <Button size="sm" type="submit" disabled={!id.trim()}>
+            {t("posture.estate.lookup")}
+          </Button>
+        </form>
+        <div className="flex min-w-0 flex-wrap items-end gap-2">
+          <Field label={t("posture.estate.file")} controlId="estate-file">
+            {(control) => (
+              <Input
+                {...control}
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => {
+                  setFile(e.target.files?.[0]);
+                  setSelection(null);
+                }}
+              />
+            )}
+          </Field>
+          <Button type="button" size="sm" variant="outline" disabled={!file} onClick={() => start(file)}>
+            {t("posture.estate.compare")}
+          </Button>
+        </div>
+      </div>
+      <p className="text-caption text-muted-foreground">
+        {t("posture.estate.limits")}{" "}
+        <a href="https://github.com/ctlplne/trstctl/blob/main/docs/features/lifecycle-and-pqc.md#application-coverage" className="text-primary underline">
+          {t("posture.estate.guide")}
+        </a>
+      </p>
+      {selection && (selection.file && selection.file.size > 1048576 ? <p role="alert">{t("posture.estate.size")}</p> : <Evidence selection={selection} />)}
+    </section>
+  );
+}

@@ -709,6 +709,43 @@ An unlisted library, build, client or backend remains unassessed. The
 signatures cover the record as exported. They cannot establish that the
 listener still serves the same leaf today.
 
+#### Application coverage
+
+Open the cryptography inventory in **Posture** and find the application ID
+recorded on its owners. You can also open the application from a certificate's
+identity page. You will see the linked services, environments, owners, current
+and previous certificates and the last readings from each reviewed listener.
+This view cannot tell whether a service is missing from inventory.
+
+To check for omissions, choose a service catalog from an independent source
+and select **Compare catalog**. The JSON format follows below. A service that
+should exist but has no matching identity stays open. A new certificate that
+was absent from the approved list also keeps the change open. A failed refresh
+clears the displayed result. Download the comparison to retain the evidence
+you saw. The live comparison is unsigned. For independent verification, keep
+the original catalog, signed exports and the audit keys you previously trusted.
+
+```sh
+trstctl-cli cbom application --application-id commerce
+trstctl-cli cbom compare-live -f change.json
+```
+
+`GET /api/v1/cbom/application?application_id=commerce` matches the exact
+application ID on owners of certificate identities in your tenant. It returns
+no coverage total. `POST /api/v1/cbom/application/compare` accepts a version 1
+catalog for the same tenant. It reads one database snapshot and returns
+`comparison.state`, per-service results, gaps and the SHA-256 digest of the
+submitted JSON bytes. Both operations require read access to risk, identities,
+owners, certificates and connectors. Neither saves the catalog, contacts a
+listener on demand, changes approvals or closes tickets. Refresh to evaluate
+the latest collected readings. Check the comparison state even on HTTP 200.
+
+The live comparison accepts up to 1 MiB of JSON, 250 services, 250 certificate
+identities, 100 listeners per identity and 1,500 listener bindings in total.
+An invalid or oversized catalog is rejected. If the observed application
+exceeds the identity or listener limits, the request returns HTTP 422 without
+a partial count. Use the offline command below for larger catalogs.
+
 **Compare a whole rollout offline.** A service can have multiple certificates,
 each on several listeners. Start with an independent list from the application
 owner, deployment registry or change record. A missing service must stay on

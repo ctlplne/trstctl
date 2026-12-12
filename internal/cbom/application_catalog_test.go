@@ -78,6 +78,8 @@ func TestApplicationCatalogCannotCloseOnInsufficientEvidence(t *testing.T) {
 		change func(*ApplicationCatalog, []ApplicationReading)
 	}{
 		{"owner transfer", func(_ *ApplicationCatalog, r []ApplicationReading) { r[0].Owner.ID = "new" }},
+		{"retired identity", func(_ *ApplicationCatalog, r []ApplicationReading) { r[0].Status = "retired" }},
+		{"revoked identity", func(_ *ApplicationCatalog, r []ApplicationReading) { r[0].Status = "revoked" }},
 		{"missing owner", func(_ *ApplicationCatalog, r []ApplicationReading) { r[0].Owner = nil }},
 		{"different delivery", func(_ *ApplicationCatalog, r []ApplicationReading) {
 			r[0].Destination.Fingerprint = r[0].Predecessor.Fingerprint

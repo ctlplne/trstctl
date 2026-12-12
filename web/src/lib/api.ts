@@ -228,6 +228,9 @@ import type {
   CBOMImport,
   CBOMInventory,
   CBOMCycloneDXExport,
+  ApplicationEstate,
+  ApplicationEstateIdentity,
+  ApplicationCatalogComparison,
   CBOMMigrationProgress,
   CBOMScan,
   CBOMScanPreview,
@@ -1479,6 +1482,9 @@ export type {
   CBOMImport,
   CBOMInventory,
   CBOMCycloneDXExport,
+  ApplicationEstate,
+  ApplicationEstateIdentity,
+  ApplicationCatalogComparison,
   CBOMMigrationProgress,
   CBOMScan,
   CBOMScanPreview,
@@ -3094,6 +3100,8 @@ export interface Api {
   listCBOMAssets(certificateCursor?: string): Promise<CBOMInventory>;
   /** X6-L4: import a CycloneDX CBOM file exactly as it is (its bytes are its identity). */
   importCBOM(source: string, document: string, idempotencyKey?: string): Promise<CBOMImport>;
+  getApplicationEstate(applicationID: string, signal?: AbortSignal): Promise<ApplicationEstate>;
+  compareApplicationEstate(catalogJSON: string, signal?: AbortSignal): Promise<ApplicationEstate>;
   exportCBOMCycloneDX(): Promise<CBOMCycloneDXExport>;
   previewCBOMScan(input: CBOMScanRequest): Promise<CBOMScanPreview>;
   startCBOMScan(input: CBOMScanRequest): Promise<CBOMScan>;
@@ -4393,6 +4401,16 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
       body: document,
+    }),
+  getApplicationEstate: (applicationID, signal) =>
+    req<ApplicationEstate>("/api/v1/cbom/application?application_id=" + encodeURIComponent(applicationID), { signal }),
+  // Send the original JSON. Re-encoding in the browser would silently collapse repeated fields.
+  compareApplicationEstate: (catalogJSON, signal) =>
+    req<ApplicationEstate>("/api/v1/cbom/application/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: catalogJSON,
+      signal,
     }),
   exportCBOMCycloneDX: () => req<CBOMCycloneDXExport>("/api/v1/cbom/export/cyclonedx"),
   previewCBOMScan: (input) => postRead<CBOMScanPreview>("/api/v1/cbom/scans/preview", input),

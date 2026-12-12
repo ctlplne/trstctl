@@ -8101,6 +8101,596 @@
         ],
         "type": "object"
       },
+      "ApplicationCatalog": {
+        "properties": {
+          "application_id": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "services": {
+            "items": {
+              "properties": {
+                "business_impact": {
+                  "type": "string"
+                },
+                "certificates": {
+                  "items": {
+                    "properties": {
+                      "direction": {
+                        "enum": [
+                          "replace",
+                          "rollback"
+                        ],
+                        "type": "string"
+                      },
+                      "fingerprint": {
+                        "type": "string"
+                      },
+                      "identity_id": {
+                        "type": "string"
+                      },
+                      "review_id": {
+                        "type": "string"
+                      },
+                      "targets": {
+                        "items": {
+                          "properties": {
+                            "revision": {
+                              "type": "string"
+                            },
+                            "target_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target_id",
+                            "revision"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 100,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "identity_id",
+                      "direction"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 250,
+                  "type": "array"
+                },
+                "environment": {
+                  "type": "string"
+                },
+                "owner_id": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "environment"
+              ],
+              "type": "object"
+            },
+            "maxItems": 250,
+            "type": "array"
+          },
+          "source": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "valid_until": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "tenant_id",
+          "application_id",
+          "source",
+          "revision",
+          "observed_at",
+          "valid_until",
+          "complete",
+          "services"
+        ],
+        "type": "object"
+      },
+      "ApplicationCatalogComparison": {
+        "properties": {
+          "application_id": {
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "covered_services": {
+            "type": "integer"
+          },
+          "expected_services": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gaps": {
+            "items": {
+              "properties": {
+                "environment": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "services": {
+            "items": {
+              "properties": {
+                "business_impact": {
+                  "type": "string"
+                },
+                "environment": {
+                  "type": "string"
+                },
+                "expected_targets": {
+                  "type": "integer"
+                },
+                "owner_id": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "verified_targets": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "service",
+                "environment",
+                "owner_id",
+                "state",
+                "expected_targets",
+                "verified_targets"
+              ],
+              "type": "object"
+            },
+            "maxItems": 250,
+            "type": "array"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "application_id",
+          "source",
+          "revision",
+          "as_of",
+          "state",
+          "expected_services",
+          "covered_services",
+          "services",
+          "gaps"
+        ],
+        "type": "object"
+      },
+      "ApplicationEstate": {
+        "properties": {
+          "application_id": {
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "catalog_sha256": {
+            "type": "string"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/ApplicationCatalogComparison"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationEstateIdentity"
+            },
+            "maxItems": 250,
+            "type": "array"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "application_id",
+          "as_of",
+          "identities"
+        ],
+        "type": "object"
+      },
+      "ApplicationEstateIdentity": {
+        "properties": {
+          "backend_verification": {
+            "properties": {
+              "as_of": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "backends": {
+                "items": {
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "checked_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "evidence_digest": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "next_action": {
+                      "type": "string"
+                    },
+                    "observed_fingerprint": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "revision_changed": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "target_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "target_id",
+                    "name",
+                    "address",
+                    "revision",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "direction": {
+                "type": "string"
+              },
+              "expected": {
+                "type": "integer"
+              },
+              "fingerprint": {
+                "type": "string"
+              },
+              "previous": {
+                "type": "string"
+              },
+              "review_id": {
+                "type": "string"
+              },
+              "started_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "verified": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "review_id",
+              "started_at",
+              "as_of",
+              "direction",
+              "state",
+              "verified",
+              "expected",
+              "backends"
+            ],
+            "type": "object"
+          },
+          "current": {
+            "properties": {
+              "algorithm": {
+                "type": "string"
+              },
+              "assessment": {
+                "properties": {
+                  "out_of_policy": {
+                    "type": "boolean"
+                  },
+                  "quantum_vulnerable": {
+                    "type": "boolean"
+                  },
+                  "reasons": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "strength": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "strength",
+                  "quantum_vulnerable",
+                  "out_of_policy"
+                ],
+                "type": "object"
+              },
+              "bits": {
+                "type": "integer"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "fingerprint": {
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "key_id": {
+                "type": "string"
+              },
+              "not_after": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "fingerprint",
+              "status",
+              "evidence"
+            ],
+            "type": "object"
+          },
+          "destination": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "last_delivery_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "last_delivery_fingerprint": {
+                "type": "string"
+              },
+              "last_delivery_status": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "target_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target_id",
+              "revision",
+              "enabled",
+              "last_delivery_fingerprint",
+              "last_delivery_status",
+              "last_delivery_at"
+            ],
+            "type": "object"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "properties": {
+              "application": {
+                "type": "string"
+              },
+              "environment": {
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "service": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "application",
+              "service",
+              "environment"
+            ],
+            "type": "object"
+          },
+          "owner_name": {
+            "type": "string"
+          },
+          "predecessor": {
+            "properties": {
+              "algorithm": {
+                "type": "string"
+              },
+              "assessment": {
+                "properties": {
+                  "out_of_policy": {
+                    "type": "boolean"
+                  },
+                  "quantum_vulnerable": {
+                    "type": "boolean"
+                  },
+                  "reasons": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "strength": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "strength",
+                  "quantum_vulnerable",
+                  "out_of_policy"
+                ],
+                "type": "object"
+              },
+              "bits": {
+                "type": "integer"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "fingerprint": {
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "key_id": {
+                "type": "string"
+              },
+              "not_after": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "fingerprint",
+              "status",
+              "evidence"
+            ],
+            "type": "object"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "tenant_id",
+          "identity_id",
+          "name",
+          "status",
+          "generated_at",
+          "owner",
+          "owner_name"
+        ],
+        "type": "object"
+      },
       "Approval": {
         "properties": {
           "action": {
@@ -83557,6 +84147,122 @@
         ],
         "summary": "List the current caller's sanitized product capability, runtime, and RBAC posture",
         "x-trstctl-permission": "capabilities:read"
+      }
+    },
+    "/api/v1/cbom/application": {
+      "get": {
+        "operationId": "getApplicationEstate",
+        "parameters": [
+          {
+            "description": "Exact application ID recorded on the owner",
+            "in": "query",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationEstate"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read the certificate identities and listener evidence assigned to one application by its owners",
+        "x-trstctl-permission": "risk:read"
+      }
+    },
+    "/api/v1/cbom/application/compare": {
+      "post": {
+        "operationId": "compareApplicationEstate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationCatalog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationEstate"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Compare an independent application catalog with a current inventory snapshot without changing membership",
+        "x-trstctl-permission": "risk:read",
+        "x-trstctl-read-only": true
       }
     },
     "/api/v1/cbom/assets": {

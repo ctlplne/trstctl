@@ -58,7 +58,16 @@ func (s *Store) IdentityInventoryEvidence(ctx context.Context, tenantID string, 
 		return out, nil
 	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
+		var err error
+		out, err = identityInventoryEvidenceTx(ctx, tx, tenantID, ids)
+		return err
+	})
+	return out, err
+}
+
+func identityInventoryEvidenceTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string) (map[string]InventoryEvidence, error) {
+	out := map[string]InventoryEvidence{}
+	rows, err := tx.Query(ctx, `
 			SELECT DISTINCT ON (r.identity_id)
 			       r.identity_id::text, r.fingerprint, r.status, r.reason, r.updated_at,
 			       coalesce(c.status = 'active', false),
@@ -78,23 +87,21 @@ func (s *Store) IdentityInventoryEvidence(ctx context.Context, tenantID string, 
 			   AND ((r.destination IN ('connector.deploy', 'endpoint.renew') AND r.status IN ('delivered', 'verified'))
 			     OR (r.destination = 'connector.rollback' AND r.status = 'rolled_back'))
 			 ORDER BY r.identity_id, r.updated_at DESC, r.id DESC`, tenantID, ids)
-		if err != nil {
-			return err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			id string
+			e  InventoryEvidence
+		)
+		if err := rows.Scan(&id, &e.Fingerprint, &e.ReceiptStatus, &e.ReceiptReason, &e.DeliveredAt, &e.Active, &e.ObservedVantage, &e.ObservedAt); err != nil {
+			return nil, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				id string
-				e  InventoryEvidence
-			)
-			if err := rows.Scan(&id, &e.Fingerprint, &e.ReceiptStatus, &e.ReceiptReason, &e.DeliveredAt, &e.Active, &e.ObservedVantage, &e.ObservedAt); err != nil {
-				return err
-			}
-			out[id] = e
-		}
-		return rows.Err()
-	})
-	return out, err
+		out[id] = e
+	}
+	return out, rows.Err()
 }
 
 // IdentityApprovals lists an identity's newest operation approvals, any

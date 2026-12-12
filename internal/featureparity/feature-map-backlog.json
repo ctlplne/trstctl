@@ -3246,6 +3246,10 @@
             "source_backend": [
                 "internal/cbom",
                 "internal/api/cbom.go",
+                "internal/api/application_estate.go",
+                "internal/store/application_estate.go",
+                "/api/v1/cbom/application",
+                "/api/v1/cbom/application/compare",
                 "internal/api/pqc_migration_campaign.go",
                 "internal/server/cbom.go",
                 "internal/store/cryptoasset.go",
@@ -3255,12 +3259,15 @@
             "source_frontend": [
                 "web/src/pages/Posture.tsx",
                 "web/src/pages/posture/CBOMScanWorkflow.tsx",
+                "web/src/pages/posture/ApplicationEstate.tsx",
                 "web/src/pages/posture/PQCCampaigns.tsx"
             ],
             "status": "closed",
             "notes": "Closed by route-level feature-map evidence. Test evidence: web/src/__tests__/feature_coverage.test.tsx renders all 78 backlog rows, all 16 domains, non-certificate disclosure rows, and focused search; web/src/__tests__/auth_and_dashboards.test.tsx proves the customer shell redirects removed internal routes without exposing token storage. Verification evidence: npm --prefix web run typecheck, npm --prefix web run test, npm --prefix web run build, and git diff --check passed after implementation.",
             "api_surface": [
                 "previewCBOMScan",
+                "getApplicationEstate",
+                "compareApplicationEstate",
                 "startCBOMScan",
                 "listCBOMAssets",
                 "exportCBOMCycloneDX",
@@ -3285,6 +3292,8 @@
                 "cbom export-cyclonedx",
                 "cbom verify-cyclonedx",
                 "cbom compare-application",
+                "cbom application",
+                "cbom compare-live",
                 "cbom import",
                 "cbom scan-source",
                 "cbom scan-image",

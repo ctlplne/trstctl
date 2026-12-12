@@ -74,17 +74,21 @@ func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID,
 func (s *Store) LatestActiveIdentityCertificate(ctx context.Context, tenantID, identityID string) (Certificate, bool, error) {
 	var c Certificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
-			return err
-		}
-		return scanCertificate(tx.QueryRow(ctx, `SELECT `+certificateColumns+` FROM certificates
-            WHERE tenant_id=$1 AND status='active' AND `+identityRevocationBinding+`
-            ORDER BY created_at DESC,id DESC LIMIT 1`, tenantID, identityID), &c)
+		return activeIdentityCertificateTx(ctx, tx, tenantID, identityID, &c)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Certificate{}, false, nil
 	}
 	return c, err == nil, err
+}
+
+func activeIdentityCertificateTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string, c *Certificate) error {
+	if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
+		return err
+	}
+	return scanCertificate(tx.QueryRow(ctx, `SELECT `+certificateColumns+` FROM certificates
+            WHERE tenant_id=$1 AND status='active' AND `+identityRevocationBinding+`
+            ORDER BY created_at DESC,id DESC LIMIT 1`, tenantID, identityID), c)
 }
 
 // IdentityRevocationCertificates follows exact issuance or delivery evidence.

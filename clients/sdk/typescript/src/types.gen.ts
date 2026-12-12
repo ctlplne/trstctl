@@ -3590,6 +3590,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cbom/application": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the certificate identities and listener evidence assigned to one application by its owners */
+        get: operations["getApplicationEstate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cbom/application/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare an independent application catalog with a current inventory snapshot without changing membership */
+        post: operations["compareApplicationEstate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cbom/assets": {
         parameters: {
             query?: never;
@@ -14948,6 +14982,170 @@ export interface components {
                 target_id: string;
             }[];
             previous_review_id?: string;
+        };
+        ApplicationCatalog: {
+            application_id: string;
+            complete: boolean;
+            /** Format: date-time */
+            observed_at: string;
+            revision: string;
+            services: {
+                business_impact?: string;
+                certificates?: {
+                    /** @enum {string} */
+                    direction: "replace" | "rollback";
+                    fingerprint?: string;
+                    identity_id: string;
+                    review_id?: string;
+                    targets?: {
+                        revision: string;
+                        target_id: string;
+                    }[];
+                }[];
+                environment: string;
+                owner_id?: string;
+                service: string;
+            }[];
+            source: string;
+            /** Format: uuid */
+            tenant_id: string;
+            /** Format: date-time */
+            valid_until: string;
+            version: number;
+        };
+        ApplicationCatalogComparison: {
+            application_id: string;
+            /** Format: date-time */
+            as_of: string;
+            covered_services: number;
+            expected_services: number | null;
+            gaps: {
+                environment?: string;
+                identity_id?: string;
+                reason: string;
+                service?: string;
+                target_id?: string;
+            }[];
+            revision: string;
+            services: {
+                business_impact?: string;
+                environment: string;
+                expected_targets: number;
+                owner_id: string;
+                service: string;
+                state: string;
+                verified_targets: number;
+            }[];
+            source: string;
+            state: string;
+            /** Format: uuid */
+            tenant_id: string;
+        };
+        ApplicationEstate: {
+            application_id: string;
+            /** Format: date-time */
+            as_of: string;
+            catalog_sha256?: string;
+            comparison?: components["schemas"]["ApplicationCatalogComparison"];
+            identities: components["schemas"]["ApplicationEstateIdentity"][];
+            /** Format: uuid */
+            tenant_id: string;
+        };
+        ApplicationEstateIdentity: {
+            backend_verification?: {
+                /** Format: date-time */
+                as_of: string;
+                backends: {
+                    address: string;
+                    agent?: string;
+                    /** Format: date-time */
+                    checked_at?: string;
+                    evidence_digest?: string;
+                    name: string;
+                    next_action?: string;
+                    observed_fingerprint?: string;
+                    revision: string;
+                    revision_changed?: boolean;
+                    state: string;
+                    /** Format: uuid */
+                    target_id: string;
+                }[];
+                direction: string;
+                expected: number;
+                fingerprint?: string;
+                previous?: string;
+                review_id: string;
+                /** Format: date-time */
+                started_at: string;
+                state: string;
+                verified: number;
+            };
+            current?: {
+                algorithm?: string;
+                assessment?: {
+                    out_of_policy: boolean;
+                    quantum_vulnerable: boolean;
+                    reasons?: string[];
+                    strength: string;
+                };
+                bits?: number;
+                evidence: string;
+                fingerprint: string;
+                /** Format: uuid */
+                id: string;
+                issuer?: string;
+                key_id?: string;
+                /** Format: date-time */
+                not_after?: string;
+                status: string;
+                subject?: string;
+            };
+            destination?: {
+                enabled: boolean;
+                /** Format: date-time */
+                last_delivery_at: string;
+                last_delivery_fingerprint: string;
+                last_delivery_status: string;
+                revision: string;
+                target_id: string;
+            };
+            /** Format: date-time */
+            generated_at: string;
+            /** Format: uuid */
+            identity_id: string;
+            name: string;
+            owner: {
+                application: string;
+                environment: string;
+                /** Format: uuid */
+                id: string;
+                service: string;
+            };
+            owner_name: string;
+            predecessor?: {
+                algorithm?: string;
+                assessment?: {
+                    out_of_policy: boolean;
+                    quantum_vulnerable: boolean;
+                    reasons?: string[];
+                    strength: string;
+                };
+                bits?: number;
+                evidence: string;
+                fingerprint: string;
+                /** Format: uuid */
+                id: string;
+                issuer?: string;
+                key_id?: string;
+                /** Format: date-time */
+                not_after?: string;
+                status: string;
+                subject?: string;
+            };
+            status: string;
+            /** Format: uuid */
+            tenant_id: string;
+            version: number;
         };
         Approval: {
             /** @enum {string} */
@@ -41938,6 +42136,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CapabilityView"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getApplicationEstate: {
+        parameters: {
+            query: {
+                /** @description Exact application ID recorded on the owner */
+                application_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationEstate"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    compareApplicationEstate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplicationCatalog"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationEstate"];
                 };
             };
             /** @description client error */

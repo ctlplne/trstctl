@@ -56,12 +56,33 @@ func (a *API) applicationVerification(ctx context.Context, tenantID, identityID,
 	if err != nil || review.ReviewID == "" {
 		return nil, err
 	}
-	change := cbom.ApplicationChange{TenantID: tenantID, ReviewID: review.ReviewID, Direction: "replace", StartedAt: review.ReviewedAt}
+	var before store.Certificate
+	if hasActive && cert.ReplacesID != nil {
+		before, err = a.store.GetCertificate(ctx, tenantID, *cert.ReplacesID)
+		if err != nil && !store.IsNotFound(err) {
+			return nil, err
+		}
+	}
 	ids := make([]string, 0, len(members))
+	for _, member := range members {
+		ids = append(ids, member.TargetID)
+	}
+	rows, err := a.store.ApplicationEndpointVerifications(ctx, tenantID, identityID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return evaluateApplication(time.Now().UTC(), tenantID, bound, review, members, cert, before, hasActive, delivery, rows), nil
+}
+
+// Use the same rollout decision for an identity export and an application snapshot.
+func evaluateApplication(now time.Time, tenantID, bound string, review store.ApplicationBackendReview, members []store.ApplicationBackend, cert, before store.Certificate, hasActive bool, delivery store.InventoryEvidence, rows []store.EndpointVerification) *cbom.ApplicationVerification {
+	if review.ReviewID == "" {
+		return nil
+	}
+	change := cbom.ApplicationChange{TenantID: tenantID, ReviewID: review.ReviewID, Direction: "replace", StartedAt: review.ReviewedAt}
 	included := bound == ""
 	for _, member := range members {
 		change.Backends = append(change.Backends, cbom.ReviewedBackend{TargetID: member.TargetID, Name: member.Name, Address: strings.TrimSpace(member.Address), Revision: member.Revision, RevisionChanged: !member.Current})
-		ids = append(ids, member.TargetID)
 		included = included || member.TargetID == bound
 	}
 	if hasActive && included {
@@ -71,10 +92,6 @@ func (a *API) applicationVerification(ctx context.Context, tenantID, identityID,
 		}
 		canRestore := false
 		if cert.ReplacesID != nil {
-			before, err := a.store.GetCertificate(ctx, tenantID, *cert.ReplacesID)
-			if err != nil && !store.IsNotFound(err) {
-				return nil, err
-			}
 			change.Previous = before.Fingerprint
 			canRestore = before.Status == "active" || before.Status == "superseded"
 		}
@@ -92,12 +109,8 @@ func (a *API) applicationVerification(ctx context.Context, tenantID, identityID,
 			}
 		}
 	}
-	rows, err := a.store.ApplicationEndpointVerifications(ctx, tenantID, identityID, ids)
-	if err != nil {
-		return nil, err
-	}
-	result := change.Evaluate(time.Now().UTC(), rows)
-	return &result, nil
+	result := change.Evaluate(now, rows)
+	return &result
 }
 
 func applicationVerificationSchema() *Schema {

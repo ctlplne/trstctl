@@ -219,8 +219,17 @@ func (s *Store) ApplicationEndpointVerifications(ctx context.Context, tenantID, 
 func (s *Store) listEndpointVerifications(ctx context.Context, tenantID string, ids []string) ([]EndpointVerification, error) {
 	var out []EndpointVerification
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT tenant_id::text, endpoint_id, address, vantage, reached, mismatch,
+		var err error
+		out, err = listEndpointVerificationsTx(ctx, tx, tenantID, ids)
+		return err
+	})
+	return out, err
+}
+
+func listEndpointVerificationsTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string) ([]EndpointVerification, error) {
+	var out []EndpointVerification
+	rows, err := tx.Query(ctx,
+		`SELECT tenant_id::text, endpoint_id, address, vantage, reached, mismatch,
 			        expected_fingerprint, observed_fingerprint, checked_sans, checked_chain,
 			        not_before, not_after, detail, evidence_digest, agent_common_name,
 			        last_checked_at, last_good_at, event_sequence,
@@ -229,40 +238,38 @@ func (s *Store) listEndpointVerifications(ctx context.Context, tenantID string, 
 			   FROM endpoint_verifications
 			  WHERE tenant_id = $1 AND ($2::text[] IS NULL OR endpoint_id=ANY($2::text[]))
 			  ORDER BY (mismatch <> '') DESC, last_good_at ASC NULLS FIRST, endpoint_id, vantage`,
-			tenantID, ids)
-		if err != nil {
-			return err
+		tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			rec                           EndpointVerification
+			notBefore, notAfter, lastGood *time.Time
+			seq                           int64
+		)
+		if err := rows.Scan(&rec.TenantID, &rec.EndpointID, &rec.Address, &rec.Vantage,
+			&rec.Reached, &rec.Mismatch, &rec.ExpectedFingerprint, &rec.ObservedFingerprint,
+			&rec.CheckedSANs, &rec.CheckedChain, &notBefore, &notAfter, &rec.Detail,
+			&rec.EvidenceDigest, &rec.AgentCommonName, &rec.LastCheckedAt, &lastGood,
+			&seq, &rec.ReplacedFingerprint, &rec.ReplacedAt, &rec.TrafficObservedAt, &rec.TrafficFindingID,
+			&rec.TrafficUnobservedSince); err != nil {
+			return nil, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				rec                           EndpointVerification
-				notBefore, notAfter, lastGood *time.Time
-				seq                           int64
-			)
-			if err := rows.Scan(&rec.TenantID, &rec.EndpointID, &rec.Address, &rec.Vantage,
-				&rec.Reached, &rec.Mismatch, &rec.ExpectedFingerprint, &rec.ObservedFingerprint,
-				&rec.CheckedSANs, &rec.CheckedChain, &notBefore, &notAfter, &rec.Detail,
-				&rec.EvidenceDigest, &rec.AgentCommonName, &rec.LastCheckedAt, &lastGood,
-				&seq, &rec.ReplacedFingerprint, &rec.ReplacedAt, &rec.TrafficObservedAt, &rec.TrafficFindingID,
-				&rec.TrafficUnobservedSince); err != nil {
-				return err
-			}
-			if notBefore != nil {
-				rec.NotBefore = *notBefore
-			}
-			if notAfter != nil {
-				rec.NotAfter = *notAfter
-			}
-			if lastGood != nil {
-				rec.LastGoodAt = *lastGood
-			}
-			rec.EventSequence = uint64(seq) // #nosec G115 -- non-negative by construction (CWE-190)
-			out = append(out, rec)
+		if notBefore != nil {
+			rec.NotBefore = *notBefore
 		}
-		return rows.Err()
-	})
-	return out, err
+		if notAfter != nil {
+			rec.NotAfter = *notAfter
+		}
+		if lastGood != nil {
+			rec.LastGoodAt = *lastGood
+		}
+		rec.EventSequence = uint64(seq) // #nosec G115 -- non-negative by construction (CWE-190)
+		out = append(out, rec)
+	}
+	return out, rows.Err()
 }
 
 // GetEndpointVerification returns one exact tenant/vantage observation. The

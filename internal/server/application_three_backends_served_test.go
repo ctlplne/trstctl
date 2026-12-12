@@ -217,6 +217,14 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		}
 		snapshot := verifyApplicationBill(t, h, tok, id, v, old.Fingerprint, next.Fingerprint)
 		checkOfflineApplication(t, catalog, pinned, snapshot, count, state)
+		estate := readEstate(t, h, tok, &catalog)
+		if len(estate.Identities) != 1 || estate.Identities[0].IdentityID != id || estate.Identities[0].Owner == nil ||
+			estate.Identities[0].Owner.ID != owner || estate.Identities[0].Current == nil || estate.Identities[0].Current.Fingerprint != next.Fingerprint ||
+			estate.Identities[0].Predecessor == nil || estate.Identities[0].Predecessor.Fingerprint != old.Fingerprint ||
+			estate.Comparison.State != state || len(estate.Comparison.Services) != 1 || estate.Comparison.Services[0].VerifiedTargets != count ||
+			estate.Identities[0].Verification == nil || estate.Identities[0].Verification.State != state {
+			t.Fatalf("application inventory and offline comparison disagree at %d/3 %s", count, state)
+		}
 		t.Logf("observed %d/%d %s, third backend %s", v.Verified, v.Expected, v.State, v.Backends[2].State)
 	}
 	backends[1].serve(after)

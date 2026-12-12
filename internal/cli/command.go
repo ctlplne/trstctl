@@ -854,6 +854,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"cbom", "scan"}, Method: "POST", Path: "/api/v1/cbom/scans", Body: bodyFile, Summary: "Run the reviewed bounded CBOM scan"},
 	{Name: []string{"cbom", "assets"}, Method: "GET", Path: "/api/v1/cbom/assets", Summary: "List CBOM assets and crypto migration posture"},
 	{Name: []string{"cbom", "export-cyclonedx"}, Method: "GET", Path: "/api/v1/cbom/export/cyclonedx", Summary: "Export the crypto inventory as a signed CycloneDX 1.6 CBOM"},
+	{Name: []string{"cbom", "application"}, Method: "GET", Path: "/api/v1/cbom/application", Query: []string{"application_id"}, RequiredQuery: []string{"application_id"}, Summary: "Inspect certificate identities, owners and listener observations for one application"},
+	{Name: []string{"cbom", "compare-live"}, Method: "POST", Path: "/api/v1/cbom/application/compare", Body: bodyFile, ReadOnly: true, Summary: "Compare a service catalog against the live application inventory without changing it"},
 	{Name: []string{"cbom", "import"}, Method: "POST", Path: "/api/v1/cbom/imports", Query: []string{"source"}, RequiredQuery: []string{"source"}, Body: bodyFile, ExampleFile: "vendor.cdx.json", Summary: "Import a CycloneDX CBOM into the crypto inventory with its source (vendor:, source: or image:); the same BOM again changes nothing"},
 	{Name: []string{"cbom", "scan-source"}, Summary: "Find a repository's RSA, ECDH and other crypto uses (Go, Java, Python) and write them as a CycloneDX CBOM to import"},
 	{Name: []string{"cbom", "scan-image"}, Summary: "Run a CBOM scanner (cbomkit-theia) on an image, directory or archive offline and write its CycloneDX CBOM to import"},

@@ -2124,6 +2124,71 @@ ApplicationBackendReviewRequest = TypedDict(
     total=False,
 )
 
+ApplicationCatalog = TypedDict(
+    'ApplicationCatalog',
+    {
+        'application_id': str,
+        'complete': bool,
+        'observed_at': str,
+        'revision': str,
+        'services': list[dict[str, Any]],
+        'source': str,
+        'tenant_id': str,
+        'valid_until': str,
+        'version': int,
+    },
+    total=False,
+)
+
+ApplicationCatalogComparison = TypedDict(
+    'ApplicationCatalogComparison',
+    {
+        'application_id': str,
+        'as_of': str,
+        'covered_services': int,
+        'expected_services': Any,
+        'gaps': list[dict[str, Any]],
+        'revision': str,
+        'services': list[dict[str, Any]],
+        'source': str,
+        'state': str,
+        'tenant_id': str,
+    },
+    total=False,
+)
+
+ApplicationEstate = TypedDict(
+    'ApplicationEstate',
+    {
+        'application_id': str,
+        'as_of': str,
+        'catalog_sha256': str,
+        'comparison': dict[str, Any],
+        'identities': list[dict[str, Any]],
+        'tenant_id': str,
+    },
+    total=False,
+)
+
+ApplicationEstateIdentity = TypedDict(
+    'ApplicationEstateIdentity',
+    {
+        'backend_verification': dict[str, Any],
+        'current': dict[str, Any],
+        'destination': dict[str, Any],
+        'generated_at': str,
+        'identity_id': str,
+        'name': str,
+        'owner': dict[str, Any],
+        'owner_name': str,
+        'predecessor': dict[str, Any],
+        'status': str,
+        'tenant_id': str,
+        'version': int,
+    },
+    total=False,
+)
+
 Approval = TypedDict(
     'Approval',
     {

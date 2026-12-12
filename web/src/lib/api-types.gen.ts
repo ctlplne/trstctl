@@ -1518,6 +1518,55 @@ export interface ApplicationBackendReviewRequest {
   previous_review_id?: string;
 }
 
+export interface ApplicationCatalog {
+  application_id: string;
+  complete: boolean;
+  observed_at: string;
+  revision: string;
+  services: ({ business_impact?: string; certificates?: ({ direction: "replace" | "rollback"; fingerprint?: string; identity_id: string; review_id?: string; targets?: { revision: string; target_id: string }[] })[]; environment: string; owner_id?: string; service: string })[];
+  source: string;
+  tenant_id: string;
+  valid_until: string;
+  version: number;
+}
+
+export interface ApplicationCatalogComparison {
+  application_id: string;
+  as_of: string;
+  covered_services: number;
+  expected_services: unknown;
+  gaps: { environment?: string; identity_id?: string; reason: string; service?: string; target_id?: string }[];
+  revision: string;
+  services: { business_impact?: string; environment: string; expected_targets: number; owner_id: string; service: string; state: string; verified_targets: number }[];
+  source: string;
+  state: string;
+  tenant_id: string;
+}
+
+export interface ApplicationEstate {
+  application_id: string;
+  as_of: string;
+  catalog_sha256?: string;
+  comparison?: ApplicationCatalogComparison;
+  identities: ApplicationEstateIdentity[];
+  tenant_id: string;
+}
+
+export interface ApplicationEstateIdentity {
+  backend_verification?: { as_of: string; backends: { address: string; agent?: string; checked_at?: string; evidence_digest?: string; name: string; next_action?: string; observed_fingerprint?: string; revision: string; revision_changed?: boolean; state: string; target_id: string }[]; direction: string; expected: number; fingerprint?: string; previous?: string; review_id: string; started_at: string; state: string; verified: number };
+  current?: { algorithm?: string; assessment?: { out_of_policy: boolean; quantum_vulnerable: boolean; reasons?: string[]; strength: string }; bits?: number; evidence: string; fingerprint: string; id: string; issuer?: string; key_id?: string; not_after?: string; status: string; subject?: string };
+  destination?: { enabled: boolean; last_delivery_at: string; last_delivery_fingerprint: string; last_delivery_status: string; revision: string; target_id: string };
+  generated_at: string;
+  identity_id: string;
+  name: string;
+  owner: { application: string; environment: string; id: string; service: string };
+  owner_name: string;
+  predecessor?: { algorithm?: string; assessment?: { out_of_policy: boolean; quantum_vulnerable: boolean; reasons?: string[]; strength: string }; bits?: number; evidence: string; fingerprint: string; id: string; issuer?: string; key_id?: string; not_after?: string; status: string; subject?: string };
+  status: string;
+  tenant_id: string;
+  version: number;
+}
+
 export interface Approval {
   action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
   approval_count: number;

@@ -24,7 +24,7 @@ func FuzzApplicationCatalogWithoutReports(f *testing.F) {
 	f.Add([]byte(`{"services":[{"targets":[]}]}`))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		var cat cbom.ApplicationCatalog
-		if decodeCatalog(raw, &cat) != nil {
+		if cbom.DecodeApplicationCatalog(raw, &cat) != nil {
 			return
 		}
 		now := time.Date(2026, 12, 12, 8, 30, 0, 0, time.UTC)

@@ -3,10 +3,14 @@
 package cbom
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
 // ApplicationCatalog is an independent service inventory for a single
@@ -48,6 +52,7 @@ type CatalogTarget struct {
 // ApplicationReading is the subset needed from a signed application bill.
 // The caller must verify each export with the separately trusted audit key.
 type ApplicationReading struct {
+	Status       string                   `json:"status,omitempty"`
 	Version      int                      `json:"version"`
 	TenantID     string                   `json:"tenant_id"`
 	IdentityID   string                   `json:"identity_id"`
@@ -109,6 +114,12 @@ type CatalogGap struct {
 }
 
 func present(s string) bool { return s != "" && s == strings.TrimSpace(s) }
+
+// Validate checks the independent scope before any live inventory reads.
+func (cat ApplicationCatalog) Validate() error {
+	_, err := cat.validate()
+	return err
+}
 
 // A change can restore a predecessor or replace it. Keep those verdicts
 // separate even when every listener is reporting the desired certificate.
@@ -231,6 +242,9 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 }
 
 func (r ApplicationReading) unavailable(now time.Time, app string, s CatalogService, c CatalogCertificate) string {
+	if r.Status == "retired" || r.Status == "revoked" {
+		return "identity_inactive"
+	}
 	if r.Owner == nil {
 		return "owner_unknown"
 	}
@@ -324,4 +338,50 @@ func compareTargets(now, catalogTime time.Time, c CatalogCertificate, v Applicat
 		gap(c.IdentityID, "", "review_incomplete")
 	}
 	return verified
+}
+
+// DecodeApplicationCatalog applies identical parsing rules online and offline.
+// Canonicalization refuses repeated fields and additional documents.
+// Go also accepts case-insensitive aliases for struct fields. Restrict the
+// spelling of catalog keys before decoding to avoid a second "COMPLETE".
+func DecodeApplicationCatalog(raw []byte, dst *ApplicationCatalog) error {
+	if _, err := jose.Canonicalize(raw); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var tree any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return err
+	}
+	if !catalogKeyNames(tree) {
+		return errors.New("use lowercase catalog field names")
+	}
+	return nil
+}
+
+func catalogKeyNames(node any) bool {
+	switch value := node.(type) {
+	case []any:
+		for _, item := range value {
+			if !catalogKeyNames(item) {
+				return false
+			}
+		}
+	case map[string]any:
+		for key, item := range value {
+			for _, ch := range key {
+				if ch != '_' && (ch < 'a' || ch > 'z') {
+					return false
+				}
+			}
+			if !catalogKeyNames(item) {
+				return false
+			}
+		}
+	}
+	return true
 }

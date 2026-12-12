@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package api
+
+import "trstctl.com/trstctl/internal/store"
+
+func applicationEstateSchemas() map[string]*Schema {
+	n := &Schema{Type: "integer"}
+	flag := &Schema{Type: "boolean"}
+	array := func(item *Schema, limit int) *Schema { return &Schema{Type: "array", Items: item, MaxItems: limit} }
+	target := object(map[string]*Schema{"target_id": str(), "revision": str()}, "target_id", "revision")
+	certificate := object(map[string]*Schema{
+		"identity_id": str(), "review_id": str(), "direction": {Type: "string", Enum: []string{"replace", "rollback"}}, "fingerprint": str(),
+		"targets": array(target, store.MaxApplicationBackends),
+	}, "identity_id", "direction")
+	service := object(map[string]*Schema{
+		"service": str(), "environment": str(), "owner_id": str(), "business_impact": str(), "certificates": array(certificate, store.MaxApplicationIdentities),
+	}, "service", "environment")
+	catalog := object(map[string]*Schema{
+		"version": n, "tenant_id": uuid(), "application_id": str(), "source": str(), "revision": str(),
+		"observed_at": timestamp(), "valid_until": timestamp(), "complete": flag, "services": array(service, store.MaxApplicationIdentities),
+	}, "version", "tenant_id", "application_id", "source", "revision", "observed_at", "valid_until", "complete", "services")
+	assessment := object(map[string]*Schema{"strength": str(), "quantum_vulnerable": flag, "out_of_policy": flag, "reasons": array(str(), 0)}, "strength", "quantum_vulnerable", "out_of_policy")
+	leaf := object(map[string]*Schema{
+		"id": uuid(), "fingerprint": str(), "status": str(), "evidence": str(), "subject": str(), "issuer": str(), "key_id": str(), "algorithm": str(), "bits": n, "not_after": timestamp(), "assessment": assessment,
+	}, "id", "fingerprint", "status", "evidence")
+	owner := object(map[string]*Schema{"id": uuid(), "application": str(), "service": str(), "environment": str()}, "id", "application", "service", "environment")
+	destination := object(map[string]*Schema{
+		"target_id": str(), "revision": str(), "enabled": flag, "last_delivery_fingerprint": str(), "last_delivery_status": str(), "last_delivery_at": timestamp(),
+	}, "target_id", "revision", "enabled", "last_delivery_fingerprint", "last_delivery_status", "last_delivery_at")
+	identity := object(map[string]*Schema{
+		"version": n, "tenant_id": uuid(), "identity_id": uuid(), "name": str(), "owner_name": str(), "status": str(), "generated_at": timestamp(),
+		"owner": owner, "current": leaf, "predecessor": leaf, "destination": destination, "backend_verification": applicationVerificationSchema(),
+	}, "version", "tenant_id", "identity_id", "name", "status", "generated_at", "owner", "owner_name")
+	coverage := object(map[string]*Schema{
+		"service": str(), "environment": str(), "owner_id": str(), "business_impact": str(), "state": str(), "expected_targets": n, "verified_targets": n,
+	}, "service", "environment", "owner_id", "state", "expected_targets", "verified_targets")
+	gap := object(map[string]*Schema{"reason": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str()}, "reason")
+	comparison := object(map[string]*Schema{
+		"tenant_id": uuid(), "application_id": str(), "source": str(), "revision": str(), "as_of": timestamp(), "state": str(),
+		"expected_services": {OneOf: []*Schema{n, {Type: "null"}}}, "covered_services": n, "services": array(coverage, store.MaxApplicationIdentities), "gaps": array(gap, 0),
+	}, "tenant_id", "application_id", "source", "revision", "as_of", "state", "expected_services", "covered_services", "services", "gaps")
+	result := object(map[string]*Schema{
+		"tenant_id": uuid(), "application_id": str(), "as_of": timestamp(), "identities": array(ref("ApplicationEstateIdentity"), store.MaxApplicationIdentities),
+		"comparison": ref("ApplicationCatalogComparison"), "catalog_sha256": str(),
+	}, "tenant_id", "application_id", "as_of", "identities")
+	return map[string]*Schema{"ApplicationCatalog": catalog, "ApplicationEstateIdentity": identity, "ApplicationCatalogComparison": comparison, "ApplicationEstate": result}
+}

@@ -1492,6 +1492,12 @@ trstctl-cli cbom preview -f cbom-scan.json
 trstctl-cli cbom scan -f cbom-scan.json
 trstctl-cli cbom assets
 
+# Look up all certificate identities whose owners name the application.
+trstctl-cli cbom application --application-id commerce
+
+# Compare a trusted service catalog with the current inventory. This reads only.
+trstctl-cli cbom compare-live -f change.json
+
 # Export the inventory as a signed CycloneDX 1.6 CBOM and verify it offline
 # against the audit evidence keys you pinned (audit verification-keys). The BOM
 # also carries its own JSF signature, so a BOM saved on its own verifies with --bom.

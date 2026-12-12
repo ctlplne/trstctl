@@ -18,6 +18,7 @@ import (
 // applicationEvidence is an allowlist. Never serialize the whole identity,
 // raw attributes, connector configurations, or a tenant-wide supplement.
 type applicationEvidence struct {
+	Status      string                        `json:"status"`
 	Version     int                           `json:"version"`
 	TenantID    string                        `json:"tenant_id"`
 	IdentityID  string                        `json:"identity_id"`
@@ -75,6 +76,7 @@ func (a *API) exportApplicationCBOM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := applicationEvidence{
+		Status:  identity.Status,
 		Version: 1, TenantID: tenantID, IdentityID: identity.ID, Name: identity.Name,
 		Issuer: view.Issuer, Destination: view.Destination, Backends: view.BackendVerification,
 		Approvals: []applicationApproval{}, Unknown: []string{},

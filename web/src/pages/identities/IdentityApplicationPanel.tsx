@@ -109,6 +109,14 @@ export function IdentityApplicationPanel({ identityId }: { identityId: string })
         <>
           <ApplicationBackends view={view} refresh={result.refetch} />
           {view.can_export_cbom && <ApplicationBill key={view.identity.id} view={view} />}
+          {view.owner?.application && (
+            <Link
+              to={"/posture?application=" + encodeURIComponent(view.owner.application) + "#application-inventory"}
+              className="text-sm font-medium text-primary underline"
+            >
+              {t("posture.estate.browse")}
+            </Link>
+          )}
           <ApplicationDetails view={view} formatDateTime={formatDateTime} />
         </>
       )}

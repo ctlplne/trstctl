@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Bell, FileWarning, Radar, ShieldAlert } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { AuthorityAgreementPanel } from "@/components/AuthorityAgreementPanel";
@@ -33,6 +33,7 @@ import { PQCPilots } from "@/pages/posture/PQCPilots";
 import { DriftRecoveryWorkflow } from "@/pages/posture/DriftRecoveryWorkflow";
 import { loadLatestDriftRuns } from "@/pages/posture/DriftLatestRuns";
 import { CBOMScanWorkflow } from "@/pages/posture/CBOMScanWorkflow";
+import { ApplicationEstatePanel } from "@/pages/posture/ApplicationEstate";
 import { CBOMImportPanel } from "@/pages/posture/CBOMImportPanel";
 import { CBOMCycloneDXExport } from "@/pages/posture/CBOMCycloneDXExport";
 import { PCASSuccessionWorkflow } from "@/pages/posture/PCASSuccessionWorkflow";
@@ -83,7 +84,9 @@ export function Posture() {
   const [cbomLoading, setCBOMLoading] = useState(true);
   const [cbomError, setCBOMError] = useState<string | null>(null);
   const [supportingOpen, setSupportingOpen] = useState(false);
-  const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [params] = useSearchParams();
+  const applicationID = params.get("application")?.trim() ?? "";
+  const [inventoryOpen, setInventoryOpen] = useState(Boolean(applicationID));
   const [planningOpen, setPlanningOpen] = useState(false);
   const planningDisclosureRef = useRef<HTMLDetailsElement>(null);
 
@@ -410,7 +413,12 @@ export function Posture() {
         </div>
       </details>
 
-      <details className="rounded-panel border border-border bg-card shadow-elevation1" onToggle={(event) => setInventoryOpen(event.currentTarget.open)}>
+      <details
+        id="application-inventory"
+        className="rounded-panel border border-border bg-card shadow-elevation1"
+        open={inventoryOpen}
+        onToggle={(event) => setInventoryOpen(event.currentTarget.open)}
+      >
         <summary className="cursor-pointer px-4 py-3 font-semibold text-foreground">{t("posture.design.disclosure.inventory")}</summary>
         <section aria-labelledby="cbom-heading" className="grid gap-3 border-t border-border p-4" hidden={!inventoryOpen}>
           <div className="flex items-start gap-3">
@@ -422,6 +430,7 @@ export function Posture() {
               <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{translateNow("source.the.cbom.scanner.inventories.algorithms.ke.94de5272b7")}</p>
             </div>
           </div>
+          {inventoryOpen && <ApplicationEstatePanel key={applicationID} initialID={applicationID} />}
           <CBOMScanWorkflow
             onCompleted={(scan, inventory) => {
               setLastCBOMScan(scan);

@@ -10,6 +10,183 @@ export type Locale = (typeof supportedLocales)[number];
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
+  "posture.estate.title": { defaultMessage: "Application coverage", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.intro": {
+    defaultMessage: "Look up the application ID on an owner record, or compare a trusted service list with the certificates in this workspace.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.id": { defaultMessage: "Application ID", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.lookup": { defaultMessage: "Find certificates", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.file": { defaultMessage: "Service catalog (JSON)", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.compare": { defaultMessage: "Compare catalog", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.limits": {
+    defaultMessage: "Choose a version 1 catalog from your service registry. The comparison reads the file without changing your inventory.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.size": {
+    defaultMessage: "Choose a catalog no larger than 1 MiB.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.refresh": { defaultMessage: "Refresh evidence", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.waiting": { defaultMessage: "Checking the application…", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.failed": {
+    defaultMessage: "Could not check this application. Check the application ID or catalog, your read permissions and the service connection, then try again.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.scope": { defaultMessage: "{app} · Checked {time}", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.unknown": {
+    defaultMessage: "Total service count unknown. Use a current, complete catalog to check coverage.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.verified": {
+    defaultMessage: "{count} of {total} services verified",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.restored": {
+    defaultMessage: "{count} of {total} services restored",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.progress": {
+    defaultMessage: "{count} of {total} listeners match",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.empty": {
+    defaultMessage: "No certificate identities are linked to this application. Check the application ID and the service owners.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.gapTitle": { defaultMessage: "What needs attention", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.services": { defaultMessage: "Expected services", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.identities": {
+    defaultMessage: "Certificates linked by owners",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.current": { defaultMessage: "Current certificate", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.before": { defaultMessage: "Previous certificate", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.waitingForLeaf": { defaultMessage: "No active certificate", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.bad": { defaultMessage: "Outside policy", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.pqc": { defaultMessage: "Review for quantum risk", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.unknownLeaf": {
+    defaultMessage: "Certificate details unverified",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.unknownMembers": {
+    defaultMessage: "Review the expected listeners for this certificate.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.issuer": { defaultMessage: "Issued by {name}", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.issued": { defaultMessage: "{algorithm} · Expires {date}", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.reading": { defaultMessage: "Checked {time}", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.expected": { defaultMessage: "Expected fingerprint", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.observed": { defaultMessage: "Observed fingerprint", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.download": { defaultMessage: "Download comparison", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.open": { defaultMessage: "Change still open", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.replaced": { defaultMessage: "Replacement verified", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.recovered": { defaultMessage: "Rollback verified", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.unverified": { defaultMessage: "Verification incomplete", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.noService": { defaultMessage: "Service unknown", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.noEnvironment": { defaultMessage: "Environment unknown", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.guide": { defaultMessage: "See the catalog format", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.failure": {
+    defaultMessage: "Some evidence needs review. Open the identity and check the latest readings.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.catalog_stale": {
+    defaultMessage: "Get a current catalog and check its observation and expiry times.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.catalog_incomplete": {
+    defaultMessage: "Ask the inventory owner for a complete service list.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.missing_identity": {
+    defaultMessage: "No matching certificate identity. Check the owner assignment or import the certificate.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.unexpected_identity": {
+    defaultMessage: "This certificate is outside the approved list. Review the service and update the catalog if needed.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.identity_inactive": {
+    defaultMessage: "The identity is retired or revoked. Confirm the replacement.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.owner_unknown": {
+    defaultMessage: "Assign an owner and confirm the application and environment.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.owner_changed": {
+    defaultMessage: "The owner changed. Ask the new owner to review this change.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.scope_changed": {
+    defaultMessage: "The application, service or environment changed. Recheck the assignment.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.review_unconfirmed": {
+    defaultMessage: "Confirm the latest listener review for this identity.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.stale_export": {
+    defaultMessage: "Get a current reading for the change.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.targets_unknown": {
+    defaultMessage: "List the expected listeners before verification.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.different_direction": {
+    defaultMessage: "Check whether the plan calls for replacement or rollback.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.no_active_certificate": {
+    defaultMessage: "Issue and deploy an active certificate.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.predecessor_unconfirmed": {
+    defaultMessage: "Confirm the previous certificate before rollback.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.certificate_unconfirmed": {
+    defaultMessage: "Compare the planned fingerprint with the active certificate.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.certificate_expired": {
+    defaultMessage: "Replace the expired certificate.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.delivery_unconfirmed": {
+    defaultMessage: "Check the delivery receipt for the intended destination and certificate.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.identities_unknown": {
+    defaultMessage: "List the certificates this service needs.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.duplicate_target": {
+    defaultMessage: "Review the repeated listener.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.missing_target": {
+    defaultMessage: "A planned listener is missing from the review.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.unexpected_target": {
+    defaultMessage: "A listener is outside the approved list.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.review_incomplete": {
+    defaultMessage: "Check every listener before closing the change.",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.linked": {
+    defaultMessage: "{service} · {environment} · {owner}",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
+  "posture.estate.revision": { defaultMessage: "{source} · {revision}", description: "Application certificate coverage and service catalog comparison." },
+  "posture.estate.browse": {
+    defaultMessage: "Browse application certificates",
+    description: "Application certificate coverage and service catalog comparison.",
+  },
   "certHandoff.sourceInventoryOnly": {
     defaultMessage: "You can watch this certificate. To take over renewal, stage its verified CA account order and review the policy and destination.",
     description: "Explains a watch-only source export.",

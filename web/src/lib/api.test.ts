@@ -698,7 +698,10 @@ describe("exported API surface census", () => {
     const tenantId = "11111111-1111-4111-8111-111111111111";
     const roster = { headers: { "X-Tenant-ID": tenantId }, signal };
     const handoff = { name: "Reviewed handoff", assignments: [{ row_number: 1, target_id: "dest" }], issuer: { source: "external", id: "chosen" } };
+    const catalog = JSON.stringify({ version: 1, application_id: "order/entry", tenant_id: tenantId }, null, 2) + "\n";
     const readInputs: Record<string, unknown[]> = {
+      getApplicationEstate: ["order/entry", signal],
+      compareApplicationEstate: [catalog, signal],
       profiles: [roster],
       caAuthorities: [roster],
       externalCAs: [roster],
@@ -743,6 +746,23 @@ describe("exported API surface census", () => {
       if (readInputs[name]) expect(transport.mock.calls.at(-1)?.[1]?.signal, `api.${name} lost cancellation`).toBeInstanceOf(AbortSignal);
     }
 
+    const applicationCalls = transport.mock.calls.filter(([url]) => String(url).startsWith("/api/v1/cbom/application"));
+    expect(applicationCalls.map(([url, init]) => [url, init?.method ?? "GET"]).sort()).toEqual([
+      ["/api/v1/cbom/application/compare", "POST"],
+      ["/api/v1/cbom/application?application_id=order%2Fentry", "GET"],
+    ]);
+    for (const [url, init] of applicationCalls) {
+      expect(init?.signal).toBe(signal);
+      const headers = new Headers(init?.headers);
+      expect(headers.has("Idempotency-Key")).toBe(false);
+      if (url === "/api/v1/cbom/application/compare") {
+        expect(headers.get("X-CSRF-Token")).toBe("csrf-census");
+        expect(headers.get("Content-Type")).toBe("application/json");
+        expect(init?.body).toBe(catalog);
+      } else {
+        expect(init?.body).toBeUndefined();
+      }
+    }
     const selectedCalls = transport.mock.calls.filter(
       ([url, init]) =>
         String(url).includes("/identities/item%2Fid/transitions") &&
@@ -823,6 +843,9 @@ describe("exported API surface census", () => {
       // F52: normalize and bound the exact CBOM request without connecting,
       // reading a host file, appending an event, or projecting an asset.
       "/api/v1/cbom/scans/preview",
+      // A catalog comparison reads one read-only database snapshot. The
+      // transport checks above pin the two methods, cancellation and exact bytes.
+      "/api/v1/cbom/application/compare",
       // F56: the MDM policy and challenge-rotation planners run the same
       // readiness logic as execution but make no write, outside, or signer call.
       "/api/v1/mdm/scep/policies/preview",
