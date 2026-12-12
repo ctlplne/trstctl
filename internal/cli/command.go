@@ -274,6 +274,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"identities", "application", "approvals"}, Method: "GET", Path: "/api/v1/identities/{id}/application/approvals", Summary: "Show the certificate's pending approval decisions and exact intent digests"},
 	{Name: []string{"identities", "application", "alerts"}, Method: "GET", Path: "/api/v1/identities/{id}/application/alerts", Summary: "Show the certificate's active alerts and suggested next steps"},
 	{Name: []string{"identities", "application", "backends"}, Method: "POST", Path: "/api/v1/identities/{id}/application/backends", Body: bodyFile, Summary: "Review the exact backend revisions that must serve this application's certificate"},
+	{Name: []string{"identities", "application", "cbom"}, Method: "GET", Path: "/api/v1/identities/{id}/application/cbom", Summary: "Export certificate and reviewed listener evidence for one identity as a signed CycloneDX 1.6 CBOM"},
 	{Name: []string{"identities", "transition-preview"}, Method: "POST", Path: "/api/v1/identities/{id}/transitions/preview", Body: bodyTransition, ReadOnly: true, Summary: "Review the exact lifecycle transition plan without changing state"},
 	{Name: []string{"identities", "transition"}, Method: "POST", Path: "/api/v1/identities/{id}/transitions", Body: bodyTransition, Summary: "Apply a lifecycle transition"},
 	{Name: []string{"identities", "renewal-resume"}, Method: "POST", Path: "/api/v1/identities/{id}/renewal/resume", Body: bodyFile, Summary: "Lift an operator rollback's renewal pause on one target; the resume is audited"},

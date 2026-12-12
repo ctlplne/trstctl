@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type IdentityApplicationView } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
@@ -90,8 +91,7 @@ function Membership({ view, refresh }: Props) {
           <div className="max-h-64 space-y-1 overflow-auto">
             {targets.map((target) => (
               <label key={target.id} className="flex items-start gap-2 py-1">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={selected.includes(target.id)}
                   disabled={target.id === view.destination?.target_id}
                   onChange={(e) => {
@@ -121,7 +121,7 @@ function Membership({ view, refresh }: Props) {
                 ))}
               </ul>
               <label>
-                <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.currentTarget.checked)} /> {t("identities.backends.removeAck")}
+                <Checkbox checked={acknowledged} onChange={(e) => setAcknowledged(e.currentTarget.checked)} /> {t("identities.backends.removeAck")}
               </label>
             </div>
           )}

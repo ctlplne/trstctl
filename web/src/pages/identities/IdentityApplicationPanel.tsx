@@ -10,6 +10,7 @@ import { api, type IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
 import { ApplicationBackends } from "./ApplicationBackends";
+import { ApplicationBill } from "./ApplicationBill";
 
 const stateCopy = {
   requested: "identities.application.state.requested",
@@ -107,6 +108,7 @@ export function IdentityApplicationPanel({ identityId }: { identityId: string })
       ) : (
         <>
           <ApplicationBackends view={view} refresh={result.refetch} />
+          {view.can_export_cbom && <ApplicationBill key={view.identity.id} view={view} />}
           <ApplicationDetails view={view} formatDateTime={formatDateTime} />
         </>
       )}

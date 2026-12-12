@@ -30495,6 +30495,9 @@
             ],
             "type": "object"
           },
+          "can_export_cbom": {
+            "type": "boolean"
+          },
           "can_review_backends": {
             "type": "boolean"
           },
@@ -93874,6 +93877,64 @@
         ],
         "summary": "Record the exact backend revisions a certificate rollout must reach. This leaves deployment routes unchanged.",
         "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/identities/{id}/application/cbom": {
+      "get": {
+        "operationId": "exportApplicationCBOM",
+        "parameters": [
+          {
+            "description": "identity ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CBOMCycloneDXExport"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 CBOM",
+        "x-trstctl-permission": "risk:read"
       }
     },
     "/api/v1/identities/{id}/approvals": {

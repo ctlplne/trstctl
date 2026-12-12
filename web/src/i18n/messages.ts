@@ -39728,6 +39728,115 @@ export const messages = {
     defaultMessage: "Select the backends that must serve this certificate.",
     description: "Independent certificate readings for the reviewed application backends.",
   },
+  "identities.bill.title": { defaultMessage: "Application cryptography", description: "Application CBOM certificate details and offline evidence." },
+  "identities.bill.scope": {
+    defaultMessage:
+      "Compare the previous and current certificate keys. The signed CBOM covers this certificate identity and its reviewed listeners. It does not establish coverage of every library or process in the application.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.review": { defaultMessage: "Generate application CBOM", description: "Application CBOM certificate details and offline evidence." },
+  "identities.bill.refresh": { defaultMessage: "Refresh application CBOM", description: "Application CBOM certificate details and offline evidence." },
+  "identities.bill.loading": { defaultMessage: "Preparing signed evidence…", description: "Application CBOM certificate details and offline evidence." },
+  "identities.bill.failed": {
+    defaultMessage: "Could not load a signed CBOM for this identity. Check read permissions and audit signing, then retry.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.current": { defaultMessage: "Current inventory certificate", description: "Application CBOM certificate details and offline evidence." },
+  "identities.bill.before": { defaultMessage: "Previous certificate", description: "Application CBOM certificate details and offline evidence." },
+  "identities.bill.algorithm": { defaultMessage: "{algorithm} · {bits} bits", description: "Application CBOM certificate details and offline evidence." },
+  "identities.bill.issuer": { defaultMessage: "Issued by {issuer}", description: "Application CBOM certificate details and offline evidence." },
+  "identities.bill.policy": {
+    defaultMessage: "This key falls outside the default CBOM policy.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.quantum": {
+    defaultMessage: "This key meets the default size policy. Plan for a post-quantum replacement.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.meets": {
+    defaultMessage: "No issue was reported by the default key policy.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknownKey": {
+    defaultMessage: "There is no verified certificate to establish this key.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.sameKey": {
+    defaultMessage: "Both certificates use the same public key.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.newKey": {
+    defaultMessage: "The public key changed between certificates.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.generated": {
+    defaultMessage: "Snapshot taken {time}. Refresh to capture later changes.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.verified": {
+    defaultMessage: "At export, {count} of {total} reviewed listeners presented the current certificate.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.restored": {
+    defaultMessage: "At export, {count} of {total} reviewed listeners had returned to the previous certificate.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unavailable": {
+    defaultMessage: "Missing or incomplete evidence ({count})",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.offline": {
+    defaultMessage: "For an independent check, verify the saved file with the audit key obtained separately from your administrator.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_owner_unavailable": {
+    defaultMessage: "Owner information is unavailable.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_profile_unavailable": {
+    defaultMessage: "The issuance profile is unavailable.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_older_approvals_excluded": {
+    defaultMessage: "Only the ten most recent approvals are included.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_approvals_unavailable": {
+    defaultMessage: "Approval history is unavailable with your read permissions.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_delivery_unconfirmed": {
+    defaultMessage: "No completed delivery to the configured target is on record.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_backend_membership_unreviewed": {
+    defaultMessage: "The set of listeners has not been reviewed.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_backend_verification_incomplete": {
+    defaultMessage: "One or more listeners still need verification.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_no_active_certificate": {
+    defaultMessage: "No active certificate was found.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_current_key_unconfirmed": {
+    defaultMessage: "The current certificate key could not be confirmed.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_predecessor_unavailable": {
+    defaultMessage: "The previous certificate is unavailable.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_previous_key_unconfirmed": {
+    defaultMessage: "The previous certificate key could not be confirmed.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
+  "identities.bill.unknown_generic": {
+    defaultMessage: "The export lists another gap in its evidence.",
+    description: "Application CBOM certificate details and offline evidence.",
+  },
   "identities.backends.review": { defaultMessage: "Review backends", description: "Independent certificate readings for the reviewed application backends." },
   "identities.backends.loading": {
     defaultMessage: "Loading deployment targets…",
@@ -39780,7 +39889,7 @@ export const messages = {
   "identities.backends.success": { defaultMessage: "Verified", description: "Independent certificate readings for the reviewed application backends." },
   "identities.backends.changed": { defaultMessage: "Revision changed", description: "Independent certificate readings for the reviewed application backends." },
   "identities.backends.previous": {
-    defaultMessage: "Previous certificate still served",
+    defaultMessage: "Still presenting the previous certificate",
     description: "Independent certificate readings for the reviewed application backends.",
   },
   "identities.backends.different": {

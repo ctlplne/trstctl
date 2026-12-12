@@ -47,6 +47,9 @@ type CBOMExportSupplementer interface {
 
 func (a *API) cbomCycloneDXRoutes() []route {
 	return []route{
+		{method: "GET", path: "/api/v1/identities/{id}/application/cbom", opID: "exportApplicationCBOM",
+			summary: "Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 CBOM",
+			handler: a.exportApplicationCBOM, pathParams: []param{pathString("id", "identity ID")}, resSchema: "CBOMCycloneDXExport", successCode: "200", perm: authz.RiskRead},
 		{method: "GET", path: "/api/v1/cbom/export/cyclonedx", opID: "exportCBOMCycloneDX",
 			summary: "Export the crypto inventory as a signed CycloneDX 1.6 CBOM",
 			handler: a.exportCBOMCycloneDX, resSchema: "CBOMCycloneDXExport", successCode: "200", perm: authz.RiskRead},
@@ -120,6 +123,10 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 	document := cbom.CycloneDXWith(assets, extra, cbom.CycloneDXMeta{
 		SerialUUID: gouuid.NewString(), GeneratedAt: time.Now().UTC(), ToolVersion: buildinfo.Version(),
 	})
+	a.writeSignedCBOM(w, document)
+}
+
+func (a *API) writeSignedCBOM(w http.ResponseWriter, document cbom.CycloneDXBOM) {
 	jwks, err := a.pqcCampaignSigner.PublicJWKS()
 	if err != nil {
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "publish the CBOM export verifier: "+err.Error()))

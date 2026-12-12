@@ -6160,6 +6160,7 @@ export interface IdentityApplicationView {
   approvals: ({ action: string; changed: ("profile" | "destination" | "issuer" | "identity")[]; created_at: string; expires_at: string; id: string; status: string })[];
   approvals_next_cursor?: string;
   backend_verification?: { as_of: string; backends: { address: string; agent?: string; checked_at?: string; evidence_digest?: string; name: string; next_action?: string; observed_fingerprint?: string; revision: string; revision_changed?: boolean; state: string; target_id: string }[]; direction: string; expected: number; fingerprint?: string; previous?: string; review_id: string; started_at: string; state: string; verified: number };
+  can_export_cbom?: boolean;
   can_review_backends?: boolean;
   certificate?: { fingerprint: string; id: string; not_after?: string; serial: string; status: string };
   defaults: { connector?: string; issuer_id?: string; issuer_source?: string; owner_id?: string; profile_name?: string };

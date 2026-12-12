@@ -2581,6 +2581,7 @@ export interface Api {
   getIdentity(id: string): Promise<Identity>;
   identityDeploymentEvidence(id: string): Promise<IdentityDeploymentEvidence>;
   identityApplication(id: string): Promise<IdentityApplicationView>;
+  exportApplicationCBOM(id: string): Promise<CBOMCycloneDXExport>;
   reviewApplicationBackends(id: string, input: ApplicationBackendReviewRequest, idempotencyKey: string): Promise<ApplicationBackendReview>;
   /** A244-L3: the view's approvals and alerts past its first page. */
   identityApplicationApprovals(id: string, cursor: string): Promise<IdentityApplicationApprovalPage>;
@@ -3636,6 +3637,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getIdentity: (id) => req<Identity>(`/api/v1/identities/${encodeURIComponent(id)}`),
   identityDeploymentEvidence: (id) => req<IdentityDeploymentEvidence>(`/api/v1/identities/${encodeURIComponent(id)}/deployment-evidence`),
   identityApplication: (id) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`),
+  exportApplicationCBOM: (id) => req<CBOMCycloneDXExport>(`/api/v1/identities/${encodeURIComponent(id)}/application/cbom`),
   reviewApplicationBackends: (id, input, key) =>
     mutate<ApplicationBackendReview>("POST", `/api/v1/identities/${encodeURIComponent(id)}/application/backends`, input, key),
   identityApplicationApprovals: (id, cursor) =>

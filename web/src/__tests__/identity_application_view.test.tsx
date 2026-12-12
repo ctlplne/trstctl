@@ -125,9 +125,101 @@ describe("certificate application view (A244)", () => {
     expect(evidence.getByText("Change open")).toBeInTheDocument();
     const last = within(evidence.getByText("cart-c").closest("li")!);
     expect(last.getByText(old)).toBeInTheDocument();
-    expect(last.getByText("Previous certificate still served")).toBeInTheDocument();
+    expect(last.getByText("Still presenting the previous certificate")).toBeInTheDocument();
     expect(last.getByText("Check the listener reload.")).toBeInTheDocument();
     expect(evidence.queryByRole("button", { name: "Review backends" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a signed CBOM tied to the selected identity and distinguishes the rollback from inventory", async () => {
+    const user = userEvent.setup();
+    const view = fixture();
+    view.can_export_cbom = true;
+    read.mockResolvedValue(view);
+    const makeExport = (id: string) => {
+      const leaf = { evidence: "verified_leaf", algorithm: "ECDSA", bits: 256, assessment: { quantum_vulnerable: true, out_of_policy: false } };
+      const evidence = {
+        identity_id: id,
+        tenant_id: view.identity.tenant_id,
+        version: 1,
+        generated_at: "2030-01-01T01:00:00Z",
+        current: { ...leaf, fingerprint: "newer", key_id: "new-pub" },
+        predecessor: { ...leaf, fingerprint: "older", key_id: "old-pub" },
+        backend_verification: { direction: "rollback", verified: 2, expected: 3 },
+        unknown: ["approvals_unavailable"],
+      };
+      return {
+        bom: { metadata: { properties: [{ name: "trstctl:application:evidence:v1", value: JSON.stringify(evidence) }] } },
+        signed_bom: "test-envelope",
+        spec_version: "1.6" as const,
+        components: 4,
+        bom_sha256: "digest",
+        public_jwks: {},
+      };
+    };
+    const exporter = vi.spyOn(api, "exportApplicationCBOM").mockResolvedValueOnce(makeExport(view.identity.id)).mockResolvedValueOnce(makeExport("other"));
+    try {
+      show();
+      await user.click(await screen.findByRole("button", { name: "Generate application CBOM" }));
+      expect(exporter).toHaveBeenCalledWith(view.identity.id);
+      expect(await screen.findByText("The public key changed between certificates.")).toBeInTheDocument();
+      expect(screen.getByText(/2 of 3 reviewed listeners had returned/)).toBeInTheDocument();
+      expect(screen.getByText("Approval history is unavailable with your read permissions.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Download signed export" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Refresh application CBOM" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/Could not load a signed CBOM/);
+      expect(screen.queryByRole("button", { name: "Download signed export" })).toBeNull();
+    } finally {
+      exporter.mockRestore();
+    }
+  });
+
+  it("requires a fresh acknowledgment when the operator changes which listeners will leave the review", async () => {
+    const user = userEvent.setup();
+    const view = fixture();
+    view.can_review_backends = true;
+    const items = [1, 2, 3].map((i) => ({
+      id: "target-" + i,
+      tenant_id: "t1",
+      name: "cart-" + i,
+      connector: "file",
+      enabled: true,
+      config: { verify_address: "cart-" + i + ".test:443" },
+      revision_id: "r" + i,
+      created_at: "2030-01-01T00:00:00Z",
+    }));
+    view.backend_verification = {
+      review_id: "review-13",
+      direction: "replace",
+      state: "open",
+      expected: 3,
+      verified: 0,
+      started_at: "2030-01-01T00:00:00Z",
+      as_of: "2030-01-01T00:30:00Z",
+      backends: items.map((item) => ({
+        target_id: item.id,
+        revision: item.revision_id,
+        address: item.config.verify_address,
+        name: item.name,
+        state: "missing",
+      })),
+    };
+    read.mockResolvedValue(view);
+    const list = vi.spyOn(api, "connectorTargets").mockResolvedValue({ items });
+    try {
+      show();
+      await user.click(await screen.findByRole("button", { name: "Review backends" }));
+      await user.click(await screen.findByRole("checkbox", { name: /cart-2/ }));
+      const button = screen.getByRole("button", { name: "Save reviewed backends" });
+      const ack = screen.getByRole("checkbox", { name: /I reviewed the destinations/ });
+      expect(button).toBeDisabled();
+      await user.click(ack);
+      expect(button).toBeEnabled();
+      await user.click(screen.getByRole("checkbox", { name: /cart-3/ }));
+      expect(ack).not.toBeChecked();
+      expect(button).toBeDisabled();
+    } finally {
+      list.mockRestore();
+    }
   });
 
   it("saves the exact reviewed membership and keeps the same operation key for a retry", async () => {

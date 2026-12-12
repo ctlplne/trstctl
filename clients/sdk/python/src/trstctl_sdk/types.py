@@ -8544,6 +8544,7 @@ IdentityApplicationView = TypedDict(
         'approvals': list[dict[str, Any]],
         'approvals_next_cursor': str,
         'backend_verification': dict[str, Any],
+        'can_export_cbom': bool,
         'can_review_backends': bool,
         'certificate': dict[str, Any],
         'defaults': dict[str, Any],

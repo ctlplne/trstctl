@@ -679,6 +679,36 @@ Update the review when the pool changes. A verified count covers only
 the selected listeners. The inventory state still describes the individual
 certificate's delivery evidence.
 
+**Export the reviewed application.** Open **Application cryptography** and
+select **Generate application CBOM**. Compare the current inventory leaf with
+the predecessor. A different certificate fingerprint does not establish that
+the key changed. The public key comparison uses the digest of each leaf's
+SubjectPublicKeyInfo. If a retained leaf is missing or cannot be matched to
+the recorded fingerprint, its key stays unknown. The displayed assessment
+uses the default CBOM key policy. Separately check the deployment profile
+and compatibility of clients before replacing a key.
+
+The export is a snapshot. After a rollback, compare the current inventory
+leaf with the restored leaf in the reviewed listener evidence. Download
+the signed export to keep the exact snapshot, or refresh to take a new one.
+Use a separately pinned audit key to check the downloaded file offline.
+
+```sh
+trstctl-cli identities application cbom "$IDENTITY_ID" > application-export.json
+trstctl-cli cbom verify-cyclonedx --export application-export.json --audit-jwks audit.jwks.json --bom-out application.cdx.json
+trstctl-cli cbom verify-cyclonedx --bom application.cdx.json --audit-jwks audit.jwks.json
+```
+
+`GET /api/v1/identities/{id}/application/cbom` requires risk, identity,
+connector and certificate read access. The CycloneDX 1.6 metadata property
+`trstctl:application:evidence:v1` carries the JSON evidence record. The
+owner, profile and approval sections follow their own permissions. The
+record lists omissions and includes up to ten recent approval requests.
+Its scope is the named certificate identity and its reviewed listeners.
+An unlisted library, build, client or backend remains unassessed. The
+signatures cover the record as exported. They cannot establish that the
+listener still serves the same leaf today.
+
 `GET /api/v1/identities/{id}/application` (`trstctl identities application <id>`,
 and the **Application view** section of an identity's detail in the console) reads
 everything one certificate's application depends on in one answer:

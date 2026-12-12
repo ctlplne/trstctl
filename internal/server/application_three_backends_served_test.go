@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/gcpcm"
 	"trstctl.com/trstctl/internal/connector/gcpcm/gcpcmtest"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
 	"trstctl.com/trstctl/internal/store"
@@ -41,9 +42,14 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	if err := registry.DeclareTargetVantage("gcp-certificate-manager", connector.VantageNetworkRelay); err != nil {
 		t.Fatal(err)
 	}
+	signer, err := jose.GenerateRSASigningKey("orders-audit")
+	if err != nil {
+		t.Fatal(err)
+	}
 	network := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork}, []string{relay.KindEndpointVerify, "connector.deploy", "connector.rollback"}, withIsolatedTenant, func(d *Deps) {
 		d.LifecycleRenewBefore = 31 * 24 * time.Hour
 		d.EndpointVerificationInterval = time.Second
+		d.AuditSigningKey = signer
 		d.ConnectorRegistry = registry
 	})
 	h := network.servedHarness
@@ -55,7 +61,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	if _, err := network.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: network.agent, Version: "orders-test", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
-	tok := seedScopedToken(t, h.store, h.tenant, "owners:read", "owners:write", "identities:read", "identities:write", "certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "owners:read", "owners:write", "identities:read", "identities:write", "certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read", "risk:read", "audit:read")
 	post := func(path, key string, body any) {
 		t.Helper()
 		code, raw := secretsReqKey(t, h, http.MethodPost, path, tok, key, body)
@@ -106,6 +112,11 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 			t.Fatal(err)
 		}
 		refs = append(refs, store.BackendRevision{TargetID: target, Revision: dest.RevisionID})
+	}
+	for _, limited := range []string{seedScopedToken(t, h.store, h.tenant, "risk:read"), seedScopedToken(t, h.store, h.tenant, "identities:read", "certs:read", "connectors:read")} {
+		if code, _ := secretsReq(t, h, http.MethodGet, base+"/application/cbom", limited, nil); code != http.StatusForbidden {
+			t.Fatalf("application export without full read grant: HTTP %d", code)
+		}
 	}
 	post(base+"/connector-target", "bind-orders", map[string]any{"target_id": refs[0].TargetID})
 	post(base+"/application/backends", "review-orders", map[string]any{"backends": refs})
@@ -192,6 +203,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 				t.Fatalf("wrong member evidence %+v", b)
 			}
 		}
+		verifyApplicationBill(t, h, tok, id, v, old.Fingerprint, next.Fingerprint)
 		t.Logf("observed %d/%d %s, third backend %s", v.Verified, v.Expected, v.State, v.Backends[2].State)
 	}
 	backends[1].serve(after)

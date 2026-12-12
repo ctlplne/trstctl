@@ -230,6 +230,7 @@ type applicationDefaults struct {
 
 type identityApplicationView struct {
 	CanReviewBackends   bool                          `json:"can_review_backends,omitempty"`
+	CanExportCBOM       bool                          `json:"can_export_cbom,omitempty"`
 	BackendVerification *cbom.ApplicationVerification `json:"backend_verification,omitempty"`
 	Identity            identityResponse              `json:"identity"`
 	InventoryState      string                        `json:"inventory_state"`
@@ -398,6 +399,9 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 	view.CanReviewBackends = (identity.Kind == store.KindX509Certificate || string(identity.Kind) == "x509") &&
 		applicationSectionAllowed(ctx, tenantID, authz.ConnectorsRead) && applicationSectionAllowed(ctx, tenantID, authz.CertsRead) &&
 		applicationSectionAllowed(ctx, tenantID, authz.ConnectorsWrite) && applicationSectionAllowed(ctx, tenantID, authz.IdentitiesWrite)
+	view.CanExportCBOM = (identity.Kind == store.KindX509Certificate || string(identity.Kind) == "x509") &&
+		a.pqcCampaignSigner != nil && applicationSectionAllowed(ctx, tenantID, authz.RiskRead) &&
+		applicationSectionAllowed(ctx, tenantID, authz.ConnectorsRead) && applicationSectionAllowed(ctx, tenantID, authz.CertsRead)
 	evidence, err := a.store.IdentityInventoryEvidence(ctx, tenantID, []string{id})
 	if err != nil {
 		return identityApplicationView{}, store.Identity{}, err
@@ -928,6 +932,7 @@ func identityApplicationSchemas() map[string]*Schema {
 		"IdentityApplicationView": object(map[string]*Schema{
 			"backend_verification": applicationVerificationSchema(),
 			"can_review_backends":  {Type: "boolean"},
+			"can_export_cbom":      {Type: "boolean"},
 			"identity":             ref("Identity"),
 			"inventory_state":      {Type: "string", Enum: states},
 			"owner": object(map[string]*Schema{
