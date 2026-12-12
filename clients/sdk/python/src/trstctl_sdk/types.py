@@ -3943,6 +3943,29 @@ CBOMAsset = TypedDict(
     total=False,
 )
 
+CBOMCertificateKey = TypedDict(
+    'CBOMCertificateKey',
+    {
+        'algorithm': str,
+        'certificate_id': str,
+        'evidence': str,
+        'fingerprint': str,
+        'key_bits': int,
+        'status': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+CBOMCertificateKeyPage = TypedDict(
+    'CBOMCertificateKeyPage',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
 CBOMCycloneDXExport = TypedDict(
     'CBOMCycloneDXExport',
     {
@@ -3983,6 +4006,7 @@ CBOMImportDocument = TypedDict(
 CBOMInventory = TypedDict(
     'CBOMInventory',
     {
+        'certificate_keys': dict[str, Any],
         'items': list[dict[str, Any]],
         'migration_progress': dict[str, Any],
     },
@@ -7783,6 +7807,7 @@ ExternalCA = TypedDict(
         'revoke_by': str,
         'revokes_by_certificate': bool,
         'revokes_by_serial': bool,
+        'revokes_managed_certificates': bool,
         'status': str,
         'type': str,
     },

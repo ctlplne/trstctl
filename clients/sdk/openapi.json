@@ -13423,6 +13423,63 @@
         ],
         "type": "object"
       },
+      "CBOMCertificateKey": {
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "certificate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "evidence": {
+            "description": "verified_leaf means the retained public leaf matches the inventory fingerprint. Listener verification is separate.",
+            "enum": [
+              "verified_leaf",
+              "metadata_only",
+              "unverified_leaf"
+            ],
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "key_bits": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificate_id",
+          "fingerprint",
+          "subject",
+          "status",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "CBOMCertificateKeyPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CBOMCertificateKey"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "CBOMCycloneDXExport": {
         "properties": {
           "bom": {
@@ -13526,6 +13583,9 @@
       },
       "CBOMInventory": {
         "properties": {
+          "certificate_keys": {
+            "$ref": "#/components/schemas/CBOMCertificateKeyPage"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/CBOMAsset"
@@ -27912,6 +27972,10 @@
           },
           "revokes_by_serial": {
             "description": "This authority, when available, revokes a certificate trstctl did not issue by its serial alone (A163).",
+            "type": "boolean"
+          },
+          "revokes_managed_certificates": {
+            "description": "Whether this configured account can revoke a managed inventory certificate through trstctl. Includes the selected account protocol and any configured AD CS revocation relay.",
             "type": "boolean"
           },
           "status": {
@@ -83328,6 +83392,24 @@
     "/api/v1/cbom/assets": {
       "get": {
         "operationId": "listCBOMAssets",
+        "parameters": [
+          {
+            "description": "Maximum inventory certificate keys per page (1–100). Scan observations are independent of this page.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The next_cursor from a previous certificate_keys page.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -83368,7 +83450,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "List CBOM assets with crypto migration posture",
+        "summary": "List CBOM scan observations and public keys retained in the certificate inventory",
         "x-trstctl-permission": "risk:read"
       }
     },

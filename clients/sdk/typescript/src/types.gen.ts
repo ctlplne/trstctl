@@ -3597,7 +3597,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List CBOM assets with crypto migration posture */
+        /** List CBOM scan observations and public keys retained in the certificate inventory */
         get: operations["listCBOMAssets"];
         put?: never;
         post?: never;
@@ -16451,6 +16451,24 @@ export interface components {
             reasons?: string[];
             strength: string;
         };
+        CBOMCertificateKey: {
+            algorithm?: string;
+            /** Format: uuid */
+            certificate_id: string;
+            /**
+             * @description verified_leaf means the retained public leaf matches the inventory fingerprint. Listener verification is separate.
+             * @enum {string}
+             */
+            evidence: "verified_leaf" | "metadata_only" | "unverified_leaf";
+            fingerprint: string;
+            key_bits?: number;
+            status: string;
+            subject: string;
+        };
+        CBOMCertificateKeyPage: {
+            items: components["schemas"]["CBOMCertificateKey"][];
+            next_cursor?: string;
+        };
         CBOMCycloneDXExport: {
             /** @description the CycloneDX 1.6 BOM, exactly the bytes signed_bom signs; it carries its own JSF signature (signature: RS256, the audit evidence keyId and publicKey, and the value over the BOM's RFC 8785 form), so the BOM alone verifies after reformatting */
             bom: {
@@ -16488,6 +16506,7 @@ export interface components {
             [key: string]: unknown;
         };
         CBOMInventory: {
+            certificate_keys?: components["schemas"]["CBOMCertificateKeyPage"];
             items: components["schemas"]["CBOMAsset"][];
             migration_progress: components["schemas"]["CBOMMigrationProgress"];
         };
@@ -20430,6 +20449,8 @@ export interface components {
             revokes_by_certificate: boolean;
             /** @description This authority, when available, revokes a certificate trstctl did not issue by its serial alone (A163). */
             revokes_by_serial: boolean;
+            /** @description Whether this configured account can revoke a managed inventory certificate through trstctl. Includes the selected account protocol and any configured AD CS revocation relay. */
+            revokes_managed_certificates?: boolean;
             status: string;
             type: string;
         };
@@ -41859,7 +41880,12 @@ export interface operations {
     };
     listCBOMAssets: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Maximum inventory certificate keys per page (1–100). Scan observations are independent of this page. */
+                limit?: number;
+                /** @description The next_cursor from a previous certificate_keys page. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

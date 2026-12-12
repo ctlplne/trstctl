@@ -297,6 +297,8 @@ public final class OpenApiSchemas {
       "CAUpstreamStandingApprovalList",
       "CAUpstreamStandingApprovalRevokeRequest",
       "CBOMAsset",
+      "CBOMCertificateKey",
+      "CBOMCertificateKeyPage",
       "CBOMCycloneDXExport",
       "CBOMImport",
       "CBOMImportDocument",
