@@ -353,3 +353,26 @@ func TestSecretDestinationRejectsEmptyCertificate(t *testing.T) {
 
 // The secret destination satisfies the Destination interface.
 var _ destination.Destination = (*k8s.SecretDestination)(nil)
+
+// A concurrent provisioning controller can create the TLS Secret after the
+// agent sees a 404. The next attempt can read the new owner and version.
+func TestSecretDestinationWaitsForFreshReadAfterConcurrentCreate(t *testing.T) {
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		switch r.Method {
+		case http.MethodGet:
+			w.WriteHeader(http.StatusNotFound)
+		case http.MethodPost:
+			w.WriteHeader(http.StatusConflict)
+		default:
+			t.Error("unexpected write after the create conflict")
+		}
+	}))
+	defer srv.Close()
+	dest := k8s.NewSecretDestination(k8s.New(srv.URL, "test-token", "payments", srv.Client()), "payments", "web-tls")
+	err := dest.Install(context.Background(), destination.Credential{CertPEM: []byte("certificate")})
+	if err == nil || !reflect.DeepEqual(methods, []string{http.MethodGet, http.MethodPost}) {
+		t.Fatalf("concurrent create: methods %v, error %v", methods, err)
+	}
+}

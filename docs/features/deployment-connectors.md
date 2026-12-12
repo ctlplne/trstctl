@@ -1367,10 +1367,22 @@ needs no host roots:
 { "kubernetes_secrets": { "namespaces": ["payments", "edge"] } }
 ```
 
-The agent reaches the cluster API through its pod's service account, which needs
-`get`, `create` and `update` on Secrets in those namespaces (a Role and RoleBinding
-in each). A target in a namespace the profile does not list is refused before any
-key is generated. A dry run checks the namespace, asks the cluster API for the
+The agent reaches the cluster API through its pod's service account. Bind a Role
+in each target namespace. Grant `get` and `patch` on the named Secret for renewal
+and rollback. Grant `create` on Secrets in that namespace if the agent must
+install the first certificate into a new Secret. Kubernetes authorizes creation
+at the collection level. To restrict all access to a single name, provision the
+TLS Secret first and grant only `get` and `patch` with `resourceNames`.
+
+A cluster administrator can check the renewal permission for the example target:
+
+```sh
+kubectl auth can-i patch secret/payments-web-tls -n payments \
+  --as=system:serviceaccount:trstctl-agents:trstctl-issuer-controller
+```
+
+Use the namespace and service account that your agent pod runs under. The agent
+checks its namespace allowlist before generating a key. A dry run checks the namespace, asks the cluster API for the
 Secret and probes `verify_address`; it writes nothing. Rollback restores the
 previous certificate and key into the Secret from the agent's encrypted predecessor
 ledger, so keep the agent's `--key` and `--host-rollback-dir` on persistent storage.

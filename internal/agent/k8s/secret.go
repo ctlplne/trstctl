@@ -175,6 +175,7 @@ func (d *SecretDestination) InstallAndRead(ctx context.Context, cred destination
 	if err != nil {
 		return SecretReadback{}, err
 	}
+	defer secret.Wipe(body)
 	if status != http.StatusOK {
 		return SecretReadback{}, fmt.Errorf("k8s: read back secret %s/%s: status %d", d.namespace, d.name, status)
 	}
@@ -212,13 +213,16 @@ func (d *SecretDestination) write(ctx context.Context, cred destination.Credenti
 	if err != nil {
 		return err
 	}
+	defer secret.Wipe(body)
 	if status == http.StatusOK {
 		if err := d.checkOwnership(body); err != nil {
 			return permanent(err)
 		}
 		return d.patch(ctx, existingResourceVersion(body), data)
 	}
-	// Create; fall back to a patch if we raced another writer.
+	if status != http.StatusNotFound {
+		return fmt.Errorf("k8s: read secret %s/%s before writing: status %d", d.namespace, d.name, status)
+	}
 	meta := map[string]any{"name": d.name, "namespace": d.namespace}
 	if d.owner != "" {
 		meta["annotations"] = map[string]any{secretOwnerAnnotation: d.owner}
@@ -227,11 +231,12 @@ func (d *SecretDestination) write(ctx context.Context, cred destination.Credenti
 	if err != nil {
 		return err
 	}
+	defer secret.Wipe(rb)
 	if st == http.StatusConflict {
-		return d.patch(ctx, "", data)
+		return fmt.Errorf("k8s: Secret %s/%s appeared during creation; retry to read its owner and version", d.namespace, d.name)
 	}
 	if st/100 != 2 {
-		return fmt.Errorf("k8s: create secret %s/%s: status %d: %s", d.namespace, d.name, st, string(rb))
+		return fmt.Errorf("k8s: create secret %s/%s: status %d", d.namespace, d.name, st)
 	}
 	return nil
 }
@@ -264,8 +269,9 @@ func (d *SecretDestination) patch(ctx context.Context, resourceVersion string, d
 	if err != nil {
 		return err
 	}
+	defer secret.Wipe(rb)
 	if st/100 != 2 {
-		return fmt.Errorf("k8s: update secret %s/%s: status %d: %s", d.namespace, d.name, st, string(rb))
+		return fmt.Errorf("k8s: update secret %s/%s: status %d", d.namespace, d.name, st)
 	}
 	return nil
 }
