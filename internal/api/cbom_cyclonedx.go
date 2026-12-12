@@ -99,7 +99,8 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 				ID:   store.StableCryptoAssetID(tenantID, "inventory-certificate:"+key.Fingerprint),
 				Kind: string(cbom.AssetCertKey), Location: "certificate-inventory/" + key.CertificateID,
 				Algorithm: key.Algorithm, KeyBits: key.KeyBits, CertificateFingerprint: key.Fingerprint,
-				Strength: string(class.Strength), QuantumVulnerable: class.QuantumVulnerable, OutOfPolicy: class.OutOfPolicy, Reasons: class.Reasons,
+				FromCertificateInventory: true,
+				Strength:                 string(class.Strength), QuantumVulnerable: class.QuantumVulnerable, OutOfPolicy: class.OutOfPolicy, Reasons: class.Reasons,
 			})
 		}
 	}

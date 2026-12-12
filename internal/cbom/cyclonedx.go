@@ -33,11 +33,13 @@ type CycloneDXAsset struct {
 	Cipher                 string
 	Library                string
 	CertificateFingerprint string
-	Strength               string
-	QuantumVulnerable      bool
-	OutOfPolicy            bool
-	Reasons                []string
-	MigrationTarget        string
+	// FromCertificateInventory marks a retained leaf key added to supplement discovery observations.
+	FromCertificateInventory bool
+	Strength                 string
+	QuantumVulnerable        bool
+	OutOfPolicy              bool
+	Reasons                  []string
+	MigrationTarget          string
 	// ConfigSource and ProductVersion mark a host-config fact a product
 	// reaches through its built-in default, and whose default it is (X2-L7).
 	ConfigSource   string

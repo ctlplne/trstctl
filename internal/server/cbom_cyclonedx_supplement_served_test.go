@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	agentdiscovery "trstctl.com/trstctl/internal/agent/discovery"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/jose"
 )
@@ -196,6 +198,19 @@ func TestServedCBOMCycloneDXExportCarriesCertificatesHostKeysLibrariesAndObserva
 	}
 	if certificate == nil {
 		t.Fatal("no certificate component for the scanned endpoint's certificate")
+	}
+	// Force the inventory ID to sort first. A random real scan ID previously
+	// decided whether the public key led back to the listener or only its row.
+	fingerprint := propertyOf(*certificate, "trstctl:certificate_fingerprint")
+	keys := []cbom.CycloneDXAsset{
+		{ID: "a-inventory", Location: "certificate-inventory/retained", CertificateFingerprint: fingerprint, FromCertificateInventory: true},
+		{ID: "z-scanned", Location: u.Host, CertificateFingerprint: fingerprint},
+	}
+	service := cbomService{store: h.store}
+	joined, err := service.exportCertificates(t.Context(), h.tenant, keys)
+	if err != nil || len(joined) != 1 || !slices.Equal(joined[0].KeyRefs, []string{"z-scanned", "a-inventory"}) ||
+		!slices.Contains(joined[0].Locations, keys[0].Location) || !slices.Contains(joined[0].Locations, u.Host) {
+		t.Fatalf("certificate evidence lost its observed key or retained location: %+v, %v", joined, err)
 	}
 	cp := certificate.CryptoProperties.CertificateProperties
 	keyComponent, ok := byRef[cp.SubjectPublicKeyRef]

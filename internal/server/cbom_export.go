@@ -71,10 +71,16 @@ func (s *cbomService) CycloneDXSupplement(ctx context.Context, tenantID string, 
 
 // exportCertificates joins the inventory's certificate keys to the
 // certificate inventory by fingerprint: one certificate per fingerprint, its
-// key the first certificate-key asset (by ID) that carries it.
+// public key links to an observed asset when one exists. Retained inventory
+// supplies the fallback for certificates that have never been seen at an endpoint.
 func (s *cbomService) exportCertificates(ctx context.Context, tenantID string, assets []cbom.CycloneDXAsset) ([]cbom.CycloneDXCertificate, error) {
 	sorted := append([]cbom.CycloneDXAsset(nil), assets...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].FromCertificateInventory != sorted[j].FromCertificateInventory {
+			return !sorted[i].FromCertificateInventory
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
 	byFingerprint := map[string]*cbom.CycloneDXCertificate{}
 	var fingerprints []string
 	for _, a := range sorted {
