@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify, X509Certificate, type JsonWebKey } from "node:crypto";
-import type { CBOMCycloneDXExport, CBOMInventory, EvidenceReport } from "../src/lib/api-types.gen";
+import type { CBOMCycloneDXExport, CBOMInventory, ComplianceReportSchedulePreview, EvidenceReport } from "../src/lib/api-types.gen";
 import { localSetupLink } from "./local-install";
 import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -101,6 +101,38 @@ async function verifyFirstCertificateReports(page: Page, leaf: X509Certificate) 
       properties: expect.arrayContaining([{ name: "trstctl:certificate_fingerprint", value: fingerprint }]),
     }),
   );
+}
+
+async function reviewReportDeliveryOnCleanInstall(page: Page) {
+  await page.goto("/policy");
+  await page.getByText("Framework evidence and reports", { exact: true }).click();
+  const draft = page.getByRole("textbox", { name: "Schedule", exact: true });
+  const name = "First certificate audit";
+  await draft.fill(name);
+  const channels = page.getByRole("group", { name: "Available delivery channels" });
+  await expect(channels.getByText(/No delivery channels are enabled/)).toBeVisible();
+  const settings = page.waitForEvent("popup");
+  await channels.getByRole("link", { name: "Configure delivery channels" }).click();
+  const alerts = await settings;
+  try {
+    await expect(alerts).toHaveURL(/\/notifications(?:[?#]|$)/);
+    await expect(alerts.getByRole("heading", { name: "Alerts and delivery", exact: true })).toBeVisible();
+  } finally {
+    await alerts.close();
+  }
+  await expect(draft).toHaveValue(name);
+  await page.getByLabel("Announce on notification channels (optional)").fill("webhook");
+  const response = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/v1/compliance/report-schedules/preview");
+  await page.getByRole("button", { name: "Review exact schedule" }).click();
+  const reviewed = await response;
+  expect(reviewed.status()).toBe(200);
+  const preview: ComplianceReportSchedulePreview = await reviewed.json();
+  expect(preview.ready).toBe(false);
+  expect(preview.blockers).toEqual(expect.arrayContaining([expect.stringMatching(/webhook/i)]));
+  await expect(page.getByRole("heading", { name: "Exact schedule review" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create schedule" })).toBeDisabled();
+  await page.getByLabel("Announce on notification channels (optional)").fill("");
+  await expect(page.getByRole("heading", { name: "Exact schedule review" })).toHaveCount(0);
 }
 
 async function importExistingCertificate(page: Page, work: string) {
@@ -279,6 +311,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
     });
     await verifyFirstCertificateReports(page, certificate);
     await importExistingCertificate(page, work);
+    await reviewReportDeliveryOnCleanInstall(page);
     await verifyFirstCertificateHistory(page, name, certificate);
 
     const returning = await browser.newContext({ baseURL: origin });
