@@ -497,6 +497,31 @@ Supported `type` values are `adcs`, `awspca`, `azurekv`, `digicert`, `ejbca`,
 provider's required fields before the server accepts traffic. The exact connector
 target schemas are listed in [Deployment connectors](features/deployment-connectors.md).
 
+For a GlobalSign Atlas account, set `type` to `globalsign` and `endpoint`
+to your regional HTTPS origin, for example `https://emea.api.hvca.globalsign.com:8443`.
+Supply `api_key_ref` and `api_secret_ref` as credential references. Under
+`network`, set `client_cert_file`, `client_key_file` and `root_ca_file` for
+mutual TLS. Atlas checks the client certificate. trstctl exchanges the two
+account credentials for a bearer token for each issuance or revocation and discards it
+after that operation. The public Atlas hostname selects this protocol
+automatically. For a private service implementing the same v2 protocol,
+add `"atlas_v2": true` to its authority entry. Existing custom header-based
+gateways keep their configured protocol.
+
+Atlas returns an order location when it accepts the public CSR. trstctl waits
+for that serial, checks the delivered key and DNS names against the order, and checks the
+signatures in the chain returned by the account. A positive lifetime limits the
+returned expiry. Omitting the lifetime uses the account policy. An order awaiting collection
+cannot be recorded as an issued certificate. [Atlas certificate management API](https://api.docs.globalsign.com/docs/hvca/globalsign-atlas-certificate-management)
+
+To revoke an Atlas-issued certificate, open its inventory record, select
+**Revoke**, and choose the reason. Atlas accepts `unspecified`, `keyCompromise`,
+`affiliationChanged`, `superseded`, or `cessationOfOperation`. The worker checks
+the account's copy against the retained public certificate before sending the
+request. It then reads the certificate again and confirms both its revoked
+status and that exact reason. Custom header-based gateways use their own
+revocation procedure. [Atlas revocation API](https://api.docs.globalsign.com/docs/hvca/revoke-certificate-with-reason)
+
 A `venafi` authority revokes by the certificate's SHA-1 thumbprint. For a Venafi
 policy that revokes only by the certificate object's DN, set `revoke_by:
 certificate_dn` (OD-7): a revocation then finds the object whose current certificate

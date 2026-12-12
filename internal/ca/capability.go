@@ -227,11 +227,11 @@ var issuerCapabilityMatrix = []IssuerCapabilities{
 		UnattendedDVNote: "Entrust validation is an organizational step outside trstctl.",
 	},
 	{
-		Issuer: "globalsign", Discover: false, Issue: true, Renew: true, Revoke: false,
+		Issuer: "globalsign", Discover: false, Issue: true, Renew: true, Revoke: true,
 		KeyHandling: KeyRequesterGenerated, Validation: ValidationOrganizational,
-		IssueProven:      true,
-		Evidence:         externalCAUniversalEvidence,
-		RevokeNote:       "No revocation implementation ships. Revoke from the GlobalSign console.",
+		IssueProven: true,
+		Evidence:    externalCAUniversalEvidence + " Native Atlas v2 revokes an inventory certificate after checking its public bytes, serial and reason at the configured account. Custom header-based gateways require revocation at the gateway.",
+
 		UnattendedDVNote: "GlobalSign validation is an organizational step outside trstctl.",
 	},
 	{

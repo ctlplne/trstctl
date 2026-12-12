@@ -79,6 +79,7 @@ type ExternalCAConfig struct {
 	// DigiCert / GlobalSign.
 	APIKeyRef    string `json:"api_key_ref,omitempty"`
 	APISecretRef string `json:"api_secret_ref,omitempty"`
+	AtlasV2      bool   `json:"atlas_v2,omitempty"`
 	Product      string `json:"product,omitempty"`
 
 	// EJBCA.
@@ -239,6 +240,16 @@ func (n ExternalCANetworkConfig) PrivatePrefixes() ([]netip.Prefix, error) {
 		out = append(out, prefix)
 	}
 	return out, nil
+}
+
+// UsesGlobalSignAtlas selects the native protocol on the public Atlas service.
+// A private Atlas-compatible service can select it on its own origin.
+func (c ExternalCAConfig) UsesGlobalSignAtlas() bool {
+	if c.Type != "globalsign" {
+		return false
+	}
+	u, err := url.Parse(c.Endpoint)
+	return c.AtlasV2 || (err == nil && strings.HasSuffix(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), ".api.hvca.globalsign.com"))
 }
 
 // PollIntervalDuration returns zero when a provider should use its own default.
@@ -465,6 +476,9 @@ func validateExternalCAProvider(where string, c ExternalCAConfig) []error {
 	case "globalsign":
 		credential(c.APIKeyRef, "api_key_ref", false)
 		credential(c.APISecretRef, "api_secret_ref", false)
+		if c.UsesGlobalSignAtlas() && (c.Network.ClientCertFile == "" || c.Network.ClientKeyFile == "" || !strings.HasPrefix(c.Endpoint, "https://")) {
+			errs = append(errs, fmt.Errorf("%s requires HTTPS and a network mTLS identity for GlobalSign Atlas v2", where))
+		}
 	case "letsencrypt":
 		// The ACME account key is generated and held by the isolated signer.
 		keyID, keyRef := strings.TrimSpace(c.EABKeyID), strings.TrimSpace(c.EABHMACKeyRef)

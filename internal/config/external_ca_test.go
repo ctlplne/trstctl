@@ -3,6 +3,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestValidateExternalCAsAcceptsEveryCompiledProvider(t *testing.T) {
 		{ID: "ejbca", Type: "ejbca", Name: "EJBCA", Endpoint: "https://ejbca.example", BearerTokenRef: secretRef, CAName: "Issuing CA", CertificateProfile: "TLS", EndEntityProfile: "TLS"},
 		{ID: "entrust", Type: "entrust", Name: "Entrust", Endpoint: "https://entrust.example", CAID: "root", Network: mtls},
 		{ID: "gcpcas", Type: "gcpcas", Name: "GCP CAS", Endpoint: "https://privateca.googleapis.com", CAPool: "projects/p/locations/l/caPools/pool", BearerTokenRef: secretRef},
-		{ID: "globalsign", Type: "globalsign", Name: "GlobalSign", Endpoint: "https://emea.api.hvca.globalsign.com:8443", APIKeyRef: secretRef, APISecretRef: secretRef},
+		{ID: "globalsign", Type: "globalsign", Name: "GlobalSign", Endpoint: "https://emea.api.hvca.globalsign.com:8443", Network: mtls, APIKeyRef: secretRef, APISecretRef: secretRef},
 		{ID: "letsencrypt", Type: "letsencrypt", Name: "Let's Encrypt", DirectoryURL: "https://acme-v02.api.letsencrypt.org/directory"},
 		{ID: "sectigo", Type: "sectigo", Name: "Sectigo", Endpoint: "https://cert-manager.com", Login: "operator", PasswordRef: secretRef, CustomerURI: "customer", OrgID: 1, CertType: 2},
 		{ID: "shellca", Type: "shellca", Name: "Shell CA", Command: "/usr/local/bin/ca-signer", EnvRefs: map[string]string{"CA_TOKEN": secretRef}},
@@ -225,5 +226,26 @@ func TestDCVTimeoutIsBoundedAndScopedA165L4(t *testing.T) {
 		if err := ValidateExternalCAs([]ExternalCAConfig{item}); err == nil || !strings.Contains(err.Error(), "dcv_timeout") {
 			t.Errorf("%s = %v; want dcv_timeout refused", name, err)
 		}
+	}
+}
+
+func TestNativeAtlasAuthorityRequiresAnHTTPSClientIdentity(t *testing.T) {
+	dir := t.TempDir()
+	row := ExternalCAConfig{ID: "atlas", Name: "Regional Atlas", Type: "globalsign", TenantID: externalCATestTenantID,
+		Endpoint: "https://emea.api.hvca.globalsign.com:8443", APIKeyRef: "file:" + filepath.Join(dir, "account-id"), APISecretRef: "file:" + filepath.Join(dir, "account-reference")}
+	if !row.UsesGlobalSignAtlas() || ValidateExternalCAs([]ExternalCAConfig{row}) == nil {
+		t.Fatal("public Atlas authority accepted without a client certificate")
+	}
+	row.Endpoint = "https://gateway.example.test"
+	if err := ValidateExternalCAs([]ExternalCAConfig{row}); row.UsesGlobalSignAtlas() || err != nil {
+		t.Fatalf("existing header gateway should retain its protocol: %v", err)
+	}
+	row.AtlasV2 = true
+	if !row.UsesGlobalSignAtlas() || ValidateExternalCAs([]ExternalCAConfig{row}) == nil {
+		t.Fatal("private Atlas protocol requires the same mTLS policy")
+	}
+	row.Network = ExternalCANetworkConfig{RootCAFile: filepath.Join(dir, "ca.pem"), ClientCertFile: filepath.Join(dir, "client.pem"), ClientKeyFile: filepath.Join(dir, "client.key")}
+	if err := ValidateExternalCAs([]ExternalCAConfig{row}); err != nil {
+		t.Fatal(err)
 	}
 }

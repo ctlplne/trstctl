@@ -7,7 +7,7 @@
 // GlobalSign custodies the signing key and production mTLS is supplied by the
 // configured HTTP transport, so this package does not import crypto/* and never
 // handles private-key material (AN-3/AN-4). API credentials live as []byte and
-// are converted only at the HTTP-header edge (AN-8). Platform issuance runs this
+// are encoded only for the request to the configured authority (AN-8). Platform issuance runs this
 // CA through ca.IssuanceService for idempotency and outbox evidence (AN-5/AN-6).
 package globalsign
 
@@ -38,9 +38,10 @@ const (
 	maxBody     = 1 << 20
 )
 
-// Config holds the GlobalSign API endpoint and header credentials.
+// Config holds the GlobalSign API endpoint and account credentials.
 type Config struct {
 	Name      string
+	AtlasV2   bool   // Use the native Atlas login and certificate resources.
 	BaseURL   string // e.g. https://emea.api.hvca.globalsign.com:8443
 	APIKey    []byte // AN-8: []byte, never logged
 	APISecret []byte // AN-8: []byte, never logged
@@ -124,6 +125,9 @@ func New(cfg Config, opts ...Option) *catemplate.Plugin {
 	b := &backend{cfg: cfg, client: ca.DefaultExternalCAHTTPClient(ca.HTTPClientConfig{}), poll: defaultPoll}
 	for _, o := range opts {
 		o(b)
+	}
+	if cfg.AtlasV2 {
+		return catemplate.New(&atlasBackend{backend: b})
 	}
 	return catemplate.New(b)
 }
@@ -251,48 +255,56 @@ func (b *backend) certificateURL(serial string) string {
 }
 
 func (b *backend) doJSON(ctx context.Context, method, url string, body, out any) error {
-	var reader io.Reader
-	var buf []byte
-	if body != nil {
-		var err error
-		buf, err = json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(buf)
-	}
-	defer secret.Wipe(buf)
-	req, err := http.NewRequestWithContext(ctx, method, url, reader)
-	if err != nil {
+	_, _, data, err := b.exchange(ctx, method, url, body, b.setAuth, "application/json")
+	defer secret.Wipe(data)
+	if err != nil || out == nil {
 		return err
 	}
-	b.setAuth(req)
+	return json.Unmarshal(data, out)
+}
+
+// Both protocols use the configured, bounded transport. Redirects can change
+// who receives an API key, client credential or signed certificate request.
+func (b *backend) exchange(ctx context.Context, method, dest string, body any, authorize func(*http.Request), contentType string) (int, http.Header, []byte, error) {
+	var reader io.Reader
+	if body != nil {
+		buf, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		defer secret.Wipe(buf)
+		reader = bytes.NewReader(buf)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, dest, reader)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	if authorize != nil {
+		authorize(req)
+	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := b.client.Do(req)
+	client := *b.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return err
+		if ctx.Err() != nil {
+			return 0, nil, nil, ctx.Err()
 		}
-		return errors.New("globalsign: request failed")
+		return 0, nil, nil, errors.New("globalsign: request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := secret.ReadBounded(resp.Body, maxBody)
 	if err != nil {
-		return errors.New("globalsign: read response failed")
+		return 0, nil, nil, errors.New("globalsign: read response failed")
 	}
-	defer secret.Wipe(data)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return apiError(resp.StatusCode, data)
+		secret.Wipe(data)
+		return resp.StatusCode, nil, nil, apiError(resp.StatusCode, nil)
 	}
-	if out != nil {
-		if err := json.Unmarshal(data, out); err != nil {
-			return fmt.Errorf("globalsign: decode response: %w", err)
-		}
-	}
-	return nil
+	return resp.StatusCode, resp.Header, data, nil
 }
 
 func (b *backend) setAuth(r *http.Request) {

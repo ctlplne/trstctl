@@ -28,7 +28,7 @@ Before production, run the same scoped issuance with your configured account.
 | `ejbca` | yes | yes | yes | yes | no | requester_csr |
 | `entrust` | yes | yes | yes | no | no | requester_csr |
 | `gcpcas` | yes | yes | yes | yes | no | requester_csr |
-| `globalsign` | yes | yes | yes | no | no | requester_csr |
+| `globalsign` | yes | yes | yes | yes | no | requester_csr |
 | `letsencrypt` | yes | yes | yes | yes | yes | requester_csr |
 | `sectigo` | yes | yes | yes | yes | yes | requester_csr |
 | `smallstep` | yes | yes | yes | yes | no | requester_csr |
@@ -97,11 +97,9 @@ Before production, run the same scoped issuance with your configured account.
 
 ## globalsign
 
-**Backed by:** internal/server: TestDODExternalCAUniversalProductionAssembly; internal/ca: TestRevokeMatrixMatchesTheImplementations, TestUnattendedDVMatrixMatchesTheImplementations, TestExternalCAHTTPDefaultsBlockSSRF
+**Backed by:** internal/server: TestDODExternalCAUniversalProductionAssembly; internal/ca: TestRevokeMatrixMatchesTheImplementations, TestUnattendedDVMatrixMatchesTheImplementations, TestExternalCAHTTPDefaultsBlockSSRF Native Atlas v2 revokes an inventory certificate after checking its public bytes, serial and reason at the configured account. Custom header-based gateways require revocation at the gateway.
 
 **Protocol issuance proof:** the universal DoD test drives this driver through its high-fidelity authority-protocol substrate and independently verifies the returned chain. This does not replace a scoped test against your real vendor account.
-
-**Revocation:** No revocation implementation ships. Revoke from the GlobalSign console.
 
 **Unattended domain validation:** GlobalSign validation is an organizational step outside trstctl.
 

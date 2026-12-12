@@ -92,7 +92,7 @@ func externalCAsFromConfig(ctx context.Context, items []config.ExternalCAConfig,
 		if item.Type == "letsencrypt" {
 			ariFetch = externalARIFetchFromConfig(item, guard)
 		}
-		upstream := ExternalCA{ID: item.ID, Type: item.Type, Name: item.Name, TenantID: item.TenantID, Endpoint: item.Endpoint, Factory: factory, ARIFetch: ariFetch, ARIIssuerKeyIDs: append([]string(nil), item.ARIIssuerKeyIDs...), UpstreamDNS01: config.UpstreamDNS01Capable(item.Type) && item.UpstreamDNS01}
+		upstream := ExternalCA{AtlasV2: item.UsesGlobalSignAtlas(), ID: item.ID, Type: item.Type, Name: item.Name, TenantID: item.TenantID, Endpoint: item.Endpoint, Factory: factory, ARIFetch: ariFetch, ARIIssuerKeyIDs: append([]string(nil), item.ARIIssuerKeyIDs...), UpstreamDNS01: config.UpstreamDNS01Capable(item.Type) && item.UpstreamDNS01}
 		if item.Type == "adcs" && item.RevocationRelay != "" {
 			upstream.ADCSRevocation = ADCSRevocationRelay{CAConfig: item.CAConfig, Relay: item.RevocationRelay}
 		}
@@ -340,7 +340,7 @@ func buildCommercialExternalCA(item config.ExternalCAConfig, poll, defaultTTL ti
 			opts = append(opts, globalsign.WithPollInterval(poll))
 		}
 		return globalsign.New(globalsign.Config{
-			Name: item.Name, BaseURL: item.Endpoint, APIKey: apiKey, APISecret: apiSecret,
+			Name: item.Name, BaseURL: item.Endpoint, APIKey: apiKey, APISecret: apiSecret, AtlasV2: item.UsesGlobalSignAtlas(),
 		}, opts...), nil
 	case "sectigo":
 		password, err := secrets.Load(item.PasswordRef)

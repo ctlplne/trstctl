@@ -282,6 +282,12 @@ func sanitizeForStatement(s string) string {
 	}, strings.TrimSpace(s))
 }
 
+// SameDNSNames compares SAN sets using the same DNS normalization as live readback.
+func SameDNSNames(want, got []string) bool {
+	missing, extra := diffNames(want, got)
+	return len(missing) == 0 && len(extra) == 0
+}
+
 // diffNames compares two SAN sets case-insensitively and order-insensitively.
 // DNS names are case-insensitive by definition, and a comparison that called
 // "API.example.com" different from "api.example.com" would raise a divergence
