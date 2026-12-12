@@ -2157,14 +2157,30 @@ ApplicationCatalogComparison = TypedDict(
     total=False,
 )
 
+ApplicationCatalogReview = TypedDict(
+    'ApplicationCatalogReview',
+    {
+        'catalog_sha256': str,
+        'previous_review_id': str,
+        'review_id': str,
+        'reviewed_at': str,
+        'reviewer': str,
+    },
+    total=False,
+)
+
 ApplicationEstate = TypedDict(
     'ApplicationEstate',
     {
+        'active_review_id': str,
         'application_id': str,
         'as_of': str,
+        'catalog_changes': list[dict[str, Any]],
+        'catalog_review': dict[str, Any],
         'catalog_sha256': str,
         'comparison': dict[str, Any],
         'identities': list[dict[str, Any]],
+        'reviewed_catalog': dict[str, Any],
         'tenant_id': str,
     },
     total=False,

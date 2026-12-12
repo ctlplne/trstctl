@@ -3624,6 +3624,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cbom/application/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep a reviewed service list as the expected inventory for an application */
+        post: operations["reviewApplicationCatalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cbom/assets": {
         parameters: {
             query?: never;
@@ -15041,13 +15058,33 @@ export interface components {
             /** Format: uuid */
             tenant_id: string;
         };
+        ApplicationCatalogReview: {
+            catalog_sha256: string;
+            previous_review_id?: string;
+            review_id: string;
+            /** Format: date-time */
+            reviewed_at: string;
+            reviewer: string;
+        };
         ApplicationEstate: {
+            active_review_id?: string;
             application_id: string;
             /** Format: date-time */
             as_of: string;
+            catalog_changes?: {
+                after?: string;
+                before?: string;
+                environment: string;
+                identity_id?: string;
+                kind: string;
+                service: string;
+                target_id?: string;
+            }[];
+            catalog_review?: components["schemas"]["ApplicationCatalogReview"];
             catalog_sha256?: string;
             comparison?: components["schemas"]["ApplicationCatalogComparison"];
             identities: components["schemas"]["ApplicationEstateIdentity"][];
+            reviewed_catalog?: components["schemas"]["ApplicationCatalog"];
             /** Format: uuid */
             tenant_id: string;
         };
@@ -42163,6 +42200,8 @@ export interface operations {
             query: {
                 /** @description Exact application ID recorded on the owner */
                 application_id: string;
+                /** @description Compare current evidence to this earlier inventory instead of the active one */
+                review_id?: string;
             };
             header?: never;
             path?: never;
@@ -42219,6 +42258,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplicationEstate"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reviewApplicationCatalog: {
+        parameters: {
+            query: {
+                /** @description Original file digest returned by the comparison */
+                catalog_sha256: string;
+                /** @description Current review ID, required when replacing a saved inventory */
+                previous_review_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplicationCatalog"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationCatalogReview"];
                 };
             };
             /** @description client error */

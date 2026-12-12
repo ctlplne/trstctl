@@ -1,0 +1,1 @@
+import{h as s,t}from"./schemas-DPrqVwa_.js";function r(r){return s(t,r)}export{r as t};

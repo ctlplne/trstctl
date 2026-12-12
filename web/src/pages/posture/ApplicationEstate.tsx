@@ -4,8 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { api, type ApplicationEstate, type ApplicationEstateIdentity, type ApplicationCatalogComparison } from "@/lib/api";
-import { useApiQuery } from "@/lib/query";
+import { api, type ApplicationEstate, type ApplicationEstateIdentity, type ApplicationCatalogComparison, type ApplicationCatalogReview } from "@/lib/api";
+import { useApiQuery, useQueryClient } from "@/lib/query";
+import { CatalogReview } from "./CatalogReview";
 
 const reasons = {
   catalog_stale: "posture.estate.catalog_stale",
@@ -191,14 +192,28 @@ function CertificateEvidence({ item }: { item: ApplicationEstateIdentity }) {
   );
 }
 
-type Selection = { id: string; file?: File; version: number };
-function Evidence({ selection }: { selection: Selection }) {
+type Selection = {
+  id: string;
+  file?: File;
+  version: number;
+  reviewID?: string;
+};
+function Evidence({ selection, open }: { selection: Selection; open: (app: string, reviewID?: string) => void }) {
   const { t, formatDateTime } = useTranslation();
   const key = useId();
+  const client = useQueryClient();
+  const saved = selection.reviewID ? client.getQueryData<ApplicationCatalogReview>(["application-review", selection.id, selection.reviewID]) : undefined;
   const result = useApiQuery<ApplicationEstate>(
     ["application-estate", key, selection.version],
     async ({ signal }) => {
-      if (!selection.file) return api.getApplicationEstate(selection.id, signal);
+      if (!selection.file) {
+        const result = selection.reviewID
+          ? await api.getApplicationEstate(selection.id, signal, selection.reviewID)
+          : await api.getApplicationEstate(selection.id, signal);
+        if (result.application_id !== selection.id || (selection.reviewID && result.catalog_review?.review_id !== selection.reviewID)) throw new Error();
+        if (saved && result.catalog_review?.catalog_sha256 !== saved.catalog_sha256) throw new Error();
+        return result;
+      }
       const raw = await selection.file.text();
       return api.compareApplicationEstate(raw, signal);
     },
@@ -209,10 +224,11 @@ function Evidence({ selection }: { selection: Selection }) {
   return (
     <div className="grid gap-3 border-t border-border pt-3">
       {result.error || !data || (selection.file && !data.comparison) ? (
-        <p role="alert">{t("posture.estate.failed")}</p>
+        <p role="alert">{saved ? t("posture.reviews.savedUnavailable", { id: saved.review_id }) : t("posture.estate.failed")}</p>
       ) : (
         <>
           <p className="font-medium wrap-anywhere">{t("posture.estate.scope", { app: data.application_id, time: formatDateTime(data.as_of) })}</p>
+          <CatalogReview data={data} file={selection.file} open={open} disabled={result.fetching} />
           {data.comparison ? <Coverage value={data.comparison} /> : <p>{t("posture.estate.unknown")}</p>}
           <h4 className="font-semibold">{t("posture.estate.identities")}</h4>
           {data.identities.length === 0 ? (
@@ -303,7 +319,17 @@ export function ApplicationEstatePanel({ initialID = "" }: { initialID?: string 
           {t("posture.estate.guide")}
         </a>
       </p>
-      {selection && (selection.file && selection.file.size > 1048576 ? <p role="alert">{t("posture.estate.size")}</p> : <Evidence selection={selection} />)}
+      {selection &&
+        (selection.file && selection.file.size > 1048576 ? (
+          <p role="alert">{t("posture.estate.size")}</p>
+        ) : (
+          <Evidence
+            selection={selection}
+            open={(app, reviewID) => {
+              setSelection((current) => (current === selection ? { id: app, version: current.version + 1, reviewID } : current));
+            }}
+          />
+        ))}
     </section>
   );
 }

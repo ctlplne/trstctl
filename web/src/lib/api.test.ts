@@ -738,10 +738,16 @@ describe("exported API surface census", () => {
       brokerAgentIdentity: ["certificate/id", signal],
     };
 
+    const writeInputs: Record<string, unknown[]> = {
+      reviewApplicationCatalog: [catalog, "reviewed+digest", "first/review", "save-catalog"],
+    };
     for (const [name, member] of Object.entries(api)) {
       const before = transport.mock.calls.length;
       const operation = member as unknown as GenericOperation;
-      await expect(operation(...(readInputs[name] ?? [universalInput, optionBag, "operator reason"])), `api.${name}`).resolves.not.toBeUndefined();
+      await expect(
+        operation(...(readInputs[name] ?? writeInputs[name] ?? [universalInput, optionBag, "operator reason"])),
+        `api.${name}`,
+      ).resolves.not.toBeUndefined();
       expect(transport.mock.calls.length, `api.${name} bypassed the shared fetch seam`).toBeGreaterThan(before);
       if (readInputs[name]) expect(transport.mock.calls.at(-1)?.[1]?.signal, `api.${name} lost cancellation`).toBeInstanceOf(AbortSignal);
     }
@@ -749,11 +755,18 @@ describe("exported API surface census", () => {
     const applicationCalls = transport.mock.calls.filter(([url]) => String(url).startsWith("/api/v1/cbom/application"));
     expect(applicationCalls.map(([url, init]) => [url, init?.method ?? "GET"]).sort()).toEqual([
       ["/api/v1/cbom/application/compare", "POST"],
+      ["/api/v1/cbom/application/reviews?catalog_sha256=reviewed%2Bdigest&previous_review_id=first%2Freview", "POST"],
       ["/api/v1/cbom/application?application_id=order%2Fentry", "GET"],
     ]);
     for (const [url, init] of applicationCalls) {
-      expect(init?.signal).toBe(signal);
       const headers = new Headers(init?.headers);
+      if (String(url).startsWith("/api/v1/cbom/application/reviews?")) {
+        expect(headers.get("Idempotency-Key")).toBe("save-catalog");
+        expect(headers.get("X-CSRF-Token")).toBe("csrf-census");
+        expect(init?.body).toBe(catalog);
+        continue;
+      }
+      expect(init?.signal).toBe(signal);
       expect(headers.has("Idempotency-Key")).toBe(false);
       if (url === "/api/v1/cbom/application/compare") {
         expect(headers.get("X-CSRF-Token")).toBe("csrf-census");

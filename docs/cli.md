@@ -1498,6 +1498,15 @@ trstctl-cli cbom application --application-id commerce
 # Compare a trusted service catalog with the current inventory. This reads only.
 trstctl-cli cbom compare-live -f change.json
 
+# After reviewing the changes, save the exact file for future checks.
+# Use catalog_sha256 from compare-live. For the first review, omit
+# --previous-review-id. Otherwise use active_review_id from that comparison.
+trstctl-cli --idempotency-key commerce-review-42 cbom review-catalog \
+  --catalog-sha256 "$CATALOG_SHA256" --previous-review-id "$ACTIVE_REVIEW_ID" -f change.json
+
+# Check an earlier service list against today's readings.
+trstctl-cli cbom application --application-id commerce --review-id "$EARLIER_REVIEW_ID"
+
 # Export the inventory as a signed CycloneDX 1.6 CBOM and verify it offline
 # against the audit evidence keys you pinned (audit verification-keys). The BOM
 # also carries its own JSF signature, so a BOM saved on its own verifies with --bom.

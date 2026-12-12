@@ -113,7 +113,9 @@ type CatalogGap struct {
 	Reason      string `json:"reason"`
 }
 
-func present(s string) bool { return s != "" && s == strings.TrimSpace(s) }
+func present(s string) bool {
+	return s != "" && s == strings.TrimSpace(s) && !strings.ContainsRune(s, 0)
+}
 
 // Validate checks the independent scope before any live inventory reads.
 func (cat ApplicationCatalog) Validate() error {
@@ -132,12 +134,20 @@ func (cat ApplicationCatalog) validate() (string, error) {
 	identities := map[string]bool{}
 	direction := ""
 	for _, s := range cat.Services {
+		// Validate decoded text, not JSON escaping. A literal backslash
+		// followed by u0000 is ordinary text, but jsonb cannot store NUL.
+		if strings.ContainsRune(s.OwnerID, 0) || strings.ContainsRune(s.BusinessImpact, 0) {
+			return "", errors.New("use an owner ID and business impact without null characters")
+		}
 		key := [2]string{s.Service, s.Environment}
 		if !present(s.Service) || !present(s.Environment) || services[key] {
 			return "", fmt.Errorf("missing or repeated service and environment %q", key)
 		}
 		services[key] = true
 		for _, c := range s.Certificates {
+			if strings.ContainsRune(c.ReviewID, 0) || strings.ContainsRune(c.Fingerprint, 0) {
+				return "", errors.New("use a review ID and fingerprint without null characters")
+			}
 			if !present(c.IdentityID) || identities[c.IdentityID] {
 				return "", fmt.Errorf("missing or repeated certificate identity %q", c.IdentityID)
 			}
@@ -357,17 +367,19 @@ func DecodeApplicationCatalog(raw []byte, dst *ApplicationCatalog) error {
 	if err := json.Unmarshal(raw, &tree); err != nil {
 		return err
 	}
-	if !catalogKeyNames(tree) {
-		return errors.New("use lowercase catalog field names")
+	if !catalogTextValid(tree) {
+		return errors.New("use lowercase catalog field names and text without null characters")
 	}
 	return nil
 }
 
-func catalogKeyNames(node any) bool {
+func catalogTextValid(node any) bool {
 	switch value := node.(type) {
+	case string:
+		return !strings.ContainsRune(value, 0)
 	case []any:
 		for _, item := range value {
-			if !catalogKeyNames(item) {
+			if !catalogTextValid(item) {
 				return false
 			}
 		}
@@ -378,7 +390,7 @@ func catalogKeyNames(node any) bool {
 					return false
 				}
 			}
-			if !catalogKeyNames(item) {
+			if !catalogTextValid(item) {
 				return false
 			}
 		}

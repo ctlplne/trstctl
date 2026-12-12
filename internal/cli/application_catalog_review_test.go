@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package cli_test
+
+import (
+	"net/http"
+	"net/url"
+	"testing"
+
+	"trstctl.com/trstctl/internal/cli"
+)
+
+func TestApplicationReviewBindsCatalogAndPreviousDecision(t *testing.T) {
+	var got capture
+	srv := mockServer(t, http.StatusOK, `{"review_id":"review-2"}`, &got)
+	env := cli.Env{Server: srv.URL, Token: "fixture", Tenant: "tenant-a", HTTPClient: srv.Client()}
+	file := "{\n  \"application_id\": \"commerce\"\n}\n"
+	if code, _, _ := run(t, []string{"cbom", "review-catalog", "-f", "-"}, env, file); code == 0 || got.Method != "" {
+		t.Fatal("unreviewed file sent without the comparison digest")
+	}
+	code, _, stderr := run(t, []string{"--idempotency-key", "review-catalog-2", "cbom", "review-catalog", "--previous-review-id", "review-1", "--catalog-sha256", "sha256:abc", "-f", "-"}, env, file)
+	q, err := url.ParseQuery(got.Query)
+	if err != nil || code != 0 || q.Get("catalog_sha256") != "sha256:abc" || q.Get("previous_review_id") != "review-1" || got.Method != "POST" || got.Path != "/api/v1/cbom/application/reviews" || string(got.Body) != file || got.Header.Get("Idempotency-Key") != "review-catalog-2" {
+		t.Fatalf("review lost file, digest or predecessor, exit=%d %s", code, stderr)
+	}
+	code, _, stderr = run(t, []string{"cbom", "application", "--application-id", "commerce", "--review-id", "review-1"}, env, "")
+	q, err = url.ParseQuery(got.Query)
+	if err != nil || code != 0 || q.Get("review_id") != "review-1" || q.Get("application_id") != "commerce" || got.Method != "GET" || got.Path != "/api/v1/cbom/application" {
+		t.Fatalf("earlier review unavailable, exit=%d %s", code, stderr)
+	}
+}

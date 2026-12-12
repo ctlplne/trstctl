@@ -166,6 +166,7 @@ public final class OpenApiSchemas {
       "ApplicationBackendReviewRequest",
       "ApplicationCatalog",
       "ApplicationCatalogComparison",
+      "ApplicationCatalogReview",
       "ApplicationEstate",
       "ApplicationEstateIdentity",
       "Approval",

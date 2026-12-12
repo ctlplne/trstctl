@@ -432,7 +432,9 @@ import (
 // Version 159 retains an imported certificate's approval requirement for transfer.
 // Version 160 retains the reviewed CA order and selected owner of a staged import.
 // Version 161 retains the named policy, CA account and target from an imported row.
-const SnapshotFormatVersion = 161
+// Version 162 carries the reviewed application membership and each linked
+// version. Earlier snapshots omit the evidence needed for comparison.
+const SnapshotFormatVersion = 162
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -515,6 +517,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	// Format 78: A251's access bundles; grants reference their bundle.
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
 	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows",
+	"application_catalog_reviews",
 	"ca_account_order_observations",
 	// Format 131: MSP-2's billing sync pushes.
 	"provider_billing_sync_pushes",
@@ -994,6 +997,7 @@ SELECT jsonb_build_object(
 ) || jsonb_build_object(
   -- The fourth object is full (49 tables and the snapshot set, 100
   -- arguments): N1-L2 starts a fifth.
+  'application_catalog_reviews', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM application_catalog_reviews t),
   'ca_account_order_observations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_account_order_observations t),
   'adcs_ca_pending_requests', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM adcs_ca_pending_requests t),
   'mdm_check_in_waves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM mdm_check_in_waves t),

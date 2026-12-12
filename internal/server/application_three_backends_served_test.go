@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/gcpcm"
 	"trstctl.com/trstctl/internal/connector/gcpcm/gcpcmtest"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -176,6 +178,35 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		t.Fatal("renewal kept the predecessor")
 	}
 	catalog.Services[0].Certificates[0].Fingerprint = next.Fingerprint
+	var activeReview string
+	saveScope := func() {
+		t.Helper()
+		file, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := estateURL + "/reviews?catalog_sha256=" + url.QueryEscape("sha256:"+crypto.SHA256Hex(file))
+		if activeReview != "" {
+			path += "&previous_review_id=" + url.QueryEscape(activeReview)
+		}
+		status, raw := secretsReqKey(t, h, http.MethodPost, path, tok, "save-"+catalog.Revision, catalog)
+		var receipt servedCatalogReceipt
+		if status != 200 || json.Unmarshal(raw, &receipt) != nil || receipt.ReviewID == "" || receipt.Previous != activeReview {
+			t.Fatalf("save expected services HTTP %d", status)
+		}
+		activeReview = receipt.ReviewID
+	}
+	readScope := func() servedCatalogEstate {
+		t.Helper()
+		status, raw := secretsReq(t, h, http.MethodGet, estateURL+"?application_id=commerce", tok, nil)
+		var saved servedCatalogEstate
+		if status != 200 || json.Unmarshal(raw, &saved) != nil || saved.Catalog == nil || saved.Catalog.Revision != catalog.Revision || saved.Active != activeReview || saved.Comparison == nil || len(saved.Comparison.Services) != 1 {
+			t.Fatalf("saved service list missing HTTP %d", status)
+		}
+		return saved
+	}
+	saveScope()
+
 	check := func(want string, count int, state string) {
 		t.Helper()
 		// Transcript times have second precision. A new observation must
@@ -218,6 +249,10 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		snapshot := verifyApplicationBill(t, h, tok, id, v, old.Fingerprint, next.Fingerprint)
 		checkOfflineApplication(t, catalog, pinned, snapshot, count, state)
 		estate := readEstate(t, h, tok, &catalog)
+		saved := readScope()
+		if saved.Comparison.State != state || saved.Comparison.Services[0].VerifiedTargets != count || saved.Comparison.Services[0].ExpectedTargets != 3 {
+			t.Fatalf("saved catalog disagrees with the live listeners at %d/3 %s", count, state)
+		}
 		if len(estate.Identities) != 1 || estate.Identities[0].IdentityID != id || estate.Identities[0].Owner == nil ||
 			estate.Identities[0].Owner.ID != owner || estate.Identities[0].Current == nil || estate.Identities[0].Current.Fingerprint != next.Fingerprint ||
 			estate.Identities[0].Predecessor == nil || estate.Identities[0].Predecessor.Fingerprint != old.Fingerprint ||
@@ -238,9 +273,20 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	post("/api/v1/connectors/targets/"+refs[0].TargetID+"/rollback", "rollback-orders", map[string]any{"identity_id": id, "reason": "restore known working configuration"})
 	drain()
 	bound(old.Fingerprint)
+	// The server still holds the replacement review. Check its revision and
+	// fingerprint before preparing the new recovery review.
+	prior := readScope()
+	if prior.Comparison.State != "open" {
+		t.Fatal("an earlier replacement review confirmed a rollback")
+	}
+	if len(prior.Catalog.Services) != 1 || len(prior.Catalog.Services[0].Certificates) != 1 ||
+		prior.Catalog.Services[0].Certificates[0].Fingerprint != next.Fingerprint {
+		t.Fatal("rollback rewrote the reviewed replacement")
+	}
 	catalog.Revision = "recovery-2"
 	catalog.Services[0].Certificates[0].Fingerprint = old.Fingerprint
 	catalog.Services[0].Certificates[0].Direction = "rollback"
+	saveScope()
 	check(old.Fingerprint, 1, "open")
 	backends[1].serve(before)
 	check(old.Fingerprint, 2, "open")
@@ -254,6 +300,9 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		t.Fatalf("reload backend review: %v", err)
 	}
 	post(base+"/application/backends", "remove-orders-c", map[string]any{"previous_review_id": review.ReviewID, "backends": refs[:2]})
+	if saved := readScope(); saved.Comparison.State != "open" || saved.Comparison.Services[0].ExpectedTargets != 3 || saved.Comparison.Services[0].VerifiedTargets != 0 {
+		t.Fatal("removing a listener silently shrank the independently approved inventory")
+	}
 	code, raw := secretsReq(t, h, http.MethodGet, base+"/application", tok, nil)
 	var refreshed struct {
 		Verification cbom.ApplicationVerification `json:"backend_verification"`

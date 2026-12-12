@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package projections
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/store"
+)
+
+// The digest identifies the original file. The typed payload retains the
+// declared service set without hiding free text in an opaque JSON blob.
+type ApplicationCatalogReviewed struct {
+	PreviousReviewID string                  `json:"previous_review_id,omitempty"`
+	CatalogSHA256    string                  `json:"catalog_sha256"`
+	Catalog          cbom.ApplicationCatalog `json:"catalog"`
+}
+
+// ValidFor checks the durable event before append and on replay. The live
+// command alone checks expiry, so restoring history works after that date.
+func (in ApplicationCatalogReviewed) ValidFor(tenantID string) bool {
+	c := in.Catalog
+	digest, ok := strings.CutPrefix(in.CatalogSHA256, "sha256:")
+	if !ok || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" ||
+		len(in.PreviousReviewID) > 128 || strings.ContainsAny(in.PreviousReviewID, "\r\n\x00") ||
+		!c.Complete || c.TenantID != tenantID || len(c.ApplicationID) > 512 || strings.ContainsAny(c.ApplicationID, "\r\n") ||
+		len(c.Source) > 256 || len(c.Revision) > 256 || len(c.Services) > store.MaxApplicationIdentities {
+		return false
+	}
+	return c.Validate() == nil
+}
+
+func (in ApplicationCatalogReviewed) Receipt(e events.Event) store.ApplicationCatalogReview {
+	r := store.ApplicationCatalogReview{ReviewID: e.ID, PreviousReviewID: in.PreviousReviewID, ReviewedAt: e.Time, CatalogSHA256: in.CatalogSHA256}
+	if e.Actor != nil {
+		r.Reviewer = e.Actor.Subject
+	}
+	return r
+}
+
+func (p *Projector) applyApplicationCatalogReview(ctx context.Context, tx pgx.Tx, e events.Event) error {
+	var in ApplicationCatalogReviewed
+	if err := decode(e, &in); err != nil {
+		return err
+	}
+	if !in.ValidFor(e.TenantID) || in.PreviousReviewID == e.ID {
+		return errors.New("invalid application catalog review")
+	}
+	// A later replay can occur after the source expires. Only the live
+	// comparison considers freshness. Expiry cannot erase the approved list.
+	raw, err := json.Marshal(in.Catalog)
+	if err != nil {
+		return err
+	}
+	return p.store.ApplyApplicationCatalogReviewTx(ctx, tx, e.TenantID, in.Catalog.ApplicationID, e.Sequence, in.Receipt(e), raw)
+}
+
+func applicationCatalogPolicy() events.PrivacyEventPolicy {
+	const group = "/catalog/services/*"
+	const cert = group + "/certificates/*"
+	const target = cert + "/targets/*"
+	const exact = events.PrivacyFieldOpaqueExact
+	return privacyRules(
+		privacyRule("/previous_review_id", exact), privacyRule("/catalog_sha256", exact),
+		privacyRule("/catalog/tenant_id", exact), privacyRule("/catalog/application_id", exact),
+		privacyRule("/catalog/source", exact), privacyRule("/catalog/revision", exact),
+		privacyRule(group+"/service", exact), privacyRule(group+"/environment", exact), privacyRule(group+"/owner_id", exact),
+		privacyRule(group+"/business_impact", events.PrivacyFieldFreeTextClear),
+		privacyRule(cert+"/identity_id", exact), privacyRule(cert+"/review_id", exact), privacyRule(cert+"/direction", exact), privacyRule(cert+"/fingerprint", exact),
+		privacyRule(target+"/target_id", exact), privacyRule(target+"/revision", exact))
+}

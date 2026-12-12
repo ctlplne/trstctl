@@ -928,6 +928,7 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "issuers", "id
 	// A251: projected from the access.bundle.* events.
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
 	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows",
+	"application_catalog_reviews",
 	"ca_account_order_observations",
 	// MSP-2: projected from the provider.billing_sync.* events.
 	"provider_billing_sync_pushes",

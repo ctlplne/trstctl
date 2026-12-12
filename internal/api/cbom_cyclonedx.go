@@ -49,8 +49,12 @@ func (a *API) cbomCycloneDXRoutes() []route {
 	return []route{
 		{method: "GET", path: "/api/v1/cbom/application", opID: "getApplicationEstate",
 			summary: "Read the certificate identities and listener evidence assigned to one application by its owners",
-			handler: a.readApplicationEstate, query: []param{{name: "application_id", typ: "string", required: true, desc: "Exact application ID recorded on the owner"}},
+			handler: a.readApplicationEstate, query: []param{{name: "application_id", typ: "string", required: true, desc: "Exact application ID recorded on the owner"}, {name: "review_id", typ: "string", desc: "Compare current evidence to this earlier inventory instead of the active one"}},
 			resSchema: "ApplicationEstate", successCode: "200", perm: authz.RiskRead},
+		{method: "POST", path: "/api/v1/cbom/application/reviews", opID: "reviewApplicationCatalog",
+			summary: "Keep a reviewed service list as the expected inventory for an application",
+			handler: a.reviewApplicationCatalog, query: []param{{name: "catalog_sha256", typ: "string", required: true, desc: "Original file digest returned by the comparison"}, {name: "previous_review_id", typ: "string", desc: "Current review ID, required when replacing a saved inventory"}},
+			reqSchema: "ApplicationCatalog", resSchema: "ApplicationCatalogReview", successCode: "200", perm: authz.OwnersWrite},
 		{method: "POST", path: "/api/v1/cbom/application/compare", opID: "compareApplicationEstate",
 			summary: "Compare an independent application catalog with a current inventory snapshot without changing membership",
 			handler: a.readApplicationEstate, readOnly: true, reqSchema: "ApplicationCatalog", resSchema: "ApplicationEstate", successCode: "200", perm: authz.RiskRead},

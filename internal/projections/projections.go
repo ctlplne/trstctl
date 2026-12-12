@@ -331,6 +331,7 @@ const (
 	EventDeploymentTargetUpserted                 = "deployment_target.upserted"
 	EventDeploymentTargetDeleted                  = "deployment_target.deleted"
 	EventIdentityConnectorTargetBound             = "identity.connector_target_bound"
+	EventApplicationCatalogReviewed               = "application.catalog_reviewed"
 	EventApplicationBackendsReviewed              = "application.backends_reviewed"
 	EventConnectorDeliveryRecorded                = "connector.delivery.recorded"
 	EventLifecycleRotationRecorded                = "lifecycle.rotation.recorded"
@@ -6549,6 +6550,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventDeploymentTargetUpserted:                 {1: true},
 	EventDeploymentTargetDeleted:                  {1: true},
 	EventIdentityConnectorTargetBound:             {1: true, 2: true},
+	EventApplicationCatalogReviewed:               {1: true},
 	EventApplicationBackendsReviewed:              {1: true},
 	EventConnectorDeliveryRecorded:                {1: true, ConnectorReceiverCompletionSchemaVersion: true, ConnectorDeliveryRefSchemaVersion: true, ConnectorDeliveryTargetSchemaVersion: true},
 	"endpoint.containment.requested":              {1: true, 2: true, EndpointContainmentRequestedRefSchemaVersion: true},
@@ -9895,6 +9897,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: %s requires id", e.Type)
 		}
 		return p.store.ApplyDeploymentTargetDeletedTx(ctx, tx, e.TenantID, pl.ID)
+	case EventApplicationCatalogReviewed:
+		return p.applyApplicationCatalogReview(ctx, tx, e)
 	case EventApplicationBackendsReviewed:
 		var pl ApplicationBackendsReviewed
 		if err := decode(e, &pl); err != nil {

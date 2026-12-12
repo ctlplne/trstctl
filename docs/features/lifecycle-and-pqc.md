@@ -715,7 +715,9 @@ Open the cryptography inventory in **Posture** and find the application ID
 recorded on its owners. You can also open the application from a certificate's
 identity page. You will see the linked services, environments, owners, current
 and previous certificates and the last readings from each reviewed listener.
-This view cannot tell whether a service is missing from inventory.
+Without an independent service list, the view cannot tell whether a service
+is missing. Once someone saves a reviewed list, the application opens with
+that list and compares it with current readings.
 
 To check for omissions, choose a service catalog from an independent source
 and select **Compare catalog**. The JSON format follows below. A service that
@@ -731,8 +733,9 @@ trstctl-cli cbom compare-live -f change.json
 ```
 
 `GET /api/v1/cbom/application?application_id=commerce` matches the exact
-application ID on owners of certificate identities in your tenant. It returns
-no coverage total. `POST /api/v1/cbom/application/compare` accepts a version 1
+application ID on owners of certificate identities in your tenant. Without a
+current, complete catalog it returns no coverage total.
+`POST /api/v1/cbom/application/compare` accepts a version 1
 catalog for the same tenant. It reads one database snapshot and returns
 `comparison.state`, per-service results, gaps and the SHA-256 digest of the
 submitted JSON bytes. Both operations require read access to risk, identities,
@@ -745,6 +748,45 @@ identities, 100 listeners per identity and 1,500 listener bindings in total.
 An invalid or oversized catalog is rejected. If the observed application
 exceeds the identity or listener limits, the request returns HTTP 422 without
 a partial count. Use the offline command below for larger catalogs.
+
+**Save the expected services.** Review the differences before you confirm.
+For example, removing a payment service can make a migration appear complete
+even if the service still uses the old certificate. Check removals with the
+service owner. Select **Save reviewed list** to record who reviewed the file
+and when. This changes the list used for future comparisons. It grants no
+deployment permission and makes no change to a listener.
+
+In the CLI, run `cbom compare-live` first. Copy `catalog_sha256` including the
+`sha256:` prefix. Keep the file unchanged, including its final newline. For a
+first review omit `--previous-review-id`. For a replacement use the
+`active_review_id` from the comparison.
+
+```sh
+trstctl-cli --idempotency-key commerce-review-42 cbom review-catalog \
+  --catalog-sha256 "$CATALOG_SHA256" --previous-review-id "$ACTIVE_REVIEW_ID" -f change.json
+trstctl-cli cbom application --application-id commerce
+trstctl-cli cbom application --application-id commerce --review-id "$EARLIER_REVIEW_ID"
+```
+
+`POST /api/v1/cbom/application/reviews` takes the catalog as its JSON body,
+`catalog_sha256` and optionally `previous_review_id` as query parameters and
+an `Idempotency-Key` header. It requires the five read permissions above plus
+`identities:write` and `owners:write`. The list must be complete, already
+observed and unexpired. Use an application ID up to 512 bytes, and a source
+and revision up to 256 bytes each. The normalized review event must fit in
+1 MiB. If the response is interrupted, retry the exact request with the same
+key. A different review needs a new key. HTTP 409 means the active review
+changed, the source revision was already used, the observation predates the
+active list or the key was reused for a different request. Compare again and
+inspect the changes before resubmitting.
+
+The receipt contains `review_id`, `reviewer`, `reviewed_at`, the file digest
+and, after the first save, `previous_review_id`. Use **Previous review** or
+add `review_id` to the application GET to walk back through the reviewed
+lists. **Active review** returns to the latest one. The saved list can outlive
+its validity window. An expired list shows an unknown total. Earlier lists
+are compared against current readings, so these views cannot reconstruct
+past network traffic. Retain signed exports for point-in-time evidence.
 
 **Compare a whole rollout offline.** A service can have multiple certificates,
 each on several listeners. Start with an independent list from the application

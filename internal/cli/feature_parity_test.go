@@ -481,8 +481,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["cbom application"] || !out["cbom compare-live"] {
 		t.Fatal("missing application inventory or live comparison")
 	}
-	if len(out) != 946 {
-		t.Fatalf("CLI commands = %d, want 946", len(out))
+	if !out["cbom review-catalog"] {
+		t.Fatal("missing command for saving a reviewed application catalog")
+	}
+	if len(out) != 947 {
+		t.Fatalf("CLI commands = %d, want 947", len(out))
 	}
 	return out
 }

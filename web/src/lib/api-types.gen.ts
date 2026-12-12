@@ -1543,12 +1543,24 @@ export interface ApplicationCatalogComparison {
   tenant_id: string;
 }
 
+export interface ApplicationCatalogReview {
+  catalog_sha256: string;
+  previous_review_id?: string;
+  review_id: string;
+  reviewed_at: string;
+  reviewer: string;
+}
+
 export interface ApplicationEstate {
+  active_review_id?: string;
   application_id: string;
   as_of: string;
+  catalog_changes?: { after?: string; before?: string; environment: string; identity_id?: string; kind: string; service: string; target_id?: string }[];
+  catalog_review?: ApplicationCatalogReview;
   catalog_sha256?: string;
   comparison?: ApplicationCatalogComparison;
   identities: ApplicationEstateIdentity[];
+  reviewed_catalog?: ApplicationCatalog;
   tenant_id: string;
 }
 

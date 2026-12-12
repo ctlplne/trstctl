@@ -228,6 +228,7 @@ import type {
   CBOMImport,
   CBOMInventory,
   CBOMCycloneDXExport,
+  ApplicationCatalogReview,
   ApplicationEstate,
   ApplicationEstateIdentity,
   ApplicationCatalogComparison,
@@ -1482,6 +1483,7 @@ export type {
   CBOMImport,
   CBOMInventory,
   CBOMCycloneDXExport,
+  ApplicationCatalogReview,
   ApplicationEstate,
   ApplicationEstateIdentity,
   ApplicationCatalogComparison,
@@ -3100,7 +3102,8 @@ export interface Api {
   listCBOMAssets(certificateCursor?: string): Promise<CBOMInventory>;
   /** X6-L4: import a CycloneDX CBOM file exactly as it is (its bytes are its identity). */
   importCBOM(source: string, document: string, idempotencyKey?: string): Promise<CBOMImport>;
-  getApplicationEstate(applicationID: string, signal?: AbortSignal): Promise<ApplicationEstate>;
+  getApplicationEstate(applicationID: string, signal?: AbortSignal, reviewID?: string): Promise<ApplicationEstate>;
+  reviewApplicationCatalog(catalogJSON: string, digest: string, previous: string, idempotencyKey: string): Promise<ApplicationCatalogReview>;
   compareApplicationEstate(catalogJSON: string, signal?: AbortSignal): Promise<ApplicationEstate>;
   exportCBOMCycloneDX(): Promise<CBOMCycloneDXExport>;
   previewCBOMScan(input: CBOMScanRequest): Promise<CBOMScanPreview>;
@@ -4402,8 +4405,20 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
       body: document,
     }),
-  getApplicationEstate: (applicationID, signal) =>
-    req<ApplicationEstate>("/api/v1/cbom/application?application_id=" + encodeURIComponent(applicationID), { signal }),
+  getApplicationEstate: (applicationID, signal, reviewID) =>
+    req<ApplicationEstate>(
+      "/api/v1/cbom/application?application_id=" + encodeURIComponent(applicationID) + (reviewID ? "&review_id=" + encodeURIComponent(reviewID) : ""),
+      { signal },
+    ),
+  reviewApplicationCatalog: (catalogJSON, digest, previous, key) =>
+    req<ApplicationCatalogReview>(
+      "/api/v1/cbom/application/reviews?catalog_sha256=" + encodeURIComponent(digest) + (previous ? "&previous_review_id=" + encodeURIComponent(previous) : ""),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body: catalogJSON,
+      },
+    ),
   // Send the original JSON. Re-encoding in the browser would silently collapse repeated fields.
   compareApplicationEstate: (catalogJSON, signal) =>
     req<ApplicationEstate>("/api/v1/cbom/application/compare", {

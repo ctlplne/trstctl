@@ -34,9 +34,15 @@ type ApplicationIdentityFacts struct {
 // ApplicationEstate reads the complete observed application from one
 // tenant snapshot. An expected inventory must never filter this query:
 // doing so would hide new or moved identities from the comparison.
-func (s *Store) ApplicationEstate(ctx context.Context, tenantID, application string) ([]ApplicationIdentityFacts, error) {
+func (s *Store) ApplicationEstate(ctx context.Context, tenantID, application, selected string) ([]ApplicationIdentityFacts, CatalogHistory, error) {
+	var history CatalogHistory
 	var facts []ApplicationIdentityFacts
 	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		history, err = readCatalogHistory(ctx, tx, tenantID, application, selected)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT i.id::text,i.name,i.status,o.id::text,o.name,
  coalesce(o.environment,''),coalesce(o.service,''),coalesce(i.attributes->>'deployment_target_id',''),
  coalesce(d.revision_id,''),coalesce(d.enabled,false)
@@ -112,9 +118,9 @@ func (s *Store) ApplicationEstate(ctx context.Context, tenantID, application str
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, CatalogHistory{}, err
 	}
-	return facts, nil
+	return facts, history, nil
 }
 
 func readApplicationIdentityTx(ctx context.Context, tx pgx.Tx, tenantID string, f *ApplicationIdentityFacts) error {

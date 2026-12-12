@@ -3,19 +3,13 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
 	"time"
 
-	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/cbom"
-	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -26,66 +20,61 @@ type estateIdentity struct {
 }
 
 type applicationEstate struct {
-	TenantID      string                  `json:"tenant_id"`
-	ApplicationID string                  `json:"application_id"`
-	AsOf          time.Time               `json:"as_of"`
-	Identities    []estateIdentity        `json:"identities"`
-	CatalogSHA256 string                  `json:"catalog_sha256,omitempty"`
-	Comparison    *cbom.CatalogComparison `json:"comparison,omitempty"`
+	ActiveReviewID  string                          `json:"active_review_id,omitempty"`
+	CatalogReview   *store.ApplicationCatalogReview `json:"catalog_review,omitempty"`
+	ReviewedCatalog *cbom.ApplicationCatalog        `json:"reviewed_catalog,omitempty"`
+	Changes         []cbom.CatalogChange            `json:"catalog_changes,omitempty"`
+	TenantID        string                          `json:"tenant_id"`
+	ApplicationID   string                          `json:"application_id"`
+	AsOf            time.Time                       `json:"as_of"`
+	Identities      []estateIdentity                `json:"identities"`
+	CatalogSHA256   string                          `json:"catalog_sha256,omitempty"`
+	Comparison      *cbom.CatalogComparison         `json:"comparison,omitempty"`
 }
 
-// Membership is always read from the tenant. POST supplies expectations for
-// comparison only. Neither route saves a catalog or initiates a rollout.
+// Compare a file or a specific reviewed inventory to current evidence.
+// Historical inventories never impersonate past listener observations.
 func (a *API) readApplicationEstate(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
-	principal, err := a.principal(r)
-	if !ok || err != nil {
+	if !ok {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	scope := authz.Scope{TenantID: tenantID}
-	for _, p := range []authz.Permission{authz.IdentitiesRead, authz.OwnersRead, authz.CertsRead, authz.ConnectorsRead, authz.RiskRead} {
-		if !principal.Can(p, scope) || a.checkABAC(r.Context(), r, principal, p, scope) != nil {
-			a.writeError(w, errStatus(http.StatusForbidden, "Application inventory requires identity, owner, certificate, connector and risk read access."))
-			return
-		}
+	if !a.allowCatalogAccess(r, tenantID, false) {
+		a.writeError(w, errStatus(http.StatusForbidden, "Application inventory requires identity, owner, certificate, connector and risk read access."))
+		return
 	}
 	var cat cbom.ApplicationCatalog
 	out := applicationEstate{TenantID: tenantID, Identities: []estateIdentity{}}
-	if r.Method == http.MethodPost {
-		// Hash the exact submitted bytes, including a final newline. The
-		// bounded REST decoder trims whitespace around a RawMessage.
-		var wire bytes.Buffer
-		defer func() { secret.Wipe(wire.Bytes()) }()
-		body := r.WithContext(r.Context())
-		if r.Body != nil {
-			body.Body = io.NopCloser(io.TeeReader(r.Body, &wire))
-		}
-		var raw json.RawMessage
-		if err := decodeJSON(body, &raw); err != nil {
+	q := r.URL.Query()
+	selected := q.Get("review_id")
+	if ids, has := q["review_id"]; has && (len(ids) != 1 || selected == "" || len(selected) > 128 || r.Method != http.MethodGet) {
+		a.writeError(w, errStatus(400, "Select one saved review for an application."))
+		return
+	}
+	preview := r.Method == http.MethodPost
+	if preview {
+		var err error
+		cat, out.CatalogSHA256, err = readEstateCatalog(r, tenantID)
+		if err != nil {
 			a.writeError(w, err)
 			return
 		}
-		if err := cbom.DecodeApplicationCatalog(raw, &cat); err != nil || cat.TenantID != tenantID {
-			a.writeError(w, errStatus(http.StatusBadRequest, "Choose a version 1 application catalog for this tenant with unique, lowercase fields."))
-			return
-		}
-		if err := validateEstateCatalog(cat); err != nil {
-			a.writeError(w, errWithStatus(http.StatusBadRequest, err))
-			return
-		}
 		out.ApplicationID = cat.ApplicationID
-		out.CatalogSHA256 = "sha256:" + crypto.SHA256Hex(wire.Bytes())
-	} else if values := r.URL.Query()["application_id"]; len(values) == 1 {
-		out.ApplicationID = values[0]
+	} else if ids := q["application_id"]; len(ids) == 1 {
+		out.ApplicationID = ids[0]
 	}
-	if out.ApplicationID == "" || len(out.ApplicationID) > 512 || strings.TrimSpace(out.ApplicationID) != out.ApplicationID || strings.ContainsAny(out.ApplicationID, "\r\n\x00") {
+	if !validCatalogApplication(out.ApplicationID) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "Provide one application ID."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	facts, err := a.store.ApplicationEstate(ctx, tenantID, out.ApplicationID)
+	facts, history, err := a.store.ApplicationEstate(ctx, tenantID, out.ApplicationID, selected)
+	if errors.Is(err, store.ErrCatalogReviewMissing) {
+		a.writeError(w, errStatus(404, "No matching catalog review for this application."))
+		return
+	}
 	if errors.Is(err, store.ErrApplicationTooLarge) {
 		a.writeError(w, errStatus(http.StatusUnprocessableEntity, "The application exceeds 250 certificate identities or 1,500 listeners. No partial result was calculated."))
 		return
@@ -93,6 +82,33 @@ func (a *API) readApplicationEstate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	out.ActiveReviewID = history.Active
+	var previous cbom.ApplicationCatalog
+	if history.Active != "" {
+		if preview {
+			if err := json.Unmarshal(history.Catalog, &previous); err != nil {
+				a.writeError(w, err)
+				return
+			}
+		} else {
+			if err := json.Unmarshal(history.Catalog, &cat); err != nil {
+				a.writeError(w, err)
+				return
+			}
+			out.CatalogReview = &history.Selected
+			out.CatalogSHA256 = history.Selected.CatalogSHA256
+			out.ReviewedCatalog = &cat
+			if len(history.Previous) > 0 {
+				if err := json.Unmarshal(history.Previous, &previous); err != nil {
+					a.writeError(w, err)
+					return
+				}
+			}
+		}
+	}
+	if preview || out.CatalogReview != nil {
+		out.Changes = cbom.CatalogChanges(previous, cat)
 	}
 	out.AsOf = time.Now().UTC()
 	readings := make([]cbom.ApplicationReading, 0, len(facts))
@@ -105,7 +121,7 @@ func (a *API) readApplicationEstate(w http.ResponseWriter, r *http.Request) {
 		out.Identities = append(out.Identities, item)
 		readings = append(readings, item.ApplicationReading)
 	}
-	if r.Method == http.MethodPost {
+	if preview || out.CatalogReview != nil {
 		result, err := cbom.CompareApplication(out.AsOf, cat, readings)
 		if err != nil {
 			a.writeError(w, errWithStatus(http.StatusBadRequest, err))

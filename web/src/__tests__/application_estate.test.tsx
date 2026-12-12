@@ -5,8 +5,18 @@ import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
 import { ApplicationEstatePanel } from "@/pages/posture/ApplicationEstate";
 
-const { live, compare } = vi.hoisted(() => ({ live: vi.fn(), compare: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { getApplicationEstate: live, compareApplicationEstate: compare } }));
+const { live, compare, review } = vi.hoisted(() => ({
+  live: vi.fn(),
+  compare: vi.fn(),
+  review: vi.fn(),
+}));
+vi.mock("@/lib/api", () => ({
+  api: {
+    getApplicationEstate: live,
+    compareApplicationEstate: compare,
+    reviewApplicationCatalog: review,
+  },
+}));
 
 const now = "2026-12-12T10:00:00Z";
 const setup = () => {
@@ -55,6 +65,113 @@ describe("Application coverage", () => {
     vi.resetAllMocks();
     live.mockResolvedValue(snapshot);
     compare.mockResolvedValue({ ...snapshot, comparison: summary });
+  });
+  it("shows removals before saving and follows history with current evidence", async () => {
+    const user = setup();
+    const digest = "sha256:" + "0".repeat(64);
+    const previous = {
+      review_id: "r1",
+      reviewed_at: now,
+      reviewer: "Operations",
+      catalog_sha256: "sha256:previous",
+    };
+    const next = {
+      review_id: "r2",
+      reviewed_at: now,
+      reviewer: "Commerce team",
+      previous_review_id: "r1",
+      catalog_sha256: digest,
+    };
+    const draft = {
+      ...snapshot,
+      comparison: summary,
+      active_review_id: "r1",
+      catalog_sha256: digest,
+      catalog_changes: [
+        {
+          kind: "service_removed",
+          service: "cart",
+          environment: "prod",
+          before: "team-cart",
+        },
+      ],
+    };
+    compare.mockResolvedValue(draft);
+    live
+      .mockResolvedValueOnce({
+        ...draft,
+        active_review_id: "r2",
+        catalog_review: next,
+      })
+      .mockResolvedValueOnce({
+        ...snapshot,
+        active_review_id: "r2",
+        catalog_review: previous,
+        comparison: summary,
+      });
+    review.mockRejectedValueOnce(new Error("response interrupted")).mockResolvedValueOnce(next);
+    await user.upload(screen.getByLabelText("Service catalog (JSON)"), catalog());
+    await user.click(screen.getByRole("button", { name: "Compare catalog" }));
+    expect(await screen.findByText("Service removed")).toBeInTheDocument();
+    expect(screen.getByText(/cart · prod/)).toBeInTheDocument();
+    const commit = screen.getByRole("button", { name: "Save reviewed list" });
+    expect(commit).toBeDisabled();
+    await user.click(screen.getByLabelText(/I reviewed the expected services/));
+    await user.click(commit);
+    await user.click(await screen.findByRole("button", { name: "Retry the same save" }));
+    expect(await screen.findByText(/Commerce team/)).toBeInTheDocument();
+    expect(live).toHaveBeenCalledWith("commerce", expect.anything(), "r2");
+    expect(review).toHaveBeenCalledTimes(2);
+    expect(review.mock.calls[0]).toEqual([raw, digest, "r1", expect.any(String)]);
+    expect(review.mock.calls[1]).toEqual(review.mock.calls[0]);
+    await user.click(screen.getByRole("button", { name: "Previous review" }));
+    expect(await screen.findByText(/Earlier service list/)).toBeInTheDocument();
+    expect(screen.getByText(/Operations/)).toBeInTheDocument();
+    expect(live).toHaveBeenLastCalledWith("commerce", expect.anything(), "r1");
+    expect(screen.queryByRole("button", { name: "Save reviewed list" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Active review" })).toBeInTheDocument();
+  });
+  it("keeps a confirmed save distinct from a failed refresh and reopens that exact review", async () => {
+    const user = setup();
+    const digest = "sha256:" + "b".repeat(64);
+    const saved = { review_id: "saved-version", reviewed_at: now, reviewer: "Inventory team", catalog_sha256: digest };
+    compare.mockResolvedValue({ ...snapshot, comparison: summary, catalog_sha256: digest });
+    review.mockResolvedValueOnce(saved);
+    live.mockRejectedValueOnce(new Error("connection interrupted")).mockResolvedValueOnce({
+      ...snapshot,
+      comparison: summary,
+      active_review_id: "newer-version",
+      catalog_review: saved,
+    });
+    await user.upload(screen.getByLabelText("Service catalog (JSON)"), catalog());
+    await user.click(screen.getByRole("button", { name: "Compare catalog" }));
+    await user.click(await screen.findByLabelText(/I reviewed the expected services/));
+    await user.click(screen.getByRole("button", { name: "Save reviewed list" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Saved review saved-version/);
+    expect(screen.queryByRole("button", { name: "Retry the same save" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh evidence" }));
+    expect(await screen.findByText(/Earlier service list/)).toBeInTheDocument();
+    expect(screen.getByText(/Inventory team/)).toBeInTheDocument();
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(compare).toHaveBeenCalledTimes(1);
+    expect(live).toHaveBeenLastCalledWith("commerce", expect.anything(), "saved-version");
+  });
+  it("requires a new comparison when another reviewer changes the saved inventory", async () => {
+    const user = setup();
+    compare.mockResolvedValue({
+      ...snapshot,
+      comparison: summary,
+      catalog_sha256: "sha256:" + "d".repeat(64),
+      active_review_id: "r1",
+    });
+    review.mockRejectedValueOnce({ status: 409 });
+    await user.upload(screen.getByLabelText("Service catalog (JSON)"), catalog());
+    await user.click(screen.getByRole("button", { name: "Compare catalog" }));
+    await user.click(await screen.findByLabelText(/I reviewed the expected services/));
+    await user.click(screen.getByRole("button", { name: "Save reviewed list" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Compare the file again/);
+    expect(screen.queryByRole("button", { name: "Retry the same save" })).not.toBeInTheDocument();
+    expect(review).toHaveBeenCalledTimes(1);
   });
   it("keeps the total unknown without a catalog and shows who can fix the last listener", async () => {
     const user = setup();

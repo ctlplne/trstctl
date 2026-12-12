@@ -115,6 +115,7 @@ var TenantScopedTables = []string{
 	"projection_applied_event_receipts",
 	"attestations",
 	"discovery_coverage",
+	"application_catalog_reviews",
 	"ca_account_order_observations",
 	"discovery_findings",
 	"notification_reads",

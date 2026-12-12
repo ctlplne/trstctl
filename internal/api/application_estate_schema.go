@@ -40,9 +40,16 @@ func applicationEstateSchemas() map[string]*Schema {
 		"tenant_id": uuid(), "application_id": str(), "source": str(), "revision": str(), "as_of": timestamp(), "state": str(),
 		"expected_services": {OneOf: []*Schema{n, {Type: "null"}}}, "covered_services": n, "services": array(coverage, store.MaxApplicationIdentities), "gaps": array(gap, 0),
 	}, "tenant_id", "application_id", "source", "revision", "as_of", "state", "expected_services", "covered_services", "services", "gaps")
+	review := object(map[string]*Schema{
+		"review_id": str(), "previous_review_id": str(), "catalog_sha256": str(), "reviewed_at": timestamp(), "reviewer": str(),
+	}, "review_id", "reviewed_at", "catalog_sha256", "reviewer")
+	change := object(map[string]*Schema{
+		"kind": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str(), "before": str(), "after": str(),
+	}, "kind", "service", "environment")
 	result := object(map[string]*Schema{
+		"active_review_id": str(), "catalog_review": ref("ApplicationCatalogReview"), "reviewed_catalog": ref("ApplicationCatalog"), "catalog_changes": array(change, 0),
 		"tenant_id": uuid(), "application_id": str(), "as_of": timestamp(), "identities": array(ref("ApplicationEstateIdentity"), store.MaxApplicationIdentities),
 		"comparison": ref("ApplicationCatalogComparison"), "catalog_sha256": str(),
 	}, "tenant_id", "application_id", "as_of", "identities")
-	return map[string]*Schema{"ApplicationCatalog": catalog, "ApplicationEstateIdentity": identity, "ApplicationCatalogComparison": comparison, "ApplicationEstate": result}
+	return map[string]*Schema{"ApplicationCatalogReview": review, "ApplicationCatalog": catalog, "ApplicationEstateIdentity": identity, "ApplicationCatalogComparison": comparison, "ApplicationEstate": result}
 }

@@ -10,6 +10,178 @@ export type Locale = (typeof supportedLocales)[number];
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
+  "posture.reviews.preview": {
+    defaultMessage: "Preview of the service list",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.newList": {
+    defaultMessage: "First review for this application",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.active": {
+    defaultMessage: "Active service list",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.earlier": {
+    defaultMessage: "Earlier service list",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.historyHelp": {
+    defaultMessage: "You’re comparing present-day certificate readings with a previously reviewed list. This view leaves the active list unchanged.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.receipt": {
+    defaultMessage: "Reviewed by {reviewer} on {time}",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.ref": {
+    defaultMessage: "Review {id}",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.prior": {
+    defaultMessage: "Previous review",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.back": {
+    defaultMessage: "Active review",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.changes": {
+    defaultMessage: "Changes to expected coverage",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.against": {
+    defaultMessage: "Compared with review {id}",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.unchanged": {
+    defaultMessage: "The expected services, owners and destinations have not changed.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.unknownEdit": {
+    defaultMessage: "Review this change in the catalog file.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.service_removed": {
+    defaultMessage: "Service removed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.service_added": {
+    defaultMessage: "Service added",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.owner_changed": {
+    defaultMessage: "Owner changed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.impact_changed": {
+    defaultMessage: "Business impact changed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.identity_added": {
+    defaultMessage: "Certificate identity added",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.identity_removed": {
+    defaultMessage: "Certificate identity removed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.direction_changed": {
+    defaultMessage: "Rollout direction changed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.certificate_changed": {
+    defaultMessage: "Expected certificate changed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.review_changed": {
+    defaultMessage: "Destination review changed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.target_added": {
+    defaultMessage: "Destination added",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.target_removed": {
+    defaultMessage: "Destination removed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.target_changed": {
+    defaultMessage: "Destination settings changed",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.was": {
+    defaultMessage: "Before",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.now": {
+    defaultMessage: "After",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.saveTitle": {
+    defaultMessage: "Use this list for future checks",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.saveHelp": {
+    defaultMessage: "Saving records your review and changes which services count toward coverage. It does not deploy certificates or approve a rollout.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.confirm": {
+    defaultMessage: "I reviewed the expected services, owners and removed destinations.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.save": {
+    defaultMessage: "Save reviewed list",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.saving": {
+    defaultMessage: "Saving review…",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.retry": {
+    defaultMessage: "Retry the same save",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.conflict": {
+    defaultMessage: "The active list changed or this source revision is already saved. Compare the file again with a new source revision.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.denied": {
+    defaultMessage: "Saving requires permission to change owners and identities. Ask the application administrator for access.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.invalid": {
+    defaultMessage: "Check the file, its revision and valid dates. Compare the file again before saving.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.ambiguous": {
+    defaultMessage: "The server did not confirm the save. Retry this request to check whether it succeeded.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.incomplete": {
+    defaultMessage: "Only a complete, current catalog can become the active list. Check the listed gaps and compare a fresh file.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.savedUnavailable": {
+    defaultMessage: "Saved review {id}. The updated evidence could not be loaded. Refresh evidence to check this review without saving again.",
+    description: "Distinguishes a confirmed service list change from a subsequent read failure.",
+  },
+  "posture.reviews.expiry": {
+    defaultMessage: "Catalog valid until {time}",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.fileDigest": {
+    defaultMessage: "Original file digest",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.viewCurrent": {
+    defaultMessage: "View the active list",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
+  "posture.reviews.diffWarning": {
+    defaultMessage: "A removed service or destination will no longer count toward expected coverage.",
+    description: "Reviewing an application's expected service catalog and comparing its revisions.",
+  },
   "posture.estate.title": { defaultMessage: "Application coverage", description: "Application certificate coverage and service catalog comparison." },
   "posture.estate.intro": {
     defaultMessage: "Look up the application ID on an owner record, or compare a trusted service list with the certificates in this workspace.",
