@@ -210,6 +210,65 @@ delivery. The host agent records which installation step failed. Use the
 [NGINX recovery steps](journeys/preserve-existing-ca.md#nginx-keeps-serving-the-previous-certificate)
 to check the live certificate, repair the configuration and verify recovery.
 
+## A replacement was issued but the application serves its previous certificate
+
+Open **Operations → Operations ledger** and select the connector delivery for
+the affected identity. Match the target and the delivery attempt. Read the
+connector receipt, then the observed fingerprint from the actual listener. A
+successful issuance creates a valid successor even when deployment fails or
+the connector restores the predecessor. Tell the application owner which leaf
+the listener served and when it was checked.
+
+If the deployed leaf differs from the intended one, use the retry or rollback
+offered for that delivery. Check the next listener observation against the
+expected SHA-256 fingerprint. For an ordinary TLS listener, verify from the
+network where its clients connect, using the same address and TLS server name.
+Keep the previous and new deployment receipts with that observation.
+[Operations ledger](operations.md#one-operations-view-rotation-revocation-and-proof-a245)
+and [deployment connectors](features/deployment-connectors.md).
+
+## A renewal is waiting for DNS validation
+
+Check the exact DNS name on the CA order, including a wildcard if one was
+requested. Run the DNS-01 preflight for the matching tenant provider. Set
+`expected_txt` to the challenge value and omit `observed_txt` to have the
+control plane actually read DNS. Inspect the CNAME delegation, the observed
+TXT value, the CAA decision and the allowed challenge methods. When two
+equally specific provider configurations match, make their zones unambiguous.
+After correcting the reported cause, repeat the preflight and check the order
+on its selected CA. [ACME and DNS](features/acme-and-dns.md).
+
+## An enrolled relay is online but the job is waiting
+
+Open the discovery source's preflight. Match its segment, the relay identity,
+its last heartbeat and the exact job kind in `agent_channel.claimable_job_kinds`.
+A relay registered for another segment or a different kind of work cannot
+claim this job. After correcting the named prerequisite, retry the failed or
+partial discovery run. The new run links to the original failure.
+[Discovery run recovery](features/discovery-and-inventory.md#recover-a-failed-or-partial-run-without-erasing-the-failure).
+
+For an AD CS revocation, use `trstctl-cli revocation relay-waits` to identify
+the configured relay, last contact, attempt and last error. Check that the
+enrolled Windows machine can reach the named CA and can claim `adcs.revoke`.
+The CA database readback must identify the same serial and reason. Use
+`trstctl-cli revocation health` to check the published status service and
+verify the leaf with a client configured to check its signed CRL or OCSP.
+A client can still complete an ordinary TLS handshake without checking
+revocation. [AD CS configuration](configuration.md) and
+[revocation commands](cli.md).
+
+## A renewal failed and nobody received its alert
+
+Use **Jobs and queues → Renewal reliability** to check the failure window.
+In **Alerts and delivery**, open the affected identity's warning and choose
+**Open exact run and current retry status** to identify the failed attempt. Check the selected
+routing policy, the destination and each channel receipt. Look through older
+alert pages if the attempt is outside the latest page. An empty receipt list
+means successful delivery has yet to be recorded. Check the failed channel
+and its configuration, then follow the retry. A receipt confirms that the
+channel accepted the message. Confirm human acknowledgement separately when
+your response procedure requires it. [Notification delivery evidence](operations.md#notification-delivery-evidence).
+
 ## Enrollment “Prove fixed” returns 409
 
 The refusal is recorded, but there is not yet a newer issued certificate whose
