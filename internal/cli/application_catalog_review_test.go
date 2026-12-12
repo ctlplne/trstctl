@@ -48,3 +48,18 @@ func TestApplicationReviewBindsCatalogAndPreviousDecision(t *testing.T) {
 		t.Fatalf("earlier review unavailable, exit=%d %s", code, stderr)
 	}
 }
+
+func TestApplicationTicketSyncCLI(t *testing.T) {
+	var got capture
+	srv := mockServer(t, http.StatusAccepted, `{"status":"queued"}`, &got)
+	env := cli.Env{Server: srv.URL, Token: "fixture", Tenant: "tenant-a", HTTPClient: srv.Client()}
+	body := `{"application_id":"orders","case_id":"case1","review_id":"r1","scope_digest":"scope","action":"reopen"}`
+	code, _, stderr := run(t, []string{"--idempotency-key", "review-ticket", "cbom", "sync-ticket", "-f", "-"}, env, body)
+	if code != 0 || got.Path != "/api/v1/cbom/application/tickets" || got.Method != "POST" || string(got.Body) != body || got.Header.Get("Idempotency-Key") != "review-ticket" {
+		t.Fatalf("could not request the reviewed ticket change, exit=%d %s", code, stderr)
+	}
+	code, _, stderr = run(t, []string{"cbom", "ticket-sync", "--request-id", "review-1"}, env, "")
+	if code != 0 || got.Path != "/api/v1/cbom/application/tickets" || got.Method != "GET" || got.Query != "request_id=review-1" {
+		t.Fatalf("could not inspect the ticket receipt, exit=%d %s", code, stderr)
+	}
+}

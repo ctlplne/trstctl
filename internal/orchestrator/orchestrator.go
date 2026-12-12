@@ -1740,6 +1740,16 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 			healed += count
 			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
 		}
+		if ev.Type == EventApplicationTicketRequested {
+			inserted, err := o.reconcileApplicationTicket(ctx, ev)
+			if err != nil {
+				return err
+			}
+			if inserted {
+				healed++
+			}
+			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
+		}
 		if ev.Type == cmdbexport.EventRequested {
 			inserted, err := o.reconcileCMDBCertificateExport(ctx, ev)
 			if err != nil {

@@ -2205,6 +2205,32 @@ ApplicationEstateIdentity = TypedDict(
     total=False,
 )
 
+ApplicationTicketSelection = TypedDict(
+    'ApplicationTicketSelection',
+    {
+        'action': str,
+        'application_id': str,
+        'case_id': str,
+        'review_id': str,
+        'scope_digest': str,
+    },
+    total=False,
+)
+
+ApplicationTicketStatus = TypedDict(
+    'ApplicationTicketStatus',
+    {
+        'attempts': int,
+        'catalog_file': str,
+        'catalog_sha256': str,
+        'request_id': str,
+        'result_review_id': str,
+        'selection': dict[str, Any],
+        'status': str,
+    },
+    total=False,
+)
+
 Approval = TypedDict(
     'Approval',
     {

@@ -1451,6 +1451,72 @@ API matched it: a binding withdrawn, made relay-only, made private or public, or
 naming another token stops it with nothing sent, and a private row reaches only the
 CIDRs its binding grants at that moment.
 
+## Application ticket bridge
+
+This optional connection lets an operator read or update an existing
+change ticket from an application review. It starts disabled. Use a
+bridge that implements the protocol below. A ServiceNow Table API endpoint
+or a CMDB export binding alone cannot handle this exchange.
+
+```json
+{
+  "itsm": {
+    "application_tickets": [
+      {
+        "tenant_id": "11111111-1111-1111-1111-111111111111",
+        "application_id": "commerce",
+        "system": "operations",
+        "enabled": true,
+        "endpoint": "https://tickets.example.org/application-changes",
+        "token_ref": "secret://tickets/commerce"
+      }
+    ]
+  }
+}
+```
+
+Use one entry per tenant UUID, application and ticket system. Match
+`system` to the service's change plan. Use 1–64 lowercase letters, digits,
+underscores or hyphens, starting with a letter or digit. Supply a `file:`
+or `secret://` bearer token reference. Use an absolute HTTPS URL without
+credentials, query or fragment. Redirects are refused. Private destinations
+also require `allow_private_endpoint` set to true, explicit
+`private_egress_cidrs` and the caller's `egress:private` permission.
+
+The [operator procedure](features/lifecycle-and-pqc.md#application-coverage)
+uses `POST /api/v1/cbom/application/tickets` with `Idempotency-Key` and
+`GET /api/v1/cbom/application/tickets?request_id=…`. Both require
+`identities:read`, `owners:read`, `certs:read`, `connectors:read` and
+`risk:read`. Queuing any operation, including a refresh that saves a new
+review, also requires `identities:write`, `owners:write` and `incidents:write`.
+
+### Receiver contract
+
+1. Accept HTTPS requests with bearer authentication. Both methods send
+   `case_id` and `ticket_id` as query parameters. Bind the caller to the
+   tenant, system and application. Refuse unknown cases.
+2. GET returns HTTP 200 with a JSON object of at most 32 KiB. Include
+   `tenant_id`, `application_id`, `system`, `case_id`, `ticket_id` and the
+   current `report` from the service change plan. Use a fresh `reported_at`
+   and unexpired `valid_until`. The strong `ETag` must quote `report.revision`
+   exactly, for example `"rev-42"`. A revision consists of 1–128 ASCII
+   letters, digits, periods, underscores, colons or hyphens.
+3. For a write, trstctl reads first, checks the active service list again,
+   then sends PATCH with `If-Match` and an `Idempotency-Key` equal to the
+   request ID. The JSON object contains `tenant_id`, `application_id`,
+   `system`, `ticket_id`, `case_id`, `review_id`, `scope_digest`, `revision`,
+   `action` and, for `reassign` only, `assignee`.
+4. Check the revision and record the operation atomically. Apply a given
+   request ID at most once. Return HTTP 409 or 412 on conflict. For `reopen`,
+   set status to `open`. For `reassign`, change only the assignee. For
+   `review` or `confirm`, record the request for a human decision. Preserve
+   approvals and exceptions. Return 200 or 204 after committing the update.
+5. The next GET must include `last_operation` (the request ID), `last_action`,
+   `scope_digest` and a report with a new revision, later timestamp and
+   the expected facts. The worker checks this readback even after a lost
+   response. An acknowledgment alone cannot produce an observed review.
+   A `refresh` operation sends only GET to the bridge.
+
 ## OpenTelemetry export
 
 OTLP export is **off by default** and sends data only to the collector endpoint you

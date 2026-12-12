@@ -1085,10 +1085,67 @@ ticket before comparing again. A future observation cannot be saved.
 | `reopen` | A closed ticket conflicts with the evidence. Investigate the listed gaps. |
 | `none` | The closed ticket and this service's evidence agree at comparison time. |
 
-These actions are suggestions. trstctl compares the supplied records and
-includes the result in the signed application report. Check the records
-against the issuing ticket system independently. This comparison neither
-updates that system nor grants permission to issue or deploy a certificate.
+Comparing the list only recommends an action. With a configured
+[ticket bridge](../configuration.md#application-ticket-bridge), you can
+also read or update an existing case. Neither operation authorizes
+issuance or deployment. The bridge must be able to return the ticket's
+current revision and the result of the last change.
+
+**Synchronize an existing ticket.** Open the active application review in
+Posture. Choose **Review ticket update** on the service, then **Read current
+ticket** to import the latest assignment, decision and exception. Open the
+observed review, check the differences and save the downloaded list.
+Previews and past reviews cannot send changes.
+
+The following example reads the orders ticket. Inspect the generated
+selection before sending it. Choose a new idempotency key for each new
+operation and reuse that same key and file after an interrupted request.
+
+```sh
+trstctl-cli cbom application --application-id commerce > current.json
+jq -e '
+  . as $app | .comparison.services[]
+  | select(.service == "orders" and .environment == "prod" and .change)
+  | {application_id: $app.application_id, review_id: $app.active_review_id,
+     case_id: .change.case_id, scope_digest: .change.scope_digest, action: "refresh"}
+' current.json > ticket.json
+cat ticket.json
+trstctl-cli --idempotency-key orders-ticket-read-42 cbom sync-ticket -f ticket.json > request.json
+REQUEST_ID=$(jq -er '.request_id' request.json)
+trstctl-cli cbom ticket-sync --request-id "$REQUEST_ID" > receipt.json
+jq '{status, attempts, result_review_id, catalog_sha256}' receipt.json
+```
+
+HTTP 202 means the request is queued. Repeat the status command with the
+same request ID. On `observed`, save the returned bytes exactly. A new
+line or a different indentation changes the digest. Retain the original
+service list alongside the new one.
+
+```sh
+jq -ejr 'select(.status == "observed") | .catalog_file' receipt.json > observed.json
+REVIEW_ID=$(jq -er 'select(.status == "observed") | .result_review_id' receipt.json)
+trstctl-cli cbom export-application --application-id commerce --review-id "$REVIEW_ID" > observed-report.json
+trstctl-cli cbom verify-application --audit-jwks audit.jwks.json \
+  --export observed-report.json --catalog observed.json --previous-catalog change.json
+```
+
+The signed report can verify successfully while the application stays
+open (exit 3). A ticket read leaves the original inventory dates intact.
+A missing listener still needs a new observation.
+
+To request a change, fetch the active application again and use the
+suggested `.change.action` in place of `"refresh"`. Check the owner and
+scope before sending. Only `reopen` changes the status and only `reassign`
+changes the assignee. Both `review` and `confirm` request human attention.
+Neither closes the ticket. There is no write for `none`.
+
+A `conflict` means the ticket disagreed with the selected update. Read the
+current ticket before retrying. A `superseded` request needs a fresh
+comparison because the application or recommended action changed. Check
+both systems before submitting a new request if a previous update might
+have reached the bridge. For `recovery_required`, retain the request ID
+and have an administrator check outbox recovery. A missing binding returns
+HTTP 422. A stale selection returns HTTP 409.
 
 **Check which certificate received approval.** A renewal can leave the new
 certificate active in inventory even after every server has returned to

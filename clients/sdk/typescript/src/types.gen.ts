@@ -3658,6 +3658,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cbom/application/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect the ticket delivery and download the exact inventory revision generated from readback */
+        get: operations["getApplicationTicketSync"];
+        put?: never;
+        /** Synchronize one reviewed application ticket through an operator-approved binding */
+        post: operations["syncApplicationTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cbom/assets": {
         parameters: {
             query?: never;
@@ -15448,6 +15466,23 @@ export interface components {
             /** Format: uuid */
             tenant_id: string;
             version: number;
+        };
+        ApplicationTicketSelection: {
+            /** @enum {string} */
+            action: "refresh" | "reassign" | "reopen" | "review" | "confirm";
+            application_id: string;
+            case_id: string;
+            review_id: string;
+            scope_digest: string;
+        };
+        ApplicationTicketStatus: {
+            attempts: number;
+            catalog_file?: string;
+            catalog_sha256?: string;
+            request_id: string;
+            result_review_id?: string;
+            selection: components["schemas"]["ApplicationTicketSelection"];
+            status: string;
         };
         Approval: {
             /** @enum {string} */
@@ -42627,6 +42662,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplicationCatalogReview"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getApplicationTicketSync: {
+        parameters: {
+            query: {
+                /** @description Ticket synchronization request ID */
+                request_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationTicketStatus"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    syncApplicationTicket: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplicationTicketSelection"];
+            };
+        };
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationTicketStatus"];
                 };
             };
             /** @description client error */

@@ -382,6 +382,8 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 			catalogPrivacyRule("/id", opaque), catalogPrivacyRule("/certificate_id", opaque), catalogPrivacyRule("/fingerprint", opaque), catalogPrivacyRule("/binding_id", opaque), catalogPrivacyRule("/binding_digest", opaque), catalogPrivacyRule("/requested_by", exact)),
 		entry("cmdb.certificate_export.verified",
 			catalogPrivacyRule("/operation_id", opaque), catalogPrivacyRule("/binding_id", opaque), catalogPrivacyRule("/binding_digest", opaque), catalogPrivacyRule("/certificate_id", opaque), catalogPrivacyRule("/fingerprint", opaque), catalogPrivacyRule("/certificate_status", opaque), catalogPrivacyRule("/sys_id", opaque), catalogPrivacyRule("/values_digest", opaque), catalogPrivacyRule("/checked_at", opaque)),
+		entry("application.ticket_requested", catalogPrivacyRule("/id", opaque), catalogPrivacyRule("/selection/application_id", opaque), catalogPrivacyRule("/selection/review_id", opaque), catalogPrivacyRule("/selection/case_id", opaque), catalogPrivacyRule("/selection/scope_digest", opaque), catalogPrivacyRule("/selection/action", opaque), catalogPrivacyRule("/binding_digest", opaque)),
+		entry("application.ticket_stopped", catalogPrivacyRule("/request_id", opaque), catalogPrivacyRule("/reason", opaque)),
 		entry("itsm.ticket.requested",
 			catalogPrivacyRule("/id", opaque), catalogPrivacyRule("/instance_url", opaque),
 			catalogPrivacyRule("/table", opaque), catalogPrivacyRule("/token_ref", opaque),

@@ -1068,6 +1068,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		ManagedKeyCustody:      managedKeyCustodyFromConfig(cfg.ManagedKeys),
 		EgressGuard:            egressGuard,
 		ServiceNowBindings:     serviceNowBindingsFromConfig(cfg.ITSM.ServiceNow),
+		ApplicationTickets:     cfg.ITSM.ApplicationTickets,
 		CMDBCertificateExports: cfg.ITSM.ServiceNow.CertificateExports,
 		BillingSync:            cfg.Provider.BillingSync,
 		// AUD-10/12/13: none of these three was ever assigned in production, so

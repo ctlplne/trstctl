@@ -1579,6 +1579,24 @@ export interface ApplicationEstateIdentity {
   version: number;
 }
 
+export interface ApplicationTicketSelection {
+  action: "refresh" | "reassign" | "reopen" | "review" | "confirm";
+  application_id: string;
+  case_id: string;
+  review_id: string;
+  scope_digest: string;
+}
+
+export interface ApplicationTicketStatus {
+  attempts: number;
+  catalog_file?: string;
+  catalog_sha256?: string;
+  request_id: string;
+  result_review_id?: string;
+  selection: ApplicationTicketSelection;
+  status: string;
+}
+
 export interface Approval {
   action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
   approval_count: number;

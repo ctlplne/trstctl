@@ -1513,6 +1513,15 @@ trstctl-cli cbom compare-live -f change.json
 trstctl-cli --idempotency-key commerce-review-42 cbom review-catalog \
   --catalog-sha256 "$CATALOG_SHA256" --previous-review-id "$ACTIVE_REVIEW_ID" -f change.json
 
+# Use an active review with a configured application ticket bridge.
+# ticket.json contains application_id, review_id, case_id, scope_digest and action.
+# Use refresh to read an existing ticket. Keep the same key and file on retry.
+trstctl-cli --idempotency-key commerce-ticket-42 cbom sync-ticket -f ticket.json > request.json
+REQUEST_ID=$(jq -er '.request_id' request.json)
+trstctl-cli cbom ticket-sync --request-id "$REQUEST_ID" > receipt.json
+# Once observed, preserve the exact downloaded bytes for offline verification.
+jq -ejr 'select(.status == "observed") | .catalog_file' receipt.json > observed.json
+
 # Check an earlier service list against today's readings.
 trstctl-cli cbom application --application-id commerce --review-id "$EARLIER_REVIEW_ID"
 

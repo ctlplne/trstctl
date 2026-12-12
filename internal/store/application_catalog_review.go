@@ -119,3 +119,16 @@ func readCatalogHistory(ctx context.Context, tx pgx.Tx, tenantID, app, selected 
 	}
 	return h, err
 }
+
+// ApplicationReviewRecorded confirms that a published review is also
+// available to the operator. A matching event may predate the SQL commit.
+func (s *Store) ApplicationReviewRecorded(ctx context.Context, tenantID, app string, want ApplicationCatalogReview) (bool, error) {
+	var recorded bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM application_catalog_reviews
+            WHERE tenant_id=$1 AND application_id=$2 AND review_id=$3
+              AND previous_review_id=$4 AND catalog_sha256=$5 AND reviewer=$6)`,
+			tenantID, app, want.ReviewID, want.PreviousReviewID, want.CatalogSHA256, want.Reviewer).Scan(&recorded)
+	})
+	return recorded, err
+}

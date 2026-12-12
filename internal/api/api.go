@@ -226,6 +226,7 @@ type API struct {
 	remediation                        bool
 	notificationChannels               []string
 	notificationEgress                 func(string, string) error
+	applicationTickets                 ApplicationTickets
 	cmdbExports                        CMDBCertificateExports
 	notificationOutbox                 *orchestrator.Outbox
 	outboxCircuits                     func() []orchestrator.CircuitSnapshot
@@ -421,6 +422,7 @@ type config struct {
 	remediation                bool
 	notificationChannels       []string
 	notificationEgress         func(string, string) error
+	applicationTickets         ApplicationTickets
 	cmdbExports                CMDBCertificateExports
 	notificationOutbox         *orchestrator.Outbox
 	outboxCircuits             func() []orchestrator.CircuitSnapshot
@@ -773,6 +775,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		remediation:                 cfg.remediation,
 		notificationChannels:        append([]string(nil), cfg.notificationChannels...),
 		notificationEgress:          cfg.notificationEgress,
+		applicationTickets:          cfg.applicationTickets,
 		cmdbExports:                 cfg.cmdbExports,
 		notificationOutbox:          cfg.notificationOutbox,
 		outboxCircuits:              cfg.outboxCircuits,

@@ -493,8 +493,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["cbom inspect-import"] {
 		t.Fatal("missing offline CBOM import preview")
 	}
-	if len(out) != 951 {
-		t.Fatalf("CLI commands = %d, want 951", len(out))
+	if !out["cbom sync-ticket"] || !out["cbom ticket-sync"] {
+		t.Fatal("missing ticket synchronization or receipt command")
+	}
+	if len(out) != 953 {
+		t.Fatalf("CLI commands = %d, want 953", len(out))
 	}
 	return out
 }

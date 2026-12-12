@@ -9700,6 +9700,72 @@
         ],
         "type": "object"
       },
+      "ApplicationTicketSelection": {
+        "properties": {
+          "action": {
+            "enum": [
+              "refresh",
+              "reassign",
+              "reopen",
+              "review",
+              "confirm"
+            ],
+            "type": "string"
+          },
+          "application_id": {
+            "type": "string"
+          },
+          "case_id": {
+            "type": "string"
+          },
+          "review_id": {
+            "type": "string"
+          },
+          "scope_digest": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "review_id",
+          "case_id",
+          "scope_digest",
+          "action"
+        ],
+        "type": "object"
+      },
+      "ApplicationTicketStatus": {
+        "properties": {
+          "attempts": {
+            "type": "integer"
+          },
+          "catalog_file": {
+            "type": "string"
+          },
+          "catalog_sha256": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "result_review_id": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/ApplicationTicketSelection"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "selection",
+          "status",
+          "attempts"
+        ],
+        "type": "object"
+      },
       "Approval": {
         "properties": {
           "action": {
@@ -85492,6 +85558,130 @@
         ],
         "summary": "Keep a reviewed service list as the expected inventory for an application",
         "x-trstctl-permission": "owners:write"
+      }
+    },
+    "/api/v1/cbom/application/tickets": {
+      "get": {
+        "operationId": "getApplicationTicketSync",
+        "parameters": [
+          {
+            "description": "Ticket synchronization request ID",
+            "in": "query",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationTicketStatus"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Inspect the ticket delivery and download the exact inventory revision generated from readback",
+        "x-trstctl-permission": "risk:read"
+      },
+      "post": {
+        "operationId": "syncApplicationTicket",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationTicketSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationTicketStatus"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Synchronize one reviewed application ticket through an operator-approved binding",
+        "x-trstctl-permission": "incidents:write"
       }
     },
     "/api/v1/cbom/assets": {

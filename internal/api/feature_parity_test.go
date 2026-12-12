@@ -437,6 +437,8 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 		{"get", "/api/v1/cbom/application", "getApplicationEstate"},
 		{"post", "/api/v1/cbom/application/compare", "compareApplicationEstate"},
 		{"post", "/api/v1/cbom/application/reviews", "reviewApplicationCatalog"},
+		{"post", "/api/v1/cbom/application/tickets", "syncApplicationTicket"},
+		{"get", "/api/v1/cbom/application/tickets", "getApplicationTicketSync"},
 		{"get", "/api/v1/cbom/application/export", "exportApplicationCoverage"},
 	} {
 		item, _ := paths[want.path].(map[string]any)
@@ -445,8 +447,8 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 			t.Fatalf("OpenAPI %s %s = %v, want %s", want.method, want.path, op["operationId"], want.id)
 		}
 	}
-	if len(out) != 878 {
-		t.Fatalf("OpenAPI operationIds = %d, want 878", len(out))
+	if len(out) != 880 {
+		t.Fatalf("OpenAPI operationIds = %d, want 880", len(out))
 	}
 	return out
 }

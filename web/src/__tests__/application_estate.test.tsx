@@ -5,7 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
 import { ApplicationEstatePanel } from "@/pages/posture/ApplicationEstate";
 
-const { live, compare, review, signed } = vi.hoisted(() => ({
+const { live, compare, review, signed, sync, receipt } = vi.hoisted(() => ({
+  sync: vi.fn(),
+  receipt: vi.fn(),
   signed: vi.fn(),
   live: vi.fn(),
   compare: vi.fn(),
@@ -14,6 +16,8 @@ const { live, compare, review, signed } = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({
   api: {
     getApplicationEstate: live,
+    syncApplicationTicket: sync,
+    getApplicationTicketSync: receipt,
     compareApplicationEstate: compare,
     reviewApplicationCatalog: review,
     exportApplicationCoverage: signed,
@@ -67,6 +71,54 @@ describe("Application coverage", () => {
     vi.resetAllMocks();
     live.mockResolvedValue(snapshot);
     compare.mockResolvedValue({ ...snapshot, comparison: summary });
+  });
+  it("keeps a ticket command stable after a lost response and opens only the observed revision", async () => {
+    const user = setup();
+    const command = { application_id: "commerce", review_id: "r1", case_id: "sha256:case", scope_digest: "sha256:scope", action: "reopen" };
+    const record = { review_id: "r1", reviewer: "Ops", reviewed_at: now, catalog_sha256: "sha256:old" };
+    const change = {
+      case_id: command.case_id,
+      scope_digest: command.scope_digest,
+      action: "reopen",
+      window: "current",
+      deadline: "pending",
+      plan: {
+        system: "operations",
+        ticket_id: "CHG-42",
+        reason: "Restore service",
+        window_start: now,
+        window_end: now,
+        due_at: now,
+        report: { assignee: "team", revision: "r7", status: "closed", reported_at: now, valid_until: now },
+      },
+    };
+    const row = {
+      ...snapshot,
+      tenant_id: "tenant-a",
+      catalog_review: record,
+      active_review_id: "r1",
+      comparison: { ...summary, services: [{ ...summary.services[0], change }] },
+    };
+    live
+      .mockResolvedValueOnce(row)
+      .mockResolvedValueOnce({ ...row, active_review_id: "r3", catalog_review: { ...record, review_id: "r2", catalog_sha256: "sha256:fresh" } });
+    const pending = { selection: command, status: "queued", request_id: "sync-1", attempts: 0 };
+    sync.mockRejectedValueOnce(new Error("Response lost")).mockResolvedValueOnce(pending);
+    receipt.mockResolvedValueOnce({ ...pending, status: "observed", result_review_id: "r2", catalog_sha256: "sha256:fresh", catalog_file: raw });
+    await user.type(screen.getByLabelText("Application ID"), "commerce");
+    await user.click(screen.getByRole("button", { name: "Find certificates" }));
+    await user.click(await screen.findByText("Expected services"));
+    await user.click(screen.getByRole("button", { name: "Review ticket update" }));
+    expect(sync).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Reopen ticket" }));
+    await user.click(await screen.findByRole("button", { name: "Retry same request" }));
+    expect(sync.mock.calls[0][0]).toEqual(command);
+    expect(sync.mock.calls[0][1]).toBeTruthy();
+    expect(sync.mock.calls[1]).toEqual(sync.mock.calls[0]);
+    await user.click(await screen.findByRole("button", { name: "Open observed review" }));
+    await waitFor(() => expect(live).toHaveBeenLastCalledWith("commerce", expect.any(AbortSignal), "r2"));
+    await user.click(await screen.findByText("Expected services"));
+    expect(screen.queryByRole("button", { name: "Review ticket update" })).not.toBeInTheDocument();
   });
   it("names the blocking dependency, accountable team and closed ticket while listener readings stay visible", async () => {
     const user = setup();

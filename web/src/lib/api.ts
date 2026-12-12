@@ -232,6 +232,8 @@ import type {
   ApplicationEstate,
   ApplicationEstateIdentity,
   ApplicationCatalogComparison,
+  ApplicationTicketSelection,
+  ApplicationTicketStatus,
   CBOMMigrationProgress,
   CBOMScan,
   CBOMScanPreview,
@@ -1487,6 +1489,8 @@ export type {
   ApplicationEstate,
   ApplicationEstateIdentity,
   ApplicationCatalogComparison,
+  ApplicationTicketSelection,
+  ApplicationTicketStatus,
   CBOMMigrationProgress,
   CBOMScan,
   CBOMScanPreview,
@@ -3109,6 +3113,8 @@ export interface Api {
     signal?: AbortSignal,
     version?: CBOMCycloneDXExport["spec_version"],
   ): Promise<CBOMCycloneDXExport>;
+  syncApplicationTicket(input: ApplicationTicketSelection, key: string): Promise<ApplicationTicketStatus>;
+  getApplicationTicketSync(id: string, signal?: AbortSignal): Promise<ApplicationTicketStatus>;
   reviewApplicationCatalog(catalogJSON: string, digest: string, previous: string, idempotencyKey: string): Promise<ApplicationCatalogReview>;
   compareApplicationEstate(catalogJSON: string, signal?: AbortSignal): Promise<ApplicationEstate>;
   exportCBOMCycloneDX(version?: CBOMCycloneDXExport["spec_version"]): Promise<CBOMCycloneDXExport>;
@@ -4426,6 +4432,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
         (version ? "&spec_version=" + encodeURIComponent(version) : ""),
       { signal },
     ),
+  syncApplicationTicket: (input, key) => mutate<ApplicationTicketStatus>("POST", "/api/v1/cbom/application/tickets", input, key),
+  getApplicationTicketSync: (id, signal) => req<ApplicationTicketStatus>("/api/v1/cbom/application/tickets?request_id=" + encodeURIComponent(id), { signal }),
   reviewApplicationCatalog: (catalogJSON, digest, previous, key) =>
     req<ApplicationCatalogReview>(
       "/api/v1/cbom/application/reviews?catalog_sha256=" + encodeURIComponent(digest) + (previous ? "&previous_review_id=" + encodeURIComponent(previous) : ""),

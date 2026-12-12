@@ -100,5 +100,5 @@ func applicationEstateSchemas() map[string]*Schema {
 		"tenant_id": uuid(), "application_id": str(), "as_of": timestamp(), "identities": array(ref("ApplicationEstateIdentity"), store.MaxApplicationIdentities),
 		"comparison": ref("ApplicationCatalogComparison"), "catalog_sha256": str(),
 	}, "tenant_id", "application_id", "as_of", "identities")
-	return map[string]*Schema{"ApplicationCatalogReview": review, "ApplicationCatalog": catalog, "ApplicationEstateIdentity": identity, "ApplicationCatalogComparison": comparison, "ApplicationEstate": result}
+	return map[string]*Schema{"ApplicationTicketSelection": applicationTicketSelectionSchema(), "ApplicationTicketStatus": applicationTicketStatusSchema(), "ApplicationCatalogReview": review, "ApplicationCatalog": catalog, "ApplicationEstateIdentity": identity, "ApplicationCatalogComparison": comparison, "ApplicationEstate": result}
 }

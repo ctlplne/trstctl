@@ -132,6 +132,7 @@ type issuanceDispatcher struct {
 	// scheduled cloud_network_path run re-validates (A167-L4); nil when the
 	// API is not assembled.
 	attackPathEndpoints func(context.Context, string) ([]orchestrator.AttackPathEndpoint, int, error)
+	applicationTickets  *applicationTickets
 	cmdbExports         *certificateCIExporter
 	// observerEvents posts rotation and rollback events to external observers
 	// (A180).
@@ -433,6 +434,8 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 		return d.deliverExternalCAARI(ctx, m)
 	case cmdbexport.Destination:
 		return d.handleCMDBCertificateExport(ctx, m)
+	case orchestrator.DestinationApplicationTicket:
+		return d.applicationTickets.Deliver(ctx, m)
 	case orchestrator.DestinationITSMServiceNow:
 		return d.handleServiceNowTicket(ctx, m)
 	case orchestrator.DestinationBillingSync:

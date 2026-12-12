@@ -31,6 +31,15 @@ type highRiskVerdictProof struct {
 // negative proof and an operator-visible console rendering. References are
 // declaration-checked below, so renaming or deleting a proof fails CI.
 var highRiskVerdictProofs = []highRiskVerdictProof{
+	{
+		Verdict: "ApplicationTicketStatus.status",
+		NegativeTests: []negativeProofReference{{
+			Test:           "internal/server/application_ticket_served_test.go:TestServedApplicationTicketSyncSurvivesInterruption",
+			RequiredTokens: []string{"lost response treated as a receipt", "reported a saved inventory revision before its transaction committed", "competing operator change went unreported", "stale command mutated a newer inventory"},
+		}},
+		Console:       "web/src/pages/posture/TicketSync.tsx:Delivery",
+		ConsoleTokens: []string{"recovery_required", "observed", "conflict", "superseded", "out.catalog_file", "out.result_review_id"},
+	},
 	{Verdict: "SSHTrustFleetRollout.state", NegativeTests: []negativeProofReference{{Test: "internal/server/ssh_trust_fleet_served_test.go:TestServedSSHTrustFleetRequiresExactApprovalAndSkipsOptOut", RequiredTokens: []string{"http.StatusServiceUnavailable", "projected state invented completion without signed source", "opt-out host got work"}}}, Console: "web/src/pages/ssh/SSHTrustFleetPanel.tsx:SSHTrustFleetPanel", ConsoleTokens: []string{"rollout.state", "host.receipt.rollback", "detail.error ? null : detail.data"}},
 	{
 		Verdict: "ComplianceReportRun.status",

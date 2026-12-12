@@ -1,0 +1,1 @@
+import{h as s,t}from"./schemas-zNTRoI6c.js";function r(r){return s(t,r)}export{r as t};

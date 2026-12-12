@@ -201,6 +201,59 @@ export const messages = {
       "The builder and the runtime observer supplied these records. They can show which files shipped, but cannot prove which functions ran. Check the originals with cbom trace-application --check.",
     description: "Application source, build and process evidence.",
   },
+  "posture.ticketSync.start": { defaultMessage: "Review ticket update", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.explain": {
+    defaultMessage:
+      "Only the current review can send a request. The configured ticket system checks the revision before changing it. Reading the result records a new service list without extending its expiry.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.reassign": { defaultMessage: "Assign to {owner}", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.reopen": { defaultMessage: "Reopen ticket", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.review": { defaultMessage: "Request review", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.confirm": { defaultMessage: "Request closure review", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.refresh": { defaultMessage: "Read current ticket", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.pending": {
+    defaultMessage: "Waiting for the ticket system to confirm the result.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.check": { defaultMessage: "Check delivery", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.retry": { defaultMessage: "Retry same request", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.denied": {
+    defaultMessage: "You need application review and ticket write access. Private destinations also require private network access.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.conflict": {
+    defaultMessage: "The ticket changed. Read the current ticket and check the other operator’s changes before trying again.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.superseded": {
+    defaultMessage: "The active review or its evidence changed. Refresh the application before requesting another update.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.binding": {
+    defaultMessage: "Ask the operator to enable a ticket connection for this application and system.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.ambiguous": {
+    defaultMessage: "No receipt arrived. Retry this same request to avoid a duplicate change.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.unavailable": {
+    defaultMessage: "The receipt could not be verified. Check delivery again using the request ID.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.observed": {
+    defaultMessage: "A fresh ticket reading was saved. Open the new review to check the service and its listeners.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.open": { defaultMessage: "Open observed review", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.download": { defaultMessage: "Save exact service list", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.request": { defaultMessage: "Request ID · {id}", description: "Application ticket delivery and confirmation." },
+  "posture.ticketSync.stalled": {
+    defaultMessage: "Delivery needs attention. Check the connection and the outbox before trying again.",
+    description: "Application ticket delivery and confirmation.",
+  },
+  "posture.ticketSync.cancel": { defaultMessage: "Cancel", description: "Application ticket delivery and confirmation." },
   "posture.change.dependency_missing": {
     defaultMessage: "A required service is missing. Add it to the catalog and review its evidence.",
     description: "Application change review, reported approvals and service dependencies.",
@@ -324,7 +377,7 @@ export const messages = {
     description: "Application change review, reported approvals and service dependencies.",
   },
   "posture.change.notice": {
-    defaultMessage: "The catalog supplied this ticket. Its decisions do not grant permission to deploy.",
+    defaultMessage: "A ticket decision cannot authorize certificate deployment.",
     description: "Application change review, reported approvals and service dependencies.",
   },
   "posture.change.assignee": { defaultMessage: "Assigned to · {team}", description: "Application change review, reported approvals and service dependencies." },

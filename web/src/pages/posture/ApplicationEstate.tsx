@@ -15,6 +15,7 @@ import {
   type CBOMCycloneDXExport,
 } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { TicketSync } from "./TicketSync";
 import { ServiceChange, changeReasons } from "./ServiceChange";
 import { CatalogReview } from "./CatalogReview";
 import { ServiceAssets, assetReasons } from "./ServiceAssets";
@@ -197,7 +198,17 @@ function ServiceCount({ value }: { value: ApplicationCatalogComparison }) {
   );
 }
 
-function Coverage({ value }: { value: ApplicationCatalogComparison }) {
+function Coverage({
+  value,
+  reviewID,
+  application,
+  open,
+}: {
+  value: ApplicationCatalogComparison;
+  reviewID?: string;
+  application: string;
+  open: (app: string, reviewID?: string) => void;
+}) {
   const { t } = useTranslation();
   return (
     <div className="grid gap-3">
@@ -246,6 +257,16 @@ function Coverage({ value }: { value: ApplicationCatalogComparison }) {
               </span>
               {s.business_impact && <span>{s.business_impact}</span>}
               <ServiceChange service={s} />
+              {reviewID && s.change && typeof value.expected_services === "number" && (
+                <TicketSync
+                  key={JSON.stringify([application, reviewID, s.change.case_id, s.change.scope_digest, s.change.action])}
+                  app={application}
+                  reviewID={reviewID}
+                  change={s.change}
+                  owner={s.owner_id}
+                  open={open}
+                />
+              )}
               <ServiceAssets checks={s.asset_checks ?? []} />
               {s.trace ? <ServiceTrace value={s.trace} /> : <p className="text-caption text-muted-foreground">{t("posture.trace.absent")}</p>}
             </li>
@@ -366,7 +387,16 @@ function Evidence({ selection, open }: { selection: Selection; open: (app: strin
         <>
           <p className="font-medium wrap-anywhere">{t("posture.estate.scope", { app: data.application_id, time: formatDateTime(data.as_of) })}</p>
           <CatalogReview data={data} file={selection.file} open={open} disabled={result.fetching} />
-          {data.comparison ? <Coverage value={data.comparison} /> : <p>{t("posture.estate.unknown")}</p>}
+          {data.comparison ? (
+            <Coverage
+              value={data.comparison}
+              application={data.application_id}
+              open={open}
+              reviewID={!selection.file && data.active_review_id === data.catalog_review?.review_id ? data.active_review_id : undefined}
+            />
+          ) : (
+            <p>{t("posture.estate.unknown")}</p>
+          )}
           <h4 className="font-semibold">{t("posture.estate.identities")}</h4>
           {data.identities.length === 0 ? (
             <p>{t("posture.estate.empty")}</p>

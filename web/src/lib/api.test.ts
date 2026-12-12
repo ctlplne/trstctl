@@ -699,7 +699,9 @@ describe("exported API surface census", () => {
     const roster = { headers: { "X-Tenant-ID": tenantId }, signal };
     const handoff = { name: "Reviewed handoff", assignments: [{ row_number: 1, target_id: "dest" }], issuer: { source: "external", id: "chosen" } };
     const catalog = JSON.stringify({ version: 1, application_id: "order/entry", tenant_id: tenantId }, null, 2) + "\n";
+    const ticket = { application_id: "order/entry", review_id: "first/review", case_id: "case", scope_digest: "scope", action: "reopen" };
     const readInputs: Record<string, unknown[]> = {
+      getApplicationTicketSync: ["request/+one", signal],
       getApplicationEstate: ["order/entry", signal],
       exportApplicationCoverage: ["order/entry", "approval+one", signal],
       compareApplicationEstate: [catalog, signal],
@@ -740,6 +742,7 @@ describe("exported API surface census", () => {
     };
 
     const writeInputs: Record<string, unknown[]> = {
+      syncApplicationTicket: [ticket, "ticket-update"],
       reviewApplicationCatalog: [catalog, "reviewed+digest", "first/review", "save-catalog"],
     };
     for (const [name, member] of Object.entries(api)) {
@@ -758,10 +761,19 @@ describe("exported API surface census", () => {
       ["/api/v1/cbom/application/compare", "POST"],
       ["/api/v1/cbom/application/export?application_id=order%2Fentry&review_id=approval%2Bone", "GET"],
       ["/api/v1/cbom/application/reviews?catalog_sha256=reviewed%2Bdigest&previous_review_id=first%2Freview", "POST"],
+      ["/api/v1/cbom/application/tickets", "POST"],
+      ["/api/v1/cbom/application/tickets?request_id=request%2F%2Bone", "GET"],
       ["/api/v1/cbom/application?application_id=order%2Fentry", "GET"],
     ]);
     for (const [url, init] of applicationCalls) {
       const headers = new Headers(init?.headers);
+      if (String(url) === "/api/v1/cbom/application/tickets") {
+        expect(headers.get("Idempotency-Key")).toBe("ticket-update");
+        expect(headers.get("X-CSRF-Token")).toBe("csrf-census");
+        expect(headers.get("Content-Type")).toBe("application/json");
+        expect(init?.body).toBe(JSON.stringify(ticket));
+        continue;
+      }
       if (String(url).startsWith("/api/v1/cbom/application/reviews?")) {
         expect(headers.get("Idempotency-Key")).toBe("save-catalog");
         expect(headers.get("X-CSRF-Token")).toBe("csrf-census");

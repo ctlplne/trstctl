@@ -2040,7 +2040,8 @@ func (b OutboundEnvCredentialBinding) Runtime() outboundcred.Binding {
 // ITSM configures outbound ticketing integrations. Requests use only these
 // operator-approved bindings; they cannot supply arbitrary token refs or endpoints.
 type ITSM struct {
-	ServiceNow ServiceNowITSM `json:"servicenow,omitempty"`
+	ApplicationTickets []ApplicationTicketBinding `json:"application_tickets,omitempty"`
+	ServiceNow         ServiceNowITSM             `json:"servicenow,omitempty"`
 }
 
 // ServiceNowITSM is the ServiceNow Table API integration policy.
@@ -5874,6 +5875,7 @@ func validateAirGap(c *Config) []error {
 
 func validateITSM(c *Config) []error {
 	errs := ValidateCMDBCertificateExports(c.ITSM.ServiceNow.CertificateExports)
+	errs = append(errs, ValidateApplicationTickets(c.ITSM.ApplicationTickets)...)
 	for i, b := range c.ITSM.ServiceNow.Bindings {
 		prefix := fmt.Sprintf("itsm.servicenow.bindings[%d]", i)
 		instanceURL := strings.TrimSpace(b.InstanceURL)

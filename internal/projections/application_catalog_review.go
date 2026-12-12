@@ -18,6 +18,7 @@ import (
 // The digest identifies the original file. The typed payload retains the
 // declared service set without hiding free text in an opaque JSON blob.
 type ApplicationCatalogReviewed struct {
+	TicketOperation  string                  `json:"ticket_operation,omitempty"`
 	PreviousReviewID string                  `json:"previous_review_id,omitempty"`
 	CatalogSHA256    string                  `json:"catalog_sha256"`
 	Catalog          cbom.ApplicationCatalog `json:"catalog"`
@@ -27,6 +28,9 @@ type ApplicationCatalogReviewed struct {
 // command alone checks expiry, so restoring history works after that date.
 func (in ApplicationCatalogReviewed) ValidFor(tenantID string) bool {
 	c := in.Catalog
+	if in.TicketOperation != "" && (len(in.TicketOperation) != 36 || in.PreviousReviewID == "" || c.Revision != "ticket-sync-"+in.TicketOperation) {
+		return false
+	}
 	digest, ok := strings.CutPrefix(in.CatalogSHA256, "sha256:")
 	if !ok || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" ||
 		len(in.PreviousReviewID) > 128 || strings.ContainsAny(in.PreviousReviewID, "\r\n\x00") ||
@@ -39,7 +43,9 @@ func (in ApplicationCatalogReviewed) ValidFor(tenantID string) bool {
 
 func (in ApplicationCatalogReviewed) Receipt(e events.Event) store.ApplicationCatalogReview {
 	r := store.ApplicationCatalogReview{ReviewID: e.ID, PreviousReviewID: in.PreviousReviewID, ReviewedAt: e.Time, CatalogSHA256: in.CatalogSHA256}
-	if e.Actor != nil {
+	if in.TicketOperation != "" {
+		r.Reviewer = "ticket-sync:" + in.TicketOperation
+	} else if e.Actor != nil {
 		r.Reviewer = e.Actor.Subject
 	}
 	return r
@@ -76,7 +82,7 @@ func applicationCatalogPolicy() events.PrivacyEventPolicy {
 	const decision = report + "/approval"
 	const exception = report + "/exception"
 	return privacyRules(
-		privacyRule("/previous_review_id", exact), privacyRule("/catalog_sha256", exact),
+		privacyRule("/ticket_operation", exact), privacyRule("/previous_review_id", exact), privacyRule("/catalog_sha256", exact),
 		privacyRule("/catalog/tenant_id", exact), privacyRule("/catalog/application_id", exact),
 		privacyRule("/catalog/source", exact), privacyRule("/catalog/revision", exact),
 		privacyRule(group+"/service", exact), privacyRule(group+"/environment", exact), privacyRule(group+"/owner_id", exact),

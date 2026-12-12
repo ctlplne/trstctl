@@ -3,6 +3,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,10 +24,17 @@ var ErrCatalogUnavailable = errors.New("review requires a complete current servi
 // ReviewApplicationCatalog pins the expected membership. It grants no
 // deployment authority and never orders, moves, or retires a certificate.
 func (o *Orchestrator) ReviewApplicationCatalog(ctx context.Context, tenantID string, in projections.ApplicationCatalogReviewed) (store.ApplicationCatalogReview, error) {
+	if in.TicketOperation != "" {
+		return store.ApplicationCatalogReview{}, ErrCatalogUnavailable
+	}
+	return o.reviewApplicationCatalog(ctx, tenantID, in, "")
+}
+
+func (o *Orchestrator) reviewApplicationCatalog(ctx context.Context, tenantID string, in projections.ApplicationCatalogReviewed, eventID string) (store.ApplicationCatalogReview, error) {
 	var review store.ApplicationCatalogReview
 	c := in.Catalog
 	actor, ok := events.ActorFromContext(ctx)
-	if !ok || actor.Subject == "" || !in.ValidFor(tenantID) {
+	if (eventID == "" && (!ok || actor.Subject == "")) || !in.ValidFor(tenantID) {
 		return review, ErrCatalogUnavailable
 	}
 	data, err := json.Marshal(in)
@@ -61,9 +69,12 @@ func (o *Orchestrator) ReviewApplicationCatalog(ctx context.Context, tenantID st
 		if now.Before(c.ObservedAt) || !now.Before(c.ValidUntil) {
 			return ErrCatalogUnavailable
 		}
-		event, err := o.log.Append(ctx, events.Event{TenantID: tenantID, Type: projections.EventApplicationCatalogReviewed, Data: data, Time: now})
+		event, err := o.log.Append(ctx, events.Event{ID: eventID, TenantID: tenantID, Type: projections.EventApplicationCatalogReviewed, Data: data, Time: now})
 		if err != nil {
 			return err
+		}
+		if eventID != "" && (event.ID != eventID || event.TenantID != tenantID || event.Type != projections.EventApplicationCatalogReviewed || !bytes.Equal(event.Data, data)) {
+			return store.ErrIdempotencyConflict
 		}
 		if err := o.proj.ApplyTx(ctx, tx, event); err != nil {
 			return err
