@@ -749,6 +749,71 @@ An invalid or oversized catalog is rejected. If the observed application
 exceeds the identity or listener limits, the request returns HTTP 422 without
 a partial count. Use the offline command below for larger catalogs.
 
+**Connect the build to the running service.** An application can present
+the right certificate while one server still runs an older image. To check
+both, add source, build and process records to the service list before
+review. In **Expected services**, expand **Source, build and processes**.
+The certificate count and the process count can differ. A missing, stale or
+conflicting record keeps that service open. A service without these files
+has certificate coverage only.
+
+Use a source report from the build you want to check. Collect a build
+record from the builder and a runtime record from the system observing
+the processes. Use stable repository names and process identifiers.
+Leave private paths, personal names, command lines and credentials out of
+these records. Reviewers can see the saved values and the signed export
+includes them.
+
+```sh
+trstctl-cli cbom scan-source ./orders --out orders.cdx.json
+trstctl-cli cbom trace-application --catalog services.json \
+  --source-report orders.cdx.json --build build.json --runtime runtime.json > change.json
+trstctl-cli cbom compare-live -f change.json
+```
+
+Both JSON records need `version` set to 1 and the same `tenant_id`,
+`application_id`, `service` and `environment` as the catalog. Use lowercase
+field names and RFC 3339 timestamps. Write each SHA-256 digest as `sha256:`
+followed by 64 lowercase hexadecimal characters. Hash the exact bytes of
+each original file, including any final newline.
+
+| Record | Additional fields |
+| --- | --- |
+| `build.json` | `repository`, full 40 or 64 character lowercase Git `commit`, `image_digest`, `built_at`, the digest of orders.cdx.json in `source_report` and a list of `inputs` |
+| Each build input | `file` relative to the scanned directory, file `digest`, `library` and `version`. Match the library name in the source report. A dependency with only a library and version has no confirmed call. |
+| `runtime.json` | An `instances` list with one observation per certificate and destination |
+| Each observation | `identity_id`, `target_id`, target `revision`, listener `address`, `process`, observed `image_digest` and `observed_at` |
+
+For example, a builder might report that it included `orders.py` and
+Python's `hashlib` version 3.13. The report must name that same file,
+its exact digest and the library. An observation must identify the same
+destination revision, address and image. Observe the process after the
+build and catalog observation, then obtain a fresh listener check.
+The process and listener observations expire after two hours. Keep
+missing entries visible by supplying an empty list if a collector has
+no records. Skipped source files also keep the review open.
+
+The command adds one service at a time. To add another, use its output
+as the next input and choose a new output file. Start again from the
+original list to replace a service's evidence. The limit is 2,048 calls,
+omissions, build inputs and process observations combined per service.
+The resulting list must fit in 1 MiB.
+
+Keep the approved list and the three original files for each service.
+Run the following offline alongside the signature check below.
+
+```sh
+trstctl-cli cbom trace-application --check --catalog change.json \
+  --source-report orders.cdx.json --build build.json --runtime runtime.json
+```
+
+Exit 0 means the files match that service's evidence. Exit 1 means a file
+or comparison failed. Exit 2 means a command argument needs correction.
+The report signature authenticates what the reviewer supplied. Establish
+trust in the builder and runtime observer separately. A source call in a
+deployed file can still be unreachable. These records cannot prove that
+the process executed the function.
+
 **Save the expected services.** Review the differences before you confirm.
 For example, removing a payment service can make a migration appear complete
 even if the service still uses the old certificate. Check removals with the

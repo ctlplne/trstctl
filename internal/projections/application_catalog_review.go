@@ -66,6 +66,10 @@ func applicationCatalogPolicy() events.PrivacyEventPolicy {
 	const group = "/catalog/services/*"
 	const cert = group + "/certificates/*"
 	const target = cert + "/targets/*"
+	const trace = group + "/trace"
+	const call = trace + "/calls/*"
+	const input = trace + "/inputs/*"
+	const process = trace + "/instances/*"
 	const exact = events.PrivacyFieldOpaqueExact
 	return privacyRules(
 		privacyRule("/previous_review_id", exact), privacyRule("/catalog_sha256", exact),
@@ -73,6 +77,14 @@ func applicationCatalogPolicy() events.PrivacyEventPolicy {
 		privacyRule("/catalog/source", exact), privacyRule("/catalog/revision", exact),
 		privacyRule(group+"/service", exact), privacyRule(group+"/environment", exact), privacyRule(group+"/owner_id", exact),
 		privacyRule(group+"/business_impact", events.PrivacyFieldFreeTextClear),
+		privacyRule(trace+"/source_report", exact), privacyRule(trace+"/build_record", exact), privacyRule(trace+"/runtime_record", exact),
+		privacyRule(trace+"/repository", exact), privacyRule(trace+"/commit", exact), privacyRule(trace+"/image_digest", exact),
+		privacyRule(call+"/file", exact), privacyRule(call+"/digest", exact), privacyRule(call+"/symbol", exact),
+		privacyRule(call+"/language", exact), privacyRule(call+"/library", exact), privacyRule(call+"/algorithm", exact),
+		privacyRule(trace+"/skipped/*/file", exact), privacyRule(trace+"/skipped/*/reason", exact),
+		privacyRule(input+"/file", exact), privacyRule(input+"/digest", exact), privacyRule(input+"/library", exact), privacyRule(input+"/version", exact),
+		privacyRule(process+"/identity_id", exact), privacyRule(process+"/target_id", exact), privacyRule(process+"/revision", exact),
+		privacyRule(process+"/address", exact), privacyRule(process+"/process", exact), privacyRule(process+"/image_digest", exact),
 		privacyRule(cert+"/identity_id", exact), privacyRule(cert+"/review_id", exact), privacyRule(cert+"/direction", exact), privacyRule(cert+"/fingerprint", exact),
 		privacyRule(target+"/target_id", exact), privacyRule(target+"/revision", exact))
 }

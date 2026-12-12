@@ -2,18 +2,47 @@
 
 package api
 
-import "trstctl.com/trstctl/internal/store"
+import (
+	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/store"
+)
 
 func applicationEstateSchemas() map[string]*Schema {
 	n := &Schema{Type: "integer"}
 	flag := &Schema{Type: "boolean"}
 	array := func(item *Schema, limit int) *Schema { return &Schema{Type: "array", Items: item, MaxItems: limit} }
+	entries := func(s *Schema) *Schema { return array(s, cbom.MaxTraceEntries) }
+	input := object(map[string]*Schema{"file": str(), "digest": str(), "library": str(), "version": str()}, "library")
+	skipped := object(map[string]*Schema{"file": str(), "reason": str()}, "file", "reason")
+	sourceCall := func(result bool) *Schema {
+		s := object(map[string]*Schema{"file": str(), "digest": str(), "line": n, "symbol": str(), "language": str(), "library": str(), "algorithm": str(), "generated": flag},
+			"file", "digest", "line", "symbol", "language", "library", "algorithm")
+		if result {
+			s.Properties["version"] = str()
+			s.Properties["state"] = str()
+			s.Required = append(s.Required, "state")
+		}
+		return s
+	}
+	instance := object(map[string]*Schema{
+		"identity_id": str(), "target_id": str(), "revision": str(), "address": str(), "process": str(), "image_digest": str(), "observed_at": timestamp(),
+	}, "identity_id", "target_id", "revision", "address", "process", "image_digest", "observed_at")
+	link := object(map[string]*Schema{"identity_id": str(), "target_id": str(), "state": str(), "instance": instance}, "identity_id", "target_id", "state")
+	trace := object(map[string]*Schema{
+		"source_report": str(), "build_record": str(), "runtime_record": str(), "repository": str(), "commit": str(), "image_digest": str(), "built_at": timestamp(),
+		"examined": n, "calls": entries(sourceCall(false)), "skipped": entries(skipped), "inputs": entries(input), "instances": entries(instance),
+	}, "source_report", "build_record", "runtime_record", "repository", "commit", "image_digest", "built_at", "examined", "calls", "inputs", "instances")
+	linked := object(map[string]*Schema{
+		"state": str(), "repository": str(), "commit": str(), "image_digest": str(), "examined": n, "calls": entries(sourceCall(true)), "declared_only": entries(input),
+		"skipped": entries(skipped), "targets": array(link, store.MaxApplicationListeners), "linked": n,
+	}, "state", "repository", "commit", "image_digest", "examined", "calls", "targets", "linked")
 	target := object(map[string]*Schema{"target_id": str(), "revision": str()}, "target_id", "revision")
 	certificate := object(map[string]*Schema{
 		"identity_id": str(), "review_id": str(), "direction": {Type: "string", Enum: []string{"replace", "rollback"}}, "fingerprint": str(),
 		"targets": array(target, store.MaxApplicationBackends),
 	}, "identity_id", "direction")
 	service := object(map[string]*Schema{
+		"trace":   trace,
 		"service": str(), "environment": str(), "owner_id": str(), "business_impact": str(), "certificates": array(certificate, store.MaxApplicationIdentities),
 	}, "service", "environment")
 	catalog := object(map[string]*Schema{
@@ -33,6 +62,7 @@ func applicationEstateSchemas() map[string]*Schema {
 		"owner": owner, "current": leaf, "predecessor": leaf, "destination": destination, "backend_verification": applicationVerificationSchema(),
 	}, "version", "tenant_id", "identity_id", "name", "status", "generated_at", "owner", "owner_name")
 	coverage := object(map[string]*Schema{
+		"trace":   linked,
 		"service": str(), "environment": str(), "owner_id": str(), "business_impact": str(), "state": str(), "expected_targets": n, "verified_targets": n,
 	}, "service", "environment", "owner_id", "state", "expected_targets", "verified_targets")
 	gap := object(map[string]*Schema{"reason": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str()}, "reason")

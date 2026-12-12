@@ -68,6 +68,79 @@ describe("Application coverage", () => {
     live.mockResolvedValue(snapshot);
     compare.mockResolvedValue({ ...snapshot, comparison: summary });
   });
+  it("explains why matching certificates still leave the application open and labels declared dependencies", async () => {
+    const user = setup();
+    const image = "sha256:" + "a".repeat(64);
+    const other = "sha256:" + "b".repeat(64);
+    const trace = {
+      repository: "shop/orders",
+      commit: "d".repeat(40),
+      image_digest: image,
+      state: "open",
+      examined: 3,
+      linked: 1,
+      calls: [
+        {
+          file: "bill.py",
+          line: 2,
+          library: "hashlib",
+          symbol: "hashlib.sha256",
+          digest: image,
+          version: "3.13",
+          language: "python",
+          algorithm: "SHA256",
+          state: "included",
+          generated: true,
+        },
+      ],
+      skipped: [{ file: "tax.go", reason: "parse_error" }],
+      declared_only: [{ library: "unused", version: "2.0" }],
+      targets: [
+        {
+          target_id: "east",
+          identity_id: "orders",
+          state: "linked",
+          instance: { process: "api-1", address: "east.example", observed_at: now, image_digest: image },
+        },
+        {
+          target_id: "west",
+          identity_id: "orders",
+          state: "trace_image_changed",
+          instance: { process: "api-2", address: "west.example", observed_at: now, image_digest: other },
+        },
+        { target_id: "backup", identity_id: "orders", state: "trace_runtime_missing" },
+      ],
+    };
+    live.mockResolvedValue({
+      ...snapshot,
+      comparison: {
+        ...summary,
+        services: [{ ...summary.services[0], expected_targets: 3, verified_targets: 3, trace }],
+        gaps: [{ service: "ledger", target_id: "west", reason: "trace_image_changed" }],
+      },
+    });
+    await user.type(screen.getByLabelText("Application ID"), "commerce");
+    await user.click(screen.getByRole("button", { name: "Find certificates" }));
+    await user.click(await screen.findByText("Expected services"));
+    expect(screen.getByText(/3 of 3 listeners match/)).toBeVisible();
+    expect(screen.getByText(/1 of 3 processes match/)).toBeVisible();
+    await user.click(screen.getByText("Source, build and processes"));
+    for (const text of [
+      /shop\/orders/,
+      /bill.py:2/,
+      /hashlib.sha256/,
+      /Generated file/,
+      /tax.go/,
+      /unused · 2.0/,
+      /api-2/,
+      /No process record/,
+      /cannot prove which functions ran/,
+    ]) {
+      expect(screen.getByText(text)).toBeVisible();
+    }
+    expect(screen.getAllByText(/The running image differs/)).toHaveLength(2);
+    expect(screen.getByText(other)).toBeVisible();
+  });
   it("offers a signed report only for the selected review and clears it when a refresh returns another scope", async () => {
     const user = setup();
     const digest = "sha256:" + "d".repeat(64);

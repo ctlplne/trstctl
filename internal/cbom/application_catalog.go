@@ -29,6 +29,7 @@ type ApplicationCatalog struct {
 }
 
 type CatalogService struct {
+	Trace          *BuildTrace          `json:"trace,omitempty"`
 	Service        string               `json:"service"`
 	Environment    string               `json:"environment"`
 	OwnerID        string               `json:"owner_id"`
@@ -96,13 +97,14 @@ type CatalogComparison struct {
 }
 
 type ServiceCoverage struct {
-	Service         string `json:"service"`
-	Environment     string `json:"environment"`
-	OwnerID         string `json:"owner_id"`
-	BusinessImpact  string `json:"business_impact,omitempty"`
-	State           string `json:"state"`
-	ExpectedTargets int    `json:"expected_targets"`
-	VerifiedTargets int    `json:"verified_targets"`
+	Trace           *TraceCoverage `json:"trace,omitempty"`
+	Service         string         `json:"service"`
+	Environment     string         `json:"environment"`
+	OwnerID         string         `json:"owner_id"`
+	BusinessImpact  string         `json:"business_impact,omitempty"`
+	State           string         `json:"state"`
+	ExpectedTargets int            `json:"expected_targets"`
+	VerifiedTargets int            `json:"verified_targets"`
 }
 
 type CatalogGap struct {
@@ -134,6 +136,9 @@ func (cat ApplicationCatalog) validate() (string, error) {
 	identities := map[string]bool{}
 	direction := ""
 	for _, s := range cat.Services {
+		if err := s.validateTrace(); err != nil {
+			return "", err
+		}
 		// Validate decoded text, not JSON escaping. A literal backslash
 		// followed by u0000 is ordinary text, but jsonb cannot store NUL.
 		if strings.ContainsRune(s.OwnerID, 0) || strings.ContainsRune(s.BusinessImpact, 0) {
@@ -214,6 +219,10 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 		if len(svc.Certificates) == 0 {
 			gap("", "", "identities_unknown")
 		}
+		var checked map[[2]string]BackendVerification
+		if svc.Trace != nil {
+			checked = make(map[[2]string]BackendVerification)
+		}
 		for _, cert := range svc.Certificates {
 			coverage.ExpectedTargets += len(cert.Targets)
 			report, ok := byID[cert.IdentityID]
@@ -229,7 +238,13 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 			if !report.Destination.matches(cert, report.Verification.StartedAt) {
 				gap(cert.IdentityID, "", "delivery_unconfirmed")
 			}
-			coverage.VerifiedTargets += compareTargets(now, cat.ObservedAt, cert, *report.Verification, goal, gap)
+			coverage.VerifiedTargets += compareTargets(now, cat.ObservedAt, cert, *report.Verification, goal, gap, checked)
+		}
+		if svc.Trace != nil {
+			coverage.Trace = svc.assessTrace(now, cat.ObservedAt, checked, gap)
+			if start != len(out.Gaps) || out.Expected == nil {
+				coverage.Trace.State = "open"
+			}
 		}
 		if start == len(out.Gaps) {
 			coverage.State = goal
@@ -311,7 +326,7 @@ func (d *ReadingDestination) matches(c CatalogCertificate, started time.Time) bo
 	return false
 }
 
-func compareTargets(now, catalogTime time.Time, c CatalogCertificate, v ApplicationVerification, goal string, gap func(string, string, string)) int {
+func compareTargets(now, catalogTime time.Time, c CatalogCertificate, v ApplicationVerification, goal string, gap func(string, string, string), checked map[[2]string]BackendVerification) int {
 	members := map[string]BackendVerification{}
 	for _, b := range v.Backends {
 		if _, ok := members[b.TargetID]; ok {
@@ -337,6 +352,9 @@ func compareTargets(now, catalogTime time.Time, c CatalogCertificate, v Applicat
 			gap(c.IdentityID, want.TargetID, "unconfirmed")
 		default:
 			verified++
+			if checked != nil {
+				checked[[2]string{c.IdentityID, want.TargetID}] = b
+			}
 		}
 	}
 	for _, b := range v.Backends {
@@ -355,6 +373,10 @@ func compareTargets(now, catalogTime time.Time, c CatalogCertificate, v Applicat
 // Go also accepts case-insensitive aliases for struct fields. Restrict the
 // spelling of catalog keys before decoding to avoid a second "COMPLETE".
 func DecodeApplicationCatalog(raw []byte, dst *ApplicationCatalog) error {
+	return decodeReviewDocument(raw, dst)
+}
+
+func decodeReviewDocument(raw []byte, dst any) error {
 	if _, err := jose.Canonicalize(raw); err != nil {
 		return err
 	}

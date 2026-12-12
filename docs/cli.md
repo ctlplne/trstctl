@@ -1495,6 +1495,15 @@ trstctl-cli cbom assets
 # Look up all certificate identities whose owners name the application.
 trstctl-cli cbom application --application-id commerce
 
+# Attach build and process evidence for one service before review.
+trstctl-cli cbom scan-source ./orders --out orders.cdx.json
+trstctl-cli cbom trace-application --catalog services.json --source-report orders.cdx.json \
+  --build build.json --runtime runtime.json > change.json
+
+# Compare the original evidence files with the approved list offline.
+trstctl-cli cbom trace-application --check --catalog change.json --source-report orders.cdx.json \
+  --build build.json --runtime runtime.json
+
 # Compare a trusted service catalog with the current inventory. This reads only.
 trstctl-cli cbom compare-live -f change.json
 

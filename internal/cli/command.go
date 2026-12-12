@@ -862,6 +862,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"cbom", "scan-image"}, Summary: "Run a CBOM scanner (cbomkit-theia) on an image, directory or archive offline and write its CycloneDX CBOM to import"},
 	{Name: []string{"cbom", "verify-cyclonedx"}, Summary: "Verify a saved CycloneDX CBOM export, or a BOM by its embedded signature, offline against the audit evidence keys you pinned"},
 	{Name: []string{"cbom", "export-application"}, Method: "GET", Path: "/api/v1/cbom/application/export", Query: []string{"application_id", "review_id"}, RequiredQuery: []string{"application_id", "review_id"}, Summary: "Export the selected application review and latest certificate coverage as a signed CycloneDX report"},
+	{Name: []string{"cbom", "trace-application"}, Summary: "Attach source, build and runtime records to one catalog service or compare its reviewed evidence offline"},
 	{Name: []string{"cbom", "verify-application"}, Summary: "Check a signed application report against the reviewed catalog and trusted audit keys offline"},
 	{Name: []string{"cbom", "compare-application"}, Summary: "Check signed certificate reports against an independent application catalog offline and list every coverage gap"},
 	{Name: []string{"pqc", "campaigns", "create"}, Method: "POST", Path: "/api/v1/pqc/campaigns", Body: bodyFile, Summary: "Start a core PQC migration tracking campaign"},

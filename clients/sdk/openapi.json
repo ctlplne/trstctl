@@ -8178,6 +8178,174 @@
                 },
                 "service": {
                   "type": "string"
+                },
+                "trace": {
+                  "properties": {
+                    "build_record": {
+                      "type": "string"
+                    },
+                    "built_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "calls": {
+                      "items": {
+                        "properties": {
+                          "algorithm": {
+                            "type": "string"
+                          },
+                          "digest": {
+                            "type": "string"
+                          },
+                          "file": {
+                            "type": "string"
+                          },
+                          "generated": {
+                            "type": "boolean"
+                          },
+                          "language": {
+                            "type": "string"
+                          },
+                          "library": {
+                            "type": "string"
+                          },
+                          "line": {
+                            "type": "integer"
+                          },
+                          "symbol": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "digest",
+                          "line",
+                          "symbol",
+                          "language",
+                          "library",
+                          "algorithm"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 2048,
+                      "type": "array"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "examined": {
+                      "type": "integer"
+                    },
+                    "image_digest": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "items": {
+                        "properties": {
+                          "digest": {
+                            "type": "string"
+                          },
+                          "file": {
+                            "type": "string"
+                          },
+                          "library": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "library"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 2048,
+                      "type": "array"
+                    },
+                    "instances": {
+                      "items": {
+                        "properties": {
+                          "address": {
+                            "type": "string"
+                          },
+                          "identity_id": {
+                            "type": "string"
+                          },
+                          "image_digest": {
+                            "type": "string"
+                          },
+                          "observed_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "process": {
+                            "type": "string"
+                          },
+                          "revision": {
+                            "type": "string"
+                          },
+                          "target_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identity_id",
+                          "target_id",
+                          "revision",
+                          "address",
+                          "process",
+                          "image_digest",
+                          "observed_at"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 2048,
+                      "type": "array"
+                    },
+                    "repository": {
+                      "type": "string"
+                    },
+                    "runtime_record": {
+                      "type": "string"
+                    },
+                    "skipped": {
+                      "items": {
+                        "properties": {
+                          "file": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 2048,
+                      "type": "array"
+                    },
+                    "source_report": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source_report",
+                    "build_record",
+                    "runtime_record",
+                    "repository",
+                    "commit",
+                    "image_digest",
+                    "built_at",
+                    "examined",
+                    "calls",
+                    "inputs",
+                    "instances"
+                  ],
+                  "type": "object"
                 }
               },
               "required": [
@@ -8288,6 +8456,190 @@
                 },
                 "state": {
                   "type": "string"
+                },
+                "trace": {
+                  "properties": {
+                    "calls": {
+                      "items": {
+                        "properties": {
+                          "algorithm": {
+                            "type": "string"
+                          },
+                          "digest": {
+                            "type": "string"
+                          },
+                          "file": {
+                            "type": "string"
+                          },
+                          "generated": {
+                            "type": "boolean"
+                          },
+                          "language": {
+                            "type": "string"
+                          },
+                          "library": {
+                            "type": "string"
+                          },
+                          "line": {
+                            "type": "integer"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "symbol": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "digest",
+                          "line",
+                          "symbol",
+                          "language",
+                          "library",
+                          "algorithm",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 2048,
+                      "type": "array"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "declared_only": {
+                      "items": {
+                        "properties": {
+                          "digest": {
+                            "type": "string"
+                          },
+                          "file": {
+                            "type": "string"
+                          },
+                          "library": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "library"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 2048,
+                      "type": "array"
+                    },
+                    "examined": {
+                      "type": "integer"
+                    },
+                    "image_digest": {
+                      "type": "string"
+                    },
+                    "linked": {
+                      "type": "integer"
+                    },
+                    "repository": {
+                      "type": "string"
+                    },
+                    "skipped": {
+                      "items": {
+                        "properties": {
+                          "file": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 2048,
+                      "type": "array"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "targets": {
+                      "items": {
+                        "properties": {
+                          "identity_id": {
+                            "type": "string"
+                          },
+                          "instance": {
+                            "properties": {
+                              "address": {
+                                "type": "string"
+                              },
+                              "identity_id": {
+                                "type": "string"
+                              },
+                              "image_digest": {
+                                "type": "string"
+                              },
+                              "observed_at": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "process": {
+                                "type": "string"
+                              },
+                              "revision": {
+                                "type": "string"
+                              },
+                              "target_id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "identity_id",
+                              "target_id",
+                              "revision",
+                              "address",
+                              "process",
+                              "image_digest",
+                              "observed_at"
+                            ],
+                            "type": "object"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "target_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identity_id",
+                          "target_id",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 1500,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "repository",
+                    "commit",
+                    "image_digest",
+                    "examined",
+                    "calls",
+                    "targets",
+                    "linked"
+                  ],
+                  "type": "object"
                 },
                 "verified_targets": {
                   "type": "integer"

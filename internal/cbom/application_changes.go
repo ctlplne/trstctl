@@ -52,6 +52,9 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 		change := func(kind, id, target, from, to string) {
 			out = append(out, CatalogChange{Kind: kind, Service: k.service, Environment: k.env, IdentityID: id, TargetID: target, Before: from, After: to})
 		}
+		if left, right := traceDigest(before.Trace), traceDigest(s.Trace); left != right {
+			change("trace_changed", "", "", left, right)
+		}
 		if !found {
 			change("service_added", "", "", "", s.OwnerID)
 			for _, cert := range s.Certificates {
@@ -113,6 +116,9 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 	}
 	for _, k := range order {
 		if s, remains := old[k]; remains {
+			if s.Trace != nil {
+				out = append(out, CatalogChange{Kind: "trace_changed", Service: k.service, Environment: k.env, Before: traceDigest(s.Trace)})
+			}
 			out = append(out, CatalogChange{Kind: "service_removed", Service: k.service, Environment: k.env, Before: s.OwnerID})
 			for _, cert := range s.Certificates {
 				membership(k, cert, false)

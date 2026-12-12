@@ -487,8 +487,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["cbom export-application"] || !out["cbom verify-application"] {
 		t.Fatal("missing signed application export or offline verifier")
 	}
-	if len(out) != 949 {
-		t.Fatalf("CLI commands = %d, want 949", len(out))
+	if !out["cbom trace-application"] {
+		t.Fatal("missing offline source and runtime evidence command")
+	}
+	if len(out) != 950 {
+		t.Fatalf("CLI commands = %d, want 950", len(out))
 	}
 	return out
 }

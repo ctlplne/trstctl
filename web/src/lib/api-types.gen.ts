@@ -1523,7 +1523,7 @@ export interface ApplicationCatalog {
   complete: boolean;
   observed_at: string;
   revision: string;
-  services: ({ business_impact?: string; certificates?: ({ direction: "replace" | "rollback"; fingerprint?: string; identity_id: string; review_id?: string; targets?: { revision: string; target_id: string }[] })[]; environment: string; owner_id?: string; service: string })[];
+  services: ({ business_impact?: string; certificates?: ({ direction: "replace" | "rollback"; fingerprint?: string; identity_id: string; review_id?: string; targets?: { revision: string; target_id: string }[] })[]; environment: string; owner_id?: string; service: string; trace?: { build_record: string; built_at: string; calls: { algorithm: string; digest: string; file: string; generated?: boolean; language: string; library: string; line: number; symbol: string }[]; commit: string; examined: number; image_digest: string; inputs: { digest?: string; file?: string; library: string; version?: string }[]; instances: { address: string; identity_id: string; image_digest: string; observed_at: string; process: string; revision: string; target_id: string }[]; repository: string; runtime_record: string; skipped?: { file: string; reason: string }[]; source_report: string } })[];
   source: string;
   tenant_id: string;
   valid_until: string;
@@ -1537,7 +1537,7 @@ export interface ApplicationCatalogComparison {
   expected_services: unknown;
   gaps: { environment?: string; identity_id?: string; reason: string; service?: string; target_id?: string }[];
   revision: string;
-  services: { business_impact?: string; environment: string; expected_targets: number; owner_id: string; service: string; state: string; verified_targets: number }[];
+  services: { business_impact?: string; environment: string; expected_targets: number; owner_id: string; service: string; state: string; trace?: { calls: { algorithm: string; digest: string; file: string; generated?: boolean; language: string; library: string; line: number; state: string; symbol: string; version?: string }[]; commit: string; declared_only?: { digest?: string; file?: string; library: string; version?: string }[]; examined: number; image_digest: string; linked: number; repository: string; skipped?: { file: string; reason: string }[]; state: string; targets: { identity_id: string; instance?: { address: string; identity_id: string; image_digest: string; observed_at: string; process: string; revision: string; target_id: string }; state: string; target_id: string }[] }; verified_targets: number }[];
   source: string;
   state: string;
   tenant_id: string;

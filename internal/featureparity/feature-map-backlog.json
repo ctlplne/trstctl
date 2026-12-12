@@ -3298,6 +3298,7 @@
                 "cbom compare-live",
                 "cbom review-catalog",
                 "cbom export-application",
+                "cbom trace-application",
                 "cbom verify-application",
                 "cbom import",
                 "cbom scan-source",

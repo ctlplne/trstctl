@@ -232,6 +232,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runCBOMScanImage(ctx, rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "trace-application"}) {
+		if commandHelpRequested(rest[2:]) {
+			traceApplicationUsage(stdout)
+			return 0
+		}
+		return runTraceApplication(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "verify-application"}) {
 		if commandHelpRequested(rest[2:]) {
 			verifyApplicationUsage(stdout)

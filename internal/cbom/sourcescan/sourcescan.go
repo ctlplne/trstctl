@@ -860,22 +860,7 @@ func (s Scope) CBOM(uses []Use, serialUUID string) ([]byte, error) {
 }
 
 func render(uses []Use, serialUUID string, scope *Scope) ([]byte, error) {
-	type occurrence struct {
-		Location string `json:"location"`
-		Line     int    `json:"line,omitempty"`
-		Symbol   string `json:"symbol,omitempty"`
-		Context  string `json:"additionalContext,omitempty"`
-	}
-	type component struct {
-		Type             string         `json:"type"`
-		BOMRef           string         `json:"bom-ref"`
-		Name             string         `json:"name"`
-		CryptoProperties map[string]any `json:"cryptoProperties"`
-		Evidence         struct {
-			Occurrences []occurrence `json:"occurrences"`
-		} `json:"evidence"`
-	}
-	byKey := map[string][]*component{}
+	byKey := map[string][]*reportComponent{}
 	var order []string
 	for _, u := range uses {
 		name := u.Algorithm
@@ -894,7 +879,7 @@ func render(uses []Use, serialUUID string, scope *Scope) ([]byte, error) {
 			} else {
 				ref += ":part-" + strconv.Itoa(len(group)+1)
 			}
-			group = append(group, &component{Type: "cryptographic-asset", BOMRef: ref, Name: name, CryptoProperties: props})
+			group = append(group, &reportComponent{Type: "cryptographic-asset", BOMRef: ref, Name: name, CryptoProperties: props})
 			byKey[name] = group
 		}
 		c := group[len(group)-1]
@@ -902,10 +887,10 @@ func render(uses []Use, serialUUID string, scope *Scope) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.Evidence.Occurrences = append(c.Evidence.Occurrences, occurrence{Location: u.File, Line: u.Line, Symbol: u.API, Context: string(detail)})
+		c.Evidence.Occurrences = append(c.Evidence.Occurrences, reportOccurrence{Location: u.File, Line: u.Line, Symbol: u.API, Context: string(detail)})
 	}
 	sort.Strings(order)
-	components := make([]component, 0, len(order))
+	components := make([]reportComponent, 0, len(order))
 	for _, name := range order {
 		for _, c := range byKey[name] {
 			components = append(components, *c)

@@ -49,6 +49,26 @@ func CompareInventory(at time.Time, cat ApplicationCatalog, readings []Applicati
 	return result, nil
 }
 
+// EvidenceLimits distinguishes a match between supplied files from an
+// independent observation of a function running inside an application.
+func (c ApplicationCatalog) EvidenceLimits() []string {
+	limits := []string{"stored_observations_only", "client_compatibility_unassessed", "unlisted_services_unknown", "inventory_review_only"}
+	count := 0
+	for _, s := range c.Services {
+		if s.Trace != nil {
+			count++
+		}
+	}
+	if count == 0 {
+		return append(limits, "source_and_build_unlinked")
+	}
+	limits = append(limits, "build_and_runtime_supplied", "function_execution_unconfirmed")
+	if count != len(c.Services) {
+		limits = append(limits, "some_services_without_trace")
+	}
+	return limits
+}
+
 // Validate checks internal consistency. File authentication is separate.
 // Recompute the verdict at capture time, even when the evidence has since
 // expired. A second, present-day calculation can report that loss of freshness.
@@ -70,6 +90,9 @@ func (p ApplicationProof) Validate() error {
 	}
 	if !slices.Equal(p.Changes, CatalogChanges(prev, c)) {
 		return errors.New("catalog changes do not match the reviewed lists")
+	}
+	if limits := c.EvidenceLimits(); slices.Contains(limits, "build_and_runtime_supplied") && !slices.Equal(p.Limits, limits) {
+		return errors.New("the supplied build and process records must disclose their evidence limits")
 	}
 	for _, reading := range p.Readings {
 		if !reading.GeneratedAt.Equal(p.AsOf) || reading.Owner == nil || reading.Owner.Application != c.ApplicationID {

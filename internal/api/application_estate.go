@@ -159,7 +159,7 @@ func (a *API) applicationSnapshot(w http.ResponseWriter, r *http.Request, export
 			Version: 1, AsOf: out.AsOf, ActiveReviewID: out.ActiveReviewID,
 			Selected: cbom.ReviewedScope{Review: *out.CatalogReview, Catalog: cat},
 			Changes:  out.Changes, Readings: readings, Comparison: *out.Comparison,
-			Limits: []string{"stored_observations_only", "client_compatibility_unassessed", "unlisted_services_unknown", "inventory_review_only", "source_and_build_unlinked"},
+			Limits: cat.EvidenceLimits(),
 		}
 		if history.Predecessor != nil {
 			proof.Previous = &cbom.ReviewedScope{Review: *history.Predecessor, Catalog: previous}

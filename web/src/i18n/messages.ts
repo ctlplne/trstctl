@@ -191,6 +191,86 @@ export const messages = {
   "posture.estate.lookup": { defaultMessage: "Find certificates", description: "Application certificate coverage and service catalog comparison." },
   "posture.estate.file": { defaultMessage: "Service catalog (JSON)", description: "Application certificate coverage and service catalog comparison." },
   "posture.estate.compare": { defaultMessage: "Compare catalog", description: "Application certificate coverage and service catalog comparison." },
+  "posture.trace.title": { defaultMessage: "Source, build and processes", description: "Application source, build and process evidence." },
+  "posture.trace.progress": {
+    defaultMessage: "{count} of {total} processes match the build and listener records",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.scope": {
+    defaultMessage:
+      "The builder and the runtime observer supplied these records. They can show which files shipped, but cannot prove which functions ran. Check the originals with cbom trace-application --check.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.absent": {
+    defaultMessage: "Source, build and process records are missing. This review covers certificates only.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.summary": {
+    defaultMessage: "Across {total} services, {count} include build and process records.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.repository": { defaultMessage: "Repository", description: "Application source, build and process evidence." },
+  "posture.trace.commit": { defaultMessage: "Commit", description: "Application source, build and process evidence." },
+  "posture.trace.image": { defaultMessage: "Expected image", description: "Application source, build and process evidence." },
+  "posture.trace.calls": { defaultMessage: "Source calls across {count} examined files", description: "Application source, build and process evidence." },
+  "posture.trace.generated": { defaultMessage: "Generated file", description: "Application source, build and process evidence." },
+  "posture.trace.declared": { defaultMessage: "Dependencies without a matching source call", description: "Application source, build and process evidence." },
+  "posture.trace.omissions": { defaultMessage: "Files skipped during the scan", description: "Application source, build and process evidence." },
+  "posture.trace.processes": { defaultMessage: "Processes by destination", description: "Application source, build and process evidence." },
+  "posture.trace.observed": { defaultMessage: "Observed image", description: "Application source, build and process evidence." },
+  "posture.trace.file": { defaultMessage: "Source file fingerprint", description: "Application source, build and process evidence." },
+  "posture.trace.processRead": { defaultMessage: "Process observed {time}", description: "Application source, build and process evidence." },
+  "posture.trace.unconfirmed": {
+    defaultMessage: "The available records cannot confirm this link. Check the original files.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.linked": { defaultMessage: "Image and listener match", description: "Application source, build and process evidence." },
+  "posture.trace.included": { defaultMessage: "Build input matches", description: "Application source, build and process evidence." },
+  "posture.trace.parse_error": { defaultMessage: "File could not be parsed", description: "Application source, build and process evidence." },
+  "posture.trace.unreadable": { defaultMessage: "File could not be read", description: "Application source, build and process evidence." },
+  "posture.trace.not_regular": { defaultMessage: "Path is not a regular file", description: "Application source, build and process evidence." },
+  "posture.trace.too_large": { defaultMessage: "File exceeds 2 MiB", description: "Application source, build and process evidence." },
+  "posture.trace.trace_changed": { defaultMessage: "Source, build or process records changed", description: "Application source, build and process evidence." },
+  "posture.trace.trace_calls_missing": {
+    defaultMessage: "No source calls were reported. Check the service directory and supported libraries.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_source_skipped": {
+    defaultMessage: "Some files were skipped. Review the omissions before closing this change.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_input_missing": {
+    defaultMessage: "The build lists no matching input. Confirm the file path and library.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_source_changed": {
+    defaultMessage: "The source fingerprint differs from the build input. Check the revision.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_library_unknown": {
+    defaultMessage: "The library version is missing. Check the builder’s dependency record.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_runtime_missing": {
+    defaultMessage: "No process record for this destination. Request a fresh observation.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_tls_unconfirmed": {
+    defaultMessage: "The listener needs a fresh certificate check for this process.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_endpoint_changed": {
+    defaultMessage: "The address or target revision changed. Review the destination again.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_image_changed": {
+    defaultMessage: "The running image differs from the build. Confirm which version is deployed.",
+    description: "Application source, build and process evidence.",
+  },
+  "posture.trace.trace_runtime_stale": {
+    defaultMessage: "The process and listener observations are out of sequence or stale. Check the process first, then the listener.",
+    description: "Application source, build and process evidence.",
+  },
   "posture.estate.limits": {
     defaultMessage: "Choose a version 1 catalog from your service registry. The comparison reads the file without changing your inventory.",
     description: "Application certificate coverage and service catalog comparison.",

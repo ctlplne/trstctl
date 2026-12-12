@@ -395,7 +395,37 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	item.ReviewID = restored.ReviewID
 	item.Targets = item.Targets[:3]
 	saveScope()
+	processTime := time.Now().UTC()
 	check(old.Fingerprint, 3, "rolled_back")
+
+	// A correct TLS rollback cannot vouch for the build on each server.
+	// The simulated process inventory is collected before the independent
+	// listener readings. Keep those readings unchanged for both reviews.
+	plain := catalog
+	for _, wrong := range []bool{true, false} {
+		catalog = ordersTrace(t, plain, backends[:3], processTime, wrong)
+		saveScope()
+		saved := readScope()
+		s := saved.Comparison.Services[0]
+		if s.VerifiedTargets != 3 || s.Trace == nil || len(s.Trace.Calls) != 1 || s.Trace.Calls[0].Version != "3.13" || len(s.Trace.DeclaredOnly) != 1 || s.Trace.DeclaredOnly[0].Library != "unused" {
+			t.Fatalf("lost build or endpoint observations: %+v", s)
+		}
+		want := "rolled_back"
+		if wrong {
+			want = "open"
+			if s.Trace.Linked != 2 || s.Trace.State != "open" || len(saved.Comparison.Gaps) != 1 || saved.Comparison.Gaps[0].TargetID != refs[2].TargetID || saved.Comparison.Gaps[0].Reason != "trace_image_changed" {
+				t.Fatalf("expected a single open image mismatch on the third member: %+v", saved.Comparison)
+			}
+		} else if s.Trace.Linked != 3 || s.Trace.State != "linked" {
+			t.Fatalf("three corrected instances did not link: %+v", s.Trace)
+		}
+		if saved.Comparison.State != want {
+			t.Fatalf("application state %s, wanted %s", saved.Comparison.State, want)
+		}
+		capture := checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, want)
+		checkTraceLimits(t, capture.report)
+		t.Logf("source and build evidence linked %d of 3 processes, TLS verified %d, application %s", s.Trace.Linked, s.VerifiedTargets, want)
+	}
 
 	// After a membership change, historical relay rows must not put the
 	// removed listener back into future sweeps or satisfy the new review.

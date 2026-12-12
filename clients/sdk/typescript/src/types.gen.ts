@@ -15039,6 +15039,47 @@ export interface components {
                 environment: string;
                 owner_id?: string;
                 service: string;
+                trace?: {
+                    build_record: string;
+                    /** Format: date-time */
+                    built_at: string;
+                    calls: {
+                        algorithm: string;
+                        digest: string;
+                        file: string;
+                        generated?: boolean;
+                        language: string;
+                        library: string;
+                        line: number;
+                        symbol: string;
+                    }[];
+                    commit: string;
+                    examined: number;
+                    image_digest: string;
+                    inputs: {
+                        digest?: string;
+                        file?: string;
+                        library: string;
+                        version?: string;
+                    }[];
+                    instances: {
+                        address: string;
+                        identity_id: string;
+                        image_digest: string;
+                        /** Format: date-time */
+                        observed_at: string;
+                        process: string;
+                        revision: string;
+                        target_id: string;
+                    }[];
+                    repository: string;
+                    runtime_record: string;
+                    skipped?: {
+                        file: string;
+                        reason: string;
+                    }[];
+                    source_report: string;
+                };
             }[];
             source: string;
             /** Format: uuid */
@@ -15068,6 +15109,51 @@ export interface components {
                 owner_id: string;
                 service: string;
                 state: string;
+                trace?: {
+                    calls: {
+                        algorithm: string;
+                        digest: string;
+                        file: string;
+                        generated?: boolean;
+                        language: string;
+                        library: string;
+                        line: number;
+                        state: string;
+                        symbol: string;
+                        version?: string;
+                    }[];
+                    commit: string;
+                    declared_only?: {
+                        digest?: string;
+                        file?: string;
+                        library: string;
+                        version?: string;
+                    }[];
+                    examined: number;
+                    image_digest: string;
+                    linked: number;
+                    repository: string;
+                    skipped?: {
+                        file: string;
+                        reason: string;
+                    }[];
+                    state: string;
+                    targets: {
+                        identity_id: string;
+                        instance?: {
+                            address: string;
+                            identity_id: string;
+                            image_digest: string;
+                            /** Format: date-time */
+                            observed_at: string;
+                            process: string;
+                            revision: string;
+                            target_id: string;
+                        };
+                        state: string;
+                        target_id: string;
+                    }[];
+                };
                 verified_targets: number;
             }[];
             source: string;
