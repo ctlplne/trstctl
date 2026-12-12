@@ -232,7 +232,7 @@ var supportMatrix = []SupportRow{
 			"rollback: restore the encrypted predecessor bundle on the exact host agent, reload, and reverify",
 		},
 		KnownLimits: []string{
-			"the connector proof uses sandboxed filesystem/process operations, not a live MySQL server",
+			"the host-agent lab verifies two replacements and an encrypted predecessor restore on pinned MySQL 8.4.10 using MySQL SSLRequest and stock VERIFY_IDENTITY queries on loopback; external installations require separate qualification",
 			"no E1 network-relay migration: execution is host-agent local with no network-relay constructor, " +
 				"relay proof, or E1 refusal",
 		},

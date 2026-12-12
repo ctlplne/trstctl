@@ -1570,6 +1570,20 @@ there. Use a MySQL version supporting `ALTER INSTANCE RELOAD TLS`; preserve its
 default rollback-on-error behavior. Do not add `NO ROLLBACK ON ERROR`, which can
 disable encryption after a failed TLS reload.
 
+To repeat the host-agent check, cache the pinned MySQL image and run the lab
+from the repository root. Docker runs the server on an isolated loopback
+network. The lab installs a certificate, replaces it twice, reopens the
+encrypted rollback store and restores the previous certificate. The agent
+checks the fingerprint at the MySQL listener after each change. A separate
+stock MySQL client verifies the certificate name and CA and executes a query.
+The lab removes its container and temporary database on exit.
+
+```sh
+docker pull mysql@sha256:d36d39a64cd12a5c1cc9e6aa2bfb5f8d4c81a2f6586e0a04a9ae13939db02209
+scripts/labs/mysql-tls.sh
+```
+
+
 The connector repeats TLS activation even when the file bytes are unchanged.
 If activation fails, it restores the previous certificate/key pair and attempts
 to activate that pair, while reporting the original deployment failure. Missing
