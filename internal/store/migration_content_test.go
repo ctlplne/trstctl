@@ -1179,6 +1179,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	617: true, // TestMigrationDataContentBackfills/0617_application_backends_start_unreviewed
 	609: true, // TestMigrationDataContentBackfills/0609_switching_wave_authority
 	593: true, // TestMigrationDataContentBackfills/0593_local_credential_sources
 	595: true, // TestMigrationDataContentBackfills/0595_setup_issuer_selection
@@ -2649,6 +2650,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0617_application_backends_start_unreviewed", testMigration0617ApplicationBackendsStartUnreviewed)
 	t.Run("0609_switching_wave_authority", TestMigration0609PreservesHistoricalWaveAuthority)
 	t.Run("0593_local_credential_sources", testMigration0593LocalCredentialSources)
 	t.Run("0595_setup_issuer_selection", testMigration0595SetupIssuerSelection)
