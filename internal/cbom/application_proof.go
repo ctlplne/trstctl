@@ -54,10 +54,15 @@ func CompareInventory(at time.Time, cat ApplicationCatalog, readings []Applicati
 func (c ApplicationCatalog) EvidenceLimits() []string {
 	limits := []string{"stored_observations_only", "client_compatibility_unassessed", "unlisted_services_unknown", "inventory_review_only"}
 	count := 0
+	hasAssets := false
 	for _, s := range c.Services {
+		hasAssets = hasAssets || len(s.Assets)+len(s.AssetReports) > 0
 		if s.Trace != nil {
 			count++
 		}
+	}
+	if hasAssets {
+		limits = append(limits, "asset_reports_supplied")
 	}
 	if count == 0 {
 		return append(limits, "source_and_build_unlinked")
@@ -91,7 +96,11 @@ func (p ApplicationProof) Validate() error {
 	if !slices.Equal(p.Changes, CatalogChanges(prev, c)) {
 		return errors.New("catalog changes do not match the reviewed lists")
 	}
-	if limits := c.EvidenceLimits(); slices.Contains(limits, "build_and_runtime_supplied") && !slices.Equal(p.Limits, limits) {
+	limits := c.EvidenceLimits()
+	if slices.Contains(limits, "asset_reports_supplied") && !slices.Equal(p.Limits, limits) {
+		return errors.New("the application must disclose that its asset reports were supplied")
+	}
+	if slices.Contains(limits, "build_and_runtime_supplied") && !slices.Equal(p.Limits, limits) {
 		return errors.New("the supplied build and process records must disclose their evidence limits")
 	}
 	for _, reading := range p.Readings {

@@ -29,6 +29,8 @@ type ApplicationCatalog struct {
 }
 
 type CatalogService struct {
+	Assets         []CatalogAsset       `json:"assets,omitempty"`
+	AssetReports   []AssetReport        `json:"asset_reports,omitempty"`
 	Trace          *BuildTrace          `json:"trace,omitempty"`
 	Service        string               `json:"service"`
 	Environment    string               `json:"environment"`
@@ -97,6 +99,7 @@ type CatalogComparison struct {
 }
 
 type ServiceCoverage struct {
+	AssetChecks     []AssetCheck   `json:"asset_checks,omitempty"`
 	Trace           *TraceCoverage `json:"trace,omitempty"`
 	Service         string         `json:"service"`
 	Environment     string         `json:"environment"`
@@ -108,6 +111,9 @@ type ServiceCoverage struct {
 }
 
 type CatalogGap struct {
+	AssetKind   string `json:"asset_kind,omitempty"`
+	AssetID     string `json:"asset_id,omitempty"`
+	Source      string `json:"source,omitempty"`
 	Service     string `json:"service,omitempty"`
 	Environment string `json:"environment,omitempty"`
 	IdentityID  string `json:"identity_id,omitempty"`
@@ -136,6 +142,9 @@ func (cat ApplicationCatalog) validate() (string, error) {
 	identities := map[string]bool{}
 	direction := ""
 	for _, s := range cat.Services {
+		if err := s.validateAssets(); err != nil {
+			return "", err
+		}
 		if err := s.validateTrace(); err != nil {
 			return "", err
 		}
@@ -207,9 +216,11 @@ func CompareApplication(now time.Time, cat ApplicationCatalog, reports []Applica
 		total := len(cat.Services)
 		out.Expected = &total
 	}
+	disputes := cat.conflictingAssets(now)
 	for _, svc := range cat.Services {
 		coverage := ServiceCoverage{Service: svc.Service, Environment: svc.Environment, OwnerID: svc.OwnerID, BusinessImpact: svc.BusinessImpact, State: "open"}
 		start := len(out.Gaps)
+		coverage.AssetChecks = svc.assessAssets(now, &out, disputes)
 		gap := func(identity, target, why string) {
 			out.Gaps = append(out.Gaps, CatalogGap{Service: svc.Service, Environment: svc.Environment, IdentityID: identity, TargetID: target, Reason: why})
 		}

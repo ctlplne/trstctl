@@ -749,6 +749,65 @@ An invalid or oversized catalog is rejected. If the observed application
 exceeds the identity or listener limits, the request returns HTTP 422 without
 a partial count. Use the offline command below for larger catalogs.
 
+**Check storage and key reports.** A service can return the right TLS
+certificate while a database still uses a previous key. In **Expected services**,
+expand the asset count to compare each requirement with the last observation
+and the latest collection attempt. If collection failed, the previous reading
+is history. The service stays open until a fresh report resolves the gap.
+
+Add `assets` and `asset_reports` to the corresponding entry in `services`.
+Keep the list of expected assets independent of the collector. For example,
+these fields describe a database and its key. Replace the example times and
+identifiers with your own. Supply metadata only. Never include a password,
+token or key bytes.
+
+```json
+{
+  "assets": [
+    {"kind":"database","id":"orders","source":"db-west","key_id":"orders-key"},
+    {"kind":"kms_key","id":"orders-key","source":"key-inventory"}
+  ],
+  "asset_reports": [
+    {"source":"db-west","status":"succeeded","reported_at":"2026-12-12T10:05:00Z",
+     "observations":[{"kind":"database","id":"orders","state":"encrypted",
+                      "key_id":"orders-key","observed_at":"2026-12-12T10:04:00Z"}]},
+    {"source":"key-inventory","status":"failed","reported_at":"2026-12-12T10:05:00Z",
+     "observations":[{"kind":"kms_key","id":"orders-key","state":"enabled",
+                      "algorithm":"AES-256","observed_at":"2026-12-11T10:00:00Z"}]}
+  ]
+}
+```
+
+Here the database reports the intended key. The key collector failed, so
+the old enabled state cannot confirm recovery. Restore collection, obtain
+a new observation and submit the updated report for review. Changing only
+`reported_at` never refreshes a reading. Use `cbom compare-live -f change.json`
+to preview the revision. Check `comparison.services[].asset_checks` for
+the expected asset, source status, observation and reason. The review
+shows changes to requirements separately from changes to source reports.
+
+| Expected kind | What the supplied observation must say |
+| --- | --- |
+| `volume` or `database` | State `encrypted` and the exact expected `key_id`. Declare that ID as a `kms_key` in the same service. |
+| `kms_key` | State `enabled` and the algorithm name. Use a stable, fully qualified key ID across reports. |
+| `supplier_device` | State `attested`, the expected firmware `revision`, the algorithm and the supplier report `digest` as `sha256:` followed by 64 lowercase hex digits. |
+| `directory` | State `linked` for the declared directory object. |
+
+Use one entry per kind, ID and source. Use fully qualified IDs throughout
+the application. If two services report different current algorithms for
+the same key ID, both stay open. A separate key in another account needs
+its own ID. Each source can supply one latest
+attempt with status `succeeded`, `partial` or `failed`. An empty attempt must
+name a declared source. The service accepts at most 2,048 entries across assets,
+reports and observations combined. The existing catalog size limit still applies.
+Only successful attempts count. The maximum observation age is 24 hours,
+or 90 days for supplier devices. Future attempts, observations later than
+their reports, unexpected assets, contradictory reports and missing readings
+keep the review open. A record marked `reported` matches the supplied
+requirements. The signed comparison discloses `asset_reports_supplied`.
+It cannot establish who authored the source files or the current state of a
+remote system. Omit both arrays to leave infrastructure unassessed.
+
 **Connect the build to the running service.** An application can present
 the right certificate while one server still runs an older image. To check
 both, add source, build and process records to the service list before

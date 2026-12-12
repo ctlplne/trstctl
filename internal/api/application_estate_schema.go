@@ -41,7 +41,20 @@ func applicationEstateSchemas() map[string]*Schema {
 		"identity_id": str(), "review_id": str(), "direction": {Type: "string", Enum: []string{"replace", "rollback"}}, "fingerprint": str(),
 		"targets": array(target, store.MaxApplicationBackends),
 	}, "identity_id", "direction")
+	asset := object(map[string]*Schema{
+		"kind": {Type: "string", Enum: []string{"volume", "database", "kms_key", "supplier_device", "directory"}}, "id": str(), "source": str(), "key_id": str(), "revision": str(),
+	}, "kind", "id", "source")
+	observation := object(map[string]*Schema{
+		"kind": asset.Properties["kind"], "id": str(), "observed_at": timestamp(), "state": str(), "algorithm": str(), "key_id": str(), "revision": str(), "digest": str(),
+	}, "kind", "id", "observed_at", "state")
+	report := object(map[string]*Schema{
+		"source": str(), "status": {Type: "string", Enum: []string{"succeeded", "failed", "partial"}}, "reported_at": timestamp(), "observations": entries(observation),
+	}, "source", "status", "reported_at")
+	assetCheck := object(map[string]*Schema{
+		"asset": asset, "source_status": str(), "reported_at": timestamp(), "observation": observation, "state": str(), "reason": str(),
+	}, "asset", "source_status", "state")
 	service := object(map[string]*Schema{
+		"assets": entries(asset), "asset_reports": entries(report),
 		"trace":   trace,
 		"service": str(), "environment": str(), "owner_id": str(), "business_impact": str(), "certificates": array(certificate, store.MaxApplicationIdentities),
 	}, "service", "environment")
@@ -62,10 +75,11 @@ func applicationEstateSchemas() map[string]*Schema {
 		"owner": owner, "current": leaf, "predecessor": leaf, "destination": destination, "backend_verification": applicationVerificationSchema(),
 	}, "version", "tenant_id", "identity_id", "name", "status", "generated_at", "owner", "owner_name")
 	coverage := object(map[string]*Schema{
-		"trace":   linked,
-		"service": str(), "environment": str(), "owner_id": str(), "business_impact": str(), "state": str(), "expected_targets": n, "verified_targets": n,
+		"asset_checks": entries(assetCheck),
+		"trace":        linked,
+		"service":      str(), "environment": str(), "owner_id": str(), "business_impact": str(), "state": str(), "expected_targets": n, "verified_targets": n,
 	}, "service", "environment", "owner_id", "state", "expected_targets", "verified_targets")
-	gap := object(map[string]*Schema{"reason": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str()}, "reason")
+	gap := object(map[string]*Schema{"asset_id": str(), "asset_kind": str(), "source": str(), "reason": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str()}, "reason")
 	comparison := object(map[string]*Schema{
 		"tenant_id": uuid(), "application_id": str(), "source": str(), "revision": str(), "as_of": timestamp(), "state": str(),
 		"expected_services": {OneOf: []*Schema{n, {Type: "null"}}}, "covered_services": n, "services": array(coverage, store.MaxApplicationIdentities), "gaps": array(gap, 0),
@@ -74,6 +88,7 @@ func applicationEstateSchemas() map[string]*Schema {
 		"review_id": str(), "previous_review_id": str(), "catalog_sha256": str(), "reviewed_at": timestamp(), "reviewer": str(),
 	}, "review_id", "reviewed_at", "catalog_sha256", "reviewer")
 	change := object(map[string]*Schema{
+		"asset_id": str(), "asset_kind": str(), "source": str(),
 		"kind": str(), "service": str(), "environment": str(), "identity_id": str(), "target_id": str(), "before": str(), "after": str(),
 	}, "kind", "service", "environment")
 	result := object(map[string]*Schema{

@@ -15024,6 +15024,33 @@ export interface components {
             observed_at: string;
             revision: string;
             services: {
+                asset_reports?: {
+                    observations?: {
+                        algorithm?: string;
+                        digest?: string;
+                        id: string;
+                        key_id?: string;
+                        /** @enum {string} */
+                        kind: "volume" | "database" | "kms_key" | "supplier_device" | "directory";
+                        /** Format: date-time */
+                        observed_at: string;
+                        revision?: string;
+                        state: string;
+                    }[];
+                    /** Format: date-time */
+                    reported_at: string;
+                    source: string;
+                    /** @enum {string} */
+                    status: "succeeded" | "failed" | "partial";
+                }[];
+                assets?: {
+                    id: string;
+                    key_id?: string;
+                    /** @enum {string} */
+                    kind: "volume" | "database" | "kms_key" | "supplier_device" | "directory";
+                    revision?: string;
+                    source: string;
+                }[];
                 business_impact?: string;
                 certificates?: {
                     /** @enum {string} */
@@ -15095,14 +15122,44 @@ export interface components {
             covered_services: number;
             expected_services: number | null;
             gaps: {
+                asset_id?: string;
+                asset_kind?: string;
                 environment?: string;
                 identity_id?: string;
                 reason: string;
                 service?: string;
+                source?: string;
                 target_id?: string;
             }[];
             revision: string;
             services: {
+                asset_checks?: {
+                    asset: {
+                        id: string;
+                        key_id?: string;
+                        /** @enum {string} */
+                        kind: "volume" | "database" | "kms_key" | "supplier_device" | "directory";
+                        revision?: string;
+                        source: string;
+                    };
+                    observation?: {
+                        algorithm?: string;
+                        digest?: string;
+                        id: string;
+                        key_id?: string;
+                        /** @enum {string} */
+                        kind: "volume" | "database" | "kms_key" | "supplier_device" | "directory";
+                        /** Format: date-time */
+                        observed_at: string;
+                        revision?: string;
+                        state: string;
+                    };
+                    reason?: string;
+                    /** Format: date-time */
+                    reported_at?: string;
+                    source_status: string;
+                    state: string;
+                }[];
                 business_impact?: string;
                 environment: string;
                 expected_targets: number;
@@ -15176,11 +15233,14 @@ export interface components {
             as_of: string;
             catalog_changes?: {
                 after?: string;
+                asset_id?: string;
+                asset_kind?: string;
                 before?: string;
                 environment: string;
                 identity_id?: string;
                 kind: string;
                 service: string;
+                source?: string;
                 target_id?: string;
             }[];
             catalog_review?: components["schemas"]["ApplicationCatalogReview"];

@@ -9,6 +9,10 @@ import { useQueryClient } from "@/lib/query";
 type OpenReview = (application: string, reviewID?: string) => void;
 
 const changes = {
+  asset_changed: "posture.assets.asset_changed",
+  asset_added: "posture.assets.asset_added",
+  asset_removed: "posture.assets.asset_removed",
+  asset_report_changed: "posture.assets.asset_report_changed",
   trace_changed: "posture.trace.trace_changed",
   service_removed: "posture.reviews.service_removed",
   service_added: "posture.reviews.service_added",
@@ -148,6 +152,9 @@ export function CatalogReview({ data, file, open, disabled }: { data: Applicatio
               <span>
                 {t(Object.prototype.hasOwnProperty.call(changes, edit.kind) ? changes[edit.kind as keyof typeof changes] : "posture.reviews.unknownEdit")}
               </span>
+              {(edit.asset_id || edit.source) && (
+                <code className="text-caption">{[edit.asset_kind, edit.asset_id, edit.source].filter(Boolean).join(" · ")}</code>
+              )}
               {edit.identity_id && <code className="text-caption">{edit.identity_id}</code>}
               {edit.target_id && <code className="text-caption">{edit.target_id}</code>}
               {edit.before && (

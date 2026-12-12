@@ -68,6 +68,74 @@ describe("Application coverage", () => {
     live.mockResolvedValue(snapshot);
     compare.mockResolvedValue({ ...snapshot, comparison: summary });
   });
+  it("keeps missing evidence separate from listener matches and shows when each source last reported", async () => {
+    const user = setup();
+    const asset = { kind: "database", id: "ledger-primary", source: "db-west", key_id: "billing-key" };
+    const key = { kind: "kms_key", id: "billing-key", source: "vault-east" };
+    const device = { kind: "supplier_device", id: "proxy", source: "supplier", revision: "v6" };
+    const observed_at = "2026-12-11T07:02:00Z";
+    const asset_checks = [
+      {
+        asset,
+        source_status: "failed",
+        state: "open",
+        reason: "asset_source_failed",
+        reported_at: now,
+        observation: { ...asset, state: "encrypted", observed_at, key_id: "old-key" },
+      },
+      {
+        asset: key,
+        source_status: "succeeded",
+        state: "reported",
+        reported_at: now,
+        observation: { ...key, observed_at: now, state: "enabled", algorithm: "AES-256" },
+      },
+      { asset: device, source_status: "missing", state: "open", reason: "asset_source_missing" },
+    ];
+    compare.mockResolvedValueOnce({
+      ...snapshot,
+      comparison: {
+        ...summary,
+        expected_services: 1,
+        covered_services: 0,
+        services: [{ ...summary.services[0], expected_targets: 3, verified_targets: 3, asset_checks }],
+        gaps: [
+          { service: "ledger", asset_id: asset.id, source: asset.source, reason: "asset_source_failed" },
+          { service: "ledger", asset_id: device.id, source: device.source, reason: "asset_source_missing" },
+        ],
+      },
+      catalog_changes: [
+        { kind: "asset_changed", service: "ledger", environment: "prod", asset_id: device.id, source: device.source, before: "v5", after: "v6" },
+        { kind: "asset_report_changed", service: "ledger", environment: "prod", source: asset.source },
+      ],
+    });
+    await user.upload(screen.getByLabelText("Service catalog (JSON)"), catalog());
+    await user.click(screen.getByRole("button", { name: "Compare catalog" }));
+    expect(await screen.findByText("0 of 1 services verified")).toBeVisible();
+    expect(screen.getByText(/The latest collection failed/)).toBeVisible();
+    expect(screen.getByText(/ledger-primary · db-west/)).toBeVisible();
+    expect(screen.getByText("Asset requirement changed")).toBeVisible();
+    expect(screen.getByText("Source report changed")).toBeVisible();
+    await user.click(screen.getByText("Expected services"));
+    expect(screen.getByText(/3 of 3 listeners match/)).toBeVisible();
+    await user.click(screen.getByText(/1 of 3 asset records match/));
+    expect(await screen.findByText(/These reports came from the catalog/)).toBeVisible();
+    for (const label of [/Expected key · billing-key/, /Reported key · old-key/, /Expected firmware · v6/, /enabled · AES-256/]) {
+      expect(screen.getByText(label)).toBeVisible();
+    }
+    const older = screen.getByText(/Reported key · old-key/).closest("li");
+    expect(older?.querySelector('time[datetime="' + now + '"]')).toHaveTextContent(/\d/);
+    expect(older?.querySelector('time[datetime="' + observed_at + '"]')).toHaveTextContent(/\d/);
+    expect(older).toHaveTextContent(/Last observation/);
+    expect(older).toHaveTextContent(/Last attempt/);
+  });
+  it("discloses which services have no asset inventory", async () => {
+    const user = setup();
+    await user.upload(screen.getByLabelText("Service catalog (JSON)"), catalog());
+    await user.click(screen.getByRole("button", { name: "Compare catalog" }));
+    await user.click(await screen.findByText("Expected services"));
+    expect(screen.getByText(/No infrastructure inventory was supplied/)).toBeVisible();
+  });
   it("explains why matching certificates still leave the application open and labels declared dependencies", async () => {
     const user = setup();
     const image = "sha256:" + "a".repeat(64);

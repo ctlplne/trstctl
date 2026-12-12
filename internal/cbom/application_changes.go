@@ -7,6 +7,9 @@ import "slices"
 // CatalogChange names an edit to the declared inventory. It says nothing
 // about whether the new configuration is actually serving traffic.
 type CatalogChange struct {
+	AssetKind   string `json:"asset_kind,omitempty"`
+	AssetID     string `json:"asset_id,omitempty"`
+	Source      string `json:"source,omitempty"`
 	Kind        string `json:"kind"`
 	Service     string `json:"service"`
 	Environment string `json:"environment"`
@@ -48,6 +51,7 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 	for _, s := range next.Services {
 		k := key{s.Service, s.Environment}
 		before, found := old[k]
+		out = assetChanges(out, before, s)
 		delete(old, k)
 		change := func(kind, id, target, from, to string) {
 			out = append(out, CatalogChange{Kind: kind, Service: k.service, Environment: k.env, IdentityID: id, TargetID: target, Before: from, After: to})
@@ -116,6 +120,7 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 	}
 	for _, k := range order {
 		if s, remains := old[k]; remains {
+			out = assetChanges(out, s, CatalogService{})
 			if s.Trace != nil {
 				out = append(out, CatalogChange{Kind: "trace_changed", Service: k.service, Environment: k.env, Before: traceDigest(s.Trace)})
 			}
@@ -126,7 +131,7 @@ func CatalogChanges(previous, next ApplicationCatalog) []CatalogChange {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b CatalogChange) int {
-		return slices.Compare([]string{a.Service, a.Environment, a.IdentityID, a.TargetID, a.Kind}, []string{b.Service, b.Environment, b.IdentityID, b.TargetID, b.Kind})
+		return slices.Compare([]string{a.Service, a.Environment, a.IdentityID, a.TargetID, a.Kind, a.AssetKind, a.AssetID, a.Source}, []string{b.Service, b.Environment, b.IdentityID, b.TargetID, b.Kind, b.AssetKind, b.AssetID, b.Source})
 	})
 	return out
 }

@@ -428,6 +428,56 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		t.Logf("source and build evidence linked %d of 3 processes, TLS verified %d, application %s", s.Trace.Linked, s.VerifiedTargets, want)
 	}
 
+	// A supplied infrastructure report is reviewed separately from live TLS.
+	// Retain the last good key observation while the source is unavailable.
+	svc := &catalog.Services[0]
+	svc.Assets = []cbom.CatalogAsset{
+		{Kind: "database", ID: "orders-db", Source: "db-west", KeyID: "orders-kms"},
+		{Kind: "volume", ID: "data", Source: "disk-west", KeyID: "orders-kms"},
+		{Kind: "kms_key", ID: "orders-kms", Source: "keys"},
+		{Kind: "supplier_device", ID: "gateway", Source: "supplier", Revision: "v3"},
+		{Kind: "directory", ID: "orders-role", Source: "directory"},
+	}
+	for i, asset := range svc.Assets {
+		v := cbom.AssetObservation{Kind: asset.Kind, ID: asset.ID, ObservedAt: processTime, State: []string{"encrypted", "encrypted", "enabled", "attested", "linked"}[i], KeyID: asset.KeyID, Revision: asset.Revision}
+		if asset.Kind == "kms_key" {
+			v.Algorithm = "AES-256"
+		}
+		if asset.Kind == "supplier_device" {
+			v.Algorithm = "SHA256"
+			v.Digest = "sha256:" + crypto.SHA256Hex([]byte("gateway v3 supplier stand-in"))
+		}
+		svc.AssetReports = append(svc.AssetReports, cbom.AssetReport{Source: asset.Source, Status: "succeeded", ReportedAt: processTime, Observations: []cbom.AssetObservation{v}})
+	}
+	for _, step := range []struct{ status, want string }{{"failed", "open"}, {"succeeded", "rolled_back"}} {
+		catalog.Revision = "asset-" + step.status
+		keys := &svc.AssetReports[2]
+		keys.Status = step.status
+		keys.ReportedAt = time.Now().UTC()
+		if step.status == "succeeded" {
+			keys.Observations[0].ObservedAt = keys.ReportedAt
+		}
+		saveScope()
+		saved := readScope()
+		service := saved.Comparison.Services[0]
+		if saved.Comparison.State != step.want || service.VerifiedTargets != 3 || len(service.AssetChecks) != 5 || service.Trace == nil || service.Trace.Linked != 3 {
+			t.Fatalf("source %s, expected %s and five inventory checks with three live TLS and process matches, got %+v", step.status, step.want, saved.Comparison)
+		}
+		key := service.AssetChecks[2]
+		if key.SourceStatus != step.status || key.Observation == nil || !key.Observation.ObservedAt.Equal(keys.Observations[0].ObservedAt) || key.ReportedAt == nil || !key.ReportedAt.Equal(keys.ReportedAt) {
+			t.Fatalf("key attempt overwrote an observation: %+v", key)
+		}
+		if step.status == "failed" {
+			if len(saved.Comparison.Gaps) != 1 || key.Reason != "asset_source_failed" || saved.Comparison.Gaps[0].AssetID != "orders-kms" || saved.Comparison.Gaps[0].Source != "keys" {
+				t.Fatalf("failed key source went missing: %+v", saved.Comparison)
+			}
+		} else if key.State != "reported" || len(saved.Comparison.Gaps) != 0 {
+			t.Fatalf("fresh key report did not clear the warning: %+v", saved.Comparison)
+		}
+		checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, step.want)
+		t.Logf("supplied key manager %s, 5 assets, 3 listeners, 3 processes, saved and offline application %s", step.status, step.want)
+	}
+
 	// After a membership change, historical relay rows must not put the
 	// removed listener back into future sweeps or satisfy the new review.
 	review, _, err := h.store.ApplicationBackends(ctx, h.tenant, id)

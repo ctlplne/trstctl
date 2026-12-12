@@ -127,7 +127,7 @@ export const messages = {
     description: "Reviewing an application's expected service catalog and comparing its revisions.",
   },
   "posture.reviews.confirm": {
-    defaultMessage: "I reviewed the expected services, owners and removed destinations.",
+    defaultMessage: "I reviewed the expected services, owners, infrastructure reports and removed destinations.",
     description: "Reviewing an application's expected service catalog and comparing its revisions.",
   },
   "posture.reviews.save": {
@@ -201,8 +201,100 @@ export const messages = {
       "The builder and the runtime observer supplied these records. They can show which files shipped, but cannot prove which functions ran. Check the originals with cbom trace-application --check.",
     description: "Application source, build and process evidence.",
   },
+  "posture.assets.asset_source_missing": {
+    defaultMessage: "No report from this source. Collect the inventory and submit a fresh catalog.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.asset_time_conflict": {
+    defaultMessage: "The timestamps disagree. Check the source clock and collect a new report.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.asset_source_failed": {
+    defaultMessage: "The latest collection failed. Restore the source and collect a fresh report. Earlier observations remain visible.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.asset_source_partial": {
+    defaultMessage: "The source returned only part of its inventory. Repeat the full collection.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.asset_unobserved": {
+    defaultMessage: "The source omitted this asset. Check the asset ID and the collection scope.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.asset_stale": {
+    defaultMessage: "The observation is too old. Collect a new reading from the source.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.storage_encryption_unconfirmed": {
+    defaultMessage: "Encryption is unconfirmed. Check the storage settings and collect a new reading.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.storage_key_mismatch": {
+    defaultMessage: "The reported key differs from the expected key. Check the storage configuration.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.key_unconfirmed": {
+    defaultMessage: "Check that the key is enabled and the report includes its algorithm.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.device_revision_mismatch": {
+    defaultMessage: "The reported firmware differs from the expected revision. Check the installed version.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.supplier_evidence_missing": {
+    defaultMessage: "Request the supplier’s report digest, algorithm and attestation for this firmware.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.directory_unlinked": {
+    defaultMessage: "The directory link is unconfirmed. Check the account mapping and collect it again.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.unexpected_asset": {
+    defaultMessage: "The report includes an unexpected asset. Review its source and update the expected list if needed.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.asset_conflict": {
+    defaultMessage: "Reports disagree about this asset. Compare the original records and collect them again.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.absent": {
+    defaultMessage: "No infrastructure inventory was supplied. Storage, keys, devices and directory links remain unassessed.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.scope": {
+    defaultMessage:
+      "These reports came from the catalog. trstctl compares the supplied records without contacting the sources. A supplier digest identifies a report but does not authenticate its author.",
+    description: "Application infrastructure evidence and review.",
+  },
+  "posture.assets.summary": { defaultMessage: "{count} of {total} asset records match", description: "Application infrastructure evidence and review." },
+  "posture.assets.volume": { defaultMessage: "Volume", description: "Application infrastructure evidence and review." },
+  "posture.assets.database": { defaultMessage: "Database", description: "Application infrastructure evidence and review." },
+  "posture.assets.kms_key": { defaultMessage: "Managed key", description: "Application infrastructure evidence and review." },
+  "posture.assets.supplier_device": { defaultMessage: "Supplier device", description: "Application infrastructure evidence and review." },
+  "posture.assets.directory": { defaultMessage: "Directory link", description: "Application infrastructure evidence and review." },
+  "posture.assets.attempt": { defaultMessage: "Last attempt", description: "Application infrastructure evidence and review." },
+  "posture.assets.observed": { defaultMessage: "Last observation", description: "Application infrastructure evidence and review." },
+  "posture.assets.expectedKey": { defaultMessage: "Expected key", description: "Application infrastructure evidence and review." },
+  "posture.assets.reportedKey": { defaultMessage: "Reported key", description: "Application infrastructure evidence and review." },
+  "posture.assets.expectedFirmware": { defaultMessage: "Expected firmware", description: "Application infrastructure evidence and review." },
+  "posture.assets.reportedFirmware": { defaultMessage: "Reported firmware", description: "Application infrastructure evidence and review." },
+  "posture.assets.digest": { defaultMessage: "Supplier report digest", description: "Application infrastructure evidence and review." },
+  "posture.assets.reported": { defaultMessage: "Matches the supplied requirements", description: "Application infrastructure evidence and review." },
+  "posture.assets.unconfirmed": { defaultMessage: "Review the supplied asset record.", description: "Application infrastructure evidence and review." },
+  "posture.assets.asset_changed": { defaultMessage: "Asset requirement changed", description: "Application infrastructure evidence and review." },
+  "posture.assets.asset_added": { defaultMessage: "Asset added", description: "Application infrastructure evidence and review." },
+  "posture.assets.asset_removed": { defaultMessage: "Asset removed", description: "Application infrastructure evidence and review." },
+  "posture.assets.asset_report_changed": { defaultMessage: "Source report changed", description: "Application infrastructure evidence and review." },
+  "posture.assets.succeeded": { defaultMessage: "Collection succeeded", description: "Application infrastructure evidence and review." },
+  "posture.assets.failed": { defaultMessage: "Collection failed", description: "Application infrastructure evidence and review." },
+  "posture.assets.partial": { defaultMessage: "Partial collection", description: "Application infrastructure evidence and review." },
+  "posture.assets.missing": { defaultMessage: "No collection reported", description: "Application infrastructure evidence and review." },
+  "posture.assets.coverage": {
+    defaultMessage: "Infrastructure checks cover {count} of {total} listed services.",
+    description: "Application infrastructure evidence and review.",
+  },
   "posture.trace.absent": {
-    defaultMessage: "Source, build and process records are missing. This review covers certificates only.",
+    defaultMessage: "Source, build and process records are missing. The link to the running software is unconfirmed.",
     description: "Application source, build and process evidence.",
   },
   "posture.trace.summary": {

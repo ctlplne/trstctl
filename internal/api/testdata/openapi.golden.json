@@ -8119,6 +8119,118 @@
           "services": {
             "items": {
               "properties": {
+                "asset_reports": {
+                  "items": {
+                    "properties": {
+                      "observations": {
+                        "items": {
+                          "properties": {
+                            "algorithm": {
+                              "type": "string"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "key_id": {
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "volume",
+                                "database",
+                                "kms_key",
+                                "supplier_device",
+                                "directory"
+                              ],
+                              "type": "string"
+                            },
+                            "observed_at": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "revision": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id",
+                            "observed_at",
+                            "state"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 2048,
+                        "type": "array"
+                      },
+                      "reported_at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "enum": [
+                          "succeeded",
+                          "failed",
+                          "partial"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "status",
+                      "reported_at"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 2048,
+                  "type": "array"
+                },
+                "assets": {
+                  "items": {
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "key_id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "volume",
+                          "database",
+                          "kms_key",
+                          "supplier_device",
+                          "directory"
+                        ],
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "source"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 2048,
+                  "type": "array"
+                },
                 "business_impact": {
                   "type": "string"
                 },
@@ -8410,6 +8522,12 @@
           "gaps": {
             "items": {
               "properties": {
+                "asset_id": {
+                  "type": "string"
+                },
+                "asset_kind": {
+                  "type": "string"
+                },
                 "environment": {
                   "type": "string"
                 },
@@ -8420,6 +8538,9 @@
                   "type": "string"
                 },
                 "service": {
+                  "type": "string"
+                },
+                "source": {
                   "type": "string"
                 },
                 "target_id": {
@@ -8439,6 +8560,108 @@
           "services": {
             "items": {
               "properties": {
+                "asset_checks": {
+                  "items": {
+                    "properties": {
+                      "asset": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "key_id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "volume",
+                              "database",
+                              "kms_key",
+                              "supplier_device",
+                              "directory"
+                            ],
+                            "type": "string"
+                          },
+                          "revision": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "observation": {
+                        "properties": {
+                          "algorithm": {
+                            "type": "string"
+                          },
+                          "digest": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "key_id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "volume",
+                              "database",
+                              "kms_key",
+                              "supplier_device",
+                              "directory"
+                            ],
+                            "type": "string"
+                          },
+                          "observed_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "revision": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "observed_at",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "reported_at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "source_status": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "asset",
+                      "source_status",
+                      "state"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 2048,
+                  "type": "array"
+                },
                 "business_impact": {
                   "type": "string"
                 },
@@ -8728,6 +8951,12 @@
                 "after": {
                   "type": "string"
                 },
+                "asset_id": {
+                  "type": "string"
+                },
+                "asset_kind": {
+                  "type": "string"
+                },
                 "before": {
                   "type": "string"
                 },
@@ -8741,6 +8970,9 @@
                   "type": "string"
                 },
                 "service": {
+                  "type": "string"
+                },
+                "source": {
                   "type": "string"
                 },
                 "target_id": {

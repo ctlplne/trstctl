@@ -16,10 +16,12 @@ import {
 } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { CatalogReview } from "./CatalogReview";
+import { ServiceAssets, assetReasons } from "./ServiceAssets";
 import { ServiceTrace, traceReasons } from "./ServiceTrace";
 
 const reasons = {
   ...traceReasons,
+  ...assetReasons,
   catalog_stale: "posture.estate.catalog_stale",
   catalog_incomplete: "posture.estate.catalog_incomplete",
   missing_identity: "posture.estate.missing_identity",
@@ -200,6 +202,7 @@ function Coverage({ value }: { value: ApplicationCatalogComparison }) {
       <div className="rounded-control bg-muted p-3">
         <p className="font-semibold">{t(stateLabel(value.state))}</p>
         <ServiceCount value={value} />
+        <p>{t("posture.assets.coverage", { count: value.services.filter((s) => s.asset_checks?.length).length, total: value.services.length })}</p>
         <p>{t("posture.trace.summary", { count: value.services.filter((service) => service.trace).length, total: value.services.length })}</p>
         <p className="break-all text-caption text-muted-foreground">{t("posture.estate.revision", { source: value.source, revision: value.revision })}</p>
       </div>
@@ -215,6 +218,7 @@ function Coverage({ value }: { value: ApplicationCatalogComparison }) {
                   </span>
                 )}
                 <span>{t(reasonLabel(g.reason))}</span>
+                {g.asset_id && <code className="text-caption">{[g.asset_id, g.source].filter(Boolean).join(" · ")}</code>}
                 {g.identity_id && <code className="text-caption">{g.identity_id}</code>}
                 {g.target_id && <code className="text-caption">{g.target_id}</code>}
               </li>
@@ -234,6 +238,7 @@ function Coverage({ value }: { value: ApplicationCatalogComparison }) {
                 {t(stateLabel(s.state))} · {t("posture.estate.progress", { count: s.verified_targets, total: s.expected_targets })}
               </span>
               {s.business_impact && <span>{s.business_impact}</span>}
+              <ServiceAssets checks={s.asset_checks ?? []} />
               {s.trace ? <ServiceTrace value={s.trace} /> : <p className="text-caption text-muted-foreground">{t("posture.trace.absent")}</p>}
             </li>
           ))}
