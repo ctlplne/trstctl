@@ -32,19 +32,15 @@ env:
   MAX_IMAGE_BYTES: "300000000"
 
 jobs:
-  # The load-sensitive gates run here, on the tagged commit itself: captured
-  # soak, spine burst and perf live must pass before anything is published
-  # (TEST-005). `release_gates_only` skips every other ci.yml job: the full
-  # lanes (package and server tests, lint, conformance, fuzz and the rest) ran
-  # on main for this same commit, and `required-checks` below proves they are
-  # green, so the tag does not pay for them twice. Fuzz is therefore not run in
-  # a release at all. The job id stays `test` because the publishing jobs and
-  # their guard tests name it.
+  # v0.7 tags exercise the installer and Compose lanes. Full releases run the
+  # captured soak, spine burst and served load gates. The exact commit must
+  # also have all required main checks, including functional PAM and secrets.
   test:
     name: re-run test suite (gate the release)
     uses: ./.github/workflows/ci.yml
     with:
       release_gates: true
+      beta_installers: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v0.7.') }}
       release_gates_only: true
     permissions:
       contents: read
@@ -415,11 +411,34 @@ jobs:
         with:
           name: trstctl-standalone.intoto.jsonl
           path: ${{ runner.temp }}/release-inputs
-      - name: Install the signed release with the operator installer
+      - name: Start the signed release and verify a fresh operator can claim it
         env:
           TRSTCTL_RELEASE_DIR: ${{ runner.temp }}/release-inputs
           TRSTCTL_INSTALL_DIR: ${{ runner.temp }}/verified-install
-        run: bash scripts/install-standalone.sh "$GITHUB_REF_NAME"
+          TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX: ${{ runner.os == 'macOS' && 'true' || 'false' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          bash scripts/install-standalone.sh --start "$GITHUB_REF_NAME" > "$RUNNER_TEMP/standalone-start.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          evaluation="$TRSTCTL_INSTALL_DIR/evaluation"
+          trust="$evaluation/data/tls/internal-server.crt"
+          for ((attempt=1; attempt<=180; attempt++)); do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              echo "The installer or control plane exited before first-administrator setup." >&2
+              exit 1
+            fi
+            if [[ -s "$trust" ]] && curl --silent --fail --max-time 2 --cacert "$trust" https://localhost:8443/healthz | jq -e '.status == "ok"' >/dev/null; then
+              if (cd "$evaluation" && "$TRSTCTL_INSTALL_DIR/bin/trstctl" setup-link) | grep -Eq '^https://'; then
+                exit 0
+              fi
+            fi
+            sleep 1
+          done
+          echo "Timed out waiting for trusted HTTPS and the first-administrator setup link." >&2
+          exit 1
 
   cli-client:
     name: CLI client / exact-candidate build + publish

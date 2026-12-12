@@ -15,16 +15,14 @@ not a substitute for the served live-load receipt, a multi-hour soak, or a
 customer-specific load test, but it turns the hot-path denominator into executable
 release evidence.
 
-## Beta issuance measurements
+## Beta release and full capacity qualification
 
-The v0.7 beta reports certificate issuances per second in both the realistic
-and peak phases. That rate is informational. Full and nightly qualification
-require 25 issuances per second. Both profiles drive the same operations and
-sample counts. Each live receipt records the measured rate and includes
-`min_throughput_per_second` only for operations with a passing floor.
-For a local beta rehearsal run `PERF_BETA_ISSUANCE=true make perf-live`.
-The 50/sec secret-rotation floor, latency limits, error budgets and endurance
-checks apply to the beta.
+A v0.7 beta tag has to start a clean installation from the signed native archive
+and the signed Docker Compose manifest. Its main commit must pass the operator
+checks below. Scheduled and manually requested CI continue to measure capacity.
+Full releases also require the captured soak, replay burst and served load
+tests on the tagged revision. Full qualification includes 480 endurance windows,
+25 completed certificate issuances per second and 50 secret writes per second.
 
 The rotation rate measures completed writes to the vault. CI also runs the
 operator workflows against PostgreSQL and OpenSSH. It checks approval before

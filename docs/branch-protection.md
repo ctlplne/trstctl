@@ -95,14 +95,12 @@ The release preflight uses the `release` check profile, which is the same
 required context list: a release waits for every listed CI and security check
 on its exact commit.
 
-Three gates are too slow or too load-sensitive to run on every change: captured
-soak, spine burst and perf live. They run in two places. The nightly scheduled
-run exercises them on `main` as an alarm; a red nightly does not block a change.
-The release workflow runs them on the tagged commit itself (`release_gates`),
-and nothing is published unless they pass. In that call nothing else from
-`ci.yml` runs (`release_gates_only`): the full lanes already ran on `main` for
-the same commit, and the release's `required-checks` job proves they are green. The live branch-protection drift
-check stays in the nightly run as a report on repository settings.
+Scheduled CI measures endurance, replay bursts and live throughput on `main`.
+Full releases run those three tests on the tagged commit. A v0.7 beta tag
+instead repeats the installer checks and Compose PKI conformance. Both profiles
+require the same green main checks, including all 29 privileged access and
+secrets results. The live branch-protection drift check reports repository
+settings in the nightly run.
 
 CodeQL (`codeql.yml`) also runs on every PR. Its check name is a build-matrix
 template (`analyze (<language>)`), so it's recommended as required but set in the
@@ -138,11 +136,10 @@ A version tag never ships an unverified commit. `release.yml` runs three blocker
 before any image, Windows agent, or Helm chart builds, signs, or publishes, and
 they run **in parallel**:
 
-- `test` calls `ci.yml` on the **exact tagged ref** with `release_gates_only`, so
-  only the three load gates run (captured soak, spine burst, perf live). Every
-  other CI job, fuzz shards included, is skipped: `main`'s CI already ran them on
-  this commit and `required-checks` proves it. The real soak takes about two
-  hours and sets the length of the whole release.
+- `test` calls `ci.yml` on the exact tagged ref. A v0.7 beta repeats the
+  installer and packaging checks in the Helm lane and the Compose PKI journey.
+  Other tags run captured soak, spine burst and perf live. The full soak takes
+  about two hours.
 - `required-checks` runs `scripts/ci/verify-required-checks.sh` and verifies the
   tag commit has every required CI/security check green. This is the proof that
   the full lanes passed for the tag.
@@ -187,9 +184,7 @@ To cut a version, create and push one new `vX.Y.Z` Git tag on the green main com
 
 To re-run a failed release, fix the cause and use **Re-run failed jobs** (or
 re-run all jobs) on the same workflow run. The draft is reused, and a
-`concurrency` group per tag stops two runs for one tag from interleaving. Expect
-a release to take as long as the soak (about two hours) plus the publishers that
-follow it; the evidence, preflight and gates overlap.
+`concurrency` group per tag stops two runs for one tag from interleaving. Evidence collection, preflight and the selected qualification jobs run in parallel.
 
 ### Drift detection
 

@@ -37,10 +37,8 @@ type branchProtection struct {
 var jobNameRe = regexp.MustCompile(`(?m)^    name:\s*(.+?)\s*$`)
 
 // TestReleaseRunsTheLoadSensitiveGates: captured soak, spine burst and perf
-// live cannot run on every change, so the release workflow runs them on the
-// tagged commit itself. Each of the three jobs must run for a scheduled run, a
-// manual run and a release call, the release workflow must ask for them, and
-// no per-change job may stand in for them by reading another commit's run.
+// live run on full releases, scheduled CI and manual qualification. The v0.7
+// beta instead exercises the installers and Compose on the release candidate.
 func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	var workflow struct {
 		On struct {
@@ -60,7 +58,7 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(ci), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	const want = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates"
+	const want = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates) && !inputs.beta_installers"
 	manual := workflow.On.Dispatch.Inputs
 	full := manual["release_gates"]
 	if full.Type != "boolean" || full.Default == nil || *full.Default {
@@ -100,11 +98,13 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 		t.Fatal("release.yml must call ci.yml with release_gates: true and release_gates_only: true")
 	}
 
-	// The release call runs only the three load gates: the full lanes are proven
-	// by the release's required-checks job on main's run of the same commit. So
-	// every other job must skip when release_gates_only is set, and the three
-	// gates themselves must not depend on it. An unset input (push, pull
-	// request, schedule, dispatch) must leave every job running as before.
+	const betaInput = "beta_installers: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v0.7.') }}"
+	if !strings.Contains(release, betaInput) || !strings.Contains(ci, "beta_installers:\n        type: boolean\n        default: false") {
+		t.Fatal("only v0.7 release tags may select the beta installer gates")
+	}
+	if _, ok := manual["beta_installers"]; ok {
+		t.Fatal("manual qualification must retain its capacity checks")
+	}
 	var all struct {
 		Jobs map[string]struct {
 			If string `yaml:"if"`
@@ -117,6 +117,10 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	for id, job := range all.Jobs {
 		skips := strings.Contains(job.If, "!inputs.release_gates_only")
 		switch {
+		case id == "helm" || id == "compose-e2e":
+			if job.If != "${{ !inputs.release_gates_only || inputs.beta_installers }}" {
+				t.Errorf("installer or Compose lane %s must run on beta tags and ordinary CI, got %s", id, job.If)
+			}
 		case gates[id] && strings.Contains(job.If, "release_gates_only"):
 			t.Errorf("load gate %s must not read release_gates_only: it runs in the gates-only call", id)
 		case !gates[id] && !skips:

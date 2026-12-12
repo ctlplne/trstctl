@@ -42,7 +42,10 @@ platforms = {"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"}
 for platform in platforms:
     assert f"platform: {platform}" in jobs["standalone-build"], platform
     assert f"platform: {platform}" in jobs["standalone-install"], platform
-assert "bash scripts/install-standalone.sh" in jobs["standalone-install"]
+assert 'bash scripts/install-standalone.sh --start "$GITHUB_REF_NAME"' in jobs["standalone-install"]
+assert 'data/tls/internal-server.crt' in jobs["standalone-install"]
+assert 'curl' in jobs["standalone-install"] and '--cacert' in jobs["standalone-install"]
+assert 'setup-link' in jobs["standalone-install"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["standalone-install"]
 assert "standalone-install" in jobs["publish-release"]
 assert "standalone-provenance" in jobs["publish-release"]

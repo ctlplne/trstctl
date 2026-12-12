@@ -2062,6 +2062,9 @@ In **Certificates → Import inventory**, open the CSV or JSON report and select
 The same file works with `trstctl-cli switching import preview --file report.csv`.
 Keep the original file through apply so the reviewed bytes and column mapping match.
 
+The v0.7 beta can import public certificate inventory from VMware Avi and Akamai CPS.
+Keep using each platform to deploy, renew and roll back certificates on its listeners.
+
 | Source | What to select in the previous manager | What to check in preview |
 | --- | --- | --- |
 | VMware Avi Load Balancer | Read `/api/sslkeyandcertificate` with the controller's supported `X-Avi-Version` and your selected tenant. Limit `fields` to `uuid,type,status,certificate,certificate_base64,ocsp_error_status`. Export the complete public result list with its original total count. For a paginated inventory, gather every page from the same query and combine its `results` arrays before preview. | Preview verifies the public certificate and withholds pending certificates, non-virtual-service objects, and certificates the controller reports as revoked or whose OCSP result it cannot interpret. Omit private keys and certificate management parameters. An outstanding page, repeated object UUID or count mismatch stops preview. The count alone cannot establish that the source included every object. This report describes the certificate store. An independent read of the virtual service and listener is necessary to verify which certificate it serves. [Avi list and field selection](https://developer.broadcom.com/xapis/vmware-avi-load-balancer/latest/api/sslkeyandcertificate/get/), [virtual-service binding](https://developer.broadcom.com/xapis/vmware-avi-load-balancer/latest/data-structures/VirtualService/). |
