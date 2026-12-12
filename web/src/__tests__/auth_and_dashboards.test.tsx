@@ -34,6 +34,8 @@ const { apiMock } = vi.hoisted(() => ({
     secretPage: vi.fn(),
     incidentExecutions: vi.fn(),
     transitionIdentity: vi.fn(),
+    previewSelectedRenewal: vi.fn(),
+    applySelectedRenewal: vi.fn(),
     endpointVerifications: vi.fn(),
     codeSigningIdentities: vi.fn(),
     discoveryMonitoring: vi.fn(),
@@ -1140,9 +1142,17 @@ describe("auth + dashboards", () => {
         { id: "c3", tenant_id: "t1", subject: "CN=gone.example.test", issuer: "CN=CA", status: "revoked", fingerprint: "f3" },
       ],
     });
-    apiMock.identities.mockResolvedValue([
-      { id: "id-1", name: "payments-api.example.test", kind: "x509_certificate", status: "deployed", owner_id: "o1", target_id: "t" },
-    ]);
+    const identity = { id: "id-1", name: "payments-api.example.test", kind: "x509_certificate", status: "deployed", owner_id: "o1", target_id: "t" };
+    apiMock.identities.mockResolvedValue([identity]);
+    const plan = {
+      ready: true,
+      identity_id: identity.id,
+      expected_version: 9,
+      request_fingerprint: "review-1",
+      selected_renewal: { certificate_id: "c1", fingerprint: "f1", issuer_id: "Corporate CA", target_id: identity.target_id, approval_required: false },
+    };
+    apiMock.previewSelectedRenewal.mockReset().mockResolvedValue(plan);
+    apiMock.applySelectedRenewal.mockReset().mockResolvedValue({ ...identity, status: "renewing" });
     apiMock.getCertificate.mockImplementation(async (id: string) => {
       const certificate = {
         c1: {
@@ -1166,15 +1176,23 @@ describe("auth + dashboards", () => {
     await screen.findByText("CN=payments-api.example.test");
 
     // The default row stays quiet. Its one review action opens the exact record,
-    // where Renew dispatches the lifecycle transition.
+    // where Renew opens the review for that certificate and identity.
     const managedRow = screen.getByText("CN=payments-api.example.test").closest("tr");
     expect(managedRow).not.toBeNull();
     await user.click(within(managedRow!).getByRole("button", { name: /view|review/i }));
     const managedDialog = await screen.findByRole("dialog", { name: /certificate details/i });
     const renew = await within(managedDialog).findByRole("button", { name: /Renew payments-api\.example\.test/i });
     await user.click(renew);
-    await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledWith("id-1", "renewing", expect.stringContaining("certificate inventory")));
-    await user.click(within(managedDialog).getByRole("button", { name: "Close" }));
+    const review = await screen.findByRole("dialog", { name: "Review renewal and deployment" });
+    await within(review).findByText("f1");
+    const account = expect.objectContaining({ tenant_id: "t1", subject: "user-1" });
+    expect(apiMock.previewSelectedRenewal).toHaveBeenCalledExactlyOnceWith(identity.id, "c1", account, expect.any(AbortSignal));
+    expect(apiMock.applySelectedRenewal).not.toHaveBeenCalled();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+    await user.click(within(review).getByRole("button", { name: "Submit reviewed renewals" }));
+    expect(await within(review).findByRole("link", { name: /Renewal accepted/ })).toHaveAttribute("href", "/identities?identity=id-1");
+    expect(apiMock.applySelectedRenewal).toHaveBeenCalledExactlyOnceWith(plan, account, expect.any(AbortSignal), undefined);
+    await user.click(within(review).getByRole("button", { name: "Close" }));
 
     // An unmanaged active record degrades honestly to a replace path, not silence.
     const orphanRow = screen.getByText("CN=orphan.example.test").closest("tr");

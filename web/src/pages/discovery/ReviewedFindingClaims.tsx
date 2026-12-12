@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type DiscoveryFinding, type Identity, type Me } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
@@ -97,8 +99,7 @@ export function ReviewedFindingClaims({
         <div className="grid gap-1" key={row.key}>
           <label className="grid gap-1 text-body font-medium">
             {t("discovery.claims.identity", { ref: row.finding.ref })}
-            <select
-              className="ui-input"
+            <Select
               value={row.identity}
               disabled={started}
               onChange={(event) => {
@@ -112,7 +113,7 @@ export function ReviewedFindingClaims({
                   {identity.name} · {identity.kind} · {identity.id}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {row.done && <span className="text-sm text-status-success">{t("discovery.claims.claimed")}</span>}
           {row.error && (
@@ -124,7 +125,7 @@ export function ReviewedFindingClaims({
       ))}
       <label className="grid gap-1 text-body font-medium">
         {t("discovery.claims.reason")}
-        <textarea className="ui-input" value={reason} disabled={started} maxLength={2000} onChange={(event) => setReason(event.target.value)} />
+        <Textarea value={reason} disabled={started} maxLength={2000} onChange={(event) => setReason(event.target.value)} />
       </label>
       {started && <p role="status">{t("discovery.claims.progress", { done: String(done), count: String(rows.length) })}</p>}
       <div className="flex flex-wrap justify-end gap-2">
