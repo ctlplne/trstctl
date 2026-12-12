@@ -51,6 +51,7 @@ import (
 	"trstctl.com/trstctl/internal/succession/signerwiring"
 	"trstctl.com/trstctl/internal/succession/staple"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
+	"trstctl.com/trstctl/internal/testutil/wasmtest"
 	"trstctl.com/trstctl/internal/translog"
 )
 
@@ -1648,16 +1649,16 @@ func repoRoot(t *testing.T) string {
 // same no-skip gate package as the full-stack e2e. Missing node/wasm support is a
 // hard gate failure here; CI must provision it instead of silently degrading.
 func TestINT20_PCASWASMParity_NoSkip(t *testing.T) {
-	wasmExecDir := filepath.Join(goRoot(t), "lib", "wasm")
-	if _, err := os.Stat(filepath.Join(wasmExecDir, "go_js_wasm_exec")); err != nil {
+	shim := filepath.Join(goRoot(t), "lib", "wasm", "go_js_wasm_exec")
+	if _, err := os.Stat(shim); err != nil {
 		t.Fatalf("wasm exec shim missing: %v", err)
 	}
 	cmd := exec.Command("go", "run", "./internal/rpverify/wasm")
 	cmd.Dir = repoRoot(t)
-	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "PATH="+wasmExecDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = wasmtest.GoRunEnv(t, filepath.Dir(shim))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("PCAS wasm verifier failed: %v\n%s", err, out)
+		t.Fatalf("wasm build or run failed: %v\n%s", err, out)
 	}
 	if !strings.Contains(string(out), "epoch=2 ok=true") {
 		t.Fatalf("unexpected PCAS wasm verifier output:\n%s", out)

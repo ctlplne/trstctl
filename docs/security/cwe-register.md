@@ -1828,7 +1828,7 @@ not this file.
 | `internal/succession/api/kem_data_key_pg_test.go:184` | a non-negative stream position (CWE-190) |
 | `internal/succession/api/service.go:1583` | bounded to MaxInt64 by min above (CWE-190) |
 | `internal/succession/background/workers_retirement_legacy_test.go:89` | TCP port was checked against [0, 65535] above. |
-| `internal/succession/conformance/int20_fullstack_test.go:560` | source sequence was checked against MaxInt64 above (CWE-190). |
+| `internal/succession/conformance/int20_fullstack_test.go:561` | source sequence was checked against MaxInt64 above (CWE-190). |
 | `internal/succession/store/c0543_kem_request_projection_test.go:57` | a non-negative stream position (CWE-190) |
 | `internal/succession/store/record_conflicts.go:41` | callers bound the epoch by math.MaxInt64 (CWE-190) |
 | `internal/succession/store/record_conflicts.go:67` | the column only holds values written from a bounded uint64 (CWE-190) |
@@ -2201,8 +2201,8 @@ not this file.
 | `internal/agent/workloadapi/attest_linux_test.go:155` | the system sleep binary (CWE-78) |
 | `internal/agentid/delegation/signer_subprocess_test.go:257` | fixed test-built signer executable and task-owned JSON path (CWE-78) |
 | `internal/agentid/delegation/signer_subprocess_test.go:406` | executable and argv are fixed; output is confined to TempDir (CWE-78). |
-| `internal/agentid/verify/wasm_parity_test.go:49` | executable and argv are fixed; output is confined to TempDir (CWE-78). |
-| `internal/agentid/verify/wasm_parity_test.go:59` | execShim is Go's fixed wasm_exec_node shim and wasmOut is this test's TempDir artifact (CWE-78). |
+| `internal/agentid/verify/wasm_parity_test.go:53` | executable and argv are fixed; output is confined to TempDir (CWE-78). |
+| `internal/agentid/verify/wasm_parity_test.go:63` | execShim is Go's fixed wasm_exec_node shim and wasmOut is this test's TempDir artifact (CWE-78). |
 | `internal/api/headerauth_guard_test.go:34` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/api/headerauth_guard_test.go:39` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/ca/shellca/shellca.go:120` | the shell-CA backend exists to run the operator's configured signing command (CWE-78) |
@@ -2295,7 +2295,7 @@ not this file.
 | `internal/reconcile/kmipsource_pykmip_test.go:43` | fixed docker subcommands with test-owned arguments (CWE-78) |
 | `internal/reconcile/kmipsource_pykmip_test.go:97` | removes the test's own container (CWE-78) |
 | `internal/reconcile/kmipsource_pykmip_test.go:102` | fixed seeding script inside the test's own container (CWE-78) |
-| `internal/rpverify/verifier_test.go:369` | fixed argv, no user input (CWE-78) |
+| `internal/rpverify/verifier_test.go:373` | fixed argv, no user input (CWE-78) |
 | `internal/secretscan/gitdiff.go:169` | fixed git/gitleaks binaries over the operator's own repository (CWE-78) |
 | `internal/secretscan/gitdiff_test.go:93` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/secretscan/gitleaks.go:409` | fixed git/gitleaks binaries over the operator's own repository (CWE-78) |
@@ -2543,7 +2543,7 @@ not this file.
 | `internal/signing/supervisor.go:247` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
 | `internal/succession/conformance/edition_test.go:44` | goBin is derived from runtime.GOROOT and every argument is fixed (CWE-78). |
 | `internal/succession/conformance/edition_test.go:128` | fixed argv, no user input (CWE-78) |
-| `internal/succession/conformance/int20_fullstack_test.go:1463` | executable/argv are fixed and ldflags contain only this test's base64 public key (CWE-78). |
+| `internal/succession/conformance/int20_fullstack_test.go:1464` | executable/argv are fixed and ldflags contain only this test's base64 public key (CWE-78). |
 | `internal/testutil/openssltest/openssltest.go:97` | test-support helper running the system openssl found above; not linked into served binaries (CWE-78) |
 | `internal/tsa/http_test.go:48` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/tsa/http_test.go:75` | test executes a fixed local tool or fixture it built itself (CWE-78) |

@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/wasmtest"
 )
 
 // wasm_parity_test.go is the WASM SMOKE TEST asserting native/WASM RESULT PARITY
@@ -43,6 +45,8 @@ func TestRPVerify_WASMParity(t *testing.T) {
 	wantLine := fmt.Sprintf("PARITY accepted=%v class=%s op=%s tool=%s refusal=%q",
 		nres.Accepted, nres.AuthClass, nres.Operation, nres.Tool, nres.RefusalError)
 
+	// Even a large parent environment must leave room for the wasm program.
+	t.Setenv("TRSTCTL_WASM_TEST_PADDING", strings.Repeat("x", 8192))
 	// Build the wasm entrypoint.
 	tmp := t.TempDir()
 	wasmOut := filepath.Join(tmp, "agidverify.wasm")
@@ -57,9 +61,7 @@ func TestRPVerify_WASMParity(t *testing.T) {
 
 	// Run the wasm binary under Node via the exec shim.
 	run := exec.Command(execShim, wasmOut) // #nosec G204 -- execShim is Go's fixed wasm_exec_node shim and wasmOut is this test's TempDir artifact (CWE-78).
-	// Go's js/wasm runtime supports one OS thread. The Node shim forwards
-	// the host environment, including any multi-core build setting.
-	run.Env = append(run.Environ(), "GOMAXPROCS=1")
+	run.Env = wasmtest.Env(t)
 	out, err := run.CombinedOutput()
 	if err != nil {
 		t.Fatalf("wasm run failed: %v\n%s", err, out)

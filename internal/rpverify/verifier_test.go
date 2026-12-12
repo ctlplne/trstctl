@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/minter"
+	"trstctl.com/trstctl/internal/testutil/wasmtest"
 	"trstctl.com/trstctl/internal/translog"
 )
 
@@ -230,15 +231,18 @@ func TestRPVerify_WASMParity(t *testing.T) {
 	}
 	want := fmt.Sprintf("epoch=%d ok=true", res.Epoch)
 
-	// The js/wasm target runs under node via GOROOT/lib/wasm/go_js_wasm_exec, which
-	// must be on PATH for `go run` to launch the wasm binary instead of exec'ing it.
-	wasmExecDir := filepath.Join(goRoot(t), "lib", "wasm")
+	shim := filepath.Join(goRoot(t), "lib", "wasm", "go_js_wasm_exec")
+	if _, err := os.Stat(shim); os.IsNotExist(err) {
+		t.Skipf("wasm launcher unavailable: %v", err)
+	}
+	if _, err := exec.LookPath("node"); errors.Is(err, exec.ErrNotFound) {
+		t.Skipf("node unavailable: %v", err)
+	}
 	cmd := exec.Command("go", "run", "./wasm")
-	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm",
-		"PATH="+wasmExecDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = wasmtest.GoRunEnv(t, filepath.Dir(shim))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Skipf("wasm build/run unavailable (%v):\n%s", err, out)
+		t.Fatalf("wasm build or run failed: %v\n%s", err, out)
 	}
 	if !strings.Contains(string(out), want) {
 		t.Fatalf("wasm parity mismatch: native %q, wasm output:\n%s", want, out)
