@@ -1,14 +1,31 @@
 # Issue your first certificate
 
-<!-- trstctl:journey-census:start -->
-!!! success "Served path — wiring census 84/84"
+Start from a blank install with a browser and OpenSSL. You will issue a TLS
+certificate for `payments.svc` and check that its fingerprint matches the
+inventory record.
 
-    The Definition-of-Done census reports **84/84 required capabilities served**: **12 of 84 census rows launch the shipped binary** and **72 of 84 are proved through the production-assembled handler**.
-    Production-assembled means production `buildRunDeps` output driving the assembled `Server.Handler` in-process, with a hand-built `Deps` rejected; only the process launch differs.
-    This journey uses no separately proof-gated capability row; it stays on core served surfaces.
-    Core surfaces guarded by route and journey tests: `built_in_ca`, `identity_requests`, `approvals`, `certificate_inventory`.
-    This badge is generated from `wiring-census.json`; `make journey-census-check` fails closed if the census or this page drifts.
-<!-- trstctl:journey-census:end -->
+1. Install the standalone binaries or the Docker Compose stack, open the
+   private setup link and claim the first administrator account.
+   [Verified installers and first sign-in](../getting-started.md#shortest-safe-path).
+2. In the setup wizard, save the organization, check signer health and choose
+   **Decide later — use the setup issuer**. Continue to **Issue your first
+   certificate**. On the workstation that will keep the private key, generate
+   the public signing request.
+   [OpenSSL command](../getting-started.md#make-the-public-request).
+3. Enter the service name, application, environment and contact. Confirm
+   ownership, paste the complete public CSR and choose **Issue certificate**.
+   Keep `payments.key` on the workstation. When the download appears, save
+   the public leaf as `payments.crt`.
+4. Run `openssl x509 -in payments.crt -noout -subject -issuer -dates -fingerprint -sha256`.
+   Open **Certificates**, find `payments.svc` and select **Review**. Match the
+   displayed SHA-256 fingerprint to the downloaded leaf. The **Change history**
+   entry records when this installation learned about that certificate.
+
+To use an existing CA account and verify renewal at a live service, follow
+the [existing-CA walkthrough](preserve-existing-ca.md).
+
+## Approvals, retries and recovery
+
 
 The [Getting started](../getting-started.md) page explains installation. In the
 first-certificate wizard, enter the owner attribution and paste a public PKCS#10
@@ -71,5 +88,17 @@ the reason and follow the confirmation. On a default installation, use the
 built-in CA's signed OCSP response to check the result. To verify using its
 tenant CRL, configure the distribution point before issuing the leaf.
 [Stock-client verification commands](automate-fleet-tls.md)
+
+## Test coverage for this journey
+
+<!-- trstctl:journey-census:start -->
+!!! success "Served path — wiring census 84/84"
+
+    The Definition-of-Done census reports **84/84 required capabilities served**: **12 of 84 census rows launch the shipped binary** and **72 of 84 are proved through the production-assembled handler**.
+    Production-assembled means production `buildRunDeps` output driving the assembled `Server.Handler` in-process, with a hand-built `Deps` rejected; only the process launch differs.
+    This journey uses no separately proof-gated capability row; it stays on core served surfaces.
+    Core surfaces guarded by route and journey tests: `built_in_ca`, `identity_requests`, `approvals`, `certificate_inventory`.
+    This badge is generated from `wiring-census.json`; `make journey-census-check` fails closed if the census or this page drifts.
+<!-- trstctl:journey-census:end -->
 
 **Journey:** J1
