@@ -46,6 +46,11 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Pin the public key before the application or any export exists.
+	pinned, err := signer.PublicJWKS()
+	if err != nil {
+		t.Fatal(err)
+	}
 	network := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork}, []string{relay.KindEndpointVerify, "connector.deploy", "connector.rollback"}, withIsolatedTenant, func(d *Deps) {
 		d.LifecycleRenewBefore = 31 * 24 * time.Hour
 		d.EndpointVerificationInterval = time.Second
@@ -69,7 +74,8 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 			t.Fatalf("%s HTTP %d %s", path, code, raw)
 		}
 	}
-	owner := servedCreateID(t, h, tok, "orders-owner", "/api/v1/owners", map[string]any{"kind": "workload", "name": "Orders"})
+	owner := servedCreateID(t, h, tok, "orders-owner", "/api/v1/owners", map[string]any{"kind": "workload", "name": "Orders",
+		"application_id": "commerce", "environment": "production", "service": "orders"})
 	id := servedCreateID(t, h, tok, "orders-cert", "/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": name, "owner_id": owner})
 	base := "/api/v1/identities/" + id
 	var backends []*cloudLoadBalancer
@@ -120,6 +126,11 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	}
 	post(base+"/connector-target", "bind-orders", map[string]any{"target_id": refs[0].TargetID})
 	post(base+"/application/backends", "review-orders", map[string]any{"backends": refs})
+	initial, _, err := h.store.ApplicationBackends(ctx, h.tenant, id)
+	if err != nil || initial.ReviewID == "" {
+		t.Fatalf("expected a recorded review before issuance: %v", err)
+	}
+	catalog := orderCatalog(h.tenant, owner, id, initial.ReviewID, refs)
 	post(base+"/transitions", "issue-orders", map[string]any{"to": "issued", "reason": "deploy orders certificate"})
 	drain := func() {
 		t.Helper()
@@ -164,6 +175,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	if before == after {
 		t.Fatal("renewal kept the predecessor")
 	}
+	catalog.Services[0].Certificates[0].Fingerprint = next.Fingerprint
 	check := func(want string, count int, state string) {
 		t.Helper()
 		// Transcript times have second precision. A new observation must
@@ -203,7 +215,8 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 				t.Fatalf("wrong member evidence %+v", b)
 			}
 		}
-		verifyApplicationBill(t, h, tok, id, v, old.Fingerprint, next.Fingerprint)
+		snapshot := verifyApplicationBill(t, h, tok, id, v, old.Fingerprint, next.Fingerprint)
+		checkOfflineApplication(t, catalog, pinned, snapshot, count, state)
 		t.Logf("observed %d/%d %s, third backend %s", v.Verified, v.Expected, v.State, v.Backends[2].State)
 	}
 	backends[1].serve(after)
@@ -217,6 +230,9 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	post("/api/v1/connectors/targets/"+refs[0].TargetID+"/rollback", "rollback-orders", map[string]any{"identity_id": id, "reason": "restore known working configuration"})
 	drain()
 	bound(old.Fingerprint)
+	catalog.Revision = "recovery-2"
+	catalog.Services[0].Certificates[0].Fingerprint = old.Fingerprint
+	catalog.Services[0].Certificates[0].Direction = "rollback"
 	check(old.Fingerprint, 1, "open")
 	backends[1].serve(before)
 	check(old.Fingerprint, 2, "open")

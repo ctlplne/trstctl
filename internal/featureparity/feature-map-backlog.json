@@ -3284,6 +3284,7 @@
                 "cbom assets",
                 "cbom export-cyclonedx",
                 "cbom verify-cyclonedx",
+                "cbom compare-application",
                 "cbom import",
                 "cbom scan-source",
                 "cbom scan-image",

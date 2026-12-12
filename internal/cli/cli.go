@@ -232,6 +232,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runCBOMScanImage(ctx, rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "compare-application"}) {
+		if commandHelpRequested(rest[2:]) {
+			compareApplicationUsage(stdout)
+			return 0
+		}
+		return runCompareApplication(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "verify-cyclonedx"}) {
 		if commandHelpRequested(rest[2:]) {
 			cbomVerifyCycloneDXUsage(stdout)

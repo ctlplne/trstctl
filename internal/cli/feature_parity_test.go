@@ -475,8 +475,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["identities application cbom"] {
 		t.Fatal("missing command for exporting a signed application CBOM")
 	}
-	if len(out) != 943 {
-		t.Fatalf("CLI commands = %d, want 943", len(out))
+	if !out["cbom compare-application"] {
+		t.Fatal("missing command for comparing signed exports with an application catalog")
+	}
+	if len(out) != 944 {
+		t.Fatalf("CLI commands = %d, want 944", len(out))
 	}
 	return out
 }

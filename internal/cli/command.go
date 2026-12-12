@@ -858,6 +858,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"cbom", "scan-source"}, Summary: "Find a repository's RSA, ECDH and other crypto uses (Go, Java, Python) and write them as a CycloneDX CBOM to import"},
 	{Name: []string{"cbom", "scan-image"}, Summary: "Run a CBOM scanner (cbomkit-theia) on an image, directory or archive offline and write its CycloneDX CBOM to import"},
 	{Name: []string{"cbom", "verify-cyclonedx"}, Summary: "Verify a saved CycloneDX CBOM export, or a BOM by its embedded signature, offline against the audit evidence keys you pinned"},
+	{Name: []string{"cbom", "compare-application"}, Summary: "Check signed certificate reports against an independent application catalog offline and list every coverage gap"},
 	{Name: []string{"pqc", "campaigns", "create"}, Method: "POST", Path: "/api/v1/pqc/campaigns", Body: bodyFile, Summary: "Start a core PQC migration tracking campaign"},
 	{Name: []string{"pqc", "campaigns", "list"}, Method: "GET", Path: "/api/v1/pqc/campaigns", Query: []string{"limit", "cursor"}, Summary: "List core PQC migration tracking campaigns"},
 	{Name: []string{"pqc", "campaigns", "get"}, Method: "GET", Path: "/api/v1/pqc/campaigns/{id}", Summary: "Get a core PQC migration tracking campaign"},

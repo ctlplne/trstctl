@@ -13,6 +13,7 @@ import (
 )
 
 const ApplicationEvidenceProperty = "trstctl:application:evidence:v1"
+const ApplicationIdentityProperty = "trstctl:application:identity_id"
 
 // LeafEvidence separates cryptography derived from the retained leaf from
 // labels on imported records. The signing code only receives public facts.
@@ -85,7 +86,7 @@ func (b *ApplicationBill) Document(meta CycloneDXMeta, identityID string, eviden
 	}
 	doc := CycloneDXWith(b.assets, b.extra, meta)
 	doc.Metadata.Properties = append(doc.Metadata.Properties,
-		cdxProperty{Name: "trstctl:application:identity_id", Value: identityID},
+		cdxProperty{Name: ApplicationIdentityProperty, Value: identityID},
 		cdxProperty{Name: ApplicationEvidenceProperty, Value: string(evidence)})
 	return doc, nil
 }

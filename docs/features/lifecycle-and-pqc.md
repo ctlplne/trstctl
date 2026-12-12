@@ -709,6 +709,78 @@ An unlisted library, build, client or backend remains unassessed. The
 signatures cover the record as exported. They cannot establish that the
 listener still serves the same leaf today.
 
+**Compare a whole rollout offline.** A service can have multiple certificates,
+each on several listeners. Start with an independent list from the application
+owner, deployment registry or change record. A missing service must stay on
+that list even if it produced no export.
+
+Save one signed application export per identity. The comparison checks both
+signatures on each export against the public audit keys you pinned separately.
+The catalog is your expectation. Obtain it through a trusted channel, keep
+the original, and compare its digest with the approved copy. Reconstructing
+the catalog from the exports would hide omissions.
+
+```sh
+trstctl-cli cbom compare-application --catalog change.json --audit-jwks audit.jwks.json \
+  --export checkout.json --export payments.json > comparison.json
+```
+
+The example below shows one service and one certificate. Use the actual
+tenant, owner and identity IDs from inventory, the review ID from the
+approved backend review, the intended leaf fingerprint from issuance and
+the target IDs and revisions from the deployment plan. Replace the sample
+values and dates. Add a service for each environment and include every
+expected certificate and target.
+
+```json
+{
+  "version": 1,
+  "tenant_id": "your-tenant-id",
+  "application_id": "commerce",
+  "source": "production-service-registry",
+  "revision": "change-42",
+  "observed_at": "2026-12-12T09:00:00Z",
+  "valid_until": "2026-12-13T09:00:00Z",
+  "complete": true,
+  "services": [{
+    "service": "checkout",
+    "environment": "production",
+    "owner_id": "your-owner-id",
+    "business_impact": "Customers cannot place orders",
+    "certificates": [{
+      "identity_id": "your-identity-id",
+      "review_id": "your-review-id",
+      "direction": "replace",
+      "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "targets": [
+        {"target_id": "your-first-target-id", "revision": "its-approved-revision"},
+        {"target_id": "your-second-target-id", "revision": "its-approved-revision"}
+      ]
+    }]
+  }]
+}
+```
+
+- Set `complete` to true only when the inventory owner confirms the full
+  scope. An incomplete, future or expired list returns `unknown` with a null
+  service total. A known service with no certificate list remains open.
+- A service counts once. The delivery receipt must match the bound target
+  revision and intended leaf. Every reviewed listener must present that leaf.
+  Readings must follow both the catalog observation and the change and be
+  less than two hours old. Supply
+  a single direction per catalog. For `rollback`, use the predecessor's
+  fingerprint. The comparison distinguishes `rolled_back` from `verified`.
+- Exit 0 means the declared replacement or recovery was verified. Exit 3
+  means open or unknown. Read `gaps` for the service, identity, target and
+  reason. Missing or extra reports, changed ownership and disputed readings
+  keep the application open. Exit 1 reports invalid input or verification
+  failure, including duplicate identities, mixed tenants or a signature
+  mismatch. Exit 2 indicates incorrect command arguments.
+- The report includes the catalog digest and signed BOM digests. Keep the
+  original inputs for independent verification. The report is a local
+  calculation. It does not change a campaign or ticket, discover undeclared
+  systems or establish that clients can use the certificate.
+
 `GET /api/v1/identities/{id}/application` (`trstctl identities application <id>`,
 and the **Application view** section of an identity's detail in the console) reads
 everything one certificate's application depends on in one answer:

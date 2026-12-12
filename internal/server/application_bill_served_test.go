@@ -4,19 +4,25 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // The auditor acquires the verification keys separately from the export.
 // Validate both signatures and compare the signed facts to independent TLS
 // observations from this deployment, including days when it is incomplete.
-func verifyApplicationBill(t *testing.T, h *servedHarness, tok, id string, expected cbom.ApplicationVerification, before, after string) {
+func verifyApplicationBill(t *testing.T, h *servedHarness, tok, id string, expected cbom.ApplicationVerification, before, after string) []byte {
 	t.Helper()
 	path := "/api/v1/identities/" + id + "/application/cbom"
 	code, keysJSON := secretsReq(t, h, http.MethodGet, "/api/v1/audit/verification-keys", tok, nil)
@@ -86,7 +92,52 @@ func verifyApplicationBill(t *testing.T, h *servedHarness, tok, id string, expec
 		if _, err := keys.VerifyJSF(changed); err == nil {
 			t.Fatal("changed membership still verified")
 		}
-		return
+		return raw
 	}
 	t.Fatal("missing application evidence")
+	return nil
+}
+
+// The independent inventory comes from target registration and the approved
+// change. Never infer the expected listeners from what the export contains.
+func orderCatalog(tenant, owner, id, review string, refs []store.BackendRevision) cbom.ApplicationCatalog {
+	now := time.Now().UTC()
+	cert := cbom.CatalogCertificate{IdentityID: id, ReviewID: review, Direction: "replace"}
+	for _, ref := range refs {
+		cert.Targets = append(cert.Targets, cbom.CatalogTarget{TargetID: ref.TargetID, Revision: ref.Revision})
+	}
+	return cbom.ApplicationCatalog{Version: 1, TenantID: tenant, ApplicationID: "commerce", Source: "inventory", Revision: "change-1",
+		Complete: true, ObservedAt: now, ValidUntil: now.Add(time.Hour),
+		Services: []cbom.CatalogService{{Service: "orders", Environment: "production", OwnerID: owner, Certificates: []cbom.CatalogCertificate{cert}}}}
+}
+
+func checkOfflineApplication(t *testing.T, catalog cbom.ApplicationCatalog, pinned, snapshot []byte, count int, state string) {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name string, raw []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	change, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := cli.Run(context.Background(), []string{"cbom", "compare-application",
+		"--catalog", write("catalog.json", change), "--audit-jwks", write("pin.json", pinned), "--export", write("orders.json", snapshot)},
+		cli.Env{}, bytes.NewReader(nil), &stdout, &stderr)
+	var result cbom.CatalogComparison
+	want := 0
+	if state == "open" {
+		want = 3
+	}
+	if code != want || json.Unmarshal(stdout.Bytes(), &result) != nil || result.State != state || len(result.Services) != 1 ||
+		result.Services[0].VerifiedTargets != count || result.Services[0].ExpectedTargets != 3 {
+		t.Fatalf("offline comparison: want %d/3 %s, exit %d: %s %s", count, state, code, stdout.String(), stderr.String())
+	}
+	t.Logf("offline comparison %d/3 %s, CLI exit %d", count, state, code)
 }
