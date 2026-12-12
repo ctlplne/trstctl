@@ -63,7 +63,7 @@ samba -D --no-process-group -s "$cfg"
 ' > "$proof/setup-dc.log" 2>&1
 client=$(docker run -d --pull=never --label trstctl.lab=ad --cap-add IPC_LOCK --ulimit memlock=-1:-1 --network "$network" "$TRSTCTL_AD_CLIENT_BASE" sleep infinity)
 printf '%s\n' "$client" > "$proof/client.id"
-docker exec "$client" sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y --no-install-recommends ldap-utils ca-certificates postgresql-15 python3 build-essential pkg-config freerdp2-dev xrdp xorgxrdp xserver-xorg-core xterm xfonts-base xvfb tigervnc-viewer xdotool openssh-server openssl nslcd libpam-ldapd libnss-ldapd' > "$proof/setup-client.log" 2>&1
+docker exec "$client" sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y --no-install-recommends ldap-utils ca-certificates postgresql-15 python3 build-essential pkg-config freerdp2-dev xrdp xorgxrdp xserver-xorg-core xterm xfonts-base xvfb tigervnc-viewer xdotool xclip openssh-server openssl nslcd libpam-ldapd libnss-ldapd' > "$proof/setup-client.log" 2>&1
 umask 077
 docker cp "$dc:/run/ad-admin-password" "$proof/admin-password"
 chmod 600 "$proof/admin-password"
