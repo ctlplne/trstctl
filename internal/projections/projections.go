@@ -3965,19 +3965,20 @@ type NotificationRead struct {
 // observed public cryptographic facts and classification labels, never key
 // material. The projector rebuilds crypto_assets from these events.
 type CBOMAssetObserved struct {
-	CertificateFingerprint string   `json:"certificate_fingerprint,omitempty"`
-	ID                     string   `json:"id"`
-	Kind                   string   `json:"kind"`
-	Location               string   `json:"location"`
-	Algorithm              string   `json:"algorithm,omitempty"`
-	KeyBits                int      `json:"key_bits,omitempty"`
-	Protocol               string   `json:"protocol,omitempty"`
-	Cipher                 string   `json:"cipher,omitempty"`
-	Library                string   `json:"library,omitempty"`
-	Strength               string   `json:"strength"`
-	QuantumVulnerable      bool     `json:"quantum_vulnerable"`
-	OutOfPolicy            bool     `json:"out_of_policy"`
-	Reasons                []string `json:"reasons,omitempty"`
+	Supplier               *store.CBOMSupplierObservation `json:"supplier_observation,omitempty"`
+	CertificateFingerprint string                         `json:"certificate_fingerprint,omitempty"`
+	ID                     string                         `json:"id"`
+	Kind                   string                         `json:"kind"`
+	Location               string                         `json:"location"`
+	Algorithm              string                         `json:"algorithm,omitempty"`
+	KeyBits                int                            `json:"key_bits,omitempty"`
+	Protocol               string                         `json:"protocol,omitempty"`
+	Cipher                 string                         `json:"cipher,omitempty"`
+	Library                string                         `json:"library,omitempty"`
+	Strength               string                         `json:"strength"`
+	QuantumVulnerable      bool                           `json:"quantum_vulnerable"`
+	OutOfPolicy            bool                           `json:"out_of_policy"`
+	Reasons                []string                       `json:"reasons,omitempty"`
 	// ImportSource is the CBOM import source (vendor:…, source:…, image:…)
 	// whose import observed this fact (X6-L3); empty for trstctl's own scans.
 	ImportSource string `json:"import_source,omitempty"`
@@ -13575,6 +13576,6 @@ func (p *Projector) applyCBOMAssetObserved(ctx context.Context, tx pgx.Tx, e eve
 		Cipher: pl.Cipher, Library: pl.Library, Strength: pl.Strength,
 		QuantumVulnerable: pl.QuantumVulnerable, OutOfPolicy: pl.OutOfPolicy,
 		Reasons: pl.Reasons, ImportSource: pl.ImportSource,
-		ConfigSource: pl.ConfigSource, ProductVersion: pl.ProductVersion,
+		ConfigSource: pl.ConfigSource, ProductVersion: pl.ProductVersion, Supplier: pl.Supplier,
 	}, e.Sequence, e.Time)
 }

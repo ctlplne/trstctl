@@ -3299,6 +3299,7 @@
                 "cbom review-catalog",
                 "cbom export-application",
                 "cbom trace-application",
+                "cbom inspect-import",
                 "cbom verify-application",
                 "cbom import",
                 "cbom scan-source",

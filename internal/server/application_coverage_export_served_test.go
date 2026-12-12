@@ -98,6 +98,7 @@ func checkSignedCoverage(t *testing.T, h *servedHarness, tok string, pinned []by
 		want = 3
 	}
 	run(raw, original, want)
+	run(servedCycloneDX17(t, h, tok, path, pinned, 2), original, want)
 	run(raw, append(original, '\n'), 1)
 	modified := bytes.Replace(raw, []byte(review), []byte("modified-review"), 1)
 	if bytes.Equal(raw, modified) {

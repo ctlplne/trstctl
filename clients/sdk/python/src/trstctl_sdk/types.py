@@ -4088,6 +4088,7 @@ CBOMImport = TypedDict(
         'findings': int,
         'replayed': bool,
         'retired_asset_ids': list[str],
+        'review': dict[str, Any],
         'run_id': str,
         'serial_number': str,
         'source': str,

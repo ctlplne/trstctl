@@ -1541,6 +1541,9 @@ trstctl-cli cbom verify-application --bundle rollout.zip \
 # against the audit evidence keys you pinned (audit verification-keys). The BOM
 # also carries its own JSF signature, so a BOM saved on its own verifies with --bom.
 trstctl-cli cbom export-cyclonedx > cbom-export.json
+# Choose 1.7 for native certificate serial numbers and key relationships.
+trstctl-cli cbom export-cyclonedx --spec-version 1.7 > cbom-17.json
+trstctl-cli cbom verify-cyclonedx --export cbom-17.json --audit-jwks audit.jwks.json
 trstctl-cli cbom verify-cyclonedx --export cbom-export.json --audit-jwks audit.jwks.json --bom-out cbom.cdx.json
 trstctl-cli cbom verify-cyclonedx --bom cbom.cdx.json --audit-jwks audit.jwks.json
 
@@ -1548,6 +1551,8 @@ trstctl-cli cbom verify-cyclonedx --bom cbom.cdx.json --audit-jwks audit.jwks.js
 trstctl-cli cbom compare-application --catalog change.json --audit-jwks audit.jwks.json --export checkout.json --export payments.json
 
 # Import CBOMs from vendors, code and images (offline scans; nothing is sent until import).
+# Review omitted or transformed fields first. For more entries repeat with --offset set to review.next_offset.
+trstctl-cli cbom inspect-import --source vendor:acme-router -f acme-router.cdx.json
 trstctl-cli cbom import --source vendor:acme-router -f acme-router.cdx.json
 trstctl-cli cbom scan-source ./payments --out payments.cdx.json
 trstctl-cli cbom import --source source:payments -f payments.cdx.json

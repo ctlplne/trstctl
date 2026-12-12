@@ -426,7 +426,7 @@ func (s *eventedCBOMSink) Record(ctx context.Context, f cbom.Finding) error {
 		KeyBits: asset.KeyBits, Protocol: asset.Protocol, Cipher: asset.Cipher,
 		Library: asset.Library, Strength: asset.Strength, QuantumVulnerable: asset.QuantumVulnerable,
 		OutOfPolicy: asset.OutOfPolicy, Reasons: asset.Reasons, ImportSource: s.importSource,
-		ConfigSource: asset.ConfigSource, ProductVersion: asset.ProductVersion,
+		ConfigSource: asset.ConfigSource, ProductVersion: asset.ProductVersion, Supplier: asset.Supplier,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -501,7 +501,7 @@ func (s *eventedCBOMSink) RecordBatch(ctx context.Context, findings []cbom.Findi
 			KeyBits: asset.KeyBits, Protocol: asset.Protocol, Cipher: asset.Cipher,
 			Library: asset.Library, Strength: asset.Strength, QuantumVulnerable: asset.QuantumVulnerable,
 			OutOfPolicy: asset.OutOfPolicy, Reasons: asset.Reasons, ImportSource: s.importSource,
-			ConfigSource: asset.ConfigSource, ProductVersion: asset.ProductVersion,
+			ConfigSource: asset.ConfigSource, ProductVersion: asset.ProductVersion, Supplier: asset.Supplier,
 		}
 		encoded, err := json.Marshal(payload)
 		if err != nil {

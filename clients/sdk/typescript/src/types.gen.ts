@@ -3682,7 +3682,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export the crypto inventory as a signed CycloneDX 1.6 CBOM */
+        /** Export the crypto inventory as a signed CycloneDX 1.6 or 1.7 CBOM */
         get: operations["exportCBOMCycloneDX"];
         put?: never;
         post?: never;
@@ -6113,7 +6113,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 CBOM */
+        /** Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 or 1.7 CBOM */
         get: operations["exportApplicationCBOM"];
         put?: never;
         post?: never;
@@ -16860,7 +16860,7 @@ export interface components {
             next_cursor?: string;
         };
         CBOMCycloneDXExport: {
-            /** @description the CycloneDX 1.6 BOM, exactly the bytes signed_bom signs; it carries its own JSF signature (signature: RS256, the audit evidence keyId and publicKey, and the value over the BOM's RFC 8785 form), so the BOM alone verifies after reformatting */
+            /** @description the CycloneDX 1.6 or 1.7 BOM, exactly the bytes signed_bom signs; it carries its own JSF signature (signature: RS256, the audit evidence keyId and publicKey, and the value over the BOM's RFC 8785 form), so the BOM alone verifies after reformatting */
             bom: {
                 [key: string]: unknown;
             };
@@ -16873,7 +16873,7 @@ export interface components {
             /** @description compact JWS over the BOM bytes under the audit evidence key; verify offline with trstctl-cli cbom verify-cyclonedx */
             signed_bom: string;
             /** @enum {string} */
-            spec_version: "1.6";
+            spec_version: "1.6" | "1.7";
         };
         CBOMImport: {
             asset_ids: string[];
@@ -16885,13 +16885,25 @@ export interface components {
             replayed: boolean;
             /** @description inventory rows the source's earlier imports recorded and this BOM no longer lists, retired by this import; empty on a replay */
             retired_asset_ids?: string[];
+            review?: {
+                changes: {
+                    path: string;
+                    /** @enum {string} */
+                    reason: "classified" | "document_identity" | "location" | "no_finding" | "not_stored" | "relationship" | "supplier_fingerprint";
+                }[];
+                input_sha256: string;
+                next_offset?: number;
+                /** @enum {string} */
+                spec_version: "1.4" | "1.5" | "1.6" | "1.7";
+                total: number;
+            };
             /** Format: uuid */
             run_id: string;
             serial_number?: string;
             source: string;
             version: number;
         };
-        /** @description a CycloneDX 1.4-1.6 BOM (bomFormat CycloneDX) with cryptographic-asset components or crypto library components */
+        /** @description a CycloneDX 1.4-1.7 BOM (bomFormat CycloneDX) with cryptographic-asset components or crypto library components */
         CBOMImportDocument: {
             [key: string]: unknown;
         };
@@ -42390,6 +42402,8 @@ export interface operations {
                 application_id: string;
                 /** @description Exact saved review to compare against the latest readings */
                 review_id: string;
+                /** @description CycloneDX JSON version, 1.6 (default) or 1.7 */
+                spec_version?: string;
             };
             header?: never;
             path?: never;
@@ -42518,7 +42532,10 @@ export interface operations {
     };
     exportCBOMCycloneDX: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description CycloneDX JSON version, 1.6 (default) or 1.7 */
+                spec_version?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -49386,7 +49403,10 @@ export interface operations {
     };
     exportApplicationCBOM: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description CycloneDX JSON version, 1.6 (default) or 1.7 */
+                spec_version?: string;
+            };
             header?: never;
             path: {
                 /** @description identity ID */

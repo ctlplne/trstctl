@@ -2589,7 +2589,7 @@ export interface Api {
   getIdentity(id: string): Promise<Identity>;
   identityDeploymentEvidence(id: string): Promise<IdentityDeploymentEvidence>;
   identityApplication(id: string): Promise<IdentityApplicationView>;
-  exportApplicationCBOM(id: string): Promise<CBOMCycloneDXExport>;
+  exportApplicationCBOM(id: string, version?: CBOMCycloneDXExport["spec_version"]): Promise<CBOMCycloneDXExport>;
   reviewApplicationBackends(id: string, input: ApplicationBackendReviewRequest, idempotencyKey: string): Promise<ApplicationBackendReview>;
   /** A244-L3: the view's approvals and alerts past its first page. */
   identityApplicationApprovals(id: string, cursor: string): Promise<IdentityApplicationApprovalPage>;
@@ -3103,10 +3103,15 @@ export interface Api {
   /** X6-L4: import a CycloneDX CBOM file exactly as it is (its bytes are its identity). */
   importCBOM(source: string, document: string, idempotencyKey?: string): Promise<CBOMImport>;
   getApplicationEstate(applicationID: string, signal?: AbortSignal, reviewID?: string): Promise<ApplicationEstate>;
-  exportApplicationCoverage(applicationID: string, reviewID: string, signal?: AbortSignal): Promise<CBOMCycloneDXExport>;
+  exportApplicationCoverage(
+    applicationID: string,
+    reviewID: string,
+    signal?: AbortSignal,
+    version?: CBOMCycloneDXExport["spec_version"],
+  ): Promise<CBOMCycloneDXExport>;
   reviewApplicationCatalog(catalogJSON: string, digest: string, previous: string, idempotencyKey: string): Promise<ApplicationCatalogReview>;
   compareApplicationEstate(catalogJSON: string, signal?: AbortSignal): Promise<ApplicationEstate>;
-  exportCBOMCycloneDX(): Promise<CBOMCycloneDXExport>;
+  exportCBOMCycloneDX(version?: CBOMCycloneDXExport["spec_version"]): Promise<CBOMCycloneDXExport>;
   previewCBOMScan(input: CBOMScanRequest): Promise<CBOMScanPreview>;
   startCBOMScan(input: CBOMScanRequest): Promise<CBOMScan>;
   pqcCampaigns(options?: { limit?: number; cursor?: string }): Promise<PQCMigrationCampaignList>;
@@ -3649,7 +3654,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getIdentity: (id) => req<Identity>(`/api/v1/identities/${encodeURIComponent(id)}`),
   identityDeploymentEvidence: (id) => req<IdentityDeploymentEvidence>(`/api/v1/identities/${encodeURIComponent(id)}/deployment-evidence`),
   identityApplication: (id) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`),
-  exportApplicationCBOM: (id) => req<CBOMCycloneDXExport>(`/api/v1/identities/${encodeURIComponent(id)}/application/cbom`),
+  exportApplicationCBOM: (id, version) =>
+    req<CBOMCycloneDXExport>(`/api/v1/identities/${encodeURIComponent(id)}/application/cbom` + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
   reviewApplicationBackends: (id, input, key) =>
     mutate<ApplicationBackendReview>("POST", `/api/v1/identities/${encodeURIComponent(id)}/application/backends`, input, key),
   identityApplicationApprovals: (id, cursor) =>
@@ -4411,9 +4417,13 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       "/api/v1/cbom/application?application_id=" + encodeURIComponent(applicationID) + (reviewID ? "&review_id=" + encodeURIComponent(reviewID) : ""),
       { signal },
     ),
-  exportApplicationCoverage: (applicationID, reviewID, signal) =>
+  exportApplicationCoverage: (applicationID, reviewID, signal, version) =>
     req<CBOMCycloneDXExport>(
-      "/api/v1/cbom/application/export?application_id=" + encodeURIComponent(applicationID) + "&review_id=" + encodeURIComponent(reviewID),
+      "/api/v1/cbom/application/export?application_id=" +
+        encodeURIComponent(applicationID) +
+        "&review_id=" +
+        encodeURIComponent(reviewID) +
+        (version ? "&spec_version=" + encodeURIComponent(version) : ""),
       { signal },
     ),
   reviewApplicationCatalog: (catalogJSON, digest, previous, key) =>
@@ -4433,7 +4443,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       body: catalogJSON,
       signal,
     }),
-  exportCBOMCycloneDX: () => req<CBOMCycloneDXExport>("/api/v1/cbom/export/cyclonedx"),
+  exportCBOMCycloneDX: (version) => req<CBOMCycloneDXExport>("/api/v1/cbom/export/cyclonedx" + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
   previewCBOMScan: (input) => postRead<CBOMScanPreview>("/api/v1/cbom/scans/preview", input),
   startCBOMScan: (input) => mutate<CBOMScan>("POST", "/api/v1/cbom/scans", input),
   pqcCampaigns: (options) => req<PQCMigrationCampaignList>(`/api/v1/pqc/campaigns${pageQueryString(options)}`),

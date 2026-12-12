@@ -62,6 +62,7 @@ const (
 
 // ImportedBOM is what an import read from the document.
 type ImportedBOM struct {
+	Review       ImportReview
 	SerialNumber string
 	Version      int
 	SpecVersion  string
@@ -82,8 +83,8 @@ type importBOM struct {
 // component depends on, and — CycloneDX 1.6 — which crypto assets it provides.
 type importDependency struct {
 	Ref       string   `json:"ref"`
-	DependsOn []string `json:"dependsOn"`
-	Provides  []string `json:"provides"`
+	DependsOn []string `json:"dependsOn,omitempty"`
+	Provides  []string `json:"provides,omitempty"`
 }
 
 // dependencyGraph is what the import reads from dependencies[]: each asset's
@@ -200,20 +201,23 @@ type importAlgorithmProps struct {
 }
 
 type importCertificateProps struct {
-	SubjectName           string      `json:"subjectName"`
-	IssuerName            string      `json:"issuerName"`
-	NotValidBefore        string      `json:"notValidBefore"`
-	NotValidAfter         string      `json:"notValidAfter"`
-	SignatureAlgorithmRef string      `json:"signatureAlgorithmRef"`
-	SubjectPublicKeyRef   string      `json:"subjectPublicKeyRef"`
-	SerialNumber          string      `json:"serialNumber"` // CycloneDX 1.7
-	Fingerprint           *importHash `json:"fingerprint"`  // CycloneDX 1.7
+	CertificateFormat     string            `json:"certificateFormat"`
+	Related               []cdxRelatedAsset `json:"relatedCryptographicAssets"`
+	SubjectName           string            `json:"subjectName"`
+	IssuerName            string            `json:"issuerName"`
+	NotValidBefore        string            `json:"notValidBefore"`
+	NotValidAfter         string            `json:"notValidAfter"`
+	SignatureAlgorithmRef string            `json:"signatureAlgorithmRef"`
+	SubjectPublicKeyRef   string            `json:"subjectPublicKeyRef"`
+	SerialNumber          string            `json:"serialNumber"` // CycloneDX 1.7
+	Fingerprint           *importHash       `json:"fingerprint"`  // CycloneDX 1.7
 }
 
 type importMaterialProps struct {
-	Type         string `json:"type"`
-	AlgorithmRef string `json:"algorithmRef"`
-	Size         int    `json:"size"`
+	Related      []cdxRelatedAsset `json:"relatedCryptographicAssets"`
+	Type         string            `json:"type"`
+	AlgorithmRef string            `json:"algorithmRef"`
+	Size         int               `json:"size"`
 }
 
 type importProtocolProps struct {
@@ -235,21 +239,34 @@ type importOccurrence struct {
 
 var importSource = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`)
 
-// ParseCycloneDXImport reads a CycloneDX BOM (1.4 to 1.6) and returns one
+// ParseCycloneDXImport reads a CycloneDX BOM (1.4 to 1.7) and returns one
 // classified finding per cryptographic asset and crypto library, located at
 // its occurrences under source. A document that is not a CycloneDX BOM, or
 // that holds no cryptographic asset, is refused.
 func ParseCycloneDXImport(data []byte, source string, p Policy) (ImportedBOM, error) {
+	return InspectCycloneDXImport(data, source, p, 0)
+}
+
+// InspectCycloneDXImport uses the production classifier without writing inventory.
+func InspectCycloneDXImport(data []byte, source string, p Policy, offset int) (ImportedBOM, error) {
 	source = strings.TrimSpace(source)
 	if !importSource.MatchString(source) {
 		return ImportedBOM{}, errors.New("cbom: import source must be 1-200 characters of letters, digits and ._:/@+-")
+	}
+	if len(data) > MaxImportBytes {
+		return ImportedBOM{}, errors.New("cbom: document exceeds the 32 MiB import limit")
 	}
 	var doc importBOM
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return ImportedBOM{}, fmt.Errorf("cbom: not a CycloneDX JSON document: %w", err)
 	}
-	if doc.BOMFormat != "CycloneDX" || !strings.HasPrefix(doc.SpecVersion, "1.") {
+	if doc.BOMFormat != "CycloneDX" {
 		return ImportedBOM{}, errors.New("cbom: the document is not a CycloneDX BOM")
+	}
+	switch doc.SpecVersion {
+	case "1.4", "1.5", "1.6", "1.7":
+	default:
+		return ImportedBOM{}, errors.New("cbom: expected CycloneDX specVersion 1.4, 1.5, 1.6 or 1.7")
 	}
 	flat := flattenComponents(doc.Components, nil)
 	if len(flat) > MaxImportComponents {
@@ -257,17 +274,32 @@ func ParseCycloneDXImport(data []byte, source string, p Policy) (ImportedBOM, er
 	}
 	byRef := map[string]importComponent{}
 	for _, c := range flat {
+		if cp := c.CryptoProperties; cp != nil && doc.SpecVersion == "1.7" {
+			if cert := cp.CertificateProperties; cert != nil {
+				cert.SubjectPublicKeyRef = relatedRef(cert.Related, "publicKey", cert.SubjectPublicKeyRef)
+			}
+			if key := cp.RelatedCryptoMaterial; key != nil {
+				key.AlgorithmRef = relatedRef(key.Related, "algorithm", key.AlgorithmRef)
+			}
+		}
 		if c.BOMRef != "" {
+			if _, duplicate := byRef[c.BOMRef]; duplicate {
+				return ImportedBOM{}, errors.New("cbom: duplicate component bom-ref")
+			}
 			byRef[c.BOMRef] = c
 		}
 	}
 	out := ImportedBOM{SerialNumber: strings.TrimSpace(doc.SerialNumber), Version: doc.Version, SpecVersion: doc.SpecVersion, Components: len(flat)}
 	graph := readDependencyGraph(doc.Dependencies, byRef)
+	projected := make([]bool, 0, len(flat))
+	starts := make([]int, 1, len(flat)+1)
 	for _, c := range flat {
 		if err := validateImportExpansion(c, source, MaxImportFindings-len(out.Findings)); err != nil {
 			return ImportedBOM{}, err
 		}
 		findings := importFindings(c, byRef, graph, source)
+		projected = append(projected, len(findings) > 0)
+		starts = append(starts, len(out.Findings)+len(findings))
 		if len(findings) > MaxImportFindings-len(out.Findings) {
 			return ImportedBOM{}, fmt.Errorf("cbom: an import holds at most %d findings", MaxImportFindings)
 		}
@@ -278,8 +310,26 @@ func ParseCycloneDXImport(data []byte, source string, p Policy) (ImportedBOM, er
 	if len(out.Findings) == 0 {
 		return ImportedBOM{}, errors.New("cbom: the BOM holds no cryptographic asset or crypto library")
 	}
+
+	review, err := reviewProjection(data, doc.SpecVersion, projected, offset)
+	if err != nil {
+		return ImportedBOM{}, err
+	}
+	out.Review = review
+	if err := attachSupplierObservations(flat, doc.Dependencies, starts, source, &out); err != nil {
+		return ImportedBOM{}, err
+	}
 	sort.SliceStable(out.Findings, func(i, j int) bool { return out.Findings[i].Location < out.Findings[j].Location })
 	return out, nil
+}
+
+func relatedRef(refs []cdxRelatedAsset, kind, legacy string) string {
+	for _, ref := range refs {
+		if ref.Type == kind && ref.Ref != "" {
+			return ref.Ref
+		}
+	}
+	return legacy
 }
 
 func validateImportExpansion(c importComponent, source string, remaining int) error {
@@ -380,6 +430,9 @@ func importFindings(c importComponent, byRef map[string]importComponent, graph d
 		if cert := cp.CertificateProperties; cert != nil {
 			base.Certificate = importedCertificate(c, cert)
 			if key, ok := byRef[cert.SubjectPublicKeyRef]; ok && key.CryptoProperties != nil {
+				if key.CryptoProperties.AssetType == "algorithm" {
+					base.Algorithm, base.KeyBits = importedAlgorithm(key.Name, key.CryptoProperties.AlgorithmProperties)
+				}
 				if m := key.CryptoProperties.RelatedCryptoMaterial; m != nil {
 					if alg, ok := byRef[m.AlgorithmRef]; ok && alg.CryptoProperties != nil {
 						base.Algorithm, base.KeyBits = importedAlgorithm(alg.Name, alg.CryptoProperties.AlgorithmProperties)
@@ -559,16 +612,10 @@ func importedCertificate(c importComponent, cert *importCertificateProps) *Impor
 	if out.Subject == "" {
 		out.Subject = strings.TrimSpace(c.Name)
 	}
-	hashes := c.Hashes
-	if cert.Fingerprint != nil {
-		hashes = append([]importHash{*cert.Fingerprint}, hashes...)
-	}
-	for _, h := range hashes {
-		content := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(h.Content), ":", ""))
-		if strings.EqualFold(strings.TrimSpace(h.Alg), "SHA-256") && sha256Hex.MatchString(content) {
-			out.Fingerprint = content
-			break
-		}
+	out.Fingerprint = supplierHash(c.Hashes)
+	if out.Fingerprint == "" && cert.Fingerprint != nil {
+		// A fingerprint without a component hash remains a supplier claim.
+		out.Fingerprint = supplierHash([]importHash{*cert.Fingerprint})
 	}
 	out.NotBefore = importedTime(cert.NotValidBefore)
 	out.NotAfter = importedTime(cert.NotValidAfter)

@@ -185,6 +185,14 @@ describe("Application coverage", () => {
     expect(screen.queryByRole("button", { name: "Download signed report" })).not.toBeInTheDocument();
     expect(screen.queryByText(/83 of 100 services verified/)).not.toBeInTheDocument();
     expect(screen.getByText(/85 of 100 services verified/)).toBeVisible();
+    const fresh = proof("r2");
+    signed.mockResolvedValueOnce({ ...fresh, spec_version: "1.7", bom: { ...fresh.bom, specVersion: "1.7" } });
+    await user.selectOptions(screen.getByLabelText("CycloneDX version"), "1.7");
+    await user.click(screen.getByRole("button", { name: "Prepare signed report" }));
+    expect(await screen.findByRole("button", { name: "Download signed report" })).toBeVisible();
+    expect(signed).toHaveBeenLastCalledWith("commerce", "r2", expect.any(AbortSignal), "1.7");
+    await user.selectOptions(screen.getByLabelText("CycloneDX version"), "1.6");
+    expect(screen.queryByRole("button", { name: "Download signed report" })).toBeNull();
   });
   it("clears the last comparison if a refresh returns a different application", async () => {
     const user = setup();

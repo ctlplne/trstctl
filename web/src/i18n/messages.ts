@@ -36811,13 +36811,51 @@ export const messages = {
     defaultMessage: "remaining",
     description: "S-C13: title of the unfilled portion of the risk score meter.",
   },
+  "posture.cbom.cyclonedx.version": { defaultMessage: "CycloneDX version", description: "CycloneDX export settings." },
+  "posture.cbom.cyclonedx.mismatch": {
+    defaultMessage: "The report does not match the selected CycloneDX version. No file was saved.",
+    description: "CycloneDX export settings.",
+  },
+  "posture.cbom.import.summary": { defaultMessage: "CycloneDX {version} · {count} fields or groups reviewed", description: "CycloneDX import receipt." },
+  "posture.cbom.import.inputDigest": { defaultMessage: "Input SHA-256 digest, excluding surrounding whitespace", description: "CycloneDX import receipt." },
+  "posture.cbom.import.reviewHelp": {
+    defaultMessage:
+      "Keep the original file. The inventory summarizes its cryptography and does not verify the supplier’s signature. Each path below identifies a field or group in the file.",
+    description: "CycloneDX import receipt.",
+  },
+  "posture.cbom.import.reviewMore": {
+    defaultMessage: "To see the next page, run trstctl-cli cbom inspect-import --source {source} -f <file> --offset {offset} on the same file.",
+    description: "CycloneDX import receipt.",
+  },
+  "posture.cbom.import.classified": {
+    defaultMessage: "Used for classification or inventory details. Formatting and extra values may change.",
+    description: "CycloneDX import receipt.",
+  },
+  "posture.cbom.import.documentIdentity": {
+    defaultMessage: "Identifies this supplier report. Exports get their own identity.",
+    description: "CycloneDX import receipt.",
+  },
+  "posture.cbom.import.location": {
+    defaultMessage: "Recorded under the source name. Duplicate locations are combined.",
+    description: "CycloneDX import receipt.",
+  },
+  "posture.cbom.import.noFinding": { defaultMessage: "This component produced no inventory finding.", description: "CycloneDX import receipt." },
+  "posture.cbom.import.notStored": { defaultMessage: "Kept only in the original file.", description: "CycloneDX import receipt." },
+  "posture.cbom.import.relationship": {
+    defaultMessage: "Links are matched within this file. The export uses inventory IDs and may omit unresolved references.",
+    description: "CycloneDX import receipt.",
+  },
+  "posture.cbom.import.supplierFingerprint": {
+    defaultMessage: "The supplier’s fingerprint is separate from a hash of the complete certificate.",
+    description: "CycloneDX import receipt.",
+  },
   "posture.cbom.cyclonedx.heading": {
     defaultMessage: "CycloneDX CBOM",
     description: "Heading of the CycloneDX 1.6 CBOM export section on the crypto inventory.",
   },
   "posture.cbom.cyclonedx.help": {
     defaultMessage:
-      "Export this inventory as a CycloneDX 1.6 cryptographic bill of materials that scanners and agencies can ingest. The BOM carries its own signature from the audit evidence key, so it still verifies after reformatting: check the BOM offline with trstctl cbom verify-cyclonedx --bom, or the signed export with --export. It lists only what trstctl observed and claims no compliance.",
+      "Use CycloneDX 1.6 for existing tools or 1.7 for native certificate serial numbers and key links. Verify the signed file offline with trstctl-cli cbom verify-cyclonedx and a trusted audit key. The report covers recorded observations and makes no compliance claim.",
     description: "Explanation of the CBOM export: format, the BOM's own signature, offline verification and coverage.",
   },
   "posture.cbom.cyclonedx.downloadBom": { defaultMessage: "Download CycloneDX CBOM", description: "Button that saves the CycloneDX BOM." },
@@ -36834,7 +36872,7 @@ export const messages = {
   "posture.cbom.import.title": { defaultMessage: "Import a CBOM", description: "X6-L4: CBOM import panel heading." },
   "posture.cbom.import.description": {
     defaultMessage:
-      "Bring a CycloneDX CBOM from a vendor, a source scan or an image scan into the crypto inventory. Its components join the inventory under its source; importing the same file again changes nothing, and a new file from the same source is its next version.",
+      "Import a CycloneDX 1.4 to 1.7 JSON file from a vendor, source scan or image scan. Use the same source name for updates. An identical file changes nothing. A newer report can retire findings missing from that source.",
     description: "X6-L4: what a CBOM import does.",
   },
   "posture.cbom.import.kind": { defaultMessage: "Source kind", description: "X6-L4: source kind select." },

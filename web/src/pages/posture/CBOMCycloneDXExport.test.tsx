@@ -36,6 +36,40 @@ describe("CycloneDX CBOM export", () => {
     });
   });
 
+  it("requires both the response and the signed document to match the selected version", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn(() => "blob:cbom");
+    Object.assign(URL, { createObjectURL: save, revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(<CBOMCycloneDXExport />);
+    const version = screen.getByLabelText("CycloneDX version");
+    expect(version).toHaveValue("1.6");
+    await user.selectOptions(version, "1.7");
+    const button = screen.getByRole("button", { name: "Download signed export" });
+    const response = {
+      spec_version: "1.7",
+      bom: { bomFormat: "CycloneDX", specVersion: "1.7", components: [] },
+      components: 0,
+      signed_bom: "header.payload.signature",
+    };
+    for (const wrong of [
+      { ...response, spec_version: "1.6" },
+      { ...response, bom: { ...response.bom, specVersion: "1.6" } },
+    ]) {
+      apiMock.exportCBOMCycloneDX.mockResolvedValueOnce(wrong);
+      await user.click(button);
+      expect(apiMock.exportCBOMCycloneDX).toHaveBeenCalledWith("1.7");
+      expect(await screen.findByRole("status")).toHaveTextContent(/does not match/);
+      expect(save).not.toHaveBeenCalled();
+    }
+    apiMock.exportCBOMCycloneDX.mockResolvedValueOnce(response);
+    await user.click(button);
+    expect(await screen.findByRole("status")).toHaveTextContent(/Saved a CBOM/);
+    expect(save).toHaveBeenCalledTimes(1);
+    await user.selectOptions(version, "1.6");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("saves the BOM and the signed export", async () => {
     const user = userEvent.setup();
     const saved: Blob[] = [];

@@ -262,6 +262,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		}
 		snapshot := verifyApplicationBill(t, h, tok, id, v, old.Fingerprint, next.Fingerprint)
 		checkOfflineApplication(t, catalog, pinned, snapshot, count, state)
+		checkOfflineApplication(t, catalog, pinned, servedCycloneDX17(t, h, tok, base+"/application/cbom", pinned, 2), count, state)
 		estate := readEstate(t, h, tok, &catalog)
 		saved := readScope()
 		captureStep(observed, count, 3, state)

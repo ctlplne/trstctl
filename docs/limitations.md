@@ -1355,7 +1355,8 @@ never live in the API process. What you can do end to end against the running bi
   migration targets and `migration_progress`. With PQC in the core, the targets are the concrete FIPS 203/204/205 algorithms and
   `migration_progress` counts which assets are already post-quantum-ready.
   `GET /api/v1/cbom/export/cyclonedx` (Q3) exports the same inventory as a
-  CycloneDX 1.6 CBOM: one cryptographic-asset component per asset (algorithm,
+  CycloneDX 1.6 CBOM by default or 1.7 with `--spec-version 1.7`. The report
+  lists libraries and cryptographic assets (algorithm,
   key size or curve, NIST quantum security level where known, protocol or
   cipher suite, and where it was observed), beside them the certificates the
   inventory holds for its keys, the keys, libraries and handshakes agents and
@@ -1364,14 +1365,20 @@ never live in the API process. What you can do end to end against the running bi
   compliance. The audit evidence key
   signs the exact BOM bytes, and `trstctl-cli cbom verify-cyclonedx` checks it
   offline against the separately pinned keys. The console's test suite validates
-  the encoder's output against the official CycloneDX 1.6 schema with an
+  sample output against the official CycloneDX 1.6 and 1.7 schemas with an
   independent validator.
 - CBOM import and code and image scanning (X6): `POST /api/v1/cbom/imports`
   (`trstctl-cli cbom import --source vendor:|source:|image:<name>`, or Import a CBOM
   on the Posture page, which sends the chosen file's bytes as they are) merges a
-  CycloneDX 1.4–1.6 CBOM into the inventory, each finding located under its
+  CycloneDX 1.4–1.7 CBOM into the inventory, each finding located under its
   source and classified like trstctl's own scans; importing the same BOM again
-  replays and writes nothing. `trstctl-cli cbom scan-source` finds RSA (with key
+  replays and writes nothing. Use `trstctl-cli cbom inspect-import` before upload
+  to identify fields that change or remain only in the original. Supply
+  `--offset` with the next starting position returned as `review.next_offset`.
+  [Import limits and evidence](features/observability-and-risk.md#importing-cboms-from-vendors-code-and-images)
+  describe the selected fields. Verify supplier signatures separately.
+  A supplier observation does not prove a live service uses the certificate.
+  `trstctl-cli cbom scan-source` finds RSA (with key
   size), ECDH, ECDSA and legacy algorithms in Go, Java and Python code with file
   and line. It also recognizes selected calls in Kotlin, C/C++, C#, JavaScript,
   TypeScript and Dart. See the [source coverage table](features/observability-and-risk.md)

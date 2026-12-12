@@ -14566,7 +14566,7 @@
         "properties": {
           "bom": {
             "additionalProperties": {},
-            "description": "the CycloneDX 1.6 BOM, exactly the bytes signed_bom signs; it carries its own JSF signature (signature: RS256, the audit evidence keyId and publicKey, and the value over the BOM's RFC 8785 form), so the BOM alone verifies after reformatting",
+            "description": "the CycloneDX 1.6 or 1.7 BOM, exactly the bytes signed_bom signs; it carries its own JSF signature (signature: RS256, the audit evidence keyId and publicKey, and the value over the BOM's RFC 8785 form), so the BOM alone verifies after reformatting",
             "type": "object"
           },
           "bom_sha256": {
@@ -14586,7 +14586,8 @@
           },
           "spec_version": {
             "enum": [
-              "1.6"
+              "1.6",
+              "1.7"
             ],
             "type": "string"
           }
@@ -14633,6 +14634,62 @@
             },
             "type": "array"
           },
+          "review": {
+            "properties": {
+              "changes": {
+                "items": {
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "classified",
+                        "document_identity",
+                        "location",
+                        "no_finding",
+                        "not_stored",
+                        "relationship",
+                        "supplier_fingerprint"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "input_sha256": {
+                "type": "string"
+              },
+              "next_offset": {
+                "type": "integer"
+              },
+              "spec_version": {
+                "enum": [
+                  "1.4",
+                  "1.5",
+                  "1.6",
+                  "1.7"
+                ],
+                "type": "string"
+              },
+              "total": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "spec_version",
+              "input_sha256",
+              "total",
+              "changes"
+            ],
+            "type": "object"
+          },
           "run_id": {
             "format": "uuid",
             "type": "string"
@@ -14660,7 +14717,7 @@
       },
       "CBOMImportDocument": {
         "additionalProperties": {},
-        "description": "a CycloneDX 1.4-1.6 BOM (bomFormat CycloneDX) with cryptographic-asset components or crypto library components",
+        "description": "a CycloneDX 1.4-1.7 BOM (bomFormat CycloneDX) with cryptographic-asset components or crypto library components",
         "type": "object"
       },
       "CBOMInventory": {
@@ -84716,6 +84773,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "CycloneDX JSON version, 1.6 (default) or 1.7",
+            "in": "query",
+            "name": "spec_version",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -84906,6 +84971,16 @@
     "/api/v1/cbom/export/cyclonedx": {
       "get": {
         "operationId": "exportCBOMCycloneDX",
+        "parameters": [
+          {
+            "description": "CycloneDX JSON version, 1.6 (default) or 1.7",
+            "in": "query",
+            "name": "spec_version",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -84946,7 +85021,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Export the crypto inventory as a signed CycloneDX 1.6 CBOM",
+        "summary": "Export the crypto inventory as a signed CycloneDX 1.6 or 1.7 CBOM",
         "x-trstctl-permission": "risk:read"
       }
     },
@@ -95170,6 +95245,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "CycloneDX JSON version, 1.6 (default) or 1.7",
+            "in": "query",
+            "name": "spec_version",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -95212,7 +95295,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 CBOM",
+        "summary": "Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 or 1.7 CBOM",
         "x-trstctl-permission": "risk:read"
       }
     },

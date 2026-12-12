@@ -8,10 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/store"
 )
 
-// CycloneDX 1.6 export of the crypto inventory (Q3). It is a pure
-// transformation: every inventory asset becomes one cryptographic-asset
+// CycloneDX 1.6 and 1.7 export of the crypto inventory (Q3). It is a pure
+// transformation: every inventory asset becomes a library or cryptographic
 // component whose bom-ref is the asset's ID, with the algorithm, key size or
 // protocol the inventory recorded, where it was observed, and the inventory's
 // own classification as properties. The document states its coverage: it
@@ -19,11 +21,17 @@ import (
 // it does not cover. It never claims FIPS or any other compliance; choosing
 // an algorithm does not make a deployment compliant.
 
-// CycloneDXSpecVersion is the CycloneDX specification the export follows.
+// CycloneDXSpecVersion is the default so existing consumers keep the same bytes.
 const CycloneDXSpecVersion = "1.6"
+
+// SupportedExportVersion is shared by the API and offline verifiers.
+func SupportedExportVersion(v string) bool {
+	return v == CycloneDXSpecVersion || v == "1.7"
+}
 
 // CycloneDXAsset is one inventory asset to export.
 type CycloneDXAsset struct {
+	Supplier               *store.CBOMSupplierObservation
 	ID                     string
 	Kind                   string
 	Location               string
@@ -116,13 +124,15 @@ type CycloneDXObservation struct {
 // CycloneDXMeta is the export's identity: its serial number (a UUID the
 // caller derives from the dataset), its time and the tool version.
 type CycloneDXMeta struct {
+	SpecVersion string
 	SerialUUID  string
 	GeneratedAt time.Time
 	ToolVersion string
 }
 
-// CycloneDXBOM is a CycloneDX 1.6 BOM carrying the crypto inventory.
+// CycloneDXBOM is a CycloneDX BOM carrying the crypto inventory.
 type CycloneDXBOM struct {
+	Dependencies []importDependency `json:"dependencies,omitempty"`
 	BOMFormat    string             `json:"bomFormat"`
 	SpecVersion  string             `json:"specVersion"`
 	SerialNumber string             `json:"serialNumber"`
@@ -181,6 +191,7 @@ type cdxComposition struct {
 // CycloneDXAssetJS is one component: a cryptographic asset, or a crypto
 // library (Q3-L2) with its version and no crypto properties.
 type CycloneDXAssetJS struct {
+	Hashes           []cdxHash            `json:"hashes,omitempty"`
 	Type             string               `json:"type"`
 	BOMRef           string               `json:"bom-ref"`
 	Name             string               `json:"name"`
@@ -199,19 +210,34 @@ type cdxCryptoProperties struct {
 	OID                             string                      `json:"oid,omitempty"`
 }
 
+type cdxHash struct {
+	Alg     string `json:"alg"`
+	Content string `json:"content"`
+}
+
+type cdxRelatedAsset struct {
+	Type string `json:"type"`
+	Ref  string `json:"ref"`
+}
+
 type cdxCertificateProperties struct {
-	SubjectName         string `json:"subjectName,omitempty"`
-	IssuerName          string `json:"issuerName,omitempty"`
-	NotValidBefore      string `json:"notValidBefore,omitempty"`
-	NotValidAfter       string `json:"notValidAfter,omitempty"`
-	SubjectPublicKeyRef string `json:"subjectPublicKeyRef,omitempty"`
-	CertificateFormat   string `json:"certificateFormat"`
+	Fingerprint         *cdxHash          `json:"fingerprint,omitempty"`
+	SerialNumber        string            `json:"serialNumber,omitempty"`
+	Related             []cdxRelatedAsset `json:"relatedCryptographicAssets,omitempty"`
+	SubjectName         string            `json:"subjectName,omitempty"`
+	IssuerName          string            `json:"issuerName,omitempty"`
+	NotValidBefore      string            `json:"notValidBefore,omitempty"`
+	NotValidAfter       string            `json:"notValidAfter,omitempty"`
+	SubjectPublicKeyRef string            `json:"subjectPublicKeyRef,omitempty"`
+	CertificateFormat   string            `json:"certificateFormat,omitempty"`
 }
 
 type cdxRelatedCryptoProperties struct {
-	Type   string `json:"type"`
-	Size   int    `json:"size,omitempty"`
-	Format string `json:"format,omitempty"`
+	AlgorithmRef string            `json:"algorithmRef,omitempty"`
+	Related      []cdxRelatedAsset `json:"relatedCryptographicAssets,omitempty"`
+	Type         string            `json:"type"`
+	Size         int               `json:"size,omitempty"`
+	Format       string            `json:"format,omitempty"`
 }
 
 type cdxAlgorithmProperties struct {
@@ -254,6 +280,8 @@ func CycloneDXWith(assets []CycloneDXAsset, extra CycloneDXSupplement, meta Cycl
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
 	components := make([]CycloneDXAssetJS, 0, len(sorted)+len(extra.Certificates)+len(extra.Keys)+len(extra.Libraries)+len(extra.Observations))
 	kinds := map[string]int{}
+	links := indexSupplierAssets(sorted)
+	var dependencies []importDependency
 	locations := map[string]bool{}
 	for _, a := range sorted {
 		// A host agent's libraries, keystore keys and key files are
@@ -262,14 +290,33 @@ func CycloneDXWith(assets []CycloneDXAsset, extra CycloneDXSupplement, meta Cycl
 		if a.Kind == string(AssetCryptoLibrary) || a.Kind == string(AssetKeystoreKey) || a.Kind == string(AssetKeyFile) {
 			continue
 		}
-		components = append(components, cycloneDXComponent(a))
+		component := cycloneDXComponent(a)
+		d := links.project(&component, a, meta.SpecVersion)
+		if len(d.Provides) > 0 || len(d.DependsOn) > 0 {
+			dependencies = append(dependencies, d)
+		}
+		components = append(components, component)
 		kinds[a.Kind]++
 		locations[a.Location] = true
 	}
 	certificates := append([]CycloneDXCertificate(nil), extra.Certificates...)
 	sort.Slice(certificates, func(i, j int) bool { return certificates[i].Fingerprint < certificates[j].Fingerprint })
 	for _, c := range certificates {
-		components = append(components, cycloneDXCertificate(c))
+		component := cycloneDXCertificate(c)
+		if meta.SpecVersion == "1.7" {
+			props := component.CryptoProperties.CertificateProperties
+			props.SubjectPublicKeyRef = ""
+			props.SerialNumber = c.Serial
+			for _, ref := range c.KeyRefs {
+				props.Related = append(props.Related, cdxRelatedAsset{Type: "publicKey", Ref: ref})
+			}
+			// The inventory hashes the entire DER certificate. The 1.7
+			// certificateProperties fingerprint excludes its signature.
+			if digest := strings.ToLower(c.Fingerprint); sha256Hex.MatchString(digest) {
+				component.Hashes = []cdxHash{{Alg: "SHA-256", Content: digest}}
+			}
+		}
+		components = append(components, component)
 		for _, l := range c.Locations {
 			locations[l] = true
 		}
@@ -327,8 +374,12 @@ func CycloneDXWith(assets []CycloneDXAsset, extra CycloneDXSupplement, meta Cycl
 		cdxProperty{Name: "trstctl:coverage:not_covered", Value: "addresses and files no scan named; network traffic outside the interfaces observer agents watch; source code and container images only as far as imported CBOMs cover them"},
 		cdxProperty{Name: "trstctl:coverage:compliance", Value: "none claimed: an algorithm choice is not a compliance determination"},
 	)
+	version := CycloneDXSpecVersion
+	if meta.SpecVersion == "1.7" {
+		version = meta.SpecVersion
+	}
 	return CycloneDXBOM{
-		BOMFormat: "CycloneDX", SpecVersion: CycloneDXSpecVersion, SerialNumber: "urn:uuid:" + meta.SerialUUID, Version: 1,
+		Dependencies: dependencies, BOMFormat: "CycloneDX", SpecVersion: version, SerialNumber: "urn:uuid:" + meta.SerialUUID, Version: 1,
 		Metadata: cdxMetadata{
 			Timestamp:  meta.GeneratedAt.UTC().Format(time.RFC3339),
 			Tools:      cdxTools{Components: []cdxTool{{Type: "application", Name: "trstctl", Version: meta.ToolVersion}}},
@@ -459,6 +510,20 @@ func cycloneDXComponent(a CycloneDXAsset) CycloneDXAssetJS {
 	}
 	var props cdxCryptoProperties
 	switch {
+	case a.Kind == string(AssetImportedKey):
+		c.Name = a.Algorithm
+		if c.Name == "" {
+			c.Name = "Reported key"
+		}
+		props = cdxCryptoProperties{AssetType: "related-crypto-material", RelatedCryptoMaterialProperties: &cdxRelatedCryptoProperties{Type: "unknown", Size: a.KeyBits}}
+	case a.Kind == string(AssetImportedCertificate):
+		c.Name = "Reported certificate"
+		props = cdxCryptoProperties{AssetType: "certificate", CertificateProperties: &cdxCertificateProperties{}}
+	case a.Kind == string(AssetImportedLibrary):
+		// importFindings stores the normalized library name and optional
+		// version together. Only the first space separates the fields.
+		c.Type = "library"
+		c.Name, c.Version, _ = strings.Cut(a.Library, " ")
 	case IsKeyExchangeGroup(a.Algorithm) && a.Protocol == "" && a.Cipher == "":
 		c.Name, props = cycloneDXGroup(a.Algorithm)
 	case a.Kind == string(AssetCertKey) || (a.Algorithm != "" && a.Protocol == "" && a.Cipher == ""):
@@ -472,7 +537,9 @@ func cycloneDXComponent(a CycloneDXAsset) CycloneDXAssetJS {
 		c.Name = "TLS " + version
 		props = cdxCryptoProperties{AssetType: "protocol", ProtocolProperties: &cdxProtocolProperties{Type: "tls", Version: version}}
 	}
-	c.CryptoProperties = &props
+	if c.Type == "cryptographic-asset" {
+		c.CryptoProperties = &props
+	}
 	c.Properties = []cdxProperty{
 		{Name: "trstctl:asset_kind", Value: a.Kind},
 		{Name: "trstctl:strength", Value: a.Strength},

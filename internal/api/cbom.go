@@ -229,6 +229,7 @@ type CBOMReport struct {
 
 // CBOMAsset is one customer-readable crypto inventory row with migration posture.
 type CBOMAsset struct {
+	supplier               *store.CBOMSupplierObservation
 	CertificateFingerprint string   `json:"certificate_fingerprint,omitempty"`
 	ID                     string   `json:"id"`
 	Kind                   string   `json:"kind"`
@@ -294,7 +295,7 @@ func CBOMInventoryFromAssets(assets []store.CryptoAsset) CBOMInventoryResponse {
 		}
 		target := cbom.MigrationTargetFor(f)
 		items = append(items, CBOMAsset{
-			ID: a.ID, Kind: a.Kind, Location: a.Location, Algorithm: a.Algorithm, CertificateFingerprint: a.CertificateFingerprint,
+			ID: a.ID, supplier: a.Supplier, Kind: a.Kind, Location: a.Location, Algorithm: a.Algorithm, CertificateFingerprint: a.CertificateFingerprint,
 			KeyBits: a.KeyBits, Protocol: a.Protocol, Cipher: a.Cipher, Library: a.Library,
 			Strength: a.Strength, QuantumVulnerable: a.QuantumVulnerable,
 			OutOfPolicy: a.OutOfPolicy, Reasons: a.Reasons,

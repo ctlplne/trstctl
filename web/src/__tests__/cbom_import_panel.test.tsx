@@ -33,6 +33,16 @@ describe("CBOM import", () => {
   it("imports the chosen file's exact bytes under its source and reports the import", async () => {
     const spy = vi.spyOn(api, "importCBOM").mockResolvedValue({
       run_id: "run-7",
+      review: {
+        spec_version: "1.7",
+        total: 101,
+        next_offset: 100,
+        input_sha256: "sha256:abc",
+        changes: [
+          { path: "/components/0/properties", reason: "not_stored" },
+          { path: "/dependencies/0/provides", reason: "relationship" },
+        ],
+      },
       source: "vendor:acme-router",
       version: 2,
       components: 14,
@@ -49,6 +59,12 @@ describe("CBOM import", () => {
     await waitFor(() => expect(spy).toHaveBeenCalledWith("vendor:acme-router", bom, expect.any(String)));
     expect(await screen.findByText("Imported vendor:acme-router version 2: 14 components, 3 findings (run run-7).")).toBeInTheDocument();
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ run_id: "run-7" }), inventory));
+    await user.click(screen.getByText(/101 fields or groups/));
+    expect(screen.getByText("/components/0/properties")).toBeVisible();
+    expect(screen.getByText(/Kept only in the original file/)).toBeVisible();
+    expect(screen.getByText("/dependencies/0/provides")).toBeVisible();
+    expect(screen.getByText(/--offset 100/)).toBeVisible();
+    expect(screen.getByText(/sha256:abc/)).toBeVisible();
   });
 
   it("says how many of the BOM's certificates the certificate inventory holds (X6-L6)", async () => {

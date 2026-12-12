@@ -5,7 +5,6 @@ package cbom
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -63,7 +62,10 @@ func (c ApplicationCatalog) WithTrace(source SourceEvidence, build, runtime []by
 			continue
 		}
 		if check {
-			if !reflect.DeepEqual(svc.Trace, p) {
+			// Compare exactly what the catalog encodes. RFC 3339 +00:00
+			// encodes as Z, even when the input parsed with a local zone.
+			// BuildRecord and RuntimeRecord still pin the original file bytes.
+			if digest := traceDigest(p); digest == "" || traceDigest(svc.Trace) != digest {
 				return ApplicationCatalog{}, errors.New("the reviewed service does not match the supplied files")
 			}
 			return c, nil

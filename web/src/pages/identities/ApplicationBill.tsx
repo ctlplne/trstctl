@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { CycloneDXVersionField, type CycloneDXVersion } from "@/components/CycloneDXVersionField";
+import { matchesCycloneDXVersion } from "@/lib/cyclonedxVersion";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CBOMCycloneDXExport, type IdentityApplicationView } from "@/lib/api";
@@ -98,6 +100,7 @@ function downloadRecord(name: string, data: unknown) {
 
 export function ApplicationBill({ view }: { view: IdentityApplicationView }) {
   const { t, formatDateTime } = useTranslation();
+  const [version, setVersion] = useState<CycloneDXVersion>("1.6");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [snapshot, setSnapshot] = useState<{ doc: CBOMCycloneDXExport; record: RecordV1 }>();
@@ -106,7 +109,11 @@ export function ApplicationBill({ view }: { view: IdentityApplicationView }) {
     setFailed(false);
     setSnapshot(undefined);
     try {
-      const doc = await api.exportApplicationCBOM(view.identity.id);
+      const doc = version === "1.6" ? await api.exportApplicationCBOM(view.identity.id) : await api.exportApplicationCBOM(view.identity.id, version);
+      if (!matchesCycloneDXVersion(doc, version)) {
+        setFailed(true);
+        return;
+      }
       setSnapshot({ doc, record: readRecord(doc, view) });
     } catch {
       setFailed(true);
@@ -124,6 +131,15 @@ export function ApplicationBill({ view }: { view: IdentityApplicationView }) {
         {t("identities.bill.title")}
       </h4>
       <p>{t("identities.bill.scope")}</p>
+      <CycloneDXVersionField
+        value={version}
+        disabled={busy}
+        onChange={(next) => {
+          setVersion(next);
+          setFailed(false);
+          setSnapshot(undefined);
+        }}
+      />
       <div>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void load()}>
           {busy ? t("identities.bill.loading") : snapshot ? t("identities.bill.refresh") : t("identities.bill.review")}

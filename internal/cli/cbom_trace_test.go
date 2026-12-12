@@ -80,6 +80,23 @@ func TestTraceApplicationOffline(t *testing.T) {
 	if !bytes.Contains(call(0, check...), []byte("match")) {
 		t.Fatal("no comparison result")
 	}
+	// Go serializes an explicit RFC 3339 zero offset as Z on export.
+	// The saved report still names the digest of the exact original input.
+	offsetTime := bytes.Replace(encode(process), []byte("08:00:00Z"), []byte("08:00:00+00:00"), 1)
+	if bytes.Equal(encode(process), offsetTime) {
+		t.Fatal("missing timestamp")
+	}
+	write("processes.json", offsetTime)
+	call(1, check...)
+	offsetArgs := append([]string(nil), args...)
+	offsetArgs[3] = filepath.Join(root, "catalog.json")
+	offsetReport := call(0, offsetArgs...)
+	offsetArgs[3] = write("offset.json", offsetReport)
+	if !bytes.Contains(call(0, append(offsetArgs, "--check")...), []byte("match")) {
+		t.Fatal("could not verify the original zero-offset record")
+	}
+	write("processes.json", encode(process))
+	call(1, append(offsetArgs, "--check")...)
 	write("processes.json", append(encode(process), '\n'))
 	call(1, check...)
 	write("processes.json", encode(process))

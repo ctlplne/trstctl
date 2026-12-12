@@ -22,13 +22,14 @@ import (
 
 // CBOMImportResponse says what an import took in.
 type CBOMImportResponse struct {
-	RunID        string   `json:"run_id"`
-	Source       string   `json:"source"`
-	SerialNumber string   `json:"serial_number,omitempty"`
-	Version      int      `json:"version"`
-	Components   int      `json:"components"`
-	Findings     int      `json:"findings"`
-	AssetIDs     []string `json:"asset_ids"`
+	Review       cbom.ImportReview `json:"review"`
+	RunID        string            `json:"run_id"`
+	Source       string            `json:"source"`
+	SerialNumber string            `json:"serial_number,omitempty"`
+	Version      int               `json:"version"`
+	Components   int               `json:"components"`
+	Findings     int               `json:"findings"`
+	AssetIDs     []string          `json:"asset_ids"`
 	// CertificateIDs are the certificate inventory rows of the BOM's
 	// certificates that name their SHA-256 fingerprint (X6-L6): recorded by
 	// this import, or already held.
@@ -110,6 +111,7 @@ func (a *API) importCBOM(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		resp.Review = bom.Review
 		if resp.Replayed {
 			return http.StatusOK, resp, nil
 		}

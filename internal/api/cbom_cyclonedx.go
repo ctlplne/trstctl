@@ -46,10 +46,11 @@ type CBOMExportSupplementer interface {
 }
 
 func (a *API) cbomCycloneDXRoutes() []route {
+	version := param{name: "spec_version", typ: "string", desc: "CycloneDX JSON version, 1.6 (default) or 1.7"}
 	return []route{
 		{method: "GET", path: "/api/v1/cbom/application/export", opID: "exportApplicationCoverage",
 			summary: "Export a signed CycloneDX application snapshot with the selected review, membership changes, gaps and latest stored readings",
-			handler: a.exportApplicationCoverage, query: []param{{name: "application_id", typ: "string", required: true, desc: "Application named by the reviewed service list"}, {name: "review_id", typ: "string", required: true, desc: "Exact saved review to compare against the latest readings"}},
+			handler: a.exportApplicationCoverage, query: []param{{name: "application_id", typ: "string", required: true, desc: "Application named by the reviewed service list"}, {name: "review_id", typ: "string", required: true, desc: "Exact saved review to compare against the latest readings"}, version},
 			resSchema: "CBOMCycloneDXExport", successCode: "200", perm: authz.RiskRead},
 		{method: "GET", path: "/api/v1/cbom/application", opID: "getApplicationEstate",
 			summary: "Read the certificate identities and listener evidence assigned to one application by its owners",
@@ -63,18 +64,34 @@ func (a *API) cbomCycloneDXRoutes() []route {
 			summary: "Compare an independent application catalog with a current inventory snapshot without changing membership",
 			handler: a.readApplicationEstate, readOnly: true, reqSchema: "ApplicationCatalog", resSchema: "ApplicationEstate", successCode: "200", perm: authz.RiskRead},
 		{method: "GET", path: "/api/v1/identities/{id}/application/cbom", opID: "exportApplicationCBOM",
-			summary: "Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 CBOM",
-			handler: a.exportApplicationCBOM, pathParams: []param{pathString("id", "identity ID")}, resSchema: "CBOMCycloneDXExport", successCode: "200", perm: authz.RiskRead},
+			summary: "Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 or 1.7 CBOM",
+			handler: a.exportApplicationCBOM, query: []param{version}, pathParams: []param{pathString("id", "identity ID")}, resSchema: "CBOMCycloneDXExport", successCode: "200", perm: authz.RiskRead},
 		{method: "GET", path: "/api/v1/cbom/export/cyclonedx", opID: "exportCBOMCycloneDX",
-			summary: "Export the crypto inventory as a signed CycloneDX 1.6 CBOM",
-			handler: a.exportCBOMCycloneDX, resSchema: "CBOMCycloneDXExport", successCode: "200", perm: authz.RiskRead},
+			summary: "Export the crypto inventory as a signed CycloneDX 1.6 or 1.7 CBOM",
+			handler: a.exportCBOMCycloneDX, query: []param{version}, resSchema: "CBOMCycloneDXExport", successCode: "200", perm: authz.RiskRead},
 	}
+}
+
+func (a *API) exportSpec(w http.ResponseWriter, r *http.Request) (string, bool) {
+	values, has := r.URL.Query()["spec_version"]
+	if !has {
+		return cbom.CycloneDXSpecVersion, true
+	}
+	if len(values) != 1 || !cbom.SupportedExportVersion(values[0]) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Choose one CycloneDX spec_version, 1.6 or 1.7."))
+		return "", false
+	}
+	return values[0], true
 }
 
 func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
 		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	version, ok := a.exportSpec(w, r)
+	if !ok {
 		return
 	}
 	if a.cbom == nil {
@@ -91,9 +108,14 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	assets := make([]cbom.CycloneDXAsset, 0, len(inventory.Items))
+	readCertificates := a.canReadCBOMCertificates(r, tenantID)
 	for _, item := range inventory.Items {
+		supplier := item.supplier
+		if supplier != nil && supplier.Certificate != nil && !readCertificates {
+			supplier = nil
+		}
 		assets = append(assets, cbom.CycloneDXAsset{
-			ID: item.ID, Kind: item.Kind, Location: item.Location, Algorithm: item.Algorithm, KeyBits: item.KeyBits,
+			ID: item.ID, Supplier: supplier, Kind: item.Kind, Location: item.Location, Algorithm: item.Algorithm, KeyBits: item.KeyBits,
 			Protocol: item.Protocol, Cipher: item.Cipher, Library: item.Library, CertificateFingerprint: item.CertificateFingerprint,
 			Strength: item.Strength, QuantumVulnerable: item.QuantumVulnerable, OutOfPolicy: item.OutOfPolicy,
 			Reasons: item.Reasons, MigrationTarget: item.MigrationTarget,
@@ -101,7 +123,7 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	inventoryTruncated := false
-	if a.canReadCBOMCertificates(r, tenantID) {
+	if readCertificates {
 		keys, more, err := a.store.CBOMCertificateKeysPage(r.Context(), tenantID, "", store.MaxCBOMExportFindingsPerKind)
 		if err != nil {
 			a.writeError(w, err)
@@ -136,7 +158,7 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 		extra.CutAt["inventory_certificate_records"] = store.MaxCBOMExportFindingsPerKind
 	}
 	document := cbom.CycloneDXWith(assets, extra, cbom.CycloneDXMeta{
-		SerialUUID: gouuid.NewString(), GeneratedAt: time.Now().UTC(), ToolVersion: buildinfo.Version(),
+		SpecVersion: version, SerialUUID: gouuid.NewString(), GeneratedAt: time.Now().UTC(), ToolVersion: buildinfo.Version(),
 	})
 	a.writeSignedCBOM(w, document)
 }
@@ -158,7 +180,7 @@ func (a *API) writeSignedCBOM(w http.ResponseWriter, document cbom.CycloneDXBOM)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, cbomCycloneDXExportResponse{
-		SpecVersion: cbom.CycloneDXSpecVersion, Components: len(document.Components), BOM: bom,
+		SpecVersion: document.SpecVersion, Components: len(document.Components), BOM: bom,
 		BOMSHA256: "sha256:" + crypto.SHA256Hex(bom), SignedBOM: signed, PublicJWKS: json.RawMessage(jwks),
 	})
 }

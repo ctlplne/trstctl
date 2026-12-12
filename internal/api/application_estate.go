@@ -55,6 +55,13 @@ func (a *API) applicationSnapshot(w http.ResponseWriter, r *http.Request, export
 		a.writeError(w, errStatus(http.StatusForbidden, "Application inventory requires identity, owner, certificate, connector and risk read access."))
 		return
 	}
+	var version string
+	if export {
+		version, ok = a.exportSpec(w, r)
+		if !ok {
+			return
+		}
+	}
 	var cat cbom.ApplicationCatalog
 	out := applicationEstate{TenantID: tenantID, Identities: []estateIdentity{}}
 	q := r.URL.Query()
@@ -164,7 +171,7 @@ func (a *API) applicationSnapshot(w http.ResponseWriter, r *http.Request, export
 		if history.Predecessor != nil {
 			proof.Previous = &cbom.ReviewedScope{Review: *history.Predecessor, Catalog: previous}
 		}
-		doc, err := bill.CoverageDocument(cbom.CycloneDXMeta{SerialUUID: gouuid.NewString(), GeneratedAt: out.AsOf, ToolVersion: buildinfo.Version()}, proof)
+		doc, err := bill.CoverageDocument(cbom.CycloneDXMeta{SpecVersion: version, SerialUUID: gouuid.NewString(), GeneratedAt: out.AsOf, ToolVersion: buildinfo.Version()}, proof)
 		if err != nil {
 			a.writeError(w, err)
 			return

@@ -439,11 +439,21 @@ optional native OpenSSL fallback is restricted to authorized literal IP
 addresses because the native executable cannot enforce a DNS dial hook;
 hostnames use the guarded Go probe.
 
-The same inventory exports as a CycloneDX 1.6 CBOM that scanners and agencies can
-ingest: `GET /api/v1/cbom/export/cyclonedx` (`risk:read`), `trstctl-cli cbom
-export-cyclonedx`, or **Download CycloneDX CBOM** under the crypto inventory in Posture.
-Each inventory asset is one `cryptographic-asset` component whose `bom-ref` is the
-asset ID: a certificate key as an algorithm (for example `RSA-2048` with its parameter
+Use **Download CycloneDX CBOM** in Posture to share the inventory with
+another tool. The same inventory exports as a CycloneDX 1.6 CBOM by default.
+Choose 1.7 to include native certificate serial numbers and links to multiple
+keys. The version selector also applies to a single identity and a reviewed
+application. Keep the input file if you need to reproduce a supplier report.
+
+Use `GET /api/v1/cbom/export/cyclonedx` with `risk:read`. Set
+`?spec_version=1.7` or run `trstctl-cli cbom export-cyclonedx --spec-version 1.7`.
+The same option works on `cbom export-application` and `identities application cbom`.
+Only a single value of `1.6` or `1.7` is accepted. The offline verifier checks
+that the envelope version agrees with the signed document.
+
+The component's `bom-ref` is the inventory asset ID. A library is a
+`library` component. A `cryptographic-asset` component can describe
+a certificate key as an algorithm (for example `RSA-2048` with its parameter
 set, or `ECDSA-P256` with its curve, the OID, and the classical and NIST quantum
 security levels where they are known), a TLS endpoint or declared host protocol as a
 protocol with its version, and a declared cipher as a TLS cipher suite. Each carries
@@ -451,15 +461,13 @@ where it was observed (`evidence.occurrences`) and the inventory's classificatio
 `trstctl:` properties. The document states its coverage in its metadata, marks its
 composition `incomplete` (it lists what trstctl observed, never the whole estate), and
 claims no compliance: choosing an algorithm does not make a deployment compliant.
-The console's test suite checks every export shape against the official CycloneDX 1.6
-schemas with an independent validator, the schema's IRI references and
-internationalized email addresses included (Q3-L3); a format the validator does not
-know fails the check rather than passing it.
+The console tests validate representative exports against the official
+CycloneDX 1.6 and 1.7 schemas. Unknown validation formats fail the check.
 
 Beside the inventory's assets the export carries what trstctl knows about them and what
 agents report (Q3-L2). Each certificate the certificate inventory holds for an inventory
 certificate key is a `certificate` component (subject, issuer, validity, format X.509)
-whose `subjectPublicKeyRef` is that key's component. Each key a host agent found in a
+whose `subjectPublicKeyRef` in 1.6 or `relatedCryptographicAssets` in 1.7 points to the key. Each key a host agent found in a
 keystore or key file is `related-crypto-material` — a `private-key` with its size and
 container format (PKCS12, JKS, PEM), or `secret-key` for a store of secret keys only —
 and never carries key bytes. Each crypto library a host agent identified is a `library`
@@ -502,6 +510,38 @@ verified public keys at locations of the form `certificate-inventory/<record ID>
 It examines up to 10,000 inventory records and declares the cutoff when more exist.
 
 #### Importing CBOMs from vendors, code and images
+
+Check what will change before you upload a supplier file. This command
+reads the file locally and writes nothing to the inventory.
+
+```sh
+trstctl-cli cbom inspect-import --source vendor:payments -f payments.cdx.json
+```
+
+The console receipt and the CLI show the report version, the SHA-256 digest
+of the original JSON excluding surrounding whitespace, and paths to fields or
+groups the inventory transforms or omits. The CLI shows 100 entries at a
+time. If the response includes `review.next_offset`, repeat the command with
+`--offset` and that value. Check the digest matches on every page. The importer
+does not verify the supplier's signature or validate the whole file against
+a JSON schema. Verify its origin separately.
+
+The review distinguishes document identifiers, classified values, evidence
+locations, rewritten relationships, supplier fingerprints, unrecognized
+components and fields kept only in the original. For a newly imported file,
+the signed inventory labels its source and input digest. It resolves links
+within that source and document. If one component has several occurrences,
+links target its first exported asset in ID order. The
+`trstctl:links_not_exported` property counts missing targets and native key
+links the output version cannot represent. A report predating these records
+cannot recover them from the inventory alone. Keep the original to compare
+the full file, including vendor extensions and duplicate locations.
+
+The importer accepts the version labels 1.4 through 1.7. The older formats
+support library observations. Native cryptographic assets were introduced
+in 1.6. Each supplier observation carries at most 4,096 local links and
+64 KiB of selected public data, with a 32 MiB total for these records.
+The preview and the server reject oversized inputs before recording them.
 
 `POST /api/v1/cbom/imports?source=<source>` (`discovery:write`, `trstctl-cli cbom import
 --source <source> -f bom.cdx.json`) takes a CycloneDX 1.4–1.7 CBOM into the same inventory.
@@ -551,9 +591,13 @@ Discovery coverage counts imports: `vendor-embedded-crypto`, `source-code-crypto
 `container-image-crypto` are observed while an import of that kind is recent (90 days for
 a vendor's CBOM, which describes a release; the ordinary window for code and images).
 
-A certificate component that names its SHA-256 fingerprint — in its `hashes` (CycloneDX
-1.6) or in its certificate properties' `fingerprint` (1.7) — also enters the certificate
-inventory (`GET /api/v1/certificates`) with the subject, issuer, serial number, key
+The importer prefers the full certificate SHA-256 in the component's
+`hashes`. A 1.7 `certificateProperties.fingerprint` describes the certificate
+without its signature. When only that value is present, it remains a supplier
+observation and never becomes a full certificate hash on export. The 1.7
+export preserves both values separately. Access to the certificate fields
+requires `certs:read`. A supplier certificate with either identifier also
+enters the certificate inventory (`GET /api/v1/certificates`) with the subject, issuer, serial number, key
 algorithm and validity the BOM states, source `cbom:<source>`, and no certificate bytes
 (X6-L6). The inventory's expiry queries (`trstctl-cli certificates list --expiring-before`,
 `certificates health`) and reports then see a vendor's certificates. A fingerprint the

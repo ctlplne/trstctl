@@ -1,0 +1,21 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.4.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.4",
+  "serialNumber": "urn:uuid:5db90160-66e5-4221-b36b-131202b75a55",
+  "version": 1,
+  "components": [
+    {
+      "bom-ref": "lib1",
+      "type": "library",
+      "name": "OpenSSL",
+      "version": "3.0.13",
+      "properties": [
+        {
+          "name": "vendor:support",
+          "value": "lab"
+        }
+      ]
+    }
+  ]
+}

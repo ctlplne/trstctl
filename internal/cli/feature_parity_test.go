@@ -490,8 +490,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["cbom trace-application"] {
 		t.Fatal("missing offline source and runtime evidence command")
 	}
-	if len(out) != 950 {
-		t.Fatalf("CLI commands = %d, want 950", len(out))
+	if !out["cbom inspect-import"] {
+		t.Fatal("missing offline CBOM import preview")
+	}
+	if len(out) != 951 {
+		t.Fatalf("CLI commands = %d, want 951", len(out))
 	}
 	return out
 }

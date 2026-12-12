@@ -17,6 +17,7 @@ import (
 
 // CryptoAsset is one classified cryptographic observation in the CBOM (F52).
 type CryptoAsset struct {
+	Supplier               *CBOMSupplierObservation
 	CertificateFingerprint string
 	ID                     string
 	TenantID               string
@@ -87,17 +88,17 @@ func (s *Store) UpsertCryptoAsset(ctx context.Context, a CryptoAsset) (CryptoAss
 			`INSERT INTO crypto_assets
 			        (id, tenant_id, signature, kind, location, algorithm, key_bits, protocol, cipher,
 			         library, strength, quantum_vulnerable, out_of_policy, reasons, certificate_fingerprint,
-			         config_source, product_version)
-			 VALUES ($14, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17)
+			         config_source, product_version, supplier_observation)
+			 VALUES ($14, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18)
 			 ON CONFLICT (tenant_id, signature) DO UPDATE
 			    SET key_bits = EXCLUDED.key_bits, library = EXCLUDED.library, strength = EXCLUDED.strength,
 			        quantum_vulnerable = EXCLUDED.quantum_vulnerable, out_of_policy = EXCLUDED.out_of_policy,
 			        reasons = EXCLUDED.reasons, is_active = true, certificate_fingerprint = EXCLUDED.certificate_fingerprint,
-			        config_source = EXCLUDED.config_source, product_version = EXCLUDED.product_version
+			        config_source = EXCLUDED.config_source, product_version = EXCLUDED.product_version, supplier_observation = EXCLUDED.supplier_observation
 			 RETURNING id::text, created_at`,
 			a.TenantID, signature, a.Kind, a.Location, a.Algorithm, a.KeyBits, a.Protocol, a.Cipher,
 			a.Library, a.Strength, a.QuantumVulnerable, a.OutOfPolicy, reasons, a.ID, a.CertificateFingerprint,
-			a.ConfigSource, a.ProductVersion).
+			a.ConfigSource, a.ProductVersion, a.Supplier).
 			Scan(&a.ID, &a.CreatedAt)
 	})
 	return a, err
@@ -136,11 +137,11 @@ func (s *Store) ApplyCryptoAssetObservedTx(ctx context.Context, tx pgx.Tx, a Cry
 		        protocol = $8, cipher = $9, library = $10, strength = $11,
 		        quantum_vulnerable = $12, out_of_policy = $13, reasons = $14,
 		        event_sequence = $15, is_active = true, certificate_fingerprint = $16,
-		        import_source = $17, config_source = $18, product_version = $19
+		        import_source = $17, config_source = $18, product_version = $19, supplier_observation = $20
 		  WHERE tenant_id = $1 AND id = $2 AND event_sequence <= $15`,
 		a.TenantID, a.ID, signature, a.Kind, a.Location, a.Algorithm, a.KeyBits,
 		a.Protocol, a.Cipher, a.Library, a.Strength, a.QuantumVulnerable, a.OutOfPolicy,
-		reasons, sequence, a.CertificateFingerprint, a.ImportSource, a.ConfigSource, a.ProductVersion)
+		reasons, sequence, a.CertificateFingerprint, a.ImportSource, a.ConfigSource, a.ProductVersion, a.Supplier)
 	if err != nil {
 		return err
 	}
@@ -165,17 +166,17 @@ func (s *Store) ApplyCryptoAssetObservedTx(ctx context.Context, tx pgx.Tx, a Cry
 		`INSERT INTO crypto_assets
 		        (id, tenant_id, signature, kind, location, algorithm, key_bits, protocol, cipher,
 		         library, strength, quantum_vulnerable, out_of_policy, reasons, created_at,
-		         event_sequence, is_active, certificate_fingerprint, import_source, config_source, product_version)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, true, $17, $18, $19, $20)
+		         event_sequence, is_active, certificate_fingerprint, import_source, config_source, product_version, supplier_observation)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, true, $17, $18, $19, $20, $21)
 		 ON CONFLICT (tenant_id, signature) DO UPDATE
 		    SET key_bits = EXCLUDED.key_bits, library = EXCLUDED.library, strength = EXCLUDED.strength,
 		        quantum_vulnerable = EXCLUDED.quantum_vulnerable, out_of_policy = EXCLUDED.out_of_policy,
 		        reasons = EXCLUDED.reasons, event_sequence = EXCLUDED.event_sequence, is_active = true, certificate_fingerprint = EXCLUDED.certificate_fingerprint,
-		        import_source = EXCLUDED.import_source, config_source = EXCLUDED.config_source, product_version = EXCLUDED.product_version
+		        import_source = EXCLUDED.import_source, config_source = EXCLUDED.config_source, product_version = EXCLUDED.product_version, supplier_observation = EXCLUDED.supplier_observation
 		  WHERE EXCLUDED.event_sequence >= crypto_assets.event_sequence`,
 		a.ID, a.TenantID, signature, a.Kind, a.Location, a.Algorithm, a.KeyBits, a.Protocol, a.Cipher,
 		a.Library, a.Strength, a.QuantumVulnerable, a.OutOfPolicy, reasons, observedAt, sequence, a.CertificateFingerprint, a.ImportSource,
-		a.ConfigSource, a.ProductVersion)
+		a.ConfigSource, a.ProductVersion, a.Supplier)
 	return err
 }
 
@@ -418,10 +419,10 @@ func (s *Store) replaceCryptoAssetTx(ctx context.Context, tx pgx.Tx, a CryptoAss
 		    SET signature = $3, kind = $4, location = $5, algorithm = $6, key_bits = $7,
 		        protocol = $8, cipher = $9, library = $10, strength = $11,
 		        quantum_vulnerable = $12, out_of_policy = $13, reasons = $14,
-		        event_sequence = $15, is_active = true, certificate_fingerprint = $16
+		        event_sequence = $15, is_active = true, certificate_fingerprint = $16, supplier_observation = $17
 		  WHERE tenant_id = $1 AND id = $2`,
 		a.TenantID, a.ID, signature, a.Kind, a.Location, a.Algorithm, a.KeyBits,
-		a.Protocol, a.Cipher, a.Library, a.Strength, a.QuantumVulnerable, a.OutOfPolicy, reasons, sequence, a.CertificateFingerprint)
+		a.Protocol, a.Cipher, a.Library, a.Strength, a.QuantumVulnerable, a.OutOfPolicy, reasons, sequence, a.CertificateFingerprint, a.Supplier)
 	if err != nil {
 		return err
 	}
@@ -448,7 +449,7 @@ func (s *Store) ListCryptoAssets(ctx context.Context, tenantID string) ([]Crypto
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, kind, location, algorithm, key_bits, protocol, cipher,
 			        library, strength, quantum_vulnerable, out_of_policy, reasons, created_at, certificate_fingerprint,
-			        config_source, product_version
+			        config_source, product_version, supplier_observation
 			   FROM crypto_assets WHERE tenant_id = $1 AND is_active ORDER BY location, algorithm, protocol, cipher`, tenantID)
 		if err != nil {
 			return err
@@ -458,7 +459,7 @@ func (s *Store) ListCryptoAssets(ctx context.Context, tenantID string) ([]Crypto
 			var a CryptoAsset
 			if err := rows.Scan(&a.ID, &a.TenantID, &a.Kind, &a.Location, &a.Algorithm, &a.KeyBits,
 				&a.Protocol, &a.Cipher, &a.Library, &a.Strength, &a.QuantumVulnerable, &a.OutOfPolicy,
-				&a.Reasons, &a.CreatedAt, &a.CertificateFingerprint, &a.ConfigSource, &a.ProductVersion); err != nil {
+				&a.Reasons, &a.CreatedAt, &a.CertificateFingerprint, &a.ConfigSource, &a.ProductVersion, &a.Supplier); err != nil {
 				return err
 			}
 			out = append(out, a)

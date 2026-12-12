@@ -2898,7 +2898,7 @@ export interface CBOMCycloneDXExport {
   components: number;
   public_jwks: Record<string, unknown>;
   signed_bom: string;
-  spec_version: "1.6";
+  spec_version: "1.6" | "1.7";
 }
 
 export interface CBOMImport {
@@ -2908,6 +2908,7 @@ export interface CBOMImport {
   findings: number;
   replayed: boolean;
   retired_asset_ids?: string[];
+  review?: { changes: ({ path: string; reason: "classified" | "document_identity" | "location" | "no_finding" | "not_stored" | "relationship" | "supplier_fingerprint" })[]; input_sha256: string; next_offset?: number; spec_version: "1.4" | "1.5" | "1.6" | "1.7"; total: number };
   run_id: string;
   serial_number?: string;
   source: string;

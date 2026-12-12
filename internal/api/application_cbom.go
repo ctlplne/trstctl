@@ -41,6 +41,10 @@ func (a *API) exportApplicationCBOM(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	version, ok := a.exportSpec(w, r)
+	if !ok {
+		return
+	}
 	principal, err := a.principal(r)
 	if err != nil {
 		a.writeProblem(w, problemUnauthorized())
@@ -164,7 +168,7 @@ func (a *API) exportApplicationCBOM(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	document, err := bill.Document(cbom.CycloneDXMeta{SerialUUID: gouuid.NewString(), GeneratedAt: e.GeneratedAt, ToolVersion: buildinfo.Version()}, identity.ID, raw)
+	document, err := bill.Document(cbom.CycloneDXMeta{SpecVersion: version, SerialUUID: gouuid.NewString(), GeneratedAt: e.GeneratedAt, ToolVersion: buildinfo.Version()}, identity.ID, raw)
 	if err != nil {
 		a.writeError(w, err)
 		return

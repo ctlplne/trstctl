@@ -98,7 +98,7 @@ func checkApplicationProof(export, catalog, before []byte, keys *jose.JWKSet, no
 		return out, err
 	}
 	var bill cbom.CycloneDXBOM
-	if json.Unmarshal(doc, &bill) != nil || bill.BOMFormat != "CycloneDX" || bill.SpecVersion != cbom.CycloneDXSpecVersion {
+	if json.Unmarshal(doc, &bill) != nil || bill.BOMFormat != "CycloneDX" || !cbom.SupportedExportVersion(bill.SpecVersion) {
 		return out, errors.New("expected a signed CycloneDX application coverage document")
 	}
 	var applications, records []string

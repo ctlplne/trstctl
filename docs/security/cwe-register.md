@@ -1551,10 +1551,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8709` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8726` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8739` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8774` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8710` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8727` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8740` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8775` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -3142,8 +3142,8 @@ not this file.
 | `internal/cli/cbom_evidence_pair.go:172` | operator-selected application evidence archive (CWE-22) |
 | `internal/cli/cbom_evidence_pair.go:213` | new operator-named evidence archive, exclusive creation (CWE-22) |
 | `internal/cli/cbom_scan_test.go:78` | the test's own temp file (CWE-22) |
-| `internal/cli/cbom_verify.go:145` | operator-named local file (CWE-22) |
-| `internal/cli/cbom_verify_test.go:61` | a file this test wrote under t.TempDir (CWE-22) |
+| `internal/cli/cbom_verify.go:154` | operator-named local file (CWE-22) |
+| `internal/cli/cbom_verify_test.go:66` | a file this test wrote under t.TempDir (CWE-22) |
 | `internal/cli/certificate_key_attestation.go:75` | operator-named local file (CWE-22) |
 | `internal/cli/certificate_key_attestation.go:85` | operator-named local file (CWE-22) |
 | `internal/cli/certificate_key_attestation.go:91` | operator-named local file (CWE-22) |
@@ -3155,8 +3155,8 @@ not this file.
 | `internal/cli/ci_templates_test.go:111` | test reads the repo's own shipped templates (CWE-22) |
 | `internal/cli/ci_templates_test.go:161` | test reads the repo's own shipped template (CWE-22) |
 | `internal/cli/cli.go:106` | the operator names their own token file (CWE-22) |
-| `internal/cli/cli.go:419` | the operator explicitly names the public trust-bundle path (CWE-22) |
-| `internal/cli/cli.go:882` | operator-passed local file argument on their own command line (CWE-22) |
+| `internal/cli/cli.go:426` | the operator explicitly names the public trust-bundle path (CWE-22) |
+| `internal/cli/cli.go:889` | operator-passed local file argument on their own command line (CWE-22) |
 | `internal/cli/cli_test.go:2217` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/cli/doctor/doctor_test.go:98` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/doctor/probes_objectstore_test.go:50` | test reads its own tempdir receipt (CWE-22) |
@@ -3929,7 +3929,7 @@ not this file.
 | `cmd/trstctl-agent/rotation_schedule_test.go:88` | jitter spread (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:105` | jitter spread (CWE-338) |
 | `internal/agent/k8s/informer.go:269` | reconnect jitter, not a security decision (CWE-338) |
-| `internal/cli/cli.go:897` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
+| `internal/cli/cli.go:904` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
 | `internal/crypto/scep_property_test.go:176` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/scep_property_test.go:215` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/sshkeys/property_test.go:100` | deterministic property-test stream, not security randomness (CWE-338) |

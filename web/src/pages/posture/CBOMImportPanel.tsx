@@ -9,6 +9,39 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CBOMImport, type CBOMInventory } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 
+const reasons = {
+  classified: "posture.cbom.import.classified",
+  document_identity: "posture.cbom.import.documentIdentity",
+  location: "posture.cbom.import.location",
+  no_finding: "posture.cbom.import.noFinding",
+  not_stored: "posture.cbom.import.notStored",
+  relationship: "posture.cbom.import.relationship",
+  supplier_fingerprint: "posture.cbom.import.supplierFingerprint",
+} as const;
+
+function ImportReview({ review, source }: { review: NonNullable<CBOMImport["review"]>; source: string }) {
+  const { t } = useTranslation();
+  return (
+    <details className="grid gap-2 rounded-panel border border-border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">{t("posture.cbom.import.summary", { version: review.spec_version, count: review.total })}</summary>
+      <p className="mt-2 max-w-3xl">{t("posture.cbom.import.reviewHelp")}</p>
+      <p className="mt-2 text-muted-foreground">{t("posture.cbom.import.inputDigest")}</p>
+      <code className="wrap-anywhere">{review.input_sha256}</code>
+      <dl className="mt-3 grid max-h-80 gap-2 overflow-auto">
+        {review.changes.map((entry) => (
+          <div key={entry.path} className="grid gap-1 border-t border-border pt-2 md:grid-cols-2">
+            <dt className="wrap-anywhere">
+              <code>{entry.path}</code>
+            </dt>
+            <dd>{t(reasons[entry.reason])}</dd>
+          </div>
+        ))}
+      </dl>
+      {review.next_offset ? <p className="mt-3 wrap-anywhere">{t("posture.cbom.import.reviewMore", { source, offset: review.next_offset })}</p> : null}
+    </details>
+  );
+}
+
 const sourceKinds = ["vendor", "source", "image"] as const;
 
 // The file's text exactly as chosen.
@@ -146,6 +179,7 @@ export function CBOMImportPanel({ onImported }: { onImported: (result: CBOMImpor
           ) : null}
         </div>
       ) : null}
+      {result?.review ? <ImportReview source={result.source} review={result.review} /> : null}
     </section>
   );
 }

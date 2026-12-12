@@ -1,0 +1,96 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:5db90160-66e5-4221-b36b-131202b75a55",
+  "version": 1,
+  "components": [
+    {
+      "bom-ref": "lib1",
+      "type": "library",
+      "name": "OpenSSL",
+      "version": "3.0.13",
+      "properties": [
+        {
+          "name": "vendor:support",
+          "value": "lab"
+        }
+      ]
+    },
+    {
+      "bom-ref": "alg",
+      "type": "cryptographic-asset",
+      "name": "RSA",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "pke",
+          "parameterSetIdentifier": "2048"
+        }
+      }
+    },
+    {
+      "bom-ref": "key",
+      "type": "cryptographic-asset",
+      "name": "Payment verification key",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "size": 2048,
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "alg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "leaf",
+      "type": "cryptographic-asset",
+      "name": "Payments",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        }
+      ],
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "serialNumber": "0291",
+          "subjectName": "CN=payments.example",
+          "issuerName": "CN=Example",
+          "notValidAfter": "2030-03-01T00:00:00Z",
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+          },
+          "relatedCryptographicAssets": [
+            {
+              "type": "publicKey",
+              "ref": "key"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "lib1",
+      "provides": [
+        "alg"
+      ]
+    },
+    {
+      "ref": "leaf",
+      "dependsOn": [
+        "lib1"
+      ]
+    }
+  ]
+}

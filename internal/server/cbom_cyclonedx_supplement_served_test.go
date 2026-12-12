@@ -242,4 +242,9 @@ func TestServedCBOMCycloneDXExportCarriesCertificatesHostKeysLibrariesAndObserva
 		}
 	}
 	checkServedCycloneDXFixture(t, export.BOM)
+	code, pin := secretsReq(t, h, http.MethodGet, "/api/v1/audit/verification-keys", tok, nil)
+	if code != 200 {
+		t.Fatalf("key lookup HTTP %d", code)
+	}
+	servedCycloneDX17(t, h, tok, "/api/v1/cbom/export/cyclonedx", pin, 1)
 }

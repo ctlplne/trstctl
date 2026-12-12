@@ -6,7 +6,7 @@ import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
 
 // Q3: the CycloneDX CBOM export is checked by an independent validator (ajv)
-// against the official CycloneDX 1.6 JSON schemas, not by trstctl's own code.
+// against the official CycloneDX 1.6 and 1.7 JSON schemas, not by trstctl's own code.
 // The Go encoder test writes the golden; the served export test captures what
 // the API serves (Q3-L4) and fails when the served shape drifts from it.
 const testdata = resolve(process.cwd(), "../internal/cbom/testdata");
@@ -57,20 +57,50 @@ function validator() {
   return ajv.compile(load("cyclonedx/bom-1.6.schema.json"));
 }
 
+function validator17() {
+  const ajv = strictAjv();
+  for (const schema of ["spdx", "jsf-0.82", "cryptography-defs"]) ajv.addSchema(load("cyclonedx/v17/" + schema + ".schema.json"));
+  return ajv.compile(load("cyclonedx/v17/bom-1.7.schema.json"));
+}
+
+describe("CycloneDX exchange", () => {
+  it.each(["cyclonedx-export-1.7.golden.json", "cyclonedx/producer-1.7.json"])("validates %s including native certificate links", (name) => {
+    const validate = validator17();
+    const bom = load(name);
+    expect(bom.specVersion).toBe("1.7");
+    const valid = validate(bom);
+    expect(validate.errors ?? []).toEqual([]);
+    expect(valid).toBe(true);
+    const components = bom.components as Array<{
+      cryptoProperties?: { certificateProperties?: { relatedCryptographicAssets: Array<{ ref: unknown }> } };
+    }>;
+    const certificate = components.find((component) => component.cryptoProperties?.certificateProperties)?.cryptoProperties?.certificateProperties;
+    if (!certificate) throw new Error("Expected a certificate with a public key link");
+    expect(certificate.relatedCryptographicAssets.length).toBeGreaterThan(0);
+    expect(validator()({ ...bom, specVersion: "1.6" })).toBe(false);
+    certificate.relatedCryptographicAssets[0].ref = 42;
+    expect(validate(bom)).toBe(false);
+    expect(validate.errors?.some((issue) => issue.dataPath.includes("relatedCryptographicAssets"))).toBe(true);
+  });
+});
+
 describe("CycloneDX 1.6 CBOM export", () => {
   // Q3-L2: the supplement golden carries certificates, host keys, libraries
   // and observed handshakes beside the inventory's assets.
-  it.each(["cyclonedx-export.golden.json", "cyclonedx-export-supplement.golden.json", "cyclonedx-served-export.json", "cyclonedx-export-signed.golden.json"])(
-    "%s validates against the official CycloneDX 1.6 schema",
-    (name) => {
-      const validate = validator();
-      const bom = load(name);
-      const valid = validate(bom);
-      expect(validate.errors ?? []).toEqual([]);
-      expect(valid).toBe(true);
-      expect(bom.specVersion).toBe("1.6");
-    },
-  );
+  it.each([
+    "cyclonedx/producer-1.6.json",
+    "cyclonedx-export.golden.json",
+    "cyclonedx-export-supplement.golden.json",
+    "cyclonedx-served-export.json",
+    "cyclonedx-export-signed.golden.json",
+  ])("%s validates against the official CycloneDX 1.6 schema", (name) => {
+    const validate = validator();
+    const bom = load(name);
+    const valid = validate(bom);
+    expect(validate.errors ?? []).toEqual([]);
+    expect(valid).toBe(true);
+    expect(bom.specVersion).toBe("1.6");
+  });
 
   it("rejects a document the schema forbids, so the check is live", () => {
     const validate = validator();

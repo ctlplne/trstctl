@@ -148,7 +148,11 @@ describe("certificate application view (A244)", () => {
         unknown: ["approvals_unavailable"],
       };
       return {
-        bom: { metadata: { properties: [{ name: "trstctl:application:evidence:v1", value: JSON.stringify(evidence) }] } },
+        bom: {
+          bomFormat: "CycloneDX",
+          specVersion: "1.6",
+          metadata: { properties: [{ name: "trstctl:application:evidence:v1", value: JSON.stringify(evidence) }] },
+        },
         signed_bom: "test-envelope",
         spec_version: "1.6" as const,
         components: 4,
@@ -167,6 +171,14 @@ describe("certificate application view (A244)", () => {
       expect(screen.getByRole("button", { name: "Download signed export" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Refresh application CBOM" }));
       expect(await screen.findByRole("alert")).toHaveTextContent(/Could not load a signed CBOM/);
+      expect(screen.queryByRole("button", { name: "Download signed export" })).toBeNull();
+      const fresh = makeExport(view.identity.id);
+      exporter.mockResolvedValueOnce({ ...fresh, spec_version: "1.7", bom: { ...fresh.bom, specVersion: "1.7" } });
+      await user.selectOptions(screen.getByLabelText("CycloneDX version"), "1.7");
+      await user.click(screen.getByRole("button", { name: "Generate application CBOM" }));
+      expect(exporter).toHaveBeenLastCalledWith(view.identity.id, "1.7");
+      expect(await screen.findByRole("button", { name: "Download signed export" })).toBeInTheDocument();
+      await user.selectOptions(screen.getByLabelText("CycloneDX version"), "1.6");
       expect(screen.queryByRole("button", { name: "Download signed export" })).toBeNull();
     } finally {
       exporter.mockRestore();

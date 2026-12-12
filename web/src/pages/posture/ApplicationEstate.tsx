@@ -1,5 +1,7 @@
 import { useId, useState } from "react";
 import { Link } from "react-router-dom";
+import { CycloneDXVersionField, type CycloneDXVersion } from "@/components/CycloneDXVersionField";
+import { matchesCycloneDXVersion } from "@/lib/cyclonedxVersion";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -78,15 +80,13 @@ function download(result: ApplicationEstate | CBOMCycloneDXExport) {
 
 // Match the returned snapshot to the selected review. The offline verifier
 // checks the signatures using an audit key the operator already trusts.
-function reportSummary(doc: CBOMCycloneDXExport, data: ApplicationEstate, review: ApplicationCatalogReview) {
+function reportSummary(doc: CBOMCycloneDXExport, data: ApplicationEstate, review: ApplicationCatalogReview, version: CycloneDXVersion) {
   const metadata = doc.bom.metadata as { properties?: Array<{ name: string; value: string }> } | undefined;
   const signature = doc.bom.signature as { value?: string } | undefined;
   const apps = metadata?.properties?.filter((p) => p.name === "trstctl:application:application_id");
   const proofs = metadata?.properties?.filter((p) => p.name === "trstctl:application:coverage:v1");
   if (
-    doc.spec_version !== "1.6" ||
-    doc.bom.bomFormat !== "CycloneDX" ||
-    doc.bom.specVersion !== "1.6" ||
+    !matchesCycloneDXVersion(doc, version) ||
     !doc.signed_bom ||
     !signature?.value ||
     apps?.length !== 1 ||
@@ -126,20 +126,32 @@ function reportSummary(doc: CBOMCycloneDXExport, data: ApplicationEstate, review
 function SignedCoverage({ data, review }: { data: ApplicationEstate; review: ApplicationCatalogReview }) {
   const { t, formatDateTime } = useTranslation();
   const id = useId();
+  const [version, setVersion] = useState<CycloneDXVersion>("1.6");
   const [asked, setAsked] = useState(false);
   const report = useApiQuery(
-    ["application-coverage-export", id, data.tenant_id, data.application_id, review.review_id],
+    ["application-coverage-export", id, data.tenant_id, data.application_id, review.review_id, version],
     async ({ signal }) => {
-      const doc = await api.exportApplicationCoverage(data.application_id, review.review_id, signal);
-      return { doc, ...reportSummary(doc, data, review) };
+      const doc =
+        version === "1.6"
+          ? await api.exportApplicationCoverage(data.application_id, review.review_id, signal)
+          : await api.exportApplicationCoverage(data.application_id, review.review_id, signal, version);
+      return { doc, ...reportSummary(doc, data, review, version) };
     },
     { enabled: asked, gcTime: 0, retry: false },
   );
-  const failed = report.error !== null;
-  const ready = failed || report.fetching ? undefined : report.data;
+  const failed = asked && report.error !== null;
+  const ready = !asked || failed || report.fetching ? undefined : report.data;
   return (
     <div className="grid gap-2 border-t border-border pt-3">
       <p className="max-w-3xl text-caption text-muted-foreground">{t("posture.estate.proofGuide")}</p>
+      <CycloneDXVersionField
+        value={version}
+        disabled={report.fetching}
+        onChange={(next) => {
+          setVersion(next);
+          setAsked(false);
+        }}
+      />
       {report.fetching ? (
         <p role="status">{t("posture.estate.waiting")}</p>
       ) : failed ? (

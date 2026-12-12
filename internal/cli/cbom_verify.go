@@ -124,8 +124,9 @@ func verifyCBOMCycloneDXExport(exportPath string, keys *jose.JWKSet) ([]byte, er
 
 func verifyCBOMExportBytes(raw []byte, keys *jose.JWKSet) ([]byte, error) {
 	var export struct {
-		BOM       json.RawMessage `json:"bom"`
-		SignedBOM string          `json:"signed_bom"`
+		SpecVersion string          `json:"spec_version"`
+		BOM         json.RawMessage `json:"bom"`
+		SignedBOM   string          `json:"signed_bom"`
 	}
 	if err := json.Unmarshal(raw, &export); err != nil || export.SignedBOM == "" || len(export.BOM) == 0 {
 		return nil, errors.New("the export has no bom and signed_bom; save the whole 'cbom export-cyclonedx' response")
@@ -137,6 +138,14 @@ func verifyCBOMExportBytes(raw []byte, keys *jose.JWKSet) ([]byte, error) {
 	var signedDoc, exportDoc any
 	if json.Unmarshal(signed, &signedDoc) != nil || json.Unmarshal(export.BOM, &exportDoc) != nil || !reflect.DeepEqual(signedDoc, exportDoc) {
 		return nil, errors.New("the export's bom is not the document the signature covers")
+	}
+	if export.SpecVersion != "" {
+		var header struct {
+			SpecVersion string `json:"specVersion"`
+		}
+		if json.Unmarshal(signed, &header) != nil || header.SpecVersion != export.SpecVersion {
+			return nil, errors.New("the export version disagrees with the signed BOM")
+		}
 	}
 	return signed, nil
 }

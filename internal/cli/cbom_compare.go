@@ -117,8 +117,8 @@ func readApplicationEvidence(doc []byte) (cbom.ApplicationReading, error) {
 	if err := json.Unmarshal(doc, &bill); err != nil {
 		return reading, err
 	}
-	if bill.BOMFormat != "CycloneDX" || bill.SpecVersion != cbom.CycloneDXSpecVersion {
-		return reading, errors.New("expected a CycloneDX 1.6 application export")
+	if bill.BOMFormat != "CycloneDX" || !cbom.SupportedExportVersion(bill.SpecVersion) {
+		return reading, errors.New("expected a CycloneDX 1.6 or 1.7 application export")
 	}
 	var ids, evidence []string
 	for _, p := range bill.Metadata.Properties {

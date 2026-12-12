@@ -12,6 +12,8 @@
 // boundary (certinfo, tlsprobe) and hand this layer crypto-free facts.
 package cbom
 
+import "trstctl.com/trstctl/internal/store"
+
 // AssetKind classifies what kind of cryptographic asset a finding describes.
 type AssetKind string
 
@@ -45,15 +47,16 @@ const (
 // Finding is one observed cryptographic usage. Exactly one of the crypto facts
 // — Protocol, Cipher, or Algorithm — drives its classification.
 type Finding struct {
-	CertificateFingerprint string         `json:"certificate_fingerprint,omitempty"`
-	Kind                   AssetKind      `json:"kind"`
-	Location               string         `json:"location"`            // host:port or file path
-	Algorithm              string         `json:"algorithm,omitempty"` // RSA, ECDSA, Ed25519, ...
-	KeyBits                int            `json:"key_bits,omitempty"`
-	Protocol               string         `json:"protocol,omitempty"` // TLSv1.0, TLSv1.2, ...
-	Cipher                 string         `json:"cipher,omitempty"`   // cipher suite name
-	Library                string         `json:"library,omitempty"`
-	Class                  Classification `json:"classification"`
+	Supplier               *store.CBOMSupplierObservation `json:"-"`
+	CertificateFingerprint string                         `json:"certificate_fingerprint,omitempty"`
+	Kind                   AssetKind                      `json:"kind"`
+	Location               string                         `json:"location"`            // host:port or file path
+	Algorithm              string                         `json:"algorithm,omitempty"` // RSA, ECDSA, Ed25519, ...
+	KeyBits                int                            `json:"key_bits,omitempty"`
+	Protocol               string                         `json:"protocol,omitempty"` // TLSv1.0, TLSv1.2, ...
+	Cipher                 string                         `json:"cipher,omitempty"`   // cipher suite name
+	Library                string                         `json:"library,omitempty"`
+	Class                  Classification                 `json:"classification"`
 	// KeyWeakReasons and KeyDistrust are filled by a source while it holds the
 	// certificate (Part 4); Classify turns them into a weak, out-of-policy
 	// rating whose reasons say why. They are inputs only: the classification
@@ -62,7 +65,7 @@ type Finding struct {
 	KeyDistrust    string   `json:"-"`
 	// Certificate is an imported certificate component's own facts (X6-L6):
 	// the import takes a fingerprinted one into the certificate inventory.
-	// It never reaches the CBOM row, which records the asset's crypto only.
+	// The supplier projection carries only the selected public fields.
 	Certificate *ImportedCertificate `json:"-"`
 	// ConfigSource is ConfigSourceDefault for a host-config fact the product
 	// reaches only through its built-in default, with nothing in the file

@@ -53,6 +53,11 @@ func TestCBOMVerifyCycloneDXOffline(t *testing.T) {
 	// document, not the formatting.
 	export := write("export.json", map[string]any{"spec_version": "1.6", "components": 1, "bom": json.RawMessage(bom), "signed_bom": signed, "public_jwks": json.RawMessage(jwks)})
 	pinned := write("audit.jwks.json", jwks)
+	mismatched := write("mismatched.json", map[string]any{"spec_version": "1.7", "bom": json.RawMessage(bom), "signed_bom": signed})
+	var reject, diagnostic bytes.Buffer
+	if runCBOMVerifyCycloneDX([]string{"--export", mismatched, "--audit-jwks", pinned}, &reject, &diagnostic) == 0 || reject.Len() != 0 {
+		t.Fatal("verification accepted a mismatched report version")
+	}
 	out := filepath.Join(dir, "cbom.cdx.json")
 	var stdout, stderr bytes.Buffer
 	if code := runCBOMVerifyCycloneDX([]string{"--export", export, "--audit-jwks", pinned, "--bom-out", out}, &stdout, &stderr); code != 0 {
