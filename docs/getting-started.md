@@ -90,6 +90,11 @@ SHA-256 fingerprint to the one printed above. In **Change history**, the matchin
 
 ## After your first certificate
 
+Open **Posture → Algorithm inventory and scan evidence → Certificate inventory keys**.
+Match the SHA-256 fingerprint to your downloaded certificate. The key algorithm
+and size come from the retained public leaf. To see which certificate a server
+actually serves, run the TLS endpoint scan in the same panel.
+
 [Bring your existing inventory](#bring-your-existing-certificates) to find records
 without an owner or endpoint, or use the [six-tool product map](product-map.md)
 to choose another task. Your current services keep renewing certificates imported

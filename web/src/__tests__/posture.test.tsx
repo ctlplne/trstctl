@@ -784,6 +784,42 @@ describe("posture collector disclosures", () => {
 
   // X2-L7: a host-config fact the product reaches only through its built-in
   // default says so, with the package whose default it is.
+  it("shows a retained public key before scanning a listener and pages metadata-only certificates", async () => {
+    const base = await apiMock.listCBOMAssets();
+    const key = {
+      certificate_id: "cert-one",
+      fingerprint: "a".repeat(64),
+      subject: "CN=payments.example.test",
+      status: "active",
+      algorithm: "ECDSA",
+      key_bits: 256,
+      evidence: "verified_leaf",
+    };
+    apiMock.listCBOMAssets.mockImplementation(async (cursor?: string) => ({
+      ...base,
+      items: [],
+      certificate_keys: cursor
+        ? {
+            items: [
+              { certificate_id: "cert-two", fingerprint: "b".repeat(64), subject: "CN=archive.example.test", status: "active", evidence: "metadata_only" },
+            ],
+          }
+        : { items: [key], next_cursor: "second-page" },
+    }));
+    const user = userEvent.setup();
+    await renderPosture();
+    await user.click(screen.getByText("Algorithm inventory and scan evidence", { exact: true }));
+    const row = await screen.findByRole("row", { name: /payments.example.test/ });
+    expect(row).toHaveTextContent("ECDSA 256 bits");
+    expect(row).toHaveTextContent("Verified against the retained public certificate");
+    expect(screen.getByText("No CBOM scan or import observations yet")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Next certificates" }));
+    expect(await screen.findByRole("row", { name: /archive.example.test/ })).toHaveTextContent("Inventory metadata only");
+    expect(apiMock.listCBOMAssets).toHaveBeenCalledWith("second-page");
+    await user.click(screen.getByRole("button", { name: "Previous certificates" }));
+    expect(await screen.findByRole("row", { name: /payments.example.test/ })).toBeVisible();
+  });
+
   it("marks a host-config asset that is a product default with its package version (X2-L7)", async () => {
     const base = await apiMock.listCBOMAssets();
     apiMock.listCBOMAssets.mockResolvedValue({

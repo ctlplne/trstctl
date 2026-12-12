@@ -3087,7 +3087,7 @@ export interface Api {
   aiRCA(input: RCARequest): Promise<AIAnswer>;
   mcpTools(): Promise<MCPToolList>;
   callMCPTool(tool: string, input: MCPToolCall): Promise<MCPToolResult>;
-  listCBOMAssets(): Promise<CBOMInventory>;
+  listCBOMAssets(certificateCursor?: string): Promise<CBOMInventory>;
   /** X6-L4: import a CycloneDX CBOM file exactly as it is (its bytes are its identity). */
   importCBOM(source: string, document: string, idempotencyKey?: string): Promise<CBOMImport>;
   exportCBOMCycloneDX(): Promise<CBOMCycloneDXExport>;
@@ -4380,7 +4380,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   aiRCA: (input) => postRead<AIAnswer>("/api/v1/ai/rca", input),
   mcpTools: () => req<MCPToolList>("/api/v1/mcp/tools"),
   callMCPTool: (tool, input) => postRead<MCPToolResult>(`/api/v1/mcp/tools/${encodeURIComponent(tool)}`, input),
-  listCBOMAssets: () => req<CBOMInventory>("/api/v1/cbom/assets"),
+  listCBOMAssets: (cursor) => req<CBOMInventory>(cursor ? `/api/v1/cbom/assets?cursor=${encodeURIComponent(cursor)}` : "/api/v1/cbom/assets"),
   importCBOM: (source, document, idempotencyKey = newIdempotencyKey()) =>
     req<CBOMImport>(`/api/v1/cbom/imports?source=${encodeURIComponent(source)}`, {
       method: "POST",

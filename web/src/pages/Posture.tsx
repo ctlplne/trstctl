@@ -78,6 +78,8 @@ export function Posture() {
   const [driftError, setDriftError] = useState<string | null>(null);
   const [cbomInventory, setCBOMInventory] = useState<CBOMInventory>({ items: [], migration_progress: emptyCBOMProgress });
   const [lastCBOMScan, setLastCBOMScan] = useState<CBOMScan | null>(null);
+  const [certificateCursors, setCertificateCursors] = useState<string[]>([]);
+  const certificateCursor = certificateCursors.at(-1);
   const [cbomLoading, setCBOMLoading] = useState(true);
   const [cbomError, setCBOMError] = useState<string | null>(null);
   const [supportingOpen, setSupportingOpen] = useState(false);
@@ -174,7 +176,7 @@ export function Posture() {
       setCBOMLoading(true);
       setCBOMError(null);
       try {
-        const inventory = await api.listCBOMAssets();
+        const inventory = certificateCursor ? await api.listCBOMAssets(certificateCursor) : await api.listCBOMAssets();
         if (!cancelled) setCBOMInventory(inventory);
       } catch (error) {
         if (!cancelled) setCBOMError(error instanceof Error ? error.message : "Unable to load CBOM inventory");
@@ -187,7 +189,7 @@ export function Posture() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [certificateCursor]);
 
   const cbomProgress = cbomInventory.migration_progress ?? lastCBOMScan?.migration_progress ?? emptyCBOMProgress;
   const upgradeAssets = cbomInventory.items.filter((asset) => asset.out_of_policy || asset.quantum_vulnerable);
@@ -423,12 +425,14 @@ export function Posture() {
           <CBOMScanWorkflow
             onCompleted={(scan, inventory) => {
               setLastCBOMScan(scan);
+              setCertificateCursors([]);
               setCBOMInventory(inventory);
               setCBOMError(null);
             }}
           />
           <CBOMImportPanel
             onImported={(_result, inventory) => {
+              setCertificateCursors([]);
               setCBOMInventory(inventory);
               setCBOMError(null);
             }}
@@ -441,6 +445,60 @@ export function Posture() {
           </dl>
           <PQCReadinessSummary progress={cbomProgress} />
           <AlgorithmRollup assets={cbomInventory.items} loading={cbomLoading} />
+          {cbomInventory.certificate_keys ? (
+            <section aria-label={t("posture.cbom.certKeys")}>
+              <PreviewTable
+                title={t("posture.cbom.certKeys")}
+                headers={[t("posture.cbom.certLabel"), t("posture.cbom.publicKey"), t("posture.cbom.sourceEvidence")]}
+              >
+                {cbomInventory.certificate_keys.items.map((key) => (
+                  <tr key={key.certificate_id}>
+                    <td>
+                      <span className="block">{key.subject || key.certificate_id}</span>
+                      <code className="break-all text-xs">{key.fingerprint}</code>
+                    </td>
+                    <td>
+                      {key.algorithm ?? "—"} {key.key_bits ? t("posture.cbom.keyBits", { bits: key.key_bits }) : null}
+                    </td>
+                    <td>
+                      {key.evidence === "verified_leaf"
+                        ? t("posture.cbom.retainedLeaf")
+                        : key.evidence === "metadata_only"
+                          ? t("posture.cbom.metadataOnly")
+                          : t("posture.cbom.unverifiedLeaf")}
+                    </td>
+                  </tr>
+                ))}
+              </PreviewTable>
+              {cbomInventory.certificate_keys.items.length === 0 ? (
+                <p>{t("posture.cbom.noInventoryKeys")}</p>
+              ) : (
+                <p className="text-sm text-muted-foreground">{t("posture.cbom.certEvidenceHelp")}</p>
+              )}
+              {(certificateCursors.length > 0 || cbomInventory.certificate_keys.next_cursor) && (
+                <div className="flex gap-2">
+                  {certificateCursors.length > 0 && (
+                    <Button type="button" variant="secondary" disabled={cbomLoading} onClick={() => setCertificateCursors((prior) => prior.slice(0, -1))}>
+                      {t("posture.cbom.previousCertificates")}
+                    </Button>
+                  )}
+                  {cbomInventory.certificate_keys.next_cursor && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={cbomLoading}
+                      onClick={() => {
+                        const next = cbomInventory.certificate_keys?.next_cursor;
+                        if (next) setCertificateCursors((prior) => [...prior, next]);
+                      }}
+                    >
+                      {t("posture.cbom.nextCertificates")}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </section>
+          ) : null}
           <CBOMCycloneDXExport />
 
           {lastCBOMScan ? (
@@ -488,9 +546,7 @@ export function Posture() {
             ))}
           </PreviewTable>
           {!cbomLoading && cbomInventory.items.length === 0 ? (
-            <EmptyState title={translateNow("source.no.cbom.assets.returned.yet.6164e1adf5")}>
-              {translateNow("source.run.a.scan.against.tls.endpoints.or.host.c.e657e656ce")}
-            </EmptyState>
+            <EmptyState title={t("posture.cbom.noScanObservations")}>{translateNow("source.run.a.scan.against.tls.endpoints.or.host.c.e657e656ce")}</EmptyState>
           ) : null}
         </section>
       </details>
@@ -552,7 +608,7 @@ function CryptoUpgradeSummary({ assets, total, loading, error }: { assets: CBOMA
           </div>
 
           {total === 0 ? (
-            <EmptyState title={translateNow("source.no.cbom.assets.returned.yet.6164e1adf5")}>
+            <EmptyState title={translateNow("posture.cbom.noUpgradeObservations")}>
               {translateNow("source.run.a.scan.against.tls.endpoints.or.host.c.e657e656ce")}
             </EmptyState>
           ) : assets.length === 0 ? (

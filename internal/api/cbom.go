@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	gouuid "github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/cbom"
@@ -253,8 +255,21 @@ type CBOMAsset struct {
 // CBOMInventoryResponse is the read API for the CBOM plus its migration-progress
 // rollup.
 type CBOMInventoryResponse struct {
-	Items             []CBOMAsset            `json:"items"`
-	MigrationProgress cbom.MigrationProgress `json:"migration_progress"`
+	Items             []CBOMAsset             `json:"items"`
+	CertificateKeys   *CBOMCertificateKeyPage `json:"certificate_keys,omitempty"`
+	MigrationProgress cbom.MigrationProgress  `json:"migration_progress"`
+}
+
+// CBOMCertificateKeyPage contains public facts retained in the certificate
+// inventory. The scan findings and migration counts keep their own provenance.
+type CBOMCertificateKeyPage struct {
+	Items      []store.CBOMCertificateKey `json:"items"`
+	NextCursor string                     `json:"next_cursor,omitempty"`
+}
+
+func (a *API) canReadCBOMCertificates(r *http.Request, tenantID string) bool {
+	principal, err := a.principal(r)
+	return err == nil && a.store != nil && principal.Can(authz.CertsRead, authz.Scope{TenantID: tenantID})
 }
 
 // CBOMScanResponse is returned after a served scan completes.
@@ -436,6 +451,27 @@ func (a *API) listCBOMAssets(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	if a.canReadCBOMCertificates(r, tenantID) {
+		limit, after, err := a.pageParams(r)
+		if err != nil {
+			a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+			return
+		}
+		if _, err := gouuid.Parse(after); err != nil {
+			a.writeError(w, errStatus(http.StatusBadRequest, "invalid certificate inventory cursor"))
+			return
+		}
+		keys, more, err := a.store.CBOMCertificateKeysPage(r.Context(), tenantID, after, limit)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		page := CBOMCertificateKeyPage{Items: keys}
+		if more {
+			page.NextCursor = encodeCursor(keys[len(keys)-1].CertificateID)
+		}
+		resp.CertificateKeys = &page
 	}
 	a.writeJSON(w, http.StatusOK, resp)
 }

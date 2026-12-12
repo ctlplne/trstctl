@@ -36393,6 +36393,35 @@ export const messages = {
     defaultMessage: "{count} assets that {source}'s earlier imports listed are not in this BOM and were retired from the inventory.",
     description: "X6-L3: how many assets a newer BOM of the source dropped, which the import retired.",
   },
+  "posture.cbom.certKeys": { defaultMessage: "Certificate inventory keys", description: "Certificate inventory evidence on the CBOM page." },
+  "posture.cbom.certLabel": { defaultMessage: "Certificate and SHA-256 fingerprint", description: "Certificate inventory evidence on the CBOM page." },
+  "posture.cbom.publicKey": { defaultMessage: "Public key", description: "Certificate inventory evidence on the CBOM page." },
+  "posture.cbom.sourceEvidence": { defaultMessage: "Evidence", description: "Certificate inventory evidence on the CBOM page." },
+  "posture.cbom.keyBits": { defaultMessage: "{bits} bits", description: "Certificate inventory evidence on the CBOM page." },
+  "posture.cbom.retainedLeaf": {
+    defaultMessage: "Verified against the retained public certificate",
+    description: "Certificate inventory evidence on the CBOM page.",
+  },
+  "posture.cbom.metadataOnly": { defaultMessage: "Inventory metadata only", description: "Certificate inventory evidence on the CBOM page." },
+  "posture.cbom.unverifiedLeaf": {
+    defaultMessage: "Stored certificate could not be verified against its fingerprint",
+    description: "Certificate inventory evidence on the CBOM page.",
+  },
+  "posture.cbom.noInventoryKeys": {
+    defaultMessage: "No certificates are recorded in this tenant.",
+    description: "Certificate inventory evidence on the CBOM page.",
+  },
+  "posture.cbom.certEvidenceHelp": {
+    defaultMessage: "These keys come from recorded certificates. Scan the TLS endpoint to check which key it serves.",
+    description: "Certificate inventory evidence on the CBOM page.",
+  },
+  "posture.cbom.previousCertificates": { defaultMessage: "Previous certificates", description: "Certificate inventory evidence on the CBOM page." },
+  "posture.cbom.nextCertificates": { defaultMessage: "Next certificates", description: "Certificate inventory evidence on the CBOM page." },
+  "posture.cbom.noUpgradeObservations": { defaultMessage: "No scan findings to assess for upgrade", description: "Empty upgrade assessment." },
+  "posture.cbom.noScanObservations": {
+    defaultMessage: "No CBOM scan or import observations yet",
+    description: "Certificate inventory evidence on the CBOM page.",
+  },
   "posture.cbom.inventoryLoadFailed": { defaultMessage: "The saved crypto inventory could not be loaded", description: "CBOM inventory read failure title." },
   "posture.cbom.workflow.scope": { defaultMessage: "Choose what to inspect", description: "First CBOM scan workflow step." },
   "posture.cbom.workflow.scopeBody": {

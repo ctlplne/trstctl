@@ -485,6 +485,22 @@ trstctl-cli cbom verify-cyclonedx --export cbom-export.json --audit-jwks audit.j
 trstctl-cli cbom verify-cyclonedx --bom trstctl-cbom.cdx.json --audit-jwks audit.jwks.json
 ```
 
+#### Reading the public keys in your certificate inventory
+
+Open **Posture → Algorithm inventory and scan evidence → Certificate inventory keys**.
+When your role can read the certificate inventory, this table shows each record’s
+SHA-256 fingerprint and whether the retained public leaf matches it. Only a match
+provides a verified algorithm and key size. A fingerprint-only import appears as
+metadata. An unreadable or mismatched leaf appears as unverified. A TLS endpoint
+scan provides separate evidence of deployment.
+
+`GET /api/v1/cbom/assets` returns that table as `certificate_keys` for readers with
+`certs:read`, `risk:read` and `discovery:read`. The `limit` and `cursor`
+parameters page the certificate records. The existing `items` and migration
+totals describe scan and import observations. The signed CycloneDX export includes
+verified public keys at locations of the form `certificate-inventory/<record ID>`.
+It examines up to 10,000 inventory records and declares the cutoff when more exist.
+
 #### Importing CBOMs from vendors, code and images
 
 `POST /api/v1/cbom/imports?source=<source>` (`discovery:write`, `trstctl-cli cbom import

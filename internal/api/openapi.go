@@ -7508,7 +7508,13 @@ func componentSchemas() map[string]*Schema {
 		"signed_bom":   {Type: "string", Description: "compact JWS over the BOM bytes under the audit evidence key; verify offline with trstctl-cli cbom verify-cyclonedx"},
 		"public_jwks":  {Type: "object", AdditionalProperties: &Schema{}},
 	}, "spec_version", "components", "bom", "bom_sha256", "signed_bom", "public_jwks")
+	cbomCertKey := object(map[string]*Schema{
+		"certificate_id": uuid(), "fingerprint": str(), "subject": str(), "status": str(), "algorithm": str(), "key_bits": {Type: "integer"},
+		"evidence": {Type: "string", Enum: []string{"verified_leaf", "metadata_only", "unverified_leaf"}, Description: "verified_leaf means the retained public leaf matches the inventory fingerprint. Listener verification is separate."},
+	}, "certificate_id", "fingerprint", "subject", "status", "evidence")
+	cbomCertKeys := object(map[string]*Schema{"items": {Type: "array", Items: ref("CBOMCertificateKey")}, "next_cursor": str()}, "items")
 	cbomInventory := object(map[string]*Schema{
+		"certificate_keys":   ref("CBOMCertificateKeyPage"),
 		"items":              {Type: "array", Items: ref("CBOMAsset")},
 		"migration_progress": ref("CBOMMigrationProgress"),
 	}, "items", "migration_progress")
@@ -8948,6 +8954,8 @@ func componentSchemas() map[string]*Schema {
 		"CBOMReport":                            cbomReport,
 		"CBOMMigrationProgress":                 cbomMigrationProgress,
 		"CBOMAsset":                             cbomAsset,
+		"CBOMCertificateKey":                    cbomCertKey,
+		"CBOMCertificateKeyPage":                cbomCertKeys,
 		"CBOMInventory":                         cbomInventory,
 		"CBOMCycloneDXExport":                   cbomCycloneDXExport,
 		"CBOMScan":                              cbomScan,

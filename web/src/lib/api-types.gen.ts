@@ -2805,6 +2805,21 @@ export interface CBOMAsset {
   strength: string;
 }
 
+export interface CBOMCertificateKey {
+  algorithm?: string;
+  certificate_id: string;
+  evidence: "verified_leaf" | "metadata_only" | "unverified_leaf";
+  fingerprint: string;
+  key_bits?: number;
+  status: string;
+  subject: string;
+}
+
+export interface CBOMCertificateKeyPage {
+  items: CBOMCertificateKey[];
+  next_cursor?: string;
+}
+
 export interface CBOMCycloneDXExport {
   bom: Record<string, unknown>;
   bom_sha256: string;
@@ -2831,6 +2846,7 @@ export interface CBOMImportDocument {
 }
 
 export interface CBOMInventory {
+  certificate_keys?: CBOMCertificateKeyPage;
   items: CBOMAsset[];
   migration_progress: CBOMMigrationProgress;
 }

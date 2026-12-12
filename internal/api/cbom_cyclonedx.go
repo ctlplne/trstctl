@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // The crypto inventory as a CycloneDX 1.6 CBOM (Q3): one signed document
@@ -81,12 +82,39 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 			ConfigSource: item.ConfigSource, ProductVersion: item.ProductVersion,
 		})
 	}
+	inventoryTruncated := false
+	if a.canReadCBOMCertificates(r, tenantID) {
+		keys, more, err := a.store.CBOMCertificateKeysPage(r.Context(), tenantID, "", store.MaxCBOMExportFindingsPerKind)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		inventoryTruncated = more
+		for _, key := range keys {
+			if key.Evidence != "verified_leaf" {
+				continue
+			}
+			class := cbom.ClassifyKey(key.Algorithm, key.KeyBits, cbom.DefaultPolicy())
+			assets = append(assets, cbom.CycloneDXAsset{
+				ID:   store.StableCryptoAssetID(tenantID, "inventory-certificate:"+key.Fingerprint),
+				Kind: string(cbom.AssetCertKey), Location: "certificate-inventory/" + key.CertificateID,
+				Algorithm: key.Algorithm, KeyBits: key.KeyBits, CertificateFingerprint: key.Fingerprint,
+				Strength: string(class.Strength), QuantumVulnerable: class.QuantumVulnerable, OutOfPolicy: class.OutOfPolicy, Reasons: class.Reasons,
+			})
+		}
+	}
 	var extra cbom.CycloneDXSupplement
 	if supplementer, ok := a.cbom.(CBOMExportSupplementer); ok {
 		if extra, err = supplementer.CycloneDXSupplement(r.Context(), tenantID, assets); err != nil {
 			a.writeError(w, err)
 			return
 		}
+	}
+	if inventoryTruncated {
+		if extra.CutAt == nil {
+			extra.CutAt = map[string]int{}
+		}
+		extra.CutAt["inventory_certificate_records"] = store.MaxCBOMExportFindingsPerKind
 	}
 	document := cbom.CycloneDXWith(assets, extra, cbom.CycloneDXMeta{
 		SerialUUID: gouuid.NewString(), GeneratedAt: time.Now().UTC(), ToolVersion: buildinfo.Version(),
