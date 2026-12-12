@@ -16,7 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 )
 
-func ordersTrace(t *testing.T, c cbom.ApplicationCatalog, backends []*cloudLoadBalancer, observed time.Time, wrong bool) cbom.ApplicationCatalog {
+func ordersTrace(t *testing.T, c cbom.ApplicationCatalog, backends []*cloudLoadBalancer, observed time.Time, wrong bool) (cbom.ApplicationCatalog, []string) {
 	t.Helper()
 	root := t.TempDir()
 	file := func(name string, data []byte) string {
@@ -70,7 +70,7 @@ func ordersTrace(t *testing.T, c cbom.ApplicationCatalog, backends []*cloudLoadB
 	}
 	args[3] = file("reviewed.json", encode(reviewed))
 	run(append(args, "--check")...)
-	return reviewed
+	return reviewed, []string{args[5], args[7], args[9]}
 }
 
 func checkTraceLimits(t *testing.T, report []byte) {

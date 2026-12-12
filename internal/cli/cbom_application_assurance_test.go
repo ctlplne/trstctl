@@ -122,6 +122,10 @@ func TestApplicationJoinsOnlySignedEvidenceForTheReviewedCertificate(t *testing.
 			}
 		}
 	}
+	// A single replacement with its issuance approval proves neither
+	// rollback history nor a business decision covering deployment.
+	check(1, "--export", current, "--assurance-file", valid, "--require-recovery-history")
+	check(1, "--export", current, "--assurance-file", valid, "--require-tickets")
 	check(1, "--export", current, "--require-assurance")
 	check(1, "--export", current, "--assurance-file", valid, "--assurance-file", valid)
 	for _, bad := range []func(*assurance.Record){

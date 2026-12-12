@@ -1291,9 +1291,63 @@ predecessor during rollback. A missing, duplicated, unrelated or mismatched
 record fails verification with exit 1 when required. Supplied records must
 always verify, even without the flag. The archive stores these reports as
 `assurance/<sha256>.json`. They share the limit of 1,024 attachments and
-64 MiB with original trace files and client receipts. The application report and the credential
+64 MiB with trace files, client receipts and ticket observations.
+The application report and the credential
 records carry separate signatures. Treat the whole archive as private
 operational data, including names and approval history.
+
+**Check a rollback and its approval offline.** The certificate listed as
+current in inventory can differ from the one a listener serves after a
+rollback. Take two signed application exports, one while recovery is open
+and one after checking every listener. Save the signed assurance records
+for both certificates. Keep the approved service list and the trusted
+audit public keys separate from the archive.
+
+```sh
+trstctl-cli cbom verify-application --before-export before.json \
+  --export after.json --catalog approved.json --audit-jwks audit.jwks.json \
+  --assurance-file restored.json --assurance-file displaced.json \
+  --ticket-readings tickets.json --client-receipts clients.json \
+  --trace-file code.cdx.json --trace-file build.json --trace-file runtime.json \
+  --require-recovery-history --require-tickets --require-clients --require-traces \
+  --bundle-out recovery.zip
+trstctl-cli cbom verify-application --bundle recovery.zip \
+  --catalog approved.json --audit-jwks audit.jwks.json \
+  --require-recovery-history --require-tickets --require-clients --require-traces
+```
+
+Repeat the required checks when opening the ZIP. The reviewer controls
+which evidence is mandatory. `--require-recovery-history` includes
+`--require-assurance` and requires a rollback in the final review. For
+each rollback in either review, check `certificate_records` for the
+restored leaf and `displaced_certificate_records` for the distinct leaf
+still identified as current in inventory. Each history must match the
+tenant, identity, certificate ID and fingerprint. The listener readings
+establish which certificate clients actually received.
+
+Save each original ticket observation once in a JSON array. Include both
+observations if the ticket changed between reviews. Each object contains
+`tenant_id`, `application_id`, `case_id`, `system`, `ticket_id` and
+`report`. Preserve any `scope_digest`. The report contains `revision`,
+`assignee`, `status`, `reported_at`, `valid_until`, the `approval` decision
+and any `exception` including its expiry. Use the ticket bridge's reading
+before submitting it for review. Keep the original approval and exception
+objects intact. The ZIP stores this array as `ticket-readings.json`.
+Allow at most 1,024 observations of 32 KiB each and 4 MiB for the array.
+It counts as one attachment toward the combined 1,024 files and 64 MiB.
+
+`--require-tickets` compares the decision and any exception to the exact
+change for every reviewed service. `matched_ticket_readings` lists the
+case, revision, observation digest and decision identifiers. A match
+shows that the supplied business facts agree with the signed review.
+It cannot establish who exported a ticket or grant permission to deploy.
+A matched denial still leaves the change open. An exception cannot turn
+a missing listener observation into a successful check.
+
+Exit 0 means the final evidence is complete and still fresh. Exit 3
+means the signed evidence is historical, incomplete or stale. Exit 1
+means verification failed, including a missing required attachment or
+a conflicting decision. Exit 2 indicates incorrect command usage.
 
 **Verify the client receipts.** Collect the original client result objects
 in one JSON array. Keep the bytes inside each object unchanged. Include

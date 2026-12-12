@@ -426,8 +426,9 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	// The simulated process inventory is collected before the independent
 	// listener readings. Keep those readings unchanged for both reviews.
 	plain := catalog
+	var traceFiles []string
 	for _, wrong := range []bool{true, false} {
-		catalog = ordersTrace(t, plain, backends[:3], processTime, wrong)
+		catalog, traceFiles = ordersTrace(t, plain, backends[:3], processTime, wrong)
 		saveScope()
 		saved := readScope()
 		s := saved.Comparison.Services[0]
@@ -644,9 +645,23 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	for i := range planned.Results {
 		supply(i, "accepted")
 	}
-	casePlan.Report.Revision = "3"
-	casePlan.Report.ReportedAt = processTime
-	casePlan.Report.Approval = &cbom.ChangeDecision{ID: "decision-43", By: "ops-board", Decision: "approved", At: stamp.Add(-time.Hour), ScopeSHA256: previewPilot.Change.ScopeSHA256}
+	// A stand-in ticket system supplies a planned decision and a temporary
+	// exception. Save its reading before incorporating it into the review.
+	ticket := cbom.TicketReading{TenantID: h.tenant, ApplicationID: catalog.ApplicationID, CaseID: previewPilot.Change.CaseID,
+		System: casePlan.System, TicketID: casePlan.TicketID, ScopeDigest: previewPilot.Change.ScopeSHA256, Report: *casePlan.Report}
+	ticket.Report.Revision = "3"
+	ticket.Report.ReportedAt = processTime
+	ticket.Report.Approval = &cbom.ChangeDecision{ID: "decision-43", By: "ops-board", Decision: "approved", At: stamp.Add(-time.Hour), ScopeSHA256: ticket.ScopeDigest}
+	ticket.Report.Exception = &cbom.ChangeException{ID: "temporary-43", By: "ops-board", Reason: "Retain the predecessor until the mobile upgrade", At: stamp, ExpiresAt: stamp.Add(time.Hour), ScopeSHA256: ticket.ScopeDigest}
+	ticketJSON, err := json.Marshal(ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var observed cbom.TicketReading
+	if err := cbom.DecodeTicketReading(ticketJSON, &observed); err != nil {
+		t.Fatal(err)
+	}
+	casePlan.Report = &observed.Report
 	catalog.Revision = "orders-pilot"
 	saveScope()
 	selection := cbom.TicketSelection{ApplicationID: catalog.ApplicationID, ReviewID: activeReview, CaseID: previewPilot.Change.CaseID, ScopeDigest: previewPilot.Change.ScopeSHA256, Action: "reopen"}
@@ -666,14 +681,15 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	if pending.State != "open" || pending.Change.Action != "reopen" || !pending.PilotChecks[0].SignatureVerified {
 		t.Fatalf("change closed without fresh listener evidence: %+v", pending.PilotChecks)
 	}
-	checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "open", clientReceipts...)
+	beforeReadback := checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "open", clientReceipts...)
 	refreshThree()
 	complete := readScope().Comparison
 	result := complete.Services[0]
 	if complete.State != "rolled_back" || result.ClientChecks[0].Accepted != 6 || result.Change.Action != "none" || result.PilotChecks[0].Confirmed != 3 || !result.PilotChecks[0].SignatureVerified {
 		t.Fatalf("verified pilot missing in restored application: %+v %+v", result.PilotChecks, complete.Gaps)
 	}
-	checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "rolled_back", clientReceipts...)
+	afterReadback := checkSignedCoverage(t, h, tok, pinned, catalog, activeReview, 3, 3, "rolled_back", clientReceipts...)
+	checkRecoveryArchive(t, h, tok, pinned, beforeReadback, afterReadback, old, next, traceFiles, ticketJSON, clientReceipts)
 	if _, _, err := h.srv.api.CurrentTicketUpdate(ctx, h.tenant, selection); !errors.Is(err, cbom.ErrTicketChanged) {
 		t.Fatalf("ticket worker accepted an obsolete reopen after recovery: %v", err)
 	}

@@ -82,6 +82,14 @@ func targetCertificate(c cbom.CatalogCertificate, r cbom.ApplicationReading) *cb
 	return leaf
 }
 
+func matchesCertificate(v assurance.Verified, leaf *cbom.LeafEvidence, identity string) bool {
+	r := v.Record.Credential
+	_, err := hex.DecodeString(leaf.Fingerprint)
+	return len(leaf.Fingerprint) == 64 && err == nil && leaf.Evidence == "verified_leaf" &&
+		leaf.ID != "" && leaf.ID == r.CertificateID && slices.Contains(r.IdentityIDs, identity) &&
+		strings.EqualFold(leaf.Fingerprint, r.Fingerprint)
+}
+
 func linkedRecord(v assurance.Verified, identity, direction string) applicationCertificateRecord {
 	r := v.Record
 	issue := r.Issuance
@@ -119,6 +127,9 @@ func (p *applicationPair) verifyInputs(paths applicationFiles, after *checkedApp
 	if err := p.checkClientReceipts(paths, after); err != nil {
 		return err
 	}
+	if err := p.checkTicketReadings(paths, after); err != nil {
+		return err
+	}
 	records := map[string]assurance.Verified{}
 	for _, data := range f.byDigest {
 		verified, err := assurance.Verify(data, keys)
@@ -135,6 +146,7 @@ func (p *applicationPair) verifyInputs(paths applicationFiles, after *checkedApp
 		records[r.Credential.CertificateID] = verified
 	}
 	used := map[string]bool{}
+	finalRollback := false
 	for _, snapshot := range []*checkedApplication{after, after.Before} {
 		if snapshot == nil {
 			continue
@@ -144,27 +156,58 @@ func (p *applicationPair) verifyInputs(paths applicationFiles, after *checkedApp
 			readings[r.IdentityID] = r
 		}
 		for _, svc := range snapshot.proof.Selected.Catalog.Services {
-			if paths.requireAssurance && len(svc.Certificates) == 0 {
+			if (paths.requireAssurance || paths.requireRecovery) && len(svc.Certificates) == 0 {
 				return errors.New("a reviewed service has no declared certificates")
 			}
 			for _, c := range svc.Certificates {
-				if leaf := targetCertificate(c, readings[c.IdentityID]); leaf != nil {
-					if v, ok := records[leaf.ID]; ok {
-						record := v.Record.Credential
-						if !slices.Contains(record.IdentityIDs, c.IdentityID) || !strings.EqualFold(record.Fingerprint, leaf.Fingerprint) {
-							return errors.New("certificate assurance disagrees with the signed identity or fingerprint")
-						}
-						used[leaf.ID] = true
-						snapshot.CertificateRecords = append(snapshot.CertificateRecords, linkedRecord(v, c.IdentityID, c.Direction))
+				reading := readings[c.IdentityID]
+				leaf := targetCertificate(c, reading)
+				var v assurance.Verified
+				var found bool
+				if leaf != nil {
+					v, found = records[leaf.ID]
+				}
+				if !found {
+					snapshot.UnlinkedIdentities = append(snapshot.UnlinkedIdentities, c.IdentityID)
+					if paths.requireAssurance || paths.requireRecovery {
+						return fmt.Errorf("review %q needs a signed assurance record for the selected certificate of identity %q", snapshot.ReviewID, c.IdentityID)
+					}
+					continue
+				}
+				if !matchesCertificate(v, leaf, c.IdentityID) {
+					return errors.New("certificate assurance disagrees with the signed identity or fingerprint")
+				}
+				used[leaf.ID] = true
+				snapshot.CertificateRecords = append(snapshot.CertificateRecords, linkedRecord(v, c.IdentityID, c.Direction))
+				if c.Direction != "rollback" {
+					continue
+				}
+				// The current inventory leaf can differ from the predecessor
+				// that the listeners actually serve. Report them separately.
+				current := reading.Current
+				if current == nil || current.ID == leaf.ID {
+					if !paths.requireRecovery {
 						continue
 					}
+					return errors.New("rollback needs distinct verified replacement and predecessor certificates")
 				}
-				snapshot.UnlinkedIdentities = append(snapshot.UnlinkedIdentities, c.IdentityID)
-				if paths.requireAssurance {
-					return fmt.Errorf("review %q needs a signed assurance record for the selected certificate of identity %q", snapshot.ReviewID, c.IdentityID)
+				displaced, ok := records[current.ID]
+				if !ok && !paths.requireRecovery {
+					continue
+				}
+				if !ok || strings.EqualFold(current.Fingerprint, leaf.Fingerprint) || !matchesCertificate(displaced, current, c.IdentityID) {
+					return fmt.Errorf("review %q needs the signed history of the displaced certificate for %q", snapshot.ReviewID, c.IdentityID)
+				}
+				used[current.ID] = true
+				snapshot.DisplacedRecords = append(snapshot.DisplacedRecords, linkedRecord(displaced, c.IdentityID, "replace"))
+				if snapshot == after {
+					finalRollback = true
 				}
 			}
 		}
+	}
+	if paths.requireRecovery && !finalRollback {
+		return errors.New("recovery history requires a final rollback review")
 	}
 	if len(used) != len(records) {
 		return errors.New("a certificate assurance record is outside the selected application reviews")

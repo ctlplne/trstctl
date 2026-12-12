@@ -326,6 +326,13 @@ func (c ApplicationCatalog) TicketsFollow(previous ApplicationCatalog) bool {
 	return true
 }
 
+// SameObservation includes the revision and the observation window.
+// A refreshed reading can preserve the decision but change its lifetime.
+func (r TicketReport) SameObservation(other TicketReport) bool {
+	return r.Revision == other.Revision && r.ReportedAt.Equal(other.ReportedAt) &&
+		r.ValidUntil.Equal(other.ValidUntil) && r.sameFacts(other)
+}
+
 func (r TicketReport) sameFacts(other TicketReport) bool {
 	if r.Assignee != other.Assignee || r.Status != other.Status || (r.Approval == nil) != (other.Approval == nil) || (r.Exception == nil) != (other.Exception == nil) {
 		return false

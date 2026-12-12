@@ -19,10 +19,10 @@ import (
 )
 
 type applicationFiles struct {
-	clientFile                                               string
-	requireClients                                           bool
+	ticketFile, clientFile                                   string
+	requireTickets, requireClients                           bool
 	assuranceFiles                                           []string
-	requireAssurance                                         bool
+	requireAssurance, requireRecovery                        bool
 	export, catalog, pin, previous, baseline, bundle, output string
 	traceFiles                                               []string
 	requireTraces                                            bool
@@ -145,7 +145,7 @@ func verifyApplicationFiles(paths applicationFiles, now time.Time) (checkedAppli
 }
 
 type applicationPair struct {
-	clientReceipts                       []byte
+	ticketReadings, clientReceipts       []byte
 	records                              applicationAssuranceFiles
 	before, beforeList, after, afterList []byte
 	files                                applicationTraceFiles
@@ -212,14 +212,14 @@ func readApplicationArchive(path string) (applicationPair, error) {
 		dest, ok := wanted[item.Name]
 		trace := strings.HasPrefix(item.Name, "traces/")
 		record := strings.HasPrefix(item.Name, "assurance/")
-		clients := item.Name == clientReceiptMember
-		if clients && (p.clientReceipts != nil || item.UncompressedSize64 > maxClientReceiptBytes) {
-			return p, errors.New("repeated or oversized client receipt file")
+		optional, limit := p.optionalEvidence(item.Name)
+		if optional != nil && (*optional != nil || item.UncompressedSize64 > limit) {
+			return p, fmt.Errorf("repeated or oversized %s", item.Name)
 		}
-		if (record || trace || clients) && item.UncompressedSize64 > cbomVerifyFileLimit-p.files.size-p.records.size-uint64(len(p.clientReceipts)) {
+		if (record || trace || optional != nil) && item.UncompressedSize64 > cbomVerifyFileLimit-p.attachmentBytes() {
 			return p, errors.New("application attachments exceed 64 MiB")
 		}
-		if (!ok && !trace && !record && !clients) || !item.Mode().IsRegular() || item.Method != zip.Store || item.UncompressedSize64 == 0 || item.UncompressedSize64 > cbomVerifyFileLimit || item.CompressedSize64 != item.UncompressedSize64 {
+		if (!ok && !trace && !record && optional == nil) || !item.Mode().IsRegular() || item.Method != zip.Store || item.UncompressedSize64 == 0 || item.UncompressedSize64 > cbomVerifyFileLimit || item.CompressedSize64 != item.UncompressedSize64 {
 			return p, errors.New("unexpected, repeated, compressed, empty or oversized application document")
 		}
 		delete(wanted, item.Name)
@@ -232,8 +232,8 @@ func readApplicationArchive(path string) (applicationPair, error) {
 		if err != nil || closeErr != nil || uint64(len(b)) != item.UncompressedSize64 {
 			return p, errors.New("application evidence archive contains a damaged file")
 		}
-		if clients {
-			p.clientReceipts = b
+		if optional != nil {
+			*optional = b
 		} else if record {
 			if err := p.records.add(b, item.Name); err != nil {
 				return p, err
@@ -260,9 +260,11 @@ func (p applicationPair) writeNew(path string) error {
 	z := zip.NewWriter(f)
 	members := p.members()
 	names := []string{"before.json", "before-catalog.json", "after.json", "after-catalog.json"}
-	if p.clientReceipts != nil {
-		names = append(names, clientReceiptMember)
-		members[clientReceiptMember] = &p.clientReceipts
+	for _, name := range []string{ticketReadingMember, clientReceiptMember} {
+		if data, _ := p.optionalEvidence(name); data != nil && *data != nil {
+			names = append(names, name)
+			members[name] = data
+		}
 	}
 	for digest, raw := range p.files.byDigest {
 		name := traceMember(digest)
@@ -290,4 +292,19 @@ func (p applicationPair) writeNew(path string) error {
 		_ = os.Remove(path)
 	}
 	return err
+}
+
+// Each optional array has one reserved ZIP member and its own size limit.
+func (p *applicationPair) optionalEvidence(name string) (*[]byte, uint64) {
+	switch name {
+	case ticketReadingMember:
+		return &p.ticketReadings, maxTicketReadingBytes
+	case clientReceiptMember:
+		return &p.clientReceipts, maxClientReceiptBytes
+	}
+	return nil, 0
+}
+
+func (p *applicationPair) attachmentBytes() uint64 {
+	return p.files.size + p.records.size + uint64(len(p.clientReceipts)) + uint64(len(p.ticketReadings))
 }
