@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { randomBytes, X509Certificate } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, verify, X509Certificate, type JsonWebKey } from "node:crypto";
+import type { CBOMCycloneDXExport, CBOMInventory, EvidenceReport } from "../src/lib/api-types.gen";
 import { localSetupLink } from "./local-install";
 import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,6 +54,53 @@ async function verifyFirstCertificateHistory(page: Page, name: string, leaf: X50
     }
   }
   throw new Error("No certificate recording in Change history matched the downloaded leaf.");
+}
+
+async function verifyFirstCertificateReports(page: Page, leaf: X509Certificate) {
+  async function read<T>(path: string): Promise<T> {
+    return page.evaluate(async (path) => {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(path + " returned HTTP " + response.status);
+      return response.json();
+    }, path);
+  }
+  const fingerprint = leaf.fingerprint256.replaceAll(":", "").toLowerCase();
+  const [inventory, lifecycle, auditKeys, exported] = await Promise.all([
+    read<CBOMInventory>("/api/v1/cbom/assets"),
+    read<EvidenceReport>("/api/v1/reports/evidence/lifecycle_evidence"),
+    read<{ keys: (JsonWebKey & { kid: string })[] }>("/api/v1/audit/verification-keys"),
+    read<CBOMCycloneDXExport>("/api/v1/cbom/export/cyclonedx"),
+  ]);
+  expect(inventory.items).toHaveLength(0);
+  expect(inventory.certificate_keys?.items).toHaveLength(1);
+  const [key] = inventory.certificate_keys!.items;
+  expect(key).toMatchObject({ fingerprint, evidence: "verified_leaf", algorithm: "ECDSA", key_bits: 256 });
+  expect(lifecycle.sections).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "issued", events: 1 }),
+      expect.objectContaining({ name: "recorded from outside trstctl", events: 0 }),
+    ]),
+  );
+
+  const parts = exported.signed_bom.split(".");
+  expect(parts).toHaveLength(3);
+  const [header, payload, signature] = parts;
+  const protectedHeader = JSON.parse(Buffer.from(header, "base64url").toString());
+  expect(protectedHeader).toMatchObject({ alg: "RS256", trstctl_artifact: "trstctl.audit-evidence/cbom-cyclonedx-export/v1" });
+  const verifier = auditKeys.keys.find((jwk) => jwk.kid === protectedHeader.kid && jwk.kty === "RSA");
+  if (!verifier) throw new Error("The report signer was missing from the audit verification keys.");
+  expect(
+    verify("RSA-SHA256", Buffer.from(header + "." + payload), createPublicKey({ key: verifier, format: "jwk" }), Buffer.from(signature, "base64url")),
+  ).toBe(true);
+  const signedBytes = Buffer.from(payload, "base64url");
+  expect(exported.bom_sha256).toBe("sha256:" + createHash("sha256").update(signedBytes).digest("hex"));
+  expect(JSON.parse(signedBytes.toString())).toEqual(exported.bom);
+  expect(exported.bom.components).toContainEqual(
+    expect.objectContaining({
+      evidence: expect.objectContaining({ occurrences: expect.arrayContaining([{ location: "certificate-inventory/" + key.certificate_id }]) }),
+      properties: expect.arrayContaining([{ name: "trstctl:certificate_fingerprint", value: fingerprint }]),
+    }),
+  );
 }
 
 async function importExistingCertificate(page: Page, work: string) {
@@ -229,6 +277,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
       agent_seen: false,
       setup_issuer_source: "deferred",
     });
+    await verifyFirstCertificateReports(page, certificate);
     await importExistingCertificate(page, work);
     await verifyFirstCertificateHistory(page, name, certificate);
 
