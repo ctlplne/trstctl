@@ -498,6 +498,11 @@ signed evidence an auditor can check offline:
 | `incident_response_evidence` | incident executions, fleet reissuance, key compromise effects, CA revocations, decoys, rogue certificates, break-glass | incident executions by status |
 | `qualification_evidence` | rehearsals, restore drills, endpoint recovery checks, revocation health, CA ceremonies, post-quantum pilots, certificate transparency | rehearsal scenarios, runs and their verdicts |
 
+The lifecycle report counts a certificate issued by this installation under **issued**.
+Its ordinary inventory entry also carries its issuance origin. The **recorded from
+outside trstctl** count requires an event identifying discovery or an import. A legacy
+entry with an unknown origin contributes no external observation.
+
 Each report names the event types it read (`scope`), counts each section's
 events by type, tallies outcomes, and lists up to 25 subject IDs per section,
 with `truncated` set when there were more. It never carries an event body: an

@@ -39,9 +39,10 @@ const (
 )
 
 type evidenceSectionSpec struct {
-	name     string
-	types    []string
-	prefixes []string
+	name              string
+	types             []string
+	prefixes          []string
+	externalInventory bool
 }
 
 type evidenceTemplate struct {
@@ -63,11 +64,11 @@ var evidenceTemplates = map[string]evidenceTemplate{
 			{name: "deployed and verified", types: []string{"identity.deployed", "identity.undeployed", "endpoint.verification.observed"}},
 			{name: "revoked", types: []string{"identity.revoked", "certificate.revoked", "certificate.revocation.batch.applied"}},
 			{name: "retired or superseded", types: []string{"identity.retired", "certificate.superseded"}},
-			{name: "recorded from outside trstctl", types: []string{"certificate.recorded"}},
+			{name: "recorded from outside trstctl", types: []string{"certificate.recorded"}, externalInventory: true},
 			{name: "key compromise", types: []string{"certificate.subject_key.compromised"}},
 		},
 		unobserved: []string{
-			"Certificates issued outside trstctl appear only after discovery or an import records them.",
+			"The external inventory count includes records identified as imports or discovery observations. An unclassified source supplies no evidence of an external origin.",
 			"A deployment counts as verified only where an endpoint verification observed the served certificate; any other delivery is a receipt.",
 		},
 	},
@@ -158,6 +159,22 @@ type EvidenceSection struct {
 	Outcomes   map[string]int            `json:"outcomes"`
 	SubjectIDs []string                  `json:"subject_ids"`
 	Truncated  bool                      `json:"truncated"`
+}
+
+func externalInventoryRecord(payload []byte) bool {
+	var record struct {
+		Source string `json:"source"`
+	}
+	if json.Unmarshal(payload, &record) != nil {
+		return false
+	}
+	source := strings.ToLower(strings.TrimSpace(record.Source))
+	switch source {
+	case "import", "imported", "manual", "manual-ui", "discovered", "discovery":
+		return true
+	}
+	kind, id, ok := strings.Cut(source, ":")
+	return ok && id != "" && (kind == "discovery" || kind == "switching")
 }
 
 func (s evidenceSectionSpec) matches(eventType string) bool {
@@ -275,7 +292,7 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 					return nil
 				}
 				for i, section := range tmpl.sections {
-					if !section.matches(e.Type) {
+					if !section.matches(e.Type) || (section.externalInventory && !externalInventoryRecord(e.Data)) {
 						continue
 					}
 					t := &tallies[i]

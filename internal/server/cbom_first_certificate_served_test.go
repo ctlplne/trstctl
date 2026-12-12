@@ -32,6 +32,20 @@ func TestServedFirstCertificateAppearsInCBOMBeforeEndpointObservation(t *testing
 	if err := h.srv.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	auditor := seedScopedToken(t, h.store, h.tenant, "audit:read")
+	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/reports/evidence/lifecycle_evidence", auditor, nil)
+	var lifecycle api.EvidenceReport
+	if status != http.StatusOK || json.Unmarshal(body, &lifecycle) != nil {
+		t.Fatalf("first-certificate lifecycle report: HTTP %d", status)
+	}
+	counts := make(map[string]int)
+	for _, section := range lifecycle.Sections {
+		counts[section.Name] = section.Events
+	}
+	external, reported := counts["recorded from outside trstctl"]
+	if counts["issued"] != 1 || !reported || external != 0 {
+		t.Fatalf("wrong provenance for first issuance: %v", counts)
+	}
 	const route = "/api/v1/cbom/assets"
 	read := func(token, path string) api.CBOMInventoryResponse {
 		t.Helper()
