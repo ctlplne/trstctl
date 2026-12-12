@@ -130,3 +130,47 @@ func TestServedReportHeadingsImportOnlyTheReviewedCertificate(t *testing.T) {
 		}
 	}
 }
+
+func TestServedADCSReportAppliesOnlyIssuedCertificates(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	token := seedScopedTokenSubject(t, h.store, h.tenant, "adcs-report-operator", "certs:write", "certs:read", "owners:write")
+	leaf := servedCloudCertPEM(t, "issued.example.test")
+	info, err := certinfo.Inspect([]byte(leaf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked := strings.Repeat("b2", 32)
+	var report strings.Builder
+	writer := csv.NewWriter(&report)
+	if err := writer.WriteAll([][]string{
+		{"Issued Common Name", "Serial Number", "Request Disposition", "Revocation Date", "Binary Certificate", "Thumbprint (SHA256)", "Certificate Template", "Requester Name"},
+		{"issued.example.test", info.SerialNumber, "20 -- Issued", "EMPTY", leaf, "", "WebServer", "EXAMPLE/website"},
+		{"retired.example.test", "56:78", "21 -- Revoked", "12/1/2025 9:10 AM", "EMPTY", revoked, "WebServer", "EXAMPLE/website"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := map[string]any{"name": "AD CS certificate report", "export": report.String()}
+	const path = "/api/v1/switching/imports"
+	code, raw := doBearer(t, h.ts, http.MethodPost, path+"/preview", token, "", request)
+	var review struct {
+		Digest string
+		Items  []struct{ Outcome string }
+	}
+	if code != http.StatusOK || json.Unmarshal(raw, &review) != nil || review.Digest == "" || len(review.Items) != 2 ||
+		review.Items[0].Outcome != "mapped_with_gaps" || review.Items[1].Outcome != "withheld" {
+		t.Fatalf("wrong AD CS preview: %d %+v", code, review)
+	}
+	request["preview_digest"] = review.Digest
+	code, _ = doBearer(t, h.ts, http.MethodPost, path, token, "adcs-report-apply", request)
+	if code != http.StatusCreated {
+		t.Fatalf("apply: HTTP %d", code)
+	}
+	applySwitchingImportsPass(t, h, t.Context())
+	cert, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, info.SHA256Fingerprint)
+	if err != nil || cert.Subject != "CN=issued.example.test" || !strings.EqualFold(cert.Serial, info.SerialNumber) || cert.OwnerID != nil || cert.IssuingExternalCAID != "" {
+		t.Fatalf("issued record has incorrect facts or assigned authority: %v", err)
+	}
+	if _, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, revoked); !store.IsNotFound(err) {
+		t.Fatalf("revoked record entered active inventory: %v", err)
+	}
+}

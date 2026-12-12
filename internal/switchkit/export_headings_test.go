@@ -2,6 +2,7 @@
 package switchkit
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -66,5 +67,91 @@ func TestPublicCertificateMustMatchReportFingerprint(t *testing.T) {
 		if report.Items[0].Outcome != OutcomeUnparseable || !strings.Contains(report.Items[0].Reason, "fingerprint") || len(report.Owners) != 0 {
 			t.Fatalf("two certificate identities produced outcome %q and %d proposed owners", report.Items[0].Outcome, len(report.Owners))
 		}
+	}
+}
+
+func TestADCSCertificateReportKeepsSourceDisposition(t *testing.T) {
+	for _, tc := range []struct {
+		name, disposition, revokedAt, outcome string
+	}{
+		{"issued", "20 -- Issued", "EMPTY", OutcomeMappedWithGaps},
+		{"revoked", "21 -- Revoked", "12/1/2025 9:10 AM", OutcomeWithheld},
+		{"pending", "9 -- Taken Under Submission", "", OutcomeWithheld},
+		{"unknown disposition", "99", "", OutcomeWithheld},
+		{"empty disposition", "EMPTY", "EMPTY", OutcomeWithheld},
+		{"revocation date recorded", "20", "12/1/2025 9:10 AM", OutcomeWithheld},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const header = "Request Disposition,Revocation Date,Issued Common Name,Serial Number,Thumbprint (SHA256),Requester Name,Certificate Template\n"
+			data := header + tc.disposition + "," + tc.revokedAt + ",web.example.test,12:34," + fingerprintOf(1) + ",EXAMPLE/service,WebServer\n"
+			rows, err := Parse([]byte(data), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := Map(rows, nil, now)
+			row := report.Items[0]
+			if row.Outcome != tc.outcome || len(report.Owners) != 0 || len(report.Folders) != 0 {
+				t.Fatalf("AD CS report outcome=%s, owners=%d, folders=%d", row.Outcome, len(report.Owners), len(report.Folders))
+			}
+			if tc.outcome == OutcomeMappedWithGaps && (row.CommonName != "web.example.test" || row.Serial != "1234" || strings.Join(row.UnmappedColumns, ",") != "Requester Name,Certificate Template") {
+				t.Fatalf("wrong report facts or source-only headings: %+v", row)
+			}
+		})
+	}
+}
+
+func TestADCSReportNeedsAnIdentifiableIssuedRecord(t *testing.T) {
+	fp := fingerprintOf(1)
+	for _, tc := range []struct{ name, input, outcome string }{
+		{"numeric CA schema", `[{"Request.Disposition":20,"fingerprint_sha256":"` + fp + `"}]`, OutcomeMappedWithGaps},
+		{"missing CSV disposition", "fingerprint_sha256,Request Disposition\n" + fp + "\n", OutcomeWithheld},
+		{"ambiguous JSON disposition", `[{"Request.Disposition":null,"fingerprint_sha256":"` + fp + `"}]`, OutcomeWithheld},
+		{"serial without public fingerprint", "Issued Common Name,Serial Number,Request Disposition\nweb.example.test,12:34,20 -- Issued\n", OutcomeUnparseable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := Parse([]byte(tc.input), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := Map(rows, nil, now)
+			if got := report.Items[0].Outcome; got != tc.outcome {
+				t.Fatalf("outcome=%s, want %s", got, tc.outcome)
+			}
+		})
+	}
+}
+
+func TestADCSBinaryCertificateProvidesItsOwnIdentity(t *testing.T) {
+	srv, err := tlsprobe.NewServingTestServer("adcs-workload.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Close()
+	der, err := certinfo.LeafDER(srv.LeafPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.Inspect(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, header, value string }{
+		{"PEM", "Binary Certificate", string(srv.LeafPEM)},
+		{"DER", "RawCertificate", base64.StdEncoding.EncodeToString(der)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := json.Marshal([]map[string]string{{tc.header: tc.value, "Request.Disposition": "20", "Certificate Expiration Date": "12/1/2028 1:00 PM"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := Parse(data, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := Map(rows, nil, time.Now()).Items[0]
+			if got.Fingerprint != info.SHA256Fingerprint || !got.HasPEM || got.Outcome != OutcomeMappedWithGaps || !got.NotAfter.Equal(info.NotAfter) {
+				t.Fatalf("wrong public leaf, expiry or disposition: %+v", got)
+			}
+		})
 	}
 }

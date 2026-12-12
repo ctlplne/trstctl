@@ -9,6 +9,7 @@ package switchkit
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"encoding/pem"
@@ -23,6 +24,7 @@ import (
 	"time"
 	"unicode"
 
+	"trstctl.com/trstctl/internal/adcsdb"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
@@ -259,11 +261,19 @@ func validField(f string) bool {
 }
 
 func canonical(header string, columnMap map[string]string) string {
+	h := strings.ToLower(strings.TrimSpace(header))
+	h = strings.NewReplacer(" ", "_", "-", "_").Replace(h)
+	// Native CA lifecycle evidence still applies if the operator remaps
+	// other report columns. The requester and template remain source facts.
+	switch h {
+	case "request_disposition", "request.disposition":
+		return "adcs_request_disposition"
+	case "revocation_date", "request.revokedwhen":
+		return "adcs_revocation_date"
+	}
 	if f, ok := columnMap[header]; ok {
 		return f
 	}
-	h := strings.ToLower(strings.TrimSpace(header))
-	h = strings.NewReplacer(" ", "_", "-", "_").Replace(h)
 	// These are public certificate facts found in ordinary inventory reports.
 	// Seat IDs, requesters, approvers and provider names do not identify local
 	// owners, approval policies or signing accounts.
@@ -272,13 +282,17 @@ func canonical(header string, columnMap map[string]string) string {
 		return "certificate_status"
 	case "thumbprint_(sha256)", "sha256_hash", "sha256_thumbprint", "fingerprint":
 		return "fingerprint_sha256"
-	case "serial_number":
+	case "rawcertificate", "binary_certificate":
+		return "adcs_public_certificate"
+	case "issued_common_name":
+		return "common_name"
+	case "serial_number", "serialnumber":
 		return "serial"
 	case "issuing_ca", "issuer_common_name":
 		return "issuer"
 	case "subject_alt_name", "subject_alternative_names":
 		return "sans"
-	case "expires", "valid_to_(gmt)":
+	case "expires", "valid_to_(gmt)", "certificate_expiration_date":
 		return "not_after"
 	}
 	if validField(h) {
@@ -287,9 +301,57 @@ func canonical(header string, columnMap map[string]string) string {
 	return ""
 }
 
+// AD CS reports can carry their binary certificate as a public PEM or
+// base64-encoded DER. Validate one certificate before using it as row evidence.
+func adcsPublicCertificate(value string) (string, error) {
+	if len(value) > certinfo.MaxPublicCertificatePEMBytes {
+		return "", errors.New("AD CS public certificate exceeds the size limit")
+	}
+	raw := []byte(value)
+	if !strings.HasPrefix(value, "-----BEGIN CERTIFICATE-----") {
+		der, err := base64.StdEncoding.Strict().DecodeString(value)
+		if err != nil {
+			return "", errors.New("AD CS binary certificate requires one public PEM or base64 DER certificate")
+		}
+		raw = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	}
+	certificate, err := certinfo.CanonicalCertificatePEM(raw)
+	if err != nil {
+		return "", errors.New("AD CS binary certificate does not contain one valid X.509 certificate")
+	}
+	return strings.TrimSpace(string(certificate)), nil
+}
+
 // Multiple headings can name the same canonical field. A row may confirm
 // the value twice, but a conflict needs the operator's decision.
 func (r *Row) setField(field, value string) {
+	switch field {
+	case "adcs_public_certificate":
+		if value == "" || strings.EqualFold(value, "EMPTY") {
+			return
+		}
+		certificate, err := adcsPublicCertificate(value)
+		if err != nil {
+			r.Fields["_error"] = err.Error()
+			return
+		}
+		field, value = "certificate_pem", certificate
+	case "adcs_request_disposition":
+		// certutil prints the numeric disposition alone or followed by a
+		// localized label ("20 -- Issued"). Only its CA-defined code counts.
+		code, _, _ := strings.Cut(value, " -- ")
+		number, err := strconv.Atoi(strings.TrimSpace(code))
+		disposition := adcsdb.DispositionUnknown
+		if err == nil {
+			disposition = adcsdb.MapDisposition(number)
+		}
+		field, value = "certificate_status", string(disposition)
+	case "adcs_revocation_date":
+		if value == "" || strings.EqualFold(value, "EMPTY") {
+			return
+		}
+		field, value = "certificate_status", "revocation_recorded"
+	}
 	if field == "inventory_only" {
 		// A later column cannot undo a source restriction. Unknown nonempty
 		// values are retained for inspection and need another export before use.
@@ -393,6 +455,11 @@ func parseCSV(data []byte, columnMap map[string]string) ([]Row, error) {
 			row.Fields["_error"] = "the CSV row has more columns than the header; correct the row and preview again"
 			rows = append(rows, row)
 			continue
+		}
+		for _, field := range fields[len(record):] {
+			if field == "adcs_request_disposition" {
+				row.setField(field, "")
+			}
 		}
 		for i, value := range record {
 			value = strings.TrimSpace(value)
@@ -528,6 +595,8 @@ func parseJSONRow(raw []byte, number int, columnMap map[string]string) (Row, err
 		}
 		if ok {
 			row.setField(field, mapped)
+		} else if field == "adcs_request_disposition" || (field == "adcs_revocation_date" && !bytes.Equal(value, []byte("null"))) {
+			row.setField("certificate_status", "unrecognized")
 		} else if field == "inventory_only" && !bytes.Equal(value, []byte("null")) {
 			row.setField(field, "true")
 		} else if field == "certificate_status" && !bytes.Equal(value, []byte("null")) {
@@ -660,7 +729,9 @@ func sourceStatusRefusal(status string) string {
 	switch status {
 	case "", "active", "valid", "issued":
 		return ""
-	case "revoked", "superseded", "retired", "expired", "suspended":
+	case "revocation_recorded":
+		return "The source records a revocation date. Verify the certificate with the issuing CA before importing."
+	case "revoked", "superseded", "retired", "expired", "suspended", "pending", "denied", "failed":
 		return "The source reports this certificate as " + status + ". It cannot enter active inventory from this export."
 	default:
 		return "The source status is not recognized as active. Reconcile it with the previous manager before importing."
