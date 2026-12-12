@@ -3,9 +3,9 @@
 `trstctl-cli` is a command-line interface at parity with the REST API, built for
 scripts and CI: machine-readable JSON output and a CI-friendly API token. The CLI
 itself is table-driven — one row in `internal/cli/command.go` per API operation,
-proven complete by a parity test against the route table. This reference page,
-however, is maintained by hand, not generated; treat `internal/cli/command.go` as
-the ground truth if the two ever disagree.
+proven complete by a parity test against the route table. The examples below cover common operations.
+Generate the full command reference from the installed binary with
+`trstctl-cli help --markdown > trstctl-commands.md`.
 
 To find an active certificate by name and see when it expires, run
 `trstctl-cli certs list --q payments --expiring-in 30d --output table`.
@@ -28,6 +28,13 @@ Start with `trstctl-cli --help` to see command groups. Open a group with
 `trstctl-cli certificates list --help`. For nested groups, use the same
 pattern, for example `trstctl-cli switching imports --help`. Run
 `trstctl-cli help --all` for the full command list.
+
+To enable Tab completion in the current Bash session, run
+`source <(trstctl-cli completion bash)`. In Zsh, initialize completion with
+`autoload -Uz compinit && compinit`, then run
+`source <(trstctl-cli completion zsh)`. Type `trstctl-cli certs ` and press
+Tab to see the next command. The installed CLI generates the choices locally.
+Repeat the setup in a new shell or add it to your shell startup file.
 
 Prefer a typed library? trstctl ships supported **client SDKs for Go and
 TypeScript** (with auth, `Idempotency-Key`, cursor iterators, problem+json

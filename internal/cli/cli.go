@@ -81,6 +81,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		return 2
 	}
 	rest := fs.Args()
+	if len(rest) > 0 && rest[0] == "completion" {
+		return writeCompletion(rest[1:], fs, stdout, stderr)
+	}
 	callerTokenInArguments := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "token" {
@@ -127,6 +130,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	}
 	if rest[0] == "certs" {
 		rest = append([]string{"certificates"}, rest[1:]...)
+	}
+	if slices.Equal(rest, []string{"help", "--markdown"}) {
+		writeCommandReference(stdout)
+		return 0
 	}
 	if slices.Equal(rest, []string{"help", "--all"}) {
 		for _, c := range helpCommands() {
@@ -304,9 +311,6 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	certificateList := cmd.Path == "/api/v1/certificates" && cmd.Method == http.MethodGet
 	if commandHelpRequested(cmdArgs) {
 		commandUsage(stdout, cmd)
-		if certificateList {
-			_, _ = fmt.Fprintln(stdout, "Use --q VALUE to search the inventory, --expiring-in 30d for a relative cutoff, and --output table for a readable page (default json).")
-		}
 		printGroupUsage(stdout, cmd.Name)
 		return 0
 	}
@@ -939,13 +943,15 @@ func usage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "trstctl-cli — command-line interface for the trstctl control plane")
 	_, _ = fmt.Fprintln(w, "\nUsage: trstctl-cli [--server URL] [--token TOKEN] [--tenant ID] [--ca-file PATH] <command> [args]")
 	_, _ = fmt.Fprintln(w, "\nStart with 'trstctl-cli certificates --help' to browse certificate commands.")
-	_, _ = fmt.Fprintln(w, "Use 'trstctl-cli help --all' to list every command.")
+	_, _ = fmt.Fprintln(w, "Use 'trstctl-cli help --all' to list every command or 'trstctl-cli help --markdown' for the full reference.")
 	printGroupUsage(w, nil)
 }
 
 // helpCommands includes client-side verbs that do not represent a REST operation.
 func helpCommands() []Command {
 	return append(Commands(),
+		Command{Name: []string{"completion", "bash"}, Summary: "Generate local Bash command completion"},
+		Command{Name: []string{"completion", "zsh"}, Summary: "Generate local Zsh command completion"},
 		Command{Name: []string{"version"}, Summary: "Print client version information"},
 		Command{Name: []string{"mcp", "serve"}, Summary: "Serve MCP requests over standard input and output"},
 		Command{Name: []string{"access", "sessions", "connect"}, Summary: "Connect to an authorized session"},
@@ -1032,10 +1038,11 @@ func commandUsage(w io.Writer, cmd Command) {
 		_, _ = fmt.Fprint(w, " <query>")
 	}
 	for _, q := range cmd.Query {
+		option := strings.ReplaceAll(q, "_", "-")
 		if slices.Contains(cmd.RequiredQuery, q) {
-			_, _ = fmt.Fprintf(w, " --%s value", q)
+			_, _ = fmt.Fprintf(w, " --%s value", option)
 		} else {
-			_, _ = fmt.Fprintf(w, " [--%s value]", q)
+			_, _ = fmt.Fprintf(w, " [--%s value]", option)
 		}
 	}
 	if cmd.Destructive() {
@@ -1044,6 +1051,10 @@ func commandUsage(w io.Writer, cmd Command) {
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintf(w, "\n%s\n", cmd.Summary)
 	_, _ = fmt.Fprintf(w, "\nExample: %s\n", commandExample(cmd))
+	if cmd.Path == "/api/v1/certificates" && cmd.Method == http.MethodGet {
+		_, _ = fmt.Fprintln(w, "Use --q VALUE to search the inventory, --expiring-in 30d for a relative cutoff, and --output table for a readable page (default json).")
+	}
+
 }
 
 func commandExample(cmd Command) string {
