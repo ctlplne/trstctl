@@ -155,8 +155,6 @@ proves a second pass changes neither logical inventory nor event/outbox counts.
 The different loopback hostnames are deliberate: browser cookies ignore port
 numbers, so `localhost` for blank and `127.0.0.1` for demo keep both sessions
 alive in one normal browser profile.
-For a read-only, click-by-click product tour, open the
-**[beginner demo walkthrough](demo-click-through.html)** beside the seeded UI.
 
 ## Prerequisites
 

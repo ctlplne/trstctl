@@ -12,8 +12,7 @@ func TestColdFirstRunDocumentationMatchesTheSafeBlankStack(t *testing.T) {
 	dockerReadme := read(t, "../deploy/docker/README.md")
 	install := read(t, "install.md")
 	tlsGuide := read(t, "local-evaluation-tls.md")
-	demoWalkthrough := read(t, "demo-click-through.html")
-	allCustomerDocs := strings.Join([]string{gettingStarted, dockerReadme, tlsGuide, demoWalkthrough}, "\n")
+	allCustomerDocs := strings.Join([]string{gettingStarted, dockerReadme, tlsGuide}, "\n")
 
 	for _, unsafe := range []string{
 		"accept the self-signed evaluation certificate",
@@ -70,18 +69,6 @@ func TestColdFirstRunDocumentationMatchesTheSafeBlankStack(t *testing.T) {
 	} {
 		if !strings.Contains(tlsGuide, want) {
 			t.Errorf("local evaluation TLS guide is missing %q", want)
-		}
-	}
-	for _, want := range []string{
-		"The 10-minute proof loop",
-		"Owner",
-		"Machine identity",
-		"Credential",
-		"Deployment target",
-		"Rotate or revoke",
-	} {
-		if !strings.Contains(demoWalkthrough, want) {
-			t.Errorf("demo walkthrough is missing beginner journey truth %q", want)
 		}
 	}
 }

@@ -3,7 +3,6 @@
 package docs
 
 import (
-	"html"
 	"regexp"
 	"strings"
 	"testing"
@@ -16,7 +15,6 @@ func TestPublicProductMapMatchesNavigationRegistry(t *testing.T) {
 	navigation := read(t, "../web/src/lib/navigation.ts")
 	messages := read(t, "../web/src/i18n/messages.ts")
 	readme := read(t, "../README.md")
-	demo := read(t, "demo-click-through.html")
 
 	start := strings.Index(navigation, "export const navSpaces: NavSpace[] = [")
 	end := strings.Index(navigation, "export const navModules: NavModule[]")
@@ -59,9 +57,6 @@ func TestPublicProductMapMatchesNavigationRegistry(t *testing.T) {
 	for _, label := range labels {
 		if !strings.Contains(platformRow, label) {
 			t.Errorf("DP-005: README Platform row omits canonical tool %q", label)
-		}
-		if !strings.Contains(demo, "<strong>"+html.EscapeString(label)+"</strong>") {
-			t.Errorf("DP-005: demo guide omits canonical tool label %q", label)
 		}
 	}
 }

@@ -31,7 +31,7 @@ safety rails, status words, and the shortest path for each role.
 ### I want to evaluate the product
 
 - **Blank installation:** [start the real stack and issue one certificate](getting-started.md).
-- **Populated tour:** [follow the seeded demo browser walkthrough](demo-click-through.html).
+- **Populated tour:** [start the seeded demo](getting-started.md#after-your-first-certificate).
 - **Before relying on a capability:** read [Current limitations](limitations.md).
 - **Which browsers are tested:** [Browser support](browser-support.md).
 - **Open the console with TLS validation on, without touching your workstation trust store:**

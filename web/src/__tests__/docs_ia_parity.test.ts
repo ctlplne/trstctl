@@ -25,7 +25,7 @@ const OLD_LABELS = [
   "Posture & response",
 ];
 
-const FILES = ["demo-click-through.html", "web-console.md", "features/platform-and-api.md"];
+const FILES = ["web-console.md", "features/platform-and-api.md"];
 
 describe("docs IA parity (S-R2)", () => {
   const dir = docsDir();
@@ -52,61 +52,9 @@ describe("docs IA parity (S-R2)", () => {
     });
   }
 
-  it("the demo click-through names the final seven-workspace shell", () => {
-    const full = path.join(dir, "demo-click-through.html");
-    if (!existsSync(full)) return;
-    const src = readFileSync(full, "utf8");
-    for (const label of ["Home", "Discover", "Certificates", "Workloads &amp; Machines", "Secrets", "Software Trust", "Operations"]) {
-      expect(src).toContain(label);
-    }
-    expect(src).toContain("data-demo-path");
-    expect(src).toContain("demoOriginFromQuery");
-    expect(src).toContain('window.location.protocol === "http:"');
-    expect(src).not.toContain("<strong>Platform</strong> space");
-    expect(src).not.toContain("top bar for <strong>Tenant</strong>");
-  });
-
   it("documents bare /platform as the API-free Platform setup doorway", () => {
     const consoleDoc = readFileSync(path.join(dir, "web-console.md"), "utf8");
-    const demo = readFileSync(path.join(dir, "demo-click-through.html"), "utf8");
     expect(consoleDoc).toMatch(/`\/platform`[^\n]*Platform setup/);
     expect(consoleDoc).toMatch(/loads no protected detail/i);
-    expect(demo).toMatch(/Open <strong>Platform setup<\/strong>/);
-  });
-
-  it("keeps every demo stop linked to a route shipped by App.tsx", () => {
-    const demo = readFileSync(path.join(dir, "demo-click-through.html"), "utf8");
-    const appCandidates = ["src/App.tsx", "web/src/App.tsx"];
-    const appPath = appCandidates.map((candidate) => path.resolve(process.cwd(), candidate)).find(existsSync);
-    expect(appPath, "could not locate web/src/App.tsx").toBeTruthy();
-    const app = readFileSync(appPath!, "utf8");
-    const stopRoutes = [
-      "/",
-      "/",
-      "/journeys",
-      "/discovery",
-      "/certificates",
-      "/identities",
-      "/protocols",
-      "/secrets",
-      "/posture",
-      "/risk",
-      "/graph",
-      "/approvals",
-      "/incidents",
-      "/connectors",
-      "/platform",
-    ];
-
-    stopRoutes.forEach((route, index) => {
-      const start = demo.indexOf(`id="stop-${index + 1}"`);
-      const next = index + 1 < stopRoutes.length ? demo.indexOf(`id="stop-${index + 2}"`, start) : demo.length;
-      expect(start, `stop ${index + 1} is missing`).toBeGreaterThanOrEqual(0);
-      const block = demo.slice(start, next < 0 ? demo.length : next);
-      expect(block, `stop ${index + 1} does not link to ${route}`).toContain(`data-demo-path="${route}"`);
-      if (route !== "/") {
-        expect(app, `App.tsx does not ship ${route}`).toContain(`path="${route.slice(1)}"`);
-      }
-    });
   });
 });

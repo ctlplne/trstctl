@@ -108,7 +108,7 @@ current tool automatically. The complete route-to-tool map is in
 ### First-time evaluator
 
 1. Follow [Getting started](getting-started.md) for a blank installation and first
-   certificate, or use the [demo browser walkthrough](demo-click-through.html) for
+   certificate, or start the [seeded demo](getting-started.md#after-your-first-certificate) for
    populated read-only evidence.
 2. Open Home and read the highest-priority row from left to right.
 3. Open each workspace health door. Confirm that missing evidence says unavailable
@@ -180,4 +180,4 @@ so a crash cannot silently lose the intent. See
 and [Current limitations](limitations.md) for what this build does not yet prove.
 
 Next: [install and issue your first certificate](getting-started.md), or
-[tour the seeded demo](demo-click-through.html).
+[start the seeded demo](getting-started.md#after-your-first-certificate).

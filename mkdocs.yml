@@ -57,7 +57,6 @@ nav:
       - Product map: product-map.md
       - First evaluation: getting-started.md
       - Trust local evaluation TLS: local-evaluation-tls.md
-      - Demo browser walkthrough: demo-click-through.html
       - Browser support: browser-support.md
       - Install: install.md
       - Air-gapped install: airgap.md
