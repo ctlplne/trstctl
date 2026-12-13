@@ -466,6 +466,10 @@ jobs:
         with:
           fetch-depth: 0 # full history so `git describe` can stamp the version
 
+      - name: Check the four release image digests before tagging
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: bash scripts/ci/verify-release-bases.sh
+
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         env:

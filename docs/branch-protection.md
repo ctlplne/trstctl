@@ -107,6 +107,14 @@ The release preflight uses the `release` check profile, which is the same
 required context list: a release waits for every listed CI and security check
 on its exact commit.
 
+On a push to `main`, the build job runs `bash scripts/ci/verify-release-bases.sh`.
+It compares all four live container image digests with
+`.github/base-image-digests.env` and reports every mismatch. Run the same
+command just before tagging. If a tag moved, verify the upstream change,
+update the reviewed digest and matching Dockerfile defaults, and refresh
+the managed-key proof identities. Release jobs repeat the comparison so a
+later change still stops publication.
+
 Scheduled CI measures endurance, replay bursts and live throughput on `main`.
 Full releases run those three tests on the tagged commit. A v0.7 beta tag
 instead repeats the installer checks and Compose PKI conformance. Both profiles

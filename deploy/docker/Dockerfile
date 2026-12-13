@@ -28,9 +28,9 @@ ARG GO_VERSION=1.26.12
 # on the same reviewed images as a release; the release pipeline passes the same
 # references explicitly (see .github/workflows/release.yml). A test keeps the
 # defaults and that file equal.
-ARG WEB_BUILD_IMAGE=node:22-bookworm-slim@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436
+ARG WEB_BUILD_IMAGE=node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 ARG BUILD_IMAGE=golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
-ARG BASE_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:1b7b9f0f0e0a1d2155f531db587cc48ec26aaf97ab64364225f5bf18a054e66a
+ARG BASE_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 # Fast audit target used by scripts/ci/docker-context-audit.sh. It exports the
 # exact filtered context Docker gives every COPY instruction without pulling a

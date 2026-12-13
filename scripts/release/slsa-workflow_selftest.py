@@ -39,6 +39,50 @@ for name, body in jobs.items():
 
 assert found == 13, found
 
+# Run the actual MSI verification step. Git Bash and MSYS2 can map an absolute
+# /tmp path to different directories. Model a second runtime that only shares
+# the checkout, and require both a unique payload and byte-for-byte equality.
+msi_step = jobs["agent-windows"].split("      - name: Verify the checksum manifest\n", 1)[1]
+msi_check = dedent(msi_step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0])
+msi_tools = r"""
+msiinfo() {
+  printf 'ProductVersion\t%s\r\n' "$PRODUCT_VERSION"
+}
+msiextract() {
+  [[ "$1" == -C && "$3" == dist/trstctl-agent.msi ]]
+  mkdir -p "$2/Program Files/trstctl"
+  if [[ "$CASE" != missing ]]; then
+    cp dist/trstctl-agent.exe "$2/Program Files/trstctl/trstctl-agent.exe"
+  fi
+  case "$CASE" in
+    changed) echo changed >> "$2/Program Files/trstctl/trstctl-agent.exe" ;;
+    duplicate) cp dist/trstctl-agent.exe "$2/trstctl-agent.exe" ;;
+  esac
+}
+cmp() {
+  [[ "$2" == dist/* ]] || { echo 'payload outside the shared checkout' >&2; return 2; }
+  command cmp "$@"
+}
+"""
+for case in ("valid", "changed", "missing", "duplicate", "wrong-version", "wrong-checksum"):
+    with tempfile.TemporaryDirectory() as tmp:
+        dist = Path(tmp) / "dist"
+        dist.mkdir()
+        sums = []
+        for name in ("trstctl-agent.exe", "trstctl-agent.msi"):
+            data = name.encode()
+            (dist / name).write_bytes(data)
+            sums.append(hashlib.sha256(data).hexdigest() + "  " + name)
+        (dist / "SHA256SUMS").write_text("\n".join(sums) + "\n")
+        if case == "wrong-checksum":
+            (dist / "trstctl-agent.msi").write_bytes(b"wrong")
+        env = dict(PATH=os.environ["PATH"], CASE=case, GITHUB_REF_NAME="v1.2.3",
+                   PRODUCT_VERSION="1.2.4" if case == "wrong-version" else "1.2.3")
+        result = subprocess.run(["bash", "-c", msi_tools + msi_check], cwd=tmp, env=env,
+                                capture_output=True, text=True, timeout=10)
+        assert (result.returncode == 0) == (case == "valid"), (case, result.stdout, result.stderr)
+        assert sorted(p.name for p in dist.iterdir()) == ["SHA256SUMS", "trstctl-agent.exe", "trstctl-agent.msi"]
+
 # GitHub can acknowledge a draft before either read path sees it. Run the
 # actual step with a local gh stand-in and count every attempted write.
 draft_script = dedent(jobs["draft-release"].split("        run: |\n", 1)[1])
@@ -101,6 +145,39 @@ for job in ("standalone-build", "standalone-install"):
 manifest = json.loads((repo / "deploy/supply-chain/embedded-postgres.json").read_text())
 archives = {item["arch"] for item in manifest["archives"]}
 ci = (repo / ".github/workflows/ci.yml").read_text()
+# A green push must catch moved base tags before the release fans out. Run
+# the real resolver against an offline registry stand-in. One mismatch must
+# fail the check while still reporting all the other mismatches.
+preflight = "bash scripts/ci/verify-release-bases.sh"
+lint_job = re.search(r"(?ms)^  build-lint:\n(.*?)(?=^  [a-z0-9-]+:)", ci).group(1)
+assert re.search(r"(?m)^        run: " + re.escape(preflight) + "$", lint_job)
+pins = dict(re.findall(r"(?m)^([A-Z0-9_]+)=(sha256:[a-f0-9]{64})$",
+                       (repo / ".github/base-image-digests.env").read_text()))
+go = re.search(r"(?m)^toolchain go(\S+)$", (repo / "go.mod").read_text()).group(1)
+bases = {
+    "node:22-bookworm-slim": pins["NODE_22_BOOKWORM_SLIM"],
+    "debian:bookworm-slim": pins["DEBIAN_BOOKWORM_SLIM"],
+    "gcr.io/distroless/static-debian12:nonroot": pins["DISTROLESS_STATIC_DEBIAN12_NONROOT"],
+    f"golang:{go}-bookworm": pins[f"GOLANG_{go.replace('.', '_')}_BOOKWORM"],
+}
+with tempfile.TemporaryDirectory() as tmp:
+    docker = Path(tmp) / "docker"
+    for moved in (set(), {"debian:bookworm-slim"}, set(bases)):
+        calls = Path(tmp) / "lookups"
+        calls.write_text("")
+        cases = [f"  {name}) echo {('sha256:' + '0' * 64) if name in moved else digest} ;;"
+                 for name, digest in bases.items()]
+        docker.write_text('#!/bin/sh\nset -eu\ntest "$1 $2 $3" = "buildx imagetools inspect"\n'
+                          'echo "$4" >> "$CALLS"\ncase "$4" in\n' +
+                          "\n".join(cases) + "\n  *) exit 1 ;;\nesac\n")
+        docker.chmod(0o700)
+        result = subprocess.run(preflight.split(), cwd=repo, env=dict(CALLS=str(calls),
+                                PATH=tmp + os.pathsep + os.environ["PATH"]), timeout=15,
+                                capture_output=True, text=True)
+        assert sorted(calls.read_text().splitlines()) == sorted(bases), result.stderr
+        assert (result.returncode != 0) == bool(moved), (moved, result.stderr)
+        assert all(f"{name} HAS MOVED" in result.stderr for name in moved)
+
 matrix = re.search(r"(?m)^ +embedded-postgres-arch: \[([^\]]+)\]$", ci)
 assert matrix, "missing PostgreSQL scan matrix"
 scanned = {item.strip() for item in matrix.group(1).split(",")}
@@ -117,6 +194,21 @@ assert 'curl' in jobs["standalone-install"] and '--cacert' in jobs["standalone-i
 assert 'setup-link' in jobs["standalone-install"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["standalone-install"]
 assert "standalone-install" in jobs["publish-release"]
+
+# Keep the setup link private and consume the output that follows it. With
+# pipefail, a reader that quits at the first match can make the CLI fail.
+link_check = jobs["standalone-install"].split('bin/trstctl" setup-link) |', 1)[1].split("; then", 1)[0].strip()
+for line, valid in [
+    ("https://localhost:8443/setup#code=TEST-ONLY", True),
+    ("https://127.0.0.1:8443/setup#code=TEST-ONLY", True),
+    ("https://localhost:8443/", False),
+    ("https://localhost:8443/setup#code=", False),
+    ("http://localhost:8443/setup#code=TEST-ONLY", False),
+]:
+    result = subprocess.run(["bash", "-c", link_check], text=True, capture_output=True,
+                            input=line + "\n" + ("Expires: fixture\n" * 8192), timeout=10)
+    assert not result.stdout and not result.stderr
+    assert (result.returncode == 0) == valid
 assert "standalone-provenance" in jobs["publish-release"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["standalone-provenance"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["publish-release"]

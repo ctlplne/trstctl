@@ -1,6 +1,20 @@
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-14
+
+### Release packaging
+
+- Updated the reviewed Node, Debian and Distroless base images. A push to
+  `main` now checks all four image digests before a release is tagged.
+- Windows installer verification extracts the MSI under the checkout so
+  Git Bash and MSYS2 compare the same executable.
+- The installer check verifies the local HTTPS listener and reads the
+  complete setup command output without printing the private link.
+
 ## [0.7.3] - 2026-12-13
+
+The container and Windows packaging checks kept this release in draft.
+Version 0.7.4 includes the following changes.
 
 ### Release packaging
 

@@ -437,19 +437,27 @@ jobs:
           trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
           evaluation="$TRSTCTL_INSTALL_DIR/evaluation"
           trust="$evaluation/data/tls/internal-server.crt"
+          stage="install and certificate creation"
           for ((attempt=1; attempt<=180; attempt++)); do
             if ! kill -0 "$server_pid" 2>/dev/null; then
-              echo "The installer or control plane exited before first-administrator setup." >&2
+              echo "The installer or control plane exited during $stage." >&2
               exit 1
             fi
-            if [[ -s "$trust" ]] && curl --silent --fail --max-time 2 --cacert "$trust" https://localhost:8443/healthz | jq -e '.status == "ok"' >/dev/null; then
-              if (cd "$evaluation" && "$TRSTCTL_INSTALL_DIR/bin/trstctl" setup-link) | grep -Eq '^https://'; then
-                exit 0
+            if [[ -s "$trust" ]]; then
+              stage="trusted HTTPS on the local IPv4 listener"
+              if curl --silent --fail --max-time 2 --noproxy localhost --ipv4 --cacert "$trust" https://localhost:8443/healthz | jq -e '.status == "ok"' >/dev/null; then
+                stage="first-administrator setup link"
+                # Drain all output under pipefail. A quiet grep can close the
+                # pipe while setup-link is still writing the expiry and fingerprint.
+                if (cd "$evaluation" && "$TRSTCTL_INSTALL_DIR/bin/trstctl" setup-link) |
+                  grep -E '^https://(127\.0\.0\.1|localhost):8443/setup#code=[^[:space:]]+$' >/dev/null; then
+                  exit 0
+                fi
               fi
             fi
             sleep 1
           done
-          echo "Timed out waiting for trusted HTTPS and the first-administrator setup link." >&2
+          echo "Timed out waiting for $stage." >&2
           exit 1
 
   cli-client:
@@ -1576,11 +1584,20 @@ jobs:
           version="${version%%[-+]*}"
           msiinfo export dist/trstctl-agent.msi Property | tr -d '\r' |
             awk -F '\t' -v want="$version" '$1 == "ProductVersion" && $2 == want { found++ } END { exit found != 1 }'
-          extracted="$(mktemp -d)"
+          # Git Bash and MSYS2 can map /tmp to different Windows directories.
+          # Keep the extractor, find and cmp on one checkout-relative path.
+          extracted="$(mktemp -d dist/msi-check.XXXXXXXX)"
           trap 'rm -rf "$extracted"' EXIT
           msiextract -C "$extracted" dist/trstctl-agent.msi >/dev/null
-          mapfile -d '' files < <(find "$extracted" -type f -iname 'trstctl-agent.exe' -print0)
-          [[ ${#files[@]} == 1 ]]
+          find "$extracted" -type f -iname 'trstctl-agent.exe' -print0 > "$extracted/payloads"
+          files=()
+          while IFS= read -r -d '' file; do
+            files+=("$file")
+          done < "$extracted/payloads"
+          if [[ ${#files[@]} != 1 ]]; then
+            echo "::error::expected one agent executable in the MSI, found ${#files[@]}"
+            exit 1
+          fi
           cmp dist/trstctl-agent.exe "${files[0]}"
 
       - name: Compute SLSA subjects (Windows agent assets)
