@@ -31,10 +31,8 @@ import (
 	"github.com/smallstep/pkcs7"
 )
 
-// errPKCS7Panic is returned (wrapped) when the underlying CMS decoder panics on
-// malformed untrusted input. It is a distinct sentinel so callers/tests can
-// assert that the boundary caught a decoder panic rather than a normal parse
-// error, and so the failure mode is greppable.
+// errPKCS7Panic identifies a recovered decoder panic or a missing object
+// rejected before calling the decoder. Both paths use the same bounded error.
 var errPKCS7Panic = errors.New("crypto: CMS/PKCS7 decoder panicked on malformed input")
 
 // safeParsePKCS7 parses CMS/PKCS#7 DER, recovering any panic from the underlying
@@ -67,6 +65,9 @@ var cmsVerifyNow = time.Now
 // the signer-chosen signingTime (M0037), converting a panic in the CMS
 // verifier into the same sentinel (N0143).
 func safeVerifyWithChain(p7 *pkcs7.PKCS7, pool *x509.CertPool) (err error) {
+	if p7 == nil {
+		return errPKCS7Panic
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			err = errPKCS7Panic
@@ -75,38 +76,44 @@ func safeVerifyWithChain(p7 *pkcs7.PKCS7, pool *x509.CertPool) (err error) {
 	return p7.VerifyWithChainAtTime(pool, cmsVerifyNow())
 }
 
-// safeVerifyPKCS7 runs p7.Verify and converts a decoder panic into the
-// sentinel, so a hostile CMS cannot panic a worker (C0149, C0478).
-func safeVerifyPKCS7(p7 *pkcs7.PKCS7) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Error("crypto: PKCS#7 verify panic", "panic", fmt.Sprint(r))
-			err = errPKCS7Panic
+// Missing objects are checked before calling the library. On Windows a nil
+// dereference can stop the Go runtime before a deferred function gets control.
+// Keep recovery for panics raised by the library on non-nil input.
+func recoverPKCS7Operation(operation string, out *[]byte, err *error) {
+	if r := recover(); r != nil {
+		if out != nil {
+			*out = nil
 		}
-	}()
+		*err = errPKCS7Panic
+		slog.Error("crypto: PKCS#7 "+operation+" panic", "panic", fmt.Sprint(r))
+	}
+}
+
+// safeVerifyPKCS7 bounds verification errors (C0149, C0478).
+func safeVerifyPKCS7(p7 *pkcs7.PKCS7) (err error) {
+	if p7 == nil {
+		return errPKCS7Panic
+	}
+	defer recoverPKCS7Operation("verify", nil, &err)
 	return p7.Verify()
 }
 
-// safeDecryptPKCS7 runs env.Decrypt and converts a panic into the sentinel
-// (C0149, C0478).
+// safeDecryptPKCS7 discards the result on a library panic (C0149, C0478).
 func safeDecryptPKCS7(env *pkcs7.PKCS7, cert *x509.Certificate, key crypto.PrivateKey) (out []byte, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Error("crypto: PKCS#7 decrypt panic", "panic", fmt.Sprint(r))
-			out, err = nil, errPKCS7Panic
-		}
-	}()
+	if env == nil || cert == nil || key == nil {
+		return nil, errPKCS7Panic
+	}
+	defer recoverPKCS7Operation("decrypt", &out, &err)
 	return env.Decrypt(cert, key)
 }
 
-// safeEncryptPKCS7 runs the library encrypt (reply to a requester certificate
-// chosen by the peer) and converts a panic into the sentinel (C0149).
+// safeEncryptPKCS7 checks the full recipient list before starting a reply (C0149).
 func safeEncryptPKCS7(content []byte, recipients []*x509.Certificate) (out []byte, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Error("crypto: PKCS#7 encrypt panic", "panic", fmt.Sprint(r))
-			out, err = nil, errPKCS7Panic
+	for _, recipient := range recipients {
+		if recipient == nil {
+			return nil, errPKCS7Panic
 		}
-	}()
+	}
+	defer recoverPKCS7Operation("encrypt", &out, &err)
 	return pkcs7.Encrypt(content, recipients)
 }
