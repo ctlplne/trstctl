@@ -103,10 +103,11 @@ func (b *LDAPBackend) discoverDirectoryAccounts(ctx context.Context, search ldap
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var controls []ldap.Control
-		if b.activeDirectory {
-			controls = []ldap.Control{&ldap.ControlString{ControlType: "1.2.840.113556.1.4.1339", Criticality: true}}
-		}
+		// Both provider modes read a single AD naming context. A domain
+		// root can also advertise other partitions, which would make the
+		// response incomplete. Require domain scope on the server and
+		// still reject any referrals returned below.
+		controls := []ldap.Control{&ldap.ControlString{ControlType: "1.2.840.113556.1.4.1339", Criticality: true}}
 		request := ldap.NewSearchRequest(root, scope, ldap.NeverDerefAliases, pamdiscovery.MaxAccounts+1, 60, false, filter, attributes, controls)
 		request.EnforceSizeLimit = true
 		result, err := search.Search(request)
