@@ -388,28 +388,34 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 	}
 }
 
-// TestScheduledCIRunsHaveTheirOwnConcurrencyGroup keeps the owner decision of
-// 2026-11-02: scheduled (nightly) runs have their own concurrency group, so a
-// nightly and a push run never cancel each other. Since 2026-12-07 only pull
-// request runs are cancelled by a newer run: a push to main never cancels a run
-// that has started (GitHub keeps only the newest pending run), so the newest
-// commit on main always reaches a verdict. A manually requested full endurance
-// run also needs its own pending slot while the ordinary push gate runs.
+// TestScheduledCIRunsHaveTheirOwnConcurrencyGroup pins the queue for each
+// workflow, event and ref. A fresh main push supersedes a stale run, even if
+// some jobs are still running. Retrying an older push must not cancel a newer
+// running build. Manual qualification, scheduled runs and tags stay separate.
 func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
-	var wf struct {
-		Concurrency struct {
-			Group            string `yaml:"group"`
-			CancelInProgress string `yaml:"cancel-in-progress"`
-		} `yaml:"concurrency"`
-	}
-	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/ci.yml")), &wf); err != nil {
-		t.Fatalf("parse .github/workflows/ci.yml: %v", err)
-	}
-	if want := "ci-${{ github.event_name == 'schedule' && 'schedule-' || github.event_name == 'workflow_dispatch' && inputs.release_gates && 'full-release-' || '' }}${{ github.ref }}"; wf.Concurrency.Group != want {
-		t.Errorf("ci.yml concurrency group is %q, want %q: pushes, nightly runs and full manual qualifications need independent pending slots", wf.Concurrency.Group, want)
-	}
-	if want := "${{ github.event_name == 'pull_request' }}"; wf.Concurrency.CancelInProgress != want {
-		t.Errorf("ci.yml cancel-in-progress is %q, want %q: only pull request runs are cancelled; a started run on main or the nightly schedule is never cancelled", wf.Concurrency.CancelInProgress, want)
+	const cancel = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1') }}"
+	for _, tc := range []struct{ file, group string }{
+		{"ci.yml", "ci-${{ github.event_name == 'workflow_dispatch' && inputs.release_gates && 'full-release' || github.event_name }}-${{ github.ref }}"},
+		{"codeql.yml", "codeql-${{ github.event_name }}-${{ github.ref }}"},
+		{"security.yml", "security-${{ github.event_name }}-${{ github.ref }}"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			var wf struct {
+				Concurrency struct {
+					Group            string `yaml:"group"`
+					CancelInProgress string `yaml:"cancel-in-progress"`
+				} `yaml:"concurrency"`
+			}
+			if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/"+tc.file)), &wf); err != nil {
+				t.Fatal(err)
+			}
+			if got := wf.Concurrency.Group; got != tc.group {
+				t.Errorf("concurrency group is %q, want %q to isolate workflows, events and refs", got, tc.group)
+			}
+			if got := wf.Concurrency.CancelInProgress; got != cancel {
+				t.Errorf("cancel-in-progress is %q, want %q for pull requests and new pushes to main", got, cancel)
+			}
+		})
 	}
 }
 

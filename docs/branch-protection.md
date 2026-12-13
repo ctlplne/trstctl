@@ -45,6 +45,18 @@ Merging to `main` requires:
 - **Enforce on admins** (`enforce_admins: true`) and **conversation resolution
   required** before merge.
 
+### Which commit gets tested
+
+A new push to `main` cancels the older push in each of CI, CodeQL and
+Security scans, even if the older jobs are still passing. Check the newest
+commit for the complete set of results. A retry of an older push cannot
+cancel a newer running build. Pull requests replace earlier runs of the
+same pull request.
+
+Scheduled runs, manual checks, full manual qualification and tag releases
+use separate queues. A push to `main` leaves those runs alone. A cancelled
+run cannot supply the required checks for a release.
+
 ### Required status checks
 
 These are the exact GitHub check names (the `name:` of each CI job), kept in sync

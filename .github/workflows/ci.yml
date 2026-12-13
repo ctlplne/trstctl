@@ -43,18 +43,12 @@ permissions:
 env:
   NPM_AUDIT_VERSION: "11.16.0"
 
-# Cancel superseded pull request runs to save CI minutes. Pushes to main never
-# cancel a run that has started: GitHub lets the running one finish and keeps only
-# the newest pending run, so a middle commit whose run is still pending when a newer
-# push arrives is replaced and gets no verdict, while the newest commit always gets
-# one and a started run is never thrown away.
-# Scheduled (nightly) runs have their own group, so a nightly and a push run never
-# cancel or replace each other (owner decision 2026-11-02).
-# An explicit full endurance dispatch also needs a pending slot of its own.
-# Otherwise a push while the previous CI is running can displace the request.
+# A new main push replaces the previous push, even while jobs are running.
+# Retrying an old push must never cancel a newer running build.
+# Give scheduled, manual, full qualification and tag runs independent queues.
 concurrency:
-  group: ci-${{ github.event_name == 'schedule' && 'schedule-' || github.event_name == 'workflow_dispatch' && inputs.release_gates && 'full-release-' || '' }}${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name == 'workflow_dispatch' && inputs.release_gates && 'full-release' || github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1') }}
 
 # Every actions/setup-go step sets GOTOOLCHAIN=local for itself only: setup-go
 # installs go.mod's `go` version, and with the default GOTOOLCHAIN=auto its own
