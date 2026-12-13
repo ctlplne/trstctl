@@ -216,6 +216,16 @@ for (const viewport of viewports) {
       // Drain the authenticated entry page before resetting its diagnostics so
       // a Home teardown cannot be misattributed to the destination receipt.
       await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+      // The last Home tile can request a font after the network goes idle.
+      // Let the browser lay it out before checking Home and leaving the page.
+      // Navigation during that request can report a font error on the next route.
+      await page.evaluate(async () => {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+        await document.fonts.ready;
+      });
+      expect(browserErrors, "Home must finish rendering without browser errors before navigation").toEqual([]);
       // The sign-in journey has its own browser test. Route receipts begin
       // after authentication so an IdP diagnostic cannot be misattributed to
       // the product page under test.
