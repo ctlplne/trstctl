@@ -116,3 +116,10 @@ CLAUDE.md
 # .git/info/exclude, which is machine-local and never published, so a clone
 # would see them as stageable (AH-0004, same class as AH-0ffc461f).
 *.go.[0-9]*
+
+# Kept out of the published tree (owner decision, 2026-12-13). These stay on the
+# maintainer's disk and are not committed.
+/.mailmap
+/MAINTAINERS.md
+/deploy/supply-chain/evidence/
+/docs/evidence/

@@ -48,7 +48,7 @@
 
 # The architecture linter that enforces AN-1, AN-2, AN-3, AN-5, AN-8 and AN-9 in CI
 # — weakening it silently weakens every guardrail, so it is owned alongside the
-# crypto/signer/store. AN-4, AN-6 and AN-7 have no analyzer; see MAINTAINERS.md.
+# crypto/signer/store. AN-4, AN-6 and AN-7 have no analyzer.
 /tools/trstctllint/             @imfeelingtheagi
 
 # --- Security & supply-chain process surfaces -------------------------------

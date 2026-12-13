@@ -262,5 +262,5 @@
       "version_source": "https://registry.npmjs.org/typescript/latest"
     }
   ],
-  "observation_scope": "On 2026-12-13 the Go proxy and npm registry supplied the latest versions of 14 tracked dependencies. The responses and SHA-256 digests are in deploy/supply-chain/evidence/dependency-registry-20261213.json. Go module and web lockfile discovery ran separately. The OPA and TypeScript compatibility trials used isolated copies. The review covers the listed dependencies only."
+  "observation_scope": "On 2026-12-13 the Go proxy and npm registry supplied the latest versions of 14 tracked dependencies. The responses and their SHA-256 digests are retained outside this repository. Go module and web lockfile discovery ran separately. The OPA and TypeScript compatibility trials used isolated copies. The review covers the listed dependencies only."
 }

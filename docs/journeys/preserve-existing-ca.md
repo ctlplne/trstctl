@@ -25,7 +25,7 @@ For a worked example, the Linux ARM64 lab registered a separate Pebble ACME
 CA and used it to deploy, renew and roll back certificates on six services.
 Each renewal produced a different certificate fingerprint. After each rollback
 a TLS client read the previous fingerprint from the running service.
-The [versioned results](../evidence/partner-lab-2026-12-11-linux-arm64.json)
+The versioned results
 include two cycles per target. Follow the [lab instructions](https://github.com/ctlplne/trstctl/blob/ebb82e893e2581361d1a2f19d4fbbb02c80dfbe4/deploy/demo/lab/README.md)
 to repeat the exercise before testing your own CA and target versions.
 
@@ -34,7 +34,7 @@ Pebble 2.10.1 without another operator request. The separate test CA issued
 eight-minute certificates and advertised its ACME Renewal Information window.
 Each replacement reached the listener before the previous certificate expired.
 A host OpenSSL client checked all three fingerprints and their DNS name.
-The [scheduler run and delivery receipts](../evidence/nginx-scheduled-renewal-2026-12-11-linux-arm64.json)
+The scheduler run and delivery receipts
 identify the versions, target, completion times and fingerprints.
 
 ## The trust boundary
@@ -180,13 +180,13 @@ service. Keep the listener running while you check what clients receive.
    check and compare the leaf fingerprint with the verified successor for that
    identity and target.
 
-In the [NGINX recovery test](../evidence/nginx-reload-recovery-2026-12-11-linux-arm64.json),
+In the NGINX recovery test,
 the old fingerprint stayed on the listener during a configuration refusal.
 After the configuration passed, the original job retried automatically. Its
 verified receipt and an independent TLS client reported the same new fingerprint.
 
 After a rollback, two certificates can have the same DNS name. Identify the one
-to revoke by its fingerprint and serial. In the [NGINX revocation test](../evidence/nginx-external-revocation-2026-12-11-linux-arm64.json),
+to revoke by its fingerprint and serial. In the NGINX revocation test,
 the operator revoked the unused successor. Pebble confirmed that serial as
 revoked with reason `superseded`. Its status for the restored leaf stayed valid,
 and OpenSSL read the restored fingerprint from NGINX before and after revocation.
@@ -199,9 +199,9 @@ list and rejected that saved certificate with error 23 at the leaf. A fresh TLS
 connection using the same list accepted the replacement and matched its recorded
 fingerprint. The same installation verified rollback on Apache, NGINX, HAProxy,
 Caddy, Traefik and PostgreSQL, then repeated Apache renewal and rollback six
-more times. [Target fingerprints and revocation results](../evidence/host-rollback-and-client-revocation-2026-12-11-linux-arm64.json).
+more times. Target fingerprints and revocation results.
 
-In the [managed retirement rehearsal](../evidence/nginx-managed-retirement-2026-12-11-linux-arm64.json), NGINX served a separate replacement identity before the operator retired the original. The selected CA confirmed both old serials revoked and the replacement valid. A client on the host read the same replacement fingerprint before and after retirement. The original identity retained its revocation and retirement audit events. A later renewal preview for that identity was refused.
+In the managed retirement rehearsal, NGINX served a separate replacement identity before the operator retired the original. The selected CA confirmed both old serials revoked and the replacement valid. A client on the host read the same replacement fingerprint before and after retirement. The original identity retained its revocation and retirement audit events. A later renewal preview for that identity was refused.
 
 Identity revocation and retirement coordinate with lifecycle issuance, renewal,
 and host CSR signing. If signing is already in progress, the lifecycle API returns

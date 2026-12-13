@@ -20,8 +20,8 @@ import (
 //     heading literally titled "Non-negotiables (AN-1 … AN-9)", enumerating only
 //     AN-1..AN-8.
 //
-// ARCH-010 (docs/linter_scope_claims_test.go) already binds README.md,
-// .github/CODEOWNERS and MAINTAINERS.md to the analyzer registry, but it does not
+// ARCH-010 (docs/linter_scope_claims_test.go) already binds README.md and
+// .github/CODEOWNERS to the analyzer registry, but it does not
 // look at the docs/ pages at all — which is how this drift survived. ELI5: if the
 // documentation cannot agree on how many load-bearing walls the building has, a
 // reader has no way to notice which wall is missing.

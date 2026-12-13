@@ -20,16 +20,16 @@ renewals and two requested rollbacks on the same binding. A TLS client checked
 the renewed leaf and the restored predecessor after each operation. PostgreSQL
 negotiated TLS through its SSLRequest message.
 
-The [receipts](../../../docs/evidence/partner-lab-2026-12-11-linux-arm64.json) record the CA root, target
+The receipts record the CA root, target
 versions, certificate fingerprints, delivery and rollback IDs, and certificates
 also observed by a separate OpenSSL client on the host. The six-service test
 used an explicit operator request for each renewal and rollback.
 
 Two additional NGINX runs used the same Linux ARM64 target and a separate Pebble CA.
-With eight-minute certificates, the [scheduler renewed twice](../../../docs/evidence/nginx-scheduled-renewal-2026-12-11-linux-arm64.json)
+With eight-minute certificates, the scheduler renewed twice
 before expiry. With an invalid NGINX configuration, the listener kept its
 working certificate and the agent recorded the configuration-test refusal.
-The [existing job retried after repair](../../../docs/evidence/nginx-reload-recovery-2026-12-11-linux-arm64.json).
+The existing job retried after repair.
 Host OpenSSL verified the successor in each run. Commercial CAs and appliance
 firmware require their own qualification.
 

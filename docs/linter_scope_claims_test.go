@@ -221,9 +221,17 @@ func TestLinterEnforcementClaimsMatchAnalyzerRegistry(t *testing.T) {
 		t.Errorf("ARCH-010: .github/CODEOWNERS says the architecture linter enforces %v, but tools/trstctllint/main.go registers analyzers for %v. Line: %s", coANs, enforced, strings.TrimSpace(coLine))
 	}
 
-	// (4) MAINTAINERS.md was the file that had it right; keep it that way, so the
-	// three artifacts cannot drift apart again from the other direction.
-	maintainers := read(t, "../MAINTAINERS.md")
+	// (4) MAINTAINERS.md was the file that had it right. The published tree no
+	// longer carries it; where a checkout still has it, keep it right, so the
+	// artifacts cannot drift apart again from the other direction.
+	rawMaintainers, err := os.ReadFile(filepath.FromSlash("../MAINTAINERS.md"))
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		t.Fatalf("ARCH-010: read MAINTAINERS.md: %v", err)
+	}
+	maintainers := string(rawMaintainers)
 	idx := strings.Index(maintainers, "no analyzer")
 	if idx < 0 {
 		t.Fatal("ARCH-010: MAINTAINERS.md no longer records that some invariants have no analyzer; the README's split now has no maintainer-facing source")
