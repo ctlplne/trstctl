@@ -10599,7 +10599,7 @@
                             "web/src/pages/workloads/BrokerIdentityWorkflow.tsx",
                             "web/src/pages/workloads/BrokerPlanReview.tsx",
                             "web/src/__tests__/broker_identity_workflow.test.tsx",
-                            "retained exact-candidate receipt: artifacts/g126-f61-browser-qualification.json"
+                            "exact-candidate run: browser qualification"
                         ]
                     },
                     "execute": {
@@ -10608,8 +10608,8 @@
                             "internal/server/broker_served_test.go",
                             "web/src/pages/workloads/BrokerIdentityWorkflow.tsx",
                             "web/src/__tests__/broker_identity_workflow.test.tsx",
-                            "retained exact-candidate receipt: artifacts/g126-f61-browser-qualification.json",
-                            "retained exact-candidate receipt: artifacts/g126-f61-cli-readback-r2.json"
+                            "exact-candidate run: browser qualification",
+                            "exact-candidate run: CLI readback"
                         ]
                     },
                     "observe": {
@@ -10627,8 +10627,8 @@
                             "web/src/pages/certificates/RevocationCenter.tsx",
                             "web/src/__tests__/broker_identity_workflow.test.tsx",
                             "web/src/__tests__/revocation_center.test.tsx",
-                            "retained exact-candidate receipt: artifacts/g126-f61-browser-qualification.json",
-                            "retained exact-candidate receipt: artifacts/g126-f61-preserved-restart-r5.json"
+                            "exact-candidate run: browser qualification",
+                            "exact-candidate run: preserved restart"
                         ]
                     },
                     "verify": {
@@ -10636,9 +10636,9 @@
                         "evidence": [
                             "internal/server/broker_served_test.go",
                             "internal/server/broker_history_served_test.go",
-                            "retained exact-candidate receipt: artifacts/g126-f61-postbrowser-api.json",
-                            "retained exact-candidate receipt: artifacts/g126-f61-responsive-browser-matrix.json",
-                            "retained exact-candidate receipt: artifacts/g126-f61-preserved-restart-r5.json"
+                            "exact-candidate run: post-browser API",
+                            "exact-candidate run: responsive browser matrix",
+                            "exact-candidate run: preserved restart"
                         ]
                     },
                     "automate": {
@@ -11281,7 +11281,7 @@
                 "web/src/pages/SSHTrust.tsx"
             ],
             "status": "closed",
-            "notes": "Complete vertical slice closed on exact g132 candidate 6691de6022931d73b8d881706137683365748c93. JOURNEY-002, OpenAPI/CLI parity, and SSHTrust cover the served workflow. The exact-candidate receipt qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g132-f45-live-r2.json proves strict pinned-CA API/CLI operation, effect-free preview during a physical signer outage, fail-closed execution, byte-identical same-key recovery, changed-body conflict, denial controls, real process restart persistence, independent OpenSSH inspection, revocation, and KRL enforcement. The browser receipt qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g132-f45-browser-live.receipt.json proves ready review, retained unchanged retry after signer outage, successful recovery, sensitive-field clearing, zero console errors/warnings, and desktop/mobile rendering. The preserved g131 crash and g132 harness failures prove the QA oracle rejected broken product and evidence states rather than manufacturing green output.",
+            "notes": "Complete vertical slice closed on exact g132 candidate 6691de6022931d73b8d881706137683365748c93. JOURNEY-002, OpenAPI/CLI parity, and SSHTrust cover the served workflow. An exact-candidate live run proves strict pinned-CA API/CLI operation, effect-free preview during a physical signer outage, fail-closed execution, byte-identical same-key recovery, changed-body conflict, denial controls, real process restart persistence, independent OpenSSH inspection, revocation, and KRL enforcement. A live browser run proves ready review, retained unchanged retry after signer outage, successful recovery, sensitive-field clearing, zero console errors/warnings, and desktop/mobile rendering. The preserved g131 crash and g132 harness failures prove the QA oracle rejected broken product and evidence states rather than manufacturing green output.",
             "api_surface": [
                 "previewAttestedSSHUserCert",
                 "issueAttestedSSHUserCert"
@@ -11475,7 +11475,7 @@
                             "Ready-plan UI renders lifetime, permission, fingerprints, signer calls, blockers, and recovery before issuance.",
                             "internal/server/ssh_journey_served_test.go",
                             "Served journey asserts a ready preview serializes blockers as [] rather than null.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g132-f45-live-r2.json proves preview remains available with the isolated signer physically stopped and creates no audit mutation."
+                            "A live run proves preview remains available with the isolated signer physically stopped and creates no audit mutation."
                         ]
                     },
                     "execute": {
@@ -11498,8 +11498,8 @@
                             "Console recovery retains the exact request and idempotency key after a retryable signer outage and exposes Retry unchanged request.",
                             "internal/server/ssh_workflow_error_test.go",
                             "Served recovery separates retryable signer/crypto transport failure from denied requests.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g132-f45-browser-live.receipt.json proves the live console recovers after a physical signer stop without losing the request.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g132-f45-live-r2.json proves byte-identical same-key replay before and after real signer/control restarts and revokes all qualification certificates."
+                            "A live browser run proves the live console recovers after a physical signer stop without losing the request.",
+                            "A live run proves byte-identical same-key replay before and after real signer/control restarts and revokes all qualification certificates."
                         ]
                     },
                     "verify": {
@@ -12242,8 +12242,8 @@
                             "The served crypto-agility test proves unsupported profile algorithms are rejected and classical labels are accepted through the internal crypto boundary.",
                             "internal/pqcmigration",
                             "Licensed migration tests prove re-issuance and rollback behind the editions boundary.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g138-f16-live-r2.json proves exact g138 API and native CLI agreement, independent saved-row readback, stable IDs, idempotent replay, controlled restart, and post-restart persistence.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g138-f16-browser.receipt.json proves the live served verification copy, exact saved IDs and migration targets, desktop/mobile rendering, zero console errors, and strict HTTPS persistence after browser cleanup."
+                            "A live run proves exact g138 API and native CLI agreement, independent saved-row readback, stable IDs, idempotent replay, controlled restart, and post-restart persistence.",
+                            "A live browser run proves the live served verification copy, exact saved IDs and migration targets, desktop/mobile rendering, zero console errors, and strict HTTPS persistence after browser cleanup."
                         ]
                     },
                     "automate": {
@@ -14387,7 +14387,7 @@
                         "internal/server/incident_fleet_reissuance_served_test.go proves the real assembled exact-H1/H2/H3 success and rollback journeys through PostgreSQL, JetStream, isolated signer, enrolled mTLS agent, and live TLS listeners.",
                         "internal/cli/cli_test.go proves fleet reissuance CLI start/list/pause/evidence commands map to the served API with idempotency on mutations.",
                         "web/src/__tests__/incidents.test.tsx proves fail-closed roster loading and missing prerequisites, schema validation, structured wave construction, exact review, unchanged startFleetReissuance execution, and all operator evidence actions.",
-                        "artifacts/g193-f32-source-qualification.json and artifacts/g193-f32-live-browser-qualification.json retain exact source and installed browser proof.",
+                        "Source and live browser qualification runs retain exact source and installed browser proof.",
                         "FeatureFacetCoverage enforces served/UI/CLI/API/test/docs/RBAC/audit/telemetry/a11y/i18n cells for this row.",
                         "Route parity and feature coverage tests keep feature evidence tied to registered customer routes."
                     ],
@@ -14506,8 +14506,8 @@
                             "web/src/pages/incidents/FleetReissuanceParts.tsx",
                             "web/src/__tests__/incidents.test.tsx",
                             "docs/features/incident-and-jit.md",
-                            "artifacts/g193-f32-source-qualification.json",
-                            "artifacts/g193-f32-live-browser-qualification.json"
+                            "exact-candidate run: source qualification",
+                            "exact-candidate run: live browser qualification"
                         ]
                     },
                     "preview": {
@@ -15322,7 +15322,7 @@
                         "TestServedOnlineBreakglassIssueRequiresQuorumAndRecordsAuditChain rejects malformed CSR preview without moving the event head, proves a valid preview is effect-free and request-bound, then performs real 2-of-3 signer-backed issuance and sub-quorum refusal.",
                         "TestServedBreakglassPreviewExplainsUnconfiguredCustody reproduces the production typed-nil boundary and proves disabled custody returns non-empty JSON with exact blockers and zero event mutation.",
                         "web/src/components/breakglass/index.test.tsx proves the operator cannot open a ceremony before review, sees the effect-free blocked plan, and can use the separately named offline reconciliation path.",
-                        "artifacts/g197-f34-source-qualification.json and artifacts/g197-f34-live-browser-qualification.json retain exact source and installed-browser proof.",
+                        "Source and live browser qualification runs retain exact source and installed-browser proof.",
                         "internal/server/breakglass_served_test.go posts a real online m-of-n issue request to the running handler, verifies the returned bundle, verifies breakglass.issued is chain-verifiable in the audit surface, and proves sub-quorum online issue fails closed.",
                         "internal/server/breakglass_served_test.go also posts a real offline bundle to the running reconcile handler and verifies breakglass.issued is chain-verifiable in the audit surface.",
                         "internal/server/dod_breakglass_rotation_runtime_test.go assembles buildRunDeps, proves exact authenticated ceremony failures, restart replay, bidirectional rotation chains, signer-backed CA cross-signing, and offline-root public re-key/cross-sign import against an independent OpenSSL process.",
@@ -15440,8 +15440,8 @@
                             "web/src/components/breakglass/index.tsx",
                             "web/src/components/breakglass/index.test.tsx",
                             "docs/features/incident-and-jit.md",
-                            "artifacts/g197-f34-source-qualification.json",
-                            "artifacts/g197-f34-live-browser-qualification.json"
+                            "exact-candidate run: source qualification",
+                            "exact-candidate run: live browser qualification"
                         ]
                     },
                     "preview": {
@@ -15451,7 +15451,7 @@
                             "CLI command: breakglass issue-preview",
                             "web/src/components/breakglass/index.tsx",
                             "internal/server/breakglass_served_test.go",
-                            "artifacts/g197-f34-live-browser-qualification.json"
+                            "exact-candidate run: live browser qualification"
                         ]
                     },
                     "execute": {
@@ -15542,7 +15542,7 @@
                 "web/src/pages/secrets/SecretsPageParts.tsx"
             ],
             "status": "closed",
-            "notes": "Complete vertical slice closed on exact g134 candidate ea418340d85b45473a419077fb4a8053471a6ce8. The server-owned F37 preview returns a tenant-bound fingerprint, resolved versions/destination/permission, empty non-null preview writes/effects, explicit execution effects, recovery steps, blockers, and secret-handling boundaries. The exact-candidate receipt qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g134-f37-live-r5.json proves strict pinned-CA API and real CLI parity, no preview event/version/connector/audit mutation, one worker-owned delivery, byte-identical replay, changed-command conflict, audit projection, and fixture cleanup. The browser receipt qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g134-f37-browser.json proves review-first execution, stale-plan invalidation, v2 observation, retained v1 recovery history, exact one-call delivery, zero console errors/warnings, mobile rendering without horizontal overflow, and cleanup. Preserved failed receipts record the Docker permission boundary, receiver-schema assertion, pagination assertion, and incorrectly packaged control-plane-as-CLI artifact instead of hiding QA-oracle failures.",
+            "notes": "Complete vertical slice closed on exact g134 candidate ea418340d85b45473a419077fb4a8053471a6ce8. The server-owned F37 preview returns a tenant-bound fingerprint, resolved versions/destination/permission, empty non-null preview writes/effects, explicit execution effects, recovery steps, blockers, and secret-handling boundaries. An exact-candidate live run proves strict pinned-CA API and real CLI parity, no preview event/version/connector/audit mutation, one worker-owned delivery, byte-identical replay, changed-command conflict, audit projection, and fixture cleanup. A live browser run proves review-first execution, stale-plan invalidation, v2 observation, retained v1 recovery history, exact one-call delivery, zero console errors/warnings, mobile rendering without horizontal overflow, and cleanup. Preserved failed receipts record the Docker permission boundary, receiver-schema assertion, pagination assertion, and incorrectly packaged control-plane-as-CLI artifact instead of hiding QA-oracle failures.",
             "api_surface": [
                 "rotateSecret",
                 "previewStaticSecretRotation",
@@ -15746,8 +15746,8 @@
                             "Ready and blocked plans render before execution; changed inputs invalidate the stale review and remove its execution action.",
                             "internal/server/secrets_rotation_served_test.go",
                             "TestServedConnectorSecretRotationPreviewF37IsExactAndEffectFree proves preview causes zero events, version changes, or connector calls.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g134-f37-live-r5.json proves strict pinned-CA API/CLI parity and unchanged audit, secret version, and receiver count after ready and blocked previews.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g134-f37-browser.json proves exact-plan rendering, stale-review invalidation, one reviewed execution, v2 readback, recovery history, and zero browser errors/warnings."
+                            "A live run proves strict pinned-CA API/CLI parity and unchanged audit, secret version, and receiver count after ready and blocked previews.",
+                            "A live browser run proves exact-plan rendering, stale-review invalidation, one reviewed execution, v2 readback, recovery history, and zero browser errors/warnings."
                         ]
                     },
                     "execute": {
@@ -16445,7 +16445,7 @@
                 "web/src/components/secrets/index.tsx"
             ],
             "status": "closed",
-            "notes": "A235 adds the secrets workspace: projects with environments over the same native store (a secret belongs to <project>/<environment>/ by name), restricted environments open only to granted members on every read and write surface including the Vault-compatible KV routes, and a project view that names unknown ownership. Complete vertical slice closed on exact g144 candidate bfd587aacb01690f69b79fb366e652ab9ebb0da8. The server-owned F63 preview returns a tenant-bound keyed fingerprint, resolved owner/name/next version/permission, empty non-null preview writes/effects, explicit execution effects, recovery steps, blockers, and secret-handling boundaries without an Idempotency-Key. qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g144-f63-live-r2.json proves strict pinned-CA API and exact native CLI parity, zero preview store/event/audit/idempotency mutation, changed-input fingerprint invalidation, idempotent create/rotate, history, recovery, restart persistence, audit projection, and cleanup on real PostgreSQL and NATS with a separate nonroot signer. qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g144-f63-browser.json proves two-step review, stale-plan invalidation, create/rotate/history/recovery, explicit historical-value dismissal, reveal clearing on failed-closed and successful recovery, zero browser warnings/errors, mobile rendering without horizontal overflow, independent audit verification, and fixture cleanup. The preserved g143 browser finding records the missing historical-value dismissal control that g144 repaired instead of hiding the QA-oracle failure.",
+            "notes": "A235 adds the secrets workspace: projects with environments over the same native store (a secret belongs to <project>/<environment>/ by name), restricted environments open only to granted members on every read and write surface including the Vault-compatible KV routes, and a project view that names unknown ownership. Complete vertical slice closed on exact g144 candidate bfd587aacb01690f69b79fb366e652ab9ebb0da8. The server-owned F63 preview returns a tenant-bound keyed fingerprint, resolved owner/name/next version/permission, empty non-null preview writes/effects, explicit execution effects, recovery steps, blockers, and secret-handling boundaries without an Idempotency-Key. A live run proves strict pinned-CA API and exact native CLI parity, zero preview store/event/audit/idempotency mutation, changed-input fingerprint invalidation, idempotent create/rotate, history, recovery, restart persistence, audit projection, and cleanup on real PostgreSQL and NATS with a separate nonroot signer. A live browser run proves two-step review, stale-plan invalidation, create/rotate/history/recovery, explicit historical-value dismissal, reveal clearing on failed-closed and successful recovery, zero browser warnings/errors, mobile rendering without horizontal overflow, independent audit verification, and fixture cleanup. The preserved g143 browser finding records the missing historical-value dismissal control that g144 repaired instead of hiding the QA-oracle failure.",
             "api_surface": [
                 "previewSecretCreate",
                 "createSecret",
@@ -16520,7 +16520,7 @@
                         "current_frontend_mapping: operate: Secrets at /secrets serves a two-step exact create preview with stale-plan invalidation, reviewed create, list, explicit reveal/dismiss, rotate/delete, version metadata, history, point-in-time recovery, owner policy, and reveal clearing on dismissal or every recovery attempt.",
                         "Ready and blocked create plans render before execution; changed name, owner, or value invalidates the stale review and removes the execution action.",
                         "The metadata drawer requires explicit reveal for every version, provides an explicit Dismiss control, and clears revealed history before both failed-closed and successful recovery attempts.",
-                        "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g144-f63-browser.json is the sanitized exact-candidate desktop/mobile browser receipt.",
+                        "A live desktop and mobile browser run on the exact candidate.",
                         "target_gui_mapping: Complete Secrets store journey for discover, understand, configure, exact effect-free preview, reviewed create, observe, explicit reveal/dismiss, rotate/delete, version history, point-in-time recovery, verification, and automation through the public API and native CLI."
                     ],
                     "refs": [
@@ -16568,7 +16568,7 @@
                         "TRACE-031: TestServedSecretStoreCreatePreviewIsExactAndEffectFree, TestServedSecretStoreCreateReadRotate, and TestServedSecretStoreVersionHistoryAndPITR prove exact zero-effect preview, create/read/rotate, version history, point-in-time recovery, idempotency, tenant isolation, and plaintext-free events.",
                         "web/src/__tests__/secrets.test.tsx proves the Secrets UI lists metadata, creates, reveals only on explicit action, rotates, deletes, and clears values without browser storage writes.",
                         "web/src/__tests__/accept/U2-4.test.tsx proves the version-history UI lists versions, explicitly reveals and dismisses a selected value, clears it before recovery, and reports point-in-time recovery.",
-                        "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g144-f63-live-r2.json and artifacts/g144-f63-browser.json prove the exact g144 API/CLI/browser lifecycle on the installed image, including zero preview effects, restart persistence, dismissal/recovery custody, audit, and cleanup.",
+                        "Live API, CLI and browser runs prove the exact g144 API/CLI/browser lifecycle on the installed image, including zero preview effects, restart persistence, dismissal/recovery custody, audit, and cleanup.",
                         "internal/api/feature_parity_test.go and internal/cli/feature_parity_test.go keep F63 OpenAPI operationIds and secrets store CLI commands wired to the served catalog feature parity contract.",
                         "acceptance_test: Server/API/CLI/UI tests prove the native secret store create/list/reveal/rotate/delete plus version-history and point-in-time recovery workflow is served end-to-end, with no plaintext in metadata, browser storage, audit, or event logs.",
                         "FeatureFacetCoverage enforces served/UI/CLI/API/test/docs/RBAC/audit/telemetry/a11y/i18n cells for this row.",
@@ -16702,8 +16702,8 @@
                             "The version-history journey explicitly dismisses historical reveals and clears them before every recovery attempt.",
                             "internal/server/secret_store_preview_served_test.go",
                             "TestServedSecretStoreCreatePreviewIsExactAndEffectFree proves ready/blocked plans, tenant isolation, stable keyed fingerprints, changed-input invalidation, zero writes/events, and no value echo.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g144-f63-live-r2.json proves strict pinned-CA API/CLI parity and unchanged store, audit, event, and idempotency projections after preview.",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g144-f63-browser.json proves review-first execution, stale-plan invalidation, create/rotate/history/recovery, explicit reveal dismissal, automatic reveal clearing, mobile fit, and zero browser errors/warnings."
+                            "A live run proves strict pinned-CA API/CLI parity and unchanged store, audit, event, and idempotency projections after preview.",
+                            "A live browser run proves review-first execution, stale-plan invalidation, create/rotate/history/recovery, explicit reveal dismissal, automatic reveal clearing, mobile fit, and zero browser errors/warnings."
                         ]
                     },
                     "execute": {
@@ -19762,7 +19762,7 @@
                             "internal/server/notifications_served_test.go",
                             "web/src/pages/Notifications.tsx",
                             "web/src/__tests__/accept/DESIGN-003.test.tsx",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g200-f29-live-browser-qualification.json"
+                            "exact-candidate run: live browser qualification"
                         ]
                     },
                     "execute": {
@@ -19868,7 +19868,7 @@
                 "web/src/pages/policy/ComplianceReportingPanels.tsx"
             ],
             "status": "closed",
-            "notes": "Complete vertical slice closed on exact g203 candidate 8ad04f5aed809bd291072844cc2b008daadd3661. Existing signed framework packs, CAP-OBS-02 inventory reporting, CAP-CMP-06 NHI mappings, and CAP-GOV-02 access certification remain served. F62 convergence adds an effect-free server review of the exact unsaved audit-export schedule, a tenant-bound SHA-256 fingerprint, explicit writes/recovery/verification and secret-data boundaries, event-sourced pause/resume, UI review-before-create and stale-review invalidation, plus API/CLI/SDK parity. qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-source-qualification.json binds full make test/lint and the exact image; g203-f62-live.json proves pinned-CA API/native-CLI parity, tenant/auth failures, tight-cadence and false-delivery rejection, idempotent create/pause/resume, four immutable events for four real state changes, zero delivery outbox intents, token cleanup, and a final disabled schedule; g203-f62-browser.json proves the installed /policy journey. That g203 snapshot covered definitions only. The current U3 candidate adds a licensed leader worker, exact due-edge receipts, a private signed local archive, bounded retry/requeue, API/CLI/console readback and documentation. Local file generation is distinct from third-party delivery; the latter remains unserved. Live cold replay is required before QA verification.",
+            "notes": "Complete vertical slice closed on exact g203 candidate 8ad04f5aed809bd291072844cc2b008daadd3661. Existing signed framework packs, CAP-OBS-02 inventory reporting, CAP-CMP-06 NHI mappings, and CAP-GOV-02 access certification remain served. F62 convergence adds an effect-free server review of the exact unsaved audit-export schedule, a tenant-bound SHA-256 fingerprint, explicit writes/recovery/verification and secret-data boundaries, event-sourced pause/resume, UI review-before-create and stale-review invalidation, plus API/CLI/SDK parity. A source qualification run binds full make test/lint and the exact image; a live run proves pinned-CA API/native-CLI parity, tenant/auth failures, tight-cadence and false-delivery rejection, idempotent create/pause/resume, four immutable events for four real state changes, zero delivery outbox intents, token cleanup, and a final disabled schedule; a live browser run proves the installed /policy journey. That g203 snapshot covered definitions only. The current U3 candidate adds a licensed leader worker, exact due-edge receipts, a private signed local archive, bounded retry/requeue, API/CLI/console readback and documentation. Local file generation is distinct from third-party delivery; the latter remains unserved. Live cold replay is required before QA verification.",
             "api_surface": [
                 "getComplianceEvidencePack",
                 "getComplianceInventoryReport",
@@ -20015,8 +20015,8 @@
                         "internal/projections/compliance_reporting_api_test.go proves CAP-OBS-02 schedule creation, idempotent replay, list readback, and inventory-report coverage.",
                         "internal/api/compliance_report_schedule_contract_test.go proves the preview is registered as a read-only audit:write operation and pause/resume are idempotent mutations with complete OpenAPI contracts.",
                         "web/src/__tests__/policy.test.tsx proves create is disabled before exact review, edits invalidate the review, explicit effects/recovery/verification render, and pause/resume update the served inventory counts.",
-                        "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json proves the exact installed g203 API/native-CLI lifecycle on real PostgreSQL, NATS, and a separate nonroot signer, including zero preview mutation/outbox work and final recovery to disabled.",
-                        "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-browser.json proves the installed browser review, invalidation, create, observe, pause, resume, and final paused journey.",
+                        "A live run proves the exact installed g203 API/native-CLI lifecycle on real PostgreSQL, NATS, and a separate nonroot signer, including zero preview mutation/outbox work and final recovery to disabled.",
+                        "A live browser run proves the installed browser review, invalidation, create, observe, pause, resume, and final paused journey.",
                         "internal/server/nhi_posture_served_test.go proves CAP-CMP-06 serves NHI compliance mappings for NIST 800-53/CSF, PCI DSS 4.0, DORA, ISO 27001, FedRAMP, CMMC 2.0, eIDAS, and NIS2 from NHI inventory/posture/audit evidence without leaking credential material.",
                         "internal/server/nhi_access_review_served_test.go proves CAP-GOV-02 end-to-end campaign start, item decisions, completion counts, event projection, and idempotent replay.",
                         "internal/server/governance_seam_test.go verifies the licensed route mount, RBAC, and SOC 2/FIPS 140/Common Criteria/CABF BR/WebTrust/ETSI path values; ee/governance/governance_test.go verifies signed export determinism, tamper detection, SOC 2 trust-services residuals, FIPS 140/Common Criteria residuals, CABF BR profile-lint posture, and CA-audit posture residuals.",
@@ -20153,8 +20153,8 @@
                             "internal/projections/compliance_reporting_api_test.go",
                             "web/src/pages/Policy.tsx",
                             "web/src/__tests__/policy.test.tsx",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-browser.json"
+                            "exact-candidate run: live",
+                            "exact-candidate run: browser"
                         ]
                     },
                     "execute": {
@@ -20162,7 +20162,7 @@
                         "evidence": [
                             "web/src/pages/Policy.tsx",
                             "internal/projections/compliance_reporting_api_test.go",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json"
+                            "exact-candidate run: live"
                         ]
                     },
                     "observe": {
@@ -20171,7 +20171,7 @@
                             "web/src/pages/policy/ComplianceReportingPanels.tsx",
                             "OpenAPI operationId: listComplianceReportSchedules",
                             "OpenAPI operationId: getComplianceInventoryReport",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-browser.json"
+                            "exact-candidate run: browser"
                         ]
                     },
                     "recover": {
@@ -20184,8 +20184,8 @@
                             "internal/projections/compliance_reporting_api_test.go",
                             "web/src/pages/Policy.tsx",
                             "web/src/__tests__/policy.test.tsx",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-browser.json"
+                            "exact-candidate run: live",
+                            "exact-candidate run: browser"
                         ]
                     },
                     "verify": {
@@ -20194,7 +20194,7 @@
                             "internal/server/governance_seam_test.go",
                             "internal/projections/compliance_reporting_api_test.go",
                             "web/src/pages/policy/ComplianceReportingPanels.tsx",
-                            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json"
+                            "exact-candidate run: live"
                         ]
                     },
                     "automate": {

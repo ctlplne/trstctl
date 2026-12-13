@@ -61,7 +61,7 @@ host, the source-commit manifest, `SHA256SUMS`, and provenance. Verify the publi
 asset roster, download without repository credentials, check the hashes and
 provenance, and compare the binary's full reported commit with the manifest
 before treating the release install journey as complete. Publishing that release
-requires the protected release pipeline and is outside a local-only QA run.
+requires the protected release pipeline and is outside a local-only run.
 
 ## Historical scheduled-rotation detail
 
@@ -9209,7 +9209,7 @@ it does not hold a copy of. A request carrying only a serial is refused with the
 reason rather than sent as something the protocol cannot express.
 
 The local Pebble 2.10 partner-lab issuer is also a limited revocation witness.
-Its issued leaf in the U5 QA run had no CRL Distribution Point and no OCSP URI.
+Its issued leaf in the partner-lab run had no CRL Distribution Point and no OCSP URI.
 The issuer accepted trstctl's authenticated ACME `revokeCert` requests for the
 exact retained certificates, but a stock relying party cannot discover a
 signed CRL or OCSP responder from that leaf and independently reject it on

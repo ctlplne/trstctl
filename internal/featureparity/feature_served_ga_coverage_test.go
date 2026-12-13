@@ -946,8 +946,7 @@ func TestTRACE031NativeSecretStoreCompleteSliceRemainsRuntimeConditional(t *test
 		"testservedsecretstorecreatepreviewisexactandeffectfree",
 		"testservedsecretstorecreatereadrotate",
 		"testservedsecretstoreversionhistoryandpitr",
-		"g144-f63-live-r2.json",
-		"g144-f63-browser.json",
+		"live api, cli and browser runs prove",
 		"u2-4",
 		"feature parity",
 	} {

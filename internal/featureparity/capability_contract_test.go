@@ -303,7 +303,7 @@ func TestSecretRotationIsACompleteReviewFirstVerticalSlice(t *testing.T) {
 		}
 	}
 	previewEvidence := strings.ToLower(strings.Join(contract.Stages.Preview.Evidence, "\n"))
-	for _, want := range []string{"effect-free", "zero events", "stale-review", "g134-f37-live-r5.json", "g134-f37-browser.json"} {
+	for _, want := range []string{"effect-free", "zero events", "stale-review", "a live run proves", "a live browser run proves"} {
 		if !strings.Contains(previewEvidence, want) {
 			t.Errorf("F37 preview evidence must mention %q, got %q", want, previewEvidence)
 		}

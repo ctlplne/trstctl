@@ -3648,7 +3648,7 @@ export const canonicalCapabilities = [
             "web/src/pages/workloads/BrokerIdentityWorkflow.tsx",
             "web/src/pages/workloads/BrokerPlanReview.tsx",
             "web/src/__tests__/broker_identity_workflow.test.tsx",
-            "retained exact-candidate receipt: artifacts/g126-f61-browser-qualification.json"
+            "exact-candidate run: browser qualification"
           ]
         },
         "execute": {
@@ -3657,8 +3657,8 @@ export const canonicalCapabilities = [
             "internal/server/broker_served_test.go",
             "web/src/pages/workloads/BrokerIdentityWorkflow.tsx",
             "web/src/__tests__/broker_identity_workflow.test.tsx",
-            "retained exact-candidate receipt: artifacts/g126-f61-browser-qualification.json",
-            "retained exact-candidate receipt: artifacts/g126-f61-cli-readback-r2.json"
+            "exact-candidate run: browser qualification",
+            "exact-candidate run: CLI readback"
           ]
         },
         "observe": {
@@ -3676,8 +3676,8 @@ export const canonicalCapabilities = [
             "web/src/pages/certificates/RevocationCenter.tsx",
             "web/src/__tests__/broker_identity_workflow.test.tsx",
             "web/src/__tests__/revocation_center.test.tsx",
-            "retained exact-candidate receipt: artifacts/g126-f61-browser-qualification.json",
-            "retained exact-candidate receipt: artifacts/g126-f61-preserved-restart-r5.json"
+            "exact-candidate run: browser qualification",
+            "exact-candidate run: preserved restart"
           ]
         },
         "verify": {
@@ -3685,9 +3685,9 @@ export const canonicalCapabilities = [
           "evidence": [
             "internal/server/broker_served_test.go",
             "internal/server/broker_history_served_test.go",
-            "retained exact-candidate receipt: artifacts/g126-f61-postbrowser-api.json",
-            "retained exact-candidate receipt: artifacts/g126-f61-responsive-browser-matrix.json",
-            "retained exact-candidate receipt: artifacts/g126-f61-preserved-restart-r5.json"
+            "exact-candidate run: post-browser API",
+            "exact-candidate run: responsive browser matrix",
+            "exact-candidate run: preserved restart"
           ]
         },
         "automate": {
@@ -3951,7 +3951,7 @@ export const canonicalCapabilities = [
             "Ready-plan UI renders lifetime, permission, fingerprints, signer calls, blockers, and recovery before issuance.",
             "internal/server/ssh_journey_served_test.go",
             "Served journey asserts a ready preview serializes blockers as [] rather than null.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g132-f45-live-r2.json proves preview remains available with the isolated signer physically stopped and creates no audit mutation."
+            "A live run proves preview remains available with the isolated signer physically stopped and creates no audit mutation."
           ]
         },
         "execute": {
@@ -3974,8 +3974,8 @@ export const canonicalCapabilities = [
             "Console recovery retains the exact request and idempotency key after a retryable signer outage and exposes Retry unchanged request.",
             "internal/server/ssh_workflow_error_test.go",
             "Served recovery separates retryable signer/crypto transport failure from denied requests.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g132-f45-browser-live.receipt.json proves the live console recovers after a physical signer stop without losing the request.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g132-f45-live-r2.json proves byte-identical same-key replay before and after real signer/control restarts and revokes all qualification certificates."
+            "A live browser run proves the live console recovers after a physical signer stop without losing the request.",
+            "A live run proves byte-identical same-key replay before and after real signer/control restarts and revokes all qualification certificates."
           ]
         },
         "verify": {
@@ -4200,8 +4200,8 @@ export const canonicalCapabilities = [
             "The served crypto-agility test proves unsupported profile algorithms are rejected and classical labels are accepted through the internal crypto boundary.",
             "internal/pqcmigration",
             "Licensed migration tests prove re-issuance and rollback behind the editions boundary.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g138-f16-live-r2.json proves exact g138 API and native CLI agreement, independent saved-row readback, stable IDs, idempotent replay, controlled restart, and post-restart persistence.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g138-f16-browser.receipt.json proves the live served verification copy, exact saved IDs and migration targets, desktop/mobile rendering, zero console errors, and strict HTTPS persistence after browser cleanup."
+            "A live run proves exact g138 API and native CLI agreement, independent saved-row readback, stable IDs, idempotent replay, controlled restart, and post-restart persistence.",
+            "A live browser run proves the live served verification copy, exact saved IDs and migration targets, desktop/mobile rendering, zero console errors, and strict HTTPS persistence after browser cleanup."
           ]
         },
         "automate": {
@@ -4961,8 +4961,8 @@ export const canonicalCapabilities = [
             "web/src/pages/incidents/FleetReissuanceParts.tsx",
             "web/src/__tests__/incidents.test.tsx",
             "docs/features/incident-and-jit.md",
-            "artifacts/g193-f32-source-qualification.json",
-            "artifacts/g193-f32-live-browser-qualification.json"
+            "exact-candidate run: source qualification",
+            "exact-candidate run: live browser qualification"
           ]
         },
         "preview": {
@@ -5196,8 +5196,8 @@ export const canonicalCapabilities = [
             "web/src/components/breakglass/index.tsx",
             "web/src/components/breakglass/index.test.tsx",
             "docs/features/incident-and-jit.md",
-            "artifacts/g197-f34-source-qualification.json",
-            "artifacts/g197-f34-live-browser-qualification.json"
+            "exact-candidate run: source qualification",
+            "exact-candidate run: live browser qualification"
           ]
         },
         "preview": {
@@ -5207,7 +5207,7 @@ export const canonicalCapabilities = [
             "CLI command: breakglass issue-preview",
             "web/src/components/breakglass/index.tsx",
             "internal/server/breakglass_served_test.go",
-            "artifacts/g197-f34-live-browser-qualification.json"
+            "exact-candidate run: live browser qualification"
           ]
         },
         "execute": {
@@ -5322,8 +5322,8 @@ export const canonicalCapabilities = [
             "Ready and blocked plans render before execution; changed inputs invalidate the stale review and remove its execution action.",
             "internal/server/secrets_rotation_served_test.go",
             "TestServedConnectorSecretRotationPreviewF37IsExactAndEffectFree proves preview causes zero events, version changes, or connector calls.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g134-f37-live-r5.json proves strict pinned-CA API/CLI parity and unchanged audit, secret version, and receiver count after ready and blocked previews.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g134-f37-browser.json proves exact-plan rendering, stale-review invalidation, one reviewed execution, v2 readback, recovery history, and zero browser errors/warnings."
+            "A live run proves strict pinned-CA API/CLI parity and unchanged audit, secret version, and receiver count after ready and blocked previews.",
+            "A live browser run proves exact-plan rendering, stale-review invalidation, one reviewed execution, v2 readback, recovery history, and zero browser errors/warnings."
           ]
         },
         "execute": {
@@ -5647,8 +5647,8 @@ export const canonicalCapabilities = [
             "The version-history journey explicitly dismisses historical reveals and clears them before every recovery attempt.",
             "internal/server/secret_store_preview_served_test.go",
             "TestServedSecretStoreCreatePreviewIsExactAndEffectFree proves ready/blocked plans, tenant isolation, stable keyed fingerprints, changed-input invalidation, zero writes/events, and no value echo.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g144-f63-live-r2.json proves strict pinned-CA API/CLI parity and unchanged store, audit, event, and idempotency projections after preview.",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g144-f63-browser.json proves review-first execution, stale-plan invalidation, create/rotate/history/recovery, explicit reveal dismissal, automatic reveal clearing, mobile fit, and zero browser errors/warnings."
+            "A live run proves strict pinned-CA API/CLI parity and unchanged store, audit, event, and idempotency projections after preview.",
+            "A live browser run proves review-first execution, stale-plan invalidation, create/rotate/history/recovery, explicit reveal dismissal, automatic reveal clearing, mobile fit, and zero browser errors/warnings."
           ]
         },
         "execute": {
@@ -6679,7 +6679,7 @@ export const canonicalCapabilities = [
             "internal/server/notifications_served_test.go",
             "web/src/pages/Notifications.tsx",
             "web/src/__tests__/accept/DESIGN-003.test.tsx",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g200-f29-live-browser-qualification.json"
+            "exact-candidate run: live browser qualification"
           ]
         },
         "execute": {
@@ -6810,8 +6810,8 @@ export const canonicalCapabilities = [
             "internal/projections/compliance_reporting_api_test.go",
             "web/src/pages/Policy.tsx",
             "web/src/__tests__/policy.test.tsx",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-browser.json"
+            "exact-candidate run: live",
+            "exact-candidate run: browser"
           ]
         },
         "execute": {
@@ -6819,7 +6819,7 @@ export const canonicalCapabilities = [
           "evidence": [
             "web/src/pages/Policy.tsx",
             "internal/projections/compliance_reporting_api_test.go",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json"
+            "exact-candidate run: live"
           ]
         },
         "observe": {
@@ -6828,7 +6828,7 @@ export const canonicalCapabilities = [
             "web/src/pages/policy/ComplianceReportingPanels.tsx",
             "OpenAPI operationId: listComplianceReportSchedules",
             "OpenAPI operationId: getComplianceInventoryReport",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-browser.json"
+            "exact-candidate run: browser"
           ]
         },
         "recover": {
@@ -6841,8 +6841,8 @@ export const canonicalCapabilities = [
             "internal/projections/compliance_reporting_api_test.go",
             "web/src/pages/Policy.tsx",
             "web/src/__tests__/policy.test.tsx",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-browser.json"
+            "exact-candidate run: live",
+            "exact-candidate run: browser"
           ]
         },
         "verify": {
@@ -6851,7 +6851,7 @@ export const canonicalCapabilities = [
             "internal/server/governance_seam_test.go",
             "internal/projections/compliance_reporting_api_test.go",
             "web/src/pages/policy/ComplianceReportingPanels.tsx",
-            "qa-runs/20260827t070850z-e8701546c-goal-continuation/artifacts/g203-f62-live.json"
+            "exact-candidate run: live"
           ]
         },
         "automate": {
