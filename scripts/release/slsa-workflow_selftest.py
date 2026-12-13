@@ -38,6 +38,59 @@ for name, body in jobs.items():
     )
 
 assert found == 13, found
+
+# GitHub can acknowledge a draft before either read path sees it. Run the
+# actual step with a local gh stand-in and count every attempted write.
+draft_script = dedent(jobs["draft-release"].split("        run: |\n", 1)[1])
+draft_cli = r"""
+sleep() { :; }
+gh() {
+  case "$1 $2" in
+    "api --paginate")
+      echo read >> reads
+      case "$SCENARIO" in
+        existing) ;;
+        published) echo '[{"tag_name":"v1.2.3","id":31,"draft":false}]'; return ;;
+        duplicate) echo '[{"tag_name":"v1.2.3","id":31,"draft":true},{"tag_name":"v1.2.3","id":32,"draft":true}]'; return ;;
+        unavailable) return 1 ;;
+        missing) echo '[]'; return ;;
+        *) if [ "$(wc -l < reads)" -lt 4 ]; then echo '[]'; return; fi ;;
+      esac
+      echo '[{"tag_name":"v1.2.3","id":31,"draft":true}]'
+      ;;
+    "release create")
+      echo create >> writes
+      [[ "$3" == v1.2.3 && " $* " == *" --draft "* && " $* " == *" --verify-tag "* ]]
+      ;;
+    "release view")
+      if [[ "$SCENARIO" == delayed && ! -f viewed ]]; then touch viewed; return 1; fi
+      if [[ "$SCENARIO" == wrong ]]; then echo '{"databaseId":32,"isDraft":true}'; return; fi
+      echo '{"databaseId":31,"isDraft":true}'
+      ;;
+    *) return 1 ;;
+  esac
+}
+"""
+for scenario, creates, ready in [
+    ("delayed", 1, True), ("existing", 0, True), ("missing", 1, False),
+    ("duplicate", 0, False), ("published", 0, False), ("unavailable", 0, False),
+    ("wrong", 1, False),
+]:
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        output = work / "output"
+        env = dict(PATH=os.environ["PATH"], SCENARIO=scenario, GITHUB_REF_NAME="v1.2.3",
+                   GITHUB_REPOSITORY="test/project", GITHUB_OUTPUT=str(output))
+        result = subprocess.run(["bash", "-c", draft_cli + draft_script], cwd=work, env=env,
+                                capture_output=True, text=True, timeout=10)
+        writes = work / "writes"
+        assert (writes.read_text().splitlines() if writes.exists() else []) == ["create"] * creates, scenario
+        assert (result.returncode == 0) == ready, (scenario, result.stdout, result.stderr)
+        if ready:
+            assert output.read_text() == "release_id=31\n"
+        else:
+            assert not output.exists()
+
 assert 'tags: ["v*"]' in workflow
 platforms = {"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"}
 # The --version check never starts the database. Require a pinned runtime

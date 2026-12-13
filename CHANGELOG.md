@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-13
+
+### Release packaging
+
+- The release workflow waits for GitHub to return the same draft by tag and
+  by release ID before handing it to uploaders. A delayed lookup retries the
+  read without creating a second draft.
+
 ### License
 
 - `ee/LICENSE` now gives everyone a limited license to the `ee/` material: copy and
@@ -5652,6 +5660,11 @@
   `WithBreakglassAdmin` option and the configured emergency administrator exemption in
   member administration) is gone. The control plane never mounted it. The CA emergency
   issuance ceremony is a different feature and is unchanged.
+
+## [0.7.2] - 2026-12-13
+
+The source tag exists. Its release stopped before the binary downloads were
+published. The changes in that candidate are included in 0.7.3 above.
 
 ## [0.7.1] - 2026-12-01
 

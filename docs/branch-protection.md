@@ -168,6 +168,17 @@ a signed artifact, nor can a GA candidate publish without the chaos evidence pac
 
 ### Release page: draft first, published last
 
+Add the dated version heading to `CHANGELOG.md` before the final push to
+`main`. The changelog test reads existing tags, so a green push alone cannot
+check a tag that has yet to be created. For example, check the proposed version
+on the exact commit that passed CI with this command.
+
+```bash
+version=1.2.3
+release_date=2026-12-13
+git show HEAD:CHANGELOG.md | grep -Fx "## [$version] - $release_date"
+```
+
 Push one new version tag, such as `v1.2.3`, at the green commit on `main`.
 The tag push starts **Actions → Release** and creates the draft automatically.
 Let that run publish the page. Manually publishing a page while the build is in
@@ -176,9 +187,10 @@ the four native Linux and macOS archives and the verification instructions for
 that version.
 
 1. `draft-release` runs first and creates the GitHub release for the tag as a
-   **draft** (or reuses the draft a previous run left). If a published release
-   for the tag already exists it fails: a re-run never edits a published release,
-   so to redo one the owner deletes or reverts it first.
+   **draft** or reuses an existing draft. When GitHub takes time to list the
+   draft, the job retries the reads for up to one minute. The tag lookup and
+   release list must agree on one draft ID. A published release, duplicate
+   result or different ID stops the job.
 2. Every publisher only uploads to that draft (`--clobber`, so a re-run replaces
    its own assets). None of them creates a release.
 3. `publish-release` runs last and `needs` every other job, provenance jobs

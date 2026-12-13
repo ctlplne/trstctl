@@ -81,19 +81,31 @@ jobs:
           found="$(list_for_tag)"
           if [ "$(jq 'length' <<<"$found")" -eq 0 ]; then
             gh release create "$tag" --draft --verify-tag --title "$tag" --notes "trstctl $tag"
-            found="$(list_for_tag)"
           fi
-          if [ "$(jq 'length' <<<"$found")" -ne 1 ]; then
-            echo "::error::expected exactly one GitHub release for ${tag}, found: ${found}"
-            exit 1
-          fi
-          if [ "$(jq -r '.[0].draft' <<<"$found")" != "true" ]; then
-            echo "::error::a published GitHub release for ${tag} already exists; this workflow only fills a draft. Delete or revert that release first if you mean to redo it."
-            exit 1
-          fi
-          # The publishers address the draft by tag name, so prove gh can.
-          gh release view "$tag" --json isDraft --jq '.isDraft' | grep -qx true
-          echo "release_id=$(jq -r '.[0].id' <<<"$found")" >> "$GITHUB_OUTPUT"
+          # Creation can finish before both GitHub read paths see the draft.
+          # Only retry reads. A second create could leave competing drafts.
+          for delay in 0 2 4 8 16 30; do
+            if [ "$delay" -gt 0 ]; then sleep "$delay"; fi
+            if [ "$delay" -gt 0 ] || [ "$(jq 'length' <<<"$found")" -eq 0 ]; then
+              found="$(list_for_tag)"
+            fi
+            if [ "$(jq 'length' <<<"$found")" -eq 0 ]; then continue; fi
+            if ! jq -e 'length == 1 and .[0].draft == true and (.[0].id | type == "number")' <<<"$found" >/dev/null; then
+              echo "::error::expected exactly one draft release for $tag, found: $found"
+              exit 1
+            fi
+            # Uploaders resolve by tag. Confirm they will use this exact draft.
+            if ! view="$(gh release view "$tag" --json databaseId,isDraft)"; then continue; fi
+            id="$(jq -r '.[0].id' <<<"$found")"
+            if ! jq -e --argjson id "$id" '.isDraft == true and .databaseId == $id' <<<"$view" >/dev/null; then
+              echo "::error::release lookup by tag does not match draft $id"
+              exit 1
+            fi
+            echo "release_id=$id" >> "$GITHUB_OUTPUT"
+            exit 0
+          done
+          echo "::error::GitHub did not expose the draft for $tag in both release lookups"
+          exit 1
 
   required-checks:
     name: required checks / live CI preflight
