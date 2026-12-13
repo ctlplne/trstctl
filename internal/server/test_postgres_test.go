@@ -254,19 +254,29 @@ func serverTestPostgres(t *testing.T) (dsn, binaries string) {
 // receipt mount. Docker Desktop may map files in that bind mount to root even
 // though the proof runner is non-root; PostgreSQL correctly rejects that owner
 // mismatch. The runner's /tmp is a private, non-executable tmpfs.
+// Linux CI puts only the shared fixture's data on tmpfs. A TRUNCATE can
+// otherwise spend the entire reset deadline syncing new relation files.
+// MkdirTemp gives each worker its own directory. The verified executables,
+// socket, and other tests' clusters keep their usual locations.
 func serverTestPostgresTempRoot() string {
 	if os.Getenv("TRSTCTL_DOD_RUNTIME_TEMP_ROOT") == "/dod-tmp" {
 		return "/tmp"
 	}
-	return ""
+	return os.Getenv("TRSTCTL_SERVER_TEST_PG_ROOT")
 }
 
 func TestServerTestPostgresUsesContainerOwnedScratchInDODRunner(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TRSTCTL_SERVER_TEST_PG_ROOT", root)
 	t.Setenv("TRSTCTL_DOD_RUNTIME_TEMP_ROOT", "/dod-tmp")
 	if got := serverTestPostgresTempRoot(); got != "/tmp" {
 		t.Fatalf("DoD Postgres temp root = %q, want container-owned /tmp", got)
 	}
 	t.Setenv("TRSTCTL_DOD_RUNTIME_TEMP_ROOT", "")
+	if got := serverTestPostgresTempRoot(); got != root {
+		t.Fatalf("server slice Postgres temp root = %q, want %q", got, root)
+	}
+	t.Setenv("TRSTCTL_SERVER_TEST_PG_ROOT", "")
 	if got := serverTestPostgresTempRoot(); got != "" {
 		t.Fatalf("ordinary test Postgres temp root = %q, want Go default", got)
 	}

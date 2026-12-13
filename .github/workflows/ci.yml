@@ -282,6 +282,9 @@ jobs:
       - name: Test (server census slice)
         env:
           TRSTCTL_REQUIRE_OPENSSH: "1"
+          # Each worker creates a private cluster. Keep its TRUNCATE and index
+          # syncs off the shared runner disk. Executables and logs stay in place.
+          TRSTCTL_SERVER_TEST_PG_ROOT: /dev/shm
         run: |
           chmod +x server.test
           # A slice's test wall stays inside this job's 30 minutes (setup takes
