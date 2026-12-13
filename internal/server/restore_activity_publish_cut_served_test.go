@@ -36,6 +36,9 @@ const (
 	// The caller read the ack and the context is canceled before the staged SQL
 	// settles and commits.
 	cutAfterAck publishCut = "after-ack"
+	// The broker refuses a stale expected stream position before storing
+	// the event. The log retries the same append with a fresh observation.
+	cutFirstFence publishCut = "first-fence"
 )
 
 // advanceHead, when set, runs after the publish has failed and before the
@@ -47,11 +50,12 @@ type cutTokens struct {
 // publishCutHarness opens an event log whose staged admission is the
 // production one, wrapped only to cut the append context at one point.
 type publishCutHarness struct {
-	h         *servedHarness
-	log       *events.Log
-	projector *projections.Projector
-	cancel    context.CancelFunc
-	ctx       context.Context
+	h             *servedHarness
+	log           *events.Log
+	projector     *projections.Projector
+	cancel        context.CancelFunc
+	ctx           context.Context
+	fenceAttempts int
 }
 
 func newPublishCutHarness(t *testing.T, cut publishCut) *publishCutHarness {
@@ -68,6 +72,12 @@ func newPublishCutHarness(t *testing.T, cut publishCut) *publishCutHarness {
 	) (events.Event, error) {
 		return base(ctx, event, func(pctx context.Context) (events.Event, error) {
 			switch cut {
+			case cutFirstFence:
+				c.fenceAttempts++
+				if c.fenceAttempts == 1 {
+					return events.Event{}, events.ErrAppendPositionChanged
+				}
+				return publish(pctx)
 			case cutAckLost:
 				if _, err := publish(pctx); err != nil {
 					return events.Event{}, err
@@ -246,6 +256,36 @@ func TestStagedPublishProofOutcomes(t *testing.T) {
 			}
 			wantTokens(t, c.tokens(t, e.ID), tc.want...)
 		})
+	}
+}
+
+func TestStagedAppendLostFenceCommitsRetryInProducerTransaction(t *testing.T) {
+	c := newPublishCutHarness(t, cutFirstFence)
+	e := c.event(t)
+	var policy projections.NotificationRoutingPolicyUpserted
+	if err := json.Unmarshal(e.Data, &policy); err != nil {
+		t.Fatal(err)
+	}
+	before, err := c.log.LastSequence(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.appendCut(t, e, true)
+	if err != nil || c.fenceAttempts != 2 {
+		t.Fatalf("borrowed append after one lost fence: attempts=%d, published=%t, err=%v", c.fenceAttempts, c.inLog(t, e.ID), err)
+	}
+	after, err := c.log.LastSequence(t.Context())
+	if err != nil || after != before+1 || !c.inLog(t, e.ID) {
+		t.Fatalf("expected one canonical event, head moved from %d to %d: %v", before, after, err)
+	}
+	got, err := c.h.store.GetNotificationRoutingPolicy(t.Context(), e.TenantID, policy.ID)
+	if err != nil || got.Name != policy.Name {
+		t.Fatalf("committed policy name = %q, want %q: %v", got.Name, policy.Name, err)
+	}
+	for _, token := range c.tokens(t, e.ID) {
+		if token.Phase == "started" {
+			t.Fatalf("unsettled recovery activity after successful retry: %+v", token)
+		}
 	}
 }
 

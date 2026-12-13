@@ -10,6 +10,20 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
+func TestIngressPositionRefusalKeepsPublicationAndCleanupErrorsDistinct(t *testing.T) {
+	if !errors.Is(errPublishPositionChanged, ErrPublish) || !errors.Is(errPublishPositionChanged, ErrAppendPositionChanged) {
+		t.Fatal("broker refusal lost its publication or position identity")
+	}
+	for _, err := range []error{ErrAppendPositionChanged, errPublishPositionChanged} {
+		if !IsOnlyAppendPositionChanged(err) {
+			t.Fatalf("sole position conflict was not recognized: %v", err)
+		}
+		if IsOnlyAppendPositionChanged(errors.Join(err, context.DeadlineExceeded)) {
+			t.Fatal("a separate failure alongside a conflict cannot be cleared by retry")
+		}
+	}
+}
+
 // The production ingress fences each staged event on the stream head it
 // observed. Another writer that appends between that observation and the
 // publish refuses the fenced publish before the broker stores it, so Append

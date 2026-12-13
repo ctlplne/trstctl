@@ -748,6 +748,16 @@ func (l *Log) append(ctx context.Context, e Event, requireSourceEnvelope bool) (
 	})
 }
 
+// Keep both public error identities for a broker refusal and distinguish
+// that exact outcome from a conflict joined with a second, unrelated error.
+var errPublishPositionChanged = fmt.Errorf("events: append: %w: %w", ErrPublish, ErrAppendPositionChanged)
+
+// IsOnlyAppendPositionChanged is deliberately stricter than errors.Is.
+// A failed rollback or recovery write alongside a conflict stays fatal.
+func IsOnlyAppendPositionChanged(err error) bool {
+	return err == ErrAppendPositionChanged || err == errPublishPositionChanged
+}
+
 // ingressFenceAttempts bounds how often Append re-runs an admission that lost
 // its own stream-head fence. The production ingress stages an ordinary core
 // event against the observed stream head and publishes with an expected last
@@ -763,10 +773,14 @@ const ingressFenceAttempts = 16
 func (l *Log) admitAppendRetryingIngressFence(ctx context.Context, e Event, explicitTime, freshID bool) (Event, error) {
 	_, subjectFenced := ctx.Value(appendSubjectPositionKey{}).(AppendSubjectPosition)
 	_, streamFenced := ctx.Value(appendStreamPositionKey{}).(AppendStreamPosition)
+	var call *IngressAppend
+	if !subjectFenced && !streamFenced {
+		call = &IngressAppend{eventID: e.ID}
+	}
 	for attempt := 1; ; attempt++ {
 		// Only the first attempt may trust the ID's provenance: a retry follows
 		// an attempt that may have reached the broker.
-		out, err := l.admitAppend(ctx, e, explicitTime, freshID && attempt == 1)
+		out, err := l.admitAppend(ctx, e, explicitTime, freshID && attempt == 1, call)
 		if err == nil || subjectFenced || streamFenced || attempt >= ingressFenceAttempts ||
 			!errors.Is(err, ErrAppendPositionChanged) {
 			return out, err
@@ -782,12 +796,12 @@ func (l *Log) admitAppendRetryingIngressFence(ctx context.Context, e Event, expl
 	}
 }
 
-func (l *Log) admitAppend(ctx context.Context, e Event, explicitTime, freshID bool) (Event, error) {
+func (l *Log) admitAppend(ctx context.Context, e Event, explicitTime, freshID bool, call *IngressAppend) (Event, error) {
 	producerDigest, err := appendProducerDigest(e, explicitTime)
 	if err != nil {
 		return Event{}, err
 	}
-	producerScope := &ingressProducerScope{digest: producerDigest, explicitTime: explicitTime, history: l}
+	producerScope := &ingressProducerScope{digest: producerDigest, explicitTime: explicitTime, history: l, appendCall: call}
 	producerScope.active = true
 	if freshID {
 		producerScope.fresh = &freshEventID{id: e.ID}
@@ -859,6 +873,9 @@ func (l *Log) publishPreparedEvent(ctx context.Context, e Event) (Event, error) 
 	ack, err := l.publishToActive(ctx, subject, payload, jetstream.WithMsgID(e.ID))
 	if err == nil && l.publishAfterSendTestHook != nil {
 		err = l.publishAfterSendTestHook(ctx)
+	}
+	if err == ErrAppendPositionChanged {
+		return Event{}, errPublishPositionChanged
 	}
 	if err != nil {
 		return Event{}, fmt.Errorf("events: append: %w: %w", ErrPublish, err)

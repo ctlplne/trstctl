@@ -15,8 +15,31 @@ import (
 type appendGrantContextKey struct{}
 type ingressProducerContextKey struct{}
 
+// IngressAppend identifies one call to Append across its internal attempts.
+// Two calls with the same event ID still have different identities.
+type IngressAppend struct {
+	eventID string
+}
+
+// RetryableIngressAppend lets a borrowed producer transaction associate a
+// rolled-back staging attempt with its retry. Caller-fenced appends never
+// retry internally and have no such identity.
+func RetryableIngressAppend(ctx context.Context) *IngressAppend {
+	scope, _ := ctx.Value(ingressProducerContextKey{}).(*ingressProducerScope)
+	if scope == nil {
+		return nil
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	if !scope.active || scope.appendCall == nil || scope.appendCall.eventID == "" {
+		return nil
+	}
+	return scope.appendCall
+}
+
 type ingressProducerScope struct {
 	mu           sync.Mutex
+	appendCall   *IngressAppend
 	digest       []byte
 	explicitTime bool
 	active       bool

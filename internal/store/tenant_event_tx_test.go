@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -132,5 +134,93 @@ func TestTenantEventBorrowFailureRequiresRollback(t *testing.T) {
 	})
 	if !errors.Is(err, stop) {
 		t.Fatalf("tenant event transaction accepted an ignored apply failure: %v", err)
+	}
+}
+
+// Use a real stale JetStream position after staging transaction-local work.
+// The failed attempt must leave the producer's work intact, and its own
+// staged changes must be gone when the next admission starts.
+func TestTenantEventTransactionRetriesOnlyItsOwnLostPosition(t *testing.T) {
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	ctx := t.Context()
+	var stale events.AppendStreamPosition
+	var attempts int
+	var alwaysStale bool
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		events.WithAppendAdmission(func(admitted context.Context, event events.Event,
+			publish func(context.Context) (events.Event, error),
+		) (events.Event, error) {
+			head, err := events.IngressObserveAppendStream(admitted, tenantA)
+			if err != nil {
+				return events.Event{}, err
+			}
+			if event.Type == "fixture.advance" {
+				stale = head
+				return publish(admitted)
+			}
+			var published events.Event
+			found, err := s.UseTenantEventTx(admitted, tenantA, func(tx pgx.Tx) error {
+				attempts++
+				var marker string
+				if err := tx.QueryRow(admitted, `SELECT current_setting('trstctl.attempt_test')`).Scan(&marker); err != nil {
+					return err
+				}
+				if marker != "producer" {
+					return fmt.Errorf("previous staging survived at attempt %d: %s", attempts, marker)
+				}
+				if _, err := tx.Exec(admitted, `SELECT set_config('trstctl.attempt_test', 'staged', true)`); err != nil {
+					return err
+				}
+				if alwaysStale || attempts == 1 {
+					head = stale
+				}
+				var publishErr error
+				published, publishErr = events.IngressAtStreamPosition(admitted, tenantA, head, publish)
+				return publishErr
+			})
+			if !found {
+				return events.Event{}, errors.New("missing producer transaction")
+			}
+			return published, err
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	if _, err := log.Append(ctx, events.Event{TenantID: tenantA, Type: "fixture.advance"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, abandon := range []bool{false, true} {
+		attempts = 0
+		alwaysStale = abandon
+		e := events.Event{ID: events.NewID(), TenantID: tenantA, Type: "fixture.retry", Time: time.Now().UTC()}
+		var won bool
+		err := s.WithTenantEvent(ctx, tenantA, func(bound context.Context, tx pgx.Tx) error {
+			if _, err := tx.Exec(bound, `SELECT set_config('trstctl.attempt_test', 'producer', true)`); err != nil {
+				return err
+			}
+			if abandon {
+				// Exhaust a whole call and deliberately ignore its error. Even
+				// a successful second call with the same ID cannot repair it.
+				if _, err := log.Append(bound, e); !errors.Is(err, events.ErrAppendPositionChanged) {
+					return fmt.Errorf("expected position conflict, got %v", err)
+				}
+				alwaysStale = false
+			}
+			if _, err := log.Append(bound, e); err != nil {
+				return err
+			}
+			var marker string
+			if err := tx.QueryRow(bound, `SELECT current_setting('trstctl.attempt_test')`).Scan(&marker); err != nil {
+				return err
+			}
+			won = marker == "staged"
+			return nil
+		})
+		if !won || (!abandon && (err != nil || attempts != 2)) || (abandon && !errors.Is(err, events.ErrAppendPositionChanged)) {
+			t.Fatalf("abandoned first append=%v, attempts=%d, staged=%v, transaction error=%v", abandon, attempts, won, err)
+		}
 	}
 }
