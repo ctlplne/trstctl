@@ -58,7 +58,7 @@ func (a *API) endpointContainmentPlan(ctx context.Context, tenantID, targetID st
 		return endpointContainmentPreview{}, errStatus(http.StatusConflict,
 			"this connector is not an enrolled host target with an executable containment path")
 	}
-	evidence, found, err := a.store.LastSuccessfulHostDeployEvidence(ctx, tenantID, target.ID)
+	evidence, found, err := a.reviewedHostDeployment(ctx, tenantID, target.ID)
 	if err != nil {
 		return endpointContainmentPreview{}, err
 	}

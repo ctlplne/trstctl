@@ -81,14 +81,14 @@ func (s *Store) LastSuccessfulHostDeployEvidence(ctx context.Context, tenantID, 
 	return s.hostDeployEvidence(ctx, tenantID, targetID, false)
 }
 
-// ErrHostDeliveryUnsettled means the operator must wait before selecting a
-// predecessor. The host may already have replaced the certificate.
-var ErrHostDeliveryUnsettled = errors.New("the host is finishing a certificate change on this target; retry rollback after its job completes")
+// ErrHostDeliveryUnsettled means the host may already be serving a new
+// certificate while the last completed job still names the previous one.
+var ErrHostDeliveryUnsettled = errors.New("the host is finishing a certificate change on this target. Retry after the host job completes")
 
-// SettledHostRollbackEvidence is the operator-facing rollback decision. The
-// report handler itself still uses LastSuccessfulHostDeployEvidence when
-// reconciling a failed verification before its own claim is closed.
-func (s *Store) SettledHostRollbackEvidence(ctx context.Context, tenantID, targetID string) (HostDeployEvidence, bool, error) {
+// SettledHostDeployEvidence selects the completed delivery for an operator
+// decision. The report handler uses LastSuccessfulHostDeployEvidence to
+// reconcile a failed verification before closing its own claim.
+func (s *Store) SettledHostDeployEvidence(ctx context.Context, tenantID, targetID string) (HostDeployEvidence, bool, error) {
 	return s.hostDeployEvidence(ctx, tenantID, targetID, true)
 }
 

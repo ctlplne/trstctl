@@ -29,7 +29,7 @@ import (
 // itself if it did not retain it.
 func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) {
 	ctx := context.Background()
-	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy")
+	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy", "endpoint.contain", "endpoint.purge")
 	token := seedScopedToken(t, h.store, h.tenant, "connectors:write", "connectors:read", "owners:write", "identities:write")
 	currentAgent := agentRowID(h.tenant, h.agent)
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "test-1.0", Status: "active"}); err != nil {
@@ -138,9 +138,33 @@ func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) 
 	t.Run("renewal reported before claim completion", func(t *testing.T) {
 		// The report handler commits the delivery receipt before completing
 		// its job. The host now retains current, and earlier is two leaves old.
-		_, jobID := deliver(currentAgent, "a45:deploy:next", time.Now(), false)
+		next, jobID := deliver(currentAgent, "a45:deploy:next", time.Now(), false)
 		path := "/api/v1/connectors/targets/" + target.ID
 		req := map[string]any{"identity_id": ident.ID, "reason": "restore the previous served leaf"}
+		// A receipt can already identify the new certificate while the host
+		// claim is open. No operator preview may still name the old leaf.
+		checkPreviews := func(pending bool) {
+			t.Helper()
+			for _, pathSuffix := range []string{"/contain/preview", "/purge/preview"} {
+				status, response := secretsReq(t, h.servedHarness, http.MethodGet, path+pathSuffix, token, nil)
+				var plan struct {
+					ExpectedFingerprint string `json:"expected_fingerprint"`
+				}
+				if err := json.Unmarshal(response, &plan); err != nil {
+					t.Errorf("%s returned invalid JSON, HTTP %d", pathSuffix, status)
+					continue
+				}
+				fingerprint := plan.ExpectedFingerprint
+				if pending {
+					if status != http.StatusServiceUnavailable || !strings.Contains(string(response), store.ErrHostDeliveryUnsettled.Error()) || fingerprint != "" {
+						t.Errorf("%s during unfinished delivery returned HTTP %d, named previous certificate = %t", pathSuffix, status, fingerprint == current)
+					}
+				} else if status != http.StatusOK || fingerprint != next {
+					t.Errorf("%s after delivery returned HTTP %d, named renewed certificate = %t", pathSuffix, status, fingerprint == next)
+				}
+			}
+		}
+		checkPreviews(true)
 		const key = "a45-rollback-after-report"
 		code, raw := secretsReqKey(t, h.servedHarness, http.MethodPost, path+"/rollback", token, key, req)
 		var count int
@@ -165,6 +189,7 @@ func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) 
 		if done, err := h.srv.outbox.CompleteAgentJobClaim(ctx, h.tenant, currentAgent, jobID, 1, time.Now()); err != nil || !done {
 			t.Fatalf("complete the signed host result: done=%t err=%v", done, err)
 		}
+		checkPreviews(false)
 		code, _ = secretsReqKey(t, h.servedHarness, http.MethodPost, path+"/rollback", token, key, req)
 		readQueued()
 		if (code != http.StatusAccepted && code != http.StatusOK) || count != 1 || requested != current {

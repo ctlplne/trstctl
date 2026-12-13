@@ -405,6 +405,12 @@ renewal checks the public key in the provider key file through the host TPM.
 The containment and combined key-compromise previews return 503 with the exact
 missing job kind when the channel is absent or `endpoint.contain` is disabled.
 
+A host can start serving the renewed certificate before it finishes reporting
+the change. Containment, key-compromise and purge previews wait for that report
+before naming a certificate. If the job is still open after one retry, the API
+returns HTTP 503 with a `Retry-After` header. Wait for that interval and request
+a fresh preview. Check the fingerprint against the live endpoint before acting.
+
 **Cancel in-flight work.** `POST /api/v1/connectors/targets/{id}/cancel`
 (`trstctl-cli connector target cancel <id> <body.json>`, body `{"reason": ...,
 "identity_id": optional}`) drains the target's deploy/rollback lane and answers

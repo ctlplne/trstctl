@@ -4,10 +4,13 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"time"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // WithAgentJobClaimability checks the assembled channel at request time. It
@@ -53,6 +56,23 @@ func (a *API) validateEndpointExecutionReady(ctx context.Context, tenantID strin
 				" enabled in agent_channel.claimable_job_kinds; ask the control-plane operator to enable that exact job kind, then preview again")
 	}
 	return nil
+}
+
+// reviewedHostDeployment pins rollback, containment and purge to a finished
+// host job. The receipt can be visible before the report handler completes
+// the claim. Allow one retry outside the read transaction, then let the API
+// return Retry-After if the host is still changing the certificate.
+func (a *API) reviewedHostDeployment(ctx context.Context, tenantID, targetID string) (store.HostDeployEvidence, bool, error) {
+	evidence, found, err := a.store.SettledHostDeployEvidence(ctx, tenantID, targetID)
+	if !errors.Is(err, store.ErrHostDeliveryUnsettled) {
+		return evidence, found, err
+	}
+	select {
+	case <-ctx.Done():
+		return store.HostDeployEvidence{}, false, ctx.Err()
+	case <-time.After(time.Second):
+		return a.store.SettledHostDeployEvidence(ctx, tenantID, targetID)
+	}
 }
 
 // A containment preview is an operator promise that an enrolled host can claim

@@ -59,7 +59,7 @@ func (a *API) endpointPurgePlan(ctx context.Context, tenantID, targetID string) 
 		return endpointContainmentPreview{}, errStatus(http.StatusConflict,
 			"this target's configuration does not name an exact certificate and key file layout for its connector family (java-keystore, iis and envoy hold material the host agent cannot address as files); removal was not queued")
 	}
-	evidence, found, err := a.store.LastSuccessfulHostDeployEvidence(ctx, tenantID, target.ID)
+	evidence, found, err := a.reviewedHostDeployment(ctx, tenantID, target.ID)
 	if err != nil {
 		return endpointContainmentPreview{}, err
 	}

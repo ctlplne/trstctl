@@ -133,7 +133,7 @@ func (a *API) rollbackReadiness(ctx context.Context, tenantID string, target sto
 	}
 	switch {
 	case in.HostRollback:
-		evidence, found, err := a.store.SettledHostRollbackEvidence(ctx, tenantID, target.ID)
+		evidence, found, err := a.store.SettledHostDeployEvidence(ctx, tenantID, target.ID)
 		if errors.Is(err, store.ErrHostDeliveryUnsettled) {
 			return rollbackReadiness{Model: "host", Reason: err.Error()}
 		}

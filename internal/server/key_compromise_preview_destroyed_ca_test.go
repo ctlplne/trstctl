@@ -199,19 +199,29 @@ func keyCompromisePreviewExcludesRetiredPredecessor(t *testing.T, how string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evidence, err := json.Marshal(map[string]any{"target_id": target.ID, "identity_id": identity.ID, "fingerprint": served.Fingerprint})
-	if err != nil {
-		t.Fatal(err)
+	// The host has reported the successor, but the report handler has
+	// not finished the job. The prior completed job names the old leaf.
+	deploy := func(leaf store.Certificate, key string, complete bool) int64 {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{"target_id": target.ID, "identity_id": identity.ID, "fingerprint": leaf.Fingerprint})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var jobID int64
+		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `INSERT INTO outbox
+				(tenant_id, destination, payload, idempotency_key, required_agent_role, required_agent_id, claimed_by_agent_id,
+				 claim_expires_at, claim_attempts, claim_completed_at, status, delivered_at)
+				VALUES ($1, 'connector.deploy', $2, $3, 'host', $4::uuid, $4::uuid, now() + interval '1 hour', 1,
+				 CASE WHEN $5 THEN now() END, CASE WHEN $5 THEN 'delivered' ELSE 'pending' END, CASE WHEN $5 THEN now() END)
+				RETURNING id`, h.tenant, payload, key, agentID, complete).Scan(&jobID)
+		}); err != nil {
+			t.Fatalf("seed host deploy evidence: %v", err)
+		}
+		return jobID
 	}
-	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO outbox
-			(tenant_id, destination, payload, idempotency_key, required_agent_role, required_agent_id, claimed_by_agent_id, claim_expires_at, claim_attempts, claim_completed_at, status, delivered_at)
-			VALUES ($1, 'connector.deploy', $2, 'destroyed-host-deploy-evidence', 'host', $3::uuid, $3::uuid, now() + interval '1 hour', 1, now(), 'delivered', now())`,
-			h.tenant, evidence, agentID)
-		return err
-	}); err != nil {
-		t.Fatalf("seed host deploy evidence: %v", err)
-	}
+	deploy(predecessor, "destroyed-host-deploy-before", true)
+	jobID := deploy(served, "destroyed-host-deploy-evidence", false)
 
 	retire := func(caID string) {
 		t.Helper()
@@ -249,9 +259,19 @@ func keyCompromisePreviewExcludesRetiredPredecessor(t *testing.T, how string) {
 		return out
 	}
 
+	if status, result := preview(); status != http.StatusServiceUnavailable || result["target"] != nil || result["detail"] != store.ErrHostDeliveryUnsettled.Error() {
+		targetPlan, _ := result["target"].(map[string]any)
+		t.Errorf("compromise preview during host delivery returned HTTP %d, named previous certificate = %t", status, targetPlan["expected_fingerprint"] == predecessor.Fingerprint)
+	}
+	if done, err := h.srv.outbox.CompleteAgentJobClaim(ctx, h.tenant, agentID, jobID, 1, time.Now()); err != nil || !done {
+		t.Fatalf("finish successor delivery: done=%t err=%v", done, err)
+	}
 	code, body := preview()
 	if code != http.StatusOK || body["ready"] != true || len(ids(body["certificates"])) != 2 || len(ids(body["excluded_certificates"])) != 0 {
 		t.Fatalf("preview with both CAs live = %d %v", code, body)
+	}
+	if targetPlan, _ := body["target"].(map[string]any); targetPlan["expected_fingerprint"] != served.Fingerprint {
+		t.Fatal("the completed preview must identify the certificate that replaced the predecessor")
 	}
 	liveFingerprint, _ := body["preview_fingerprint"].(string)
 
