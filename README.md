@@ -439,7 +439,10 @@ in plain language. The client libraries under `clients/` are MPL-2.0. The
 patent-pending families (PCAS, AGID, XREC, VDEC) and post-quantum cryptography
 ship in the core. Commercial Enterprise and Provider features are proprietary
 material under `ee/`, governed by [ee/LICENSE](ee/LICENSE), and activated by an
-offline Ed25519-signed license.
+offline Ed25519-signed license. The official builds include that material switched
+off, and [ee/LICENSE](ee/LICENSE) lets anyone copy, build and run them that way and
+read the source for evaluation and security review. [TRADEMARKS.md](TRADEMARKS.md)
+covers use of the trstctl name and logos.
 <!-- edition-ledger:begin readme-editions -->
 Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO) and audit anchoring, retention and compliance packaging. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
 <!-- edition-ledger:end readme-editions -->
@@ -455,8 +458,10 @@ succession), XREC (drift reconciliation), VDEC (attested decommissioning), and
 AGID (agent delegation identity). A provisional application confers no exclusive
 rights and nothing has issued, so "provisional applications filed" is the precise
 status and the only one this project claims — a reader who checks USPTO will find
-exactly that and nothing more. Patent terms for the core are not
-stated in `LICENSE` and will be published separately once settled; the client
+exactly that and nothing more. [LICENSE](LICENSE) includes a royalty-free patent
+license for the core: it covers every use the Business Source License permits,
+including free production use, and it does not cover hosted or managed services,
+competing products, or independent implementations. The client
 libraries under `clients/`, being MPL-2.0, carry that license's section 2.1(b)
-patent grant for what they themselves practice. The proprietary `ee/` tree is
-outside both — see [ee/LICENSE](ee/LICENSE).
+patent grant for what they themselves practice. The proprietary `ee/` tree has
+its own terms — see [ee/LICENSE](ee/LICENSE).

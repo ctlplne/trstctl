@@ -7,10 +7,12 @@
 // (PCAS-04) and internal/translog (PCAS-06); all hashing and signature verification
 // route through the core internal/crypto AN-3 boundary.
 //
-// LICENSE (HARNESS §1.6.4, decision 2026-07-05, revised 2026-09-20): this package
-// ships in the BSL core (SPDX BUSL-1.1), a license with no patent grant of its own,
-// so nothing here grants independent claim 13 away. It is NOT the internal/license
-// offline license checker (a different thing the AN-9 editions boundary keeps in core).
+// LICENSE (decision 2026-07-05, revised 2026-09-20 and 2026-12-13): this package
+// ships in the BSL core (SPDX BUSL-1.1). The patent license in the root LICENSE
+// covers using this package as published, in every way the BSL permits; it does
+// not license an independent implementation of what the pending PCAS application
+// covers. It is NOT the internal/license offline license checker (a different
+// thing the AN-9 editions boundary keeps in core).
 package rpverify
 
 import (

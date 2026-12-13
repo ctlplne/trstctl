@@ -11,10 +11,65 @@ material.
 
 Use, reproduction, modification, distribution, and operation of ee/ material are
 governed solely by a separate commercial agreement and by the offline Ed25519
-signed trstctl license model. Possession of source code in this repository does
-not grant any right to use, copy, distribute, sublicense, or offer the ee/
-material except as expressly permitted by that commercial agreement and a valid
-offline signed license.
+signed trstctl license model, except for the limited license below. Possession
+of source code in this repository does not grant any right to use, copy,
+distribute, sublicense, or offer the ee/ material except as the limited license
+below permits, or as expressly permitted by that commercial agreement and a
+valid offline signed license.
+
+Limited license without a commercial agreement
+----------------------------------------------
+
+The official builds of trstctl (the release binaries, packages and container
+images that certctl LLC publishes) include ee/ material, and so does any build
+of this repository made without the `trstctl_core` build tag. Each
+license-gated feature in that material stays inactive until a valid offline
+signed license that includes the feature is installed. So that anyone can
+obtain, build, run and inspect trstctl without a commercial agreement, certctl
+LLC grants you a worldwide, royalty-free, non-exclusive license, for as long as
+you meet the conditions below, to:
+
+1. Copy and redistribute the ee/ material, unchanged, as part of an official
+   build or of a copy of this repository (whether or not files outside ee/ were
+   changed), together with this notice.
+
+2. Compile the ee/ material, unchanged, into builds of trstctl, and run those
+   builds and the official builds, in production or not, with every
+   license-gated feature inactive.
+
+3. Read the ee/ material to evaluate trstctl, to review its security, and to
+   report a vulnerability to certctl LLC.
+
+Conditions:
+
+(a) You do not change the ee/ material, and you do not copy any part of it into
+    other software.
+
+(b) You do not turn on a license-gated feature, or help anyone else turn one
+    on, except with a valid offline signed license that certctl LLC issued for
+    that deployment. You do not move, change, disable, or circumvent the
+    license check.
+
+(c) You do not remove or alter this notice or the SPDX identifiers on ee/
+    files.
+
+A license-gated feature is "inactive" while trstctl runs without a valid
+offline signed license that includes that feature.
+
+This limited license includes the rights under certctl LLC's patent claims that
+are needed to do the three things above, and no others. It ends automatically
+if you break a condition. It does not change what the root LICENSE file
+requires for the rest of the repository.
+
+TO THE EXTENT PERMITTED BY APPLICABLE LAW, THE EE/ MATERIAL IS PROVIDED UNDER
+THIS LIMITED LICENSE ON AN "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, AND TITLE, AND CERTCTL LLC IS NOT
+LIABLE FOR ANY DAMAGES ARISING FROM ITS USE UNDER THIS LIMITED LICENSE.
+
+Everything else, including turning on an Enterprise or Provider feature, needs
+a commercial agreement and a valid offline signed license. Write to
+licensing@trstctl.com.
 
 Post-quantum cryptography (PQC) and the patent-pending families (PCAS, AGID, XREC,
 VDEC) are not ee/ material: since 2026-09-20 they ship in the trstctl core under

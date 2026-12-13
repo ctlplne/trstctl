@@ -26,10 +26,13 @@ file sits, and nothing about being able to read a file grants a right to use it.
     Enterprise Edition and Provider Edition material. It is NOT licensed under
     the BSL or the MPL in any form. It carries
     `SPDX-License-Identifier: LicenseRef-trstctl-EE`, and its terms are in
-    `ee/LICENSE`: use is governed solely by a separate commercial agreement
-    together with a valid offline Ed25519-signed trstctl license. Possession
-    of this source grants no right to use, copy, modify, distribute,
-    sublicense, or operate the `ee/` material.
+    `ee/LICENSE`. That file gives everyone a limited license to copy the
+    `ee/` material unchanged, to build and run trstctl with it while every
+    license-gated feature stays inactive, and to read it for evaluation and
+    security review. Turning a license-gated feature on needs a commercial
+    agreement together with a valid offline Ed25519-signed trstctl license.
+    Beyond that limited license, possession of this source grants no right to
+    use, copy, modify, distribute, sublicense, or operate the `ee/` material.
 
   * The `third_party/` directory keeps its upstream licenses (embedded-postgres
     is MIT), and dependencies bundled into built artifacts keep theirs, as
@@ -46,17 +49,74 @@ core build links no `ee/` package at all. A CI analyzer enforces this for Go:
 core may not import `ee/`, and each Go file must carry the SPDX identifier of
 the tree it sits in.
 
-Patents: certctl LLC has patent applications pending on parts of the core.
-Patent terms for the Licensed Work are not stated in this file; they will be
-published separately once settled.
-
 Trademarks: neither license grants any right in the trstctl name or logos,
 except to state truthfully where the software comes from and to display them
-as clause (d) of the Additional Use Grant requires.
+as clause (d) of the Additional Use Grant requires. TRADEMARKS.md says which
+uses of the name and logos need no permission.
 
 Versions: the Additional Use Grant below applies to each version of the core
 published with this text. A version published earlier keeps the grant it was
-published with.
+published with. certctl LLC may widen the grant for a version it has already
+published, and will not narrow or withdraw it for that version.
+
+Publication: each tagged release is a version of the core. It is published on
+the day certctl LLC makes that release public, which is the date its release
+page shows, and its Change Date is four years after that day. Code that is
+public in this repository before a tagged release contains it converts no
+later than four years after it first became public.
+
+PATENT LICENSE FOR THE CORE
+---------------------------
+
+certctl LLC has patent applications pending on parts of the core. Nothing has
+issued. This section is the patent license for the core. It applies to each
+version of the core published with this text.
+
+Grant. certctl LLC grants you a worldwide, royalty-free, non-exclusive
+license under the Licensed Patent Claims to make, use and import the Licensed
+Work, with or without your modifications, and to offer and transfer copies of
+it, in every way that the Business Source License below permits you to use
+the Licensed Work. That covers non-production use and production use within
+the Additional Use Grant. Where a commercial license from certctl LLC permits
+a further use, that commercial license states the patent terms for it.
+
+"Licensed Patent Claims" means every patent claim that certctl LLC owns or
+has the right to license, now or in the future, and that the Licensed Work as
+certctl LLC published it would infringe without this license.
+
+Limits. This patent license does not cover:
+
+  1. a use that the Business Source License below does not permit you, such
+     as offering the Licensed Work as a Hosted Service or a Managed Service,
+     or embedding it in a Competing Product, without a commercial license
+     from certctl LLC;
+
+  2. a claim that is infringed only because of a change that you or a third
+     party made to the Licensed Work, or only because the Licensed Work is
+     combined with other software or hardware; or
+
+  3. software that is neither the Licensed Work nor a copy or modification of
+     it that the Business Source License below permits. An independent
+     implementation of what a claim covers is not licensed.
+
+No other patent right is granted, by implication, estoppel or otherwise.
+
+Ending. This patent license ends for you (a) when your rights under the
+Business Source License below end, and (b) on the day that you or one of your
+Affiliates files a patent infringement claim against any party alleging that
+the Licensed Work infringes a patent. A counterclaim or cross-claim in a suit
+that the other party started, and a declaratory judgment action, do not end
+it.
+
+Change Date. When a version of the Licensed Work converts to the Mozilla
+Public License 2.0, the patent terms of that license apply to that version in
+place of this section.
+
+Other trees. The `clients/` tree carries the Mozilla Public License 2.0's own
+patent grant. `ee/LICENSE` states the patent terms for the `ee/` material.
+"Licensed Work", "Affiliate", "Hosted Service", "Managed Service" and
+"Competing Product" have the meanings given in the Business Source License
+parameters below.
 
 ----------------------------------------------------------------------------
 
@@ -94,8 +154,13 @@ Additional Use Grant: You may make production use of the Licensed Work,
                       name, logos, or "Powered by trstctl" attribution that
                       the Licensed Work displays in its user interfaces,
                       emails, reports, or notifications, unless a commercial
-                      license from certctl LLC allows it. You may display your
-                      own name and logo alongside them.
+                      license from certctl LLC allows it. If you supply third
+                      parties with a product that contains the Licensed Work,
+                      you also display the "Powered by trstctl" attribution in
+                      that product's about screen or, where it has none, in
+                      its documentation, unless a commercial license from
+                      certctl LLC allows otherwise. You may display your own
+                      name and logo alongside them.
 
                       You may use the Licensed Work to secure your own
                       products and services, including by issuing credentials

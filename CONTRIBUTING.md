@@ -38,8 +38,8 @@ queue nobody can service is worse for a would-be contributor than a clear no.
   and deployments are unmetered. A provider may do one-off setup work in a customer's own
   deployment; running trstctl for others as a hosted or managed service needs a Provider
   license. Keep the trstctl name and attribution visible. The
-  [License FAQ](docs/license-faq.md) answers common questions; the `ee/` tree is separate and
-  needs a commercial agreement.
+  [License FAQ](docs/license-faq.md) answers common questions; the `ee/` tree is separate, and
+  turning its features on needs a commercial agreement.
 
 ## Unsolicited pull requests
 

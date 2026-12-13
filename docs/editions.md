@@ -37,6 +37,20 @@ The ledger generated from the license table says it plainly; the
 - **In every edition.** PCAS, AGID, XREC, VDEC and PQC attach in every build and take no license gate; multi-tenancy, the crypto boundary, audit and export, and the offline license verifier stay in the core. FIPS is artifact-gated (make fips-build), never a runtime license gate.
 <!-- edition-ledger:end editions-rights -->
 
+### What stays free
+
+- **Free rights never shrink.** A published version keeps the use grant it was
+  published with. That grant can be widened later, and it will not be narrowed or
+  withdrawn for a version already published.
+- **OIDC sign-in is free.** Single sign-on with OIDC is part of the core in every
+  edition. Enterprise adds tenant SAML, LDAP and SCIM provisioning.
+- **The pending patents do not get in the way.** The LICENSE includes a royalty-free
+  patent license for the core that covers every use the license permits, including
+  free production use.
+- **The official build runs without a license.** It includes the Enterprise and
+  Provider code switched off, and `ee/LICENSE` lets anyone copy, build and run it
+  that way.
+
 ### Grace and expiry
 
 At expiry, the offline verifier provides a 30-day grace period. During grace,

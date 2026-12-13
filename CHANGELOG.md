@@ -1,5 +1,25 @@
 ## [Unreleased]
 
+### License
+
+- `ee/LICENSE` now gives everyone a limited license to the `ee/` material: copy and
+  redistribute it unchanged, build and run trstctl with every license-gated feature
+  inactive, and read it for evaluation and security review. Turning an Enterprise or
+  Provider feature on still needs a commercial agreement and a signed license.
+- `LICENSE` now includes a royalty-free patent license for the core. It covers every
+  use the Business Source License permits, including free production use; it does not
+  cover hosted or managed services, competing products, or independent
+  implementations, and it ends for anyone who files a patent claim against trstctl.
+- `LICENSE` now states when a version is published (a tagged release, on the date its
+  release page shows) and that the grant of a published version is never narrowed or
+  withdrawn.
+- Clause (d) of the Additional Use Grant now also covers embedding: a product supplied
+  to third parties that contains the core shows "Powered by trstctl" in its about
+  screen or, where it has none, in its documentation. Versions published before this
+  text keep the earlier clause.
+- New `TRADEMARKS.md` says which uses of the trstctl name and logos need no
+  permission.
+
 ### Fixed
 
 - Subject exports and erasures now use the same Unicode word boundaries in
