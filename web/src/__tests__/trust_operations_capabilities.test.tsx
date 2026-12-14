@@ -3,11 +3,14 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { CapabilityView, CapabilityViewItem } from "@/lib/api-types.gen";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
+import { AuthProvider } from "@/auth/AuthProvider";
 import { AppQueryProvider } from "@/lib/query";
 import { TrustOperations } from "@/pages/TrustOperations";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
+    me: vi.fn(),
+    authMethods: vi.fn(),
     contextualRiskPriorities: vi.fn(),
     incidentExecutions: vi.fn(),
     notifications: vi.fn(),
@@ -34,6 +37,8 @@ vi.mock("@/lib/api", async (orig) => {
 
 beforeEach(() => {
   for (const mock of Object.values(apiMock)) mock.mockReset();
+  apiMock.authMethods.mockResolvedValue({});
+  apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "admin", tenant_id: "tenant-1" });
   apiMock.contextualRiskPriorities.mockResolvedValue({ priorities: [] });
   apiMock.incidentExecutions.mockResolvedValue({ items: [] });
   apiMock.notifications.mockResolvedValue({ items: [] });
@@ -89,7 +94,9 @@ function renderPage(available: boolean) {
     <CapabilityFixtureProvider view={incidentRuntime(available)}>
       <AppQueryProvider>
         <MemoryRouter>
-          <TrustOperations />
+          <AuthProvider>
+            <TrustOperations />
+          </AuthProvider>
         </MemoryRouter>
       </AppQueryProvider>
     </CapabilityFixtureProvider>,
@@ -97,6 +104,39 @@ function renderPage(available: boolean) {
 }
 
 describe("Operations cockpit capability preflight", () => {
+  it("lets an operator without audit access read other evidence without claiming a clean audit check", async () => {
+    apiMock.me.mockResolvedValue({
+      subject: "operator",
+      tenant_id: "tenant-1",
+      permissions: ["access:read", "risk:read", "nhi:read", "connectors:read", "notifications:read", "incidents:read", "agents:read", "owners:read"],
+    });
+    const view = renderPage(true);
+    await waitFor(() => expect(apiMock.incidentExecutions).toHaveBeenCalled());
+    expect(apiMock.auditEvents).not.toHaveBeenCalled();
+    expect(view.container.querySelector('a[href="/audit"]')).toBeNull();
+    expect(await screen.findByText(/only the checks your account can read/i)).toBeVisible();
+  });
+  it("renders auditor operations with just the audit read", async () => {
+    apiMock.me.mockResolvedValue({ subject: "auditor", tenant_id: "tenant-1", permissions: ["audit:read"] });
+    const view = renderPage(true);
+    await waitFor(() => expect(apiMock.auditEvents).toHaveBeenCalled());
+    for (const read of [
+      apiMock.incidentExecutions,
+      apiMock.notifications,
+      apiMock.contextualRiskPriorities,
+      apiMock.notificationChannels,
+      apiMock.notificationRoutingPolicies,
+      apiMock.ownershipAttribution,
+      apiMock.bulkheadStats,
+      apiMock.connectorDeliveries,
+      apiMock.agentJobPosture,
+      apiMock.platformSystem,
+    ])
+      expect(read).not.toHaveBeenCalled();
+    await waitFor(() => expect(view.container.querySelector('a[href="/audit"]')).not.toBeNull());
+    expect(view.container.querySelector('a[href="/notifications"]')).toBeNull();
+  });
+
   it("skips unavailable incident evidence while preserving independent operational reads", async () => {
     renderPage(false);
 

@@ -1,3 +1,6 @@
+import { hasAnyPermission, hasPermission } from "@/lib/access";
+import { permissionAnyForPath } from "@/lib/navigation";
+import { useAuth } from "@/auth/AuthProvider";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, BellRing, Bot, CircleGauge, FileCheck2, PlugZap, ServerCog, ShieldAlert, Users } from "lucide-react";
@@ -54,27 +57,60 @@ function ownerLabel(owner: EffectiveOwner, t: ReturnType<typeof useTranslation>[
  * each system and inspect exact evidence. */
 export function TrustOperations() {
   const { t } = useTranslation();
+  const { user, loading: accountLoading } = useAuth();
+  const canVisit = (to: string) => hasAnyPermission(user, permissionAnyForPath(to));
+  const can = {
+    access: hasPermission(user, "access:read"),
+    audit: hasPermission(user, "audit:read"),
+    connectors: hasPermission(user, "connectors:read"),
+    incidents: hasPermission(user, "incidents:read"),
+    nhi: hasPermission(user, "nhi:read"),
+    notifications: hasPermission(user, "notifications:read"),
+    risk: hasPermission(user, "risk:read"),
+  };
+  const limited = !Object.values(can).every(Boolean);
   const incidentList = useCapabilityExecution("F31", "listIncidentExecutions");
-  const risks = useApiQuery(["risk", "contextual-priorities"], api.contextualRiskPriorities, { live: { intervalMs: 30_000 } });
+  const risks = useApiQuery(["risk", "contextual-priorities"], api.contextualRiskPriorities, { enabled: can.risk, live: { intervalMs: 30_000 } });
   const incidents = useApiQuery(["incident-executions", { limit: 100 }], () => api.incidentExecutions({ limit: 100 }), {
-    enabled: !incidentList.checking && incidentList.runnable,
+    enabled: can.incidents && !incidentList.checking && incidentList.runnable,
     live: { intervalMs: 30_000 },
   });
-  const notifications = useApiQuery(["notifications", { limit: 100 }], () => api.notifications({ limit: 100 }), { live: { intervalMs: 30_000 } });
-  const channels = useApiQuery(["notification-channels"], api.notificationChannels, { live: { intervalMs: 60_000 } });
-  const policies = useApiQuery(["notification-routing-policies"], api.notificationRoutingPolicies, { live: { intervalMs: 60_000 } });
-  const ownership = useApiQuery(["ownership-attribution"], api.ownershipAttribution, { live: { intervalMs: 60_000 } });
-  const workers = useApiQuery(["operations", "bulkheads"], api.bulkheadStats, { live: { intervalMs: 30_000 } });
-  const audit = useApiQuery(["audit-events", { limit: 1 }], () => api.auditEvents({ limit: 1 }), { live: { intervalMs: 60_000 } });
-  const connectors = useApiQuery(["connector-deliveries", { limit: 100 }], () => api.connectorDeliveries({ limit: 100 }), { live: { intervalMs: 30_000 } });
-  const agentJobs = useApiQuery(["agent-job-posture"], api.agentJobPosture, { live: { intervalMs: 30_000 } });
-  const system = useApiQuery(["platform-system"], api.platformSystem, { live: { intervalMs: 60_000 } });
+  const notifications = useApiQuery(["notifications", { limit: 100 }], () => api.notifications({ limit: 100 }), {
+    enabled: can.notifications,
+    live: { intervalMs: 30_000 },
+  });
+  const channels = useApiQuery(["notification-channels"], api.notificationChannels, { enabled: can.notifications, live: { intervalMs: 60_000 } });
+  const policies = useApiQuery(["notification-routing-policies"], api.notificationRoutingPolicies, {
+    enabled: can.notifications,
+    live: { intervalMs: 60_000 },
+  });
+  const ownership = useApiQuery(["ownership-attribution"], api.ownershipAttribution, { enabled: can.nhi, live: { intervalMs: 60_000 } });
+  const workers = useApiQuery(["operations", "bulkheads"], api.bulkheadStats, { enabled: can.access, live: { intervalMs: 30_000 } });
+  const audit = useApiQuery(["audit-events", { limit: 1 }], () => api.auditEvents({ limit: 1 }), { enabled: can.audit, live: { intervalMs: 60_000 } });
+  const connectors = useApiQuery(["connector-deliveries", { limit: 100 }], () => api.connectorDeliveries({ limit: 100 }), {
+    enabled: can.connectors,
+    live: { intervalMs: 30_000 },
+  });
+  const agentJobs = useApiQuery(["agent-job-posture"], api.agentJobPosture, { enabled: can.access, live: { intervalMs: 30_000 } });
+  const system = useApiQuery(["platform-system"], api.platformSystem, { enabled: can.access, live: { intervalMs: 60_000 } });
 
-  const sources = [risks, incidents, notifications, channels, policies, ownership, workers, audit, connectors, agentJobs, system];
-  const loading = incidentList.checking || sources.some((source) => source !== incidents && source.loading) || (incidentList.runnable && incidents.loading);
-  const incidentsUnavailable = !incidentList.runnable || incidents.error !== null;
-  const sourceUnavailable = incidentsUnavailable || sources.some((source) => source.error !== null);
-  const urgent = (risks.data?.priorities ?? []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
+  const sources = [
+    can.risk ? risks : null,
+    can.incidents && incidentList.runnable ? incidents : null,
+    can.notifications ? notifications : null,
+    can.notifications ? channels : null,
+    can.notifications ? policies : null,
+    can.nhi ? ownership : null,
+    can.access ? workers : null,
+    can.audit ? audit : null,
+    can.connectors ? connectors : null,
+    can.access ? agentJobs : null,
+    can.access ? system : null,
+  ];
+  const loading = accountLoading || (can.incidents && incidentList.checking) || sources.some((source) => source?.loading);
+  const incidentsUnavailable = can.incidents && (!incidentList.runnable || incidents.error !== null);
+  const sourceUnavailable = incidentsUnavailable || sources.some((source) => source?.error);
+  const urgent = (can.risk ? (risks.data?.priorities ?? []) : []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
   const openIncidents = (incidents.data?.items ?? []).filter((row) => row.status !== "completed" && row.status !== "rolled_back").length;
   const deadDeliveries = (notifications.data?.items ?? []).filter((row) => row.status === "dead").length;
   const ownerGaps = summaryCount(ownership.data?.summary, "orphaned");
@@ -88,7 +124,14 @@ export function TrustOperations() {
   const systemDependencies = system.data?.dependencies ?? [];
   const systemReady =
     system.data !== null && system.data.signer_mode !== "none" && systemDependencies.length > 0 && systemDependencies.every((dependency) => dependency.ready);
-  const primaryTo = deadDeliveries > 0 ? "/notifications?status=dead" : urgent.length > 0 ? "/risk?sort=score" : "/operations";
+  const primaryTo =
+    can.notifications && deadDeliveries > 0
+      ? "/notifications?status=dead"
+      : urgent.length > 0
+        ? "/risk?sort=score"
+        : canVisit("/operations")
+          ? "/operations"
+          : null;
 
   return (
     <section aria-labelledby="trust-operations-heading" className="space-y-6">
@@ -98,13 +141,15 @@ export function TrustOperations() {
         description={t("trustOperations.answer")}
         technicalDetails={t("trustOperations.technical")}
         actions={
-          <Link
-            to={primaryTo}
-            className="inline-flex min-h-10 items-center gap-2 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
-          >
-            <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-            {t("trustOperations.review")}
-          </Link>
+          primaryTo ? (
+            <Link
+              to={primaryTo}
+              className="inline-flex min-h-10 items-center gap-2 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+            >
+              <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+              {t("trustOperations.review")}
+            </Link>
+          ) : null
         }
       />
 
@@ -115,32 +160,34 @@ export function TrustOperations() {
           <section aria-labelledby="trust-operations-attention-heading" className="ui-panel space-y-4 p-comfortable">
             <div>
               <h2 id="trust-operations-attention-heading" className="text-title font-semibold">
-                {sourceUnavailable
+                {sourceUnavailable || limited
                   ? t("trustOperations.attentionUnknown")
                   : urgent.length > 0
                     ? t("trustOperations.attentionTitle", { count: String(urgent.length) })
                     : t("trustOperations.attentionHealthy")}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                {sourceUnavailable
-                  ? t("trustOperations.attentionUnknownHelp")
-                  : urgent.length > 0
-                    ? t("trustOperations.attentionHelp")
-                    : t("trustOperations.attentionHealthyHelp")}
+                {limited
+                  ? t("trustOperations.limited")
+                  : sourceUnavailable
+                    ? t("trustOperations.attentionUnknownHelp")
+                    : urgent.length > 0
+                      ? t("trustOperations.attentionHelp")
+                      : t("trustOperations.attentionHealthyHelp")}
               </p>
             </div>
             {sourceUnavailable ? (
               <ul className="grid gap-1 text-sm text-muted-foreground sm:grid-cols-2">
-                {risks.error ? <li>{t("trustOperations.source.risk")}</li> : null}
+                {can.risk && risks.error ? <li>{t("trustOperations.source.risk")}</li> : null}
                 {incidentsUnavailable ? <li>{t("trustOperations.source.incidents")}</li> : null}
-                {notifications.error ? <li>{t("trustOperations.source.notifications")}</li> : null}
-                {ownership.error ? <li>{t("trustOperations.source.ownership")}</li> : null}
-                {workers.error ? <li>{t("trustOperations.source.workers")}</li> : null}
-                {connectors.error ? <li>{t("trustOperations.source.connectors")}</li> : null}
-                {agentJobs.error ? <li>{t("trustOperations.source.agents")}</li> : null}
-                {audit.error ? <li>{t("trustOperations.source.audit")}</li> : null}
-                {system.error ? <li>{t("trustOperations.source.system")}</li> : null}
-                {channels.error || policies.error ? <li>{t("trustOperations.source.routing")}</li> : null}
+                {can.notifications && notifications.error ? <li>{t("trustOperations.source.notifications")}</li> : null}
+                {can.nhi && ownership.error ? <li>{t("trustOperations.source.ownership")}</li> : null}
+                {can.access && workers.error ? <li>{t("trustOperations.source.workers")}</li> : null}
+                {can.connectors && connectors.error ? <li>{t("trustOperations.source.connectors")}</li> : null}
+                {can.access && agentJobs.error ? <li>{t("trustOperations.source.agents")}</li> : null}
+                {can.audit && audit.error ? <li>{t("trustOperations.source.audit")}</li> : null}
+                {can.access && system.error ? <li>{t("trustOperations.source.system")}</li> : null}
+                {can.notifications && (channels.error || policies.error) ? <li>{t("trustOperations.source.routing")}</li> : null}
               </ul>
             ) : null}
             {urgent.length > 0 ? (
@@ -161,7 +208,7 @@ export function TrustOperations() {
                       </div>
                       <div>
                         <dt className="sr-only">{t("trustOperations.ownerLabel")}</dt>
-                        <dd>{ownerLabel(effectiveOwnerForRisk(priority, ownership.data, ownership.error !== null), t)}</dd>
+                        <dd>{ownerLabel(effectiveOwnerForRisk(priority, can.nhi ? ownership.data : null, !can.nhi || ownership.error !== null), t)}</dd>
                       </div>
                       <div className="sm:col-span-2 text-muted-foreground">
                         <dt className="sr-only">{t("trustOperations.nextActionLabel")}</dt>
@@ -185,100 +232,118 @@ export function TrustOperations() {
               <p className="mt-1 text-sm text-muted-foreground">{t("trustOperations.healthHelp")}</p>
             </div>
             <ul aria-label={t("trustOperations.healthLabel")} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <HealthLink
-                to="/incidents"
-                icon={<AlertTriangle className="h-4 w-4" aria-hidden="true" />}
-                label={
-                  incidentsUnavailable
-                    ? t("trustOperations.incidents.unavailable")
-                    : t(openIncidents === 1 ? "trustOperations.incidents.one" : "trustOperations.incidents.many", { count: String(openIncidents) })
-                }
-                urgent={incidentsUnavailable || openIncidents > 0}
-              />
-              <HealthLink
-                to="/owners?status=orphaned"
-                icon={<Users className="h-4 w-4" aria-hidden="true" />}
-                label={
-                  ownership.error
-                    ? t("trustOperations.ownership.unavailable")
-                    : t(ownerGaps === 1 ? "trustOperations.ownership.one" : "trustOperations.ownership.many", { count: String(ownerGaps) })
-                }
-                urgent={ownership.error !== null || ownerGaps > 0}
-              />
-              <HealthLink
-                to="/notifications?status=dead"
-                icon={<BellRing className="h-4 w-4" aria-hidden="true" />}
-                label={
-                  notifications.error
-                    ? t("trustOperations.alerts.unavailable")
-                    : t(deadDeliveries === 1 ? "trustOperations.alerts.one" : "trustOperations.alerts.many", { count: String(deadDeliveries) })
-                }
-                urgent={notifications.error !== null || deadDeliveries > 0}
-              />
-              <HealthLink
-                to="/operations"
-                icon={<CircleGauge className="h-4 w-4" aria-hidden="true" />}
-                label={
-                  workers.error
-                    ? t("trustOperations.workers.unavailable")
-                    : t(workerHealthy ? "trustOperations.workers.healthy" : "trustOperations.workers.review")
-                }
-                urgent={workers.error !== null || !workerHealthy}
-              />
-              <HealthLink
-                to="/connectors"
-                icon={<PlugZap className="h-4 w-4" aria-hidden="true" />}
-                label={
-                  connectors.error
-                    ? t("trustOperations.connectors.unavailable")
-                    : t(connectorFailures === 1 ? "trustOperations.connectors.one" : "trustOperations.connectors.many", { count: String(connectorFailures) })
-                }
-                urgent={connectors.error !== null || connectorFailures > 0}
-              />
-              <HealthLink
-                to="/agents"
-                icon={<Bot className="h-4 w-4" aria-hidden="true" />}
-                label={
-                  agentJobs.error
-                    ? t("trustOperations.agents.unavailable")
-                    : agentHealthy
-                      ? t("trustOperations.agents.healthy")
-                      : t(waitingAgentJobs === 1 ? "trustOperations.agents.one" : "trustOperations.agents.many", { count: String(waitingAgentJobs) })
-                }
-                urgent={agentJobs.error !== null || !agentHealthy}
-              />
-              <HealthLink
-                to="/audit"
-                icon={<FileCheck2 className="h-4 w-4" aria-hidden="true" />}
-                label={audit.error ? t("trustOperations.audit.unavailable") : t("trustOperations.audit.readable")}
-                urgent={audit.error !== null}
-              />
-              <HealthLink
-                to="/platform"
-                icon={<ServerCog className="h-4 w-4" aria-hidden="true" />}
-                label={
-                  system.error ? t("trustOperations.system.unavailable") : t(systemReady ? "trustOperations.system.ready" : "trustOperations.system.review")
-                }
-                urgent={system.error !== null || !systemReady}
-              />
+              {can.incidents && canVisit("/incidents") ? (
+                <HealthLink
+                  to="/incidents"
+                  icon={<AlertTriangle className="h-4 w-4" aria-hidden="true" />}
+                  label={
+                    incidentsUnavailable
+                      ? t("trustOperations.incidents.unavailable")
+                      : t(openIncidents === 1 ? "trustOperations.incidents.one" : "trustOperations.incidents.many", { count: String(openIncidents) })
+                  }
+                  urgent={incidentsUnavailable || openIncidents > 0}
+                />
+              ) : null}
+              {can.nhi && canVisit("/owners?status=orphaned") ? (
+                <HealthLink
+                  to="/owners?status=orphaned"
+                  icon={<Users className="h-4 w-4" aria-hidden="true" />}
+                  label={
+                    ownership.error
+                      ? t("trustOperations.ownership.unavailable")
+                      : t(ownerGaps === 1 ? "trustOperations.ownership.one" : "trustOperations.ownership.many", { count: String(ownerGaps) })
+                  }
+                  urgent={ownership.error !== null || ownerGaps > 0}
+                />
+              ) : null}
+              {can.notifications && canVisit("/notifications?status=dead") ? (
+                <HealthLink
+                  to="/notifications?status=dead"
+                  icon={<BellRing className="h-4 w-4" aria-hidden="true" />}
+                  label={
+                    notifications.error
+                      ? t("trustOperations.alerts.unavailable")
+                      : t(deadDeliveries === 1 ? "trustOperations.alerts.one" : "trustOperations.alerts.many", { count: String(deadDeliveries) })
+                  }
+                  urgent={notifications.error !== null || deadDeliveries > 0}
+                />
+              ) : null}
+              {can.access && canVisit("/operations") ? (
+                <HealthLink
+                  to="/operations"
+                  icon={<CircleGauge className="h-4 w-4" aria-hidden="true" />}
+                  label={
+                    workers.error
+                      ? t("trustOperations.workers.unavailable")
+                      : t(workerHealthy ? "trustOperations.workers.healthy" : "trustOperations.workers.review")
+                  }
+                  urgent={workers.error !== null || !workerHealthy}
+                />
+              ) : null}
+              {can.connectors && canVisit("/connectors") ? (
+                <HealthLink
+                  to="/connectors"
+                  icon={<PlugZap className="h-4 w-4" aria-hidden="true" />}
+                  label={
+                    connectors.error
+                      ? t("trustOperations.connectors.unavailable")
+                      : t(connectorFailures === 1 ? "trustOperations.connectors.one" : "trustOperations.connectors.many", { count: String(connectorFailures) })
+                  }
+                  urgent={connectors.error !== null || connectorFailures > 0}
+                />
+              ) : null}
+              {can.access && canVisit("/agents") ? (
+                <HealthLink
+                  to="/agents"
+                  icon={<Bot className="h-4 w-4" aria-hidden="true" />}
+                  label={
+                    agentJobs.error
+                      ? t("trustOperations.agents.unavailable")
+                      : agentHealthy
+                        ? t("trustOperations.agents.healthy")
+                        : t(waitingAgentJobs === 1 ? "trustOperations.agents.one" : "trustOperations.agents.many", { count: String(waitingAgentJobs) })
+                  }
+                  urgent={agentJobs.error !== null || !agentHealthy}
+                />
+              ) : null}
+              {can.audit && canVisit("/audit") ? (
+                <HealthLink
+                  to="/audit"
+                  icon={<FileCheck2 className="h-4 w-4" aria-hidden="true" />}
+                  label={audit.error ? t("trustOperations.audit.unavailable") : t("trustOperations.audit.readable")}
+                  urgent={audit.error !== null}
+                />
+              ) : null}
+              {can.access && canVisit("/platform") ? (
+                <HealthLink
+                  to="/platform"
+                  icon={<ServerCog className="h-4 w-4" aria-hidden="true" />}
+                  label={
+                    system.error ? t("trustOperations.system.unavailable") : t(systemReady ? "trustOperations.system.ready" : "trustOperations.system.review")
+                  }
+                  urgent={system.error !== null || !systemReady}
+                />
+              ) : null}
             </ul>
           </section>
 
-          <section aria-labelledby="trust-operations-routing-heading" className="border-t border-border pt-5">
-            <h2 id="trust-operations-routing-heading" className="text-title font-semibold">
-              {t("trustOperations.routingTitle")}
-            </h2>
-            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-              {channels.error || policies.error
-                ? t("trustOperations.routingUnknown")
-                : routingReady
-                  ? t("trustOperations.routingReady", { channels: String(readyChannels), policies: String(policies.data?.items?.length ?? 0) })
-                  : t("trustOperations.routingUnsafe", { channels: String(readyChannels), policies: String(policies.data?.items?.length ?? 0) })}
-            </p>
-            <Link to="/notifications" className="mt-3 inline-block text-sm font-semibold text-brand-accent hover:underline">
-              {t("trustOperations.routingReview")}
-            </Link>
-          </section>
+          {can.notifications ? (
+            <section aria-labelledby="trust-operations-routing-heading" className="border-t border-border pt-5">
+              <h2 id="trust-operations-routing-heading" className="text-title font-semibold">
+                {t("trustOperations.routingTitle")}
+              </h2>
+              <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+                {channels.error || policies.error
+                  ? t("trustOperations.routingUnknown")
+                  : routingReady
+                    ? t("trustOperations.routingReady", { channels: String(readyChannels), policies: String(policies.data?.items?.length ?? 0) })
+                    : t("trustOperations.routingUnsafe", { channels: String(readyChannels), policies: String(policies.data?.items?.length ?? 0) })}
+              </p>
+              <Link to="/notifications" className="mt-3 inline-block text-sm font-semibold text-brand-accent hover:underline">
+                {t("trustOperations.routingReview")}
+              </Link>
+            </section>
+          ) : null}
         </>
       )}
     </section>

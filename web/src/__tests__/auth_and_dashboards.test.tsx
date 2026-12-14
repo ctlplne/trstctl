@@ -690,6 +690,49 @@ describe("auth + dashboards", () => {
     apiMock.auditEvents.mockResolvedValue([{ id: "e1", sequence: 1, tenant_id: "t1", type: "identity.transition", time: dayFromNow(0) }]);
   }
 
+  it("shows an auditor home with signed history and no operational requests", async () => {
+    seededTenant();
+    apiMock.me.mockResolvedValue(sessionForRole("auditor"));
+    renderAt("/");
+    const home = await screen.findByRole("region", { name: "Home" });
+    expect(await within(home).findByRole("link", { name: "Change history" })).toHaveAttribute("href", "/audit");
+    await waitFor(() => expect(apiMock.auditEvents).toHaveBeenCalled());
+    for (const read of [
+      apiMock.certificates,
+      apiMock.identities,
+      apiMock.risk,
+      apiMock.contextualRiskPriorities,
+      apiMock.rotationRuns,
+      apiMock.endpointVerifications,
+      apiMock.discoveryMonitoring,
+      apiMock.ownershipAttribution,
+      apiMock.codeSigningIdentities,
+      apiMock.tenantSetupChecklist,
+    ])
+      expect(read).not.toHaveBeenCalled();
+  });
+
+  it("lets a registration officer home start a request without audit or risk reads", async () => {
+    seededTenant();
+    apiMock.me.mockResolvedValue(sessionForRole("ra-officer"));
+    renderAt("/");
+    const home = await screen.findByRole("region", { name: "Home" });
+    expect(await within(home).findByRole("link", { name: "Request a certificate" })).toHaveAttribute("href", "/request");
+    await waitFor(() => expect(apiMock.certificates).toHaveBeenCalled());
+    for (const read of [apiMock.auditEvents, apiMock.identities, apiMock.risk, apiMock.ownershipAttribution, apiMock.tenantSetupChecklist])
+      expect(read).not.toHaveBeenCalled();
+  });
+
+  it("preserves viewer home evidence without an audit request or audit link", async () => {
+    seededTenant();
+    apiMock.me.mockResolvedValue(sessionForRole("viewer"));
+    renderAt("/");
+    const home = await screen.findByRole("region", { name: "Home" });
+    await waitFor(() => expect(apiMock.risk).toHaveBeenCalled());
+    expect(apiMock.auditEvents).not.toHaveBeenCalled();
+    expect(home.querySelector('a[href="/audit"]')).toBeNull();
+  });
+
   it("preflights unavailable Home overview APIs while preserving independent cockpit reads", async () => {
     seededTenant();
     renderDashboardWithRuntime(homeRuntime(false));
@@ -1002,6 +1045,15 @@ describe("auth + dashboards", () => {
     vi.useFakeTimers();
     const view = renderDashboardWithRuntime(homeRuntime(true));
     try {
+      // Start the polling clock after the account resolves and the first reads run.
+      for (const read of denied) expect(read).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      for (const read of denied) expect(read).toHaveBeenCalledTimes(1);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(90_000);
       });

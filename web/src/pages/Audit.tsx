@@ -315,12 +315,7 @@ function AuditWorkspace() {
                         : "ready"
               }
               stateTitle={error?.kind === "error" ? "Audit unavailable" : events && events.length === 0 ? "No audit events match these filters" : undefined}
-              stateMessage={
-                error?.message ??
-                (events && events.length === 0
-                  ? "No events matched this window. Widen the time range, remove the type filter, or lower the as-of sequence."
-                  : undefined)
-              }
+              stateMessage={error?.message ?? (events && events.length === 0 ? t("audit.filter.noMatch") : undefined)}
               showColumnChooser
               toolbar={({ columnChooser }) => (
                 <DataGridToolbar
@@ -340,12 +335,14 @@ function AuditWorkspace() {
                       />
                       <AuditFilterInput
                         id="audit-action"
+                        description={t("audit.filter.actionHelp")}
                         label={t("audit.filter.action")}
                         value={filters.action}
                         onChange={(value) => updateFilter("action", value)}
                       />
                       <AuditFilterInput
                         id="audit-type"
+                        description={t("audit.filter.typeHelp")}
                         label="Type"
                         value={filters.type}
                         onChange={(value) => updateFilter("type", value)}
@@ -353,6 +350,7 @@ function AuditWorkspace() {
                       />
                       <AuditFilterInput
                         id="audit-since"
+                        description={t("audit.filter.sinceHelp")}
                         label="Since"
                         value={filters.since}
                         onChange={(value) => updateFilter("since", value)}
@@ -360,6 +358,7 @@ function AuditWorkspace() {
                       />
                       <AuditFilterInput
                         id="audit-until"
+                        description={t("audit.filter.untilHelp")}
                         label="Until"
                         value={filters.until}
                         onChange={(value) => updateFilter("until", value)}
@@ -367,6 +366,7 @@ function AuditWorkspace() {
                       />
                       <AuditFilterInput
                         id="audit-as-of"
+                        description={t("audit.filter.asOfHelp")}
                         label="As of sequence"
                         type="number"
                         value={filters.asOf}
@@ -421,6 +421,28 @@ function AuditWorkspace() {
               onRowOpen={setSelected}
               rowActionLabel={(event) => `View event ${event.sequence}`}
             />
+            {!loading &&
+            !error &&
+            events?.length === 0 &&
+            applied.action?.includes(".") &&
+            !applied.type &&
+            !filters.type.trim() &&
+            filters.action.trim() === applied.action ? (
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <p>{t("audit.filter.typeHint")}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    const next = { ...filters, type: filters.action.trim(), action: "" };
+                    setFilters(next);
+                    applyFilters(next);
+                  }}
+                >
+                  {t("audit.filter.tryType")}
+                </Button>
+              </div>
+            ) : null}
           </form>
           <EventDetail event={selectedCurrent} presentation={selectedCurrent ? auditPresentation(selectedCurrent, readableEvents) : undefined} />
         </div>

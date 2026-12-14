@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { Activity, AlertTriangle, Boxes, Bot, FileSignature, KeyRound, Rocket, ScrollText, ShieldCheck, ShieldAlert, Siren } from "lucide-react";
 import { api, type AuditEvent, type Certificate, type ContextualRiskPriority, type NHIInventory as NHIInventoryResponse, type RotationRun } from "@/lib/api";
 import { isAccessDenied } from "@/lib/apiTransport";
+import { hasAnyPermission, hasPermission } from "@/lib/access";
+import { permissionAnyForPath } from "@/lib/navigation";
 import { useAuth } from "@/auth/AuthProvider";
 import { useApiQuery } from "@/lib/query";
 import { useCapabilityExecution } from "@/lib/capabilities";
@@ -272,6 +274,89 @@ function servedExpiryBands(certificates: Certificate[]): Array<{ label: string; 
  * tenants and the isolated preview render through the same served read-model
  * shapes; previewData supplies those shapes only in the explicit demo build. */
 export function Dashboard() {
+  const { user, loading } = useAuth();
+  const { t } = useTranslation();
+  if (loading) return <LoadingState>{t("app.loading")}</LoadingState>;
+  const fullOverview = ["certs:read", "risk:read", "identities:read", "nhi:read", "discovery:read", "lifecycle:read"].every((p) => hasPermission(user, p));
+  if (fullOverview) return <DashboardOverview />;
+  const tasks = [
+    ["/request", "nav.item.requestCredential"],
+    ["/profiles", "nav.item.profiles"],
+    ["/risk", "nav.item.risk"],
+    ["/identities", "nav.item.identities"],
+    ["/trust-operations", "trustOperations.title"],
+  ] as const;
+  return (
+    <section aria-labelledby="dashboard-heading" className="space-y-6">
+      <PageHeader title={t("nav.item.dashboard")} titleId="dashboard-heading" description={t("dashboard.limited")} />
+      <div className="flex flex-wrap items-center gap-4">
+        {tasks
+          .filter(([to]) => hasAnyPermission(user, permissionAnyForPath(to)))
+          .map(([to, key]) => (
+            <Link key={to} to={to} className="text-sm font-semibold text-brand-accent hover:underline">
+              {t(key)}
+            </Link>
+          ))}
+      </div>
+      {hasPermission(user, "certs:read") ? <CertificateAccessPanel /> : null}
+      {hasPermission(user, "audit:read") ? <RecentAuditPanel scoped /> : null}
+    </section>
+  );
+}
+
+function CertificateAccessPanel() {
+  const { t, formatNumber } = useTranslation();
+  const certs = useApiQuery(["certificates"], api.certificates, { live: { intervalMs: 30_000 } });
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <Link className="text-brand-accent hover:underline" to="/certificates">
+            {t("nav.item.certificates")}
+          </Link>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {certs.loading || certs.error ? (
+          <DashboardEvidenceState loading={certs.loading} error={certs.error} errorValue={certs.errorValue} fetching={certs.fetching} retry={certs.refetch} />
+        ) : (
+          formatNumber(certs.data?.length ?? 0)
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+function RecentAuditPanel({ scoped = false }: { scoped?: boolean }) {
+  const recentAudit = useApiQuery(["recent-audit"], readRecentAudit, { live: { intervalMs: 60_000 } });
+  return (
+    <Card>
+      <CardHeader className="flex-row items-baseline justify-between space-y-0">
+        <CardTitle>
+          {translateNow("source.recent.activity.6cb44b5633")}{" "}
+          <span className="ml-1 text-caption font-normal text-muted-foreground">{translateNow("source.audit.stream.22c7391e55")}</span>
+        </CardTitle>
+        <Link to="/audit" className="text-caption font-medium text-brand-accent hover:underline">
+          {scoped ? translateNow("nav.item.audit") : translateNow("source.explorer.464ef011fa")}
+        </Link>
+      </CardHeader>
+      <CardContent>
+        {recentAudit.loading || recentAudit.error ? (
+          <DashboardEvidenceState
+            loading={recentAudit.loading}
+            error={recentAudit.error}
+            errorValue={recentAudit.errorValue}
+            fetching={recentAudit.fetching}
+            retry={recentAudit.refetch}
+          />
+        ) : (
+          <RecentAuditList events={recentAudit.data ?? []} />
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function DashboardOverview() {
   const { preview, user } = useAuth();
   const { formatNumber, locale, timeZone, t } = useTranslation();
   const secretsList = useCapabilityExecution("F63", "listSecrets");
@@ -294,14 +379,14 @@ export function Dashboard() {
     { live: { intervalMs: 60_000 } },
   );
   const secretsCount = useApiQuery(["secrets-count"], readSecretsCount, {
-    enabled: !secretsList.checking && secretsList.runnable,
+    enabled: hasPermission(user, "secrets:read") && !secretsList.checking && secretsList.runnable,
     live: { intervalMs: 30_000 },
   });
   const openIncidents = useApiQuery(["open-incidents"], readOpenIncidents, {
-    enabled: !incidentList.checking && incidentList.runnable,
+    enabled: hasPermission(user, "incidents:read") && !incidentList.checking && incidentList.runnable,
     live: { intervalMs: 30_000 },
   });
-  const recentAudit = useApiQuery(["recent-audit"], readRecentAudit, { live: { intervalMs: 60_000 } });
+
   const codeSigningHealth = useApiQuery(["code-signing-health"], readCodeSigningHealth, { live: { intervalMs: 30_000 } });
   const discoveryHealth = useApiQuery(["discovery-health"], readDiscoveryHealth, { live: { intervalMs: 30_000 } });
   const ownership = useApiQuery(["ownership-attribution"], api.ownershipAttribution, { live: { intervalMs: 60_000 } });
@@ -312,7 +397,7 @@ export function Dashboard() {
   const recordSummary =
     nhiInventory.data?.record_summary?.counting_mode === "durable_source_records_not_unique_credentials" ? nhiInventory.data.record_summary : null;
   const setup = useApiQuery(tenantSetupQueryKey(user?.tenant_id), () => api.tenantSetupChecklist(), {
-    enabled: !preview && Boolean(user?.tenant_id),
+    enabled: !preview && Boolean(user?.tenant_id) && hasPermission(user, "access:read"),
     live: { intervalMs: 30_000 },
   });
   const showOnboarding = !preview && !dismissed && setup.data?.guide_complete === false;
@@ -822,30 +907,7 @@ export function Dashboard() {
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="flex-row items-baseline justify-between space-y-0">
-                <CardTitle>
-                  {translateNow("source.recent.activity.6cb44b5633")}{" "}
-                  <span className="ml-1 text-caption font-normal text-muted-foreground">{translateNow("source.audit.stream.22c7391e55")}</span>
-                </CardTitle>
-                <Link to="/audit" className="text-caption font-medium text-brand-accent hover:underline">
-                  {translateNow("source.explorer.464ef011fa")}
-                </Link>
-              </CardHeader>
-              <CardContent>
-                {recentAudit.loading || recentAudit.error ? (
-                  <DashboardEvidenceState
-                    loading={recentAudit.loading}
-                    error={recentAudit.error}
-                    errorValue={recentAudit.errorValue}
-                    fetching={recentAudit.fetching}
-                    retry={recentAudit.refetch}
-                  />
-                ) : (
-                  <RecentAuditList events={recentAudit.data ?? []} />
-                )}
-              </CardContent>
-            </Card>
+            {hasPermission(user, "audit:read") ? <RecentAuditPanel /> : null}
           </div>
         </div>
       </details>

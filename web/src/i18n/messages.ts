@@ -5338,6 +5338,46 @@ export const messages = {
     defaultMessage: "Feature ID",
     description: "Optional canonical feature identifier that intersects the audit tool and text filters.",
   },
+  "audit.filter.actionHelp": {
+    defaultMessage: "Use the catalog action, such as ingest. All selected filters must match.",
+    description: "Help for audit.filter.actionHelp in the operator console.",
+  },
+  "audit.filter.typeHelp": {
+    defaultMessage: "Use the event name shown in the results, such as certificate.recorded.",
+    description: "Help for audit.filter.typeHelp in the operator console.",
+  },
+  "audit.filter.sinceHelp": {
+    defaultMessage: "Include events at or after this time. Include the time zone.",
+    description: "Help for audit.filter.sinceHelp in the operator console.",
+  },
+  "audit.filter.untilHelp": {
+    defaultMessage: "Include events at or before this time. Include the time zone.",
+    description: "Help for audit.filter.untilHelp in the operator console.",
+  },
+  "audit.filter.asOfHelp": {
+    defaultMessage: "Include events up to and including this sequence. Increase it to include later events.",
+    description: "Help for audit.filter.asOfHelp in the operator console.",
+  },
+  "audit.filter.tryType": {
+    defaultMessage: "Search as event type",
+    description: "Help for audit.filter.tryType in the operator console.",
+  },
+  "audit.filter.typeHint": {
+    defaultMessage: "This action looks like an event type. Move it to Type and keep the other filters.",
+    description: "Help for audit.filter.typeHint in the operator console.",
+  },
+  "audit.filter.noMatch": {
+    defaultMessage: "Check Action and Type, widen the time range, or increase the sequence limit to include later events.",
+    description: "Help for audit.filter.noMatch in the operator console.",
+  },
+  "trustOperations.limited": {
+    defaultMessage: "This view shows only the checks your account can read. Other checks remain unknown.",
+    description: "Help for trustOperations.limited in the operator console.",
+  },
+  "dashboard.limited": {
+    defaultMessage: "Open a task available to your account. Your role determines which records you can see.",
+    description: "Help for dashboard.limited in the operator console.",
+  },
   "audit.filter.action": {
     defaultMessage: "Action",
     description: "Optional canonical action name that intersects other audit filters.",

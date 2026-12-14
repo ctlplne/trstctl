@@ -655,6 +655,34 @@ describe("operational console surface", () => {
     expect(apiMock.exportAudit).toHaveBeenCalledWith({ limit: 50, window: "latest" }, expect.any(AbortSignal));
   });
 
+  it("distinguishes a catalog action from an event type and preserves scope through signed export", async () => {
+    apiMock.auditEvents
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ sequence: 4, id: "evt-4", type: "certificate.recorded", tenant_id: "t1", time: "2026-06-17T11:00:00Z" }]);
+    apiMock.exportAudit.mockResolvedValue({
+      schema_version: 1,
+      format: "jws",
+      bundle: "filtered",
+      chain_head: "head",
+      anchor: { kind: "", chain_head: "head", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
+    });
+    const user = userEvent.setup();
+    renderAt("/audit?feature_id=F1&action=certificate.recorded&as_of=10&q=app&limit=12");
+    expect(await screen.findByText("No audit events match these filters")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Filters/ }));
+    expect(screen.getByLabelText("Action")).toHaveAccessibleDescription(/ingest/);
+    expect(screen.getByLabelText("Type")).toHaveAccessibleDescription(/certificate.recorded/);
+    expect(screen.getByLabelText("As of sequence")).toHaveAccessibleDescription(/later events/);
+    expect(apiMock.auditEvents).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Search as event type" }));
+    expect(await screen.findByText("certificate.recorded")).toBeVisible();
+    const expected = { featureID: "F1", type: "certificate.recorded", asOf: 10, q: "app", limit: 12, window: "latest" };
+    expect(apiMock.auditEvents).toHaveBeenLastCalledWith(expected, expect.any(AbortSignal));
+    await user.click(screen.getByText("Signatures and evidence export", { exact: true }));
+    await user.click(screen.getByRole("button", { name: /Export evidence/i }));
+    await waitFor(() => expect(apiMock.exportAudit).toHaveBeenCalledWith(expected, expect.any(AbortSignal)));
+  });
+
   it("filters audit events through served params and opens the event detail drawer", async () => {
     apiMock.auditEvents
       .mockResolvedValueOnce([{ sequence: 1, id: "evt-1", type: "identity.requested", tenant_id: "t1", time: "2026-06-17T11:00:00Z" }])
