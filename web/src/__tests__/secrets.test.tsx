@@ -1480,6 +1480,39 @@ describe("secrets surface", () => {
     expect(within(row as HTMLElement).getByText("Generic CI secret endpoint")).toBeInTheDocument();
   });
 
+  it.each(["rotate", "delete"] as const)("opens the %s controls with the selected name and a fresh confirmation", async (action) => {
+    const user = userEvent.setup();
+    renderSecrets();
+    const table = await screen.findByRole("table", { name: "Native secret metadata" });
+    const section = screen.getByText(/Rotate, schedule, or delete/).closest("details")!;
+    const prepare = async () => {
+      await user.click(within(table).getByRole("button", { name: /more actions for app\/db\/password/i }));
+      await user.click(screen.getByRole("button", { name: new RegExp("prepare " + action, "i") }));
+    };
+    expect(section.open).toBe(false);
+    await prepare();
+    expect(section.open).toBe(true);
+    const form = within(screen.getByRole("form", { name: new RegExp("^" + action + " secret$", "i") }));
+    const name = form.getByLabelText(new RegExp("Secret to " + action, "i"));
+    const entry = form.getByLabelText(action === "rotate" ? "Replacement value" : "Type the exact secret name");
+    expect(entry).toHaveFocus();
+    expect(name).toHaveValue("app/db/password");
+    await user.type(entry, "pending-input");
+    await user.clear(name);
+    expect(entry).toHaveValue("");
+    await user.type(name, "another/item");
+    await user.type(entry, "another-input");
+    await user.click(section.querySelector("summary")!);
+    expect(section.open).toBe(false);
+    await prepare();
+    expect(section.open).toBe(true);
+    expect(name).toHaveValue("app/db/password");
+    expect(entry).toHaveValue("");
+    expect(entry).toHaveFocus();
+    expect(apiMock.rotateSecret).not.toHaveBeenCalled();
+    expect(apiMock.deleteSecret).not.toHaveBeenCalled();
+  });
+
   it("lists metadata, creates, reveals, rotates, and deletes native secrets without storage writes", async () => {
     const storageSpy = vi.spyOn(Storage.prototype, "setItem");
     const user = userEvent.setup();
@@ -2551,6 +2584,167 @@ describe("secrets surface", () => {
     expect(apiMock.syncSecret).not.toHaveBeenCalled();
   });
 
+  it("opens the earlier delivery from a blocked receipt and returns to the waiting job", async () => {
+    apiMock.secretSyncJob.mockImplementation(async (id: string) => ({
+      job_id: id,
+      name: "app/db/password",
+      secret_version: id === "sync-prior" ? 5 : 6,
+      target: "ci",
+      remote_key: "DB_PASSWORD",
+      status: id === "sync-prior" ? "delivered" : "pending",
+      attempts: id === "sync-prior" ? 2 : 0,
+      requested_at: "2026-10-20T00:00:00Z",
+      updated_at: "2026-10-20T00:00:03Z",
+      blocked_by_job_id: id === "sync-prior" ? undefined : "sync-prior",
+      receiver_effect_state: id === "sync-prior" ? "effect_possible" : "none",
+      receiver_io_starts: id === "sync-prior" ? 2 : 0,
+      reconcilable: false,
+    }));
+    const user = userEvent.setup();
+    renderSecrets("/secrets/sync?job_id=sync-next");
+    expect(await screen.findByText("Pending delivery")).toBeInTheDocument();
+    expect(screen.getByText(/Waiting behind job sync-prior/)).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: /review earlier delivery/i }));
+    expect(await screen.findByText("Delivered")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reconcile with destination" })).toBeDisabled();
+    await user.click(screen.getByRole("link", { name: /return to waiting delivery/i }));
+    expect(await screen.findByText("Pending delivery")).toBeInTheDocument();
+    expect(apiMock.syncSecret).not.toHaveBeenCalled();
+    expect(apiMock.reconcileSecretSync).not.toHaveBeenCalled();
+  });
+
+  it("requires a fresh observation when the operator looks up a different sync job", async () => {
+    apiMock.secretSyncJob.mockImplementation(async (id: string) => ({
+      job_id: id,
+      name: "app/db/password",
+      secret_version: id === "sync-a" ? 5 : 6,
+      target: "ci",
+      remote_key: "DB_PASSWORD",
+      status: "delivered",
+      attempts: 2,
+      requested_at: "2026-10-20T00:00:00Z",
+      updated_at: "2026-10-20T00:00:03Z",
+      receiver_effect_state: "effect_possible",
+      receiver_io_starts: 2,
+      reconcilable: false,
+    }));
+    const user = userEvent.setup();
+    renderSecrets("/secrets/sync?job_id=sync-a");
+    await user.selectOptions(await screen.findByLabelText("What you saw at the destination"), "value_present");
+    const field = screen.getByLabelText("Job ID");
+    await user.clear(field);
+    await user.type(field, "sync-b{enter}");
+    expect(await screen.findByText("sync-b")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reconcile with destination" })).toBeDisabled();
+    expect(screen.getByLabelText("What you saw at the destination")).toHaveValue("");
+    expect(apiMock.reconcileSecretSync).not.toHaveBeenCalled();
+  });
+  it("requires a new observation after another receiver attempt on the same delivery", async () => {
+    let attempts = 2;
+    apiMock.secretSyncJob.mockImplementation(async (id: string) => ({
+      job_id: id,
+      name: "app/db/password",
+      secret_version: 8,
+      target: "ci",
+      remote_key: "DB_PASSWORD",
+      status: "pending",
+      attempts,
+      requested_at: "2026-10-20T00:00:00Z",
+      updated_at: "2026-10-20T00:00:03Z",
+      receiver_effect_state: "effect_possible",
+      receiver_io_starts: attempts,
+      reconcilable: false,
+    }));
+    const user = userEvent.setup();
+    renderSecrets("/secrets/sync?job_id=sync-retry");
+    await user.selectOptions(await screen.findByLabelText("What you saw at the destination"), "value_absent");
+    expect(screen.getByRole("button", { name: "Reconcile with destination" })).toBeEnabled();
+    attempts++;
+    await user.click(screen.getByRole("button", { name: "Refresh delivery" }));
+    expect(await screen.findByText("Delivery attempts: 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reconcile with destination" })).toBeDisabled();
+    expect(screen.getByLabelText("What you saw at the destination")).toHaveValue("");
+    expect(apiMock.reconcileSecretSync).not.toHaveBeenCalled();
+  });
+
+  it("keeps a late confirmation attached to the job the operator checked", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    apiMock.secretSyncJob.mockImplementation(async (id: string) => ({
+      job_id: id,
+      name: "app/db/password",
+      secret_version: id === "sync-first" ? 6 : 7,
+      target: "ci",
+      remote_key: "DB_PASSWORD",
+      status: "delivered",
+      attempts: 2,
+      requested_at: "2026-10-20T00:00:00Z",
+      updated_at: "2026-10-20T00:00:03Z",
+      receiver_effect_state: "effect_possible",
+      receiver_io_starts: 2,
+      reconcilable: false,
+    }));
+    apiMock.reconcileSecretSync.mockImplementation(async () => {
+      await pending;
+      return { outcome: "settled", detail: "earlier delivery confirmed" };
+    });
+    const user = userEvent.setup();
+    renderSecrets("/secrets/sync?job_id=sync-first");
+    await user.selectOptions(await screen.findByLabelText("What you saw at the destination"), "value_present");
+    await user.click(screen.getByRole("button", { name: "Reconcile with destination" }));
+    const field = screen.getByLabelText("Job ID");
+    await user.clear(field);
+    await user.type(field, "sync-second{enter}");
+    expect(await screen.findByText("Secret version 7")).toBeInTheDocument();
+    finish();
+    await user.click(screen.getByRole("button", { name: "Refresh delivery" }));
+    expect(screen.queryByText(/earlier delivery confirmed/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("What you saw at the destination")).toHaveValue("");
+    expect(apiMock.reconcileSecretSync).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries the same decision with one public HTTP key and separates different observations and receiver attempts", async () => {
+    const id = "e2649260-4c70-4468-8fe6-7d190faa25ba";
+    let attempts = 2;
+    apiMock.secretSyncJob.mockImplementation(async () => ({
+      job_id: id,
+      name: "app/db/password",
+      secret_version: 5,
+      target: "ci",
+      remote_key: "DB_PASSWORD",
+      status: "pending",
+      attempts,
+      requested_at: "2026-10-20T00:00:00Z",
+      updated_at: "2026-10-20T00:00:03Z",
+      receiver_effect_state: "effect_possible",
+      receiver_io_starts: attempts,
+      reconcilable: false,
+    }));
+    apiMock.reconcileSecretSync.mockRejectedValue(new Error("Interrupted response"));
+    const user = userEvent.setup();
+    renderSecrets(`/secrets/sync?job_id=${id}`);
+    const field = await screen.findByLabelText("What you saw at the destination");
+    const confirm = screen.getByRole("button", { name: "Reconcile with destination" });
+    await user.selectOptions(field, "value_present");
+    await user.click(confirm);
+    await user.click(confirm);
+    await user.selectOptions(field, "value_absent");
+    await user.click(confirm);
+    attempts++;
+    await user.click(screen.getByRole("button", { name: "Refresh delivery" }));
+    expect(await screen.findByText("Delivery attempts: 3")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("What you saw at the destination"), "value_absent");
+    await user.click(screen.getByRole("button", { name: "Reconcile with destination" }));
+    const keys = apiMock.reconcileSecretSync.mock.calls.map((call) => call[2]);
+    expect(keys).toHaveLength(4);
+    for (const key of keys) expect(key).toMatch(/^[a-z0-9_-]+$/);
+    expect(keys[0]).toBe(keys[1]);
+    expect(new Set(keys).size).toBe(3);
+    expect(apiMock.syncSecret).not.toHaveBeenCalled();
+  });
+
   it("settles a delivered sync whose receiver outcome could not be read back", async () => {
     let current = {
       job_id: "sync-test-job",
@@ -2584,7 +2778,7 @@ describe("secrets surface", () => {
       expect(apiMock.reconcileSecretSync).toHaveBeenCalledWith(
         "sync-test-job",
         { operator_verified: true, observed: "value_present" },
-        "secret-sync-reconcile:sync-test-job:value_present:2:2",
+        "secret-sync-reconcile-sync-test-job-value_present-2-2",
       ),
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Reconciled: settled.");

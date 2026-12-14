@@ -8666,6 +8666,9 @@ export const messages = {
   "secrets.sync.lookupAction": { defaultMessage: "Check delivery", description: "Read an existing secret-sync job by ID." },
   "secrets.sync.attempts": { defaultMessage: "Delivery attempts: {count}", description: "Number of durable secret-sync worker attempts." },
   "secrets.sync.refreshDelivery": { defaultMessage: "Refresh delivery", description: "Manually re-read a secret-sync delivery receipt." },
+  "secrets.sync.receiptVersion": { defaultMessage: "Secret version {version}", description: "The exact secret version copied by this delivery." },
+  "secrets.sync.reviewEarlier": { defaultMessage: "Review earlier delivery", description: "Open the delivery holding up this destination." },
+  "secrets.sync.returnToWaiting": { defaultMessage: "Return to waiting delivery", description: "Check whether the next delivery has proceeded after review." },
   "secrets.sync.blockedBy": {
     defaultMessage: "Waiting behind job {job}: that earlier command's receiver outcome is not proven yet.",
     description: "Explains why a later secret-sync version is still queued on its target lane.",

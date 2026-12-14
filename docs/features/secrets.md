@@ -1907,7 +1907,21 @@ API documentation).
 The console's **Check a previous delivery** field accepts a job ID from any
 receipt or CLI run. It reads the same durable status and keeps the ID in the
 page URL, including when the target is no longer configured. A pending status
-does not prove the external value changed; read the destination independently.
+leaves the external value unconfirmed. Read the destination independently.
+
+If the job shows **Waiting behind job** and zero attempts, open **Review earlier
+delivery**. Check the target, destination name and secret version. Some receivers
+can confirm the delivery automatically. For a receiver without readback, check
+the destination yourself before recording what you saw. Leave the job waiting
+if you cannot verify it. Opening another job or receiving a new attempt requires
+a fresh observation. Choose **Reconcile with destination**, then **Return to
+waiting delivery** to see whether the next version arrived. A network retry can
+reach the receiver more than once, so use the delivery ID to recognize repeats.
+
+In the secret list, **Prepare rotate** and **Prepare delete** open the relevant
+controls and focus the replacement value or confirmation field. Changing the
+secret name clears the previous input. Preparing a change leaves the stored
+version untouched until you submit it and any required approval completes.
 
 Every redelivery reuses the same sync-operation ID — AWS Secrets Manager sends it as
 both `ClientRequestToken` and `Idempotency-Key`; GCP Secret Manager and Azure Key Vault

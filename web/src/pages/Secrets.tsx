@@ -1,3 +1,4 @@
+import { useSecretChangeDraft } from "./secrets/useSecretChangeDraft";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Eyebrow } from "@/components/typography";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -236,15 +237,28 @@ export function Secrets() {
   const [revealBusy, setRevealBusy] = useState<string | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
 
-  const [rotateName, setRotateName] = useState("");
-  const [rotateValue, setRotateValue] = useState("");
+  const {
+    name: rotateName,
+    setName: setRotateName,
+    entry: rotateValue,
+    setEntry: setRotateValue,
+    error: rotateError,
+    setError: setRotateError,
+    field: replacementField,
+    prepare: prepareRotation,
+  } = useSecretChangeDraft();
   const [rotateBusy, setRotateBusy] = useState(false);
-  const [rotateError, setRotateError] = useState<string | null>(null);
-
-  const [deleteName, setDeleteName] = useState("");
-  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const {
+    name: deleteName,
+    setName: setDeleteName,
+    entry: deleteConfirm,
+    setEntry: setDeleteConfirm,
+    error: deleteError,
+    setError: setDeleteError,
+    field: confirmationField,
+    prepare: prepareDeletion,
+  } = useSecretChangeDraft();
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [approvalQueue, setApprovalQueue] = useState<SecretApprovalQueueItem[]>([]);
   const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
 
@@ -611,7 +625,7 @@ export function Secrets() {
                   className="w-full justify-start"
                   onClick={() => {
                     setSecretMenuName(null);
-                    setRotateName(item.name);
+                    prepareRotation(item.name);
                   }}
                 >
                   <RotateCw className="h-4 w-4" aria-hidden="true" />
@@ -624,7 +638,7 @@ export function Secrets() {
                   className="w-full justify-start text-risk-critical"
                   onClick={() => {
                     setSecretMenuName(null);
-                    setDeleteName(item.name);
+                    prepareDeletion(item.name);
                   }}
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -636,7 +650,7 @@ export function Secrets() {
         ),
       },
     ],
-    [ownerByID, revealBusy, secretMenuName, t],
+    [ownerByID, prepareDeletion, prepareRotation, revealBusy, secretMenuName, t],
   );
 
   function queueSecretApproval(action: SecretApprovalAction, name: string, idempotencyKey: string, err: unknown): boolean {
@@ -1944,6 +1958,7 @@ export function Secrets() {
                   <input
                     className="rounded-md border border-border bg-background px-3 py-2"
                     type="password"
+                    ref={replacementField}
                     value={rotateValue}
                     onChange={(event) => setRotateValue(event.target.value)}
                     required
@@ -1975,6 +1990,7 @@ export function Secrets() {
                   <span className="font-medium">{translateNow("source.type.the.exact.secret.name.8106c6efde")}</span>
                   <input
                     className="rounded-md border border-border bg-background px-3 py-2"
+                    ref={confirmationField}
                     value={deleteConfirm}
                     onChange={(event) => setDeleteConfirm(event.target.value)}
                     required
