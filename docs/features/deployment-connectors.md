@@ -391,6 +391,12 @@ For HAProxy, pin the configuration check to the host's operator-owned file:
     "command": "/usr/sbin/haproxy",
     "pass_args": true,
     "timeout_seconds": 15
+  }, {
+    "logical_name": "systemctl",
+    "logical_args": ["reload", "haproxy"],
+    "command": "/usr/bin/systemctl",
+    "pass_args": true,
+    "timeout_seconds": 15
   }]
 }
 ```
@@ -401,6 +407,24 @@ connector writes or calls a service, the agent parses the leaf and issuer PEM,
 checks that the private key belongs to the leaf, and compares the leaf SHA-256
 fingerprint with the claimed job identity. It installs normalized PEM. A TPM
 renewal checks the public key in the provider key file through the host TPM.
+
+**When a configuration check or reload fails.** For NGINX, Apache and HAProxy,
+the host agent stages all files before replacing any of them. It keeps a
+temporary hard link to each original in the same directory. If the filesystem
+cannot create that link, deployment stops before replacing the files. On a
+reported failure the agent restores the previous files and removes files it
+created for a first install. On success it removes the temporary links.
+
+If the agent reports an activation cleanup error, inspect the affected path
+and any retained `.trstctl-previous-*` files before restarting the service.
+Treat them as private key material. The agent refuses to overwrite a file it
+sees another process has replaced. An interrupted process or power loss can
+also leave a partial update because each rename covers only one file.
+
+After any reload, compare the certificate the listener serves with the
+intended fingerprint. A service manager can accept a reload request before
+the new worker loads its certificate. Correct a failed check, retry deployment
+and verify the listener again.
 
 The containment and combined key-compromise previews return 503 with the exact
 missing job kind when the channel is absent or `endpoint.contain` is disabled.

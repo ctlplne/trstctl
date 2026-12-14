@@ -3,7 +3,9 @@
 package connector
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +15,87 @@ import (
 
 	"trstctl.com/trstctl/internal/pluginhost"
 )
+
+func TestLocalActivationInterrupted(t *testing.T) {
+	for _, scenario := range []string{"second-write", "cancel", "partial-publish", "intervening-edit"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := t.TempDir()
+			raw, err := NewLocalOps(LocalOpsConfig{AllowedRoots: []string{dir}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := raw.(*localOps)
+			a := &localActivation{localOps: host}
+			cert, key := filepath.Join(dir, "cert"), filepath.Join(dir, "key")
+			if err := host.WriteFile(cert, []byte("old")); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.WriteFile(cert, []byte("new")); err != nil {
+				t.Fatal(err)
+			}
+			other := &localActivation{localOps: host}
+			if err := other.WriteFile(cert, []byte("overlap")); err == nil {
+				t.Fatal("second deployment claimed the same file")
+			}
+			ctx := context.Background()
+			want := "old"
+			switch scenario {
+			case "second-write":
+				if err := a.WriteFile(filepath.Join(t.TempDir(), "key"), nil); !errors.Is(err, ErrLocalPathRefused) {
+					t.Fatalf("expected second write to be refused: %v", err)
+				}
+			case "cancel":
+				cancelled, cancel := context.WithCancel(ctx)
+				cancel()
+				if err := a.ExecContext(cancelled, "validate", nil); !errors.Is(err, context.Canceled) {
+					t.Fatalf("expected cancellation: %v", err)
+				}
+			case "partial-publish":
+				if err := a.WriteFile(key, []byte("fixture")); err != nil {
+					t.Fatal(err)
+				}
+				if err := host.WriteFile(key, []byte("operator")); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.ExecContext(ctx, "validate", nil); err == nil || !a.files[0].installed || a.files[1].installed {
+					t.Fatalf("expected interruption between renames: %v", err)
+				}
+				if got, err := host.ReadFile(key); err != nil || !bytes.Equal(got, []byte("operator")) {
+					t.Fatal("overwrote an operator's new file")
+				}
+			case "intervening-edit":
+				if err := a.ExecContext(ctx, "unconfigured", nil); err == nil || !a.published {
+					t.Fatalf("expected command refusal after install: %v", err)
+				}
+				want = "operator"
+				if err := host.WriteFile(cert, []byte(want)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := a.finish(false); (err != nil) != (scenario == "intervening-edit") {
+				t.Fatalf("unexpected recovery result: %v", err)
+			}
+			if got, err := host.ReadFile(cert); err != nil || !bytes.Equal(got, []byte(want)) {
+				t.Fatal("wrong certificate after recovery")
+			}
+			backups, err := filepath.Glob(filepath.Join(dir, ".trstctl-previous-*"))
+			if err != nil || (len(backups) != 0) != (scenario == "intervening-edit") {
+				t.Fatalf("unexpected retained recovery files: %v %v", backups, err)
+			}
+			if len(backups) > 0 {
+				if got, err := host.ReadFile(backups[0]); err != nil || !bytes.Equal(got, []byte("old")) {
+					t.Fatal("lost the predecessor during a recovery conflict")
+				}
+			}
+			if err := other.WriteFile(cert, []byte("retry")); err != nil {
+				t.Fatalf("retry still blocked: %v", err)
+			}
+			if err := other.finish(false); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestLocalOpsExecutesOnlyExactOperatorProfile(t *testing.T) {
 	executable, err := os.Executable()

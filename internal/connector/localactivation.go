@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package connector
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/google/uuid"
+)
+
+// Host workers can use different profiles for the same files. Reject overlaps
+// instead of letting a second deploy save a still-unverified predecessor.
+var activatingPaths sync.Map
+
+type localActivation struct {
+	*localOps
+	files     []*activationFile
+	published bool
+}
+
+type activationFile struct {
+	root           *os.Root
+	clean, rel     string
+	staged, backup string
+	next, prior    os.FileInfo
+	installed      bool
+}
+
+func (o *localOps) activate(ctx context.Context, c Connector, sb *sandbox, dep Deployment) (err error) {
+	batch := &localActivation{localOps: o}
+	sb.ops = batch
+	commit := false
+	defer func() {
+		if cleanup := batch.finish(commit); cleanup != nil {
+			err = errors.Join(err, cleanup)
+		}
+	}()
+	if err := c.Deploy(ctx, sb, dep); err != nil {
+		return err
+	}
+	if !batch.published {
+		return errors.New("connector: missing local configuration check")
+	}
+	commit = true
+	return nil
+}
+
+func (a *localActivation) WriteFile(path string, data []byte) error {
+	if a.published {
+		return errors.New("connector: unexpected write after configuration check")
+	}
+	clean, err := a.allowedPath(path)
+	if err != nil {
+		return err
+	}
+	root, rel, err := a.openConfined(clean)
+	if err != nil {
+		return err
+	}
+	if _, busy := activatingPaths.LoadOrStore(clean, struct{}{}); busy {
+		_ = root.Close()
+		return fmt.Errorf("connector: activation already in progress for %q", clean)
+	}
+	f := &activationFile{root: root, clean: clean, rel: rel}
+	a.files = append(a.files, f)
+	// A same-directory link retains the exact previous inode, permissions
+	// and owner without reading private key bytes into the connector.
+	f.prior, err = root.Lstat(rel)
+	if err == nil {
+		if !f.prior.Mode().IsRegular() {
+			return refusedPath("connector: cannot replace non-regular file %q", clean)
+		}
+		backup := filepath.Join(filepath.Dir(rel), ".trstctl-previous-"+uuid.NewString())
+		if err := root.Link(rel, backup); err != nil {
+			return fmt.Errorf("connector: preserve previous file: %w", err)
+		}
+		f.backup = backup
+		if err := f.check(backup, f.prior); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f.staged, err = stageCredential(root, rel, data)
+	if err != nil {
+		return err
+	}
+	f.next, err = root.Lstat(f.staged)
+	return err
+}
+
+// check refuses to clobber an operator's intervening replacement. A nil
+// expected file means the path was absent before the first install.
+func (f *activationFile) check(path string, expected os.FileInfo) error {
+	found, err := f.root.Lstat(path)
+	if expected == nil && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if expected == nil || !found.Mode().IsRegular() || !os.SameFile(found, expected) ||
+		found.Size() != expected.Size() || !found.ModTime().Equal(expected.ModTime()) {
+		return fmt.Errorf("connector: file %q changed during activation", path)
+	}
+	return nil
+}
+
+func (a *localActivation) ExecContext(ctx context.Context, name string, args []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !a.published {
+		if len(a.files) == 0 {
+			return errors.New("connector: missing staged credentials")
+		}
+		for _, f := range a.files {
+			if err := f.check(f.rel, f.prior); err != nil {
+				return err
+			}
+			if err := f.check(f.staged, f.next); err != nil {
+				return err
+			}
+			if err := f.root.Rename(f.staged, f.rel); err != nil {
+				return err
+			}
+			f.staged, f.installed = "", true
+			if err := syncLocalDirectory(filepath.Dir(f.clean)); err != nil {
+				return err
+			}
+		}
+		a.published = true
+	}
+	return a.localOps.ExecContext(ctx, name, args)
+}
+
+func (a *localActivation) finish(commit bool) error {
+	var result error
+	for i := len(a.files) - 1; i >= 0; i-- {
+		f := a.files[i]
+		err := errors.Join(f.finish(commit), syncLocalDirectory(filepath.Dir(f.clean)), f.root.Close())
+		if err != nil {
+			result = errors.Join(result, fmt.Errorf("connector: activation cleanup for %q: %w", f.clean, err))
+		}
+	}
+	for _, f := range a.files {
+		activatingPaths.Delete(f.clean)
+	}
+	return result
+}
+
+func (f *activationFile) finish(commit bool) error {
+	if f.installed && !commit {
+		// Keep the recovery link if restoration fails. Do not hide that
+		// failure behind the original validation or reload error.
+		if err := f.check(f.rel, f.next); err != nil {
+			return err
+		}
+		if f.backup == "" {
+			return f.root.Remove(f.rel)
+		}
+		if err := f.check(f.backup, f.prior); err != nil {
+			return err
+		}
+		return f.root.Rename(f.backup, f.rel)
+	}
+	var err error
+	if f.staged != "" {
+		err = f.root.Remove(f.staged)
+	}
+	if f.backup != "" {
+		err = errors.Join(err, f.root.Remove(f.backup))
+	}
+	return err
+}

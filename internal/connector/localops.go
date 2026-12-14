@@ -425,36 +425,47 @@ func (o *localOps) writeConfined(clean string, data []byte) error {
 		return err
 	}
 	defer func() { _ = handle.Close() }()
+	tmpRel, err := stageCredential(handle, rel, data)
+	if err != nil {
+		return err
+	}
+	if err := handle.Rename(tmpRel, rel); err != nil {
+		return errors.Join(err, handle.Remove(tmpRel))
+	}
+	return syncLocalDirectory(filepath.Dir(clean))
+}
+
+// stageCredential leaves a private, synced file beside its destination. The
+// caller owns it only after success and must rename it or remove it.
+func stageCredential(handle *os.Root, rel string, data []byte) (path string, err error) {
 	relParent := filepath.Dir(rel)
 	tmpRel := filepath.Join(relParent, ".trstctl-credential-"+uuid.NewString())
 	tmp, err := handle.OpenFile(tmpRel, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer func() { _ = handle.Remove(tmpRel) }()
+	defer func() {
+		if path == "" {
+			_ = tmp.Close()
+			err = errors.Join(err, handle.Remove(tmpRel))
+		}
+	}()
 	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
+		return "", err
 	}
 	if err := secretfile.SecurePrivateFile(tmp.Name()); err != nil {
-		_ = tmp.Close()
-		return err
+		return "", err
 	}
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
+		return "", err
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return "", err
 	}
-	if err := handle.Rename(tmpRel, rel); err != nil {
-		return err
-	}
-	return syncLocalDirectory(filepath.Dir(clean))
+	return tmpRel, nil
 }
 
 // ErrLocalPathRefused marks a path the operator's host profile does not let

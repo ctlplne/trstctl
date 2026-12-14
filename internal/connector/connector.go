@@ -195,6 +195,16 @@ func (s *sandbox) Request(req *http.Request) (*http.Response, error) {
 // WASM connectors. It returns the deployment's stats.
 func Run(ctx context.Context, c Connector, ops Ops, dep Deployment) (Stats, error) {
 	sb := &sandbox{ctx: ctx, grant: c.Capabilities(), ops: ops}
+	if local, ok := ops.(*localOps); ok {
+		switch c.Name() {
+		case "apache", "nginx", "haproxy":
+			// These connectors write a complete set, validate it at its
+			// configured paths, then activate it. Keep recovery in the host
+			// so even a failed guest can be unwound without granting reads.
+			err := local.activate(ctx, c, sb, dep)
+			return Stats{Denied: sb.denied}, err
+		}
+	}
 	err := c.Deploy(ctx, sb, dep)
 	return Stats{Denied: sb.denied}, err
 }
