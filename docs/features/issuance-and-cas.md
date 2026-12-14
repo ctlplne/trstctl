@@ -990,8 +990,21 @@ Modified` so relying parties don't refetch an unchanged CRL. `GET
 /api/v1/revocation/crls` / `trstctl-cli revocation crls` and the Certificates console
 expose the same distribution state (full CRL, shards, delta base, freshness window).
 
+Before revoking an X.509 identity, preview the affected certificates. If the
+deployment or the governing certificate profile requires independent approval,
+submit the individual request for review. After approval, retry the same request
+with the original reason and idempotency key. A vote to issue a certificate
+does not authorize a later revocation.
+
+For an operator revocation, trstctl checks the identity's explicit profile,
+then the profile recorded at issuance, then the configured default. It uses the
+active revision of the selected profile. A named profile with no active revision
+requires review. The deployment-wide rule always applies. Exact certificate
+batches check all identities linked by issuance or successful delivery evidence.
+An unbound certificate still has to pass the deployment and issuer checks.
+
 Bulk identity revocation requires both `identities:write` and the privileged
-`certs:issue` authority. Every selected identity must pass the lifecycle policy and
+`certs:revoke` authority, which `certs:issue` includes. Every selected identity must pass the lifecycle policy and
 attribute-based restrictions before any selected identity is changed. A denial is
 not partial success: no revocation intent is queued for the selected batch.
 When dual control is required, the bulk request cannot supply the exact one-use

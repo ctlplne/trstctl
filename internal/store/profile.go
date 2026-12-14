@@ -96,30 +96,50 @@ func (s *Store) CreateProfileVersion(ctx context.Context, r ProfileRecord) (Prof
 	return r, nil
 }
 
+// ProfileReaderTx reads policy evidence in the caller's existing tenant
+// transaction. It owns no connection and must not escape the transaction.
+type ProfileReaderTx struct{ Tx pgx.Tx }
+
 // GetActiveProfile returns the active version of a named profile, or
 // pgx.ErrNoRows (see IsNotFound) if none exists. This is the version new issuance
 // binds to.
 func (s *Store) GetActiveProfile(ctx context.Context, tenantID, name string) (ProfileRecord, error) {
-	var r ProfileRecord
+	var result ProfileRecord
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return scanProfile(tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, name, version, spec, active, created_by, created_at
-			   FROM certificate_profiles WHERE tenant_id = $1 AND name = $2 AND active`,
-			tenantID, name), &r)
+		var err error
+		result, err = (ProfileReaderTx{Tx: tx}).GetActiveProfile(ctx, tenantID, name)
+		return err
 	})
+	return result, err
+}
+
+func (rdr ProfileReaderTx) GetActiveProfile(ctx context.Context, tenantID, name string) (ProfileRecord, error) {
+	var r ProfileRecord
+	err := scanProfile(rdr.Tx.QueryRow(ctx,
+		`SELECT id::text, tenant_id::text, name, version, spec, active, created_by, created_at
+			   FROM certificate_profiles WHERE tenant_id = $1 AND name = $2 AND active`,
+		tenantID, name), &r)
 	return r, err
 }
 
 // GetProfileVersion returns a specific (name, version) — so a prior version stays
 // resolvable even after newer versions exist (S8.1 acceptance).
 func (s *Store) GetProfileVersion(ctx context.Context, tenantID, name string, version int) (ProfileRecord, error) {
-	var r ProfileRecord
+	var result ProfileRecord
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return scanProfile(tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, name, version, spec, active, created_by, created_at
-			   FROM certificate_profiles WHERE tenant_id = $1 AND name = $2 AND version = $3`,
-			tenantID, name, version), &r)
+		var err error
+		result, err = (ProfileReaderTx{Tx: tx}).GetProfileVersion(ctx, tenantID, name, version)
+		return err
 	})
+	return result, err
+}
+
+func (rdr ProfileReaderTx) GetProfileVersion(ctx context.Context, tenantID, name string, version int) (ProfileRecord, error) {
+	var r ProfileRecord
+	err := scanProfile(rdr.Tx.QueryRow(ctx,
+		`SELECT id::text, tenant_id::text, name, version, spec, active, created_by, created_at
+			   FROM certificate_profiles WHERE tenant_id = $1 AND name = $2 AND version = $3`,
+		tenantID, name, version), &r)
 	return r, err
 }
 

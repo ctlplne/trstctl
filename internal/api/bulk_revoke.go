@@ -67,7 +67,11 @@ func (a *API) bulkRevoke(w http.ResponseWriter, r *http.Request) {
 			// Bulk input carries no exact per-target approval authority. The gate
 			// must therefore refuse when dual control is required; it must never
 			// turn a standing approval boolean into reusable revocation authority.
-			return a.gate.check(ctx, principal, tenantID, identity.ID, orchestrator.StateRevoked, resourceAttrs)
+			gate, err := a.revocationGate(ctx, tenantID, identity)
+			if err != nil {
+				return err
+			}
+			return gate.checkBulkRevocation(ctx, principal, tenantID, identity.ID, resourceAttrs)
 		})
 		var gateErr *gateError
 		if errors.As(err, &gateErr) {

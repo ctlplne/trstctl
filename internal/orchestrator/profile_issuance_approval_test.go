@@ -93,6 +93,34 @@ func TestProfileApprovalRequirementResolvesIdentityBoundProfile(t *testing.T) {
 		gated.EffectiveTTLSeconds != int64((24*time.Hour)/time.Second) || !gated.RequiresApproval {
 		t.Fatalf("prod requirement = %+v, want prod requiring approval", gated)
 	}
+
+	// The explicit profile takes priority over a different served default.
+	// An unavailable named profile still permits the reviewed route.
+	missing := normalIdentity
+	missing.Attributes = json.RawMessage(`{"profile_name":"removed-profile"}`)
+	ssh := gatedIdentity
+	ssh.Kind = store.KindSSHCertificate
+	for _, tc := range []struct {
+		name     string
+		identity store.Identity
+		fallback string
+		want     bool
+	}{
+		{"standard over reviewed default", normalIdentity, "prod", false},
+		{"reviewed over standard default", gatedIdentity, "standard", true},
+		{"missing named profile", missing, "standard", true},
+		{"unrelated identity type", ssh, "prod", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := orch.RevocationRequiresApproval(ctx, tenantA, tc.identity, tc.fallback)
+			if err != nil || got != tc.want {
+				t.Fatalf("revocation requires approval = %v, want %v, err=%v", got, tc.want, err)
+			}
+		})
+	}
+	if _, err := orch.RevocationRequiresApproval(ctx, tenantB, gatedIdentity, ""); !errors.Is(err, store.ErrApprovalDrifted) {
+		t.Fatalf("another tenant's identity was accepted, err=%v", err)
+	}
 }
 
 func profileEditPending(t *testing.T, err error) *orchestrator.ProfileEditPendingError {

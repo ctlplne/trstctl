@@ -43,7 +43,7 @@ type CertificateProfile struct {
 	Name    string `json:"name"`
 	Version int    `json:"version"`
 
-	RequiresApproval      bool                        `json:"requires_approval,omitempty"`       // profile create/edit and future issuance require dual control
+	RequiresApproval      bool                        `json:"requires_approval,omitempty"`       // dual control for profile changes, issuance and operator revocation
 	AllowedKeyAlgorithms  []string                    `json:"allowed_key_algorithms"`            // e.g. ["ECDSA","RSA"]; empty = any
 	MinRSABits            int                         `json:"min_rsa_bits"`                      // floor for RSA keys; 0 = DefaultMinRSABits
 	MinECDSABits          int                         `json:"min_ecdsa_bits"`                    // floor for ECDSA curve size

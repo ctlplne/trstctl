@@ -9,6 +9,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // issuanceProfileRequirement resolves the profile that governs an identity's
@@ -23,6 +24,32 @@ func (a *API) issuanceProfileRequirement(ctx context.Context, tenantID, identity
 		return req, err
 	}
 	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, servedProfile)
+}
+
+// revocationGate adds profile review without replacing deployment policy
+// inputs or granting signing authority. It is shared by preview and execution.
+func (a *API) revocationGate(ctx context.Context, tenantID string, identity store.Identity) (MutationGate, error) {
+	gate := a.gate
+	if gate.RequireApproval || a.orch == nil {
+		return gate, nil
+	}
+	required, err := a.orch.RevocationRequiresApproval(ctx, tenantID, identity, gate.Profile)
+	if err != nil {
+		return MutationGate{}, err
+	}
+	gate.RequireApproval = required
+	return gate, nil
+}
+
+// A batch cannot carry a separate reviewed intent for each selected identity.
+// Keep ordinary permission and policy denials unchanged.
+func (g MutationGate) checkBulkRevocation(ctx context.Context, principal authz.Principal, tenantID, id string, attrs map[string]string) error {
+	err := g.check(ctx, principal, tenantID, id, orchestrator.StateRevoked, attrs)
+	var denial *gateError
+	if errors.As(err, &denial) && denial.exactApprovalRequired {
+		denial.detail = "This selection requires dual control. No revocations were submitted. Preview each affected identity, check the certificates in scope, and request independent approval for each revocation."
+	}
+	return err
 }
 
 // gateOperatorTransition runs the served mutation gate (RA separation, the
@@ -41,6 +68,15 @@ func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, ten
 			return err
 		}
 		gate = gateWithProfileApproval(gate, profileReq)
+	} else if to == orchestrator.StateRevoked && !gate.RequireApproval && a.orch != nil {
+		identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
+		if err != nil {
+			return err
+		}
+		gate, err = a.revocationGate(ctx, tenantID, identity)
+		if err != nil {
+			return err
+		}
 	}
 	var resourceAttrs map[string]string
 	if gate.ABAC != nil {

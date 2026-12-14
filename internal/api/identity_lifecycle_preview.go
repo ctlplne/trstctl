@@ -328,6 +328,13 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		}
 	}
 	if to == orchestrator.StateRevoked && (identity.Kind == store.KindX509Certificate || identity.Kind == "x509") {
+		gate, err := a.revocationGate(ctx, tenantID, identity)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if gate.RequireApproval {
+			plan.Prerequisites = append(plan.Prerequisites, "Revocation needs independent approval. Submit this request for review, then retry the same request after approval.")
+		}
 		if orchestrator.KeyCompromiseNeedsContainment(identity, to, req.Reason) {
 			plan.refuse(
 				"This X.509 identity may still be serving a compromised leaf. The disabled ordinary transition would queue CA revocation but no host containment, so it cannot complete a key-compromise response. Use Certificates → Revocation & CT → Revocation center, select the exact host target, and review the compound key-compromise command. If no managed target is available, revoke the exact certificate with its issuing CA and stop the host through an independently verified procedure.")

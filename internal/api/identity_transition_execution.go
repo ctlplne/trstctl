@@ -123,6 +123,11 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return 0, nil, err
 		}
 		gate = gateWithProfileApproval(gate, profileReq)
+	} else if state == orchestrator.StateRevoked {
+		gate, err = a.revocationGate(ctx, tenantID, identity)
+		if err != nil {
+			return 0, nil, err
+		}
 	}
 	var issuanceBinding *store.OperationApprovalIssuanceBinding
 	if state == orchestrator.StateIssued {

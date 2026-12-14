@@ -88,7 +88,15 @@ func (a *API) revokeCertificatesAs(ctx context.Context, tenantID, commandKey, ro
 					"certificate.status": certificate.Status, "certificate.fingerprint": certificate.Fingerprint,
 					"owner_id": ownerID, "transition.to": "revoked", "resource.kind": "certificate",
 				}
-				return a.gate.check(ctx, principal, tenantID, certificate.ID, orchestrator.StateRevoked, attrs)
+				gate := a.gate
+				if !gate.RequireApproval {
+					required, err := a.orch.CertificateRevocationRequiresApproval(ctx, tenantID, certificate.ID, gate.Profile)
+					if err != nil {
+						return err
+					}
+					gate.RequireApproval = required
+				}
+				return gate.checkBulkRevocation(ctx, principal, tenantID, certificate.ID, attrs)
 			},
 		})
 }

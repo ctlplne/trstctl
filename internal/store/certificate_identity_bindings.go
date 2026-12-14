@@ -22,27 +22,42 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 		return nil, fmt.Errorf("store: certificate binding page exceeds 1000 records")
 	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		// A reference-shaped key names its job by the tenant's keyed
-		// reference; the SQL below joins on the job's raw ID, so hand it the
-		// jobs these certificates' keys name.
-		keyRows, err := tx.Query(ctx, `SELECT COALESCE(issuance_idempotency_key, '') FROM certificates
-            WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND issuance_idempotency_key LIKE 'agentcsr:v2:%'`, tenantID, certificateIDs)
-		if err != nil {
-			return err
-		}
-		keys, err := pgx.CollectRows(keyRows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
-			return err
-		}
-		return visitCertificateBindings(ctx, tx, `id=ANY($2::uuid[])`, pointBindingIdentitySQL, func(cert, identity string) error {
-			result[cert] = append(result[cert], identity)
-			return nil
-		}, tenantID, certificateIDs)
+		return readCertificateBindings(ctx, tx, tenantID, certificateIDs, result)
 	})
 	return result, err
+}
+
+// CertificateIdentityBindingsTx uses the revocation transaction's snapshot and
+// connection. A batch must not wait for a second pool slot while holding locks.
+func (s *Store) CertificateIdentityBindingsTx(ctx context.Context, tx pgx.Tx, tenantID string, certificateIDs []string) (map[string][]string, error) {
+	if len(certificateIDs) > 1000 {
+		return nil, fmt.Errorf("store: certificate binding page exceeds 1000 records")
+	}
+	result := make(map[string][]string)
+	err := readCertificateBindings(ctx, tx, tenantID, certificateIDs, result)
+	return result, err
+}
+
+func readCertificateBindings(ctx context.Context, tx pgx.Tx, tenantID string, certificateIDs []string, result map[string][]string) error {
+	// A reference-shaped key names its job by the tenant's keyed
+	// reference; the SQL below joins on the job's raw ID, so hand it the
+	// jobs these certificates' keys name.
+	keyRows, err := tx.Query(ctx, `SELECT COALESCE(issuance_idempotency_key, '') FROM certificates
+            WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND issuance_idempotency_key LIKE 'agentcsr:v2:%'`, tenantID, certificateIDs)
+	if err != nil {
+		return err
+	}
+	keys, err := pgx.CollectRows(keyRows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if err := agentCSRRefsForKeysTx(ctx, tx, tenantID, keys); err != nil {
+		return err
+	}
+	return visitCertificateBindings(ctx, tx, `id=ANY($2::uuid[])`, pointBindingIdentitySQL, func(cert, identity string) error {
+		result[cert] = append(result[cert], identity)
+		return nil
+	}, tenantID, certificateIDs)
 }
 
 // WalkInventoryCertificateBindings streams the tenant's retained issuance and

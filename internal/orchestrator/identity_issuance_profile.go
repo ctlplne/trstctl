@@ -17,7 +17,17 @@ import (
 // one exact event read avoid scanning the log
 // on every renewal. Explicit identity attributes still take precedence.
 func (o *Orchestrator) retainedIdentityProfile(ctx context.Context, tenantID, identityID string) (string, error) {
-	initial, found, err := o.store.IdentityInitialIssuance(ctx, tenantID, identityID)
+	return o.readRetainedIdentityProfile(ctx, tenantID, identityID, o.store)
+}
+
+type identityProfileReader interface {
+	IdentityInitialIssuance(context.Context, string, string) (store.IdentityTransition, bool, error)
+	GetProfileVersion(context.Context, string, string, int) (store.ProfileRecord, error)
+	GetActiveProfile(context.Context, string, string) (store.ProfileRecord, error)
+}
+
+func (o *Orchestrator) readRetainedIdentityProfile(ctx context.Context, tenantID, identityID string, reader identityProfileReader) (string, error) {
+	initial, found, err := reader.IdentityInitialIssuance(ctx, tenantID, identityID)
 	if err != nil || !found {
 		return "", err
 	}
@@ -61,7 +71,7 @@ func (o *Orchestrator) retainedIdentityProfile(ctx context.Context, tenantID, id
 	if _, err := binding.EvidenceRefs(); err != nil {
 		return "", fmt.Errorf("orchestrator: incomplete identity issuance policy evidence: %w", err)
 	}
-	original, err := o.store.GetProfileVersion(ctx, tenantID, binding.ProfileName, binding.ProfileVersion)
+	original, err := reader.GetProfileVersion(ctx, tenantID, binding.ProfileName, binding.ProfileVersion)
 	if err != nil {
 		return "", fmt.Errorf("orchestrator: resolve identity's original certificate policy: %w", err)
 	}
