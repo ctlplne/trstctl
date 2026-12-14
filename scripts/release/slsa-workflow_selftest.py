@@ -331,9 +331,47 @@ else:
                 digest = hashlib.sha256((work / name).read_bytes()).hexdigest()
                 assert f"{digest}  {name}" in subjects and f"{digest}  {versioned}" in subjects
 
-# Exercise the final shell step against a local release. Each link in the
+# A failed public check can retry only the same tag, release ID and inventory.
+publication = jobs["publish-release"]
+assert publication.count("name: release-inventory-${{ needs.draft-release.outputs.release_id }}") == 2
+assert "if: ${{ github.run_attempt > 1 }}" in publication
+for step in ("Check the draft holds the binaries, evidence and every provenance file",
+             "Save the draft inventory for signed-out checks", "Publish the release"):
+    assert step + "\n        if: ${{ steps.published.outputs.verify_only != 'true' }}" in publication
+assert "Restore the exact inventory from this run\n        if: ${{ steps.published.outputs.verify_only == 'true' }}" in publication
+retry = publication.split("      - name: Identify a retry after publication\n", 1)[1].split("\n      - name:", 1)[0]
+retry_script = dedent(retry.split("        run: |\n", 1)[1])
+with tempfile.TemporaryDirectory() as temp:
+    work = Path(temp)
+    gh = work / "gh"
+    gh.write_text("""#!/usr/bin/env bash
+set -eu
+[[ "$*" == "api repos/ctlplne/trstctl/releases/42" ]]
+printf '%s\\n' "$RESPONSE"
+""")
+    gh.chmod(0o755)
+    output = work / "outputs"
+    for tag, rid, draft, valid in [
+        ("v1.2.3", 42, True, True), ("v1.2.3", 42, False, True),
+        ("v1.2.3", 41, False, False), ("v1.2.4", 42, False, False), ("v1.2.3", 42, None, False),
+    ]:
+        output.write_text("")
+        env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], GITHUB_OUTPUT=str(output),
+                   GITHUB_REPOSITORY="ctlplne/trstctl", GITHUB_REF_NAME="v1.2.3", RELEASE_ID="42",
+                   RESPONSE=json.dumps({"tag_name": tag, "id": rid, "draft": draft}))
+        result = subprocess.run(["bash", "-c", retry_script], env=env)
+        assert (result.returncode == 0) == valid
+        assert output.read_text().strip() == ("verify_only=true" if valid and not draft else "")
+
+# Exercise the publication shell step against a local release. Each link in the
 # published notes must address an exact file checked above, including the tag.
 publish = jobs["publish-release"].split("      - name: Publish the release\n", 1)[1]
+publish, public = publish.split("      - name: Verify public downloads and anonymous Compose pulls\n", 1)
+assert 'GH_TOKEN' not in public and 'github.token' not in public
+assert 'python3 scripts/release/check-public-downloads.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-assets.json"' in public
+assert 'set -euo pipefail' in public
+assert 'manifest="$RUNNER_TEMP/release-assets.json"' in jobs["publish-release"]
+subprocess.run(["python3", str(repo / "scripts/release/check-public-downloads_selftest.py")], check=True)
 command = dedent(publish.split("        run: |\n", 1)[1])
 with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)

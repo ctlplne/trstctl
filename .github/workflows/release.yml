@@ -2162,11 +2162,13 @@ jobs:
   # skipped or is cancelled, this job does not run and the release stays a
   # draft that only the repository owner can see. Fixing the cause and
   # re-running the workflow reuses the same draft (uploads use --clobber).
+  # If only the signed-out check fails after publication, re-running the
+  # failed job verifies the original inventory without editing the release.
   publish-release:
     name: release / publish the draft GitHub release
     if: ${{ github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30 # Includes signed-out downloads of the complete release after publication.
     needs:
       - draft-release
       - test
@@ -2212,7 +2214,29 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      - name: Identify a retry after publication
+        id: published
+        if: ${{ github.run_attempt > 1 }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          release="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")"
+          jq -e --arg tag "$GITHUB_REF_NAME" --arg id "$RELEASE_ID" \
+            '.tag_name == $tag and (.id | tostring) == $id and (.draft | type) == "boolean"' <<<"$release" >/dev/null
+          if [ "$(jq -r '.draft' <<<"$release")" = false ]; then
+            echo 'verify_only=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore the exact inventory from this run
+        if: ${{ steps.published.outputs.verify_only == 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-inventory-${{ needs.draft-release.outputs.release_id }}
+          path: ${{ runner.temp }}
       - name: Check the draft holds the binaries, evidence and every provenance file
+        if: ${{ steps.published.outputs.verify_only != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
@@ -2230,8 +2254,13 @@ jobs:
             echo "::error::expected exactly one GitHub release for ${GITHUB_REF_NAME}, found ${count}"
             exit 1
           fi
-          assets="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" |
-            jq -r '.[] | select(.state == "uploaded" and .size > 0) | .name')"
+          # Keep the complete draft inventory. A missing public file must not
+          # disappear from the list the signed-out check expects to find.
+          manifest="$RUNNER_TEMP/release-assets.json"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" |
+            jq -s '[.[][] | {name, size, digest, state}]' > "$manifest"
+          jq -e 'length > 0 and all(.[]; .state == "uploaded" and .size > 0 and (.digest | test("^sha256:[a-f0-9]{64}$")))' "$manifest" >/dev/null
+          assets="$(jq -r '.[].name' "$manifest")"
           scripts/release/check-standalone-downloads.sh "$GITHUB_REF_NAME" <<<"$assets"
           missing=0
           for name in \
@@ -2258,7 +2287,16 @@ jobs:
           done
           exit "$missing"
 
+      - name: Save the draft inventory for signed-out checks
+        if: ${{ steps.published.outputs.verify_only != 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-inventory-${{ needs.draft-release.outputs.release_id }}
+          path: ${{ runner.temp }}/release-assets.json
+          if-no-files-found: error
+          overwrite: true
       - name: Publish the release
+        if: ${{ steps.published.outputs.verify_only != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
@@ -2288,3 +2326,8 @@ jobs:
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false -f body="$notes" >/dev/null
           [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.draft')" = "false" ]
           echo "Published ${GITHUB_REF_NAME}: $(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.html_url')" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify public downloads and anonymous Compose pulls
+        run: |
+          set -euo pipefail
+          python3 scripts/release/check-public-downloads.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-assets.json" | tee -a "$GITHUB_STEP_SUMMARY"

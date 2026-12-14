@@ -203,8 +203,13 @@ that version.
    its own assets). None of them creates a release.
 3. `publish-release` runs last and `needs` every other job, provenance jobs
    included. It checks the draft holds the chaos evidence and every SLSA
-   provenance file, then makes the release public. If any job fails, is skipped
-   or is cancelled, the release stays a draft and nothing is announced.
+   provenance file and saves an inventory of file names, sizes and SHA-256
+   digests. A failed, skipped or cancelled prerequisite leaves the draft private.
+4. After publication the same job downloads every file without signing in,
+   compares each download with that inventory, checks all four README archive
+   links and pulls the three images named by the public Compose file using
+   an empty registry profile. A failure here means the release is already
+   public. Hold invitations until the public check passes.
 
 Images are signed before they are tagged. The `image` and `hsm-signer-image`
 jobs push a per-commit `candidate-<commit>` tag, sign the digest and attest its
@@ -214,8 +219,11 @@ A signing failure therefore never leaves an unsigned `latest`.
 
 To cut a version, create and push one new `vX.Y.Z` Git tag on the green main commit. GitHub starts the Release workflow automatically. Leave publication to the workflow. Clicking **Publish release** yourself exposes the page immediately, even if the build is still running. Each standalone runner builds all four executables, extracts them, and runs their version checks. The final job checks the uploaded archive, component inventory, and checksum files for every supported platform before making the draft public.
 
-To re-run a failed release, fix the cause and use **Re-run failed jobs** (or
-re-run all jobs) on the same workflow run. The draft is reused, and a
+To retry, fix the cause and use **Re-run failed jobs** on the same workflow
+run. If the release is already public, this checks the original release ID,
+tag and saved inventory without editing the release. Avoid re-running all
+jobs on a public release because draft creation will refuse it. While the
+release is private, the draft is reused, and a
 `concurrency` group per tag stops two runs for one tag from interleaving. Evidence collection, preflight and the selected qualification jobs run in parallel.
 
 ### Drift detection
