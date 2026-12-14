@@ -1,4 +1,5 @@
 import { type FormEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { Eye, GitCompare, Plus, RotateCcw, X } from "lucide-react";
 import { api, type Profile, type ProfileRestorePreview } from "@/lib/api";
 // This page renders errors in the fallback-prefixed shape ("Could not load
@@ -26,6 +27,7 @@ interface BuilderFields {
   minEcdsaBits: number;
   allowedEkus: string[];
   maxValidity: string;
+  requiresApproval: boolean;
   publicTLS: boolean;
   upstreamExternalCA: string;
   allowedProtocols: string[];
@@ -50,6 +52,7 @@ const defaultBuilder: BuilderFields = {
   minEcdsaBits: 256,
   allowedEkus: ["serverAuth"],
   maxValidity: "2160h",
+  requiresApproval: false,
   publicTLS: false,
   upstreamExternalCA: "",
   allowedProtocols: ["api", "acme"],
@@ -64,10 +67,16 @@ const defaultBuilder: BuilderFields = {
   hostKeyAttestationRootsPEM: "",
 };
 
+function approvalSetting(profile: Profile) {
+  if (!profile.spec) return translateNow("profiles.approval.unavailable");
+  return translateNow(profile.spec.requires_approval ? "profiles.approval.required" : "profiles.approval.standard");
+}
+
 export function Profiles() {
   const { t } = useTranslation();
   const [items, setItems] = useState<Profile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ name: string; id: string } | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [selected, setSelected] = useState<Profile | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -138,6 +147,7 @@ export function Profiles() {
       ),
     },
     { id: "active", header: "Active version", cell: (group) => `v${group.active.version}` },
+    { id: "approval", header: t("profiles.approval.column"), cell: (group) => approvalSetting(group.active) },
     {
       id: "device-attestation",
       header: translateNow("profiles.deviceAttestation.column"),
@@ -172,9 +182,18 @@ export function Profiles() {
         }
       />
 
+      {pending && (
+        <div role="status" aria-label={t("profiles.approval.submission")} className="ui-panel grid gap-2 p-comfortable text-sm">
+          <p className="wrap-break-word">{t("profiles.approval.receipt", pending)}</p>
+          <Link to="/approvals" className="w-fit font-medium text-brand-accent underline">
+            {t("nav.item.approvals")}
+          </Link>
+        </div>
+      )}
       {showForm && (
         <ProfileForm
-          onDone={() => {
+          onDone={(name, id) => {
+            setPending(id ? { name, id } : null);
             setShowForm(false);
             void load();
           }}
@@ -211,7 +230,7 @@ export function Profiles() {
   );
 }
 
-function ProfileForm({ onDone }: { onDone: () => void }) {
+function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) => void }) {
   const [name, setName] = useState("");
   const [mode, setMode] = useState<BuilderMode>("guided");
   const [fields, setFields] = useState<BuilderFields>(defaultBuilder);
@@ -221,7 +240,24 @@ function ProfileForm({ onDone }: { onDone: () => void }) {
   const builderSpec = buildProfileSpec(fields);
 
   function switchMode(next: BuilderMode) {
-    if (next === "json") setSpecText(formatSpec(builderSpec));
+    if (next === mode) return;
+    if (next === "json") {
+      setSpecText(formatSpec(builderSpec));
+    } else {
+      // Never silently drop a policy field entered in the JSON editor.
+      try {
+        const { requires_approval: required, ...rest } = parseSpecText(specText);
+        const previous = buildProfileSpec({ ...fields, requiresApproval: false });
+        if ((required !== undefined && typeof required !== "boolean") || formatSpec(rest) !== formatSpec(previous)) {
+          setError(translateNow("profiles.approval.preserve"));
+          return;
+        }
+        setFields({ ...fields, requiresApproval: required === true });
+      } catch {
+        setError(translateNow("profiles.approval.preserve"));
+        return;
+      }
+    }
     setMode(next);
     setError(null);
   }
@@ -249,8 +285,8 @@ function ProfileForm({ onDone }: { onDone: () => void }) {
 
     setBusy(true);
     try {
-      await api.createProfile({ name: profileName, spec });
-      onDone();
+      const result = await api.createProfile({ name: profileName, spec });
+      onDone(profileName, "approval_id" in result ? result.approval_id : undefined);
     } catch (err) {
       setError(apiProblemMessage(err, "Could not create rule"));
     } finally {
@@ -368,6 +404,19 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
           className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
         />
       </label>
+      <div className="space-y-1 text-sm md:col-span-2">
+        <label className="inline-flex items-center gap-2 font-medium">
+          <Checkbox
+            aria-describedby="rule-approval-hint"
+            checked={fields.requiresApproval}
+            onChange={(event) => onChange({ ...fields, requiresApproval: event.target.checked })}
+          />
+          {translateNow("profiles.approval.checkbox")}
+        </label>
+        <p id="rule-approval-hint" className="text-xs text-muted-foreground">
+          {translateNow("profiles.approval.hint")}
+        </p>
+      </div>
       <div className="space-y-1 text-sm md:col-span-2">
         <label className="inline-flex items-center gap-2 font-medium">
           <Checkbox checked={fields.publicTLS} onChange={(event) => onChange({ ...fields, publicTLS: event.target.checked })} />
@@ -623,6 +672,10 @@ function ProfileVersionDetail({
         <h2 id="profile-detail-heading" className="text-title font-semibold">
           {profile.name} {translateNow("source.version.5ca4f3850c")} {profile.version}
         </h2>
+        <dl className="mt-2 flex gap-2 text-sm">
+          <dt>{translateNow("profiles.approval.column")}</dt>
+          <dd className="font-medium">{approvalSetting(profile)}</dd>
+        </dl>
         <p className="mt-1 text-sm text-muted-foreground">
           {profile.active ? translateNow("source.active.version.eee2755122") : translateNow("source.historical.version.5164d291c7")} Certificates already bound
           to a profile keep audit evidence for the version that evaluated issuance; creating a new profile version does not rewrite past decisions.
@@ -875,6 +928,7 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.allowedKeyAlgorithms.includes("ECDSA") && fields.minEcdsaBits > 0) spec.min_ecdsa_bits = fields.minEcdsaBits;
   if (fields.allowedEkus.length > 0) spec.allowed_ekus = fields.allowedEkus;
   if (fields.maxValidity.trim()) spec.max_validity = fields.maxValidity.trim();
+  if (fields.requiresApproval) spec.requires_approval = true;
   if (fields.publicTLS) spec.public_tls = true;
   if (fields.upstreamExternalCA.trim()) spec.upstream_external_ca = fields.upstreamExternalCA.trim();
   if (fields.allowedProtocols.length > 0) spec.allowed_protocols = fields.allowedProtocols;

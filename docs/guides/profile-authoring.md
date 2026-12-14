@@ -20,6 +20,27 @@ under them. A read-model rebuild restores profile versions from the event log. E
 create/update and every profile-gated issuance decision is recorded with the actor who
 made it.
 
+## Require approval for a rule
+
+In **Certificate rules**, choose **Create rule**, enter the name and constraints,
+then select **Require approval**. Check the preview for `"requires_approval": true`
+before submitting. This rule requires approval for rule changes, issuance and
+operator revocation. Clearing the checkbox leaves deployment-wide requirements
+in force. Check the enrollment method before applying the rule to an unattended
+client. A protocol that cannot wait for approval may refuse enrollment.
+
+A submission that returns HTTP 202 is waiting for review. Keep the request ID
+shown on the page. Open **Requests waiting for approval** to find the proposed
+rule and compare its name, settings and ID. In standard mode a different
+reviewer must approve it. An existing active version remains in force until
+the change is approved. Reopen the rule version to check its approval setting.
+
+When switching between Expert JSON and the guided form, the editor preserves
+the approval setting. If the other JSON fields differ from the guided form,
+finish in Expert JSON to preserve the entire change.
+
+## Renewal and existing certificates
+
 Lifecycle renewal uses the identity's explicit `profile_name` (or `profile`)
 attribute. Without that attribute, it recovers the named profile from the identity's
 first accepted issuance event. This also covers existing endpoint enrollments: a

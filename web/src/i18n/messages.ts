@@ -15553,6 +15553,34 @@ export const messages = {
     defaultMessage: "Certificate rules",
     description: "Primary navigation item.",
   },
+  "profiles.approval.checkbox": {
+    defaultMessage: "Require approval",
+    description: "Checkbox for the additional approval requirement on this certificate rule.",
+  },
+  "profiles.approval.hint": {
+    defaultMessage:
+      "Require review to activate this rule, issue certificates and revoke them. Keep automatic enrollment in mind. Some protocols cannot pause for review.",
+    description: "Explain the scope and operational impact of governing a rule.",
+  },
+  "profiles.approval.column": { defaultMessage: "Approval", description: "Per-rule approval setting in the active version table and version detail." },
+  "profiles.approval.required": { defaultMessage: "Required by this rule", description: "The selected rule version requires approval." },
+  "profiles.approval.standard": {
+    defaultMessage: "No additional rule approval",
+    description: "The deployment policy can still independently require approval.",
+  },
+  "profiles.approval.unavailable": {
+    defaultMessage: "Rule settings unavailable",
+    description: "Missing rule data must not be interpreted as allowing a change.",
+  },
+  "profiles.approval.submission": { defaultMessage: "Rule submission", description: "Status region for a rule that is awaiting review." },
+  "profiles.approval.receipt": {
+    defaultMessage: "The proposed change to {name} is waiting for approval. Request {id} must be approved before the change takes effect.",
+    description: "Status for a parked certificate rule change with its exact server request ID.",
+  },
+  "profiles.approval.preserve": {
+    defaultMessage: "To keep your changes, finish in Expert JSON or restore the original fields before switching back to the guided form.",
+    description: "Explain how to preserve JSON changes that cannot be represented safely by the guided fields.",
+  },
   "profiles.action.createRule": {
     defaultMessage: "Create rule",
     description: "Primary action that opens the certificate rule builder.",

@@ -247,6 +247,69 @@ describe("operational console surface", () => {
     expect(apiMock.approveIdentityAction).not.toHaveBeenCalled();
   });
 
+  it("submits a governed rule and links the approval receipt without calling the rule active", async () => {
+    apiMock.profiles.mockResolvedValue([]);
+    apiMock.createProfile.mockResolvedValue({ approval_id: "pending-51", resource: "payments", state: "awaiting_approval" });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "Create rule" }));
+    await user.type(screen.getByLabelText("Rule name"), "payments");
+    const flag = screen.getByRole("checkbox", { name: "Require approval" });
+    expect(flag).not.toBeChecked();
+    expect(flag).toHaveAccessibleDescription(/issue.*revoke/i);
+    await user.click(flag);
+    expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).toMatchObject({ requires_approval: true });
+    await user.click(screen.getByRole("button", { name: "Expert JSON" }));
+    expect(JSON.parse((screen.getByLabelText("JSON spec") as HTMLTextAreaElement).value)).toMatchObject({ requires_approval: true });
+    await user.click(screen.getByRole("button", { name: "Guided form" }));
+    expect(screen.getByRole("checkbox", { name: "Require approval" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Create rule" }));
+    const receipt = await screen.findByRole("status", { name: "Rule submission" });
+    expect(receipt).toHaveTextContent("payments");
+    expect(receipt).toHaveTextContent("pending-51");
+    expect(receipt).toHaveTextContent(/waiting for approval/i);
+    expect(within(receipt).getByRole("link", { name: "Requests waiting for approval" })).toHaveAttribute("href", "/approvals");
+    expect(apiMock.createProfile).toHaveBeenCalledWith({ name: "payments", spec: expect.objectContaining({ requires_approval: true }) });
+    expect(screen.queryByRole("button", { name: "View payments version 1" })).toBeNull();
+  });
+
+  it("shows active and historical approval settings from the exact rule version", async () => {
+    const active = { id: "p2", name: "payments", active: true, version: 2, spec: { requires_approval: true } };
+    const prior = { id: "p1", name: "payments", active: false, version: 1, spec: {} };
+    apiMock.profiles.mockResolvedValue([active, prior, { id: "p0", name: "unknown", version: 1, active: true }]);
+    apiMock.getProfileVersion.mockResolvedValueOnce(prior).mockResolvedValueOnce(active);
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    expect(await screen.findByText("Required by this rule")).toBeInTheDocument();
+    expect(screen.getByText("Rule settings unavailable")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "View payments version 1" }));
+    const detail = await screen.findByRole("region", { name: /payments.*version 1/i });
+    expect(within(detail).getByText("No additional rule approval")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "View payments version 2" }));
+    expect(within(await screen.findByRole("region", { name: /payments.*version 2/i })).getByText("Required by this rule")).toBeVisible();
+  });
+
+  it("keeps an approval requirement edited in JSON and refuses to lose unrepresented changes", async () => {
+    apiMock.profiles.mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "Create rule" }));
+    await user.click(screen.getByRole("button", { name: "Expert JSON" }));
+    const text = screen.getByLabelText("JSON spec") as HTMLTextAreaElement;
+    const spec = { ...JSON.parse(text.value), requires_approval: true };
+    const changed = JSON.stringify({ ...spec, max_validity: "12h" });
+    fireEvent.change(text, { target: { value: changed } });
+    await user.click(screen.getByRole("button", { name: "Guided form" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/keep your changes/i);
+    expect(screen.getByLabelText("JSON spec")).toHaveValue(changed);
+    await user.click(screen.getByRole("button", { name: "Expert JSON" }));
+    expect(screen.getByLabelText("JSON spec")).toHaveValue(changed);
+    fireEvent.change(text, { target: { value: JSON.stringify(spec) } });
+    await user.click(screen.getByRole("button", { name: "Guided form" }));
+    expect(screen.getByRole("checkbox", { name: "Require approval" })).toBeChecked();
+    expect(apiMock.createProfile).not.toHaveBeenCalled();
+  });
+
   it("routes to profiles, lists versions, and creates a profile", async () => {
     apiMock.profiles
       .mockResolvedValueOnce([{ id: "p1", name: "server", version: 1, active: true, created_by: "ra" }])
