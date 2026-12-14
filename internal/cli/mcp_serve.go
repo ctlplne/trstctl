@@ -43,8 +43,8 @@ func mcpServeUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Serve the trstctl MCP tools to a standard Model Context Protocol client over the")
 	_, _ = fmt.Fprintln(w, "stdio transport (JSON-RPC 2.0, one message per line). The client spawns this command;")
 	_, _ = fmt.Fprintln(w, "the token travels in the environment (TRSTCTL_TOKEN), never on the command line.")
-	_, _ = fmt.Fprintln(w, "Methods: initialize, ping, tools/list, tools/call (read tools; write tools only when")
-	_, _ = fmt.Fprintln(w, "the server exposes them and the token holds certs:issue). Every call is forwarded to")
+	_, _ = fmt.Fprintln(w, "Methods: initialize, ping, tools/list, tools/call. The list reflects your permissions.")
+	_, _ = fmt.Fprintln(w, "Writes require server opt-in and permission for the action. Calls are forwarded to")
 	_, _ = fmt.Fprintln(w, "/api/v1/mcp/tools with your token, so the server's tenant scope, RBAC, rate limit and")
 	_, _ = fmt.Fprintln(w, "audit apply unchanged.")
 }
@@ -166,7 +166,7 @@ func (s *mcpStdioServer) dispatch(req jsonRPCRequest) (any, *jsonRPCError) {
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "trstctl-cli", "version": buildinfo.Version()},
 			"instructions": "Tools are the tenant-scoped trstctl operations the presented token may call. Read tools answer from served " +
-				"inventory and evidence; write tools appear only when the control plane exposes them and still require certs:issue.",
+				"inventory and evidence. Writes require server opt-in and the permissions for the selected operation.",
 		}, nil
 	case "notifications/initialized", "notifications/cancelled", "notifications/roots/list_changed":
 		return nil, nil

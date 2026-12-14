@@ -23543,7 +23543,7 @@
                     "evidence": [
                         "TRACE-036: TestServedAIQueryGroundedAndScoped drives POST /api/v1/ai/query through the served binary and proves grounded, tenant-scoped citations over real graph/owner records.",
                         "TRACE-036: TestServedAICrossTenantDenial and TestServedAIInjectionInertAndSecretRedacted prove the semantic query layer does not leak across tenants and treats hostile record text as inert/redacted data.",
-                        "TRACE-036: TestAISurfaceRoutesStayGraphScopedWithGuardedMCPWrites keeps /api/v1/ai/query, /api/v1/ai/rca, and MCP routes graph:read scoped; Feature parity tests keep aiQuery, aiRCA, graphQuery, ai query, ai rca, and graph query tied to served surfaces.",
+                        "TRACE-036: TestAISurfaceRoutesStayGraphScopedWithGuardedMCPWrites requires graph:read for /api/v1/ai/query, /api/v1/ai/rca and MCP graph investigations. TestMCPRESTCatalogHonorsGraphPolicyAndRechecksAtCall checks per-tool authorization. Feature parity tests keep aiQuery, aiRCA, graphQuery, ai query, ai rca, and graph query tied to served surfaces.",
                         "FeatureFacetCoverage enforces served/UI/CLI/API/test/docs/RBAC/audit/telemetry/a11y/i18n cells for this row.",
                         "Route parity and feature coverage tests keep feature evidence tied to registered customer routes."
                     ],

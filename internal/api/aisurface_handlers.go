@@ -106,8 +106,8 @@ type rcaRequest struct {
 	Question string `json:"question"`
 }
 
-// mcpToolsResponse lists the exposed MCP tools (F78). read_only is true unless the
-// explicit guarded write-tool opt-in is active.
+// mcpToolsResponse lists tools visible to this caller. read_only is true
+// when that list contains no writes, even if other roles can make changes.
 type mcpToolsResponse struct {
 	Identity string   `json:"identity,omitempty"`
 	ReadOnly bool     `json:"read_only"`
@@ -509,15 +509,20 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	srv := a.mcpServerFor(principal, a.aiSurfaceGate(r, principal))
-	tools := srv.Tools()
+	routes := a.routes()
+	srv := a.mcpServerFor(principal, routes, a.aiSurfaceGate(r, principal))
+	tools, readOnly, err := a.mcpVisibleTools(r, principal, srv, routes)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	descriptions := make(map[string]string, len(tools))
 	for _, tool := range tools {
 		descriptions[tool] = srv.Describe(tool)
 	}
 	a.writeJSON(w, http.StatusOK, mcpToolsResponse{
 		Identity:     srv.Identity(),
-		ReadOnly:     !srv.HasWriteTool(),
+		ReadOnly:     readOnly,
 		Tools:        tools,
 		Descriptions: descriptions,
 		ResultSchema: mcpserver.ResultSchema(),
@@ -547,9 +552,16 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	srv := a.mcpServerFor(principal, a.aiSurfaceGate(r, principal))
+	srv := a.mcpServerFor(principal, a.routes(), a.aiSurfaceGate(r, principal))
 	if rt, ok := srv.RESTTool(tool); ok {
 		a.mcpCallREST(w, r, principal, tool, rt, req)
+		return
+	}
+	if srv.Describe(tool) == "" {
+		a.writeError(w, errStatus(http.StatusNotFound, "unknown or non-read-only tool"))
+		return
+	}
+	if !a.requireMCPNativeAccess(w, r, principal, tool) {
 		return
 	}
 	if srv.IsWriteTool(tool) {
@@ -779,22 +791,17 @@ func mcpExclusion(rt route) string {
 // surface by RBAC (a caller without audit:read simply gets no audit evidence) and is
 // confined to the principal's tenant under RLS (AN-1) — the MCP surface cannot widen
 // the caller's own scope.
-func (a *API) mcpServerFor(principal authz.Principal, gate ...surfaceGate) *mcpserver.Server {
+func (a *API) mcpServerFor(principal authz.Principal, routes []route, gate ...surfaceGate) *mcpserver.Server {
 	eq := engineQuery{engine: a.ai.be.Query, principal: principal}
 	if len(gate) > 0 {
 		eq.gate = gate[0]
 	}
 	pipeline := rca.NewPipeline(eq, a.ai.be.Audit)
 	synth := rca.NewSynthesizer(a.ai.be.Model)
-	opts := []mcpserver.Option{mcpserver.WithRESTTools(a.mcpRESTTools(), a.ai.be.MCPWriteTools), mcpserver.WithEvidenceTools(mcpEvidenceTools)}
-	if a.ai.be.MCPWriteTools {
-		opts = append(opts, mcpserver.WithWriteTools())
-	}
-	return mcpserver.New(principal.TenantID, pipeline, synth, a.ai.rateFor(principal.TenantID), a.ai.be.Audit, a.ai.be.MCPIdentity, opts...)
+	return mcpserver.New(principal.TenantID, pipeline, synth, a.ai.rateFor(principal.TenantID), a.ai.be.Audit, a.ai.be.MCPIdentity, a.mcpToolOptions(routes)...)
 }
 
-func (a *API) mcpRESTTools() []mcpserver.RESTTool {
-	routes := a.routes()
+func mcpRESTTools(routes []route) []mcpserver.RESTTool {
 	tools := make([]mcpserver.RESTTool, 0, len(routes))
 	for _, rt := range routes {
 		if !mcpRESTToolCandidate(rt) {

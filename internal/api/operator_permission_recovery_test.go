@@ -42,7 +42,7 @@ func TestOperatorGetsScopedPermissionRecovery(t *testing.T) {
 }
 
 func TestComputedRoutePermissionGivesTaskGuidance(t *testing.T) {
-	for _, perm := range []authz.Permission{authz.ApprovalsReview, authz.SecretsMembersManage, authz.SecretsSessionSelf} {
+	for _, perm := range []authz.Permission{authz.ApprovalsReview, authz.SecretsMembersManage, authz.SecretsSessionSelf, authz.MCPTools} {
 		p := deniedRoutePermission(perm)
 		if !localizeProblemResponse(httptest.NewRecorder(), p) || p.Extensions["required_permission"] != nil || p.Extensions["code"] != "problem.auth.scoped_access_required" ||
 			strings.Contains(p.Detail, string(perm)) || !strings.Contains(p.Detail, "administrator") {

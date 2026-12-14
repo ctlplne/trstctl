@@ -7503,7 +7503,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the read-only, tenant-scoped MCP tools an AI agent may call */
+        /** List the tenant-scoped MCP tools available to this caller */
         get: operations["listMCPTools"];
         put?: never;
         post?: never;

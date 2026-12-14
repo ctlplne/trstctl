@@ -1753,13 +1753,13 @@ func (a *API) routes() []route {
 		// (AN-8). POST is used for ai/query, ai/rca, and an MCP tool call because the
 		// typed request/subject travels in the body, but none is a mutation (no
 		// Idempotency-Key, like the graph query). The surface fails closed (503) unless
-		// the server wires WithAISurface. RBAC is graph:read for the query/RCA/MCP routes
-		// (the AI surface is a read consumer of the credential graph + inventory).
+		// the server wires WithAISurface. Graph queries require graph:read.
+		// MCP dispatch checks the permission for the selected operation.
 		{method: "GET", path: "/api/v1/ai/status", opID: "aiStatus", summary: "Report the served AI runtime/model posture without leaking model endpoint secrets", handler: a.aiStatus, resSchema: "AIStatus", successCode: "200", perm: authz.GraphRead},
 		{method: "POST", path: "/api/v1/ai/query", opID: "aiQuery", summary: "Answer a typed semantic/NL query over the tenant's data (read-only, grounded)", handler: a.aiQuery, reqSchema: "AIQueryRequest", resSchema: "AIAnswer", successCode: "200", perm: authz.GraphRead},
 		{method: "POST", path: "/api/v1/ai/rca", opID: "aiRCA", summary: "Answer a grounded root-cause / NL question from cited tenant records (read-only)", handler: a.aiRCA, reqSchema: "RCARequest", resSchema: "AIAnswer", successCode: "200", perm: authz.GraphRead},
-		{method: "GET", path: "/api/v1/mcp/tools", opID: "listMCPTools", summary: "List the read-only, tenant-scoped MCP tools an AI agent may call", handler: a.mcpTools, resSchema: "MCPToolList", successCode: "200", perm: authz.GraphRead},
-		{method: "POST", path: "/api/v1/mcp/tools/{tool}", opID: "callMCPTool", summary: "Invoke one MCP tool (read by default; guarded writes when enabled)", handler: a.mcpCall, pathParams: mcpToolPath, reqSchema: "MCPToolCall", resSchema: "MCPToolResult", successCode: "200", perm: authz.GraphRead},
+		{method: "GET", path: "/api/v1/mcp/tools", opID: "listMCPTools", summary: "List the tenant-scoped MCP tools available to this caller", handler: a.mcpTools, resSchema: "MCPToolList", successCode: "200", perm: authz.MCPTools},
+		{method: "POST", path: "/api/v1/mcp/tools/{tool}", opID: "callMCPTool", summary: "Invoke one MCP tool (read by default; guarded writes when enabled)", handler: a.mcpCall, pathParams: mcpToolPath, reqSchema: "MCPToolCall", resSchema: "MCPToolResult", successCode: "200", perm: authz.MCPTools},
 
 		{method: "GET", path: "/api/v1/agents", opID: "listAgents", summary: "List in-network agents", handler: a.listAgents, query: append([]param{{name: "name", typ: "string", desc: "Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a cursor."}}, page...), resSchema: "AgentList", successCode: "200", perm: authz.AgentsRead},
 		{method: "POST", path: "/api/v1/agents/enrollment-tokens/preview", opID: "previewEnrollmentToken", summary: "Preview the exact agent identity, certificate roles, connection, permissions, and no-token boundary", handler: a.previewEnrollmentToken, reqSchema: "EnrollmentTokenRequest", reqOptional: true, resSchema: "EnrollmentPlanPreview", successCode: "200", perm: authz.AgentsWrite},

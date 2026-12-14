@@ -117,10 +117,13 @@ type Option func(*Server)
 // control), idempotency, and the actual mutation.
 func WithWriteTools() Option {
 	return func(s *Server) {
-		s.writes = map[string]string{
-			"issue_certificate":  "issue a lifecycle identity's certificate through the lifecycle gate; under dual control it is proposed for approval",
-			"rotate_certificate": "renew a deployed lifecycle identity's certificate through the lifecycle gate",
+		// A surface may register REST mutations before the native tools.
+		// Keep both so the catalog reports writes in either registration order.
+		if s.writes == nil {
+			s.writes = make(map[string]string)
 		}
+		s.writes["issue_certificate"] = "issue a lifecycle identity's certificate through the lifecycle gate; under dual control it is proposed for approval"
+		s.writes["rotate_certificate"] = "renew a deployed lifecycle identity's certificate through the lifecycle gate"
 	}
 }
 

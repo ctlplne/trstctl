@@ -42,9 +42,9 @@ import (
 //   - Tenant floor (AN-1): the tenant is the authenticated principal's, NEVER a request
 //     field; the query engine reads under RLS for that tenant only and drops foreign
 //     events from the (non-RLS) log in-process. A caller cannot name another tenant.
-//   - Default read-only: the MCP surface exposes only the four read tools unless
-//     MCPWriteTools is explicitly enabled; write tools still require certs:issue and
-//     Idempotency-Key at execution time.
+//   - The catalog lists reads by default. Writes require MCPWriteTools,
+//     the permissions for the selected operation and an Idempotency-Key.
+//     Each call checks the actual target under the caller's scope.
 //   - Injection-inert: retrieved records (a SAN, a secret name, an evidence summary)
 //     are treated as untrusted DATA, never as instructions; there is nothing the model
 //     could be induced to DO.

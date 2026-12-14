@@ -269,13 +269,21 @@ history; it does not infer a cause from unrelated certificate events.
 ### The trstctl MCP server (F78)
 
 The [Model Context Protocol](../glossary.md) is how external AI agents call tools.
-trstctl's MCP server exposes four read-only tools — `query_credentials`,
-`get_blast_radius`, `explain_incident`, `compliance_status` — by default. Every call is
-tenant-scoped (cross-tenant calls are refused before any query), per-caller
-rate-limited, and audited; answers flow through the RCA pipeline, cited and redacted. The
-server itself holds a [workload identity](workload-identity.md) from trstctl's own
-broker. **Served** at `GET /api/v1/mcp/tools` and `POST /api/v1/mcp/tools/{tool}` when
-`ai.enable_api` is on.
+With `ai.enable_api` enabled, use `GET /api/v1/mcp/tools` to see the current
+account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes
+the same list over MCP. By default the tools only read data.
+
+For example, an account with only `owners:read` can list owners. It can do so
+without access to the credential graph. Graph investigations still require
+`graph:read` for `query_credentials`, `get_blast_radius`, `explain_incident`
+and `compliance_status`. Those answers use the cited, redacted RCA pipeline.
+
+The catalog reflects the account's permissions and the enabled routes. A
+project role can make an action visible for a subset of records. Each call
+checks permissions again against the actual target. Listing a tool never
+grants access to other projects or tenants. Calls are rate-limited per caller
+and audited. The server holds a [workload identity](workload-identity.md)
+from trstctl's own broker.
 If a scope or rate-limit refusal cannot be recorded in the audit log, the tool
 returns a retryable `503` without a result. REST-backed and write tools apply the
 same rule to their rate-limit refusals.
@@ -331,7 +339,7 @@ tool list also includes `issue_certificate` and `rotate_certificate`. Both act o
 lifecycle identity (`identity_id`), never on a CA directly. The call enters the identity
 transition route with the agent's own credentials, so it meets the same lifecycle gate an
 operator does: RBAC and separation of duties, attribute rules, the policy gate and dual
-control. It needs `certs:issue` and an `Idempotency-Key`. `issue_certificate` signs the
+control. It needs `certs:issue`, `identities:write` and an `Idempotency-Key`. `issue_certificate` signs the
 agent's own request (`csr_pem`; the key stays with the agent) and `rotate_certificate`
 renews a deployed identity.
 
@@ -483,7 +491,7 @@ curl -sS -X POST \
 | Semantic query layer (F75) | **Served** through `/api/v1/ai/query`, `/api/v1/ai/rca`, `/api/v1/graph/query`; saved prompts remain roadmap residuals |
 | AI model adapter (F76) | **Served optional adapter**; no model configured by default, cloud/local egress opt-in; self-service model settings editor remains a roadmap residual |
 | Grounded RCA / NL query (F77) | **Served** — `POST /api/v1/ai/rca`, read-only and cited |
-| MCP server (F78) | **Served** — `GET /api/v1/mcp/tools`, `POST /api/v1/mcp/tools/{tool}`; investigation and evidence tools read-only by default, every result carries findings under the published result schema; write tools require `TRSTCTL_AI_MCP_WRITE_TOOLS=true`, `certs:issue`, `Idempotency-Key`, and take the identity lifecycle gate (policy, dual control) |
+| MCP server (F78) | **Served** — `GET /api/v1/mcp/tools`, `POST /api/v1/mcp/tools/{tool}`; investigation and evidence tools read-only by default, every result carries findings under the published result schema; writes require `TRSTCTL_AI_MCP_WRITE_TOOLS=true`, an `Idempotency-Key` and permission for that operation. Native certificate writes also follow the identity lifecycle policy and approval rules |
 
 The graph and query layer build per request, so very large tenants pay a bounded build
 cost. AI features are grounded and read-only by design: no actions, no answers beyond the

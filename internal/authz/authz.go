@@ -168,6 +168,11 @@ const (
 	// pod's volume goes). Never grantable and never in a role.
 	SecretsSessionSelf Permission = "secrets:session.self"
 
+	// MCPTools admits an authenticated tenant member to the tool dispatcher.
+	// It confers no domain permissions and cannot be assigned to a role.
+	// The dispatcher checks each advertised and requested operation.
+	MCPTools Permission = "mcp:tools"
+
 	// AgentsGrantRelay authorizes minting an enrollment token that carries the
 	// NETWORK role (epic A2) — an agent that relays for devices which cannot host
 	// an agent themselves, and therefore holds the credentials that drive them —
@@ -441,6 +446,22 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 	if p.TenantID != target.TenantID {
 		return false
 	}
+	if perm == MCPTools {
+		if p.TenantID == "" || p.Subject == "" {
+			return false
+		}
+		for _, g := range p.Grants {
+			if g.Scope.TenantID != p.TenantID {
+				continue
+			}
+			for _, granted := range g.Role.Permissions {
+				if granted != "" && !IsComputed(granted) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	if perm == ApprovalsReview {
 		return p.Can(CertsIssue, target) || p.Can(SecretsWrite, target) || p.Can(KeysApprove, target) || p.Can(AccessApprove, target) || p.Can(SSHKRLAdopt, target)
 	}
@@ -459,11 +480,11 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 }
 
 // IsComputed reports whether perm is a computed route-admission predicate
-// (ApprovalsReview, SecretsMembersManage) rather than a grantable permission:
+// rather than a grantable permission. For computed permissions,
 // route admission does not send it through ABAC, and its handlers evaluate
 // ABAC against the real permission the caller acts under.
 func IsComputed(perm Permission) bool {
-	return perm == ApprovalsReview || perm == SecretsMembersManage || perm == SecretsSessionSelf
+	return perm == MCPTools || perm == ApprovalsReview || perm == SecretsMembersManage || perm == SecretsSessionSelf
 }
 
 // Registry is the catalog of role definitions — the built-in roles plus any

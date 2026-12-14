@@ -40,8 +40,18 @@ func TestAISurfaceRoutesStayGraphScopedWithGuardedMCPWrites(t *testing.T) {
 		if r.mutation {
 			t.Errorf("%s is marked as a route-level mutation; MCP write tools must stay behind the guarded tool branch", key)
 		}
-		if r.perm != authz.GraphRead {
-			t.Errorf("%s permission = %q, want %q", key, r.perm, authz.GraphRead)
+		wantPermission := authz.GraphRead
+		if r.opID == "callMCPTool" || r.opID == "listMCPTools" {
+			wantPermission = authz.MCPTools
+		}
+		if r.perm != wantPermission {
+			t.Errorf("%s permission = %q, want %q", key, r.perm, wantPermission)
+		}
+	}
+	for _, name := range []string{"query_credentials", "get_blast_radius", "explain_incident", "compliance_status"} {
+		perms := mcpNativePermissions(name)
+		if len(perms) != 1 || perms[0] != authz.GraphRead {
+			t.Errorf("%s must require graph:read, got %v", name, perms)
 		}
 	}
 	for key := range want {
@@ -69,7 +79,7 @@ func TestMCPRESTRouteToolsInheritRESTGuardAndIdempotency(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/mcp/tools", nil)
 	req.Header.Set("X-Tenant-ID", tenantID)
 	req.Header.Set("X-Subject", "mcp-agent")
-	req.Header.Set("X-Roles", "mcp")
+	req.Header.Set("X-Roles", "admin")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -86,6 +96,22 @@ func TestMCPRESTRouteToolsInheritRESTGuardAndIdempotency(t *testing.T) {
 	}
 	if listed.ReadOnly {
 		t.Fatal("MCP tool list reports read_only=true even though guarded REST writes are enabled")
+	}
+
+	// The MCP role can manage discovery sources. It still cannot
+	// execute a hidden write if a client provides the name directly.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/mcp/tools", nil)
+	req.Header.Set("X-Tenant-ID", tenantID)
+	req.Header.Set("X-Subject", "mcp-agent")
+	req.Header.Set("X-Roles", "mcp")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var limited mcpToolsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &limited) != nil || limited.ReadOnly ||
+		!containsString(limited.Tools, "rest_create_discovery_source") ||
+		!containsString(limited.Tools, "rest_list_notifications") || !containsString(limited.Tools, "rest_list_certificates") || !containsString(limited.Tools, "rest_get_graph") ||
+		containsString(limited.Tools, "rest_create_owner") || limited.Descriptions["rest_create_owner"] != "" {
+		t.Fatal("MCP role must list its own operations without advertising unavailable writes")
 	}
 
 	denied := httptest.NewRequest(http.MethodPost, "/api/v1/mcp/tools/rest_create_owner",
@@ -113,7 +139,7 @@ func TestMCPRESTRouteToolsInheritRESTGuardAndIdempotency(t *testing.T) {
 
 func TestMCPRESTToolCatalogMapsServedRoutesOneToOne(t *testing.T) {
 	a := New(nil, nil, nil, WithAISurface(AISurfaceBackend{MCPWriteTools: true}))
-	srv := a.mcpServerFor(authz.Principal{TenantID: "tenant-a", Subject: "agent"})
+	srv := a.mcpServerFor(authz.Principal{TenantID: "tenant-a", Subject: "agent"}, a.routes())
 	covered := 0
 	for _, rt := range a.routes() {
 		if !mcpRESTToolCandidate(rt) {
@@ -144,7 +170,7 @@ func TestMCPRESTSensitiveRoutesAreExcludedAndUncallable(t *testing.T) {
 		WithInsecureHeaderResolver(),
 		WithAISurface(AISurfaceBackend{MCPIdentity: "spiffe://example.test/mcp", MCPWriteTools: true}),
 	)
-	srv := h.mcpServerFor(authz.Principal{TenantID: tenantID, Subject: "agent"})
+	srv := h.mcpServerFor(authz.Principal{TenantID: tenantID, Subject: "agent"}, h.routes())
 	sensitiveOps := map[string]string{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		"createEnrollmentToken":   "agent enrollment token",
 		"createAPIToken":          "bearer API token",
