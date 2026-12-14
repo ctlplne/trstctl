@@ -163,18 +163,16 @@ func queueDeliveryReadbackTx(ctx context.Context, tx pgx.Tx, r ConnectorDelivery
 		set.TargetID != r.BoundTargetID || set.reviewSequence >= r.EventSequence || set.Endpoints[0].Fingerprint != r.Fingerprint {
 		return nil
 	}
-	return set.enqueueTx(ctx, tx, r.TenantID, r.UpdatedAt)
-}
 
-// Record both deadlines. The worker and the network relay claim independently.
-// Signed observations use whole seconds. Leave one full second after the
-// receipt so an immediate relay poll cannot produce a pre-delivery timestamp.
-func (set applicationReadback) enqueueTx(ctx context.Context, tx pgx.Tx, tenantID string, at time.Time) error {
+	// Keep scheduling in the same function as the replay check. Rebuilding
+	// a receipt must never request new observations after outbox cleanup.
 	// Keep the relay protocol unchanged. The control plane owns the
 	// reviewed scope in its lane and the receipt plus page in the key.
 	// Identity, target and receipt are UUIDs. Review IDs can contain colons.
 	lane := applicationReadbackPrefix + set.IdentityID + ":" + set.TargetID + ":" + set.ReviewID
-	due := at.UTC().Truncate(time.Second).Add(2 * time.Second)
+	// The worker and relay claim independently. Record both deadlines,
+	// leaving a full second after the receipt for whole-second timestamps.
+	due := r.UpdatedAt.UTC().Truncate(time.Second).Add(2 * time.Second)
 	for start := 0; start < len(set.Endpoints); start += applicationReadbackBatch {
 		batch := set
 		batch.Endpoints = set.Endpoints[start:min(start+applicationReadbackBatch, len(set.Endpoints))]
@@ -187,7 +185,7 @@ func (set applicationReadback) enqueueTx(ctx context.Context, tx pgx.Tx, tenantI
 		       (tenant_id, destination, effect_lane, idempotency_key, payload, required_agent_role, next_attempt_at, agent_next_attempt_at)
 		 SELECT $1, 'endpoint.verify', $2, $3, $4, 'network', $5, $5
 		  WHERE NOT EXISTS (SELECT 1 FROM outbox WHERE tenant_id=$1 AND idempotency_key=$3)`,
-			tenantID, lane, key, payload, due)
+			r.TenantID, lane, key, payload, due)
 		if err != nil {
 			return fmt.Errorf("queue application readback: %w", err)
 		}
