@@ -170,7 +170,7 @@ func (a *API) createEndpointBinding(w http.ResponseWriter, r *http.Request) {
 		// reviewed successor binding. An already-accepted successor is read
 		// here; no approval is reused and no issuance is queued again.
 		return http.StatusCreated, endpointBindingResponse{
-			Identity: toIdentityResponse(identity), ReplacedIdentityID: req.ReplaceIdentityID,
+			Identity: acceptedIssuanceResponse(identity), ReplacedIdentityID: req.ReplaceIdentityID,
 			Target: toDeploymentTargetResponse(prepared.Target), Issuer: snapshot.Preview.Issuer,
 			PreviewFingerprint:     snapshot.Preview.RequestFingerprint,
 			QueuedLifecycleIntents: []string{"ca.issue", "connector.deploy"}, RenewalIntent: "ca.renew",

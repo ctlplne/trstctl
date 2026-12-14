@@ -164,6 +164,61 @@ test("AUD-66 identity advancement observes state and reaches each transition onc
   assert.equal(polls, 2);
 });
 
+test("a populated inventory cannot stand in for this identity's signing result", async () => {
+  const transitions = [];
+  let status = "requested";
+  let checks = 0;
+  const request = async (method, path, body) => {
+    if (method === "GET") {
+      assert.equal(path, "/api/v1/identities/current");
+      if (status === "issuing" && ++checks === 2) status = "issued";
+    } else {
+      transitions.push(body.to);
+      if (body.to === "deployed") assert.equal(status, "issued");
+      status = body.to === "issued" ? "issuing" : body.to;
+    }
+    return { id: "current", status };
+  };
+  const item = { key: "next", name: "next.example", targetState: "deployed", connector: "envoy", daysAgo: 1 };
+  const result = await advanceIdentity(item, { id: "current" }, 6, request,
+    async () => Array(20).fill({ id: "unrelated" }), () => "fixture CSR");
+  assert.equal(result.status, "deployed");
+  assert.deepEqual(transitions, ["issued", "deployed"]);
+  assert.equal(checks, 2);
+});
+
+test("a resumed prepared target waits for its existing request without minting again", async () => {
+  let reads = 0;
+  const request = async (method, path) => {
+    assert.equal(method, "GET");
+    assert.equal(path, "/api/v1/identities/prepared");
+    return { id: "prepared", status: ++reads === 1 ? "issuing" : "issued" };
+  };
+  const result = await advanceIdentity(
+    { name: "prepared.example", targetState: "issued" }, { id: "prepared" }, 1, request,
+    () => assert.fail("an inventory count is not proof of signing"),
+    () => assert.fail("a pending request must not be replaced"),
+  );
+  assert.equal(result.status, "issued");
+  assert.equal(reads, 2);
+});
+
+test("demo stops before inventory polling or deployment on failed or unconfirmed signing", async () => {
+  for (const status of ["issuance_failed", "issuance_unconfirmed"]) {
+    await assert.rejects(
+      advanceIdentity(
+        { name: "blocked.example", targetState: "deployed" }, { id: "current" }, 1,
+        async (method) => {
+          assert.equal(method, "GET");
+          return { id: "current", status };
+        },
+        () => assert.fail("unrelated inventory cannot recover a failed signing job"),
+      ),
+      new RegExp(status),
+    );
+  }
+});
+
 test("AUD-66 identity convergence refuses an incompatible terminal state", async () => {
   const request = async () => ({ id: "identity-1", status: "revoked" });
   await assert.rejects(

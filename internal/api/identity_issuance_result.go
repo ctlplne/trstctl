@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 
-	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -49,8 +48,12 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 	out := identityIssuanceResultResponse{IdentityID: result.IdentityID, RequestKey: result.RequestKey, State: "unavailable"}
 	if delivery := result.Delivery; delivery != nil {
 		out.Delivery = &identityIssuanceDeliveryResponse{Status: delivery.Status, Attempts: delivery.Attempts}
-		out.State = "pending"
-		if delivery.Status == "failed" || delivery.Status == "cancelled" {
+		// A completed receiver without a leaf or a pending child job has
+		// nothing left to poll. Preserve its receipt and report uncertainty.
+		switch delivery.Status {
+		case "pending", "processing":
+			out.State = "pending"
+		case "failed", "cancelled":
 			out.State = delivery.Status
 		}
 		if delivery.Status == "cancelled" {
@@ -58,7 +61,7 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if cert := result.Certificate; cert != nil {
-		chain, _, err := retainedPublicCertificate(cert)
+		chain, _, err := cert.RetainedPublicCertificate()
 		if err != nil {
 			a.writeError(w, errStatusFrom(http.StatusConflict, err))
 			return
@@ -66,7 +69,9 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 		metadata := toCertificateResponse(*cert)
 		out.State, out.Certificate, out.CertificatePEM = "issued", &metadata, string(chain)
 	}
-	if result.Delivery != nil && result.Delivery.Status == "failed" && a.firstIssuanceRetry != nil {
+	if result.Delivery != nil && result.Delivery.Status == "failed" && result.Delivery.Agent {
+		out.Retry = &FirstIssuanceRetryReadiness{Reason: "The agent job failed. Check the agent and the exact certificate result before recovering the deployment. Retrying the original CA handoff cannot repair the agent job."}
+	} else if result.Delivery != nil && result.Delivery.Status == "failed" && a.firstIssuanceRetry != nil {
 		readiness, err := a.firstIssuanceRetry.FirstIssuanceRetryReadiness(r.Context(), tenantID, result.IdentityID, result.RequestKey)
 		if err != nil {
 			readiness = FirstIssuanceRetryReadiness{Reason: "Recovery evidence could not be checked. Refresh after restoring service health."}
@@ -77,21 +82,4 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 	// revocation/supersession. This never claims deployment or TLS verification.
 	w.Header().Set("Cache-Control", "no-store")
 	a.writeJSON(w, http.StatusOK, out)
-}
-
-// Retrieval and deployment must agree on the exact public leaf. Retrieval
-// remains available for audit even after a certificate expires or is revoked.
-func retainedPublicCertificate(cert *store.Certificate) ([]byte, certinfo.Info, error) {
-	if cert.IssuanceEventID == "" || len(cert.CertificateDER) == 0 || len(cert.CertificatePEM) == 0 {
-		return nil, certinfo.Info{}, errors.New("the exact issuance has no retained public certificate result")
-	}
-	chain, err := certinfo.ParsePublicPEMChain(cert.CertificatePEM, cert.CertificateDER)
-	if err != nil {
-		return nil, certinfo.Info{}, errors.New("the retained public certificate envelope is invalid")
-	}
-	info, err := certinfo.Inspect(cert.CertificateDER)
-	if err != nil || info.SHA256Fingerprint != cert.Fingerprint || info.SerialNumber != cert.Serial {
-		return nil, certinfo.Info{}, errors.New("the retained certificate identity is inconsistent")
-	}
-	return chain, info, nil
 }

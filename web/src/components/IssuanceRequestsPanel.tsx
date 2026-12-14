@@ -106,7 +106,12 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
     setDecisionNotice(null);
     try {
       const prepared = await api.prepareIssuanceRequest(item.id);
-      if (prepared.identity.status !== "issued") {
+      if (prepared.identity.status === "issuance_failed" || prepared.identity.status === "issuance_unconfirmed") {
+        throw new Error(
+          translateNow(prepared.identity.status === "issuance_failed" ? "identities.application.state.failed" : "identities.application.state.unconfirmed"),
+        );
+      }
+      if (prepared.identity.status !== "issued" && prepared.identity.status !== "issuing") {
         await api.transitionIdentity(
           prepared.identity.id,
           "issued",

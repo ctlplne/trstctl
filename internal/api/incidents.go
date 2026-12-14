@@ -128,7 +128,11 @@ func (a *API) getIncidentExecution(w http.ResponseWriter, r *http.Request) {
 	}
 	if row.ReplacementIdentityID != nil {
 		if ident, err := a.store.GetIdentity(r.Context(), tenantID, *row.ReplacementIdentityID); err == nil {
-			ri := toIdentityResponse(ident)
+			ri, err := a.observedIdentity(r.Context(), tenantID, ident)
+			if err != nil {
+				a.writeError(w, err)
+				return
+			}
 			resp.ReplacementIdentity = &ri
 		}
 	}

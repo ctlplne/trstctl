@@ -699,6 +699,14 @@ type issuedLeafMaterial struct {
 	keyBuffer   *secret.Buffer
 }
 
+// Keep the public chain selected at signing. A later CA rotation cannot
+// reconstruct which intermediates were returned to this exact requester.
+func (m *issuedLeafMaterial) publicRecord() store.Certificate {
+	cert := m.Certificate
+	cert.CertificatePEM = append(append([]byte(nil), m.CertPEM...), m.ChainPEM...)
+	return cert
+}
+
 func (m *issuedLeafMaterial) destroyKey() {
 	if m.keyBuffer != nil {
 		m.keyBuffer.Destroy()
@@ -816,13 +824,11 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 			return nil, err
 		}
 		defer material.destroyKey()
-		cert := material.Certificate
+		cert := material.publicRecord()
 		cert.IssuanceIdempotencyKey = idemKey
 		// A244-L4: an identity's issuance through the control plane is the
 		// api enrollment path its profile check names.
 		cert.EnrollmentProtocol = "api"
-		// Retain exactly the public chain selected at issuance, never a later active CA.
-		cert.CertificatePEM = append(append([]byte(nil), material.CertPEM...), material.ChainPEM...)
 		recorded, err := d.orch.RecordCertificate(ctx, m.TenantID, cert)
 		if err != nil {
 			return nil, err
@@ -1070,7 +1076,7 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
 			return nil, err
 		}
-		successor := material.Certificate
+		successor := material.publicRecord()
 		successor.IssuanceIdempotencyKey = idemKey
 		successor.EnrollmentProtocol = "api" // A244-L4: renewed through the control plane
 		recorded, err := d.orch.RecordSuccessorCertificate(ctx, m.TenantID, successor, old.ID)

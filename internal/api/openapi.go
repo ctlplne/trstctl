@@ -1199,15 +1199,17 @@ func componentSchemas() map[string]*Schema {
 	identityKinds := []string{"x509_certificate", "ssh_certificate", "ssh_key", "secret", "api_key", "workload_identity"}
 	identity := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: identityKinds},
-		"name": str(), "owner_id": uuid(), "issuer_id": uuid(), "status": str(),
-		"terminal_pending": {Type: "boolean", Description: "A revoked or retired identity command is already authoritative but its event has not projected. Signing, deployment and host renewal are denied while recovery completes."},
+		"name": str(), "owner_id": uuid(), "issuer_id": uuid(),
+		"status":                {Type: "string", Description: "An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed."},
+		"issuance_failure_code": {Type: "string", Description: "Safe local failure category for issuance_failed. Check the selected issuer and the original issuance result before recovery."},
+		"terminal_pending":      {Type: "boolean", Description: "A revoked or retired identity command is already authoritative but its event has not projected. Signing, deployment and host renewal are denied while recovery completes."},
 		// B4-8: targets on which an operator rollback holds automatic renewal.
 		"renewal_paused":        {Type: "array", Items: ref("IdentityRenewalPause")},
 		"terminal_target_state": {Type: "string", Enum: []string{"revoked", "retired"}, Description: "Target of the accepted pending terminal command; absent when no command is pending."},
 		"not_before":            timestamp(), "not_after": timestamp(), "attributes": {Type: "object"}, "created_at": timestamp(),
 		// A244: what the inventory says the certificate is.
-		"inventory_state": {Type: "string", Enum: []string{"requested", "issued", "delivered", "served", "revoked", "retired"},
-			Description: "issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification)."},
+		"inventory_state": {Type: "string", Enum: inventoryStates(),
+			Description: "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification)."},
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
 			s := object(map[string]*Schema{
@@ -2216,7 +2218,7 @@ func componentSchemas() map[string]*Schema {
 			"attempts": {Type: "integer"},
 		}, "status", "attempts"),
 	}, "identity_id", "request_key", "state")
-	identityIssuanceResult.Description = "Exact accepted issuance and its recorded public certificate. Failed means the original receiver command exhausted delivery and will not retry automatically; it does not prove no upstream certificate was signed. Unavailable means neither a recorded leaf nor its delivery bookkeeping is retained. Canceled means the original command was stopped after revocation or retirement; no more attempts may run and it cannot be retried. Pending also covers delivery handed to an asynchronous host agent. A recorded certificate takes precedence over receiver status; it is not proof of deployment or listener verification. Reads never retry issuance."
+	identityIssuanceResult.Description = "Exact accepted issuance and its recorded public certificate. Failed means the worker exhausted automatic attempts. Check the issuer before retrying. Unavailable means no recorded leaf and either missing delivery evidence or a completed worker without a signing result. Cancelled means the job stopped after revocation or retirement and cannot be retried. Pending includes the exact agent job for a host-generated key. A recorded certificate takes precedence over worker status. Verify delivery and the live listener separately. Reads never retry issuance."
 	identityDeploymentEvidence := object(map[string]*Schema{
 		"identity_id": uuid(), "read_at": timestamp(),
 		"receipt": ref("ConnectorDelivery"), "certificate": ref("Certificate"),

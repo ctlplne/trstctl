@@ -196,6 +196,9 @@ function actionsFor(state: string): Action[] {
         { label: translateNow("identities.lifecycle.retryRenewal"), to: "renewing" },
         { label: translateNow("source.revoke.87e6d00bbf"), to: "revoked" },
       ];
+    case "issuing":
+    case "issuance_failed":
+    case "issuance_unconfirmed":
     case "renewing":
       return [{ label: translateNow("source.revoke.87e6d00bbf"), to: "revoked" }];
     case "revoked":
@@ -269,6 +272,12 @@ function deliverySummary(identity: Identity, delivery?: ConnectorDelivery, rotat
   switch (state) {
     case "requested":
       return translateNow("identities.delivery.awaitingIssue");
+    case "issuing":
+      return translateNow("identities.application.state.issuing");
+    case "issuance_failed":
+      return translateNow("identities.application.state.failed");
+    case "issuance_unconfirmed":
+      return translateNow("identities.application.state.unconfirmed");
     case "issued":
       return translateNow("identities.delivery.readyToDeploy");
     case "deployed":
@@ -528,7 +537,8 @@ export function Identities() {
           lifecycleCommandKey(plan, closedRequestId),
           plan.expected_version,
         );
-        if (identityState(updated) !== to) {
+        const queued = to === "issued" && identityState(updated) === "issuing";
+        if (updated.id !== id || (!queued && identityState(updated) !== to)) {
           throw new Error(
             translateNow("identities.lifecycle.verificationFailed", {
               actual: identityState(updated) || "unknown",
@@ -540,11 +550,13 @@ export function Identities() {
         await load();
         await loadEvidence();
         setNotice(
-          translateNow("identities.lifecycle.verified", {
-            identity: identityName || updated.name || id,
-            state: to,
-            detail: transitionNotice(to),
-          }),
+          queued
+            ? translateNow("identities.issuance.accepted", { name: identityName || updated.name || id })
+            : translateNow("identities.lifecycle.verified", {
+                identity: identityName || updated.name || id,
+                state: to,
+                detail: transitionNotice(to),
+              }),
         );
         setDeniedTransitions((current) => {
           const next = { ...current };
@@ -846,7 +858,13 @@ export function Identities() {
             await acceptIdentity(issued);
             setShowForm(false);
             setSelectedId(issued.id);
-            setNotice(issued.name.startsWith("*.") ? `${t("identities.wildcard.issued", { name: issued.name })} ${t("identities.wildcard.issuedNext")}` : null);
+            setNotice(
+              issued.status === "issuing"
+                ? t("identities.issuance.accepted", { name: issued.name })
+                : issued.name.startsWith("*.") && issued.status === "issued"
+                  ? `${t("identities.wildcard.issued", { name: issued.name })} ${t("identities.wildcard.issuedNext")}`
+                  : null,
+            );
             void load();
             void loadEvidence();
           }}

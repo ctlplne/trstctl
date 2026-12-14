@@ -21,7 +21,32 @@ export type StatusDescriptor = {
   order?: number;
 };
 
+const issuanceStatus = {
+  issuing: {
+    get label() {
+      return translateNow("identities.issuance.issuing");
+    },
+    tone: "observe",
+    order: 2,
+  },
+  issuance_failed: {
+    get label() {
+      return translateNow("identities.issuance.failed");
+    },
+    tone: "critical",
+    order: 2,
+  },
+  issuance_unconfirmed: {
+    get label() {
+      return translateNow("identities.issuance.unconfirmed");
+    },
+    tone: "warning",
+    order: 2,
+  },
+} satisfies Record<string, StatusDescriptor>;
+
 export const lifecycleStatus: Record<string, StatusDescriptor> = {
+  ...issuanceStatus,
   requested: {
     get label() {
       return translateNow("source.requested.c6a91ee7f9");
@@ -97,6 +122,7 @@ export const lifecycleStatus: Record<string, StatusDescriptor> = {
 /** What the certificate inventory says a certificate is: issued is not
  * delivered, and delivered is not seen in use at an endpoint. */
 export const inventoryStatus: Record<string, StatusDescriptor> = {
+  ...issuanceStatus,
   requested: {
     get label() {
       return translateNow("source.requested.c6a91ee7f9");

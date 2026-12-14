@@ -131,42 +131,73 @@ func (s *Store) SearchIdentitiesPage(ctx context.Context, tenantID, afterID stri
 	if query == "" && filterKind == "" {
 		return s.ListIdentitiesPage(ctx, tenantID, afterID, limit)
 	}
+	// Search the same status a user sees. For a term that can match a
+	// fulfillment state, check candidate requests in bounded batches before
+	// choosing the page. An unrelated name or owner match must still count.
+	term := strings.ToLower(query)
+	checkStatus := term != "" && (strings.Contains("issued", term) || strings.Contains(IdentityIssuing, term) ||
+		strings.Contains(IdentityIssuanceFailed, term) || strings.Contains(IdentityIssuanceUnconfirmed, term))
 	var out []Identity
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT i.id::text, i.tenant_id::text, i.kind, i.name, i.owner_id::text, i.issuer_id::text,
-			        i.status, i.not_before, i.not_after, i.attributes, i.created_at
+	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		cursor := afterID
+		for len(out) < limit {
+			batch := min(limit, 512)
+			if checkStatus {
+				batch = 512
+			}
+			rows, err := tx.Query(ctx, `SELECT i.id::text, i.tenant_id::text, i.kind, i.name, i.owner_id::text, i.issuer_id::text,
+			        i.status, i.not_before, i.not_after, i.attributes, i.created_at, matches.text_match
 			   FROM identities i
 			   LEFT JOIN owners o ON o.tenant_id = $1 AND o.tenant_id = i.tenant_id AND o.id = i.owner_id
-			  WHERE i.tenant_id = $1 AND i.id > $2
-			    AND ($4::text = '' OR i.kind = $4)
-			    AND ($5::text = '' OR
+			   CROSS JOIN LATERAL (SELECT ($5::text = '' OR
 			         strpos(lower(i.name), lower($5)) > 0 OR
 			         i.id::text = lower($5) OR
 			         strpos(lower(i.kind), lower($5)) > 0 OR
-			         strpos(lower(i.status), lower($5)) > 0 OR
 			         strpos(lower(coalesce(o.name, '')), lower($5)) > 0 OR
-			         strpos(lower(coalesce(o.environment, '')), lower($5)) > 0)
-			  ORDER BY i.id LIMIT $3`, tenantID, afterID, limit, string(filterKind), query)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				it    Identity
-				kind  string
-				attrs []byte
-			)
-			if err := rows.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
-				&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt); err != nil {
+			         strpos(lower(coalesce(o.environment, '')), lower($5)) > 0) AS text_match) matches
+			  WHERE i.tenant_id = $1 AND i.id > $2
+			    AND ($4::text = '' OR i.kind = $4)
+			    AND (matches.text_match OR strpos(lower(i.status),lower($5))>0
+			         OR ($6 AND i.status='issued' AND i.kind IN ('x509_certificate','x509')))
+			  ORDER BY i.id LIMIT $3`, tenantID, cursor, batch, string(filterKind), query, checkStatus)
+			if err != nil {
 				return err
 			}
-			it.Kind = IdentityKind(kind)
-			it.Attributes = attrs
-			out = append(out, it)
+			var ids []string
+			candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Identity, error) {
+				var it Identity
+				var textMatch bool
+				err := row.Scan(&it.ID, &it.TenantID, &it.Kind, &it.Name, &it.OwnerID, &it.IssuerID,
+					&it.Status, &it.NotBefore, &it.NotAfter, &it.Attributes, &it.CreatedAt, &textMatch)
+				if !textMatch && it.NeedsIssuanceEvidence() {
+					ids = append(ids, it.ID)
+				}
+				return it, err
+			})
+			if err != nil {
+				return err
+			}
+			states := make(map[string]IdentityIssuanceState, len(ids))
+			if len(ids) > 0 {
+				if err := issuanceStatesTx(ctx, tx, tenantID, ids, states); err != nil {
+					return err
+				}
+			}
+			for _, it := range candidates {
+				if state, ok := states[it.ID]; ok && !strings.Contains(state.Status, term) {
+					continue
+				}
+				out = append(out, it)
+				if len(out) == limit {
+					return nil
+				}
+			}
+			if len(candidates) < batch {
+				return nil
+			}
+			cursor = candidates[len(candidates)-1].ID
 		}
-		return rows.Err()
+		return nil
 	})
 	return out, err
 }
@@ -175,22 +206,51 @@ func (s *Store) SearchIdentitiesPage(ctx context.Context, tenantID, afterID stri
 // operator's lifecycle tiles. A cursor page is never an estate-wide count.
 func (s *Store) IdentityStatusCounts(ctx context.Context, tenantID string) (map[string]int64, error) {
 	counts := make(map[string]int64)
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT status, count(*) FROM identities WHERE tenant_id = $1 GROUP BY status`, tenantID)
+	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT status,count(*) FROM identities WHERE tenant_id=$1
+            AND NOT (status='issued' AND kind IN ('x509_certificate','x509')) GROUP BY status`, tenantID)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		for rows.Next() {
 			var status string
 			var count int64
 			if err := rows.Scan(&status, &count); err != nil {
+				rows.Close()
 				return err
 			}
 			counts[status] = count
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// Apply the same exact evidence check as the inventory in bounded
+		// batches. A page's pending count is not the tenant's pending count.
+		const batch = 512
+		after := ZeroUUID
+		for {
+			page, err := tx.Query(ctx, `SELECT id::text FROM identities WHERE tenant_id=$1
+                AND status='issued' AND kind IN ('x509_certificate','x509') AND id>$2
+                ORDER BY identities.id LIMIT $3`, tenantID, after, batch)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(page, pgx.RowTo[string])
+			if err != nil || len(ids) == 0 {
+				return err
+			}
+			states := make(map[string]IdentityIssuanceState, len(ids))
+			if err := issuanceStatesTx(ctx, tx, tenantID, ids, states); err != nil {
+				return err
+			}
+			for _, outcome := range states {
+				counts[outcome.Status]++
+			}
+			if len(ids) < batch {
+				return nil
+			}
+			after = ids[len(ids)-1]
+		}
 	})
 	return counts, err
 }

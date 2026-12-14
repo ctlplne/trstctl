@@ -372,7 +372,7 @@ func agentCSRKeyOrigin(intent RelayDeployIntent) custody.KeyOrigin {
 
 func (d *issuanceDispatcher) recordAgentCSRMaterial(ctx context.Context, tenantID, agentName, idemKey string,
 	intent RelayDeployIntent, material issuedLeafMaterial) ([]byte, error) {
-	cert := material.Certificate
+	cert := material.publicRecord()
 	cert.IssuanceIdempotencyKey = idemKey
 	// Keep the origin recorded by the shared CSR path (the host, or the
 	// appliance a relay asked, A122), and add the agent that requested it.

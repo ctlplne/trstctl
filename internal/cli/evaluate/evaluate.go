@@ -572,33 +572,33 @@ func (j *journey) awaitDeployed(ctx context.Context) error {
 		if err := j.api.get(ctx, "/api/v1/identities/"+url.PathEscape(j.identity), &identity); err != nil {
 			return false, err
 		}
-		return identity.Status == "deployed", nil
+		return identity.Status == "deployed", identityStatusError(j.identity, identity.Status)
 	})
 }
 
-// awaitIssuance waits for the exact issuance a request key accepted. When the
-// target's agent generates the key, the certificate is issued to the agent's
-// renewal job rather than to the request, and first appears as the identity's
-// deployed certificate.
+// awaitIssuance waits for the signed result of this exact request, including
+// its host job. A previous deployment cannot prove that this request succeeded.
 func (j *journey) awaitIssuance(ctx context.Context, key, what string) (certificate, error) {
 	var cert certificate
 	err := j.poll(ctx, what, func(ctx context.Context) (bool, error) {
-		if deployed, _, ok, err := j.deployedCertificate(ctx, ""); err != nil || ok {
-			cert = deployed
-			return ok, err
-		}
 		var result struct {
+			IdentityID  string `json:"identity_id"`
+			RequestKey  string `json:"request_key"`
 			State       string `json:"state"`
 			Certificate *struct {
 				ID          string `json:"id"`
 				Fingerprint string `json:"fingerprint"`
 				Serial      string `json:"serial"`
+				KeyOrigin   string `json:"key_origin"`
 			} `json:"certificate"`
 			CertificatePEM string `json:"certificate_pem"`
 		}
 		path := "/api/v1/identities/" + url.PathEscape(j.identity) + "/issuance-result?request_key=" + url.QueryEscape(key)
 		if err := j.api.get(ctx, path, &result); err != nil {
 			return false, err
+		}
+		if result.IdentityID != j.identity || result.RequestKey != key {
+			return false, errors.New("the issuance result does not match this identity and request")
 		}
 		switch result.State {
 		case "issued":
@@ -609,15 +609,21 @@ func (j *journey) awaitIssuance(ctx context.Context, key, what string) (certific
 			if len(chain) == 0 {
 				return false, errors.New("the issuance result carries no certificate")
 			}
-			cert = certificate{ID: result.Certificate.ID, Fingerprint: result.Certificate.Fingerprint,
+			info, err := certinfo.Inspect(chain[0])
+			if err != nil || result.Certificate.ID == "" || info.SHA256Fingerprint != result.Certificate.Fingerprint || info.SerialNumber != result.Certificate.Serial {
+				return false, errors.New("the signed certificate does not match the recorded issuance")
+			}
+			cert = certificate{ID: result.Certificate.ID, Fingerprint: result.Certificate.Fingerprint, KeyOrigin: result.Certificate.KeyOrigin,
 				Serial: result.Certificate.Serial, DER: chain[0], Chain: chain}
 			return true, nil
-		case "pending", "unavailable", "":
+		case "pending":
 			return false, j.identityFailed(ctx)
+		case "unavailable":
+			return false, errors.New("issuance is unconfirmed. Check the original request and issuer before retrying")
 		case "failed", "cancelled":
 			return false, fmt.Errorf("issuance %s", result.State)
 		}
-		return false, nil
+		return false, errors.New("the issuance result has an unknown status")
 	})
 	return cert, err
 }
@@ -713,8 +719,13 @@ func (j *journey) identityFailed(ctx context.Context) error {
 	if err := j.api.get(ctx, "/api/v1/identities/"+url.PathEscape(j.identity), &identity); err != nil {
 		return err
 	}
-	if identity.Status == "renewal_failed" || identity.Status == "failed" || identity.Status == "revoked" {
-		return fmt.Errorf("identity %s is %s", j.identity, identity.Status)
+	return identityStatusError(j.identity, identity.Status)
+}
+
+func identityStatusError(id, status string) error {
+	switch status {
+	case "issuance_failed", "issuance_unconfirmed", "renewal_failed", "failed", "revoked", "retired":
+		return fmt.Errorf("identity %s is %s", id, status)
 	}
 	return nil
 }

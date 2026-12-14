@@ -853,6 +853,19 @@ async function advanceIdentity(item, identity, minimumCertificates, request = ap
       { subject_csr_pem: issueCSR },
     );
   }
+  // A restored demo can already contain many certificates for other
+  // identities. Only this identity's read model confirms its signed leaf.
+  // A resumed seed follows the same pending request without posting again.
+  for (let attempt = 0; current.status === "issuing" && attempt < 60; attempt += 1) {
+    if (attempt > 0) await sleep(1000);
+    current = await request("GET", `/api/v1/identities/${identity.id}`);
+    if (current?.id !== identity.id) {
+      throw new Error(`identity ${item.name} returned a different signing result`);
+    }
+  }
+  if (["issuing", "issuance_failed", "issuance_unconfirmed"].includes(current.status)) {
+    throw new Error(`identity ${item.name} is ${current.status}. Check the original issuance result before retrying`);
+  }
   if (item.targetState !== "issued") {
     await poll(minimumCertificates);
   }
@@ -1246,7 +1259,7 @@ async function transitionIdentityIfNeeded(identityID, targetState, reason, idemK
   const path = `/api/v1/identities/${identityID}`;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const current = await request("GET", path);
-    if (current?.status === targetState) {
+    if (current?.status === targetState || (targetState === "issued" && current?.status === "issuing")) {
       return current;
     }
     try {

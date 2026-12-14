@@ -735,7 +735,8 @@ func (a *API) bindIdentityConnectorTarget(w http.ResponseWriter, r *http.Request
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, toIdentityResponse(identity), nil
+		response, err := a.observedIdentity(ctx, tenantID, identity)
+		return http.StatusOK, response, err
 	})
 }
 
@@ -917,7 +918,7 @@ func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 			}
 		case orchestrator.StateIssued:
 			return 0, nil, errStatus(http.StatusConflict,
-				"this identity is issued, but issued state does not retain the private key needed for a new deployment; wait for its already-bound issuance delivery, or bind the target and start a renewal/reissue so fresh credential material reaches the executor; nothing was queued or changed")
+				"trstctl accepted the issuance request but does not retain the private key needed for a new deployment. Check the original request and its bound delivery before planning a renewal or reissue. For this attempt, nothing was queued or changed.")
 		case orchestrator.StateRenewing:
 			return 0, nil, errStatus(http.StatusConflict,
 				"this identity is already renewing; wait for the successor credential and its bound connector delivery instead of queuing a keyless deploy; nothing was queued or changed")
@@ -942,7 +943,7 @@ func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, toIdentityResponse(identity), nil
+		return http.StatusOK, acceptedIssuanceResponse(identity), nil
 	})
 }
 
@@ -1268,7 +1269,10 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		if err := store.ValidateEndpointReplacementSource(replaced, req.IdentityName, req.TargetID); err != nil {
 			return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
 		}
-		resp := toIdentityResponse(replaced)
+		resp, err := a.observedIdentity(ctx, tenantID, replaced)
+		if err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
 		replacedResp = &resp
 		identityChange, recoveryStep = endpointReplacementGuidance(replaced, req.IdentityName, owner.Name, req.OwnerID)
 	} else if existing, found, err := a.store.FindIdentityByName(ctx, tenantID, req.IdentityName); err != nil {
@@ -1286,7 +1290,10 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		}); err != nil {
 			return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
 		}
-		resp := toIdentityResponse(existing)
+		resp, err := a.observedIdentity(ctx, tenantID, existing)
+		if err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
 		existingResp = &resp
 		identityChange = "Enroll existing X.509 identity " + existing.ID + " for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
 	}
@@ -2191,7 +2198,8 @@ func (a *API) resumeIdentityRenewal(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, toIdentityResponse(ident), nil
+		response, err := a.observedIdentity(ctx, tenantID, ident)
+		return http.StatusOK, response, err
 	})
 }
 

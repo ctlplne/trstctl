@@ -99,8 +99,8 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 		return out
 	}
 	before := view("before issuance")
-	if before["inventory_state"] != "issued" && before["inventory_state"] != "requested" {
-		t.Fatalf("before issuance the inventory reads %v", before["inventory_state"])
+	if before["inventory_state"] != "issuing" || before["certificate"] != nil {
+		t.Fatalf("before signing, want issuing without a certificate, got %v (certificate present %t)", before["inventory_state"], before["certificate"] != nil)
 	}
 	if err := h.srv.Drain(t.Context()); err != nil {
 		t.Fatalf("drain issue and deploy: %v", err)

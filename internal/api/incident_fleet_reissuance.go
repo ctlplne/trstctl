@@ -913,7 +913,13 @@ func (a *API) sealTerminalIncidentEvidence(ctx context.Context, tenantID string,
 func (a *API) hydrateFleetReissuanceResponse(ctx context.Context, tenantID string, resp *fleetReissuanceRunResponse) {
 	for _, id := range resp.ReplacementIdentityIDs {
 		if ident, err := a.store.GetIdentity(ctx, tenantID, id); err == nil {
-			resp.ReplacementIdentities = append(resp.ReplacementIdentities, toIdentityResponse(ident))
+			replacement, err := a.observedIdentity(ctx, tenantID, ident)
+			if err != nil {
+				// This optional expansion must still show the replacement ID
+				// with an unconfirmed result when proof cannot be read.
+				replacement = toIdentityResponse(ident)
+			}
+			resp.ReplacementIdentities = append(resp.ReplacementIdentities, replacement)
 		}
 	}
 	for _, id := range resp.ConnectorDeliveryIDs {

@@ -1540,12 +1540,26 @@ everything one certificate's application depends on in one answer:
 - **reusable defaults**: the owner, profile and CA, which the console carries into
   the destination form for the next certificate.
 
-The inventory says what each certificate is: `requested`, `issued` (no completed
-delivery carries the active certificate), `delivered` (a destination accepted it;
-nothing has seen it in use), `served` (shown as *Seen in use*: a readback or a clean
-endpoint verification observed the active certificate), `revoked` or `retired`.
-`GET /api/v1/identities` returns it on every item as `inventory_state`, and a
-renewal's new certificate starts over at `delivered` until something sees it.
+`GET /api/v1/identities` returns an `inventory_state` on each item. For an X.509
+identity, use that field to decide what to check next.
+
+| State | What the operator knows |
+| --- | --- |
+| `requested` | The identity exists. The first issuance has not been accepted. |
+| `issuing` | A signing request is queued or in progress. This includes a host agent generating its own key. |
+| `issuance_failed` | The worker exhausted its attempts. Check `issuance_failure_code`, the original request and the issuer before retrying. |
+| `issuance_unconfirmed` | The retained evidence cannot establish the outcome. Check the original job and issuer before starting another request. |
+| `issued` | The identity has an issued certificate. Check its validity and deployment separately. |
+| `delivered` | A destination accepted the active certificate. Confirm what the listener serves. |
+| `served` | A readback or endpoint check observed the active certificate. The console shows *Seen in use*. |
+| `revoked` or `retired` | The identity reached a terminal state. Review the revocation and target receipts. |
+
+The application, identity details, list, search and tenant counts use the same
+first-issuance checks. An accepted `identity.issued` event starts work. A signing
+result must match that request or its exact agent job. A recorded public leaf
+can still be retrieved if a worker failed while acknowledging the job. Check
+the delivery separately before resuming work. A renewal starts over at
+`delivered` until a fresh observation confirms the new certificate.
 
 For a registered destination, the endpoint check must see the certificate's
 fingerprint on the destination that received the delivery. Two listeners can

@@ -152,7 +152,8 @@ func TestEndpointBindingPinsExternalIssuerFromEffectFreePreview(t *testing.T) {
 	}
 	var binding struct {
 		Identity struct {
-			ID string `json:"id"`
+			ID     string `json:"id"`
+			Status string `json:"status"`
 		} `json:"identity"`
 		Issuer struct {
 			Source string `json:"source"`
@@ -163,6 +164,10 @@ func TestEndpointBindingPinsExternalIssuerFromEffectFreePreview(t *testing.T) {
 		binding.Issuer.Source != "external" || binding.Issuer.ID != "corporate-digicert" {
 		t.Fatalf("endpoint binding response lost issuer: err=%v got=%+v body=%s", err, binding, body)
 	}
+	if binding.Identity.Status != "issuing" {
+		t.Fatalf("selected CA handoff status=%q, want issuing", binding.Identity.Status)
+	}
+	assertServedIssuanceStatus(t, h, binding.Identity.ID, "issuing")
 	if err := h.srv.Drain(t.Context()); err != nil {
 		t.Fatalf("drain selected external CA issue and deploy: %v", err)
 	}
@@ -1026,9 +1031,10 @@ func TestServedEndpointBindingAutomationCAPLIFE01(t *testing.T) {
 	if err := json.Unmarshal(body, &binding); err != nil {
 		t.Fatalf("decode endpoint binding: %v (%s)", err, body)
 	}
-	if binding.Identity.ID == "" || binding.Identity.Status != "issued" {
-		t.Fatalf("binding identity = %+v, want issued before outbox deployment", binding.Identity)
+	if binding.Identity.ID == "" || binding.Identity.Status != "issuing" {
+		t.Fatalf("binding identity = %+v, want issuing before the CA worker signs", binding.Identity)
 	}
+	assertServedIssuanceStatus(t, h, binding.Identity.ID, "issuing")
 	if binding.Target.ID == "" || binding.Target.Name != acmARN || binding.Target.Connector != "aws-acm" {
 		t.Fatalf("binding target = %+v", binding.Target)
 	}

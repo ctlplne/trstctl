@@ -92,6 +92,25 @@ describe("certificate application view (A244)", () => {
     alertsPage.mockReset();
   });
 
+  it.each([
+    ["issuing", "Issuing", "Signing is pending."],
+    ["issuance_failed", "Issuance failed", "The worker stopped before recording a certificate."],
+    ["issuance_unconfirmed", "Issuance unconfirmed", "The certificate could not be confirmed."],
+  ] as const)("explains %s without showing a completed issuance", async (status, label, detail) => {
+    const view = fixture();
+    view.identity.status = status;
+    view.inventory_state = status;
+    view.certificate = undefined;
+    view.served = undefined;
+    if (status === "issuance_failed") view.identity.issuance_failure_code = "issuance_attempts_exhausted";
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.getByText(detail, { exact: false })).toBeVisible();
+    if (status === "issuance_failed") expect(screen.getByText("issuance_attempts_exhausted")).toBeVisible();
+    expect(screen.queryByText("Issued")).toBeNull();
+  });
+
   it("keeps an unverified backend visible even when the inventory says served", async () => {
     const view = fixture();
     const old = "b".repeat(64);

@@ -9,8 +9,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/eventstest"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -95,6 +101,18 @@ func TestIdentitySearchFiltersBeforeCursorAndBindsTenant(t *testing.T) {
 	if code, _, _ := read(tenantA, "kind=unsupported"); code != http.StatusBadRequest {
 		t.Fatalf("invalid kind http=%d, want 400", code)
 	}
+	// These rows only have a historical status. There is no signed result
+	// or live command to support a claim that any one of them was issued.
+	if code, issued, _ := read(tenantA, "q=issued&limit=1"); code != http.StatusOK || len(issued) != 0 {
+		t.Fatalf("unconfirmed rows matched issued: http=%d names=%v", code, issued)
+	}
+	code, unknown, next := read(tenantA, "q=ISSUANCE_UNCONFIRMED&limit=1")
+	if code != http.StatusOK || len(unknown) != 1 || next == "" {
+		t.Fatalf("unconfirmed search: http=%d names=%v cursor=%q", code, unknown, next)
+	}
+	if code, later, _ := read(tenantA, "q=issuance_unconfirmed&limit=1&cursor="+url.QueryEscape(next)); code != http.StatusOK || len(later) != 1 || later[0] == unknown[0] {
+		t.Fatalf("second unconfirmed page: http=%d names=%v", code, later)
+	}
 }
 
 // The console's health tiles must use the complete event-derived tenant read
@@ -102,6 +120,18 @@ func TestIdentitySearchFiltersBeforeCursorAndBindsTenant(t *testing.T) {
 func TestIdentitySummaryCoversAllTenantRowsBeyondPage(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
+	seedTwoTenants(t, s)
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	orch := orchestrator.NewOrchestrator(log, s, orchestrator.NewOutbox(s))
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Destroy()
 	owner, err := s.CreateOwner(ctx, store.Owner{TenantID: tenantA, Kind: store.OwnerTeam, Name: "summary owner"})
 	if err != nil {
 		t.Fatal(err)
@@ -111,15 +141,38 @@ func TestIdentitySummaryCoversAllTenantRowsBeyondPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for n := 1; n <= 30; n++ {
-		status := "issued"
-		if n > 20 {
-			status = "deployed"
-		}
-		if err := s.UpsertIdentity(ctx, store.Identity{
-			ID: fmt.Sprintf("00000000-0000-4000-8000-%012x", n), TenantID: tenantA,
-			OwnerID: owner.ID, Kind: store.KindX509Certificate, Name: fmt.Sprintf("summary-%02d", n), Status: status,
+		name := fmt.Sprintf("summary-%02d", n)
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012x", n)
+		if _, err := orch.EnsureIdentity(ctx, tenantA, id, store.Identity{
+			OwnerID: owner.ID, Kind: store.KindX509Certificate, Name: name,
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if err := orch.TransitionWithIdempotency(ctx, tenantA, id, orchestrator.StateIssued, "summary issuance", name); err != nil {
+			t.Fatal(err)
+		}
+		// A lifecycle transition alone queues work. Give every issued row
+		// its own exact signed certificate and immutable recording event.
+		der, err := crypto.SelfSignedTransportCert(key, name, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := certinfo.InspectDER(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := orch.RecordCertificate(ctx, tenantA, store.Certificate{
+			Source: "issued", OwnerID: &owner.ID, Subject: info.Subject, Issuer: info.Issuer,
+			NotBefore: &info.NotBefore, NotAfter: &info.NotAfter, Fingerprint: info.SHA256Fingerprint,
+			Serial: info.SerialNumber, KeyAlgorithm: info.KeyAlgorithm, IssuanceIdempotencyKey: "issue:transition:" + name,
+			CertificateDER: der, CertificatePEM: crypto.EncodeCertificatePEM(der),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if n > 20 {
+			if err := orch.TransitionWithIdempotency(ctx, tenantA, id, orchestrator.StateDeployed, "summary deployment", "deploy-"+name); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := s.UpsertIdentity(ctx, store.Identity{
@@ -149,6 +202,9 @@ func TestIdentitySummaryCoversAllTenantRowsBeyondPage(t *testing.T) {
 	}
 	if len(page.Items) != 1 || page.Summary.Total != 30 || page.Summary.ByStatus["issued"] != 20 || page.Summary.ByStatus["deployed"] != 10 || page.Summary.ByStatus["revoked"] != 0 {
 		t.Fatalf("first page must keep one row while full tenant summary covers 30: page=%s", rec.Body.String())
+	}
+	if results, err := s.SearchIdentitiesPage(ctx, tenantA, store.ZeroUUID, 31, "issued", store.KindX509Certificate); err != nil || len(results) != 20 {
+		t.Fatalf("status search returned %d certificates, want the same 20 as the summary, error=%v", len(results), err)
 	}
 	filtered := httptest.NewRequest(http.MethodGet, "/api/v1/identities?limit=1&q=no-such-name&kind=secret&include_summary=true", nil)
 	filtered.Header.Set("X-Tenant-ID", tenantA)

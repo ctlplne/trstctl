@@ -40,6 +40,10 @@ const (
 	inventoryRetired   = "retired"
 )
 
+func inventoryStates() []string {
+	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDelivered, inventoryServed, inventoryRevoked, inventoryRetired}
+}
+
 // inventoryState is what the inventory says an identity's certificate is:
 // requested; issued (its active certificate has not been delivered);
 // delivered (a target took the active certificate); served (it was seen
@@ -47,6 +51,8 @@ const (
 // verification); revoked; retired.
 func inventoryState(status string, e store.InventoryEvidence, found bool) string {
 	switch status {
+	case store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed:
+		return status
 	case "requested":
 		return inventoryRequested
 	case "revoked":
@@ -317,8 +323,12 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 	if len(identity.Attributes) > 0 {
 		_ = json.Unmarshal(identity.Attributes, &attrs)
 	}
+	observed, err := a.observedIdentity(ctx, tenantID, identity)
+	if err != nil {
+		return identityApplicationView{}, store.Identity{}, err
+	}
 	view := identityApplicationView{
-		Identity: toIdentityResponse(identity), Approvals: []applicationApproval{}, Alerts: []applicationAlert{},
+		Identity: observed, Approvals: []applicationApproval{}, Alerts: []applicationAlert{},
 		Actions: []applicationAction{}, Renewal: applicationRenewal{Blockers: []string{}}, ReviewPlan: []applicationPlanStep{},
 		Issuer: applicationIssuer{Source: attrs.Source, ID: attrs.IssuerID, Name: attrs.IssuerName},
 		Defaults: applicationDefaults{OwnerID: identity.OwnerID, ProfileName: attrs.Profile,
@@ -411,7 +421,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 	if err != nil {
 		return identityApplicationView{}, store.Identity{}, err
 	}
-	view.InventoryState = inventoryState(identity.Status, e, found)
+	view.InventoryState = inventoryState(view.Identity.Status, e, found)
 	view.Identity.InventoryState = view.InventoryState
 	if found {
 		if view.Destination != nil {
@@ -541,7 +551,7 @@ func (a *API) identityApplicationRest(ctx context.Context, tenantID string, view
 			break
 		}
 	}
-	view.Renewal.NextAction = nextAutomatedAction(identity.Status, view.Renewal)
+	view.Renewal.NextAction = nextAutomatedAction(view.Identity.Status, view.Renewal)
 	if applicationSectionAllowed(ctx, tenantID, authz.NotificationsRead) {
 		alerts, next, err := a.identityAlertsPage(ctx, tenantID, id, 0)
 		if err != nil {
@@ -618,8 +628,10 @@ func (a *API) previewApplicationPlan(ctx context.Context, tenantID, id, status s
 			p.State = "accepted"
 			destination, sideEffect := orchestrator.SideEffectFor(orchestrator.State(from), orchestrator.State(to))
 			p.Readback = transitionReadback(id, to, p.EventType, sideEffect)
-			if sideEffect {
-				p.Policy = append(p.Policy, "The identity is "+to+": its "+destination+" intent is queued or done.")
+			if to == "issued" && view.Identity.Status != "issued" {
+				p.Policy = append(p.Policy, "The issuance request was accepted. Its current status is "+view.Identity.Status+". Check the original request before deploying or retrying.")
+			} else if sideEffect {
+				p.Policy = append(p.Policy, "The identity is "+to+". Its "+destination+" operation is queued or complete.")
 			}
 		default:
 			p.State = "later"
@@ -777,6 +789,10 @@ func nextAutomatedAction(status string, renewal applicationRenewal) string {
 	switch {
 	case status == "requested":
 		return "issue on request"
+	case status == store.IdentityIssuing:
+		return "none scheduled"
+	case status == store.IdentityIssuanceFailed || status == store.IdentityIssuanceUnconfirmed:
+		return "blocked"
 	case status == "revoked" || status == "retired":
 		return "none"
 	case status == "renewal_failed":
@@ -925,7 +941,7 @@ func identityApplicationSchemas() map[string]*Schema {
 	alert := object(map[string]*Schema{
 		"id": str(), "kind": str(), "destination": str(), "status": str(), "created_at": timestamp(),
 	}, "id", "destination", "status", "created_at")
-	states := []string{inventoryRequested, inventoryIssued, inventoryDelivered, inventoryServed, inventoryRevoked, inventoryRetired}
+	states := inventoryStates()
 	return map[string]*Schema{
 		"ApplicationBackendReviewRequest": object(map[string]*Schema{"backends": backends, "previous_review_id": str()}, "backends"),
 		"ApplicationBackendReview":        object(map[string]*Schema{"review_id": str(), "reviewed_at": timestamp(), "backends": backends}, "review_id", "reviewed_at", "backends"),

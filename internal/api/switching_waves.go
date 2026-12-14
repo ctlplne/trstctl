@@ -296,7 +296,10 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 			rowIssuer = *out.Issuer
 		}
 		if ident, err := a.store.GetIdentity(ctx, tenantID, identityID); err == nil {
-			response := toIdentityResponse(ident)
+			response, err := a.observedIdentity(ctx, tenantID, ident)
+			if err != nil {
+				return switchingWavePreview{}, nil, err
+			}
 			existing = &response
 			if out.Issuer == nil && len(ident.Attributes) > 0 {
 				var attrs identityApplicationAttributes

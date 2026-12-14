@@ -86,7 +86,7 @@ export async function submitFirstCertificateAttempt(
       current.input.subjectCSRPEM,
       current.issueKey,
     );
-    if (identity.id !== identityId || identity.status !== "issued") {
+    if (identity.id !== identityId || (identity.status !== "issued" && identity.status !== "issuing")) {
       throw new FirstCertificateAttemptError("transition_not_accepted");
     }
     current = Object.freeze({ ...current, phase: "accepted" as const });

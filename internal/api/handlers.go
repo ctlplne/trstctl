@@ -145,7 +145,8 @@ type identityResponse struct {
 	// InventoryState is what the inventory says the certificate is (A244):
 	// requested, issued, delivered, served, revoked or retired. Set on lists
 	// and the application view.
-	InventoryState string `json:"inventory_state,omitempty"`
+	InventoryState      string `json:"inventory_state,omitempty"`
+	IssuanceFailureCode string `json:"issuance_failure_code,omitempty"`
 	// RenewalFailure says why the last host renewal did not complete (A36),
 	// on the identity read while it is renewal_failed.
 	RenewalFailure *identityRenewalFailureResponse `json:"renewal_failure,omitempty"`
@@ -176,7 +177,28 @@ func identityRenewalPauses(it store.Identity) []identityRenewalPauseResponse {
 	return out
 }
 
+// An issuance command acknowledges queued work. Reads resolve the outcome
+// from the signed result, even if a later worker acknowledgement failed.
+func (a *API) observedIdentity(ctx context.Context, tenantID string, it store.Identity) (identityResponse, error) {
+	response := toIdentityResponse(it)
+	if it.NeedsIssuanceEvidence() {
+		states, err := a.store.IdentityIssuanceStates(ctx, tenantID, []string{it.ID})
+		if err != nil {
+			return identityResponse{}, err
+		}
+		response.Status = states[it.ID].Status
+		response.IssuanceFailureCode = states[it.ID].FailureCode
+		response.InventoryState = response.Status
+	}
+	return response, nil
+}
+
 func toIdentityResponse(it store.Identity) identityResponse {
+	// A bare record carries an accepted command, not a public receipt.
+	// The read paths fill in its checked result with observedIdentity.
+	if it.NeedsIssuanceEvidence() {
+		it.Status = store.IdentityIssuanceUnconfirmed
+	}
 	attrs := it.Attributes
 	if len(attrs) == 0 {
 		attrs = json.RawMessage("{}")
@@ -582,7 +604,11 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := toIdentityResponse(it)
+	response, err := a.observedIdentity(r.Context(), tenantID, it)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	response.TerminalTargetState = pending[it.ID]
 	response.TerminalPending = response.TerminalTargetState != ""
 	if it.Status == "renewal_failed" {
@@ -651,12 +677,27 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	var issuingIDs []string
+	for _, it := range idents {
+		if it.NeedsIssuanceEvidence() {
+			issuingIDs = append(issuingIDs, it.ID)
+		}
+	}
+	states, err := a.store.IdentityIssuanceStates(r.Context(), tenantID, issuingIDs)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	for _, it := range idents {
 		response := toIdentityResponse(it)
+		if it.NeedsIssuanceEvidence() {
+			response.Status = states[it.ID].Status
+			response.IssuanceFailureCode = states[it.ID].FailureCode
+		}
 		response.TerminalTargetState = pending[it.ID]
 		response.TerminalPending = response.TerminalTargetState != ""
 		e, found := evidence[it.ID]
-		response.InventoryState = inventoryState(it.Status, e, found)
+		response.InventoryState = inventoryState(response.Status, e, found)
 		items = append(items, response)
 	}
 	next := ""

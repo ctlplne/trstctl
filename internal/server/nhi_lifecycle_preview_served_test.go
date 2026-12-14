@@ -127,7 +127,7 @@ func TestServedNHILifecyclePlanIsEffectFreeVersionBoundAndVerifiable(t *testing.
 		ID     string `json:"id"`
 		Status string `json:"status"`
 	}
-	if err := json.Unmarshal(body, &executed); err != nil || executed.ID != identity.ID || executed.Status != "issued" {
+	if err := json.Unmarshal(body, &executed); err != nil || executed.ID != identity.ID || executed.Status != "issuing" {
 		t.Fatalf("reviewed transition response: err=%v result=%+v body=%s", err, executed, body)
 	}
 
@@ -148,5 +148,9 @@ func TestServedNHILifecyclePlanIsEffectFreeVersionBoundAndVerifiable(t *testing.
 	}
 	if afterExecute, lastErr := h.log.LastSequence(t.Context()); lastErr != nil || afterExecute != beforePreview+1 {
 		t.Fatalf("reviewed transition event sequence=(%d,%v), want exactly %d", afterExecute, lastErr, beforePreview+1)
+	}
+	result, err := h.store.GetIdentityIssuanceResult(t.Context(), h.tenant, identity.ID, "f59-reviewed-transition")
+	if err != nil || result.Certificate != nil || result.Delivery == nil || result.Delivery.Status != "pending" {
+		t.Fatalf("expected exactly the queued signing job with no certificate yet, error=%v", err)
 	}
 }

@@ -25,13 +25,38 @@ func TestServedHostFirstIssuanceCompletesInATenantWithNoCertificatesYet(t *testi
 	if err := h.store.UpsertAgent(ctx, agent); err != nil {
 		t.Fatal(err)
 	}
+	id := queueFirstHostIssuance(t, h, agent.ID)
+	assertServedIssuanceStatus(t, h, id, "issuing")
+
+	var pending int
+	if err := h.store.SystemPool().QueryRow(ctx,
+		`SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = 'ca.issue' AND status <> 'delivered'`, h.tenant).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 {
+		t.Fatalf("%d first-issuance commands are still pending after the hand-off to the host agent", pending)
+	}
+	var queued int
+	if err := h.store.SystemPool().QueryRow(ctx,
+		`SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = $2 AND required_agent_id::text = $3`,
+		h.tenant, agentJobKindEndpointRenew, agent.ID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 {
+		t.Fatalf("%d host renewal jobs queued, want the one first issuance", queued)
+	}
+}
+
+func queueFirstHostIssuance(t *testing.T, h *servedHarness, agentID string) string {
+	t.Helper()
+	ctx := t.Context()
 	owner, err := h.srv.orch.CreateOwner(ctx, h.tenant, string(store.OwnerTeam), "Web Team", "web@example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	targetConfig, err := json.Marshal(map[string]string{
 		"cert_path": "/etc/nginx/tls/web.crt", "key_path": "/etc/nginx/tls/web.key",
-		"executor": "agent", "required_agent_id": agent.ID,
+		"executor": "agent", "required_agent_id": agentID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -55,22 +80,5 @@ func TestServedHostFirstIssuanceCompletesInATenantWithNoCertificatesYet(t *testi
 	if err := h.srv.Drain(ctx); err != nil {
 		t.Fatalf("drain: %v", err)
 	}
-
-	var pending int
-	if err := h.store.SystemPool().QueryRow(ctx,
-		`SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = 'ca.issue' AND status <> 'delivered'`, h.tenant).Scan(&pending); err != nil {
-		t.Fatal(err)
-	}
-	if pending != 0 {
-		t.Fatalf("%d first-issuance commands are still pending after the hand-off to the host agent", pending)
-	}
-	var queued int
-	if err := h.store.SystemPool().QueryRow(ctx,
-		`SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = $2 AND required_agent_id::text = $3`,
-		h.tenant, agentJobKindEndpointRenew, agent.ID).Scan(&queued); err != nil {
-		t.Fatal(err)
-	}
-	if queued != 1 {
-		t.Fatalf("%d host renewal jobs queued, want the one first issuance", queued)
-	}
+	return ident.ID
 }

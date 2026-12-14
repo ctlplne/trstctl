@@ -71,6 +71,10 @@ func transitionReadback(id, to, eventType string, sideEffect bool) []string {
 		"Read /api/v1/identities/" + id + " and confirm status is " + to + ".",
 		"Find the immutable " + eventType + " audit event for this identity.",
 	}
+	if to == "issued" && sideEffect {
+		out[0] = "After signing, read /api/v1/identities/" + id + " and confirm status is issued or has advanced to deployment. The initial response only confirms acceptance."
+		out = append(out, "Use the original request key at /api/v1/identities/"+id+"/issuance-result. Check the issuer before retrying a failed or unconfirmed request.")
+	}
 	if sideEffect {
 		out = append(out, "Follow the matching delivery or rotation receipt; accepted lifecycle state is not the same as completed external delivery.")
 	}
@@ -396,7 +400,7 @@ func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id str
 	if !found {
 		return "No active certificate is available for this identity. Check the issuance result and any pending agent work before deploying.", nil
 	}
-	_, info, err := retainedPublicCertificate(&cert)
+	_, info, err := cert.RetainedPublicCertificate()
 	if err != nil {
 		return "The stored certificate could not be verified. Check the recorded issuance result before deploying.", nil
 	}

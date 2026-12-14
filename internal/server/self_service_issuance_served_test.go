@@ -208,12 +208,13 @@ func TestServedSelfServiceIssuancePortalCAPISS11(t *testing.T) {
 	if err := json.Unmarshal(body, &issued); err != nil {
 		t.Fatalf("decode issued identity: %v body=%s", err, body)
 	}
-	if issued.Status != "issued" {
-		t.Fatalf("issued response status = %q, want issued", issued.Status)
+	if issued.Status != "issuing" {
+		t.Fatalf("accepted request status = %q, want issuing before the worker signs", issued.Status)
 	}
 	if err := h.srv.Drain(t.Context()); err != nil {
 		t.Fatalf("drain self-service issuance outbox: %v", err)
 	}
+	assertServedIssuanceStatus(t, h, identity.ID, "issued")
 
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/certificates", issuer, nil)
 	if status != http.StatusOK {

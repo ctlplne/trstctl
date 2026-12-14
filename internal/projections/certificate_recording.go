@@ -124,7 +124,7 @@ func CertificateRecordingMaterial(e events.Event) (store.Certificate, bool, erro
 		}
 		return store.Certificate{
 			Fingerprint: p.Fingerprint, ReplacesID: p.ReplacesID, Source: p.Source, ObservationOnly: p.ObservationOnly,
-			Serial:    p.Serial,
+			Serial: p.Serial, EnrollmentProtocol: p.EnrollmentProtocol,
 			NotBefore: p.NotBefore, NotAfter: p.NotAfter, ValidityAnchor: p.ValidityAnchor,
 			CertificateDER: p.CertificateDER, CertificatePEM: p.CertificatePEM,
 			IssuanceIdempotencyKey: p.IssuanceIdempotencyKey, IssuanceRequestBinding: p.IssuanceRequestBinding,
@@ -314,12 +314,30 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 		return err
 	}
 	issued := material.Source == "issued" && len(material.CertificateDER) > 0 && len(material.CertificatePEM) > 0 &&
-		((e.Type == EventCertificateRecorded && strings.HasPrefix(material.IssuanceIdempotencyKey, "issue:transition:")) ||
+		((e.Type == EventCertificateRecorded && (strings.HasPrefix(material.IssuanceIdempotencyKey, "issue:transition:") ||
+			agentSigningReceipt(e, material))) ||
 			(e.Type == EventCAIssuedCertificate && schemaVersionOf(e) == CASecretInventorySchemaVersion) ||
 			e.Type == EventCACertificateInventoryRecovered ||
 			(e.Type == EventCAEndEntityIssued && (schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion ||
 				caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)))))
 	return p.store.ApplyCertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint, e.ID, e.Sequence, issued)
+}
+
+// An inventory observation alone cannot attest to signing. An agent result
+// must carry the tenant's job key and the exact event recorded by the signer path.
+func agentSigningReceipt(e events.Event, material store.Certificate) bool {
+	if material.ObservationOnly || material.EnrollmentProtocol != "agent" {
+		return false
+	}
+	if _, ok := store.AgentCSRJobID(e.TenantID, material.IssuanceIdempotencyKey); !ok {
+		return false
+	}
+	return e.ID == LifecycleCertificateEventID(e.TenantID, material.Fingerprint, material.IssuanceIdempotencyKey)
+}
+
+// LifecycleCertificateEventID is shared by command creation and receipt verification.
+func LifecycleCertificateEventID(tenantID, fingerprint, key string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("lifecycle-certificate-event\x00"+tenantID+"\x00"+fingerprint+"\x00"+key)).String()
 }
 
 // These events read or lock other rows before changing certificates. Admit the

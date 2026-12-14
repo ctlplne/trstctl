@@ -20,6 +20,15 @@ function client() {
   };
 }
 describe("first certificate attempt", () => {
+  it("treats issuing as a queued request and preserves the result lookup key", async () => {
+    const attempt = newFirstCertificateAttempt(input, principal);
+    const c = client();
+    c.transitionIdentity.mockResolvedValue({ id: "identity-1", status: "issuing" } as Awaited<ReturnType<typeof api.transitionIdentity>>);
+    const accepted = await submitFirstCertificateAttempt(attempt, principal, () => {}, c);
+    expect(accepted).toEqual({ state: "accepted", identityId: "identity-1", requestKey: attempt.issueKey });
+    expect(c.transitionIdentity).toHaveBeenCalledTimes(1);
+  });
+
   it("requires a public CSR and freezes the exact attempt", () => {
     expect(() => newFirstCertificateAttempt({ ...input, subjectCSRPEM: "" }, principal)).toThrow();
     expect(() => newFirstCertificateAttempt({ ...input, subjectCSRPEM: input.subjectCSRPEM + "\n-----BEGIN PRIVATE KEY-----" }, principal)).toThrow();

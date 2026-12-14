@@ -8610,6 +8610,7 @@ Identity = TypedDict(
         'created_at': str,
         'id': str,
         'inventory_state': str,
+        'issuance_failure_code': str,
         'issuer_id': str,
         'kind': str,
         'name': str,

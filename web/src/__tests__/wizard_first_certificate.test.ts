@@ -227,6 +227,10 @@ describe("first-certificate client custody and exact attempt", () => {
     expect(() => checkWizardPublicResult({ ...result("pending"), delivery: failedDelivery }, saved)).toThrow("public_result_invalid");
     expect(() => checkWizardPublicResult({ ...result("pending"), state: "failed" }, saved)).toThrow("public_result_invalid");
     expect(() => checkWizardPublicResult({ ...result("pending"), state: "unavailable", delivery: failedDelivery }, saved)).toThrow("public_result_invalid");
+    const noLeaf = { ...result("pending"), state: "unavailable" as const, delivery: { status: "delivered" as const, attempts: 1 } };
+    expect(checkWizardPublicResult(noLeaf, saved)).toEqual(noLeaf);
+    expect(() => checkWizardPublicResult({ ...noLeaf, state: "pending" }, saved)).toThrow("public_result_invalid");
+    expect(() => checkWizardPublicResult({ ...noLeaf, delivery: { status: "processing", attempts: 1 } }, saved)).toThrow("public_result_invalid");
     expect(() => checkWizardPublicResult({ ...result(), delivery: { ...failedDelivery, attempts: -1 } }, saved)).toThrow("public_result_invalid");
     const recorded = { ...result(), delivery: failedDelivery };
     expect(checkWizardPublicResult(recorded, saved)).toEqual(recorded);

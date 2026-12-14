@@ -15,8 +15,10 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // TestServedOwnershipDepthRoundTripsAUD44 starts at the assembled HTTP surface.
@@ -71,6 +73,9 @@ func TestServedOwnershipDepthRoundTripsAUD44(t *testing.T) {
 func TestServedOwnershipReadinessEnforcementAUD44(t *testing.T) {
 	const cadence = time.Second
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		// This journey registers a neighboring tenant before the deployment
+		// races. Assign only the test issuer's tenant its fixture domain.
+		d.TenantDNSNamespaces = tenantnames.Grants{servedTestTenant: {"example.test"}}
 		d.OwnershipAttestationCadence = cadence
 	})
 	ctx := context.Background()
@@ -306,6 +311,26 @@ func aud44CreateIssuedIdentity(t *testing.T, h *servedHarness, token, ownerID, s
 	status, body := aud44Transition(t, h, token, id, stem+"-issue", "issued")
 	if status != http.StatusOK {
 		t.Fatalf("issue %s = %d: %s", stem, status, body)
+	}
+	// Exercise the ownership gate with real deployable material. Draining
+	// notifications here would consume the evidence checked by the caller.
+	var signingErr error
+	done, err := h.srv.outbox.DispatchOneScoped(t.Context(), orchestrator.HandlerFunc(func(ctx context.Context, m orchestrator.Message) error {
+		if m.TenantID != h.tenant || m.IdempotencyKey != "transition:"+stem+"-issue" {
+			t.Error("ownership fixture received a different signing command")
+		}
+		signingErr = h.srv.obHandler.Deliver(ctx, m)
+		return signingErr
+	}), orchestrator.DestinationScope{IncludePrefixes: []string{"ca.issue"}})
+	if err != nil || !done || signingErr != nil {
+		t.Fatalf("sign %s: dispatched=%t err=%v signing=%v", stem, done, err, signingErr)
+	}
+	result, err := h.store.GetIdentityIssuanceResult(t.Context(), h.tenant, id, stem+"-issue")
+	if err != nil || result.Certificate == nil {
+		t.Fatalf("no certificate recorded for %s: %v", stem, err)
+	}
+	if _, _, err := result.Certificate.RetainedPublicCertificate(); err != nil {
+		t.Fatalf("public certificate for %s: %v", stem, err)
 	}
 	return id
 }

@@ -21662,10 +21662,12 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
-             * @description issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification).
+             * @description issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification).
              * @enum {string}
              */
-            inventory_state?: "requested" | "issued" | "delivered" | "served" | "revoked" | "retired";
+            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "served" | "revoked" | "retired";
+            /** @description Safe local failure category for issuance_failed. Check the selected issuer and the original issuance result before recovery. */
+            issuance_failure_code?: string;
             /** Format: uuid */
             issuer_id?: string;
             /** @enum {string} */
@@ -21686,6 +21688,7 @@ export interface components {
                 job_id: number;
             };
             renewal_paused?: components["schemas"]["IdentityRenewalPause"][];
+            /** @description An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed. */
             status: string;
             /** Format: uuid */
             tenant_id?: string;
@@ -21826,7 +21829,7 @@ export interface components {
             };
             identity: components["schemas"]["Identity"];
             /** @enum {string} */
-            inventory_state: "requested" | "issued" | "delivered" | "served" | "revoked" | "retired";
+            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "served" | "revoked" | "retired";
             issuer: {
                 certificate_issuer?: string;
                 id?: string;
@@ -21901,7 +21904,7 @@ export interface components {
             read_at: string;
             receipt?: components["schemas"]["ConnectorDelivery"];
         };
-        /** @description Exact accepted issuance and its recorded public certificate. Failed means the original receiver command exhausted delivery and will not retry automatically; it does not prove no upstream certificate was signed. Unavailable means neither a recorded leaf nor its delivery bookkeeping is retained. Canceled means the original command was stopped after revocation or retirement; no more attempts may run and it cannot be retried. Pending also covers delivery handed to an asynchronous host agent. A recorded certificate takes precedence over receiver status; it is not proof of deployment or listener verification. Reads never retry issuance. */
+        /** @description Exact accepted issuance and its recorded public certificate. Failed means the worker exhausted automatic attempts. Check the issuer before retrying. Unavailable means no recorded leaf and either missing delivery evidence or a completed worker without a signing result. Cancelled means the job stopped after revocation or retirement and cannot be retried. Pending includes the exact agent job for a host-generated key. A recorded certificate takes precedence over worker status. Verify delivery and the live listener separately. Reads never retry issuance. */
         IdentityIssuanceResult: {
             certificate?: components["schemas"]["Certificate"];
             certificate_pem?: string;

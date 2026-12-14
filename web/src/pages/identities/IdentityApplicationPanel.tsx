@@ -13,6 +13,9 @@ import { ApplicationBackends } from "./ApplicationBackends";
 import { ApplicationBill } from "./ApplicationBill";
 
 const stateCopy = {
+  issuing: "identities.application.state.issuing",
+  issuance_failed: "identities.application.state.failed",
+  issuance_unconfirmed: "identities.application.state.unconfirmed",
   requested: "identities.application.state.requested",
   issued: "identities.application.state.issued",
   delivered: "identities.application.state.delivered",
@@ -169,6 +172,11 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
         <span className="ms-2 text-muted-foreground">{t(stateCopy[view.inventory_state])}</span>
       </p>
       <dl className="grid gap-3 sm:grid-cols-2">
+        {view.identity.issuance_failure_code && (
+          <Fact label={t("identities.issuance.failureCode")}>
+            <code className="break-all">{view.identity.issuance_failure_code}</code>
+          </Fact>
+        )}
         <Fact label={t("identities.application.owner")}>
           {owner ? t("identities.application.ownerDetail", { name: owner.name, kind: owner.kind }) : t("identities.application.noOwner")}
         </Fact>

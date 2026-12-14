@@ -70,7 +70,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 				if err != nil {
 					return 0, nil, err
 				}
-				return http.StatusOK, toIdentityResponse(updated), nil
+				return acceptedTransitionResponse(updated, state)
 			}
 		}
 		return 0, nil, &orchestrator.TransitionError{IdentityID: id, From: orchestrator.State(identity.Status), To: state}
@@ -270,5 +270,23 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			Containment: toConnectorDeliveryResponse(containmentReceipt),
 		}, nil
 	}
+	return acceptedTransitionResponse(updated, state)
+}
+
+// A replay of acceptance is a receipt for the original request. Fetch the
+// identity or the exact issuance result to learn how the worker finished.
+func acceptedTransitionResponse(updated store.Identity, state orchestrator.State) (int, any, error) {
+	if state == orchestrator.StateIssued {
+		return http.StatusOK, acceptedIssuanceResponse(updated), nil
+	}
 	return http.StatusOK, toIdentityResponse(updated), nil
+}
+
+func acceptedIssuanceResponse(updated store.Identity) identityResponse {
+	response := toIdentityResponse(updated)
+	if updated.NeedsIssuanceEvidence() {
+		response.Status = store.IdentityIssuing
+		response.InventoryState = store.IdentityIssuing
+	}
+	return response
 }

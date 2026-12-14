@@ -330,8 +330,8 @@ export function checkWizardPublicResult(raw: WizardPublicResult, attempt: Wizard
     if (
       (raw.state === "failed" && delivery?.status !== "failed") ||
       (raw.state === "cancelled" && delivery?.status !== "cancelled") ||
-      (raw.state === "pending" && (delivery?.status === "failed" || delivery?.status === "cancelled")) ||
-      (raw.state === "unavailable" && delivery !== undefined)
+      (raw.state === "pending" && delivery !== undefined && delivery.status !== "pending" && delivery.status !== "processing") ||
+      (raw.state === "unavailable" && delivery !== undefined && delivery.status !== "delivered")
     )
       throw new Error("public_result_invalid");
     return raw;

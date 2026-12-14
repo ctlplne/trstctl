@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package store
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// These read states describe fulfillment. The immutable identity.issued
+// transition accepts a request and queues work. Its historical name is also
+// used to replay approvals and must never serve as a signing receipt.
+const (
+	IdentityIssuing             = "issuing"
+	IdentityIssuanceFailed      = "issuance_failed"
+	IdentityIssuanceUnconfirmed = "issuance_unconfirmed"
+)
+
+// IdentityIssuanceState reports the signed result separately from the
+// lifecycle event. FailureCode is a closed local category, never provider text.
+type IdentityIssuanceState struct {
+	Status      string
+	FailureCode string
+}
+
+func issuanceFailureCode(reason string, agent bool) string {
+	switch reason {
+	case "certificate_profile_validity_refused", "external_ca_dns01_unconfigured",
+		"external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed",
+		"external_ca_protocol_failed", "external_ca_provider_failed", "external_ca_record_failed",
+		"external_ca_result_encode_failed", "external_ca_idempotency_failed", "external_ca_result_decode_failed",
+		"external_ca_observation_failed", "external_delivery_timeout", "external_delivery_canceled",
+		"explicit_recovery_attempt_exhausted":
+		return reason
+	}
+	if agent {
+		return "agent_issuance_failed"
+	}
+	return "issuance_attempts_exhausted"
+}
+
+// NeedsIssuanceEvidence distinguishes certificate requests from other identity kinds.
+func (it Identity) NeedsIssuanceEvidence() bool {
+	return it.Status == "issued" && (it.Kind == KindX509Certificate || it.Kind == "x509")
+}
+
+// IdentityIssuanceStates reads the exact requests and their certificates in
+// the same snapshot. The caller passes only X.509 identities on the issued
+// edge. No provider error, receiver payload or request key leaves this read.
+func (s *Store) IdentityIssuanceStates(ctx context.Context, tenantID string, ids []string) (map[string]IdentityIssuanceState, error) {
+	states := make(map[string]IdentityIssuanceState, len(ids))
+	if len(ids) == 0 {
+		return states, nil
+	}
+	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return issuanceStatesTx(ctx, tx, tenantID, ids, states)
+	})
+	return states, err
+}
+
+func issuanceStatesTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string, states map[string]IdentityIssuanceState) error {
+	for _, id := range ids {
+		states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
+	}
+	// An agent handoff completes the CA command before the host creates its
+	// key. Follow the exact child job, including its tenant and identity.
+	rows, err := tx.Query(ctx, `
+        SELECT t.identity_id::text,t.idempotency_key,coalesce(h.status,j.status,''),coalesce(h.id,0),
+               coalesce(case when h.id is null then j.last_error else h.last_error end,'')
+        FROM identity_transitions t
+        LEFT JOIN outbox j ON j.tenant_id=t.tenant_id AND j.destination='ca.issue'
+          AND j.idempotency_key='transition:'||t.idempotency_key
+          AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'=t.identity_id::text
+          AND convert_from(j.payload,'UTF8')::jsonb->>'to'='issued'
+        LEFT JOIN outbox h ON h.tenant_id=t.tenant_id AND h.destination='endpoint.renew'
+          AND h.idempotency_key='host-issue:issue:transition:'||t.idempotency_key
+          AND h.required_agent_role IN ('host','network')
+          AND convert_from(h.payload,'UTF8')::jsonb->>'identity_id'=t.identity_id::text
+        WHERE t.tenant_id=$1 AND t.identity_id=ANY($2::uuid[])
+          AND t.event_type='identity.issued' AND t.from_state='requested'
+          AND t.to_state='issued' AND t.idempotency_key<>''`, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	keys := map[string]string{}
+	hosts := map[int64]string{}
+	ambiguous := map[string]bool{}
+	seen := map[string]bool{}
+	var requests []string
+	var jobs []int64
+	for rows.Next() {
+		var id, key, status, reason string
+		var job int64
+		if err := rows.Scan(&id, &key, &status, &job, &reason); err != nil {
+			rows.Close()
+			return err
+		}
+		if seen[id] {
+			ambiguous[id] = true
+			continue
+		}
+		seen[id] = true
+		switch status {
+		case "pending", "processing":
+			states[id] = IdentityIssuanceState{Status: IdentityIssuing}
+		case "failed":
+			states[id] = IdentityIssuanceState{Status: IdentityIssuanceFailed, FailureCode: issuanceFailureCode(reason, job != 0)}
+		}
+		key = "issue:transition:" + key
+		if other, ok := keys[key]; ok {
+			ambiguous[id], ambiguous[other] = true, true
+		}
+		keys[key] = id
+		requests = append(requests, key)
+		if job != 0 {
+			hosts[job] = id
+			jobs = append(jobs, job)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// Read a bounded page of public results in one query. No owner, name,
+	// timestamp or most-recent sibling certificate can stand in for the key.
+	raw, refs := agentCSRJobsKeyArgs(tenantID, jobs)
+	rows, err = tx.Query(ctx, `SELECT issuance_idempotency_key,issuance_event_id,certificate_der,certificate_pem,fingerprint,serial
+        FROM certificates WHERE tenant_id=$1 AND issuance_idempotency_key<>''
+        AND (issuance_idempotency_key=ANY($2::text[]) OR
+          (cardinality($3::text[])>0 AND issuance_idempotency_key LIKE 'agentcsr:%' AND
+           (split_part(issuance_idempotency_key,':',2)=ANY($3::text[]) OR
+             (split_part(issuance_idempotency_key,':',2)='v2' AND split_part(issuance_idempotency_key,':',3)=ANY($4::text[])))))`,
+		tenantID, requests, raw, refs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	material := map[string]bool{}
+	for rows.Next() {
+		var c Certificate
+		if err := rows.Scan(&c.IssuanceIdempotencyKey, &c.IssuanceEventID, &c.CertificateDER, &c.CertificatePEM, &c.Fingerprint, &c.Serial); err != nil {
+			return err
+		}
+		id := keys[c.IssuanceIdempotencyKey]
+		if job, ok := AgentCSRJobID(tenantID, c.IssuanceIdempotencyKey); ok {
+			id = hosts[job]
+		}
+		if id == "" {
+			continue
+		}
+		if material[id] {
+			ambiguous[id] = true
+			continue
+		}
+		material[id] = true
+		// Public material takes precedence over a late delivery failure.
+		if _, _, err := c.RetainedPublicCertificate(); err == nil {
+			states[id] = IdentityIssuanceState{Status: "issued"}
+		} else {
+			states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
+		}
+	}
+	for id := range ambiguous {
+		states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
+	}
+	return rows.Err()
+}

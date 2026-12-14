@@ -207,9 +207,12 @@ describe("first-leaf wizard result admission", () => {
     );
     mount();
     const user = await fill();
-    const expected =
-      state === "cancelled" ? /Cancelled/ : state === "failed" ? /exhausted its retries/ : /original delivery record and public certificate are unavailable/;
+    const expected = state === "cancelled" ? /Cancelled/ : state === "failed" ? /exhausted its retries/ : /The public certificate is unavailable/;
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+    if (state === "unavailable") {
+      expect(screen.getByRole("alert")).toHaveTextContent(/original delivery record is missing or the worker finished without recording a certificate/);
+      expect(screen.getByRole("alert")).toHaveTextContent(/could issue a duplicate certificate/);
+    }
     if (state === "cancelled") {
       expect(screen.getByText("The identity was revoked; this issuance cannot be retried.")).toBeInTheDocument();
       expect(screen.queryByText(/This request is locked for retry/)).not.toBeInTheDocument();

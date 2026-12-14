@@ -774,9 +774,9 @@ not this file.
 | `internal/server/jira_csv_annotation_served_test.go:23` | fabricated fixture credential (CWE-798) |
 | `internal/server/jira_csv_annotation_served_test.go:38` | a credential reference to a fabricated fixture (CWE-798) |
 | `internal/server/journey_delivery_served_test.go:36` | fabricated test-only credential (CWE-798) |
-| `internal/server/journey_delivery_served_test.go:560` | fabricated test-only credential (CWE-798) |
-| `internal/server/journey_delivery_served_test.go:735` | fabricated test-only credential (CWE-798) |
-| `internal/server/journey_delivery_served_test.go:960` | fabricated test-only credential (CWE-798) |
+| `internal/server/journey_delivery_served_test.go:565` | fabricated test-only credential (CWE-798) |
+| `internal/server/journey_delivery_served_test.go:740` | fabricated test-only credential (CWE-798) |
+| `internal/server/journey_delivery_served_test.go:965` | fabricated test-only credential (CWE-798) |
 | `internal/server/key_vault_disable_served_test.go:81` | test-only environment variable names, no credential values (CWE-798) |
 | `internal/server/leaked_credential_correlation_served_test.go:107` | a credential reference to a fabricated fixture (CWE-798) |
 | `internal/server/listener_sessions_report_served_test.go:29` | fabricated test-only credential (CWE-798) |

@@ -32143,15 +32143,22 @@
             "type": "string"
           },
           "inventory_state": {
-            "description": "issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification).",
+            "description": "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification).",
             "enum": [
               "requested",
+              "issuing",
+              "issuance_failed",
+              "issuance_unconfirmed",
               "issued",
               "delivered",
               "served",
               "revoked",
               "retired"
             ],
+            "type": "string"
+          },
+          "issuance_failure_code": {
+            "description": "Safe local failure category for issuance_failed. Check the selected issuer and the original issuance result before recovery.",
             "type": "string"
           },
           "issuer_id": {
@@ -32213,6 +32220,7 @@
             "type": "array"
           },
           "status": {
+            "description": "An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed.",
             "type": "string"
           },
           "tenant_id": {
@@ -32676,6 +32684,9 @@
           "inventory_state": {
             "enum": [
               "requested",
+              "issuing",
+              "issuance_failed",
+              "issuance_unconfirmed",
               "issued",
               "delivered",
               "served",
@@ -32970,7 +32981,7 @@
         "type": "object"
       },
       "IdentityIssuanceResult": {
-        "description": "Exact accepted issuance and its recorded public certificate. Failed means the original receiver command exhausted delivery and will not retry automatically; it does not prove no upstream certificate was signed. Unavailable means neither a recorded leaf nor its delivery bookkeeping is retained. Canceled means the original command was stopped after revocation or retirement; no more attempts may run and it cannot be retried. Pending also covers delivery handed to an asynchronous host agent. A recorded certificate takes precedence over receiver status; it is not proof of deployment or listener verification. Reads never retry issuance.",
+        "description": "Exact accepted issuance and its recorded public certificate. Failed means the worker exhausted automatic attempts. Check the issuer before retrying. Unavailable means no recorded leaf and either missing delivery evidence or a completed worker without a signing result. Cancelled means the job stopped after revocation or retirement and cannot be retried. Pending includes the exact agent job for a host-generated key. A recorded certificate takes precedence over worker status. Verify delivery and the live listener separately. Reads never retry issuance.",
         "properties": {
           "certificate": {
             "$ref": "#/components/schemas/Certificate"

@@ -1808,7 +1808,7 @@ func (o *Orchestrator) recordCertificateCommand(ctx context.Context, tenantID st
 		}
 		command := tenantUUID.String() + "\x00" + in.Fingerprint + "\x00" + in.IssuanceIdempotencyKey
 		id = uuid.NewSHA1(uuid.NameSpaceOID, []byte("lifecycle-certificate-row\x00"+command)).String()
-		eventID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("lifecycle-certificate-event\x00"+command)).String()
+		eventID = projections.LifecycleCertificateEventID(tenantUUID.String(), in.Fingerprint, in.IssuanceIdempotencyKey)
 	}
 	material := certificateRecordedPayload(id, in, nil, nil)
 	material.ReplacesID = replacesID

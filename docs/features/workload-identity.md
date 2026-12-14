@@ -888,11 +888,18 @@ makes no lifecycle change, and requires a fresh preview. A matching
 `Idempotency-Key` still returns the original result instead of applying the action
 twice.
 
-After execution, the console checks that the returned identity reached the requested
-state, reloads the inventory and evidence panels, and only then says **Verified**.
-For transitions with an asynchronous effect, “state accepted” is deliberately not
-presented as “deployment finished”: the plan tells the operator to follow the
-matching delivery or rotation receipt. Revocation uses the backend's closed RFC 5280
+For first X.509 issuance, the transition still asks for `issued`. Acceptance
+returns `issuing`. Repeating that command with the same idempotency key returns
+the original acceptance. To check the outcome, use **Identities** or
+`GET /api/v1/identities/{id}/issuance-result?request_key={original-key}`.
+An authorized reader can retrieve the signed public chain after the host
+agent signs its request. The private key stays on the host.
+
+For `issuance_failed` or `issuance_unconfirmed`, inspect the original request
+and check the selected issuer before retrying. A missing local result alone
+cannot establish whether the issuer signed a certificate. Follow the matching
+delivery or rotation receipt and verify the listener separately.
+Revocation uses the backend's closed RFC 5280
 reason set instead of accepting free text that the API would reject. Revoke and
 retire also retain typed-name confirmation and served credential-graph blast radius.
 

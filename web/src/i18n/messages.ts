@@ -3876,8 +3876,8 @@ export const messages = {
   },
   "wizard.firstLeaf.unavailable": {
     defaultMessage:
-      "The original delivery record and public certificate are unavailable. Keep this request key and ask an administrator to reconcile the request before recovery. Starting a new request could issue a duplicate certificate.",
-    description: "First-certificate wizard: missing retained delivery evidence",
+      "The public certificate is unavailable. The original delivery record is missing or the worker finished without recording a certificate. Keep this request key and check with the issuer before recovery. Starting a new request could issue a duplicate certificate.",
+    description: "First-certificate wizard: missing signing evidence after an accepted request",
   },
   "wizard.firstLeaf.readFailed": {
     defaultMessage:
@@ -40912,6 +40912,27 @@ export const messages = {
   "identities.application.state.requested": {
     defaultMessage: "No certificate has been issued yet.",
     description: "Application view of one certificate in identity detail.",
+  },
+  "identities.issuance.issuing": { defaultMessage: "Issuing", description: "The request is queued or with the signing worker or agent." },
+  "identities.issuance.failed": { defaultMessage: "Issuance failed", description: "The worker stopped before a public certificate was recorded." },
+  "identities.issuance.unconfirmed": { defaultMessage: "Issuance unconfirmed", description: "The retained evidence is missing or inconsistent." },
+  "identities.issuance.accepted": {
+    defaultMessage: "Request accepted for {name}. Check the issuance result before deploying.",
+    description: "An accepted request can still fail before signing.",
+  },
+  "identities.issuance.failureCode": { defaultMessage: "Reason code", description: "Safe failure category recorded by the service." },
+  "identities.application.state.issuing": {
+    defaultMessage: "Signing is pending. Wait for the certificate authority or agent to finish before deploying.",
+    description: "Inventory state while the signing job or agent job is pending.",
+  },
+  "identities.application.state.failed": {
+    defaultMessage:
+      "The worker stopped before recording a certificate. Check the issuer and the original issuance result. Retry only if recovery is available.",
+    description: "Failed issuance with no signed result.",
+  },
+  "identities.application.state.unconfirmed": {
+    defaultMessage: "The certificate could not be confirmed. Check the original request with the issuer before submitting another one.",
+    description: "Prevent duplicate requests when evidence is incomplete.",
   },
   "identities.application.state.issued": {
     defaultMessage: "Issued, but no completed delivery carries the active certificate yet.",

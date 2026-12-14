@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
 
 // IdentityIssuanceResult is a read of the exact accepted transition and its
@@ -27,6 +29,7 @@ type IdentityIssuanceResult struct {
 type IdentityIssuanceDelivery struct {
 	Status   string
 	Attempts int
+	Agent    bool
 }
 
 // GetIdentityIssuanceResult never signs, drains work or replays the global log.
@@ -96,12 +99,40 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 			}
 			result.Delivery = &delivery
 		}
+		// ca.issue may only have handed a request to a host. Its own
+		// acknowledgement does not tell us whether the host CSR was signed.
+		// Match the immutable command's child key and the same identity.
+		var hostJob int64
+		var hostDelivery IdentityIssuanceDelivery
+		err = tx.QueryRow(ctx, `SELECT id,status,attempts,count(*) OVER () FROM outbox
+			WHERE tenant_id=$1 AND idempotency_key=$2 AND destination='endpoint.renew'
+			  AND required_agent_role IN ('host','network')
+			  AND convert_from(payload,'UTF8')::jsonb->>'identity_id'=$3::text LIMIT 2`,
+			tenantID, "host-issue:issue:transition:"+requestKey, identityID).Scan(&hostJob, &hostDelivery.Status, &hostDelivery.Attempts, &matches)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			if matches != 1 || hostJob <= 0 || hostDelivery.Attempts < 0 {
+				return ErrIdempotencyConflict
+			}
+			hostDelivery.Agent = true
+			result.Delivery = &hostDelivery
+		}
 		// Read the certificate after delivery bookkeeping. A receiver that
 		// records its public result before failing must still expose that leaf.
+		var legacy string
+		var ref *string
+		if hostJob != 0 {
+			legacy, ref = agentCSRJobKeyArgs(tenantID, hostJob)
+		}
 		rows, err = tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
-			WHERE tenant_id = $1 AND issuance_idempotency_key = $2 AND issuance_idempotency_key <> ''
-			ORDER BY id LIMIT 2`,
-			tenantID, "issue:transition:"+requestKey)
+			WHERE tenant_id = $1 AND issuance_idempotency_key <> ''
+			  AND (issuance_idempotency_key = $2 OR
+			    ($3::text <> '' AND issuance_idempotency_key LIKE 'agentcsr:%' AND
+			      (split_part(issuance_idempotency_key,':',2)=$3 OR
+			        (split_part(issuance_idempotency_key,':',2)='v2' AND split_part(issuance_idempotency_key,':',3)=$4))))
+			ORDER BY id LIMIT 2`, tenantID, "issue:transition:"+requestKey, legacy, ref)
 		if err != nil {
 			return err
 		}
@@ -114,9 +145,31 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 			if err := scanCertificate(rows, &cert); err != nil {
 				return err
 			}
+			if cert.IssuanceIdempotencyKey != "issue:transition:"+requestKey {
+				if job, ok := AgentCSRJobID(tenantID, cert.IssuanceIdempotencyKey); !ok || job != hostJob {
+					return ErrIdempotencyConflict
+				}
+			}
 			result.Certificate = &cert
 		}
 		return rows.Err()
 	})
 	return result, err
+}
+
+// RetainedPublicCertificate makes retrieval and deployment agree on the exact public leaf. Retrieval
+// remains available for audit even after a certificate expires or is revoked.
+func (cert *Certificate) RetainedPublicCertificate() ([]byte, certinfo.Info, error) {
+	if cert.IssuanceEventID == "" || len(cert.CertificateDER) == 0 || len(cert.CertificatePEM) == 0 {
+		return nil, certinfo.Info{}, errors.New("the exact issuance has no retained public certificate result")
+	}
+	chain, err := certinfo.ParsePublicPEMChain(cert.CertificatePEM, cert.CertificateDER)
+	if err != nil {
+		return nil, certinfo.Info{}, errors.New("the retained public certificate envelope is invalid")
+	}
+	info, err := certinfo.Inspect(cert.CertificateDER)
+	if err != nil || info.SHA256Fingerprint != cert.Fingerprint || info.SerialNumber != cert.Serial {
+		return nil, certinfo.Info{}, errors.New("the retained certificate identity is inconsistent")
+	}
+	return chain, info, nil
 }

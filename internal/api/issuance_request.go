@@ -582,8 +582,12 @@ func (a *API) prepareIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 			}
 			return 0, nil, err
 		}
+		observed, err := a.observedIdentity(ctx, tenantID, identity)
+		if err != nil {
+			return 0, nil, err
+		}
 		return http.StatusOK, issuanceRequestPreparationResponse{
-			Request: a.toIssuanceRequestResponse(request), Identity: toIdentityResponse(identity),
+			Request: a.toIssuanceRequestResponse(request), Identity: observed,
 			CSRPEM:              request.CSRPEM,
 			IssueIdempotencyKey: orchestrator.IssuanceRequestIssueIdempotencyKey(request.ID),
 		}, nil
