@@ -349,14 +349,18 @@ stop_server
 say "control: a corrupted backup must fail the restore"
 CORRUPT="$ROOT/backup-corrupt"
 cp -r "$BACKUP" "$CORRUPT"
-TARGET="$(find "$CORRUPT" -type f -size +64c | sort -rn -t/ -k1 | head -1)"
-[ -n "$TARGET" ] || fail "no backup artifact to corrupt"
+# Damage a known required artifact. A random file might be an optional
+# attachment or the manifest itself, which would exercise a different check.
+TARGET="$CORRUPT/events.jsonl"
+[ -s "$TARGET" ] || fail "missing required event log in the backup copy"
 python3 - "$TARGET" <<'EOF'
 import sys
 path = sys.argv[1]
 with open(path, "r+b") as f:
     f.seek(32)
     chunk = bytearray(f.read(64))
+    if len(chunk) != 64:
+        raise SystemExit("required event log too short for the corruption control")
     for i in range(len(chunk)):
         chunk[i] ^= 0xA5
     f.seek(32)
@@ -367,8 +371,14 @@ start_infra "$C_PG" "$C_NATS"
 C_CFG="$(write_config "$ROOT/c" "$C_PORT" "$C_PG" "$C_NATS")"
 install -m 0600 "$ROOT/a/secrets-kek.bin" "$ROOT/c/secrets-kek.bin"
 if run_bin "$C_CFG" --full-restore-dir "$CORRUPT" --backup-encryption-key-file "$KEYFILE" >"$ROOT/c.log" 2>&1; then
-	tail -20 "$ROOT/c.log" >&2 || true
 	fail "corrupted backup was ACCEPTED by --full-restore-dir"
+else
+	status=$?
+fi
+# A missing prerequisite or a process crash would also exit nonzero. Only
+# accept the same integrity check that examined the intact copy for B.
+if [ "$status" -ne 1 ] || ! grep -Fxq 'trstctl: full restore: full restore artifact set did not verify' "$ROOT/c.log"; then
+	fail "restore exited with status $status without the expected artifact integrity refusal"
 fi
 say "corrupted backup rejected (restore failed closed)"
 

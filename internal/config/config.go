@@ -4109,7 +4109,7 @@ func (c CA) CeremonyApprovalFloor() int {
 // deployment that needs no external services.
 func Default() *Config {
 	return &Config{
-		Server: Server{Addr: ":8443", TLS: TLS{
+		Server: Server{Addr: "127.0.0.1:8443", TLS: TLS{
 			Mode: TLSInternal, InternalStateFile: "data/tls/internal-server.pem", InternalTrustFile: "data/tls/internal-server.crt",
 		}},
 		Postgres: Postgres{Mode: PostgresBundled, DataDir: "data/postgres", Port: 5432},

@@ -127,6 +127,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 		return err
 	}
 
+	if err := checkStartupDestinations(cfg); err != nil {
+		return err
+	}
 	st, stopPG, err := openMigratedStore(ctx, cfg, logger, extraMigrations)
 	if err != nil {
 		return err

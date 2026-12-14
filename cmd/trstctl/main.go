@@ -228,9 +228,9 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.BoolVar(&flags.healthCheck, "health-check", false, "probe the local control plane's /healthz and exit 0/1 (container health check)")
 	fs.BoolVar(&flags.readyCheck, "ready-check", false, "probe the local control plane's /readyz and exit 0/1 (Kubernetes readiness check)")
 	fs.StringVar(&flags.backupPath, "backup", "", "back up the event log using external NATS + PostgreSQL history coordination to FILE, then exit")
-	fs.StringVar(&flags.restorePath, "restore", "", "restore the event log from FILE, rebuild the read model, then exit")
-	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory (event log, independent PostgreSQL state, key/cert manifest), then exit")
-	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory, rebuild projections, import independent PostgreSQL state, then exit")
+	fs.StringVar(&flags.restorePath, "restore", "", "event-only restore is refused because independent PostgreSQL records are required. Use --full-restore-dir with a complete backup")
+	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit")
+	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit")
 	fs.StringVar(&flags.fullBackupUpload, "full-backup-upload", "", "upload the finished full backup set in DIR to the configured object store as backups/<directory name>/ (manifest last; an interrupted upload resumes), then exit")
 	fs.StringVar(&flags.fullBackupDownload, "full-backup-download", "", "download the full backup set NAME from the configured object store into --full-backup-download-dir and re-hash every artifact against its manifest, then exit")
 	fs.StringVar(&flags.fullBackupFetchDir, "full-backup-download-dir", "", "new or empty directory --full-backup-download fills; restore it afterwards with --full-restore-dir")
@@ -240,7 +240,7 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.StringVar(&flags.quarantineReference, "quarantine-reference", "", "change-record identifier stored in the quarantine resolution event")
 	fs.BoolVar(&flags.rebuild, "rebuild", false, "atomically rebuild the read model from the existing event log, then exit (DR recovery)")
 	fs.BoolVar(&flags.migrateStatus, "migrate-status", false, "list pending database migrations (the dry-run plan), then exit")
-	fs.BoolVar(&flags.upgradePreflight, "upgrade-preflight", false, "check an upgrade of the database to this binary without changing anything: what it applies, what blocks it, how to roll it back; exit 1 when not ready")
+	fs.BoolVar(&flags.upgradePreflight, "upgrade-preflight", false, "check an external PostgreSQL upgrade plan without applying changes. Report pending migrations, blockers and rollback options. Exit 1 when the upgrade is blocked")
 	fs.StringVar(&flags.upgradePreflightFmt, "upgrade-preflight-format", "text", "text, or json: the verdict for a pipeline (format "+server.UpgradePreflightFormat+"), with the same exit code")
 	fs.BoolVar(&flags.exportAGIDVerdictKey, "export-agid-verdict-key", false, "create the control plane's sealed AGID verdict key if absent and publish only its public half under the signer key store directory, then exit (deployments that install signer trust before the first start, such as the Compose evaluation stack)")
 	fs.BoolVar(&flags.migrate, "migrate", false, "apply pending database migrations under an advisory lock, then exit")
@@ -285,6 +285,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, err
 	}
 	if flags.backupPath != "" {
+		if err := checkMaintenanceMode(cfg, "--backup"); err != nil {
+			return true, err
+		}
 		var n int
 		var err error
 		withPrivateUmask(func() { n, err = server.RunBackup(ctx, cfg, flags.backupPath) })
@@ -296,6 +299,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, nil
 	}
 	if flags.fullBackupDir != "" {
+		if err := checkMaintenanceMode(cfg, "--full-backup-dir"); err != nil {
+			return true, err
+		}
 		var manifest backup.FullManifest
 		var err error
 		withPrivateUmask(func() { manifest, err = server.RunFullBackup(ctx, cfg, flags.fullBackupDir) })
@@ -308,6 +314,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, nil
 	}
 	if flags.restorePath != "" {
+		if err := checkMaintenanceMode(cfg, "--restore"); err != nil {
+			return true, err
+		}
 		n, err := server.RunRestoreWithMigrations(ctx, cfg, flags.restorePath, extraMigrationSources(), attachEEProjectionOptions)
 		if err != nil {
 			return true, fmt.Errorf("restore: %w", err)
@@ -316,6 +325,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, nil
 	}
 	if flags.fullRestoreDir != "" {
+		if err := checkMaintenanceMode(cfg, "--full-restore-dir"); err != nil {
+			return true, err
+		}
 		summary, err := server.RunFullRestoreWithMigrations(ctx, cfg, flags.fullRestoreDir, extraMigrationSources(), attachEEProjectionOptions)
 		if err != nil {
 			return true, fmt.Errorf("full restore: %w", err)
@@ -349,6 +361,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 	if flags.upgradePreflight {
 		if flags.upgradePreflightFmt != "text" && flags.upgradePreflightFmt != "json" {
 			return true, fmt.Errorf("upgrade-preflight: --upgrade-preflight-format is text or json, not %q", flags.upgradePreflightFmt)
+		}
+		if err := checkMaintenanceMode(cfg, "--upgrade-preflight"); err != nil {
+			return true, err
 		}
 		verdict, err := server.RunUpgradePreflight(ctx, cfg, extraMigrationSources(), time.Now())
 		if err != nil {
@@ -655,6 +670,11 @@ func configSummary(cfg *config.Config) string {
 		fmt.Fprintf(&b, "postgres.data_dir: %s\n", cfg.Postgres.DataDir)
 	}
 	fmt.Fprintf(&b, "nats.mode: %s\n", cfg.NATS.Mode)
+	if cfg.Postgres.Mode == config.PostgresBundled {
+		b.WriteString("The bundled PostgreSQL evaluation cannot run --upgrade-preflight, --backup, --full-backup-dir or the restore commands. Plan external PostgreSQL and external NATS for recoverable deployments.\n")
+	} else if cfg.NATS.Mode == config.NATSEmbedded {
+		b.WriteString("Backup and restore commands require external NATS in addition to external PostgreSQL.\n")
+	}
 	if cfg.NATS.Mode == config.NATSExternal {
 		fmt.Fprintf(&b, "nats.url: %s\n", redactNATSServerList(cfg.NATS.URL))
 	} else {

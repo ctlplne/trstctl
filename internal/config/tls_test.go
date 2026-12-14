@@ -116,6 +116,9 @@ func TestTLSValidateFailFast(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			c := Default()
+			// Keep the original wildcard fixture explicit. A loopback default
+			// must not remove coverage of plaintext on every interface.
+			c.Server.Addr = ":8443"
 			c.Server.TLS = tc.tls
 			err := c.Validate()
 			if err == nil {

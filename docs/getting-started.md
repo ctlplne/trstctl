@@ -277,10 +277,23 @@ is for **evaluation only**.
 After a one-line install, set `BIN="$HOME/.local/share/trstctl/bin"` (or `BIN="$TRSTCTL_INSTALL_DIR/bin"` for a custom directory). If you extracted the verified archive yourself, set `BIN="$PWD"` from its directory.
 If you are building from source, run `make build` in the repository root and
 set `BIN="$PWD/bin"` in that shell. Keep the control plane and signer together.
-Then start from a new directory under your own account.
+Then start from a new directory under your own account. Use a private parent
+directory. Startup checks the configured key directories before opening
+PostgreSQL. If an existing evaluation directory is group-writable, stop the
+service and use `chmod 700 trstctl-eval` from its parent only if you own the
+directory and it is dedicated to this evaluation. Keep shared directories
+unchanged and choose a private location instead.
+
+The bare binary listens on `127.0.0.1:8443` by default. Check the effective
+address with `"$BIN/trstctl" --check-config`. If remote agents previously
+relied on the implicit all-interface listener, set `TRSTCTL_SERVER_ADDR` to
+the intended interface and port before upgrading. Check that the server
+certificate covers the name clients use. Docker Compose sets its own
+container listener and publishes the port on the host's loopback address.
 
 ```bash
-mkdir trstctl-eval && cd trstctl-eval && {
+umask 077
+mkdir -m 700 trstctl-eval && cd trstctl-eval && {
   # Non-Linux evaluation only. This override starts the signer without Linux
   # process hardening, socket peer UID checks or locked key memory.
   if [ "$(uname -s)" != Linux ]; then
@@ -289,6 +302,13 @@ mkdir trstctl-eval && cd trstctl-eval && {
   "$BIN/trstctl"
 }
 ```
+
+**Before you keep important data here**, check the storage modes printed at
+startup. The bundled PostgreSQL and embedded NATS evaluation keeps local state
+across restarts. The production upgrade check, backup and restore commands do
+not support this combination. For a recoverable deployment, start with
+[external storage](install.md#storage-and-recovery) and rehearse restoration
+before onboarding workloads.
 
 Keep the control plane running while you claim the first administrator and issue
 your first certificate in the browser. Trust the public certificate at

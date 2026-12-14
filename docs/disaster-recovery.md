@@ -1,10 +1,16 @@
 # Backup, restore & disaster recovery
 
-trstctl is **event-sourced**: the event log is the source of truth, and the
-relational read model is a pure projection of it. That makes recovery concrete —
-restore the event log, rebuild the read model, and the control plane's state is
-reconstructed. This page covers what to back up, how to restore, the recovery
-objectives, and the DR runbook.
+**Check storage first.** The operator commands `--backup`,
+`--full-backup-dir` and `--full-restore-dir` require external PostgreSQL and
+external NATS. A standalone evaluation with bundled PostgreSQL or embedded NATS
+cannot use these commands. Check `trstctl --check-config` in the running
+deployment's environment and see [storage and recovery](install.md#storage-and-recovery).
+
+trstctl is **event-sourced**. The event log is the source of truth for the
+relational read model. Full recovery also needs independent PostgreSQL state,
+including key history and delivery receipts, plus separately held recovery keys.
+The legacy `--restore` command refuses an event log alone. Use a full backup
+and prove it on a fresh host before relying on it for recovery.
 
 Recovery must use the deployment's ownership-attestation cadence, just as normal
 startup does. Otherwise replay can reject a deployment event that the running

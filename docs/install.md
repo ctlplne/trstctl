@@ -149,6 +149,37 @@ for evaluation. For the browser claim, first certificate and optional CLI token,
 
 Run the standalone server as a non-root user from a writable directory owned by that user. Bundled PostgreSQL refuses to initialize as root. On a restricted network, supply its verified archive before the first start. [Offline archive filenames and checksums](configuration.md#offline-bundled-postgresql)
 
+#### Storage and recovery
+
+Run `trstctl --check-config` with the same working directory, configuration
+file and environment as the service. Read `postgres.mode` and `nats.mode`.
+
+| Storage | Upgrade preflight | Event backup, full backup and full restore |
+| --- | --- | --- |
+| Bundled PostgreSQL with embedded or external NATS | Unavailable | Unavailable |
+| External PostgreSQL with embedded NATS | Available | Unavailable |
+| External PostgreSQL with external NATS | Available | Available with the required recovery configuration |
+
+For recovery, use `--full-backup-dir` and `--full-restore-dir`. The event
+export from `--backup` is useful for inspection. On its own it lacks the
+independent PostgreSQL records that track which keys were active and which
+deliveries reached their destinations. The legacy `--restore` command
+refuses an event-only file in every storage mode.
+
+The one-line standalone evaluation normally uses the first row. The published
+Compose deployment uses separate database and NATS services. Their use of
+the word `external` means that these services run outside the control-plane
+process. Running on one host still leaves a shared failure risk.
+
+The standalone data directory survives a normal restart. Retaining it is
+insufficient proof of recoverability. If you need to keep the data, preserve
+the existing installation and its storage. Changing a connection string
+does not move records. Before relying on upgrades or backups, follow the
+[production installation runbook](runbooks/install.md) and complete a
+[restore drill](runbooks/disaster-recovery-drill.md) using isolated targets.
+
+#### First sign-in
+
 On a fresh install with no identity provider, the first start also registers a
 default organization and issues a one-time setup link for the first administrator.
 The service prints the link when it runs in a terminal, and otherwise writes it

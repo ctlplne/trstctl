@@ -4,6 +4,13 @@ This runbook upgrades the Helm chart and rolls it back when readiness, signer
 health, agent heartbeat, or inventory checks fail. It covers the control-plane
 chart in `deploy/helm/trstctl` and the fleet surfaces that chart exposes.
 
+Use `trstctl --check-config` in the deployment environment first.
+`--upgrade-preflight` requires external PostgreSQL. The bundled PostgreSQL
+evaluation cannot use this procedure. Full backup and restore also need
+external NATS. See [storage and recovery](../install.md#storage-and-recovery)
+before selecting an upgrade path. A command that exits without a verdict has
+not approved the upgrade.
+
 ## Prerequisites
 
 - Save the current release revision: `helm history trstctl -n trstctl`.

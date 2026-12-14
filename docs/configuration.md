@@ -15,7 +15,7 @@ trstctl -check-config
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRSTCTL_SERVER_ADDR` | `:8443` | Address the control plane listens on. |
+| `TRSTCTL_SERVER_ADDR` | `127.0.0.1:8443` | HTTPS listener. The bare binary accepts only local connections by default. Set a specific interface address and port for remote clients. Compose configures its container listener separately. |
 | `TRSTCTL_METRICS_TOKEN_FILE` | empty | File containing one 64-character lowercase hexadecimal scrape token, with no newline. Empty disables `/metrics`; see [observability](observability.md). |
 | `TRSTCTL_SERVER_TLS_MODE` | `internal` | `internal` (self-signed), `file` (operator cert), or `disabled` (plaintext, dev only). |
 | `TRSTCTL_SERVER_TLS_CERT_FILE` | — | Server certificate chain (PEM); **required** when `mode=file`. |
