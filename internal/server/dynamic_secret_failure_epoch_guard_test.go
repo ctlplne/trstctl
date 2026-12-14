@@ -53,6 +53,7 @@ func TestDynamicSecretDispatcherOwnsEpochBoundIssuanceOutcomesAUD108(t *testing.
 		projections.EventDynamicSecretLeaseRevocationFailed,
 		projections.EventDynamicSecretOperationRequested,
 		projections.EventDynamicSecretOperationCompleted,
+		projections.EventDynamicSecretRenewalUnconfirmed,
 	} {
 		if got := dynamicSecretEventSchemaVersion(eventType); got != projections.DynamicSecretEventSchemaVersion {
 			t.Fatalf("%s schema = %d, want epoch-bound v%d", eventType, got, projections.DynamicSecretEventSchemaVersion)

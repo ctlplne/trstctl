@@ -546,9 +546,8 @@ func (p *configuredDynamicProvider) DynamicSecretBindsRole(role, binding string)
 	return configured == binding
 }
 
-// MaximumTTL is the provider credential's hard native-validity bound. The
-// durable lifecycle creates native credentials for this duration, then manages a
-// shorter renewable control-plane lease within it.
+// MaximumTTL bounds the original grant and its renewals. PostgreSQL and
+// dynamic LDAP entries track the current grant in the provider itself.
 func (p *configuredDynamicProvider) MaximumTTL() time.Duration { return p.maxTTL }
 
 func (p *configuredDynamicProvider) Generate(ctx context.Context, req dynsecret.GenerateRequest) (dynsecret.Credential, error) {

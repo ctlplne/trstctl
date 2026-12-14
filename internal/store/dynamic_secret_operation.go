@@ -113,6 +113,9 @@ func (s *Store) ApplyDynamicSecretOperationRequestedTx(ctx context.Context, tx p
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("%w: dynamic-secret idempotency key already binds another command", ErrIdempotencyConflict)
 	}
+	if _, ok := response["postgres_renewal_from"]; ok {
+		return enqueuePostgresRenewalTx(ctx, tx, op)
+	}
 	return nil
 }
 

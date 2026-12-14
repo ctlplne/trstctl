@@ -293,6 +293,7 @@ func TestDynamicSecretLifecycleRejectsZeroCanonicalTimeForEveryTransitionAUD108(
 		EventDynamicSecretLeaseRevocationFailed,
 		EventDynamicSecretOperationRequested,
 		EventDynamicSecretOperationCompleted,
+		EventDynamicSecretRenewalUnconfirmed,
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			_, err := newDynamicSecretLifecycleAuthority().observe(events.Event{

@@ -317,6 +317,11 @@ func (l *durableDynamicSecretLifecycle) Renew(ctx context.Context, leaseID strin
 	if next.After(record.HardExpiresAt) {
 		return dynsecret.Lease{}, fmt.Errorf("%w %s", dynsecret.ErrLeaseHardExpiry, record.HardExpiresAt.Format(time.RFC3339))
 	}
+	if l.postgresLease(record) {
+		key := "legacy-pg-renew:" + leaseID + ":" + next.UTC().Format(time.RFC3339Nano)
+		binding := crypto.SHA256Hex([]byte(key + "\x00" + record.ExpiresAt.UTC().Format(time.RFC3339Nano)))
+		return l.renewBound(ctx, leaseID, extend, key, binding, record.ExpiresAt)
+	}
 	if err := l.refreshNativeExpiry(ctx, record, next); err != nil {
 		return dynsecret.Lease{}, err
 	}
@@ -334,6 +339,10 @@ func (l *durableDynamicSecretLifecycle) Renew(ctx context.Context, leaseID strin
 // stored response freezes the expiry returned by the original call, so a replay
 // after recorder GC does not accidentally return a later renewal's result.
 func (l *durableDynamicSecretLifecycle) RenewBound(ctx context.Context, leaseID string, extend time.Duration, idempotencyKey, requestBinding string) (dynsecret.Lease, error) {
+	return l.renewBound(ctx, leaseID, extend, idempotencyKey, requestBinding, time.Time{})
+}
+
+func (l *durableDynamicSecretLifecycle) renewBound(ctx context.Context, leaseID string, extend time.Duration, idempotencyKey, requestBinding string, expected time.Time) (dynsecret.Lease, error) {
 	if extend <= 0 {
 		return dynsecret.Lease{}, errors.New("dynsecret: positive renewal duration required")
 	}
@@ -380,7 +389,18 @@ func (l *durableDynamicSecretLifecycle) RenewBound(ctx context.Context, leaseID 
 	if next.After(record.HardExpiresAt) {
 		return dynsecret.Lease{}, fmt.Errorf("%w %s", dynsecret.ErrLeaseHardExpiry, record.HardExpiresAt.Format(time.RFC3339))
 	}
-	response, err := json.Marshal(dynamicSecretOperationResponseFromLease(dynamicLeaseFromStore(record), dynsecret.LeaseActive, next))
+	result := dynamicSecretOperationResponseFromLease(dynamicLeaseFromStore(record), dynsecret.LeaseActive, next)
+	if l.postgresLease(record) {
+		if !time.Now().Before(record.ExpiresAt) || (!expected.IsZero() && !record.ExpiresAt.Equal(expected)) {
+			return dynsecret.Lease{}, dynsecret.ErrLeaseNotActive
+		}
+		result.ExpiresAt = next.UTC().Truncate(time.Microsecond)
+		if !result.ExpiresAt.After(record.ExpiresAt) {
+			return dynsecret.Lease{}, errors.New("dynsecret: PostgreSQL renewal must extend the lease by at least a microsecond")
+		}
+		result.PostgresRenewalFrom = &record.ExpiresAt
+	}
+	response, err := json.Marshal(result)
 	if err != nil {
 		return dynsecret.Lease{}, err
 	}
@@ -510,7 +530,7 @@ func (l *durableDynamicSecretLifecycle) resumeRenewal(ctx context.Context, op st
 	case store.DynamicSecretOperationCompleted:
 		return response, nil
 	case store.DynamicSecretOperationFailed:
-		return dynsecret.Lease{}, fmt.Errorf("dynsecret: prior renewal failed: %s", op.LastError)
+		return dynsecret.Lease{}, dynsecret.ErrRenewalUnconfirmed
 	case store.DynamicSecretOperationPending:
 	default:
 		return dynsecret.Lease{}, fmt.Errorf("dynsecret: unsupported renewal operation state %q", op.Status)
@@ -527,6 +547,16 @@ func (l *durableDynamicSecretLifecycle) resumeRenewal(ctx context.Context, op st
 	}
 	if response.ExpiresAt.After(record.HardExpiresAt) {
 		return dynsecret.Lease{}, errors.New("dynsecret: durable renewal result exceeds provider hard expiry")
+	}
+	var grant dynamicSecretOperationResponse
+	if err := json.Unmarshal(op.Response, &grant); err != nil {
+		return dynsecret.Lease{}, err
+	}
+	if grant.PostgresRenewalFrom != nil {
+		return l.waitForPostgresRenewal(ctx, op, response)
+	}
+	if l.postgresLease(record) {
+		return dynsecret.Lease{}, dynsecret.ErrRenewalUnconfirmed
 	}
 	if record.ExpiresAt.Before(response.ExpiresAt) {
 		if err := l.refreshNativeExpiry(ctx, record, response.ExpiresAt); err != nil {
@@ -843,6 +873,7 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectID(ctx context.Context, 
 }
 
 type dynamicSecretOperationResponse struct {
+	PostgresRenewalFrom   *time.Time           `json:"postgres_renewal_from,omitempty"`
 	LeaseID               string               `json:"lease_id"`
 	Provider              string               `json:"provider"`
 	Role                  string               `json:"role"`

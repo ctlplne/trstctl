@@ -240,6 +240,7 @@ const (
 	EventDynamicSecretLeaseRevocationFailed         = "dynsecret.lease.revocation_failed"
 	EventDynamicSecretOperationRequested            = "dynsecret.operation.requested"
 	EventDynamicSecretOperationCompleted            = "dynsecret.operation.completed"
+	EventDynamicSecretRenewalUnconfirmed            = "dynsecret.renewal.unconfirmed"
 	EventDynamicSecretLeaseAccessObserved           = "dynsecret.lease.access_observed"
 	EventSecretSyncQueued                           = "secret.sync.queued" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
 	EventSecretSyncDelivered                        = "secret.sync.delivered"
@@ -475,6 +476,18 @@ type DynamicSecretOperationRequested struct {
 	Response       json.RawMessage `json:"response"`
 }
 
+// Both terminal events carry only the command identity. Provider errors may
+// contain connection details and must never enter the ledger.
+func dynamicSecretOutcomePurpose(eventType, action string) (string, error) {
+	if eventType == EventDynamicSecretRenewalUnconfirmed {
+		if action != "renew" {
+			return "", fmt.Errorf("projections: unconfirmed result requires a renewal")
+		}
+		return "renewal-unconfirmed", nil
+	}
+	return "operation-completed", nil
+}
+
 type DynamicSecretOperationCompleted struct {
 	TenantEpoch    string `json:"tenant_epoch,omitempty"`
 	OperationID    string `json:"operation_id"`
@@ -625,6 +638,7 @@ func init() {
 		knownSchemaVersions[eventType][DynamicSecretEventSchemaVersion] = true
 	}
 	knownSchemaVersions[EventDynamicSecretLeaseRevocationRequested][DynamicSecretRevocationReferenceSchemaVersion] = true
+	knownSchemaVersions[EventDynamicSecretRenewalUnconfirmed] = map[int]bool{DynamicSecretEventSchemaVersion: true}
 	knownSchemaVersions[EventDynamicSecretLeaseIssued][DynamicSecretHostedIssuedSchemaVersion] = true
 	knownSchemaVersions[EventDynamicSecretLeaseRevocationRetryRequested] = map[int]bool{
 		DynamicSecretEventSchemaVersion: true, DynamicSecretRevocationReferenceSchemaVersion: true,
@@ -897,7 +911,7 @@ func (p *Projector) applySecretIntegrationTx(ctx context.Context, tx pgx.Tx, e e
 			Action: payload.Action, LeaseID: payload.LeaseID, Response: payload.Response,
 			Status: store.DynamicSecretOperationPending, CreatedAt: e.Time, UpdatedAt: e.Time,
 		})
-	case EventDynamicSecretOperationCompleted:
+	case EventDynamicSecretOperationCompleted, EventDynamicSecretRenewalUnconfirmed:
 		var payload DynamicSecretOperationCompleted
 		if err := decode(e, &payload); err != nil {
 			return true, err
@@ -905,7 +919,11 @@ func (p *Projector) applySecretIntegrationTx(ctx context.Context, tx pgx.Tx, e e
 		if payload.OperationID == "" || payload.RequestBinding == "" || payload.Action == "" || payload.LeaseID == "" {
 			return true, fmt.Errorf("projections: %s payload is incomplete", e.Type)
 		}
-		if err := validateDynamicSecretEventIdentity(e, payload.TenantEpoch, "operation-completed", payload.OperationID); err != nil {
+		purpose, err := dynamicSecretOutcomePurpose(e.Type, payload.Action)
+		if err != nil {
+			return true, err
+		}
+		if err := validateDynamicSecretEventIdentity(e, payload.TenantEpoch, purpose, payload.OperationID); err != nil {
 			return true, err
 		}
 		tenantEpoch, inert, err := p.resolveDynamicSecretEventEpochTx(ctx, tx, e, payload.TenantEpoch)
@@ -914,6 +932,9 @@ func (p *Projector) applySecretIntegrationTx(ctx context.Context, tx pgx.Tx, e e
 		}
 		if err != nil {
 			return true, err
+		}
+		if e.Type == EventDynamicSecretRenewalUnconfirmed {
+			return true, p.store.ApplyPostgresRenewalUnconfirmedTx(ctx, tx, e.TenantID, tenantEpoch, payload.OperationID, payload.RequestBinding, payload.LeaseID, e.Time)
 		}
 		return true, p.store.ApplyDynamicSecretOperationCompletedForEpochTx(
 			ctx, tx, e.TenantID, tenantEpoch, payload.OperationID,

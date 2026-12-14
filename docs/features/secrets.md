@@ -957,6 +957,19 @@ bytea encoding. Workload PostgreSQL clients must support SCRAM-SHA-256.
   the original idempotency key. If AWS may have accepted the request but its response
   was lost, trstctl fences that operation as indeterminate and does not submit it
   again; reconcile it with CloudTrail before starting a new lease.
+- For a new PostgreSQL password lease, `expires_at` is also the database's
+  `VALID UNTIL` deadline. A 15-minute grant with a one-hour limit starts with
+  15 minutes of password validity. Renew before the deadline. The worker checks
+  the existing role, changes its password deadline and reads it back before
+  reporting success. Repeating the request with the same `Idempotency-Key`
+  returns the original grant. Use GET for the latest expiry.
+  PostgreSQL checks that deadline at password sign-in. Existing connections
+  can remain open until the revocation worker disconnects them and removes
+  the role. Check `revocation_status` to confirm cleanup.
+  Earlier versions could set the password deadline to the full renewal limit.
+  When upgrading, replace those leases and confirm revocation of the old roles.
+  If the stored and database deadlines disagree, the worker refuses to overwrite
+  the unexpected deadline. Check the provider and request a new lease.
 - `POST /api/v1/secrets/leases/{lease_id}/renew` extends a lease without returning the
   credential again for renewable backends. Kubernetes TokenRequest tokens are
   immutable: renewal issues a new bound token and lease, confirms provider-side

@@ -163,7 +163,7 @@ func ValidateRetainedDynamicSecretRevocationSource(ctx context.Context, log *eve
 		EventDynamicSecretLeaseIssuanceFailed, EventDynamicSecretLeaseRenewed,
 		EventDynamicSecretLeaseRevocationRequested, EventDynamicSecretLeaseRevocationRetryRequested,
 		EventDynamicSecretLeaseRevocationCompleted, EventDynamicSecretLeaseRevocationFailed,
-		EventDynamicSecretOperationRequested, EventDynamicSecretOperationCompleted,
+		EventDynamicSecretOperationRequested, EventDynamicSecretOperationCompleted, EventDynamicSecretRenewalUnconfirmed,
 	}
 	if err := log.ReplayTenantTypesThrough(ctx, retained.TenantID, 0, retained.Sequence, types, func(event events.Event) error {
 		match, err := dynamicSecretLifecycleEventForLease(event, source.LeaseID)
@@ -232,7 +232,7 @@ func dynamicSecretLifecycleEventForLease(event events.Event, leaseID string) (bo
 	if event.Type == EventTenantRegistered || event.Type == EventTenantOffboarded {
 		return true, nil
 	}
-	if event.Type == EventDynamicSecretOperationRequested || event.Type == EventDynamicSecretOperationCompleted {
+	if event.Type == EventDynamicSecretOperationRequested || event.Type == EventDynamicSecretOperationCompleted || event.Type == EventDynamicSecretRenewalUnconfirmed {
 		var identity struct {
 			LeaseID string `json:"lease_id"`
 		}
@@ -638,7 +638,7 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 			sequences: map[uint64]struct{}{event.Sequence: {}},
 		}
 		return false, nil
-	case EventDynamicSecretOperationCompleted:
+	case EventDynamicSecretOperationCompleted, EventDynamicSecretRenewalUnconfirmed:
 		var payload DynamicSecretOperationCompleted
 		if err := decode(event, &payload); err != nil {
 			return false, err
@@ -646,7 +646,11 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 		if payload.OperationID == "" || payload.RequestBinding == "" || payload.Action == "" || payload.LeaseID == "" {
 			return false, fmt.Errorf("projections: %s payload is incomplete", event.Type)
 		}
-		if err := validateDynamicSecretLifecycleIdentity(event, payload.TenantEpoch, "operation-completed", payload.OperationID); err != nil {
+		purpose, err := dynamicSecretOutcomePurpose(event.Type, payload.Action)
+		if err != nil {
+			return false, err
+		}
+		if err := validateDynamicSecretLifecycleIdentity(event, payload.TenantEpoch, purpose, payload.OperationID); err != nil {
 			return false, err
 		}
 		if lifecycle.offboarded || a.erasedOperation(event.TenantID, payload.TenantEpoch, payload.OperationID, schema) {
@@ -787,7 +791,7 @@ func isDynamicSecretTransitionEventType(eventType string) bool {
 		EventDynamicSecretLeaseRevocationCompleted,
 		EventDynamicSecretLeaseRevocationFailed,
 		EventDynamicSecretOperationRequested,
-		EventDynamicSecretOperationCompleted:
+		EventDynamicSecretOperationCompleted, EventDynamicSecretRenewalUnconfirmed:
 		return true
 	default:
 		return false

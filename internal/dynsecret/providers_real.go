@@ -388,6 +388,12 @@ func (b *PostgresBackend) CreateCredential(ctx context.Context, req GenerateRequ
 	if req.Static {
 		// A static credential has no native expiry; trstctl retires it.
 		validUntil = "infinity"
+	} else if !req.LeaseExpiresAt.IsZero() {
+		now := time.Now()
+		if !req.LeaseExpiresAt.After(now) || req.TTL <= 0 || req.LeaseExpiresAt.After(now.Add(req.TTL)) {
+			return "", nil, errors.New("dynsecret postgres: invalid or elapsed lease deadline")
+		}
+		validUntil = postgresLeaseDeadline(req.LeaseExpiresAt)
 	}
 	if err := createPostgresRole(ctx, conn, user, password, validUntil); err != nil {
 		_ = b.Revoke(ctx, user)

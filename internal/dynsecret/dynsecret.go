@@ -29,6 +29,9 @@ type GenerateRequest struct {
 	Role    string
 	TTL     time.Duration
 	LeaseID string
+	// LeaseExpiresAt is the absolute grant deadline for a PostgreSQL lease.
+	// Opening the connection and setting up the role must consume lease time.
+	LeaseExpiresAt time.Time
 	// Static asks for a long-lived credential with no native expiry: the
 	// static-rotation worker retires it explicitly after its successor is live.
 	// Providers refuse Static unless the operator opted the provider in.
@@ -230,12 +233,13 @@ const (
 )
 
 var (
-	ErrUnknownProvider  = errors.New("dynsecret: unknown provider")
-	ErrLeaseNotFound    = errors.New("dynsecret: lease not found")
-	ErrLeaseNotActive   = errors.New("dynsecret: lease not active")
-	ErrLeaseHardExpiry  = errors.New("dynsecret: renewal exceeds provider hard expiry")
-	ErrLeaseMinimumTTL  = errors.New("dynsecret: Kubernetes rotating renewal needs at least 10 minutes of remaining lifetime")
-	ErrAWSSTSMinimumTTL = errors.New("dynsecret: AWS STS rotating renewal needs at least 15 minutes of remaining lifetime")
+	ErrUnknownProvider    = errors.New("dynsecret: unknown provider")
+	ErrLeaseNotFound      = errors.New("dynsecret: lease not found")
+	ErrRenewalUnconfirmed = errors.New("dynsecret: PostgreSQL renewal unconfirmed")
+	ErrLeaseNotActive     = errors.New("dynsecret: lease not active")
+	ErrLeaseHardExpiry    = errors.New("dynsecret: renewal exceeds provider hard expiry")
+	ErrLeaseMinimumTTL    = errors.New("dynsecret: Kubernetes rotating renewal needs at least 10 minutes of remaining lifetime")
+	ErrAWSSTSMinimumTTL   = errors.New("dynsecret: AWS STS rotating renewal needs at least 15 minutes of remaining lifetime")
 	// ErrLeaseNotRenewable is a one-time code's lease (TOTP, A239): the code
 	// lapses at the end of its time step, so only a new lease gets a new code.
 	ErrLeaseNotRenewable = errors.New("dynsecret: a one-time code can't be renewed; issue a new lease for the next code")

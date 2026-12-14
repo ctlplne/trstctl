@@ -255,6 +255,8 @@ func (d *secretIntegrationOutboxDispatcher) Deliver(ctx context.Context, m orche
 			d.afterDynamicSecretDelivery(err)
 		}
 		return true, err
+	case m.Destination == store.PostgresRenewalDestination:
+		return true, d.renewPostgresLease(ctx, m, false)
 	case m.Destination == dynamicSecretRevokeDestination:
 		return true, d.revokeDynamicSecret(ctx, m)
 	case m.Destination == store.SecretStaticRotationDestination:
@@ -310,6 +312,8 @@ func (d *secretIntegrationOutboxDispatcher) DeliverTerminalFailure(ctx context.C
 	}
 	const terminal = "external delivery exhausted its retry budget"
 	switch {
+	case m.Destination == store.PostgresRenewalDestination:
+		return true, d.renewPostgresLease(ctx, m, true)
 	case m.Destination == store.SecretScopedSyncDeleteDestination:
 		return true, d.failScopedSyncDelete(ctx, m, terminal)
 	case m.Destination == store.SecretStaticRotationDestination:
@@ -552,8 +556,8 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 	} else if recovered {
 		return nil
 	}
-	// The hard ceiling controls native credential validity, but the requested
-	// lease deadline controls whether a new credential may still be minted. A
+	// The requested deadline controls whether a new credential may still
+	// be minted, even for providers that use a longer native lifetime. A
 	// retry after that deadline must close the pending lease without contacting
 	// the provider or appending an issued event whose issue time is too late.
 	if !time.Now().Before(record.ExpiresAt) {
@@ -608,6 +612,10 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 	// The registration epoch binds the lease's principal name to this
 	// registration of the tenant (CR-220).
 	request := dynsecret.GenerateRequest{Role: command.Role, TTL: nativeTTL, LeaseID: command.ID, TenantEpoch: command.TenantEpoch}
+	if providerType == "postgresql" && command.Role != dynsecret.DecoyRole {
+		request.LeaseExpiresAt = record.ExpiresAt.UTC()
+		request.TTL = time.Until(request.LeaseExpiresAt)
+	}
 	credential, err := d.generateDynamicSecretCredential(ctx, m, command, record, provider, request)
 	if err != nil {
 		return err
