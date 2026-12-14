@@ -664,6 +664,18 @@ or `POST /api/v1/identities/{id}/application/backends`. Supply the current
 when retrying the same change. Review requires read and write access to
 identities and connectors, and read access to certificates.
 
+After a successful deployment, renewal or rollback on the reviewed route,
+trstctl queues a fresh check of the eligible listeners. An enrolled network
+relay must be able to claim `endpoint.verify` jobs. A completed delivery
+alone cannot confirm which certificate each server actually presents.
+
+The relay can pick up the check after the first full second following
+delivery. It checks up to 50 servers per job. Before handing out each batch,
+the control plane checks that the review, route, receipt and destinations
+still match. If they changed while the relay was offline, refresh the
+backend list and review any changes. The periodic sweep continues to look
+for later drift, hourly by default.
+
 Run `trstctl-cli identities application <id>` to read `backend_verification`.
 With identity, certificate and connector read access, a reviewer can see the
 expected certificate, each last reported fingerprint, the observation time,

@@ -401,19 +401,22 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			   FROM claimable AS k
 			  WHERE o.id = k.id
 			  RETURNING o.id, o.tenant_id::text, o.destination, o.payload, o.idempotency_key,
-			            o.attempts, o.claim_attempts, o.claim_expires_at, o.created_at`,
+			            o.attempts, o.claim_attempts, o.claim_expires_at, o.created_at, o.effect_lane`,
 			tenantID, agentID, destinations, limit, now, expires, roles)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
+		var lanes []string
 		for rows.Next() {
+			var lane string
 			var job AgentJob
 			if err := rows.Scan(&job.ID, &job.TenantID, &job.Destination, &job.Payload,
-				&job.IdempotencyKey, &job.Attempts, &job.ClaimAttempts, &job.ClaimExpiresAt, &job.CreatedAt); err != nil {
+				&job.IdempotencyKey, &job.Attempts, &job.ClaimAttempts, &job.ClaimExpiresAt, &job.CreatedAt, &lane); err != nil {
 				return err
 			}
 			out = append(out, job)
+			lanes = append(lanes, lane)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -422,13 +425,23 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 		// Preserve each exact recipient before returning its payload. Lease
 		// reclamation may clear the current holder, but cannot erase authority
 		// to report that this original remote executor has stopped.
-		for _, job := range out {
+		admitted := out[:0]
+		for i, job := range out {
+			current, err := admitApplicationReadbackTx(ctx, tx, job, lanes[i], now)
+			if err != nil {
+				return err
+			}
+			if !current {
+				continue
+			}
+			admitted = append(admitted, job)
 			if _, err := tx.Exec(ctx, `INSERT INTO agent_job_attempt_bindings
 			 (tenant_id, job_id, attempt, agent_id, destination) VALUES ($1,$2,$3,$4,$5)`,
 				tenantID, job.ID, job.ClaimAttempts, agentID, job.Destination); err != nil {
 				return err
 			}
 		}
+		out = admitted
 		return nil
 	})
 	return out, err

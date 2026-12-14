@@ -121,7 +121,7 @@ func (s *Store) ApplyConnectorDeliveryRecordedTx(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	if tag.RowsAffected() > 0 {
-		return nil
+		return queueDeliveryReadbackTx(ctx, tx, r)
 	}
 	// An earlier attempt can arrive from the durable tail after a newer inline
 	// result. Preserve its history without hiding a recovered delivery or rearm.

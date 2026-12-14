@@ -175,6 +175,49 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	for _, lb := range backends[1:] {
 		lb.serve(before)
 	}
+	// No scheduler is running here. A completed delivery must request an
+	// independent check of the reviewed listeners, including after a restore.
+	readAfterDelivery := func(fingerprint, direction string, count int, state string) {
+		t.Helper()
+		deadline := time.Now().Add(12 * time.Second)
+		for {
+			channel := &servedHostRelayChannel{client: network.client, identity: network.identity}
+			n, err := relay.RunOnce(ctx, channel, http.DefaultClient, 1, 60)
+			if err != nil || n > 0 && (n != 1 || channel.lastOutcome != relay.OutcomeExecuted || !channel.lastAccepted || channel.lastReportErr != nil) {
+				t.Fatalf("automatic readback jobs=%d outcome=%s error=%v accepted=%t report=%v", n, channel.lastOutcome, err, channel.lastAccepted, channel.lastReportErr)
+			}
+			if n == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no verification job followed the completed delivery")
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		code, raw := secretsReq(t, h, http.MethodGet, base+"/application", tok, nil)
+		var app struct {
+			Verification cbom.ApplicationVerification `json:"backend_verification"`
+		}
+		if code != http.StatusOK || json.Unmarshal(raw, &app) != nil {
+			t.Fatalf("read back application HTTP %d", code)
+		}
+		v := app.Verification
+		if v.Direction != direction || v.State != state || v.Fingerprint != fingerprint || v.Verified != count || v.Expected != 3 || len(v.Backends) != 3 {
+			t.Fatalf("after delivery: want %d/3 %s, got %d/%d %s", count, state, v.Verified, v.Expected, v.State)
+		}
+		for i, b := range v.Backends {
+			result, err := verify.Endpoint(ctx, verify.Request{Address: backends[i].addr, ServerName: name, Vantage: transport.VantageRelay, Expect: certinfo.Expectation{SHA256Fingerprint: fingerprint}})
+			if err != nil || !result.Transcript.Reached || b.ObservedFingerprint != result.Transcript.ObservedFingerprint || b.CheckedAt == nil || b.CheckedAt.Before(v.StartedAt) || b.EvidenceDigest == "" || b.Agent != network.identity.Identity().CommonName() {
+				t.Fatalf("listener %d disagrees with automatic observation, state %s", i, b.State)
+			}
+		}
+		channel := &servedHostRelayChannel{client: network.client, identity: network.identity}
+		if n, err := relay.RunOnce(ctx, channel, http.DefaultClient, 1, 60); err != nil || n != 0 {
+			t.Fatalf("extra automatic work %d err=%v", n, err)
+		}
+		t.Logf("automatic %s readback matched all three independent observations at %d/3 %s", v.Direction, v.Verified, v.State)
+	}
+	readAfterDelivery(old.Fingerprint, "replace", 3, "verified")
 	if n, err := h.srv.runLifecycleOnceAt(ctx, old.NotAfter.Add(-12*time.Hour)); err != nil || n != 1 {
 		t.Fatalf("scheduled %d %v", n, err)
 	}
@@ -286,6 +329,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 		t.Logf("observed %d/%d %s, third backend %s", v.Verified, v.Expected, v.State, v.Backends[2].State)
 	}
 	backends[1].serve(after)
+	readAfterDelivery(next.Fingerprint, "replace", 2, "open")
 	check(next.Fingerprint, 2, "open")
 	// Read the saved decision first. Scheduling a fresh sweep before
 	// this check could hide a restart that discarded the partial rollout.
@@ -310,6 +354,7 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	post("/api/v1/connectors/targets/"+refs[0].TargetID+"/rollback", "rollback-orders", map[string]any{"identity_id": id, "reason": "restore known working configuration"})
 	drain()
 	bound(old.Fingerprint)
+	readAfterDelivery(old.Fingerprint, "rollback", 1, "open")
 	// The server still holds the replacement review. Check its revision and
 	// fingerprint before preparing the new recovery review.
 	prior := readScope()
