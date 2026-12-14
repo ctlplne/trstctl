@@ -4823,6 +4823,7 @@ CertificateProfileSpec = TypedDict(
         'allowed_protocols': list[str],
         'allowed_uri_prefixes': list[str],
         'host_key_attestation': dict[str, Any],
+        'managed_ca_id': str,
         'max_validity': str,
         'min_ecdsa_bits': int,
         'min_rsa_bits': int,

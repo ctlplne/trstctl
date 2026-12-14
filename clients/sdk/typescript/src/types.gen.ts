@@ -17777,6 +17777,11 @@ export interface components {
             allowed_protocols?: string[];
             allowed_uri_prefixes?: string[];
             host_key_attestation?: components["schemas"]["HostKeyAttestationPolicy"];
+            /**
+             * Format: uuid
+             * @description ID of an active private authority in this tenant. Select enrollment protocols from acme, est, scep and cmp. Requires issuers:write on the authority and explicit profile selection. Incompatible with upstream_external_ca and public_tls.
+             */
+            managed_ca_id?: string;
             max_validity?: string;
             min_ecdsa_bits?: number;
             /** @description RSA key floor in bits; unset enforces 2048, and an explicit lower value is honored but raises a profile-rsa-floor-below-default finding */
@@ -17785,7 +17790,7 @@ export interface components {
             /** @description The profile issues publicly trusted TLS server certificates; requires serverAuth, and the validity-readiness report flags a max_validity over the CA/Browser Forum's dated maximum */
             public_tls?: boolean;
             requires_approval?: boolean;
-            /** @description Registry ID of a configured external CA (for example an AD CS template) that signs ACME, EST, SCEP and CMP enrollments under this profile after its checks pass; empty signs with trstctl's own CA */
+            /** @description Registry ID of a configured external authority such as an AD CS template. Choose only one authority. With both issuer fields empty, enrollment uses the platform CA. */
             upstream_external_ca?: string;
             version?: number;
         };
