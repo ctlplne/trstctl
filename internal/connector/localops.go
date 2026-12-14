@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/connector/native/filepolicy"
 	"trstctl.com/trstctl/internal/crypto/localexec"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
@@ -70,6 +71,8 @@ type CertificateTrustConfig struct {
 }
 
 type LocalOpsConfig struct {
+	// ServiceReadGroups binds a service and an exact installed path to a read-only group.
+	ServiceReadGroups []filepolicy.ReadGroup
 	// WindowsLocalAccountsInventory grants read-only local-SAM discovery.
 	// It grants no password write, file access, or general process execution.
 	WindowsLocalAccountsInventory bool
@@ -220,8 +223,9 @@ func PreflightLocalOps(cfg LocalOpsConfig, grant pluginhost.Grant, actions []Loc
 }
 
 type localOps struct {
-	roots   []string
-	actions map[string]LocalAction
+	readGroups map[string]filepolicy.ReadGroup
+	roots      []string
+	actions    map[string]LocalAction
 }
 
 var (
@@ -238,7 +242,8 @@ type ContextExecutor interface {
 }
 
 // NewLocalOps returns real filesystem/process operations constrained by an
-// operator profile. Writes are 0600, fsync'd, and atomically renamed. Symlinked
+// operator profile. Files default to 0600, with optional Linux service reads
+// during activation. Writes are synced and atomically renamed. Symlinked
 // parents and paths outside the allowlist fail closed.
 func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 	if len(cfg.AllowedRoots) == 0 {
@@ -337,7 +342,11 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 		seenListeners[listener] = true
 		seenStopActions[actionName] = true
 	}
-	return &localOps{roots: roots, actions: actions}, nil
+	ops := &localOps{roots: roots, actions: actions}
+	if err := ops.bindReadGroups(cfg.ServiceReadGroups); err != nil {
+		return nil, err
+	}
+	return ops, nil
 }
 
 func (o *localOps) Send(string, []byte) error {
@@ -414,6 +423,9 @@ func (o *localOps) WriteFile(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	if _, reserved := o.readGroups[clean]; reserved {
+		return refusedPath("connector: service_read_groups reserves this file for its configured service")
+	}
 	return o.writeConfined(clean, data)
 }
 
@@ -425,7 +437,7 @@ func (o *localOps) writeConfined(clean string, data []byte) error {
 		return err
 	}
 	defer func() { _ = handle.Close() }()
-	tmpRel, err := stageCredential(handle, rel, data)
+	tmpRel, err := stageCredential(handle, rel, data, 0)
 	if err != nil {
 		return err
 	}
@@ -435,9 +447,9 @@ func (o *localOps) writeConfined(clean string, data []byte) error {
 	return syncLocalDirectory(filepath.Dir(clean))
 }
 
-// stageCredential leaves a private, synced file beside its destination. The
+// stageCredential sets any approved group on the open file before sync. The
 // caller owns it only after success and must rename it or remove it.
-func stageCredential(handle *os.Root, rel string, data []byte) (path string, err error) {
+func stageCredential(handle *os.Root, rel string, data []byte, gid int) (path string, err error) {
 	relParent := filepath.Dir(rel)
 	tmpRel := filepath.Join(relParent, ".trstctl-credential-"+uuid.NewString())
 	tmp, err := handle.OpenFile(tmpRel, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
@@ -458,6 +470,11 @@ func stageCredential(handle *os.Root, rel string, data []byte) (path string, err
 	}
 	if _, err := tmp.Write(data); err != nil {
 		return "", err
+	}
+	if gid != 0 {
+		if err := grantServiceRead(tmp, gid); err != nil {
+			return "", fmt.Errorf("connector: cannot set service_read_groups on staged file: %w", err)
+		}
 	}
 	if err := tmp.Sync(); err != nil {
 		return "", err

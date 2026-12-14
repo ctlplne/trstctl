@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/connector/native/filepolicy"
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/netsec"
 )
@@ -88,8 +89,9 @@ var connectorRightSizeName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // LocalConnectorProfile constrains a co-resident/shared-volume target. Command
 // and Args are one exact activation executable; no shell expansion occurs.
 type LocalConnectorProfile struct {
-	AllowedRoots []string               `json:"allowed_roots,omitempty"`
-	Actions      []LocalConnectorAction `json:"actions,omitempty"`
+	ServiceReadGroups []filepolicy.ReadGroup `json:"service_read_groups,omitempty"`
+	AllowedRoots      []string               `json:"allowed_roots,omitempty"`
+	Actions           []LocalConnectorAction `json:"actions,omitempty"`
 }
 
 // LocalConnectorAction maps one connector-owned logical executable name to an
@@ -166,6 +168,9 @@ func validateConnectors(c Connectors) []error {
 			if !filepath.IsAbs(strings.TrimSpace(root)) {
 				errs = append(errs, fmt.Errorf("connectors.local_profiles.%s root %q must be absolute", name, root))
 			}
+		}
+		if err := filepolicy.Validate(profile.ServiceReadGroups, profile.AllowedRoots); err != nil {
+			errs = append(errs, fmt.Errorf("connectors.local_profiles.%s.%w", name, err))
 		}
 		actionNames := map[string]bool{}
 		for index, action := range profile.Actions {

@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -65,5 +66,16 @@ func TestValidateConnectorsRightSizeExecutor(t *testing.T) {
 	message := errors.Join(validateConnectors(Connectors{HTTPTimeout: "10s", RightSize: []ConnectorRightSizeBinding{binding}})...)
 	if message == nil || !strings.Contains(message.Error(), "executor must be empty") {
 		t.Fatalf("executor \"relay\" = %v, want a refusal", message)
+	}
+}
+
+func TestValidateConnectorsRefusesInvalidServiceReadGroup(t *testing.T) {
+	var cfg Connectors
+	if err := json.Unmarshal([]byte(`{"local_profiles":{"edge":{"allowed_roots":["/srv"],"service_read_groups":[{"connector":"haproxy","path":"/srv/server.pem","gid":0}]}}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	err := errors.Join(validateConnectors(cfg)...)
+	if err == nil || !strings.Contains(err.Error(), "edge.service_read_groups") {
+		t.Fatalf("invalid service group accepted: %v", err)
 	}
 }

@@ -18,6 +18,7 @@ import (
 var activatingPaths sync.Map
 
 type localActivation struct {
+	family string
 	*localOps
 	files     []*activationFile
 	published bool
@@ -32,7 +33,7 @@ type activationFile struct {
 }
 
 func (o *localOps) activate(ctx context.Context, c Connector, sb *sandbox, dep Deployment) (err error) {
-	batch := &localActivation{localOps: o}
+	batch := &localActivation{localOps: o, family: c.Name()}
 	sb.ops = batch
 	commit := false
 	defer func() {
@@ -86,7 +87,11 @@ func (a *localActivation) WriteFile(path string, data []byte) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	f.staged, err = stageCredential(root, rel, data)
+	gid, err := a.serviceReadGID(a.family, clean, f.prior)
+	if err != nil {
+		return err
+	}
+	f.staged, err = stageCredential(root, rel, data, gid)
 	if err != nil {
 		return err
 	}
@@ -105,7 +110,7 @@ func (f *activationFile) check(path string, expected os.FileInfo) error {
 		return err
 	}
 	if expected == nil || !found.Mode().IsRegular() || !os.SameFile(found, expected) ||
-		found.Size() != expected.Size() || !found.ModTime().Equal(expected.ModTime()) {
+		found.Mode() != expected.Mode() || !sameFileOwner(found, expected) || found.Size() != expected.Size() || !found.ModTime().Equal(expected.ModTime()) {
 		return fmt.Errorf("connector: file %q changed during activation", path)
 	}
 	return nil

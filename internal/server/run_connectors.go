@@ -231,7 +231,11 @@ func buildLocalConnector(r nativeConnectorRuntime, ctx context.Context, name str
 			Command: action.Command, Args: action.Args, PassArgs: action.PassArgs, Timeout: timeout,
 		})
 	}
-	ops, err := connector.NewLocalOps(connector.LocalOpsConfig{AllowedRoots: profile.AllowedRoots, Actions: actions})
+	ops, err := connector.NewLocalOps(connector.LocalOpsConfig{
+		AllowedRoots:      profile.AllowedRoots,
+		Actions:           actions,
+		ServiceReadGroups: profile.ServiceReadGroups,
+	})
 	if err != nil {
 		return nil, nil, nil, err
 	}

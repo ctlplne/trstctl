@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/caddy"
 	"trstctl.com/trstctl/internal/connector/javakeystore"
 	"trstctl.com/trstctl/internal/connector/mysql"
+	"trstctl.com/trstctl/internal/connector/native/filepolicy"
 	"trstctl.com/trstctl/internal/connector/nginx"
 	"trstctl.com/trstctl/internal/connector/tomcat"
 	"trstctl.com/trstctl/internal/crypto"
@@ -105,6 +106,8 @@ type HostProfile struct {
 	// AllowedRoots are the only directories a connector may write into. Every
 	// path is canonicalized and symlinked parents fail closed.
 	AllowedRoots []string `json:"allowed_roots"`
+	// ServiceReadGroups grants read access to individual installed files.
+	ServiceReadGroups []filepolicy.ReadGroup `json:"service_read_groups,omitempty"`
 	// Actions bind a connector's logical command ("reload") to one exact
 	// executable and argv on this host. A connector cannot add to this, and
 	// neither can a tenant's target configuration.
@@ -270,6 +273,9 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: decode host profile: %w", err)
 	}
+	if err := filepolicy.Validate(profile.ServiceReadGroups, profile.AllowedRoots); err != nil {
+		return connector.LocalOpsConfig{}, fmt.Errorf("relay: invalid host profile: %w", err)
+	}
 	if e := validateLocalAccountWriteProfile(profile.WindowsLocalAccountWrites); e != nil {
 		return connector.LocalOpsConfig{}, e
 	}
@@ -356,8 +362,21 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 			ServerName: binding.ServerName, Action: binding.Action, RecoveryAction: binding.RecoveryAction,
 		})
 	}
-	configured := connector.LocalOpsConfig{WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory, WindowsLocalAccountWrites: neutralLocalAccountGrants(profile.WindowsLocalAccountWrites), WindowsDependentWrites: profile.WindowsDependentWrites, WindowsDependentProbes: profile.WindowsDependentProbes, WindowsDependentSIDs: profile.WindowsDependentSIDs, AllowedRoots: profile.AllowedRoots, Actions: actions,
-		Containments: containments, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, KubernetesSecretNamespaces: namespaces, HostKeyTPM: hostKeyTPM, CertificateTrust: certificateTrust}
+	configured := connector.LocalOpsConfig{
+		WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory,
+		WindowsLocalAccountWrites:     neutralLocalAccountGrants(profile.WindowsLocalAccountWrites),
+		WindowsDependentWrites:        profile.WindowsDependentWrites,
+		WindowsDependentProbes:        profile.WindowsDependentProbes,
+		WindowsDependentSIDs:          profile.WindowsDependentSIDs,
+		AllowedRoots:                  profile.AllowedRoots,
+		ServiceReadGroups:             profile.ServiceReadGroups,
+		Actions:                       actions,
+		Containments:                  containments,
+		TLSProbeOpenSSL:               profile.TLSProbeOpenSSL,
+		KubernetesSecretNamespaces:    namespaces,
+		HostKeyTPM:                    hostKeyTPM,
+		CertificateTrust:              certificateTrust,
+	}
 	if _, err := connector.NewLocalOps(configured); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: invalid host profile: %w", err)
 	}
@@ -707,6 +726,19 @@ func DryRunOnHost(
 				Detail: "operator host authority does not permit this target plan: " + err.Error(),
 			})
 			return plan, nil
+		}
+		var paths []string
+		switch intent.Connector {
+		case "haproxy":
+			paths = []string{target.CRTPath}
+		case "nginx", "apache":
+			paths = []string{target.CertPath, target.KeyPath}
+		}
+		if len(paths) > 0 {
+			if err := connector.PreflightServiceFiles(profile, intent.Connector, paths...); err != nil {
+				plan.Steps = append(plan.Steps, PlanStep{Name: "host-authority", Status: StepFailed, Detail: err.Error()})
+				return plan, nil
+			}
 		}
 		plan.Steps = append(plan.Steps, PlanStep{
 			Name: "host-authority", Status: StepOK,

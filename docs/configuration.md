@@ -335,6 +335,15 @@ or escape its allowed roots:
 }
 ```
 
+When a Linux service runs as a different account, the operator can set
+`service_read_groups` in the selected local profile or in the agent's host
+profile. This optional list gives a dedicated group read access to a specific
+HAProxy, NGINX or Apache file. Files default to `0600`. A selected file uses
+`0640` and remains owned by the executor. On Linux an existing group-readable
+HAProxy bundle requires an explicit entry before replacement. Follow the
+[separate service account setup](features/deployment-connectors.md#let-a-separate-linux-service-read-the-replacement)
+and verify the listener after a restart.
+
 Local action commands must be absolute, executable, regular non-symlink files.
 Unix shell interpreters are rejected. The one native-administration exception is
 IIS PowerShell: its profile must pin the complete connector `logical_args`, set a

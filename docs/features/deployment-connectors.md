@@ -431,6 +431,63 @@ checks that the private key belongs to the leaf, and compares the leaf SHA-256
 fingerprint with the claimed job identity. It installs normalized PEM. A TPM
 renewal checks the public key in the provider key file through the host TPM.
 
+#### Let a separate Linux service read the replacement
+
+A running service can still use its old certificate even when its account
+cannot open the replacement on disk. Check the account that loads the file
+at startup. Use a dedicated group when that account differs from the agent.
+
+By default, the agent installs private files with mode `0600`. On Linux you
+can give one group read access to a particular HAProxy bundle, NGINX file
+or Apache file. The agent keeps ownership. The selected service group can
+read the file without permission to change it. Other users receive no access.
+
+1. Identify the service's group with `id -g haproxy` if the service uses
+   the `haproxy` account and its primary group. Check the service manager
+   for overrides and check the group membership. Use a dedicated group
+   whose members are trusted to read this private key. For containers, use
+   the numeric group as seen by the executor and confirm the volume mapping.
+2. Give the agent write access to the certificate directory and membership
+   in that group. The service needs directory traversal and file read access.
+   Keep the directory under operator control. Use a local Linux filesystem
+   without inherited access control lists. Restart the agent after changing
+   its group membership.
+3. Add the following field beside `allowed_roots` in the operator's host
+   profile. Replace the example group ID and path with your own. For local
+   control-plane execution, add the same field to the selected
+   `connectors.local_profiles` entry.
+
+```json
+{
+  "service_read_groups": [
+    {"connector": "haproxy", "path": "/etc/haproxy/certs/site.pem", "gid": 99}
+  ]
+}
+```
+
+4. Restart the executor with the updated profile. Preview the target and
+   deploy to a test listener. Check `stat -c '%a %u:%g' /etc/haproxy/certs/site.pem`
+   on the host. Expect `640`, the installing user and the group you chose.
+   Run the HAProxy configuration check under the service account. Verify
+   the served fingerprint after reload and again after a planned test restart.
+
+Use one entry per file. Each entry needs an absolute, resolved file path
+under an approved root, a `gid` between 1 and 2147483647 and a `connector`
+of `haproxy`, `nginx` or `apache`. Separate certificate and key files need
+separate entries if both require group access. A target cannot request these
+permissions. A duplicate path, symlink, unsupported executor or invalid
+group declaration prevents profile use. Check that the agent supports this
+setting before rollout. Older agents can ignore unknown profile fields.
+
+On Linux, replacing a group-readable HAProxy bundle without a matching
+grant stops before activation. Review the host profile instead of making
+the key public or running the service as the agent. A preview checks the
+policy without writing files. An actual deployment can still fail if the
+agent cannot set the group, the filesystem cannot verify access controls
+or the directory adds an extended access list. The agent checks the staged
+file before publishing it. Check the local deployment history and the service
+log, correct the group or directory and retry.
+
 **When a configuration check or reload fails.** For NGINX, Apache and HAProxy,
 the host agent stages all files before replacing any of them. It keeps a
 temporary hard link to each original in the same directory. If the filesystem

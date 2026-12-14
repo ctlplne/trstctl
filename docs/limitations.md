@@ -7988,6 +7988,13 @@ matches its exact inspected CSR algorithm, while a hybrid enrollment
 carries a classical subject key and stays governed by its classical family
 label. The selected profile still controls which algorithms an enrollment may use.
 
+**Service account access on Linux.** HAProxy, NGINX and Apache can use an
+[operator-selected read group](features/deployment-connectors.md#let-a-separate-linux-service-read-the-replacement)
+for an exact installed file. This requires a compatible Linux executor and
+filesystem. The profile cannot set arbitrary owners or modes. Check services
+under their own accounts after a reload and a restart. Older executors can
+ignore the setting and install an owner-only file.
+
 **PQC certificate-key migration limits:** New host-bound runs require an exact
 CBOM leaf fingerprint, a requested identity whose `subject_key_algorithm` is
 the run's `target_algorithm` (`ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`; the
