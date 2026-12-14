@@ -26,6 +26,14 @@ func TestPlatformProtocolProfileBindsRevocationRoutesToIssuingTenantCR069(t *tes
 		},
 		OCSPServers: []string{"https://cp.example.test/ocsp/" + pointerTenant},
 	}}
+	// An unavailable profile store must not look like an empty tenant.
+	// Only a successful lookup can authorize fallback to the platform profile.
+	if _, _, err := p.enforceProfile(t.Context(), issuingTenant, "acme", "", crypto.CSRInfo{}, nil, time.Hour); err == nil || err.Error() != "server: enrollment profile store unavailable" {
+		t.Fatalf("unbound ACME enrollment without the profile store returned %v", err)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{})
+	registerServedTenantID(t, h, issuingTenant, "CR-069 issuing tenant")
+	p.store = h.store
 	profile, _, err := p.enforceProfile(context.Background(), issuingTenant, "acme", "", crypto.CSRInfo{}, nil, time.Hour)
 	if err != nil {
 		t.Fatal(err)
