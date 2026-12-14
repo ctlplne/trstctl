@@ -163,12 +163,24 @@ func (s *Store) ValidateActiveProfileApprovalBindingTx(ctx context.Context, tx p
 
 // ListProfiles returns the active profiles for a tenant (one row per name).
 func (s *Store) ListProfiles(ctx context.Context, tenantID string) ([]ProfileRecord, error) {
+	return s.activeProfiles(ctx, tenantID, nil)
+}
+
+// EnrollmentProfileCandidates distinguishes an empty tenant, a single active
+// profile and an ambiguous selection in one tenant-scoped snapshot. Enrollment
+// never needs the rest of the catalog to decide whether a binding is required.
+func (s *Store) EnrollmentProfileCandidates(ctx context.Context, tenantID string) ([]ProfileRecord, error) {
+	limit := 2
+	return s.activeProfiles(ctx, tenantID, &limit)
+}
+
+func (s *Store) activeProfiles(ctx context.Context, tenantID string, limit *int) ([]ProfileRecord, error) {
 	var out []ProfileRecord
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, name, version, spec, active, created_by, created_at
-			   FROM certificate_profiles WHERE tenant_id = $1 AND active ORDER BY name`,
-			tenantID)
+			   FROM certificate_profiles WHERE tenant_id = $1 AND active ORDER BY name LIMIT $2`,
+			tenantID, limit)
 		if err != nil {
 			return err
 		}

@@ -5,7 +5,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
@@ -143,14 +145,31 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 // acmeOperatorProfile resolves the active issuing profile and puts its
 // authentication and lifetime prerequisites into the read-only operator plan.
 func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID string, plan *api.ACMEOperatorPlan) error {
-	if s.defaultProfile == "" {
-		return nil
-	}
+	plan.IssuingProfileReady = false
 	if s.store == nil {
 		plan.Blockers = append(plan.Blockers, "The named issuing profile cannot be checked because the profile store is unavailable.")
 		return nil
 	}
-	rec, err := s.store.GetActiveProfile(ctx, tenantID, s.defaultProfile)
+	var rec store.ProfileRecord
+	var err error
+	if s.defaultProfile == "" {
+		rec, err = unboundProtocolProfile(ctx, s.store, tenantID, "acme")
+		if errors.Is(err, errProtocolProfileBinding) {
+			plan.Blockers = append(plan.Blockers, "The active tenant profiles require an explicit ACME issuing profile.")
+			plan.RecoverySteps = append(plan.RecoverySteps, "Set ca.default_profile to an active profile that permits ACME, restart the control plane, and check this plan again.")
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if rec.Name == "" {
+			plan.IssuingProfileReady = true
+			return nil
+		}
+		plan.IssuingProfile = rec.Name
+	} else {
+		rec, err = s.store.GetActiveProfile(ctx, tenantID, s.defaultProfile)
+	}
 	if err != nil {
 		if !store.IsNotFound(err) {
 			return err
@@ -161,7 +180,12 @@ func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID string, plan 
 	}
 	var spec profile.CertificateProfile
 	if err := json.Unmarshal(rec.Spec, &spec); err != nil {
-		return fmt.Errorf("decode issuing profile %q: %w", s.defaultProfile, err)
+		return fmt.Errorf("decode issuing profile %q: %w", rec.Name, err)
+	}
+	if len(spec.AllowedProtocols) > 0 && !slices.Contains(spec.AllowedProtocols, "acme") {
+		plan.Blockers = append(plan.Blockers, "The active certificate profile does not permit ACME enrollment.")
+		plan.RecoverySteps = append(plan.RecoverySteps, "Choose an active profile that permits ACME in ca.default_profile and restart the control plane.")
+		return nil
 	}
 	mode, err := profile.NormalizeACMEAuthMode(spec.ACMEAuthMode)
 	if err != nil {

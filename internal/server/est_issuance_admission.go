@@ -26,6 +26,13 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 		if selectedProfile == "" {
 			selectedProfile = issuer.defaultProfile
 		}
+		if selectedProfile == "" {
+			rec, err := unboundProtocolProfile(ctx, issuer.store, tenantID, "est")
+			if err != nil {
+				return err
+			}
+			selectedProfile = rec.Name
+		}
 		requirement, err := s.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
 		if err != nil {
 			return err

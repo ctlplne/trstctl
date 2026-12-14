@@ -201,7 +201,10 @@ key lives, never the key. A successor whose reference stops resolving is listed 
 `unavailable` and admits nothing. The served disable verb cannot re-enable a
 credential that configuration disables; config is the floor. A credential may pin
 the certificate profile its orders are issued with (`keys[].profile`, or the served
-policy). An unpinned account uses the deployment's `ca.default_profile`. The
+policy). An unpinned account uses the deployment's `ca.default_profile`. If
+that setting is empty, the [tenant's active profiles](enrollment-protocols.md#which-profile-signs-a-new-certificate)
+can still restrict the signed certificate. This fallback never grants an
+account internal trust or chooses an external issuer. The
 public directory's `meta.profiles` lists only that default. An account can omit
 the profile field to use its pin or explicitly name its pin. The server resolves
 that name and refuses a different profile before creating an order. The

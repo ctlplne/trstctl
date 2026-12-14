@@ -42,11 +42,12 @@ still needs installation and scheduling.
   through the approved secret channel and supply them during account registration.
   Keep the credential out of shell history and shared command examples.
 
-The served ACME path currently uses the platform issuer; it does not select a
-configured external CA or an EAB-specific certificate profile. If you need to keep
-an external CA, use the separate
-[existing-CA and connector journey](preserve-existing-ca.md). Do not assume an ACME
-order changes issuer because another CA exists in inventory.
+This walkthrough uses the platform issuer. A configured ACME External Account
+Binding (EAB) credential can pin a private certificate profile. A profile that
+names an `upstream_external_ca` can route issuance to that configured CA when
+explicitly selected. Adding a CA to inventory alone leaves the issuer unchanged.
+See [profile selection](../features/enrollment-protocols.md#which-profile-signs-a-new-certificate)
+and the [existing-CA and connector journey](preserve-existing-ca.md).
 
 To bind a certificate profile, set `ca.default_profile` in the control plane's
 configuration file to an active profile name for the ACME tenant. Its

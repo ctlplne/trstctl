@@ -238,7 +238,8 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		}
 		dnsNames := protocolDNSNames(csrInfo)
 		// PKIGOV-002 served profile gate: validate before signing, fail closed, and
-		// record the decision (AN-2). A no-op when no default profile is configured.
+		// record the decision (AN-2). An unbound mount still applies the
+		// tenant's sole active certificate profile.
 		leafProfile, selectedTTL, err := p.enforceProfile(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl)
 		if err != nil {
 			return nil, err
@@ -534,10 +535,23 @@ func (p *protocolIssuer) ensureTenantCRL(ctx context.Context, tenantID string) e
 // issuance's idempotency callback, so validation, audit and signing use one version
 // and a replay still returns its original certificate after policy changes.
 func (p *protocolIssuer) enforceProfile(ctx context.Context, tenantID, protocolName, selectedProfile string, csrInfo crypto.CSRInfo, dnsNames []string, ttl time.Duration) (crypto.LeafProfile, time.Duration, error) {
+	var rec store.ProfileRecord
+	var err error
 	if selectedProfile == "" {
-		return tenantBoundPlatformRevocationProfile(p.leafProfile, tenantID), ttl, nil
+		rec, err = unboundProtocolProfile(ctx, p.store, tenantID, protocolName)
+		if err != nil {
+			if errors.Is(err, errProtocolProfileBinding) {
+				p.auditProfileDecision(ctx, tenantID, protocolName, rec.Name, rec.Version, "deny", err.Error())
+			}
+			return crypto.LeafProfile{}, 0, err
+		}
+		if rec.Name == "" {
+			return tenantBoundPlatformRevocationProfile(p.leafProfile, tenantID), ttl, nil
+		}
+		selectedProfile = rec.Name
+	} else {
+		rec, err = p.store.GetActiveProfile(ctx, tenantID, selectedProfile)
 	}
-	rec, err := p.store.GetActiveProfile(ctx, tenantID, selectedProfile)
 	if err != nil {
 		if store.IsNotFound(err) {
 			msg := fmt.Sprintf("served profile %q not found", selectedProfile)

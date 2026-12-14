@@ -17,6 +17,31 @@ trstctl unchanged.
 
 A certificate profile with `allowed_dns_suffixes` also requires every DNS name a protocol CSR asks for, including a common name used as one, to be a plain hostname (C0461).
 
+## Which profile signs a new certificate?
+
+Check the tenant's active certificate profiles before you enable EST, SCEP,
+CMP or ACME. An explicit protocol binding, such as an MDM challenge policy
+or an ACME account profile, takes precedence over `ca.default_profile`.
+When neither supplies a name, the shared X.509 signer uses these rules.
+
+| Active profiles in this tenant | What happens to a new enrollment |
+| --- | --- |
+| None | The platform issuer uses its built-in policy and the deployment's restrictions. |
+| One local profile | Its current version governs the permitted protocol, names, key, usage and lifetime. A new version replaces the previous one for new requests. |
+| Several | The signer refuses to guess. Set `ca.default_profile` to the intended name and restart, or configure the protocol's supported profile binding. |
+
+Creating an external CA profile alone never sends a device request to that
+CA. Bind it explicitly. Profiles requiring approval need a workflow that can
+carry that decision. Configure ACME account trust and device attestation
+explicitly before using those modes. The ACME operator plan reports when
+the default route needs a binding.
+
+For example, if a tenant's only profile permits EST for `devices.example.test`
+and caps validity at eight hours, a new enrollment and a renewal for
+`sensor.devices.example.test` both use that limit. Inspect the returned
+certificate's issuer and the interval from `NotBefore` to `NotAfter`.
+If you add a second profile, choose the intended one before the next renewal.
+
 ## Why it exists
 
 Every certificate eventually expires, so every device needs a repeatable way to renew
