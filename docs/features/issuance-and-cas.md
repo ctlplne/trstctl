@@ -842,6 +842,22 @@ console offers **Retry safely**. Preparation reuses the request's deterministic
 identity and stable issuance key, so retry continues the same operation instead of
 minting a second certificate.
 
+### Who can review signing after intake?
+
+When dual control requires signing approval, there are two decisions. An
+intake reviewer first approves the certificate request. An issuing operator
+then prepares the identity and asks for a signature. Neither the original
+applicant nor the operator who started signing can supply an independent
+signing vote. This applies to the shared approval inbox and to reviews on
+the identity itself. The tenant's explicit single-operator procedure remains
+separate and records that exception.
+
+If an older pending operation included the applicant's vote, that decision
+stays in the audit history. The request still needs its full independent
+quorum. Open **Operations** and select **Requests waiting for approval**.
+Have an independent reviewer check the request and record the missing vote.
+Retry the same issuance after the required count has been reached.
+
 The built-in `ra-officer` can read owners, author/read profiles, and request
 certificates, but still cannot write identities or hold `certs:issue`.
 

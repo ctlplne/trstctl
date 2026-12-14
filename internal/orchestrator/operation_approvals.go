@@ -331,6 +331,9 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 				if minter {
 					return store.ErrApprovalSelfDecision
 				}
+				if err := o.store.CheckSigningReviewerTx(ctx, tx, request, decision.Approver); err != nil {
+					return err
+				}
 				conflict, err := o.store.PAMAutoRuleReviewerConflictTx(ctx, tx, tenantID, request.EvidenceRefs, decision.Approver)
 				if err != nil {
 					return err

@@ -475,6 +475,9 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 		if minter {
 			return ErrApprovalSelfDecision
 		}
+		if err := s.CheckSigningReviewerTx(ctx, tx, r, d.Approver); err != nil {
+			return err
+		}
 		conflict, err := s.PAMAutoRuleReviewerConflictTx(ctx, tx, d.TenantID, r.EvidenceRefs, d.Approver)
 		if err != nil {
 			return err
@@ -598,6 +601,13 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 		// A recorded single-operator approval stands for the whole quorum.
 		return max(request.RequiredApprovals, 1), nil
 	}
+	if len(approvers) == 0 {
+		return 0, nil
+	}
+	applicants, err := signingApplicantsTx(ctx, tx, request)
+	if err != nil {
+		return 0, err
+	}
 	synthetic, author, hasRuleReviewer := pamAutoRuleReviewer(request.EvidenceRefs)
 	autoPresent := false
 	for _, approver := range approvers {
@@ -630,7 +640,14 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 		if err != nil {
 			return 0, err
 		}
-		if !minter {
+		if minter {
+			continue
+		}
+		conflict, err := s.signingReviewerConflictTx(ctx, tx, tenantID, applicants, principal)
+		if err != nil {
+			return 0, err
+		}
+		if !conflict {
 			count++
 		}
 	}
@@ -843,12 +860,20 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 		if scopedTenantID != tenantID {
 			return fmt.Errorf("store: approval queue tenant scope mismatch")
 		}
-		rows, err := tx.Query(ctx, `
+		// A signing request approved under an older version can still need
+		// an independent vote. Page through candidates in the same key order
+		// as the public cursor. Filter after counting, so neither queue loses
+		// a request at a page boundary.
+		for {
+			rows, err := tx.Query(ctx, `
 			SELECT `+operationApprovalColumns+` FROM operation_approval_requests r
 			 WHERE r.tenant_id = $1
 			   AND CASE
 			         WHEN $2 = '' THEN TRUE
-			         WHEN $2 = 'pending' THEN r.status = 'pending' AND r.expires_at > now()
+			         WHEN $2 = 'pending' THEN r.expires_at > now() AND (
+			           r.status = 'pending' OR
+			           (r.status = 'approved' AND r.resource_kind = 'identity'
+			            AND r.action = 'issue' AND r.from_state = 'requested'))
 			         WHEN $2 = 'approved' THEN r.status = 'approved' AND r.expires_at > now()
 			         WHEN $2 = 'expired' THEN r.status = 'expired'
 			              OR (r.status IN ('pending', 'approved') AND r.expires_at <= now())
@@ -880,41 +905,44 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 		        OR ($9 AND ((r.resource_kind = 'pam' AND r.action = 'activate') OR (r.resource_kind = 'pam_command' AND r.action = 'execute') OR (r.resource_kind = 'pam_service_reconcile' AND r.action = 'reconcile') OR (r.resource_kind = 'cloud_machine' AND r.action IN ('revoke_key','tighten_policy','replace_key'))))
 		       )
 			 ORDER BY r.created_at DESC, r.id DESC LIMIT $5`,
-			tenantID, options.Status, options.AfterCreatedAt, afterID, options.Limit,
-			options.Visibility.CertificateOperations, options.Visibility.SecretOperations,
-			options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			r, err := scanOperationApproval(rows)
+				tenantID, options.Status, options.AfterCreatedAt, afterID, options.Limit,
+				options.Visibility.CertificateOperations, options.Visibility.SecretOperations,
+				options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations)
 			if err != nil {
 				return err
 			}
-			if (r.Status == ApprovalStatusPending || r.Status == ApprovalStatusApproved) && !effectiveAt.Before(r.ExpiresAt) {
-				r.Status = ApprovalStatusExpired
-			}
-			out = append(out, r)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		rows.Close()
-		for i := range out {
-			if out[i].ApprovalCount == 0 || (out[i].Status != ApprovalStatusPending && out[i].Status != ApprovalStatusApproved) {
-				continue
-			}
-			count, err := s.countIndependentOperationApprovalsTx(ctx, tx, tenantID, out[i].ID, out[i])
+			page, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OperationApprovalRequest, error) {
+				return scanOperationApproval(row)
+			})
 			if err != nil {
 				return err
 			}
-			out[i].ApprovalCount = count
-			if out[i].Status == ApprovalStatusApproved && count < out[i].RequiredApprovals {
-				out[i].Status = ApprovalStatusPending
+			for _, r := range page {
+				active := r.Status == ApprovalStatusPending || r.Status == ApprovalStatusApproved
+				if active && !effectiveAt.Before(r.ExpiresAt) {
+					r.Status = ApprovalStatusExpired
+				} else if active && r.ApprovalCount > 0 {
+					r.ApprovalCount, err = s.countIndependentOperationApprovalsTx(ctx, tx, tenantID, r.ID, r)
+					if err != nil {
+						return err
+					}
+					if r.Status == ApprovalStatusApproved && r.ApprovalCount < r.RequiredApprovals {
+						r.Status = ApprovalStatusPending
+					}
+				}
+				if options.Status == "" || r.Status == options.Status {
+					out = append(out, r)
+					if len(out) == options.Limit {
+						return nil
+					}
+				}
 			}
+			if len(page) < options.Limit {
+				return nil
+			}
+			last := page[len(page)-1]
+			options.AfterCreatedAt, afterID = &last.CreatedAt, last.ID
 		}
-		return nil
 	})
 	if out == nil {
 		out = []OperationApprovalRequest{}

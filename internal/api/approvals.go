@@ -614,6 +614,8 @@ func approvalAPIError(err error) error {
 		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
 	case errors.Is(err, store.ErrApprovalSoleOperatorNotRequester):
 		return errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
+	case errors.Is(err, store.ErrApprovalIssuanceApplicant):
+		return errStatus(http.StatusForbidden, "the original certificate applicant cannot review signing. Ask an independent reviewer to decide this request.")
 	case errors.Is(err, store.ErrApprovalReviewerNotIndependent):
 		return errStatus(http.StatusForbidden, "approval requires an independent reviewer")
 	case errors.Is(err, store.ErrApprovalExpired):
