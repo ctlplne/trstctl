@@ -186,7 +186,7 @@ func recordDeployFailure(job Job, intent DeployIntent, step, reason string) {
 	}
 	intent.Target = scrubFailure(intent.Target, nil)
 	intent.Connector = scrubFailure(intent.Connector, nil)
-	reason = deployRecoveryHint(step, reason)
+	reason = deployRecoveryHint(intent.Connector, step, reason)
 	if intent.Connector == "" {
 		log.Printf("trstctl-agent: job %d: deploy failed at the %s step: %s", job.JobID, step, reason)
 	} else {

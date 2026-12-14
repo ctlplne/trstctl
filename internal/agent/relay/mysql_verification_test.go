@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -177,6 +179,17 @@ func TestMySQLHostPreviewAndPostDeployNegotiateSSLRequest(t *testing.T) {
 	if err != nil || !plan.Ready {
 		t.Fatalf("MySQL preview: ready=%v steps=%+v err=%v", plan.Ready, plan.Steps, err)
 	}
+	var authority string
+	for _, step := range plan.Steps {
+		if step.Name == "host-authority" && step.Status == StepOK {
+			authority = step.Detail
+		}
+	}
+	for _, want := range []string{"ssl_ca", "current and replacement", "client", "does not verify"} {
+		if !strings.Contains(authority, want) {
+			t.Errorf("missing MySQL trust limit %q in preview: %s", want, authority)
+		}
+	}
 	for _, p := range []string{certPath, keyPath} {
 		b, err := os.ReadFile(p) // #nosec G304 -- p is one of two fixed filenames under t.TempDir, with no external input (CWE-22).
 		if err != nil || string(b) != "unchanged fixture" {
@@ -205,5 +218,56 @@ func TestMySQLHostPreviewAndPostDeployNegotiateSSLRequest(t *testing.T) {
 	}
 	if outcome, _, _ := postDeployVerification(t.Context(), intent, material); outcome != transport.OutcomeVerifyFailed {
 		t.Fatalf("TLS refusal accepted after deploy: %s", outcome)
+	}
+}
+
+func TestMySQLReloadHistoryPreservesRecoveryAndTrustGuidance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	history, err := OpenDeployFailureLog(path, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := deployFailureLog.Swap(history)
+	t.Cleanup(func() { SetDeployFailureLog(old) })
+	const success = "mysql: TLS reload failed; predecessor files restored and TLS reload completed:"
+	const failed = "mysql: TLS reload failed; predecessor files restored but its TLS activation failed:"
+	const missing = "mysql: TLS reload failed and predecessor restore failed:"
+	const sensitive = "/private/fixture/raw-output"
+	for _, tc := range []struct {
+		name, connector, message, want string
+	}{
+		{"reloaded", "mysql", success, "reported a successful reload of the previous files"},
+		{"reload failed", "mysql", failed, "previous files were restored but their reload failed"},
+		{"restore failed", "mysql", missing, "could not restore the previous files"},
+		{"unrecognized", "mysql", "mysql: TLS reload failed: " + success, ""},
+		{"unrelated", "nginx", "nginx: reload: " + success, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			intent := DeployIntent{Connector: tc.connector, Target: "test service"}
+			recordHostInstallFailure(Job{JobID: 123}, intent, errors.New(tc.message+" "+sensitive))
+			entries, err := ReadDeployFailures(path)
+			if err != nil || len(entries) == 0 {
+				t.Fatalf("read deployment history: %v", err)
+			}
+			last := entries[len(entries)-1]
+			if last.Step != DeployStepReload || strings.Contains(last.Reason, sensitive) {
+				t.Fatal("reload step lost or raw output persisted")
+			}
+			if tc.connector == "mysql" {
+				for _, want := range []string{"ssl_ca", "current and replacement", "VERIFY_IDENTITY", tc.want} {
+					if !strings.Contains(last.Reason, want) {
+						t.Errorf("expected %q in %q", want, last.Reason)
+					}
+				}
+			} else if strings.Contains(last.Reason, "ssl_ca") {
+				t.Fatal("MySQL advice applied to another service")
+			}
+			if tc.want == "" && strings.Contains(last.Reason, "previous files") {
+				t.Fatal("inferred recovery from unrelated text")
+			}
+			if tc.message != success && strings.Contains(last.Reason, "successful reload") {
+				t.Fatal("reported successful recovery after failure")
+			}
+		})
 	}
 }

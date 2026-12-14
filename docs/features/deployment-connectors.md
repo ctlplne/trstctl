@@ -1694,6 +1694,14 @@ receipt reason is `endpoint_serving_deployed_identity_chain_mismatch` (rollback:
 `endpoint-chain-mismatch` discovery finding records the listener until it is
 triaged. Set `"strict_chain": true` in the target configuration to fail a
 chain-only mismatch instead (`endpoint_serving_chain_mismatch`, `verify_failed`).
+
+### Renew a MySQL server certificate
+
+The agent replaces the server certificate and key and requests a TLS reload.
+Prepare the database, agent and application clients to trust the intended issuer
+before the first change. Normal renewals under that issuer reuse the same setup.
+The connector never installs a new trust anchor from a deployment request.
+
 For MySQL, preview, post-deployment checks, and endpoint verification first read
 the server greeting and send MySQL's SSLRequest. Select the `mysql` connector even
 when the listener uses a nondefault port; the agent does not guess the protocol
@@ -1707,22 +1715,79 @@ the server's current certificate and key files. `mysqladmin reload` refreshes
 grant tables and does not activate new TLS files. Existing profiles must replace
 that old action before enabling MySQL deployments with an updated agent.
 
-For example, this host action connects through the local Unix socket and keeps
-the reload account's password in a private client option file:
+#### Prepare trust once
+
+1. Ask the database owner for the certificate paths and the CA policy. Check
+   the configured paths on the **actual instance** through an authorized session.
+
+   ```sql
+   SELECT @@GLOBAL.ssl_ca, @@GLOBAL.ssl_capath, @@GLOBAL.ssl_cert, @@GLOBAL.ssl_key;
+   SHOW GLOBAL STATUS LIKE 'Current_tls_%';
+   ```
+
+   Resolve relative names against the server data directory. The status
+   variables show the active TLS settings. A path alone cannot tell you which
+   certificate the listener is serving.
+2. Obtain the approved public CA certificates independently from their owners.
+   On a new private installation, provision the reviewed PEM bundle in the
+   server's `ssl_ca` file or use the configured `ssl_capath` directory.
+   Set `ssl_cert` and `ssl_key` to the two managed files. Keep the trust store
+   outside the agent's writable directory. Apply these settings with the
+   database owner's configuration process. Check the paths again.
+3. Configure the agent's `--host-exec-profile` and the client trust stores
+   separately. The host pin controls which certificates the agent will install.
+   Each application client must also validate the server name and chain. If
+   MySQL verifies client certificates, changing server trust can admit new
+   clients. Review that impact before adding an issuer. Keep client and
+   server policies separate where their allowed issuers differ.
+4. For a change of issuer, validate both the current and replacement certificates
+   against the intended server trust settings before deployment. Keep recovery
+   possible through the rollback window. For example, for two directly signed
+   leaves in a private installation, run this on the database host.
+
+   ```sh
+   openssl verify -verify_hostname db.example.test -CAfile /etc/mysql/ca/server-trust.pem \
+     /etc/mysql/live/server.crt /path/to/replacement.crt
+   ```
+
+   Expect both checks to return `OK`. Supply intermediate certificates with
+   `-untrusted` when required. Verify the chain presented by the server to the
+   clients as well. Never approve a new issuer solely because it signed the
+   proposed replacement.
+
+#### Configure the destination
+
+Set the `mysql` target's `cert_path` to `/etc/mysql/live/server.crt` and
+`key_path` to `/etc/mysql/live/server.key` in this example. Set
+`verify_address` to `db.example.test:3306` and `verify_server_name` to
+`db.example.test`. Adapt the paths, DNS name and Unix socket to the instance.
+The agent must be able to replace the files, and MySQL must be able to read
+the replacements. The lab below uses the same operating system account.
+
+This example host profile pins an independently approved issuer for the agent.
+It uses a local socket for the reload, so it can request recovery even if
+the new server certificate cannot be activated.
 
 ```json
 {
-  "logical_name": "mysql-tls-reload",
-  "logical_args": [],
-  "command": "/usr/bin/mysql",
-  "args": [
-    "--defaults-file=/etc/trstctl/mysql-reload.cnf",
-    "--protocol=SOCKET",
-    "--socket=/run/mysqld/mysqld.sock",
-    "--execute=ALTER INSTANCE RELOAD TLS"
-  ],
-  "pass_args": false,
-  "timeout_seconds": 15
+  "allowed_roots": ["/etc/mysql/live"],
+  "certificate_trust": {
+    "pinned_roots_file": "/etc/trstctl/mysql-issuers.pem",
+    "allowed_dns_names": ["db.example.test"]
+  },
+  "actions": [{
+    "logical_name": "mysql-tls-reload",
+    "logical_args": [],
+    "command": "/usr/bin/mysql",
+    "args": [
+      "--defaults-file=/etc/trstctl/mysql-reload.cnf",
+      "--protocol=SOCKET",
+      "--socket=/run/mysqld/mysqld.sock",
+      "--execute=ALTER INSTANCE RELOAD TLS"
+    ],
+    "pass_args": false,
+    "timeout_seconds": 15
+  }]
 }
 ```
 
@@ -1734,13 +1799,41 @@ there. Use a MySQL version supporting `ALTER INSTANCE RELOAD TLS`; preserve its
 default rollback-on-error behavior. Do not add `NO ROLLBACK ON ERROR`, which can
 disable encryption after a failed TLS reload.
 
+#### Confirm the result and recover
+
+The host preview checks the allowed paths, action and configured listener.
+It cannot establish that the database or application clients trust the next
+certificate. After deployment, compare the agent's fingerprint with the
+expected leaf and open a new connection from an application host. For example,
+use a private client options file with an ordinary read-only test account.
+
+```sh
+mysql --defaults-file=/etc/mysql/test-client.cnf --protocol=TCP --host=db.example.test \
+  --ssl-mode=VERIFY_IDENTITY --ssl-ca=/etc/mysql/ca/client-trust.pem \
+  --batch --skip-column-names --execute='SELECT 37'
+```
+
+Expect `37`. An existing connection can survive a reload with the old TLS
+settings. If a reload fails, run `trstctl-agent --show-deploy-failures` with
+the agent's log configuration. Check the MySQL error log, file access and
+reload privileges. A successful recovery reload still requires a fresh client
+check. If recovery activation failed, an old TLS context may still answer
+while the files on disk cannot be loaded. Reconcile the approved CA settings
+and the saved pair before restarting or retrying. See the
+[MySQL encrypted connection guide](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html).
+
 To repeat the host-agent check, cache the pinned MySQL image and run the lab
 from the repository root. Docker runs the server on an isolated loopback
 network. The lab installs a certificate, replaces it twice, reopens the
 encrypted rollback store and restores the previous certificate. The agent
 checks the fingerprint at the MySQL listener after each change. A separate
 stock MySQL client verifies the certificate name and CA and executes a query.
-The lab removes its container and temporary database on exit.
+A second isolated instance starts with only the previous issuer. It rejects
+the new certificate. The lab verifies the restored service after a restart,
+then tests a failed recovery reload with an unrelated issuer. After the lab
+provisions both approved issuers, it repeats the lifecycle and checks the
+restored certificate and a fresh query after another database restart.
+The lab removes both containers and temporary databases on exit.
 
 ```sh
 docker pull mysql@sha256:d36d39a64cd12a5c1cc9e6aa2bfb5f8d4c81a2f6586e0a04a9ae13939db02209

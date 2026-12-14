@@ -740,9 +740,12 @@ func DryRunOnHost(
 				return plan, nil
 			}
 		}
+		detail := "target directories and logical commands fit inside the operator-owned host exec profile"
+		if intent.Connector == "mysql" {
+			detail += ". Preview does not verify MySQL server or client trust. Check ssl_ca or ssl_capath for the current and replacement chains. The agent does not change CA trust."
+		}
 		plan.Steps = append(plan.Steps, PlanStep{
-			Name: "host-authority", Status: StepOK,
-			Detail: "target directories and logical commands fit inside the operator-owned host exec profile",
+			Name: "host-authority", Status: StepOK, Detail: detail,
 		})
 	} else {
 		plan.Steps = append(plan.Steps, PlanStep{

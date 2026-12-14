@@ -2999,7 +2999,7 @@ not this file.
 | `internal/agent/relay/hostrollback_test.go:193` | test-owned state root (CWE-22) |
 | `internal/agent/relay/hostrollback_test.go:300` | test-owned state root (CWE-22) |
 | `internal/agent/relay/k8ssecret_kind_e2e_test.go:84` | the cluster CA file the kind job exports (CWE-22) |
-| `internal/agent/relay/mysql_verification_test.go:181` | p is one of two fixed filenames under t.TempDir, with no external input (CWE-22). |
+| `internal/agent/relay/mysql_verification_test.go:194` | p is one of two fixed filenames under t.TempDir, with no external input (CWE-22). |
 | `internal/agent/relay/plugin_c0444_statement_test.go:40` | owned fixture under t.TempDir (CWE-22) |
 | `internal/agent/relay/plugin_c0444_statement_test.go:53` | owned fixture under t.TempDir (CWE-22) |
 | `internal/agent/relay/plugin_modules.go:43` | the operator's own approval record beside the agent key (CWE-22) |

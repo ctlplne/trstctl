@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
@@ -25,6 +26,9 @@ func recordHostInstallFailure(job Job, intent DeployIntent, cause error) {
 		step, reason = DeployStepConfiguration, "The service configuration test failed before activation."
 	case transport.RenewInstallFailedReload:
 		step, reason = DeployStepReload, "The service reload failed."
+		if intent.Connector == "mysql" {
+			reason += mysqlRecoveryDetail(cause)
+		}
 	}
 	var status *exec.ExitError
 	switch {
@@ -54,13 +58,31 @@ func recordInstallVerification(job Job, intent DeployIntent, outcome string) {
 	}
 }
 
-func deployRecoveryHint(step, reason string) string {
+// The shipped MySQL connector reports these outcomes across the module
+// boundary. Keep only fixed messages. A reload report cannot verify a listener.
+func mysqlRecoveryDetail(cause error) string {
+	message := cause.Error()
+	switch {
+	case strings.HasPrefix(message, "mysql: TLS reload failed; predecessor files restored and TLS reload completed:"):
+		return " The connector reported a successful reload of the previous files."
+	case strings.HasPrefix(message, "mysql: TLS reload failed; predecessor files restored but its TLS activation failed:"):
+		return " The connector reported that the previous files were restored but their reload failed."
+	case strings.HasPrefix(message, "mysql: TLS reload failed and predecessor restore failed:"):
+		return " The connector could not restore the previous files."
+	}
+	return ""
+}
+
+func deployRecoveryHint(service, step, reason string) string {
 	var next string
 	switch step {
 	case DeployStepConfiguration:
 		next = "Review the service configuration and file access under the service account. Check the active certificate and the files on disk before retrying."
 	case DeployStepReload:
 		next = "Check the service log, worker startup and file permissions. Compare the live certificate with the files on disk before retrying."
+		if service == "mysql" {
+			next = "Check the MySQL error log, reload privileges and file access. Verify the current and replacement chains against server ssl_ca or ssl_capath. Compare the live certificate with disk and run a fresh SQL query with VERIFY_IDENTITY before retrying."
+		}
 	case DeployStepVerify:
 		next = "Compare the live certificate on each listener with the expected fingerprint. Check the service name and active workers before retrying."
 	case DeployStepPredecessor:
