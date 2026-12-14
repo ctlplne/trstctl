@@ -3,8 +3,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,12 +30,16 @@ func deployFailureLogPath(flagValue, keyPath string) string {
 // host: when, which job and attempt, which connector and target, the step that
 // failed and the scrubbed reason, oldest first.
 func printDeployFailures(w io.Writer, path string) error {
-	entries, err := relay.ReadDeployFailures(path)
+	entries, err := relay.ReadExistingDeployFailures(path)
+	if errors.Is(err, os.ErrNotExist) {
+		_, err = fmt.Fprintf(w, "Deployment history unavailable. Log not found at %s. Check this relay's --key directory or its --deploy-failure-log path. A missing log cannot confirm that there were no failed deploys.\n", path)
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("read deploy failure log %s: %w", path, err)
 	}
 	if len(entries) == 0 {
-		_, err := fmt.Fprintf(w, "no failed deploys are recorded in %s\n", path)
+		_, err := fmt.Fprintf(w, "The local history at %s is empty. There are no failed deploys recorded for this relay here. Check the job and attempt on the relay that handled it.\n", path)
 		return err
 	}
 	for _, e := range entries {

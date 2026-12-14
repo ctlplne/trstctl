@@ -3311,12 +3311,15 @@ still gets the failure reason, the redemption's audit reference, and the evidenc
 digest. The relay keeps its own record on its host: a bounded failure log
 (`--deploy-failure-log`, beside `--key` as `deploy-failures.jsonl` by default,
 mode 0600, the newest 200 entries) that names the step that failed (`intent`,
-`executor`, `redeem`, `material`, `connector`, `sandbox`, `predecessor` or
+`executor`, `redeem`, `material`, `connector`, `configuration`, `reload`, `sandbox`, `predecessor` or
 `verify`) and why, with every redeemed value (and every line of a multi-line one),
 every PEM block, and the value of an authorization header or credential-shaped
 field removed. An operator with access to that host reads it with
-`trstctl-agent --show-deploy-failures`. (Earlier builds discarded the error,
-despite this promise, then kept it only in the process log.) An attempt that
+`trstctl-agent --show-deploy-failures`. Use the same history path as the
+running service. A missing or empty file cannot establish that a deployment
+succeeded. Older agents did not retain failed renewal installations in this
+file. New entries can include a local diagnostic and next step, never the
+service command's output. An attempt that
 redeemed nothing never held a secret to echo, so its detail flows through
 redaction as before.
 

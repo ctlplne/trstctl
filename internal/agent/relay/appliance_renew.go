@@ -182,11 +182,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	}
 	if err != nil {
-		// Reached only after a certificate was issued: the identity has a live
-		// certificate the appliance is not serving, which is a different repair
-		// than a refused renewal. The device error stays in this machine's log.
-		log.Printf("trstctl-agent: job %d attempt %d: appliance install of the issued certificate failed: %v", job.JobID, job.Attempt, err)
-		report(ctx, ch, job, OutcomeFailed, "the certificate was issued but the appliance did not install it against its key")
+		failDeploy(ctx, ch, job, intent, DeployStepConnector, "the certificate was issued but the appliance did not install it against its key", nil, nil)
 		return false
 	}
 
@@ -197,6 +193,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 			outcome = transport.OutcomeVerifyFailed
 		}
 	}
+	recordInstallVerification(job, installIntent, outcome)
 	accepted, reportErr := custodyReporter.ReportJobResultWithCustody(ctx, job.JobID, job.Attempt,
 		outcome, detail, evidence, fingerprint, ApplianceRenewCustody(""))
 	logReportOutcome(job, outcome, accepted, reportErr)

@@ -189,7 +189,7 @@ func runHostReprotect(ctx context.Context, ch Channel, client *http.Client, prof
 	installIntent := intent
 	installIntent.Fingerprint = fingerprint
 	if _, err := ExecuteOnHost(ctx, profile, installIntent, material, client); err != nil {
-		log.Printf("trstctl-agent: job %d attempt %d: host install of the CA successor failed: %v", job.JobID, job.Attempt, err)
+		recordHostInstallFailure(job, installIntent, err)
 		restoreErr := rollbackReprotectHost(ctx, rollback, profile, client, intent, management)
 		report(ctx, ch, job, OutcomeFailed, reprotectFailureDetail("CA successor could not be installed", restoreErr))
 		return false
@@ -197,12 +197,14 @@ func runHostReprotect(ctx context.Context, ch Channel, client *http.Client, prof
 	servingPEM, err := servingCertificatePEM(material)
 	if err != nil || rollback.RecordDeploy(intent.Connector, intent.TargetID, fingerprint, servingPEM, key.Bytes()) != nil {
 		restoreErr := rollbackReprotectHost(ctx, rollback, profile, client, intent, management)
+		recordDeployFailure(job, installIntent, DeployStepPredecessor, "CA successor installed but host rollback state could not be committed.")
 		report(ctx, ch, job, OutcomeFailed, reprotectFailureDetail("CA successor installed but host rollback state could not be committed", restoreErr))
 		return false
 	}
 	outcome, detail, evidence := postDeployVerificationWithNative(ctx, installIntent, material, profile.TLSProbeOpenSSL)
 	if outcome != transport.OutcomeVerified {
 		restoreErr := rollbackReprotectHost(ctx, rollback, profile, client, intent, management)
+		recordInstallVerification(job, installIntent, transport.OutcomeVerifyFailed)
 		report(ctx, ch, job, transport.OutcomeVerifyFailed, reprotectFailureDetail("CA successor not served: "+detail, restoreErr))
 		return false
 	}

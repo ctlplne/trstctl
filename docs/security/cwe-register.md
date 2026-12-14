@@ -2973,8 +2973,8 @@ not this file.
 | `internal/agent/relay/adcsdatabase_test.go:298` | test-owned temp file (CWE-22). |
 | `internal/agent/relay/adcsrevoke_test.go:67` | test-owned temp file (CWE-22). |
 | `internal/agent/relay/c0126_trust_anchor_text_test.go:63` | inside this test's TempDir (CWE-22). |
-| `internal/agent/relay/deploy_failure_log.go:84` | the operator's own flag (CWE-22) |
-| `internal/agent/relay/deploy_failure_log.go:148` | the operator's own flag (CWE-22) |
+| `internal/agent/relay/deploy_failure_log.go:86` | the operator's own flag (CWE-22) |
+| `internal/agent/relay/deploy_failure_log.go:160` | the operator's own flag (CWE-22) |
 | `internal/agent/relay/deploy_failure_log_keep_test.go:72` | the test's own temp file (CWE-22) |
 | `internal/agent/relay/host_key_tpm.go:109` | the operator's host profile names it (CWE-22) |
 | `internal/agent/relay/host_key_tpm.go:117` | the operator's host profile names it (CWE-22) |

@@ -29,14 +29,16 @@ const DefaultDeployFailureEntries = 200
 
 // The deploy steps a failure log entry names (A192).
 const (
-	DeployStepIntent      = "intent"      // the job payload, or a field the deploy needs
-	DeployStepExecutor    = "executor"    // whether this agent can run the connector
-	DeployStepRedeem      = "redeem"      // redeeming the attempt's credentials
-	DeployStepMaterial    = "material"    // taking the redeemed material into locked memory
-	DeployStepConnector   = "connector"   // the connector's deploy against the target
-	DeployStepSandbox     = "sandbox"     // an operation outside the connector's declared capabilities
-	DeployStepPredecessor = "predecessor" // keeping the host predecessor for rollback
-	DeployStepVerify      = "verify"      // checking the listener, and the appliance, after the deploy
+	DeployStepConfiguration = "configuration" // rejected before activation
+	DeployStepReload        = "reload"        // service activation command failed
+	DeployStepIntent        = "intent"        // the job payload, or a field the deploy needs
+	DeployStepExecutor      = "executor"      // whether this agent can run the connector
+	DeployStepRedeem        = "redeem"        // redeeming the attempt's credentials
+	DeployStepMaterial      = "material"      // taking the redeemed material into locked memory
+	DeployStepConnector     = "connector"     // the connector's deploy against the target
+	DeployStepSandbox       = "sandbox"       // an operation outside the connector's declared capabilities
+	DeployStepPredecessor   = "predecessor"   // keeping the host predecessor for rollback
+	DeployStepVerify        = "verify"        // checking the listener, and the appliance, after the deploy
 )
 
 // DeployFailure is one entry in the relay's failure log. Reason is scrubbed:
@@ -145,10 +147,17 @@ func (l *DeployFailureLog) Record(e DeployFailure) error {
 // ReadDeployFailures returns the entries in the failure log at path, oldest
 // first. A missing log has none.
 func ReadDeployFailures(path string) ([]DeployFailure, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- the operator's own flag (CWE-22)
+	entries, err := ReadExistingDeployFailures(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	return entries, err
+}
+
+// ReadExistingDeployFailures lets operators distinguish a missing history
+// from an empty one without a separate check racing a file replacement.
+func ReadExistingDeployFailures(path string) ([]DeployFailure, error) {
+	data, err := os.ReadFile(path) // #nosec G304 -- the operator's own flag (CWE-22)
 	if err != nil {
 		return nil, err
 	}
@@ -172,6 +181,12 @@ func ReadDeployFailures(path string) ([]DeployFailure, error) {
 // recordDeployFailure writes a failed deploy's step and scrubbed reason to the
 // process log and, when one is installed, the failure log.
 func recordDeployFailure(job Job, intent DeployIntent, step, reason string) {
+	if intent.Target == "" {
+		intent.Target = intent.TargetID
+	}
+	intent.Target = scrubFailure(intent.Target, nil)
+	intent.Connector = scrubFailure(intent.Connector, nil)
+	reason = deployRecoveryHint(step, reason)
 	if intent.Connector == "" {
 		log.Printf("trstctl-agent: job %d: deploy failed at the %s step: %s", job.JobID, step, reason)
 	} else {

@@ -939,8 +939,12 @@ withheld from permanent history. Only the exact known host-signing marker is
 classified into fixed public text. The redemption audit reference and attached
 evidence remain available. An agent that claims jobs (`--relay-claim`) keeps each
 failed connector deploy's step and scrubbed reason in its own failure log on its
-host, read there with `trstctl-agent --show-deploy-failures`; a failed host
-renewal's underlying error stays in the agent's process log.
+host. Read it there with `trstctl-agent --show-deploy-failures` using the
+service's `--key` or `--deploy-failure-log` path. A renewal that fails to
+install or verify the new certificate also leaves a local record. Compare
+the job and attempt with the latest result before retrying. Follow the
+[relay recovery guidance](../configuration.md#diagnose-a-failed-deployment)
+for local history and action diagnostics.
 
 When an external CA returns a certificate, trstctl saves that response before
 recording the issuance locally. A recording failure can then retry with the same

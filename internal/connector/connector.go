@@ -135,6 +135,9 @@ type sandbox struct {
 	grant  pluginhost.Grant
 	ops    Ops
 	denied int
+	// Keep the first failed host action in this deployment. The optional
+	// WASM round trip retains only text and a short list of sentinels.
+	activation *activationFailure
 }
 
 func (s *sandbox) Send(target string, payload []byte) error {
@@ -171,7 +174,14 @@ func (s *sandbox) Exec(name string, args ...string) error {
 		return ErrDenied
 	}
 	if executor, ok := s.ops.(ContextExecutor); ok {
-		return executor.ExecContext(s.ctx, name, args)
+		err := executor.ExecContext(s.ctx, name, args)
+		if s.activation == nil && err != nil {
+			var failure *activationFailure
+			if errors.As(err, &failure) {
+				s.activation = failure
+			}
+		}
+		return err
 	}
 	return s.ops.Exec(name, args)
 }
@@ -202,9 +212,9 @@ func Run(ctx context.Context, c Connector, ops Ops, dep Deployment) (Stats, erro
 			// configured paths, then activate it. Keep recovery in the host
 			// so even a failed guest can be unwound without granting reads.
 			err := local.activate(ctx, c, sb, dep)
-			return Stats{Denied: sb.denied}, err
+			return Stats{Denied: sb.denied}, sb.withLocalDiagnostic(err)
 		}
 	}
 	err := c.Deploy(ctx, sb, dep)
-	return Stats{Denied: sb.denied}, err
+	return Stats{Denied: sb.denied}, sb.withLocalDiagnostic(err)
 }

@@ -596,7 +596,12 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 		// echoed back, including the credential. It is never forwarded: the
 		// relay reports a closed phrase and keeps the step and the scrubbed
 		// detail in its own failure log.
-		failDeploy(ctx, ch, job, intent, DeployStepConnector, "connector deploy failed against the target", execErr, material)
+		if hostJob && !pluginJob && hostInstallFailurePhrase(execErr) != transport.RenewInstallFailed {
+			recordHostInstallFailure(job, intent, execErr)
+			report(ctx, ch, job, OutcomeFailed, "connector deploy failed against the target")
+		} else {
+			failDeploy(ctx, ch, job, intent, DeployStepConnector, "connector deploy failed against the target", execErr, material)
+		}
 		return false
 	}
 	if stats.Denied > 0 {

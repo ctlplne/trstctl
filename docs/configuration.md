@@ -6068,12 +6068,20 @@ heartbeat: the Agents page shows what each relay's job connections may reach
 relay without an allowlist), and Windows service installation retains it across
 restarts.
 
-**Why a deploy failed.** The control plane receives a closed phrase for a failed
-deploy, because an appliance can echo the credential it received back in an
-error. The agent keeps the rest on its own host, in a failure log of its newest
-200 failed deploys: when, the job and attempt, the connector and target, the
-step that failed (`intent`, `executor`, `redeem`, `material`, `connector`,
-`sandbox`, `predecessor` or `verify`) and why. Redeemed values, PEM blocks and the
+### Diagnose a failed deployment
+
+**Why a deploy failed.** On the relay that handled the job, match the job
+number and attempt to the failed step. A certificate can be issued while its
+installation fails. Even a completed installation can leave the previous
+certificate running. Check the application after recovery.
+
+The control plane receives a fixed message when a connector fails. An
+appliance could otherwise echo a credential into the job history. The local log
+keeps the newest 200 failed deployments, including installation and live
+verification failures during renewal. It records the time, job and attempt,
+connector, target, failed step, reason and next action. The steps are `intent`,
+`executor`, `redeem`, `material`, `connector`, `configuration`, `reload`,
+`sandbox`, `predecessor` and `verify`. Redeemed values, PEM blocks and the
 values of authorization headers and credential-shaped fields are removed before
 anything is written. The file is mode 0600, beside `--key` as
 `deploy-failures.jsonl` unless `--deploy-failure-log` names it, and Windows
@@ -6082,6 +6090,24 @@ service installation retains that flag. Read it on the host:
 ```bash
 trstctl-agent --show-deploy-failures --key /var/lib/trstctl-agent/agent.key
 ```
+
+If the service uses a custom history file, pass the same absolute path.
+
+```bash
+trstctl-agent --show-deploy-failures --deploy-failure-log /var/lib/trstctl-agent/deploy-failures.jsonl
+```
+
+A missing log means the history is unavailable at that path. An empty log
+means this file contains no failures. Check the selected relay and the path
+used by its running service. Relative paths depend on the working directory.
+A request refused before deployment, such as a signing refusal, can have a
+job record without any installation attempt.
+
+A failed service action may report a permission problem, missing file, busy
+listener or syntax error. These are hints from the action. Command output stays
+private. Check the configuration and service account on that host, compare the
+installed files and the live certificate, and check the latest job result.
+A successful retry does not erase the failed attempt.
 
 ### Relay-local CRL and OCSP cache
 

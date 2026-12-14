@@ -81,7 +81,7 @@ func main() {
 	signApproverKey := flag.String("sign-approver-key", "", "0600 PKCS#8 PEM file holding the tenant's sign approver private key (ECDSA)")
 	signApproverLog := flag.String("sign-approver-log", "", "file where the sign approver appends one JSON line per decision, approved or refused")
 	signApproverKeygen := flag.Bool("sign-approver-keygen", false, "one-shot: create the tenant's sign approver key at --sign-approver-key (never overwritten) and print the public key to pin on the signer")
-	showDeployFailures := flag.Bool("show-deploy-failures", false, "print this relay's deploy failure log (--deploy-failure-log, or beside --key) and exit")
+	showDeployFailures := flag.Bool("show-deploy-failures", false, "show this relay's failed deployments and renewal installations, including verification, from --deploy-failure-log or beside --key. Use the running relay's paths and check current job status separately")
 	relayEgressAllow := flag.String("relay-egress-allow", "", "comma-separated CIDRs, addresses and address:port pairs the connections this agent opens to run jobs may reach; everything else is refused. Link-local, cloud metadata, unspecified and multicast addresses are always refused")
 	connectorIsolation := flag.String("connector-isolation", connector.IsolationWASM, "where this agent runs the shipped connector families: wasm (each operation in a fresh instance of the embedded connector module, reaching only its capability-gated sandbox) or in_process")
 	serverAddr := flag.String("server", "", "control-plane gRPC address")

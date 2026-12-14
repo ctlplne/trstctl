@@ -571,7 +571,7 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 		if ctx.Err() != nil {
 			return fmt.Errorf("connector: activation deadline exceeded: %w", ctx.Err())
 		}
-		return fmt.Errorf("connector: activation failed: %w (bounded output redacted)", err)
+		return &activationFailure{cause: err, hint: activationHint(output.Bytes())}
 	}
 	return nil
 }

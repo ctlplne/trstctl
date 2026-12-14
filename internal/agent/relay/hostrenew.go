@@ -350,12 +350,9 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	defer adopted.wipe()
 	deployStarted := time.Now()
 	if _, err := ExecuteOnHost(ctx, profile, installIntent, material, client); err != nil {
-		// Reached only after a certificate was successfully issued. Naming that
-		// matters: the identity now has a live certificate the estate is not
-		// serving, which is a different repair than "renewal failed". The
-		// underlying error stays on this machine's log (B6-2); the receipt
-		// names the step.
-		log.Printf("trstctl-agent: job %d attempt %d: host install of the issued certificate failed: %v", job.JobID, job.Attempt, err)
+		// Issuance completed. Preserve the installation failure locally even
+		// if reporting the receipt is interrupted.
+		recordHostInstallFailure(job, installIntent, err)
 		report(ctx, ch, job, OutcomeFailed, hostInstallFailurePhrase(err))
 		return false
 	}
@@ -372,12 +369,11 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		}
 		servingCertPEM, servingErr := servingCertificatePEM(material)
 		if servingErr != nil {
-			report(ctx, ch, job, OutcomeFailed, "host predecessor state could not be assembled")
+			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be assembled", nil, nil)
 			return false
 		}
 		if err := hostRollback.RecordDeploy(intent.Connector, intent.TargetID, fingerprint, servingCertPEM, keyPEM); err != nil {
-			log.Printf("trstctl-agent: job %d attempt %d: host rollback ledger: %v", job.JobID, job.Attempt, err)
-			report(ctx, ch, job, OutcomeFailed, "host predecessor state could not be committed")
+			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be committed", nil, nil)
 			return false
 		}
 		if adopted.ok {
@@ -392,6 +388,7 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	// not serve is not a success, and the whole reason this pipeline reports
 	// three outcomes rather than two is so it can say which happened.
 	outcome, detail, evidence := postDeployVerificationWithNative(ctx, installIntent, material, profile.TLSProbeOpenSSL)
+	recordInstallVerification(job, installIntent, outcome)
 	if outcome == transport.OutcomeVerified {
 		// A245-L2: the listener's sessions against the renewal's start.
 		detail, evidence = withListenerSessions(installIntent, detail, evidence, deployStarted)
@@ -508,12 +505,19 @@ func renewalSubjectNames(intent DeployIntent) []string {
 // configuration test from the reload, and anything else keeps the generic
 // phrase. The error itself never leaves this host.
 func hostInstallFailurePhrase(err error) string {
+	// The connector's own action label survives the module boundary.
+	// Apache and HAProxy say "not reloading" when validation failed.
+	// A path or a preflight message can also contain the word "reload".
+	message := err.Error()
 	switch {
 	case errors.Is(err, connector.ErrDenied):
 		return transport.RenewInstallRefusedWrite
-	case strings.Contains(err.Error(), "configuration test"):
+	case strings.Contains(message, "nginx: configuration test failed, not reloading:"),
+		strings.Contains(message, "apache: configtest failed, not reloading:"),
+		strings.Contains(message, "haproxy: configuration check failed, not reloading:"):
 		return transport.RenewInstallFailedConfigTest
-	case strings.Contains(err.Error(), "reload"):
+	case strings.Contains(message, ": reload:"), strings.Contains(message, ": graceful reload:"),
+		strings.Contains(message, ": reload failed"), strings.Contains(message, ": TLS reload failed"):
 		return transport.RenewInstallFailedReload
 	}
 	return transport.RenewInstallFailed
