@@ -9740,6 +9740,7 @@ MCPToolList = TypedDict(
     {
         'descriptions': dict[str, Any],
         'identity': str,
+        'impact': dict[str, Any],
         'read_only': bool,
         'result_schema': dict[str, Any],
         'tools': list[str],

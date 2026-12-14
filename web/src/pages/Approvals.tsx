@@ -131,7 +131,7 @@ export function Approvals() {
   const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
   const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
   const hasOwnRequest =
-    rows.some((row) => requesterMatchesPrincipal(row, user)) ||
+    rows.some((row) => row.resource_kind !== "mcp_tool" && requesterMatchesPrincipal(row, user)) ||
     waitingIssuance.some((request) => issuanceRequesterMatchesPrincipal(request, user)) ||
     waitingProfiles.some((request) => profileRequesterMatchesPrincipal(request, user));
   const singleOperatorOn = useSingleOperatorMode(hasOwnRequest);
@@ -752,7 +752,7 @@ export function Approvals() {
 
             {requesterMatchesPrincipal(selectedRequest, user) ? (
               <p id="self-approval-help" className="rounded-control border border-warning-border bg-warning-subtle p-3 text-sm text-warning-foreground">
-                {t("approvals.design.selfApproval")}
+                {selectedRequest.resource_kind === "mcp_tool" ? t("approvals.design.mcpReviewIndependent") : t("approvals.design.selfApproval")}
               </p>
             ) : null}
 
@@ -803,7 +803,7 @@ export function Approvals() {
                 >
                   {t("approvals.design.approve")}
                 </Button>
-                {singleOperatorOn && requesterMatchesPrincipal(selectedRequest, user) ? (
+                {singleOperatorOn && selectedRequest.resource_kind !== "mcp_tool" && requesterMatchesPrincipal(selectedRequest, user) ? (
                   <SingleOperatorApproveAction
                     busy={busyKey === rowKey(selectedRequest)}
                     disabled={Boolean(cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest))}

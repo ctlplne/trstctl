@@ -878,6 +878,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			a.guardedPatterns[r.method+" "+r.path] = true
 		}
 		handler := r.handler
+		if r.mutation || r.method == http.MethodDelete {
+			handler = a.guardMCPReview(r.opID, handler)
+		}
 		if a.tenantCrypto != nil && r.perm != "" && !tenantCryptoExemptOperation(r.opID) {
 			handler = a.guardTenantCrypto(handler)
 		}

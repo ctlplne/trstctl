@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	googleuuid "github.com/google/uuid"
+
+	"trstctl.com/trstctl/internal/auditsink"
+	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/mcpserver"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
+)
+
+// Only the in-process bridge can attach this marker. A client cannot set
+// it through an HTTP header. The actual handler still runs behind all the
+// route's normal permission, scope, delegation, and tenant-key checks.
+type mcpReviewKey struct{}
+type mcpReview struct {
+	route           mcpserver.RESTTool
+	subject, tenant string
+	proposalID      string
+}
+
+func (m *mcpReview) bind(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), mcpReviewKey{}, m))
+}
+
+func (a *API) guardMCPReview(operation string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		m, _ := r.Context().Value(mcpReviewKey{}).(*mcpReview)
+		if m == nil {
+			next(w, r)
+			return
+		}
+		principal, ok := r.Context().Value(principalCtxKey).(authz.Principal)
+		if !ok || m.tenant != principal.TenantID || m.subject != principal.Subject || m.route.OperationID != operation || m.route.Method != r.Method || !m.route.Mutation {
+			a.writeError(w, errStatus(http.StatusForbidden, "tool and authorized route do not match"))
+			return
+		}
+		if m.route.Impact() == mcpserver.Change {
+			next(w, r)
+			return
+		}
+		a.reviewMCPMutation(w, r, m, next)
+	}
+}
+
+// Bind the actual method, escaped target, ordered query parameters and
+// request body through the same recorder as a native REST call. Only a
+// digest reaches the queue, together with a readable operation and any
+// canonical public record ID. Do not copy free-form paths or credentials.
+func (m *mcpReview) intent(r *http.Request, binding string) orchestrator.OperationApprovalIntent {
+	target := crypto.SHA256Hex([]byte(m.tenant + "\x00" + m.route.OperationID + "\x00" + r.URL.EscapedPath()))
+	label := m.route.Summary
+	if label == "" {
+		label = m.route.OperationID
+	}
+	for _, name := range mcpPathParamNames(m.route.Path) {
+		value := r.PathValue(name)
+		if id, err := googleuuid.Parse(value); err == nil && id.String() == value {
+			label += " · " + name + " " + value
+		}
+	}
+	return orchestrator.OperationApprovalIntent{
+		ResourceKind: store.MCPApprovalKind, ResourceID: "mcp:" + target, ResourceName: label,
+		Action: store.MCPApprovalAction, Requester: m.subject, RequiredApprovals: 1,
+		FromState: "target:" + target, ToState: "request:" + binding,
+		Reason:       "Independent review required before " + m.route.OperationID + " through MCP.",
+		EvidenceRefs: []string{"operation:" + m.route.OperationID, "target:" + target, "request:" + binding},
+	}
+}
+
+func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpReview, next http.HandlerFunc) {
+	key := r.Header.Get("Idempotency-Key")
+	if strings.TrimSpace(key) == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key is required for a reviewed operation"))
+		return
+	}
+	if a.orch == nil || a.approvals == nil || a.idem == nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "independent review is unavailable"))
+		return
+	}
+	routeBinding, body, err := mutationRequestBinding(r, m.subject)
+	defer secret.Wipe(body)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if !a.allowHTTPIdempotencyKey(w, r, m.tenant, key, routeBinding) {
+		return
+	}
+	keyDigest := crypto.SHA256Hex([]byte(key))
+	binding := crypto.SHA256Hex([]byte(strings.Join([]string{"mcp-reviewed-v1", m.tenant, m.route.OperationID, routeBinding, keyDigest, r.Header.Get("If-Match"), r.Header.Get("If-None-Match")}, "\x00")))
+	intent := m.intent(r, binding)
+	// The separate, reserved receipt records only the HTTP status. The target
+	// still owns its own native idempotency record under the original key.
+	receiptKey := "mcp-reviewed:" + keyDigest
+	var refused *mcpRESTRecorder
+	pending := errors.New("review pending")
+	raw, err := a.idem.DoBound(r.Context(), m.tenant, receiptKey, binding, func(ctx context.Context) ([]byte, error) {
+		row, err := a.orch.EnsureOperationApprovalRequest(ctx, m.tenant, intent)
+		if err != nil {
+			return nil, err
+		}
+		if !time.Now().Before(row.ExpiresAt) {
+			return nil, store.ErrApprovalExpired
+		}
+		switch row.Status {
+		case store.ApprovalStatusPending:
+			m.proposalID = row.ID
+			return nil, pending
+		case store.ApprovalStatusApproved:
+		case store.ApprovalStatusDenied:
+			return nil, errStatus(http.StatusForbidden, "an independent reviewer denied this operation")
+		case store.ApprovalStatusSuperseded:
+			return nil, store.ErrApprovalSuperseded
+		case store.ApprovalStatusConsumed:
+			return nil, errStatus(http.StatusConflict, "the prior dispatch has no completed receipt. Check the target and its audit history before requesting a new review")
+		default:
+			return nil, store.ErrApprovalNotReady
+		}
+		if err := a.orch.AuthorizeMCPTool(ctx, m.tenant, intent, row); err != nil {
+			return nil, err
+		}
+		target := newMCPRESTRecorder()
+		defer func() { secret.Wipe(target.body.Bytes()) }()
+		next(target, r.WithContext(context.WithValue(ctx, mcpReviewKey{}, (*mcpReview)(nil))))
+		if target.status() < 200 || target.status() >= 300 {
+			refused = newMCPRESTRecorder()
+			refused.header = target.header.Clone()
+			refused.WriteHeader(target.status())
+			_, _ = refused.Write(target.body.Bytes())
+			return nil, errors.New("reviewed operation refused")
+		}
+		return []byte(strconv.Itoa(target.status())), nil
+	})
+	switch {
+	case errors.Is(err, pending):
+		w.WriteHeader(http.StatusAccepted)
+		return
+	case refused != nil:
+		defer secret.Wipe(refused.body.Bytes())
+		copyMCPRESTResponseHeaders(w.Header(), refused.header)
+		w.WriteHeader(refused.status())
+		_, _ = w.Write(refused.body.Bytes())
+		return
+	case errors.Is(err, orchestrator.ErrIdempotencyConflict) || errors.Is(err, store.ErrIdempotencyConflict):
+		a.writeError(w, errStatus(http.StatusConflict, "this key belongs to another operation"))
+		return
+	case err != nil:
+		a.writeError(w, approvalAPIError(err))
+		return
+	}
+	status, err := strconv.Atoi(string(raw))
+	if err != nil || status < 200 || status >= 300 {
+		a.writeError(w, errStatus(http.StatusInternalServerError, "invalid dispatch receipt"))
+		return
+	}
+	w.WriteHeader(status)
+}
+
+func (a *API) writeMCPReviewProposal(w http.ResponseWriter, r *http.Request, p authz.Principal, tool, id string) {
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest.proposed", p.TenantID,
+		mcpAuditPayload(map[string]any{"caller": p.Subject, "tool": tool, "approval_request_id": id})); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return
+	}
+	text := "A different administrator must review " + tool + " in Approvals. Nothing has run. After approval, repeat the exact request with the same Idempotency-Key."
+	ref := "approval_request:" + id
+	res := mcpResult(tool, text, []string{ref}, []mcpserver.Finding{{
+		FindingID: "write_proposed:" + ref, Kind: "write_proposed", Summary: text, EvidenceIDs: []string{ref}, Source: "approvals", ObservedAt: mcpserver.At(time.Now()), Confidence: mcpserver.ConfidenceRecorded,
+	}})
+	res.Outcome, res.ApprovalRequestID = mcpWriteProposed, id
+	a.writeJSON(w, http.StatusAccepted, res)
+}

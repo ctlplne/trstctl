@@ -73,6 +73,7 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
     pam: ["approvals.design.action.activate", "approvals.design.consequence.activate"],
   },
   execute: {
+    mcp_tool: ["approvals.design.action.mcpReview", "approvals.design.consequence.mcpReview"],
     pam_command: ["approvals.design.action.execute", "approvals.design.consequence.execute"],
   },
   reveal: {

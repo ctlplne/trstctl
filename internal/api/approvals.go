@@ -483,6 +483,9 @@ func (a *API) authorizeGenericApprovalDecision(r *http.Request, record ApprovalR
 // and the mark is for the requester alone and never under regulated governance.
 // The engine repeats the standing check under its row lock at record time.
 func (a *API) checkApprovalSelfDecision(r *http.Request, record ApprovalRequestRecord, command ApprovalDecisionCommand) error {
+	if record.ResourceKind == store.MCPApprovalKind && command.SoleOperator {
+		return errStatus(http.StatusForbidden, "a different administrator must review this MCP action")
+	}
 	if command.SoleOperator && a.regulatedGovernance {
 		return errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
 	}
@@ -518,6 +521,7 @@ var approvalOperations = [...]struct {
 	{"ssh_krl_adoption", authz.SSHKRLAdopt, []string{"adopt"}},
 	// Only a tenant administrator may release an uncertain delivery.
 	{projections.UncertainDeliveryApprovalKind, authz.Wildcard, []string{projections.UncertainDeliveryApprovalAction}},
+	{store.MCPApprovalKind, authz.Wildcard, []string{store.MCPApprovalAction}},
 	{"adcs_request", authz.CertsIssue, []string{"approve", "deny"}},
 	{"mdm_device", authz.CertsIssue, []string{"check_in"}},
 	{"mdm_check_in_wave", authz.CertsIssue, []string{"check_in"}},

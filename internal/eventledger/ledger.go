@@ -239,6 +239,7 @@ const (
 	EventTenantKeyDomainRotationProgressed  = "tenant.key_domain.rotation_progressed"
 	EventTenantKeyDomainRotationCompleted   = "tenant.key_domain.rotation_completed"
 	EventTenantKeyDomainRotationFailed      = "tenant.key_domain.rotation_failed"
+	EventMCPToolAuthorized                  = "mcp.tool.authorized"
 	EventApprovalRequested                  = "approval.requested"
 	EventApprovalDecisionRecorded           = "approval.decision.recorded"
 	EventApprovalStatusChanged              = "approval.request.status_changed"
@@ -487,6 +488,10 @@ var ledger = []FeatureEvent{
 
 	// F4 — Certificate profiles (a version emits created on v1, updated after).
 	{"F4", "Certificate profiles", "create_profile", "createProfile", []string{EventProfileCreated, EventProfileUpdated}},
+
+	// F78 — spending permission to attempt one exact tool call is distinct
+	// from the target operation's own record of completion.
+	{"F78", "MCP server", "authorize_tool", "callMCPTool", []string{EventMCPToolAuthorized}},
 
 	// F79 — Privacy operations (subject erasure, retention enforcement).
 	{"F79", "Privacy subject erasure", "erase_subject", "erasePrivacySubject", []string{

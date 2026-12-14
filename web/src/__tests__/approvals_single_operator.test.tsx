@@ -97,8 +97,8 @@ describe("single-operator approval in the approvals inbox", () => {
     apiMock.approveApprovalRequest.mockResolvedValue({ id: "approval-request-1", status: "approved", approval_count: 2, required_approvals: 2 });
   });
 
-  async function openReview(requester: string) {
-    apiMock.approvalRequests.mockResolvedValue([approvalRequest({ resource_name: "own-request", requester, approval_count: 0 })]);
+  async function openReview(requester: string, overrides: Partial<PendingApprovalRequest> = {}) {
+    apiMock.approvalRequests.mockResolvedValue([approvalRequest({ resource_name: "own-request", requester, approval_count: 0, ...overrides })]);
     const user = userEvent.setup();
     renderAt("/approvals");
     await screen.findByRole("heading", { name: "1 request is waiting" });
@@ -107,6 +107,21 @@ describe("single-operator approval in the approvals inbox", () => {
     await user.click(within(row).getByRole("button", { name: "Review request" }));
     return { user, dialog: screen.getByRole("dialog", { name: "Review request" }) };
   }
+
+  it("keeps a destructive MCP review independent even when single-operator mode is enabled", async () => {
+    const { dialog } = await openReview("dev@example.test", { resource_kind: "mcp_tool", action: "execute", required_approvals: 1 });
+    expect(await within(dialog).findByText(/another administrator must review this MCP action/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(within(dialog).queryByRole("button", { name: "Approve as the only operator" })).not.toBeInTheDocument();
+    expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
+  });
+
+  it("explains that approval authorizes one retry and does not execute it", async () => {
+    const { user, dialog } = await openReview("requester@example.test", { resource_kind: "mcp_tool", action: "execute", required_approvals: 1 });
+    expect(await within(dialog).findByText(/the original caller must repeat the exact request/i)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
+    await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c"));
+  });
 
   it("offers a separate confirmed action to the requester and sends the mark only from it", async () => {
     const { user, dialog } = await openReview("dev@example.test");

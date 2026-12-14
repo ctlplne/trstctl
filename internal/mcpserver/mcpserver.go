@@ -156,6 +156,10 @@ func WithRESTTools(routes []RESTTool, exposeWrites bool) Option {
 			if rt.SensitiveResponse {
 				continue
 			}
+			// A DELETE must never become read-only through incomplete route metadata.
+			if rt.Method == "DELETE" {
+				rt.Mutation = true
+			}
 			if rt.Mutation && !exposeWrites {
 				continue
 			}

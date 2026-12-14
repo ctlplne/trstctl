@@ -6314,6 +6314,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSSHTrustFleetObserved:                    {1: true},
 	EventSSHKRLAdoptionAuthorized:                 {1: true},
 	EventOutboxUncertainDeliveryReleased:          {1: true},
+	EventMCPToolAuthorized:                        {1: true},
 	"cmdb.certificate_export.requested":           {1: true},
 	"cmdb.certificate_export.verified":            {1: true},
 	audit.EventTypeArchived:                       {audit.ArchivedEventSchemaVersion: true, audit.ArchivedEventRefSchemaVersion: true},
@@ -6985,6 +6986,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	}
 	if handled, err := p.applySSHKRLAdoptionTx(ctx, tx, e); handled {
 		return err
+	}
+	if e.Type == EventMCPToolAuthorized {
+		return p.applyMCPToolAuthorizedTx(ctx, tx, e)
 	}
 	if handled, err := p.applyUncertainDeliveryReleasedTx(ctx, tx, e); handled {
 		return err

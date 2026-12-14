@@ -18,6 +18,10 @@ import (
 )
 
 const (
+	// Independent tenant administrator review for a consequential MCP operation.
+	MCPApprovalKind   = "mcp_tool"
+	MCPApprovalAction = "execute"
+
 	ApprovalStatusPending    = "pending"
 	ApprovalStatusApproved   = "approved"
 	ApprovalStatusDenied     = "denied"
@@ -443,6 +447,9 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 	}
 	if d.Approver == "" {
 		return ErrAnonymousIssuanceApproval
+	}
+	if r.ResourceKind == MCPApprovalKind && d.SoleOperator {
+		return ErrApprovalSelfDecision
 	}
 	if d.SoleOperator {
 		// The one case a requester decides their own request: the tenant has
@@ -891,6 +898,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
  OR (r.resource_kind = 'ssh_trust_rollout' AND r.action = 'apply')
 			          OR (r.resource_kind = 'ssh_krl_adoption' AND r.action = 'adopt')
 			          OR (r.resource_kind = 'uncertain_delivery' AND r.action = 'release')
+                      OR (r.resource_kind = 'mcp_tool' AND r.action = 'execute')
 			          OR (r.resource_kind = 'adcs_request' AND r.action IN ('approve', 'deny'))
 			          OR (r.resource_kind = 'mdm_device' AND r.action = 'check_in')
 			          OR (r.resource_kind = 'mdm_check_in_wave' AND r.action = 'check_in')

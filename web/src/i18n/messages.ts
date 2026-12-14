@@ -20963,6 +20963,19 @@ export const messages = {
     defaultMessage: "The listed SSH revocations become permanent when the reviewed list is adopted.",
     description: "Approval inbox explanation for ssh_krl_adoption adopt.",
   },
+  "approvals.design.action.mcpReview": {
+    defaultMessage: "Review MCP action · {resource}",
+    description: "Approval inbox title for a consequential MCP tool call.",
+  },
+  "approvals.design.consequence.mcpReview": {
+    defaultMessage:
+      "Approval allows one attempt. The original caller must repeat the exact request with the same key. Check the target and the audit history to confirm the result.",
+    description: "Explain when a reviewed MCP operation runs and how to verify its outcome.",
+  },
+  "approvals.design.mcpReviewIndependent": {
+    defaultMessage: "You requested this change. Another administrator must review this MCP action, even in single-operator mode.",
+    description: "Independent review is mandatory for consequential MCP operations.",
+  },
   "approvals.design.action.release": {
     defaultMessage: "Release the delivery hold for {resource}",
     description: "Approval inbox title for uncertain_delivery release.",

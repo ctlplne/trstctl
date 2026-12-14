@@ -8827,6 +8827,7 @@ func componentSchemas() map[string]*Schema {
 		"read_only":     {Type: "boolean"},
 		"tools":         {Type: "array", Items: str()},
 		"descriptions":  {Type: "object", AdditionalProperties: str(), Description: "What each listed tool does."},
+		"impact":        {Type: "object", AdditionalProperties: &Schema{Type: "string", Enum: []string{"read", "change", "destructive"}}, Description: "Impact per visible tool. Destructive operations require independent approval."},
 		"result_schema": {Type: "object", AdditionalProperties: &Schema{}, Description: "The published JSON Schema (draft-07) every tool result conforms to; MCP clients use it as each tool's output schema."},
 	}, "read_only", "tools")
 	mcpFinding := object(map[string]*Schema{

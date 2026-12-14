@@ -46,6 +46,8 @@ func TestApprovalOperationsMatchEveryQueueAndDecisionSchema(t *testing.T) {
 		{"secret_scoped_sync", "apply", authz.SecretsWrite},
 		{"ssh_trust_rollout", "apply", authz.CertsIssue},
 		{"uncertain_delivery", "release", authz.Wildcard},
+		{"mcp_tool", "execute", authz.Wildcard},
+		{"mcp_tool", "release", ""},
 		{"ssh_krl_adoption", "adopt", authz.SSHKRLAdopt},
 		{"identity", "activate", ""},
 		{"pam", "issue", ""},

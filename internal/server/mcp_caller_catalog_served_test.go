@@ -38,10 +38,17 @@ func TestServedMCPToolListReflectsCaller(t *testing.T) {
 				ReadOnly     bool              `json:"read_only"`
 				Tools        []string          `json:"tools"`
 				Descriptions map[string]string `json:"descriptions"`
+				Impact       map[string]string `json:"impact"`
 			}
 			if status != http.StatusOK || json.Unmarshal(body, &listing) != nil {
 				t.Errorf("list status %d, want 200 and a valid catalog", status)
 			} else {
+				if len(listing.Impact) != len(listing.Tools) || listing.Impact["rest_list_owners"] != "read" {
+					t.Error("expected exactly one classification per visible tool and a read-only owner list")
+				}
+				if !test.readOnly && (listing.Impact["rest_create_owner"] != "change" || listing.Impact["rest_delete_owner"] != "destructive") {
+					t.Error("owner creation and deletion must carry different impact")
+				}
 				if listing.ReadOnly != test.readOnly {
 					t.Errorf("read_only=%t for caller, want %t", listing.ReadOnly, test.readOnly)
 				}
@@ -51,13 +58,13 @@ func TestServedMCPToolListReflectsCaller(t *testing.T) {
 					}
 				}
 				for _, name := range test.absent {
-					if slices.Contains(listing.Tools, name) || listing.Descriptions[name] != "" {
+					if slices.Contains(listing.Tools, name) || listing.Descriptions[name] != "" || listing.Impact[name] != "" {
 						t.Errorf("catalog advertises unavailable tool %q", name)
 					}
 				}
 			}
 			env := cli.Env{Server: h.ts.URL, Token: token, Tenant: h.tenant, HTTPClient: h.ts.Client()}
-			checkOwnerToolCLI(t, env, listing.Tools)
+			checkOwnerToolCLI(t, env, listing.Tools, listing.Impact)
 			code, _ := doBearer(t, h.ts, http.MethodPost, "/api/v1/mcp/tools/rest_list_owners", token, "", map[string]any{})
 			if code != http.StatusOK {
 				t.Errorf("list owners through MCP = %d, want 200", code)
@@ -74,7 +81,7 @@ func TestServedMCPToolListReflectsCaller(t *testing.T) {
 
 // Verify the tool list seen by a real client, then use a listed operation
 // without requesting access to any extra part of the credential graph.
-func checkOwnerToolCLI(t *testing.T, env cli.Env, wantNames []string) {
+func checkOwnerToolCLI(t *testing.T, env cli.Env, wantNames []string, impact map[string]string) {
 	t.Helper()
 	var in, out bytes.Buffer
 	in.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"qa","version":"1"}}}` + "\n")
@@ -95,6 +102,7 @@ func checkOwnerToolCLI(t *testing.T, env cli.Env, wantNames []string) {
 				Tools           []struct {
 					Name         string
 					OutputSchema json.RawMessage
+					Annotations  map[string]bool
 				}
 				IsError           bool
 				StructuredContent json.RawMessage
@@ -112,6 +120,12 @@ func checkOwnerToolCLI(t *testing.T, env cli.Env, wantNames []string) {
 			var names []string
 			for _, tool := range response.Result.Tools {
 				names = append(names, tool.Name)
+				tier := impact[tool.Name]
+				read, hasRead := tool.Annotations["readOnlyHint"]
+				destructive, hasDestructive := tool.Annotations["destructiveHint"]
+				if !hasRead || !hasDestructive || (tier != "read" && tier != "change" && tier != "destructive") || read != (tier == "read") || destructive != (tier == "destructive") {
+					t.Errorf("CLI annotations for %s disagree with impact %q", tool.Name, tier)
+				}
 				if tool.Name == "rest_list_owners" {
 					schema = tool.OutputSchema
 				}

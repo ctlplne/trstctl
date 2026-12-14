@@ -114,8 +114,9 @@ type mcpToolsResponse struct {
 	Tools    []string `json:"tools"`
 	// Descriptions says what each tool does; ResultSchema is the published JSON
 	// Schema (draft-07) every tool result conforms to.
-	Descriptions map[string]string `json:"descriptions,omitempty"`
-	ResultSchema json.RawMessage   `json:"result_schema,omitempty"`
+	Descriptions map[string]string           `json:"descriptions,omitempty"`
+	Impact       map[string]mcpserver.Impact `json:"impact"`
+	ResultSchema json.RawMessage             `json:"result_schema,omitempty"`
 }
 
 // mcpCallRequest invokes one MCP tool (F78). Read tools use Subject. The guarded
@@ -517,7 +518,14 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	descriptions := make(map[string]string, len(tools))
+	impact := make(map[string]mcpserver.Impact, len(tools))
 	for _, tool := range tools {
+		tier, known := srv.Impact(tool)
+		if !known {
+			a.writeError(w, errStatus(http.StatusServiceUnavailable, "tool catalog unavailable"))
+			return
+		}
+		impact[tool] = tier
 		descriptions[tool] = srv.Describe(tool)
 	}
 	a.writeJSON(w, http.StatusOK, mcpToolsResponse{
@@ -525,6 +533,7 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		ReadOnly:     readOnly,
 		Tools:        tools,
 		Descriptions: descriptions,
+		Impact:       impact,
 		ResultSchema: mcpserver.ResultSchema(),
 	})
 }
@@ -615,9 +624,15 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		inner.Header.Set("Content-Type", "application/json")
 	}
 
+	review := &mcpReview{route: rt, subject: principal.Subject, tenant: principal.TenantID}
+	inner = review.bind(inner)
 	rec := newMCPRESTRecorder()
 	a.ServeHTTP(rec, inner)
 	status := rec.status()
+	if status == http.StatusAccepted && review.proposalID != "" {
+		a.writeMCPReviewProposal(w, r, principal, tool, review.proposalID)
+		return
+	}
 	_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest", principal.TenantID,
 		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "method": rt.Method, "path": rt.Path, "status": status}))
 	if status < 200 || status >= 300 {

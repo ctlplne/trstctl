@@ -10114,6 +10114,7 @@
               "apply",
               "adopt",
               "release",
+              "execute",
               "approve",
               "deny",
               "check_in",
@@ -10131,7 +10132,6 @@
               "replace_key",
               "activate",
               "reconcile",
-              "execute",
               "reveal",
               "import",
               "reassign",
@@ -10200,6 +10200,7 @@
               "apply",
               "adopt",
               "release",
+              "execute",
               "approve",
               "deny",
               "check_in",
@@ -10217,7 +10218,6 @@
               "replace_key",
               "activate",
               "reconcile",
-              "execute",
               "reveal",
               "import",
               "reassign",
@@ -36485,6 +36485,18 @@
           "identity": {
             "type": "string"
           },
+          "impact": {
+            "additionalProperties": {
+              "enum": [
+                "read",
+                "change",
+                "destructive"
+              ],
+              "type": "string"
+            },
+            "description": "Impact per visible tool. Destructive operations require independent approval.",
+            "type": "object"
+          },
           "read_only": {
             "type": "boolean"
           },
@@ -52570,6 +52582,7 @@
               "apply",
               "adopt",
               "release",
+              "execute",
               "approve",
               "deny",
               "check_in",
@@ -52587,7 +52600,6 @@
               "replace_key",
               "activate",
               "reconcile",
-              "execute",
               "reveal",
               "import",
               "reassign",
@@ -52643,6 +52655,7 @@
               "ssh_trust_rollout",
               "ssh_krl_adoption",
               "uncertain_delivery",
+              "mcp_tool",
               "adcs_request",
               "mdm_device",
               "mdm_check_in_wave",
@@ -52732,6 +52745,9 @@
             "managedkey:rotate",
             "managedkey:revoke",
             "managedkey:zeroize"
+          ],
+          "mcp_tool": [
+            "execute"
           ],
           "mdm_check_in_wave": [
             "check_in"

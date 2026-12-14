@@ -190,6 +190,7 @@ type mcpToolsListing struct {
 	ReadOnly     bool              `json:"read_only"`
 	Tools        []string          `json:"tools"`
 	Descriptions map[string]string `json:"descriptions"`
+	Impact       map[string]string `json:"impact"`
 	ResultSchema json.RawMessage   `json:"result_schema"`
 }
 
@@ -230,10 +231,22 @@ func (s *mcpStdioServer) listTools() (any, *jsonRPCError) {
 			desc += ": " + d
 		}
 		desc += " (tenant-scoped; answered by the control plane with this token's permissions)"
-		if listing.ReadOnly {
-			desc += "; read-only"
+		tool := map[string]any{"name": name, "inputSchema": mcpToolInputSchema}
+		// Older control planes provide only an aggregate read_only flag. A
+		// mixed catalog gives no reliable per-tool indication in that case.
+		switch impact := listing.Impact[name]; impact {
+		case "read", "change", "destructive":
+			tool["annotations"] = map[string]bool{"readOnlyHint": impact == "read", "destructiveHint": impact == "destructive"}
+			switch impact {
+			case "read":
+				desc += ". Read-only."
+			case "change":
+				desc += ". Changes state."
+			case "destructive":
+				desc += ". Requires independent approval. Review the target before proceeding."
+			}
 		}
-		tool := map[string]any{"name": name, "description": desc, "inputSchema": mcpToolInputSchema}
+		tool["description"] = desc
 		if len(listing.ResultSchema) > 0 {
 			// Every result conforms to the published schema, so the model gets
 			// structured content it can check, not only text.

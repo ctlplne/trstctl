@@ -352,8 +352,8 @@ The result's `outcome` says what happened:
   arguments and `Idempotency-Key`, and the approved request runs exactly once.
 
 A rotation cannot carry an approval, so under dual control `rotate_certificate` is
-refused and an operator renews instead. A deny-all policy refuses both tools. Every write
-is recorded as `mcp.tool.write` and every proposal as `mcp.tool.proposed`. A call that
+refused and an operator renews instead. A deny-all policy refuses both tools. For these two tools the audit
+records `mcp.tool.write` for execution and `mcp.tool.proposed` for review. A call that
 names `authority_id` is refused: direct CA issuance is not available to MCP. Without the
 flag, write tools are not listed and calls fail closed.
 
@@ -367,6 +367,41 @@ attested and agent-identity issuance, attester trust changes, issuance retries a
 break-glass ceremonies. The MCP-vs-REST parity CI guard reads that exclusion from the
 served route table and fails when any other served REST route has neither an MCP tool
 nor an allowlist entry.
+
+### Review a consequential tool call
+
+Read the `impact` entry for each tool in `GET /api/v1/mcp/tools`. The CLI also
+publishes `readOnlyHint` and `destructiveHint` in each tool's annotations.
+
+| Impact | What to expect |
+| --- | --- |
+| `read` | The tool reads information. |
+| `change` | The tool adds a record, opens a request, or uses the certificate lifecycle policy described above. |
+| `destructive` | A different tenant administrator must approve one exact attempt. This includes deletes, replacements and unclassified changes. |
+
+For example, an operator with owner write access can propose removing an
+obsolete owner with `rest_delete_owner` when write tools are enabled.
+
+1. Keep the tool arguments and the caller's idempotency key. The first call
+   returns HTTP 202 with `outcome` set to `proposed` and an
+   `approval_request_id`. The CLI includes `idempotency_key` in the proposal.
+   The owner is still present.
+2. A different administrator opens **Approvals** and checks the requester,
+   operation, target and request reference against the change they expect.
+   Keep private input out of review notes. If the target or proposed change
+   is unclear, deny the request. Single-operator mode cannot authorize it.
+3. After approval the original caller sends the exact request again, including
+   the same key. A changed target, body, query or caller cannot use that
+   approval. The underlying operation still checks its own rules.
+4. Compare the receipt with the live owner record. If the operation failed
+   or the connection stopped after approval, look at the target and audit
+   history before requesting another review. The authorization covers one
+   attempt. A completed retry returns the recorded status.
+
+The audit records `mcp.tool.rest.proposed` for the review request,
+`mcp.tool.authorized` when approval is spent and `mcp.tool.rest` for the
+underlying HTTP result. Authorization alone does not establish that an
+operation finished. Confirm the effect at the destination.
 
 A successful REST operation that returns no content (HTTP 204 or 205)
 still produces an MCP receipt. The tool call returns HTTP 200 with a

@@ -240,6 +240,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventTenantKeyDomainRotationProgressed:        "EventTenantKeyDomainRotationProgressed",
 	projections.EventTenantKeyDomainRotationCompleted:         "EventTenantKeyDomainRotationCompleted",
 	projections.EventTenantKeyDomainRotationFailed:            "EventTenantKeyDomainRotationFailed",
+	projections.EventMCPToolAuthorized:                        "EventMCPToolAuthorized",
 	projections.EventApprovalRequested:                        "EventApprovalRequested",
 	projections.EventApprovalDecisionRecorded:                 "EventApprovalDecisionRecorded",
 	projections.EventApprovalStatusChanged:                    "EventApprovalStatusChanged",
@@ -284,6 +285,13 @@ func TestEventLedgerEntriesNonEmpty(t *testing.T) {
 				t.Errorf("ledger row %s/%s has an empty event type", fe.FeatureID, fe.Action)
 			}
 		}
+	}
+}
+
+func TestMCPAuthorizationIsSearchableSeparatelyFromCompletion(t *testing.T) {
+	types, ok := projections.EventTypesForFeatureAction("F78", "authorize_tool")
+	if !ok || len(types) != 1 || types[0] != projections.EventMCPToolAuthorized {
+		t.Fatalf("MCP authorization filter returned %v, known %t", types, ok)
 	}
 }
 
