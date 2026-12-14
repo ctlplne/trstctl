@@ -185,7 +185,14 @@ type Report struct {
 	Digest string `json:"digest"`
 }
 
-// MarkKnown records which mapped rows are already in the inventory
+// RecordsInventory reports whether the reviewed row can record or link a
+// certificate. Only the two mapped outcomes can enter a renewal wave.
+func (m Mapped) RecordsInventory() bool {
+	return m.Outcome == OutcomeMapped || m.Outcome == OutcomeMappedWithGaps ||
+		(m.Outcome == OutcomeExpired && !m.NotAfter.IsZero() && m.SourceRoute != nil && m.SourceRoute.InventoryOnly)
+}
+
+// MarkKnown records which reviewed rows are already in the inventory
 // (fingerprint → certificate ID) and binds that into the digest, so an import
 // applies against the inventory that was reviewed.
 func (r *Report) MarkKnown(known map[string]string) {
@@ -193,7 +200,7 @@ func (r *Report) MarkKnown(known map[string]string) {
 	for i := range r.Items {
 		m := &r.Items[i]
 		m.KnownCertificateID = ""
-		if m.Outcome != OutcomeMapped && m.Outcome != OutcomeMappedWithGaps {
+		if !m.RecordsInventory() {
 			continue
 		}
 		if id, ok := known[m.Fingerprint]; ok {
@@ -721,8 +728,14 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	// suggestions. A later inactive observation also covers earlier duplicates.
 	withheld := make(map[string]string)
 	inventoryOnly := make(map[string]bool)
+	// A duplicate must not turn an expired observation into a usable row
+	// just by appearing first or omitting the date.
+	expired := make(map[string]time.Time)
 	for _, row := range rows {
 		m := mapRow(row, now)
+		if m.Outcome == OutcomeExpired {
+			expired[m.Fingerprint] = m.NotAfter
+		}
 		reason := sourceStatusRefusal(row.Fields["certificate_status"])
 		review := row.Fields["inventory_only"] == "true"
 		if reason != "" || review {
@@ -745,6 +758,11 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 		}
 		report.Items = append(report.Items, m)
 	}
+	for _, m := range report.Items {
+		if when, ok := expired[m.Fingerprint]; ok && m.Outcome != OutcomeUnparseable && !when.Equal(m.NotAfter) && withheld[m.Fingerprint] == "" {
+			withheld[m.Fingerprint] = "The export gives conflicting expiry information for this certificate. Check the original certificate and preview again."
+		}
+	}
 	for index, m := range report.Items {
 		if inventoryOnly[m.Fingerprint] && m.Outcome == "" {
 			m.mergeSourceRoute(&SourceRoute{InventoryOnly: true})
@@ -753,7 +771,13 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 		if reason, held := withheld[m.Fingerprint]; held && m.Outcome != OutcomeUnparseable {
 			m.Outcome, m.Reason = OutcomeWithheld, reason
 		}
-		if m.Outcome == "" {
+		if m.Outcome == OutcomeExpired {
+			// Newly reviewed expiry history is explicitly inventory-only.
+			// Older receipts without this restriction stay receipt-only.
+			m.mergeSourceRoute(&SourceRoute{InventoryOnly: true})
+			m.Reason += ". Recorded for inventory only. Renewal and deployment are unavailable."
+		}
+		if m.Outcome == "" || m.Outcome == OutcomeExpired {
 			if first, dup := seen[m.Fingerprint]; dup {
 				primary := &report.Items[first]
 				primary.mergeSourceRoute(m.SourceRoute)
@@ -766,27 +790,29 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 				seen[m.Fingerprint] = index
 			}
 		}
-		if m.Outcome == "" {
-			if m.Folder != "" {
-				f := folders[m.Folder]
-				if f == nil {
-					f = &FolderPolicy{Folder: m.Folder, Profile: ProfileName(m.Folder), RenewalDays: m.RenewalDays, KeyAlgorithm: m.KeyAlgorithm}
-					folders[m.Folder] = f
+		if m.Outcome == "" || m.Outcome == OutcomeExpired {
+			if m.Outcome != OutcomeExpired {
+				if m.Folder != "" {
+					f := folders[m.Folder]
+					if f == nil {
+						f = &FolderPolicy{Folder: m.Folder, Profile: ProfileName(m.Folder), RenewalDays: m.RenewalDays, KeyAlgorithm: m.KeyAlgorithm}
+						folders[m.Folder] = f
+					}
+					f.Rows++
+					if m.RenewalDays != 0 && f.RenewalDays != 0 && m.RenewalDays != f.RenewalDays {
+						f.Conflicts = appendOnce(f.Conflicts, fmt.Sprintf("renewal window %d or %d days", f.RenewalDays, m.RenewalDays))
+						m.Gaps = append(m.Gaps, "folder has conflicting renewal settings")
+					} else if f.RenewalDays == 0 {
+						f.RenewalDays = m.RenewalDays
+					}
+					if m.KeyAlgorithm != "" && f.KeyAlgorithm != "" && !strings.EqualFold(m.KeyAlgorithm, f.KeyAlgorithm) {
+						f.Conflicts = appendOnce(f.Conflicts, fmt.Sprintf("key algorithm %s or %s", f.KeyAlgorithm, m.KeyAlgorithm))
+					} else if f.KeyAlgorithm == "" {
+						f.KeyAlgorithm = m.KeyAlgorithm
+					}
+				} else {
+					m.Gaps = append(m.Gaps, "no folder policy")
 				}
-				f.Rows++
-				if m.RenewalDays != 0 && f.RenewalDays != 0 && m.RenewalDays != f.RenewalDays {
-					f.Conflicts = appendOnce(f.Conflicts, fmt.Sprintf("renewal window %d or %d days", f.RenewalDays, m.RenewalDays))
-					m.Gaps = append(m.Gaps, "folder has conflicting renewal settings")
-				} else if f.RenewalDays == 0 {
-					f.RenewalDays = m.RenewalDays
-				}
-				if m.KeyAlgorithm != "" && f.KeyAlgorithm != "" && !strings.EqualFold(m.KeyAlgorithm, f.KeyAlgorithm) {
-					f.Conflicts = appendOnce(f.Conflicts, fmt.Sprintf("key algorithm %s or %s", f.KeyAlgorithm, m.KeyAlgorithm))
-				} else if f.KeyAlgorithm == "" {
-					f.KeyAlgorithm = m.KeyAlgorithm
-				}
-			} else {
-				m.Gaps = append(m.Gaps, "no folder policy")
 			}
 			if m.OwnerEmail != "" {
 				key := OwnerKey(m.OwnerEmail, m.Application)
@@ -813,9 +839,11 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 			if len(m.Endpoints) == 0 {
 				m.Gaps = append(m.Gaps, "no endpoint")
 			}
-			m.Outcome = OutcomeMapped
-			if len(m.Gaps) > 0 {
-				m.Outcome = OutcomeMappedWithGaps
+			if m.Outcome == "" {
+				m.Outcome = OutcomeMapped
+				if len(m.Gaps) > 0 {
+					m.Outcome = OutcomeMappedWithGaps
+				}
 			}
 		}
 		report.Counts[m.Outcome]++
@@ -946,6 +974,11 @@ func digest(r Report) string {
 	var b strings.Builder
 	b.WriteString(r.Format + "\x00" + strconv.Itoa(r.Rows) + "\x00")
 	for _, m := range r.Items {
+		// An earlier preview only promised a receipt for an expired row.
+		// Require a fresh review before creating historical inventory.
+		if m.Outcome == OutcomeExpired && m.RecordsInventory() {
+			b.WriteString("expired-inventory-v1\x00")
+		}
 		for _, part := range []string{strconv.Itoa(m.Row), m.Outcome, m.Fingerprint, m.Folder, m.Application,
 			strings.ToLower(m.OwnerEmail), m.OwnerID, strings.Join(m.Endpoints, ","), strings.Join(m.Gaps, ","), m.KnownCertificateID} {
 			b.WriteString(part + "\x00")

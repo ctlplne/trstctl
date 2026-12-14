@@ -211,7 +211,7 @@ func (a *API) switchingReport(ctx context.Context, tenantID string, req switchin
 	report := switchkit.Map(rows, existing, time.Now().UTC())
 	fingerprints := make([]string, 0, len(report.Items))
 	for _, m := range report.Items {
-		if m.Outcome == switchkit.OutcomeMapped || m.Outcome == switchkit.OutcomeMappedWithGaps {
+		if m.RecordsInventory() {
 			fingerprints = append(fingerprints, m.Fingerprint)
 		}
 	}

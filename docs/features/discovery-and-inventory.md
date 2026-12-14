@@ -2154,8 +2154,15 @@ again. The handoff receipt keeps the previous names with the reviewed assignment
 **Preview changes nothing.** Every row gets exactly one outcome — `mapped`,
 `mapped_with_gaps` (each gap named: no owner, no application, no folder policy,
 no endpoint, a folder with conflicting renewal settings), `duplicate` (naming
-the first row with the same certificate), `unparseable` (with the reason) or
-`expired`. Folders become profile proposals with their renewal window and key
+the first row with the same certificate), `unparseable` (with the reason),
+`expired` (with the date), or `withheld` (with the reason). An expired
+certificate with a usable fingerprint and date enters inventory as history.
+It appears in **Certificates** and the expired count. The import cannot
+start renewal or deployment for this row. An expired row still participates
+in owner review. Conflicting expiry information for the same expired
+fingerprint is withheld until you correct the export and preview it again.
+
+Folders become profile proposals with their renewal window and key
 algorithm; owners are matched per email in each application group (A244 groups
 an owner's certificates by application) or proposed; rows whose certificate is
 already in the inventory are marked. The report ends in a digest over every
@@ -2172,16 +2179,20 @@ certificates keep their state. Confirm a reported revocation with its CA.
 **Apply records exactly what was reviewed.** `POST /api/v1/switching/imports`
 with the preview's digest refuses a changed export, column map, owner list or
 inventory (409), records the import and every row's outcome, and the leader
-then records each mapped row's certificate and owner in bounded batches of 500,
+then records the reviewed certificates and owners in bounded batches of 500,
 so a 50,000-row export (the limit, with 20 MiB) never holds one request open.
 The parser stops at the first row past that limit and accepts at most 256 fields
 per row. Preview and apply share one server-side processing slot; a concurrent
 import returns 503 with `Retry-After: 1`, so retry it after the first finishes.
 A certificate already in the inventory is linked to its row and left exactly as
 it was. Imported certificates carry the source `switching:<import>` and no
-issuance key, so they are watch-only: the other product keeps renewing them
-and trstctl never queues their renewal. The import completes only when every
-recorded row is applied; an apply retried with the same `Idempotency-Key`
+issuance key. They are watch-only. Confirm who renews each current certificate
+before handing it over. Expired entries remain history. The import completes once each eligible row
+has been applied or linked. Duplicates, malformed and withheld rows retain their
+own receipts. A preview created before expired history was supported needs
+a fresh review. To add history from a completed older import, preview the
+file again, check the existing matches and apply with a new request key.
+The original receipt stays unchanged. An apply retried with the same `Idempotency-Key`
 resumes the same import rather than starting another.
 
 ```bash

@@ -1,1 +1,0 @@
-import{g as s,n}from"./schemas-oNvfZauD.js";function r(r){return s(n,r)}export{r as t};

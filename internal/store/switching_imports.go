@@ -319,12 +319,15 @@ func (s *Store) ListSwitchingImportRows(ctx context.Context, tenantID, importID,
 	return out, err
 }
 
-// PendingSwitchingImportRows lists up to limit mapped rows not applied yet.
+// PendingSwitchingImportRows includes only reviewed rows. Legacy expired rows
+// had no inventory-only designation and must not be promoted on replay.
 func (s *Store) PendingSwitchingImportRows(ctx context.Context, tenantID, importID string, limit int) ([]SwitchingImportRow, error) {
 	out := []SwitchingImportRow{}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+switchingRowColumns+` FROM switching_import_rows
-			WHERE tenant_id = $1 AND import_id = $2 AND applied_at IS NULL AND outcome IN ('mapped', 'mapped_with_gaps')
+			WHERE tenant_id = $1 AND import_id = $2 AND applied_at IS NULL
+            AND (outcome IN ('mapped', 'mapped_with_gaps') OR
+                 (outcome = 'expired' AND not_after IS NOT NULL AND source_route @> '{"inventory_only":true}'::jsonb))
 			ORDER BY row_number LIMIT $3`, tenantID, importID, limit)
 		if err != nil {
 			return err

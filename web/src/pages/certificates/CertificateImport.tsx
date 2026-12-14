@@ -370,7 +370,7 @@ function Rows({ items }: { items: ImportRow[] }) {
             {item.common_name && <span>{item.common_name}</span>}
             {item.fingerprint_sha256 && <code className="break-all">{item.fingerprint_sha256}</code>}
             {item.owner_email && <span>{item.owner_email}</span>}
-            <SourceRouteSummary route={item.source_route} />
+            <SourceRouteSummary route={item.source_route} expired={item.outcome === "expired"} />
             {item.cutover_approval_required != null && (
               <span>{t(item.cutover_approval_required ? "certImport.sourceApprovalRequired" : "certImport.sourceApprovalOptional")}</span>
             )}

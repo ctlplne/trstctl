@@ -1170,7 +1170,8 @@ export const messages = {
     description: "Certificate inventory import.",
   },
   "certImport.watchOnly": {
-    defaultMessage: "New imports start in watch-only mode. Your existing system renews each certificate until you hand off its renewal.",
+    defaultMessage:
+      "New imports start in watch-only mode. Confirm who renews each current certificate before handing off renewal. Expired certificates are for inventory only.",
     description: "Certificate inventory import.",
   },
   "certImport.unmappedColumns": {

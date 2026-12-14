@@ -197,13 +197,14 @@ func TestServedSwitchingImportA265(t *testing.T) {
 			t.Fatalf("import still %s after 5 minutes: %d of %d applied", got.Status, got.RowsApplied, got.RowsTotal)
 		}
 	}
-	t.Logf("applied the import's mapped rows in %s", time.Since(applyStart).Round(time.Millisecond))
+	t.Logf("applied the reviewed inventory rows in %s", time.Since(applyStart).Round(time.Millisecond))
 	mapped := preview.Counts[switchkit.OutcomeMapped] + preview.Counts[switchkit.OutcomeMappedWithGaps]
 	if err := json.Unmarshal(call(http.MethodGet, "/api/v1/switching/imports/"+imp.ID, "", nil, http.StatusOK), &imp); err != nil {
 		t.Fatal(err)
 	}
-	if imp.Status != "completed" || imp.RowsApplied != mapped {
-		t.Fatalf("completed import = %+v, want %d applied", imp, mapped)
+	inventoryRows := mapped + preview.Counts[switchkit.OutcomeExpired]
+	if imp.Status != "completed" || imp.RowsApplied != inventoryRows {
+		t.Fatalf("completed import = %+v, want %d applied", imp, inventoryRows)
 	}
 
 	// No silent drops: every row is stored exactly once with one outcome (a
@@ -238,6 +239,14 @@ func TestServedSwitchingImportA265(t *testing.T) {
 			outcomes[r.Outcome]++
 			usable := r.Outcome == switchkit.OutcomeMapped || r.Outcome == switchkit.OutcomeMappedWithGaps
 			switch {
+			case r.Outcome == switchkit.OutcomeExpired:
+				if r.CertificateID == "" || r.Reason == "" || r.Linked || (r.OwnerEmail != "" && r.OwnerID == "") {
+					t.Fatalf("expired row %d lacks its inventory certificate, reason or owner", r.Row)
+				}
+				c, err := h.store.GetCertificate(ctx, h.tenant, r.CertificateID)
+				if err != nil || c.NotAfter == nil || !c.NotAfter.Before(now) || c.IssuanceIdempotencyKey != "" {
+					t.Fatalf("expired row %d has no expired observation or acquired renewal authority: %v", r.Row, err)
+				}
 			case !usable && (r.Reason == "" || r.CertificateID != ""):
 				t.Fatalf("row %d is %s with reason %q and certificate %q", r.Row, r.Outcome, r.Reason, r.CertificateID)
 			case usable && r.CertificateID == "":
@@ -279,8 +288,8 @@ func TestServedSwitchingImportA265(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An issuance key would make an imported certificate a renewal candidate.
-	if imported != mapped-1 || keyed != 0 {
-		t.Fatalf("%d certificates carry the import's source (want %d), %d with an issuance key", imported, mapped-1, keyed)
+	if imported != inventoryRows-1 || keyed != 0 {
+		t.Fatalf("%d certificates carry the import's source (want %d), %d with an issuance key", imported, inventoryRows-1, keyed)
 	}
 	kept, err := h.store.GetCertificate(ctx, h.tenant, known.ID)
 	if err != nil {

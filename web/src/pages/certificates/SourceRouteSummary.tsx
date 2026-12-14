@@ -1,7 +1,7 @@
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { SwitchingSourceRoute } from "@/lib/api-types.gen";
 
-export function SourceRouteSummary({ route }: { route?: SwitchingSourceRoute }) {
+export function SourceRouteSummary({ route, expired = false }: { route?: SwitchingSourceRoute; expired?: boolean }) {
   const { t } = useTranslation();
   if (!route) return null;
   return (
@@ -26,7 +26,7 @@ export function SourceRouteSummary({ route }: { route?: SwitchingSourceRoute }) 
           </>
         )}
       </dl>
-      {route.inventory_only && <p>{t("certHandoff.sourceInventoryOnly")}</p>}
+      {route.inventory_only && !expired && <p>{t("certHandoff.sourceInventoryOnly")}</p>}
       {route.conflict && <p role="alert">{t("certHandoff.sourceConflict")}</p>}
     </div>
   );

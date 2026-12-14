@@ -288,7 +288,7 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $4),
 			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $5),
 			    COUNT(*) FILTER (WHERE COALESCE(source, '') <> 'issued'),
-			    COUNT(*) FILTER (WHERE COALESCE(source, '') IN ('import', 'manual', 'manual-ui')),
+			    COUNT(*) FILTER (WHERE COALESCE(source, '') IN ('import', 'manual', 'manual-ui') OR source LIKE 'switching:%'),
 			    COUNT(*) FILTER (WHERE COALESCE(source, '') LIKE 'discovery:%'),
 			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NULL),
 			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $6),

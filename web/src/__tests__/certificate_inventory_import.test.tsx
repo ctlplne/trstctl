@@ -435,3 +435,29 @@ it("keeps a discovery reader without owner access out of the account transfer", 
   expect(mocks.owners).not.toHaveBeenCalled();
   expect(mocks.previewSwitchingImport).not.toHaveBeenCalled();
 });
+
+it("shows the expired certificate and its source without suggesting renewal transfer", async () => {
+  const item = {
+    outcome: "expired",
+    common_name: "expired.example.test",
+    source_route: { inventory_only: true, policy: "former-policy" },
+    reason: "expired 2021-01-01T00:00:00Z. Inventory only.",
+  };
+  mocks.previewSwitchingImport.mockResolvedValue({ ...preview, counts: { expired: 1 }, rows: 1, items: [{ ...item, row: 2 }] });
+  const receipt = { ...completed, rows_recorded: 1, rows_total: 1 };
+  mocks.applySwitchingImport.mockResolvedValue(receipt);
+  mocks.getSwitchingImport.mockResolvedValue(receipt);
+  mocks.switchingImportRows.mockResolvedValue({ items: [{ ...item, row_number: 2 }], next_after: "" });
+  render(view());
+  chooseFile();
+  fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+  expect(await screen.findByText(item.reason)).toBeVisible();
+  expect(screen.getByText("former-policy")).toBeVisible();
+  expect(screen.queryByText(/To take over renewal/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Apply reviewed import" }));
+  expect(await screen.findByText("Import complete")).toBeVisible();
+  expect(await screen.findByText(item.reason)).toBeVisible();
+  expect(screen.getByText("former-policy")).toBeVisible();
+  expect(screen.queryByText(/To take over renewal/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Expired certificates are for inventory only/)).toBeVisible();
+});

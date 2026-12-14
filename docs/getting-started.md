@@ -1040,8 +1040,9 @@ uses custom names. Select **Preview import** to see existing matches, new owners
 duplicates, expired certificates and rows that could not be read. Remove private
 keys before uploading. Select **Apply reviewed import** to record the rows.
 The import page shows how many rows reached inventory. Its URL and the recent
-imports list let you reopen the result. Your previous system continues renewing
-the certificates until you explicitly hand them over.
+imports list let you reopen the result. Check who renews current certificates
+before handing them over. Expired certificates appear in inventory for review.
+You cannot transfer renewal or deploy them through this import.
 
 Export certificate metadata from your current system to CSV or JSON. Each row needs a public certificate (`certificate_pem`) or its SHA-256 fingerprint (`fingerprint_sha256`). Include the expiry (`not_after`), owner (`owner_email`), application and endpoints when you have them. Keep private keys out of the export. Use a private directory for the files below because they identify your services and their owners.
 
