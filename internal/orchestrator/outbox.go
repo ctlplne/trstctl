@@ -898,6 +898,9 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		defer release()
 		ctx = workCtx
 		deliverErr = o.deliver(ctx, h, claim)
+		if errors.Is(deliverErr, errPublicationCancelled) {
+			return nil
+		}
 	}
 	if errors.Is(deliverErr, errOutboxClaimLost) {
 		// The row was erased or belongs to a newer attempt. This old attempt

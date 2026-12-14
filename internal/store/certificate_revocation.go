@@ -146,3 +146,42 @@ func (s *Store) EnsureCertificateCRLPublicationTx(ctx context.Context, tx pgx.Tx
 	}
 	return nil
 }
+
+// The publication key ends in the exact issuer UUID. A parent publishing a
+// child's revocation has the parent's UUID, so its work remains eligible.
+// Restrict this projection to idle work. A worker that already owns a lease
+// checks the issuer again when it admits its own dispatch attempt.
+func cancelIssuerPublicationsTx(ctx context.Context, tx pgx.Tx, tenantID, caID string) error {
+	_, err := tx.Exec(ctx, `UPDATE outbox
+        SET status='cancelled',last_error='issuer_revoked'
+        WHERE tenant_id=$1 AND destination=$2 AND status='pending'
+          AND idempotency_key LIKE $2 || ':%:' || $3
+          AND worker_id IS NULL AND lease_until IS NULL
+          AND delivered_at IS NULL AND claim_completed_at IS NULL
+          AND claimed_by_agent_id IS NULL AND cardinality(receiver_pending_ids)=0`,
+		tenantID, CertificateCRLPublicationDestination, caID)
+	return err
+}
+
+// CancelRevokedCRLAttemptTx handles pre-upgrade work and recovered worker
+// leases. The caller has just locked and checked the exact attempt and added
+// its receiver token in this transaction. Withdraw only that token. No
+// receiver has run and no earlier uncertain attempt may be cleared here.
+func (s *Store) CancelRevokedCRLAttemptTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64, attemptID string, payload []byte) (bool, error) {
+	var command CertificateCRLPublication
+	if json.Unmarshal(payload, &command) != nil || command.EventID == "" || command.CAID == "" {
+		// Let the normal dispatcher report a malformed command.
+		return false, nil
+	}
+	key := CertificateCRLPublicationDestination + ":" + command.EventID + ":" + command.CAID
+	tag, err := tx.Exec(ctx, `UPDATE outbox
+        SET status='cancelled', last_error='issuer_revoked', worker_id=NULL,
+            lease_until=NULL, receiver_pending_ids=array_remove(receiver_pending_ids,$3::uuid)
+        WHERE tenant_id=$1 AND id=$2 AND status='processing'
+          AND $3::uuid=ANY(receiver_pending_ids) AND destination=$4
+          AND idempotency_key=$5 AND delivered_at IS NULL
+          AND EXISTS (SELECT 1 FROM ca_authorities
+                      WHERE tenant_id=$1 AND id::text=$6 AND status='revoked')`,
+		tenantID, jobID, attemptID, CertificateCRLPublicationDestination, key, command.CAID)
+	return tag.RowsAffected() == 1, err
+}

@@ -298,7 +298,7 @@ func (s *Store) ApplyCAAuthorityRevokedTx(ctx context.Context, tx pgx.Tx, tenant
 	if tag.RowsAffected() != 1 {
 		return pgx.ErrNoRows
 	}
-	return nil
+	return cancelIssuerPublicationsTx(ctx, tx, tenantID, authorityID)
 }
 
 // ApplyCAAuthorityCreatedTx projects a replayable CA-authority creation/import

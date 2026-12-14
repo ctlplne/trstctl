@@ -481,3 +481,121 @@ func copyRemoteLifetimeWorker(t *testing.T) string {
 	}
 	return dir
 }
+
+// Revoking an issuer retires its idle list updates. It cannot rewrite a
+// receipt, take a live lease or dispose of a previous worker's uncertain call.
+func TestOutboxRevokedIssuerPreservesOtherWorkAndPriorAttempts(t *testing.T) {
+	ctx := t.Context()
+	s := newStore(t)
+	mustRegisterTenant(t, s, tenantA)
+	mustRegisterTenant(t, s, tenantB)
+	issuer := func(status, serial string) string {
+		t.Helper()
+		ca, err := s.InsertCAAuthority(ctx, store.CAAuthority{
+			TenantID: tenantA, Kind: "intermediate", CommonName: "test-" + status,
+			Status: status, Serial: serial, CertificatePEM: "public test certificate", SignerHandle: "test-" + status,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ca.ID
+	}
+	child, old := issuer("active", "11"), issuer("superseded", "12")
+	const dest = store.CertificateCRLPublicationDestination
+	queue := func(tenant, event, ca string) string {
+		t.Helper()
+		if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+			return s.EnsureCertificateCRLPublicationTx(ctx, tx, tenant, event, ca)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return dest + ":" + event + ":" + ca
+	}
+	ob := orchestrator.NewOutbox(s, orchestrator.WithTenantServiceCheck(s.RequireLiveTenantService))
+	var sent []string
+	dispatch := func() bool {
+		t.Helper()
+		claimed, err := ob.DispatchOneScoped(ctx, orchestrator.HandlerFunc(func(_ context.Context, m orchestrator.Message) error {
+			sent = append(sent, m.TenantID+"/"+m.IdempotencyKey)
+			return nil
+		}), orchestrator.DestinationScope{IncludeDestinations: []string{dest}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claimed
+	}
+	done := queue(tenantA, "done", child)
+	if !dispatch() || len(sent) != 1 || sent[0] != tenantA+"/"+done {
+		t.Fatalf("initial publication = %v", sent)
+	}
+	idle := queue(tenantA, "waiting", child)
+	leased := queue(tenantA, "started", child)
+	// A superseded CA still publishes status for its existing certificates.
+	eligible := queue(tenantA, "still-valid", old)
+	// Same key in another tenant. Keep it scheduled past the local drain.
+	queue(tenantB, "waiting", child)
+	const prior = "308dda0a-f679-4b70-a417-36c26ffb389b"
+	if err := s.WithTenant(ctx, tenantB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE outbox SET next_attempt_at=now()+interval '1 hour' WHERE tenant_id=$1 AND idempotency_key=$2`, tenantB, idle)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE outbox SET status='processing',worker_id='original',
+            lease_until=now()+interval '5 minutes',attempts=1,receiver_marker_at=now(),
+            receiver_pending_ids=ARRAY[$3::uuid] WHERE tenant_id=$1 AND idempotency_key=$2`, tenantA, leased, prior); err != nil {
+			return err
+		}
+		return s.ApplyCAAuthorityRevokedTx(ctx, tx, tenantA, child, "key_compromise", time.Now().UTC())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(tenant, key, want string, attempts int, priorHeld bool) {
+		t.Helper()
+		var status string
+		var n int
+		var ownershipOK, receiptOK, tokensOK, reasonOK bool
+		err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT status, attempts,
+                CASE WHEN status='processing' THEN worker_id='original' AND lease_until>now()
+                     ELSE worker_id IS NULL AND lease_until IS NULL END,
+                (delivered_at IS NOT NULL)=(status='delivered'),
+                CASE WHEN $3 THEN receiver_pending_ids=ARRAY[$4::uuid] ELSE cardinality(receiver_pending_ids)=0 END,
+                status<>'cancelled' OR last_error='issuer_revoked'
+              FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2`, tenant, key, priorHeld, prior).
+				Scan(&status, &n, &ownershipOK, &receiptOK, &tokensOK, &reasonOK)
+		})
+		if err != nil || status != want || n != attempts || !ownershipOK || !receiptOK || !tokensOK || !reasonOK {
+			t.Fatalf("%s: status=%s attempts=%d ownership=%t receipt=%t tokens=%t reason=%t error=%v, want %s after %d attempts", key, status, n, ownershipOK, receiptOK, tokensOK, reasonOK, err, want, attempts)
+		}
+	}
+	check(tenantA, idle, "cancelled", 0, false)
+	check(tenantA, leased, "processing", 1, true)
+	check(tenantB, idle, "pending", 0, false)
+	// The production dispatcher admits one call per tenant and destination.
+	// Neither job can start while the previous worker holds this lane.
+	if dispatch() || len(sent) != 1 {
+		t.Fatalf("delivery overtook a live lease: %v", sent)
+	}
+	check(tenantA, eligible, "pending", 0, false)
+	check(tenantA, leased, "processing", 1, true)
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE outbox SET lease_until=now()-interval '1 minute'
+            WHERE tenant_id=$1 AND idempotency_key=$2 AND worker_id='original'`, tenantA, leased)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !dispatch() || len(sent) != 1 {
+		t.Fatalf("recovered claim must cancel before delivery: %v", sent)
+	}
+	check(tenantA, leased, "cancelled", 2, true)
+	check(tenantA, eligible, "pending", 0, false)
+	if !dispatch() || dispatch() || len(sent) != 2 || sent[1] != tenantA+"/"+eligible {
+		t.Fatalf("after cancellation only the superseded issuer may publish: %v", sent)
+	}
+	check(tenantA, done, "delivered", 1, false)
+	check(tenantA, eligible, "delivered", 1, false)
+	check(tenantB, idle, "pending", 0, false)
+}

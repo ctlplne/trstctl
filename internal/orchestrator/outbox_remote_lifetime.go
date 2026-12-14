@@ -14,12 +14,16 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// The row already has a terminal outcome. Never report a delivery, retry
+// the request or charge the destination's circuit for cancelled work.
+var errPublicationCancelled = errors.New("orchestrator: publication issuer was revoked")
+
 // Claiming precedes service admission. A different replica may finish erasure
 // while this worker waits for a service session. Recheck the exact durable
 // attempt under the shared service fence before any receiver call. Absence is
 // not permission to deliver an in-memory message left over from an old tenant.
 func (o *Outbox) beginRemoteDelivery(ctx context.Context, claim claimedOutboxEntry, attemptID string) error {
-	var current bool
+	var current, cancelled bool
 	err := o.store.WithTenant(ctx, claim.msg.TenantID, func(tx pgx.Tx) error {
 		if err := o.store.RequireRestoreEffectStartTx(ctx, tx, claim.msg.TenantID); err != nil {
 			return err
@@ -52,10 +56,16 @@ func (o *Outbox) beginRemoteDelivery(ctx context.Context, claim claimedOutboxEnt
 			claim.msg.Destination, claim.msg.IdempotencyKey, claim.msg.Payload,
 			claim.msg.EffectLane, claim.msg.RequiredAgentRole, claim.retryAttemptLimit, attemptID, now)
 		current = tag.RowsAffected() == 1
+		if err == nil && current && claim.msg.Destination == store.CertificateCRLPublicationDestination {
+			cancelled, err = o.store.CancelRevokedCRLAttemptTx(ctx, tx, claim.msg.TenantID, claim.id, attemptID, claim.msg.Payload)
+		}
 		return err
 	})
 	if err != nil {
 		return DeferDelivery(fmt.Errorf("orchestrator: verify delivery claim: %w", err))
+	}
+	if cancelled {
+		return errPublicationCancelled
 	}
 	if !current {
 		return errOutboxClaimLost

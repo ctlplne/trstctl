@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/signing"
+	"trstctl.com/trstctl/internal/store"
 )
 
 type servedCARevocation struct {
@@ -179,6 +180,32 @@ func TestServedCAAuthorityRevokeStopsIssuanceAndRevokesItAtItsParent(t *testing.
 		t.Fatalf("revocation publications %d → %d; a revoked authority's CRL was queued", outboxBefore, after)
 	}
 
+	// The child can no longer publish. Its creation and leaf jobs must
+	// already be cancelled before any worker runs. The parent still can.
+	checkPublications := func(issuerID string, cancelled, pending, delivered int) {
+		t.Helper()
+		var stopped, waiting, done, total int
+		err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT
+                count(*) FILTER (WHERE status='cancelled' AND delivered_at IS NULL AND
+                    lease_until IS NULL AND worker_id IS NULL AND last_error='issuer_revoked'),
+                count(*) FILTER (WHERE status='pending'),
+                count(*) FILTER (WHERE status='delivered' AND delivered_at IS NOT NULL),
+                count(*)
+                FROM outbox WHERE tenant_id=$1 AND destination=$2
+                  AND convert_from(payload, 'UTF8')::jsonb->>'ca_id'=$3`,
+				h.tenant, store.CertificateCRLPublicationDestination, issuerID).Scan(&stopped, &waiting, &done, &total)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stopped != cancelled || waiting != pending || done != delivered || total != cancelled+pending+delivered {
+			t.Errorf("CRL jobs cancelled/pending/delivered=%d/%d/%d total=%d, want %d/%d/%d", stopped, waiting, done, total, cancelled, pending, delivered)
+		}
+	}
+	checkPublications(inter.ID, 2, 0, 0)
+	checkPublications(root.ID, 0, 2, 0)
+
 	// The parent's published CRL now lists the intermediate's certificate.
 	if err := h.srv.Drain(ctx); err != nil {
 		t.Fatalf("publish the parent's CRL from the durable outbox: %v", err)
@@ -196,6 +223,22 @@ func TestServedCAAuthorityRevokeStopsIssuanceAndRevokesItAtItsParent(t *testing.
 	if err != nil || !protoContains(crl.RevokedSerials, revoked.Authority.Serial) {
 		t.Fatalf("parent CRL %+v omits the revoked intermediate serial %s: %v", crl.RevokedSerials, revoked.Authority.Serial, err)
 	}
+
+	checkPublications(inter.ID, 2, 0, 0)
+	checkPublications(root.ID, 0, 0, 2)
+
+	// Emulate work still in storage on upgrade. This row missed the
+	// revocation projection, for example because a worker held it then.
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		return h.store.EnsureCertificateCRLPublicationTx(ctx, tx, h.tenant, "earlier-publication", inter.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkPublications(inter.ID, 3, 0, 0)
+	checkPublications(root.ID, 0, 0, 2)
 
 	// The periodic CRL refresh skips the revoked authority, whose key signs
 	// nothing, and keeps refreshing its parent.
@@ -219,6 +262,8 @@ func TestServedCAAuthorityRevokeStopsIssuanceAndRevokesItAtItsParent(t *testing.
 	if err != nil || replayed.Status != "revoked" || replayed.RevocationReason != "key_compromise" || replayed.RevokedAt == nil {
 		t.Fatalf("replayed authority = %+v, %v; want revoked again", replayed, err)
 	}
+	checkPublications(inter.ID, 3, 0, 0)
+	checkPublications(root.ID, 0, 0, 2)
 }
 
 // A relying party starts with the signed chain, without knowing the tenant
