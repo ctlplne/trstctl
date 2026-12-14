@@ -151,8 +151,10 @@ test("two local people request and approve a certificate from the selected autho
     await expect.poll(() => page.evaluate(async () => (await (await fetch("/api/v1/tenant/single-operator")).json()).enabled)).toBe(false);
     console.log("Independent approval policy saved");
     await page.goto("/admin/access");
-    await page.getByRole("button", { name: "Invite an administrator", exact: true }).click();
-    await page.getByLabel("New administrator user name").fill("second-admin");
+    await page.getByRole("button", { name: "Invite a local user", exact: true }).click();
+    await page.getByLabel("New local user name").fill("second-admin");
+    await expect(page.getByLabel("Initial role")).toHaveValue("viewer");
+    await page.getByLabel("Initial role").selectOption("admin");
     await page.getByRole("button", { name: "Create invitation link" }).click();
     const other = await reviewer.newPage();
     other.setDefaultTimeout(10000);
@@ -160,9 +162,11 @@ test("two local people request and approve a certificate from the selected autho
     const password = randomBytes(36).toString("base64url");
     try {
       const link = await page.getByLabel("Private invitation link").inputValue();
+      await expect(page.getByText("second-admin will join as Administrator.", { exact: true })).toBeVisible();
       stage = "opening the invitation";
       await other.goto(link);
       await other.getByRole("heading", { name: "Accept administrator invitation", level: 1 }).waitFor();
+      await expect(other.getByText("second-admin will join as Administrator.", { exact: true })).toBeVisible();
       if (new URL(other.url()).hash) throw new Error("invitation fragment retained");
       await other.getByLabel("Passphrase", { exact: true }).fill(password);
       await other.getByLabel("Confirm passphrase", { exact: true }).fill(password);

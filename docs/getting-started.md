@@ -538,19 +538,41 @@ allows the sole eligible operator to explicitly approve their own requests.
 the second option. **Skip for now** keeps the current settings. **Save and
 continue** records the decisions in the tenant's audit history.
 
+### Invite a local user
+
+Give each person their own account so you can see who made each change.
+Sign in as a local administrator, open **Admin access** at `/admin/access`,
+choose **Invite a local user** and enter a new user name. Choose an initial
+role before creating the invitation link. The form starts with Viewer.
+
+| Role | What this person can do |
+| --- | --- |
+| Viewer | Inspect inventory and configuration without reading secret values. |
+| Auditor | Review audit history and read or export session recordings. |
+| Registration officer | Manage certificate profiles and request certificates for someone else to issue. |
+| Operator | Manage resources, assign roles and read secret values. |
+| Administrator | Manage the entire tenant, including inviting other local users. |
+
+Select **Create invitation link**. Check the user name and role in the
+receipt, then send the link privately to the intended person. The link works
+once and expires in one hour. If the role is wrong, create a replacement for
+the same user name before the person joins. Only the newest link works.
+Invitations issued by earlier administrator-only versions still grant Administrator.
+
+The recipient opens the link on the same installation and checks the role
+shown by the server before choosing a passphrase. They select **Go to sign-in**
+and sign in with their own account. Refresh the member list in Admin access
+to check the role. Use the member controls for subsequent role changes.
+Local invitations offer the five built-in human roles. Use the dedicated
+enrollment flows for automation identities.
+
 ### Invite a second local administrator
 
-Sign in to the console with your local administrator account. Open **Admin access**
-at `/admin/access`, choose **Invite an administrator**, and enter the other
-person’s new user name. Select **Create invitation link** and send the link to
-that person through a private channel. It expires after one hour. Issuing a new
-link for that user name replaces the previous one.
-
-The recipient opens the link on the same installation, sets their own passphrase,
-and selects **Go to sign-in**. Once signed in, they can review another person's
-pending certificate request under **Approvals**. In the setup wizard, choose
-**Me and others** under **Who approves requests?** to require a
-different person to approve requests.
+Follow the steps above and explicitly select Administrator. After signing in,
+the second administrator can review another person's pending certificate
+request under **Approvals**. In the setup wizard, choose **Me and others**
+under **Who approves requests?** to require a different person to approve
+requests.
 
 ## 3. Run the wizard (about 10 minutes)
 

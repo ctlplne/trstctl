@@ -11,6 +11,7 @@ import (
 	guuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/firstrun"
@@ -51,10 +52,11 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req struct {
-		Username string `json:"username"`
+		Username string          `json:"username"`
+		Role     json.RawMessage `json:"role"`
 	}
 	if err := decodeJSONWithLimitOptions(r, &req, 2048, true); err != nil {
-		a.writeProblem(w, problem.New(http.StatusBadRequest, "enter the new administrator's user name"))
+		a.writeProblem(w, problem.New(http.StatusBadRequest, "enter the new user name and role"))
 		return
 	}
 	subject, ok := localUsername(req.Username)
@@ -62,8 +64,18 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 		a.writeProblem(w, problem.New(http.StatusBadRequest, "enter a valid local user name"))
 		return
 	}
+	// The old administrator-only form omitted role. An explicit blank,
+	// null, unknown or machine role cannot select that legacy behavior.
+	role := "admin"
+	if req.Role != nil {
+		role = ""
+		if json.Unmarshal(req.Role, &role) != nil || !authz.LocalInvitationRole(role) {
+			a.writeProblem(w, problem.New(http.StatusBadRequest, "choose a built-in local user role"))
+			return
+		}
+	}
 	grant, err := a.orch.IssueAdministratorInvitation(r.Context(), orchestrator.IssueAdministratorInvitationInput{
-		Tenant: sess.TenantID, Issuer: sess.Subject, Subject: subject, IdempotencyKey: r.Header.Get("Idempotency-Key"), SessionHash: crypto.SHA256Hex([]byte(sess.ID)),
+		Tenant: sess.TenantID, Issuer: sess.Subject, Subject: subject, Role: role, IdempotencyKey: r.Header.Get("Idempotency-Key"), SessionHash: crypto.SHA256Hex([]byte(sess.ID)),
 		SessionRegistrationID: sess.LocalPasskeyID, PolicyID: sess.LocalPolicyID, FreshUntil: time.Unix(sess.AuthTime, 0).Add(localStepUpWindow), LinkKey: a.localSignIn.cfg.DeviceKey,
 	})
 	if err != nil {
@@ -86,12 +98,23 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 	a.writeJSON(w, http.StatusOK, struct {
 		ID        string          `json:"invitation_id"`
 		Username  string          `json:"username"`
+		Role      string          `json:"role"`
 		Code      json.RawMessage `json:"code"`
 		ExpiresAt time.Time       `json:"expires_at"`
-	}{grant.ID, subject, code, grant.ExpiresAt})
+	}{grant.ID, subject, role, code, grant.ExpiresAt})
 }
 
 func (a *API) acceptAdministratorInvitation(w http.ResponseWriter, r *http.Request) {
+	a.serveLocalInvitation(w, r, false)
+}
+
+// A recipient sees the actual grant before choosing a passphrase. This
+// read receives no role from the browser and cannot consume the invitation.
+func (a *API) previewLocalInvitation(w http.ResponseWriter, r *http.Request) {
+	a.serveLocalInvitation(w, r, true)
+}
+
+func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, preview bool) {
 	const family = "invitation_accept"
 	if !a.allowAdministratorInvitation(w, r, family) {
 		return
@@ -118,9 +141,15 @@ func (a *API) acceptAdministratorInvitation(w http.ResponseWriter, r *http.Reque
 		refuse()
 		return
 	}
-	if err := checkPassphrase(req.Passphrase, subject); err != nil {
-		a.writeError(w, errStatusFrom(http.StatusUnprocessableEntity, err))
+	if preview && len(req.Passphrase) != 0 {
+		a.writeProblem(w, problem.New(http.StatusBadRequest, "preview requires only the invitation link"))
 		return
+	}
+	if !preview {
+		if err := checkPassphrase(req.Passphrase, subject); err != nil {
+			a.writeError(w, errStatusFrom(http.StatusUnprocessableEntity, err))
+			return
+		}
 	}
 	ctx := r.Context()
 	tenant, found, err := a.store.LocalSignInTenant(ctx)
@@ -132,15 +161,24 @@ func (a *API) acceptAdministratorInvitation(w http.ResponseWriter, r *http.Reque
 		refuse()
 		return
 	}
-	digest := firstrun.AdministratorAcceptanceDigest(a.localSignIn.cfg.DeviceKey, tenant, req.ID, subject, r.Header.Get("Idempotency-Key"), req.Passphrase)
-	defer secret.Wipe(digest)
-	retry, err := a.store.CheckAdministratorInvitation(ctx, tenant, privacy.SubjectRef(tenant, subject), req.ID, crypto.SHA256Sum(req.Code), digest)
+	var digest []byte
+	if !preview {
+		digest = firstrun.AdministratorAcceptanceDigest(a.localSignIn.cfg.DeviceKey, tenant, req.ID, subject, r.Header.Get("Idempotency-Key"), req.Passphrase)
+		defer secret.Wipe(digest)
+	}
+	retry, role, err := a.store.CheckAdministratorInvitation(ctx, tenant, privacy.SubjectRef(tenant, subject), req.ID, crypto.SHA256Sum(req.Code), digest)
 	if errors.Is(err, store.ErrInvitationUnavailable) {
 		refuse()
 		return
 	}
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "the invitation could not be checked"))
+		return
+	}
+	if preview {
+		a.writeJSON(w, http.StatusOK, struct {
+			Role string `json:"role"`
+		}{role})
 		return
 	}
 	if !retry {

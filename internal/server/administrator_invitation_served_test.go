@@ -135,3 +135,105 @@ func exerciseAdministratorInvitation(t *testing.T, interruptCommit bool) {
 		t.Fatalf("invited account authority: status=%s source=%s roles=%v err=%v", status, source, roles, err)
 	}
 }
+
+// Issue a link, read its assigned role before accepting, and open a fresh
+// browser after rebuilding the tenant entirely from immutable events.
+func TestServedLocalInvitationUsesIssuedRoleAfterRebuild(t *testing.T) {
+	for _, role := range []string{"viewer", "auditor", "operator", "ra-officer", "admin"} {
+		t.Run(role, func(t *testing.T) {
+			c, tenant := claimedLab(t)
+			issuer := newJar()
+			if status, _, _ := c.login(t, claimUser, claimPass, postOpts{jar: issuer}); status != http.StatusOK {
+				t.Fatalf("issuer login=%d", status)
+			}
+			site, err := url.Parse(c.h.ts.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			headers := map[string]string{"Idempotency-Key": uuid.NewString()}
+			for _, cookie := range issuer.Cookies(site) {
+				if cookie.Name == "trstctl_csrf" {
+					headers["X-CSRF-Token"] = cookie.Value
+				}
+			}
+			const subject = "local-teammate"
+			issue := func(requested any, want int) map[string]string {
+				t.Helper()
+				status, body, _ := c.post(t, "/auth/local/invitations", map[string]any{"username": subject, "role": requested}, postOpts{jar: issuer, headers: headers})
+				if status != want {
+					t.Fatalf("issue %v status=%d want %d", requested, status, want)
+				}
+				if status != http.StatusOK {
+					return nil
+				}
+				var grant map[string]string
+				if err := json.Unmarshal(body, &grant); err != nil || grant["username"] != subject || grant["role"] != role || len(grant["code"]) != 43 || grant["invitation_id"] == "" {
+					t.Fatal("invitation receipt does not match new account and role")
+				}
+				return grant
+			}
+			if role == "viewer" {
+				for _, invalid := range []any{nil, "", "agent", "cli", "mcp", "custom-role"} {
+					issue(invalid, http.StatusBadRequest)
+				}
+			}
+			grant := issue(role, http.StatusOK)
+			other := "admin"
+			if role == other {
+				other = "viewer"
+			}
+			issue(other, http.StatusForbidden)
+			retry := issue(role, http.StatusOK)
+			if retry["invitation_id"] != grant["invitation_id"] || retry["code"] != grant["code"] {
+				t.Fatal("retry changed the grant")
+			}
+			payload := map[string]string{"username": subject, "invitation_id": grant["invitation_id"], "code": grant["code"]}
+			preview := func() {
+				t.Helper()
+				status, body, h := c.post(t, "/auth/local/invitations/preview", payload, postOpts{})
+				var detail map[string]string
+				if status != http.StatusOK || h.Get("Cache-Control") != "no-store" || json.Unmarshal(body, &detail) != nil || len(detail) != 1 || detail["role"] != role {
+					t.Fatalf("expected only the issued role, status=%d", status)
+				}
+			}
+			preview()
+			if err := projections.New(c.h.store).Rebuild(t.Context(), c.h.log); err != nil {
+				t.Fatal(err)
+			}
+			preview()
+			payload["passphrase"] = otherPass
+			accept := postOpts{headers: map[string]string{"Idempotency-Key": uuid.NewString()}}
+			for range 2 {
+				status, _, _ := c.post(t, "/auth/local/invitations/accept", payload, accept)
+				if status != http.StatusOK {
+					t.Fatalf("accept=%d", status)
+				}
+			}
+			delete(payload, "passphrase")
+			if status, _, _ := c.post(t, "/auth/local/invitations/preview", payload, postOpts{}); status != http.StatusUnauthorized {
+				t.Fatalf("preview after acceptance=%d", status)
+			}
+			checkMember := func() {
+				t.Helper()
+				roles, status, source, found, pending, err := c.h.store.MemberSessionAuthorityWithSource(t.Context(), tenant, subject)
+				if err != nil || !found || pending || status != "active" || source != "local" || len(roles) != 1 || roles[0] != role {
+					t.Fatalf("membership roles=%v status=%s source=%s err=%v", roles, status, source, err)
+				}
+				browser := newJar()
+				if code, _, _ := c.login(t, subject, otherPass, postOpts{jar: browser}); code != http.StatusOK {
+					t.Fatalf("login=%d", code)
+				}
+				code, me := c.me(t, browser)
+				effective, _ := me["roles"].([]any)
+				if code != http.StatusOK || len(effective) != 1 || effective[0] != role || (me["can_invite_administrator"] == true) != (role == "admin") {
+					t.Fatalf("session status=%d roles=%v", code, effective)
+				}
+			}
+			checkMember()
+			if err := projections.New(c.h.store).Rebuild(t.Context(), c.h.log); err != nil {
+				t.Fatal(err)
+			}
+			checkMember()
+		})
+	}
+}

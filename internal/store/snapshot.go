@@ -434,7 +434,9 @@ import (
 // Version 161 retains the named policy, CA account and target from an imported row.
 // Version 162 carries the reviewed application membership and each linked
 // version. Earlier snapshots omit the evidence needed for comparison.
-const SnapshotFormatVersion = 162
+// Version 163 retains each local invitation's role. Earlier snapshots must
+// rebuild from the log so a limited grant can never become an administrator.
+const SnapshotFormatVersion = 163
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

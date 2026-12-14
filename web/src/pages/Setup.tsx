@@ -10,6 +10,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { BrandMark } from "@/components/BrandMark";
 import { ErrorState } from "@/components/StatePrimitives";
+import { invitationRole, invitationSummary, roleDescription, type LocalInvitationRole } from "@/lib/localInvitation";
 import { bootstrapApi } from "@/lib/bootstrapApi";
 import { translateNow } from "@/i18n/I18nProvider";
 
@@ -69,10 +70,19 @@ export function Setup() {
   const [resetLink] = useState(() => resetFromFragment(window.location.hash));
   const [invitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("invite"));
   const isInvite = invitation !== null;
+  const [assigned, setAssigned] = useState<LocalInvitationRole | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const inviteAdmin = assigned === "admin";
   const isReset = !isInvite && resetLink.code !== "";
   const mode = isInvite ? "invite" : isReset ? "reset" : "claim";
   const screen = {
-    invite: { titleKey: "auth.invite.acceptTitle", body: "auth.invite.acceptBody", action: "auth.invite.accept", url: "/auth/local/invitations/accept" },
+    invite: {
+      titleKey: inviteAdmin ? "auth.invite.acceptTitle" : "auth.invite.newTitle",
+      body: inviteAdmin ? "auth.invite.acceptBody" : "auth.invite.newBody",
+      action: inviteAdmin ? "auth.invite.accept" : "auth.invite.newAction",
+      url: "/auth/local/invitations/accept",
+    },
     reset: { titleKey: "auth.setup.resetTitle", body: "auth.setup.resetBody", action: "auth.setup.resetAction", url: "/auth/local/reset" },
     claim: { titleKey: "auth.setup.title", body: "auth.setup.body", action: "auth.setup.action", url: "/setup/claim" },
   } as const;
@@ -89,6 +99,41 @@ export function Setup() {
     // is in memory.
     if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
   }, []);
+
+  // A URL carries the invitation reference only. Always ask the issuing
+  // installation which role it granted before requesting a passphrase.
+  useEffect(() => {
+    if (invitation === null) return;
+    const controller = new AbortController();
+    async function preview() {
+      try {
+        const response = await fetch("/auth/local/invitations/preview", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          referrerPolicy: "no-referrer",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json", "Idempotency-Key": newIdempotencyKey() },
+          body: JSON.stringify({ invitation_id: invitation, username: resetLink.user, code: initialCode }),
+        });
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          setPreviewError(
+            translateNow(response.status === 401 ? "auth.invite.rejected" : response.status === 429 ? "auth.setup.rateLimited" : "auth.setup.unavailable"),
+          );
+          return;
+        }
+        const parsed = invitationRole.safeParse((await response.json()).role);
+        if (controller.signal.aborted) return;
+        if (parsed.success) setAssigned(parsed.data);
+        else setPreviewError(translateNow("auth.invite.rejected"));
+      } catch {
+        if (!controller.signal.aborted) setPreviewError(translateNow("auth.setup.unavailable"));
+      }
+    }
+    void preview();
+    return () => controller.abort();
+  }, [invitation, initialCode, resetLink.user, attempt]);
 
   const schema = z
     .object({
@@ -174,7 +219,11 @@ export function Setup() {
       // Drop the secrets from the form state whatever happened. The code field is
       // shown again after a failure; a code the server did not accept is cleared,
       // one that failed for another reason is kept so a retry needs no retyping.
-      const keepCode = !claimed && !finished && lastStatus !== 401 && lastStatus !== 0 ? values.code : "";
+      const keepCode = !claimed && !finished && lastStatus !== 401 && (isInvite || lastStatus !== 0) ? values.code : "";
+      if (isInvite && lastStatus === 401) {
+        setAssigned(null);
+        setPreviewError(translateNow("auth.invite.rejected"));
+      }
       if (!claimed && !finished) setCodeFailed(true);
       reset({ code: keepCode, username: values.username, passphrase: "", confirm: "" });
       values.code = "";
@@ -203,11 +252,33 @@ export function Setup() {
           <CardContent>
             {resetDone ? (
               <div className="space-y-4" role="status">
-                <p className="text-body">{translateNow(isInvite ? "auth.invite.done" : "auth.setup.resetDone")}</p>
+                <p className="text-body">{translateNow(isInvite ? (inviteAdmin ? "auth.invite.done" : "auth.invite.newDone") : "auth.setup.resetDone")}</p>
                 <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
                   {translateNow("auth.setup.toSignIn")}
                 </Link>
               </div>
+            ) : isInvite && !assigned ? (
+              previewError ? (
+                <div className="space-y-4">
+                  <p role="alert" className="text-body">
+                    {previewError}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setPreviewError("");
+                      setAttempt((n) => n + 1);
+                    }}
+                  >
+                    {translateNow("auth.invite.checkAgain")}
+                  </Button>
+                </div>
+              ) : (
+                <p role="status" className="text-body">
+                  {translateNow("auth.invite.checking")}
+                </p>
+              )
             ) : alreadyDone ? (
               <div className="space-y-4" role="status">
                 <p className="text-body">{translateNow("auth.setup.alreadyDone")}</p>
@@ -217,15 +288,21 @@ export function Setup() {
               </div>
             ) : (
               <form className="space-y-4" onSubmit={submit} noValidate>
+                {assigned && (
+                  <div className="space-y-1 rounded-md border p-3">
+                    <p className="text-body font-medium">{invitationSummary(resetLink.user, assigned)}</p>
+                    <p className="text-caption text-muted-foreground">{roleDescription(assigned)}</p>
+                  </div>
+                )}
                 <p className="text-body text-muted-foreground">{translateNow(screen[mode].body)}</p>
                 <fieldset disabled={isSubmitting} className="space-y-4">
-                  {(!initialCode || codeFailed) && (
+                  {!isInvite && (!initialCode || codeFailed) && (
                     <Field label={translateNow("auth.setup.code")} description={translateNow("auth.setup.codeHelp")} error={errors.code?.message} required>
                       {(control) => <Input {...control} {...register("code")} autoComplete="off" autoCapitalize="characters" spellCheck={false} />}
                     </Field>
                   )}
                   <Field
-                    label={translateNow("auth.setup.username")}
+                    label={translateNow(isInvite && !inviteAdmin ? "auth.invite.account" : "auth.setup.username")}
                     description={translateNow("auth.setup.usernameHelp")}
                     error={errors.username?.message}
                     required

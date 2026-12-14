@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
@@ -24,7 +25,7 @@ import (
 )
 
 type IssueAdministratorInvitationInput struct {
-	Tenant, Issuer, Subject                                      string
+	Tenant, Issuer, Subject, Role                                string
 	IdempotencyKey, SessionHash, SessionRegistrationID, PolicyID string
 	FreshUntil                                                   time.Time
 	LinkKey                                                      []byte
@@ -50,7 +51,7 @@ func (o *Orchestrator) lockInvitationMembers(ctx context.Context, tx pgx.Tx, ten
 func (o *Orchestrator) IssueAdministratorInvitation(ctx context.Context, in IssueAdministratorInvitationInput) (AdministratorInvitationLink, error) {
 	var result AdministratorInvitationLink
 	name, valid := auth.NormalizeLocalUsername(in.Subject)
-	if in.Tenant == "" || in.Issuer == "" || !valid || name != in.Subject || authz.SameEmergencyPrincipal(in.Issuer, in.Subject) ||
+	if !authz.LocalInvitationRole(in.Role) || in.Tenant == "" || in.Issuer == "" || !valid || name != in.Subject || authz.SameEmergencyPrincipal(in.Issuer, in.Subject) ||
 		in.IdempotencyKey == "" || len(in.IdempotencyKey) > 200 || in.SessionHash == "" || len(in.LinkKey) < 32 {
 		return result, store.ErrInvitationUnavailable
 	}
@@ -96,13 +97,17 @@ func (o *Orchestrator) IssueAdministratorInvitation(ctx context.Context, in Issu
 		if err != nil {
 			return err
 		}
-		var grant projections.AdministratorInvitationIssued
+		var grant projections.MemberInvitationIssued
 		if found {
 			if saved.Type != projections.EventAdministratorInvitationIssued || saved.TenantID != in.Tenant {
 				return store.ErrInvitationUnavailable
 			}
 			if err = json.Unmarshal(saved.Data, &grant); err != nil {
 				return err
+			}
+			savedRole, err := projections.InvitationRole(saved.SchemaVersion, grant.Role)
+			if err != nil || savedRole != in.Role {
+				return store.ErrInvitationUnavailable
 			}
 			if grant.SubjectRef != subject || grant.IssuerRef != issuer || grant.IssuerMemberSequence != seq || grant.IssuerCredentialID != source || grant.PolicyDisableID != policy.LastDisabledID || !bytes.Equal(grant.CommandDigest, digest) {
 				return store.ErrInvitationUnavailable
@@ -114,25 +119,30 @@ func (o *Orchestrator) IssueAdministratorInvitation(ctx context.Context, in Issu
 			if err != nil {
 				return err
 			}
-			if current.ID != grant.ID || current.AcceptedAt != nil || !now.Before(grant.ExpiresAt) {
+			if current.ID != grant.ID || current.Role != in.Role || current.AcceptedAt != nil || !now.Before(grant.ExpiresAt) {
 				return store.ErrInvitationUnavailable
 			}
 		} else {
-			grant = projections.AdministratorInvitationIssued{ID: uuid.NewString(), IssuerRef: issuer, SubjectRef: subject, IssuerMemberSequence: seq, IssuerCredentialID: source, PolicyDisableID: policy.LastDisabledID, CommandDigest: digest, IssuedAt: now, ExpiresAt: now.Add(time.Hour)}
+			grant.AdministratorInvitationIssued = projections.AdministratorInvitationIssued{ID: uuid.NewString(), IssuerRef: issuer, SubjectRef: subject, IssuerMemberSequence: seq, IssuerCredentialID: source, PolicyDisableID: policy.LastDisabledID, CommandDigest: digest, IssuedAt: now, ExpiresAt: now.Add(time.Hour)}
 		}
 		code, err := firstrun.AdministratorInvitationCode(in.LinkKey, in.Tenant, issuer, subject, grant.ID)
 		if err != nil {
 			return err
 		}
 		defer secret.Wipe(code)
-		hash := crypto.SHA256Sum(code)
+		hash := store.InvitationCodeHash(in.Role, crypto.SHA256Sum(code))
 		if found {
 			if !crypto.ConstantTimeEqual(hash, grant.CodeHash) {
 				return store.ErrInvitationUnavailable
 			}
 		} else {
 			grant.CodeHash = hash
-			if err = o.emitLocalAccountEventTx(ctx, tx, in.Tenant, in.Issuer, eventID, projections.EventAdministratorInvitationIssued, grant); err != nil {
+			var payload any = grant.AdministratorInvitationIssued
+			if in.Role != "admin" {
+				grant.Role = in.Role
+				payload = grant
+			}
+			if err = o.emitLocalInvitationTx(ctx, tx, in.Tenant, in.Issuer, eventID, projections.EventAdministratorInvitationIssued, in.Role, payload); err != nil {
 				return err
 			}
 		}
@@ -169,7 +179,7 @@ func (o *Orchestrator) AcceptAdministratorInvitation(ctx context.Context, in Acc
 		if err != nil {
 			return err
 		}
-		if !policy.Enabled || policy.LastDisabledID != grant.PolicyDisableID || grant.ID != in.ID || !crypto.ConstantTimeEqual(crypto.SHA256Sum(in.Code), grant.CodeHash) {
+		if !policy.Enabled || policy.LastDisabledID != grant.PolicyDisableID || grant.ID != in.ID || !crypto.ConstantTimeEqual(store.InvitationCodeHash(grant.Role, crypto.SHA256Sum(in.Code)), grant.CodeHash) {
 			return store.ErrInvitationUnavailable
 		}
 		if err = o.lockInvitationMembers(ctx, tx, in.Tenant, grant.IssuerRef, subject); err != nil {
@@ -208,15 +218,39 @@ func (o *Orchestrator) AcceptAdministratorInvitation(ctx context.Context, in Acc
 			if saved.TenantID != in.Tenant || saved.Type != projections.EventAdministratorInvitationAccepted {
 				return store.ErrInvitationUnavailable
 			}
-			var original projections.AdministratorInvitationAccepted
+			var original projections.MemberInvitationAccepted
 			if err := json.Unmarshal(saved.Data, &original); err != nil {
 				return err
+			}
+			savedRole, err := projections.InvitationRole(saved.SchemaVersion, original.Role)
+			if err != nil || savedRole != grant.Role {
+				return store.ErrInvitationUnavailable
 			}
 			if original.Subject != in.Subject || !crypto.ConstantTimeEqual(original.AcceptanceDigest, in.AcceptanceDigest) {
 				return store.ErrInvitationUnavailable
 			}
 			return o.proj.ApplyTx(ctx, tx, saved)
 		}
-		return o.emitLocalAccountEventTx(ctx, tx, in.Tenant, in.Subject, in.ID, projections.EventAdministratorInvitationAccepted, projections.AdministratorInvitationAccepted{Subject: in.Subject, SealedHash: in.SealedHash, AcceptedAt: now, AcceptanceDigest: in.AcceptanceDigest})
+		accept := projections.AdministratorInvitationAccepted{Subject: in.Subject, SealedHash: in.SealedHash, AcceptedAt: now, AcceptanceDigest: in.AcceptanceDigest}
+		var payload any = accept
+		if grant.Role != "admin" {
+			payload = projections.MemberInvitationAccepted{AdministratorInvitationAccepted: accept, Role: grant.Role}
+		}
+		return o.emitLocalInvitationTx(ctx, tx, in.Tenant, in.Subject, in.ID, projections.EventAdministratorInvitationAccepted, grant.Role, payload)
 	})
+}
+
+// Existing administrator links retain their exact wire format. A limited
+// grant requires a reader that understands its role on both events.
+func (o *Orchestrator) emitLocalInvitationTx(ctx context.Context, tx pgx.Tx, tenant, subject, id, kind, role string, payload any) error {
+	if role == "admin" {
+		return o.emitLocalAccountEventTx(ctx, tx, tenant, subject, id, kind, payload)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	ctx = events.ContextWithActor(ctx, events.Actor{Subject: subject})
+	var saved events.Event
+	return o.emitPreparedTx(ctx, tx, events.Event{ID: id, TenantID: tenant, Type: kind, SchemaVersion: projections.RoleInvitationSchema, Data: raw}, false, &saved)
 }

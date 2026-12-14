@@ -282,12 +282,23 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 		}
 		return check(registration.SealedVerifier, aad)
 	case projections.EventAdministratorInvitationAccepted:
-		if event.SchemaVersion != 1 {
-			return fmt.Errorf("server: unsupported administrator invitation format")
-		}
 		var acceptance projections.AdministratorInvitationAccepted
-		if err := decodeSealedIngressPayload(event.Data, &acceptance); err != nil {
-			return err
+		switch event.SchemaVersion {
+		case 1:
+			if err := decodeSealedIngressPayload(event.Data, &acceptance); err != nil {
+				return err
+			}
+		case projections.RoleInvitationSchema:
+			var scoped projections.MemberInvitationAccepted
+			if err := decodeSealedIngressPayload(event.Data, &scoped); err != nil {
+				return err
+			}
+			if _, err := projections.InvitationRole(event.SchemaVersion, scoped.Role); err != nil {
+				return err
+			}
+			acceptance = scoped.AdministratorInvitationAccepted
+		default:
+			return fmt.Errorf("server: unsupported administrator invitation format")
 		}
 		aad, err := projections.LocalCredentialSealAAD(event.TenantID, acceptance.Subject, projections.InvitationCredentialFormat, event.ID)
 		if err != nil {

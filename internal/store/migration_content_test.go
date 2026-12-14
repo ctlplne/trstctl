@@ -1183,6 +1183,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	609: true, // TestMigrationDataContentBackfills/0609_switching_wave_authority
 	593: true, // TestMigrationDataContentBackfills/0593_local_credential_sources
 	595: true, // TestMigrationDataContentBackfills/0595_setup_issuer_selection
+	621: true, // TestMigration0621KeepsLocalAdministratorGrants
 	599: true, // TestMigrationDataContentBackfills/0599_administrator_invitations
 	598: true, // TestMigrationDataContentBackfills/0598_local_passkey_accounts
 	597: true, // TestMigrationDataContentBackfills/0597_passkey_challenges
