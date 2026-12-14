@@ -17849,6 +17849,10 @@
           "acme_device_attestation": {
             "$ref": "#/components/schemas/ACMEDeviceAttestationPolicy"
           },
+          "allow_wildcards": {
+            "description": "Permit ACME wildcard orders under this profile. Defaults to false. Wildcards always require DNS proof, including for trusted accounts.",
+            "type": "boolean"
+          },
           "allowed_dns_suffixes": {
             "items": {
               "type": "string"

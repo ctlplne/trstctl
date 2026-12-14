@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"trstctl.com/trstctl/internal/profile"
+	"trstctl.com/trstctl/internal/protocols/acme"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -56,4 +58,32 @@ func unboundProtocolProfile(ctx context.Context, st *store.Store, tenantID, prot
 	default:
 		return store.ProfileRecord{}, fmt.Errorf("%w: multiple active tenant profiles", errProtocolProfileBinding)
 	}
+}
+
+// An unbound order uses the same sole active profile as the signer. When
+// there is no profile, the managed zone must itself explicitly allow this
+// wildcard. An unconstrained domain is never an opt-in.
+func (s *Server) unboundACMEWildcardAllowed(ctx context.Context, tenantID, domain string) (bool, error) {
+	rec, err := unboundProtocolProfile(ctx, s.store, tenantID, "acme")
+	if errors.Is(err, errProtocolProfileBinding) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if rec.Name != "" {
+		var spec profile.CertificateProfile
+		if err := json.Unmarshal(rec.Spec, &spec); err != nil {
+			return false, err
+		}
+		return spec.AllowWildcards, nil
+	}
+	if s.acmeDNS01 == nil {
+		return false, nil
+	}
+	methods, constrained, err := s.acmeDNS01.AllowedMethods(ctx, tenantID, domain)
+	if err != nil {
+		return false, err
+	}
+	return constrained && (slices.Contains(methods, acme.ChallengeDNS01) || slices.Contains(methods, acme.ChallengeDNSPersist01)), nil
 }

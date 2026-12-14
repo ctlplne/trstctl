@@ -7608,6 +7608,7 @@ func componentSchemas() map[string]*Schema {
 		"max_validity":            str(),
 		"allowed_protocols":       {Type: "array", Items: str()},
 		"acme_auth_mode":          {Type: "string", Enum: []string{"public_trust", "trust_authenticated"}},
+		"allow_wildcards":         {Type: "boolean", Description: "Permit ACME wildcard orders under this profile. Defaults to false. Wildcards always require DNS proof, including for trusted accounts."},
 		"allowed_dns_suffixes":    {Type: "array", Items: str()},
 		"allowed_ip_cidrs":        {Type: "array", Items: str()},
 		"allowed_email_domains":   {Type: "array", Items: str()},

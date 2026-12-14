@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/acmekey"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
 )
 
@@ -97,14 +98,16 @@ func TestServedACMEDVPolicyMayRequireDNSPersistP1L3(t *testing.T) {
 				t.Fatalf("%s did not validate against its standing record: %v", domain, err)
 			}
 		}
-		if domain != "www.policy.served.test" {
-			continue
-		}
 		if order, err = client.WaitOrder(ctx, order.URI); err != nil {
 			t.Fatal(err)
 		}
-		if der, _, err := client.CreateOrderCert(ctx, order.FinalizeURL, buildServedCSR(t, domain), true); err != nil || len(der) == 0 {
+		der, _, err := client.CreateOrderCert(ctx, order.FinalizeURL, buildServedCSR(t, domain), true)
+		if err != nil || len(der) == 0 {
 			t.Fatalf("finalize %s: %v", domain, err)
+		}
+		leaf, err := certinfo.Inspect(der[0])
+		if err != nil || !slices.Equal(leaf.DNSNames, []string{domain}) {
+			t.Fatalf("certificate does not contain exactly %s: %v", domain, err)
 		}
 	}
 }

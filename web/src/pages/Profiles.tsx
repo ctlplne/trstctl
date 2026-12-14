@@ -32,6 +32,7 @@ interface BuilderFields {
   upstreamExternalCA: string;
   allowedProtocols: string[];
   trustEABAccounts: boolean;
+  allowWildcards: boolean;
   allowedDnsSuffixes: string;
   deviceAttestationEnabled: boolean;
   deviceAttestationRootsPEM: string;
@@ -57,6 +58,7 @@ const defaultBuilder: BuilderFields = {
   upstreamExternalCA: "",
   allowedProtocols: ["api", "acme"],
   trustEABAccounts: false,
+  allowWildcards: false,
   allowedDnsSuffixes: "example.com",
   deviceAttestationEnabled: false,
   deviceAttestationRootsPEM: "",
@@ -246,13 +248,18 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
     } else {
       // Never silently drop a policy field entered in the JSON editor.
       try {
-        const { requires_approval: required, ...rest } = parseSpecText(specText);
-        const previous = buildProfileSpec({ ...fields, requiresApproval: false });
-        if ((required !== undefined && typeof required !== "boolean") || formatSpec(rest) !== formatSpec(previous)) {
+        const { requires_approval: required, allow_wildcards: wildcards, ...rest } = parseSpecText(specText);
+        const previous = buildProfileSpec({ ...fields, requiresApproval: false, allowWildcards: false });
+        if (
+          (required !== undefined && typeof required !== "boolean") ||
+          (wildcards !== undefined && typeof wildcards !== "boolean") ||
+          (wildcards === true && !fields.allowedProtocols.includes("acme")) ||
+          formatSpec(rest) !== formatSpec(previous)
+        ) {
           setError(translateNow("profiles.approval.preserve"));
           return;
         }
-        setFields({ ...fields, requiresApproval: required === true });
+        setFields({ ...fields, requiresApproval: required === true, allowWildcards: wildcards === true });
       } catch {
         setError(translateNow("profiles.approval.preserve"));
         return;
@@ -450,14 +457,34 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
           legend="Allowed enrollment protocols"
           values={enrollmentProtocols}
           selected={fields.allowedProtocols}
-          onToggle={(value) => onChange({ ...fields, allowedProtocols: toggleValue(fields.allowedProtocols, value) })}
+          onToggle={(value) => {
+            const allowedProtocols = toggleValue(fields.allowedProtocols, value);
+            onChange({ ...fields, allowedProtocols, allowWildcards: allowedProtocols.includes("acme") && fields.allowWildcards });
+          }}
         />
       </div>
       {fields.allowedProtocols.includes("acme") && (
-        <label className="inline-flex items-center gap-2 text-sm md:col-span-2">
-          <Checkbox checked={fields.trustEABAccounts} onChange={(event) => onChange({ ...fields, trustEABAccounts: event.target.checked })} />
-          {translateNow("profiles.acmeAuthMode.internal")}
-        </label>
+        <div className="grid gap-2 md:col-span-2">
+          <label className="inline-flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={fields.trustEABAccounts}
+              aria-describedby="profile-wildcards-help"
+              onChange={(event) => onChange({ ...fields, trustEABAccounts: event.target.checked })}
+            />
+            {translateNow("profiles.acmeAuthMode.internal")}
+          </label>
+          <label className="inline-flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={fields.allowWildcards}
+              aria-describedby="profile-wildcards-help"
+              onChange={(event) => onChange({ ...fields, allowWildcards: event.target.checked })}
+            />
+            {translateNow("profiles.wildcards.enable")}
+          </label>
+          <p id="profile-wildcards-help" className="text-xs text-muted-foreground">
+            {translateNow("profiles.wildcards.help")}
+          </p>
+        </div>
       )}
       <fieldset className="space-y-3 border-y border-border py-3 md:col-span-2">
         <legend className="text-sm font-medium">{translateNow("profiles.deviceAttestation.legend")}</legend>
@@ -672,9 +699,15 @@ function ProfileVersionDetail({
         <h2 id="profile-detail-heading" className="text-title font-semibold">
           {profile.name} {translateNow("source.version.5ca4f3850c")} {profile.version}
         </h2>
-        <dl className="mt-2 flex gap-2 text-sm">
+        <dl className="mt-2 grid grid-cols-1 gap-x-3 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
           <dt>{translateNow("profiles.approval.column")}</dt>
           <dd className="font-medium">{approvalSetting(profile)}</dd>
+          {profile.spec && (
+            <>
+              <dt>{translateNow("profiles.wildcards.label")}</dt>
+              <dd className="font-medium">{translateNow(profile.spec.allow_wildcards === true ? "profiles.wildcards.allowed" : "profiles.wildcards.off")}</dd>
+            </>
+          )}
         </dl>
         <p className="mt-1 text-sm text-muted-foreground">
           {profile.active ? translateNow("source.active.version.eee2755122") : translateNow("source.historical.version.5164d291c7")} Certificates already bound
@@ -932,6 +965,7 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.publicTLS) spec.public_tls = true;
   if (fields.upstreamExternalCA.trim()) spec.upstream_external_ca = fields.upstreamExternalCA.trim();
   if (fields.allowedProtocols.length > 0) spec.allowed_protocols = fields.allowedProtocols;
+  if (fields.allowedProtocols.includes("acme") && fields.allowWildcards) spec.allow_wildcards = true;
   if (fields.allowedProtocols.includes("acme") && fields.trustEABAccounts) {
     spec.acme_auth_mode = "trust_authenticated";
   }

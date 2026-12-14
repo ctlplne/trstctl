@@ -124,7 +124,7 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 	case plan.Ready:
 		detail := "Point a stock ACME client at this directory. Account, order, challenge, issuance, renewal, and revocation remain protocol operations."
 		if plan.IssuingProfileAuthMode == string(profile.ACMEAuthModeTrustAuthenticated) {
-			detail = "Register the client with a scoped EAB credential pinned to the issuing profile. This grant allows the account to skip domain challenges."
+			detail = "Register the client with a scoped EAB credential pinned to the issuing profile. This grant allows the account to skip domain challenges for ordinary names. Wildcards require explicit permission and DNS proof."
 		}
 		plan.NextAction = api.ACMEOperatorAction{
 			Kind: "connect_acme_client", Label: "Connect an ACME client",
@@ -195,6 +195,10 @@ func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID string, plan 
 		plan.IssuingProfileAuthMode = string(mode)
 		if mode == profile.ACMEAuthModeTrustAuthenticated {
 			plan.ChallengeMethods = []string{}
+			if spec.AllowWildcards {
+				plan.ChallengeMethods = []string{"dns-01"}
+				plan.Warnings = append(plan.Warnings, "Wildcard orders still require DNS proof. Check the managed zone policy before requesting one.")
+			}
 			if !plan.EABRequired {
 				plan.Blockers = append(plan.Blockers, "Internal-trust ACME issuance requires mandatory External Account Binding; a self-created ACME account key is insufficient authorization.")
 				plan.RecoverySteps = append(plan.RecoverySteps, "Configure protocols.acme_eab.required with scoped, file-backed credentials, then restart and retry with an EAB-bound account.")

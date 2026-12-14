@@ -217,8 +217,9 @@ Set `protocols.acme_eab.required=true` and pin a scoped EAB credential to that
 profile. The `ca.default_profile` setting separately selects the profile listed
 in the directory. A credential's pin may name a different active profile.
 Inject the HMAC key through a 0600
-`hmac_key_file`. An account bound to that exact pin can create a ready order
-without a DV challenge. The readiness panel checks mandatory EAB and an active
+`hmac_key_file`. An account bound to that exact pin can skip domain validation
+for ordinary names. A wildcard always requires separate permission and DNS proof.
+An order containing both kinds of name waits for wildcard validation. The readiness panel checks mandatory EAB and an active
 matching credential for an internal-trust default. The server rechecks the
 active profile and the current credential pin before finalizing. Changing the
 pin, disabling or expiring the credential, or switching the profile to public
@@ -557,14 +558,32 @@ record carries `policy=wildcard`.
 
 ### Wildcards (F74)
 
-A wildcard certificate (`*.example.com`) covers every subdomain at once. By rule it can
-*only* be validated with DNS-01 (you can't prove control of `*.example.com` by serving a
-file). trstctl enforces exactly that: wildcards are refused unless the profile
-explicitly opts in (`AllowWildcards`, default off) and refused with any method other than
-DNS-01. Because the DNS-01 record name strips the `*.` prefix, a wildcard validates at
-the *same* `_acme-challenge.example.com` record as the bare domain — so the same solver,
-propagation checker, CNAME delegation, and cleanup handle wildcards and ordinary names
-identically once the opt-in check passes. RFC 8555 §7.1.1, §8.4.
+A certificate for `*.example.com` covers `app.example.com`. The bare name
+`example.com` and a deeper name such as `v2.app.example.com` need separate coverage.
+
+Under **Certificate rules**, select **acme** and turn on **Allow ACME wildcard
+certificates** only for rules that need it. The JSON field is
+`"allow_wildcards": true`. Omission disables wildcard orders. Keep the permitted
+DNS suffixes as narrow as possible. A matching managed DNS zone must also allow
+wildcards and a DNS validation method. Without a named profile, the sole eligible
+tenant rule applies. When no rules exist, a matching managed zone must explicitly
+allow wildcards. Bind the intended profile when several rules exist.
+
+An ACME account must prove control through DNS even when it has a trusted
+internal profile. For `dns-01`, publish the client's TXT value at
+`_acme-challenge.example.com`. The order names `*.example.com`. Its authorization
+names `example.com` with `wildcard: true`, as specified in
+[RFC 8555 §7.1.3](https://www.rfc-editor.org/rfc/rfc8555.html#section-7.1.3).
+A separate authorization for the bare name cannot satisfy the wildcard check.
+If the deployment enables `dns-persist-01`, the standing record must include
+`policy=wildcard`. HTTP and TLS challenges cannot authorize a wildcard.
+
+Check the validation activity for each name. A mixed order can show an ordinary
+name as preauthorized while the wildcard still needs proof. The server rechecks
+permission and the validated method before signing. When upgrading, start a
+fresh order for any pending wildcard that lacks its own DNS proof. Disabling
+wildcards stops new signing and renewal. Previously signed certificates remain
+available and retain their existing expiry and revocation status.
 
 For served X.509 identity issuance, `POST /api/v1/identities` fails closed for wildcard
 names until the request carries both `wildcard_blast_radius_acknowledged=true` and
@@ -575,8 +594,8 @@ the lifecycle scheduler treats it like any other deployed X.509 identity: it que
 `lifecycle.rotation.recorded` evidence for renewal history.
 
 The **Machine identities** page keeps that journey together. Entering a wildcard name
-opens a three-part safety explanation before the issue action: automatic ACME proof is
-DNS-01-only, the zone's DNS provider policy must explicitly allow wildcards before ACME
+opens a three-part safety explanation before the issue action: automatic ACME proof requires
+DNS, any matching managed DNS zone must explicitly allow wildcards before ACME
 use, and automatic renewal monitoring begins only after deployment. The operator must
 acknowledge the larger blast radius. A successful operator issuance returns the exact
 issued identity, opens its detail drawer, and makes **Deploy** the next valid action
@@ -584,8 +603,8 @@ instead of dropping the operator back into an undifferentiated list.
 
 The operator-issued path and the ACME protocol path have different authorities. The
 operator path records an authorized administrator's explicit blast-radius decision;
-that acknowledgment is not a DNS ownership proof. A public ACME wildcard order still
-must complete DNS-01, and its tenant provider policy is enforced by the ACME server.
+that acknowledgment is not a DNS ownership proof. Every ACME wildcard order must satisfy the applicable
+rule and prove control through DNS.
 The UI states this distinction so an acknowledgment cannot be mistaken for a
 successful challenge.
 
@@ -864,9 +883,9 @@ tenant cannot read another tenant's certificate identifiers or rotation evidence
 - **Operator ARI posture:** authenticated `GET /api/v1/acme/ari/posture`
   (`lifecycle:read`), also exposed as `trstctl-cli acme ari posture` and the
   Protocols console's ARI posture panel.
-- **Challenge types:** `http-01`, `dns-01`, `tls-alpn-01`.
+- **Challenge types:** `http-01`, `dns-01`, `tls-alpn-01` and, when enabled, `dns-persist-01`.
 - **Auth modes:** `public_trust` (full DV, default) and `trust_authenticated`
-  (internal authenticated issuance, explicit profile opt-in).
+  (internal authenticated issuance, explicit profile opt-in). Wildcards always require DNS proof.
 - **External Account Binding:** optional or required EAB on `newAccount`, backed by
   configured `kid` + byte-backed HS256 HMAC keys.
 - **Quota:** account-keyed order/hour limiter and concurrent-order cap.

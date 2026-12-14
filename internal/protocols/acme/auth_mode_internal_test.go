@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
@@ -362,4 +363,75 @@ type failingValidator struct{}
 
 func (failingValidator) Validate(context.Context, string, string, string, string) error {
 	return context.Canceled
+}
+
+func TestWildcardMixedOrderAccountsForOnlyPendingDNSWork(t *testing.T) {
+	s := New(nil, failingValidator{})
+	s.meta.ExternalAccountRequired = true
+	s.eabCredentials = map[string]*eabCredential{"team": {keyID: "team", policy: EABPolicy{Profile: "services"}}}
+	s.WithNamedCertificateProfileResolver(func(context.Context, string) (profile.CertificateProfile, error) {
+		return profile.CertificateProfile{Name: "services", AllowWildcards: true, ACMEAuthMode: profile.ACMEAuthModeTrustAuthenticated}, nil
+	})
+	s.quota.MaxPendingAuthorizations = 1
+	s.quota.MaxPendingChallenges = 1
+	acct := &account{url: "http://ca.test/acme/acct/1", status: statusValid, eabKeyID: "team"}
+	msg := &jose.ACMEMessage{Payload: []byte(`{"identifiers":[{"type":"dns","value":"example.test"},{"type":"dns","value":"*.example.test"}]}`)}
+	place := func() int {
+		rec := httptest.NewRecorder()
+		s.newOrder(rec, httptest.NewRequest(http.MethodPost, "http://ca.test/acme/new-order", nil), msg, acct)
+		return rec.Code
+	}
+	if got := place(); got != http.StatusCreated {
+		t.Fatalf("one pending DNS proof should fit: %d", got)
+	}
+	if got := place(); got != http.StatusTooManyRequests {
+		t.Fatalf("second pending DNS proof should reach limit: %d", got)
+	}
+	rows := s.DomainValidationActivities(4)
+	if len(rows) != 2 {
+		t.Fatalf("activities = %d, want 2", len(rows))
+	}
+	for _, row := range rows {
+		if row.Domain == "*.example.test" {
+			if row.ValidationSkipped || row.AuthorizationStatus != statusPending || len(row.ChallengeMethods) != 1 || row.ChallengeMethods[0] != ChallengeDNS01 {
+				t.Errorf("expected pending DNS proof: %+v", row)
+			}
+		} else if !row.ValidationSkipped || row.AuthorizationStatus != statusValid {
+			t.Errorf("expected trusted ordinary name: %+v", row)
+		}
+	}
+}
+
+func TestWildcardOldReadyOrderStillNeedsItsOwnDNSProof(t *testing.T) {
+	s := New(nil, failingValidator{})
+	s.meta.ExternalAccountRequired = true
+	s.eabCredentials = map[string]*eabCredential{"team": {keyID: "team", policy: EABPolicy{Profile: "services"}}}
+	s.WithNamedCertificateProfileResolver(func(context.Context, string) (profile.CertificateProfile, error) {
+		return profile.CertificateProfile{Name: "services", AllowWildcards: true, ACMEAuthMode: profile.ACMEAuthModeTrustAuthenticated}, nil
+	})
+	acct := &account{url: "http://ca.test/acme/acct/1", status: statusValid, eabKeyID: "team"}
+	o := &order{id: "order", accountURL: acct.url, domains: []string{"example.test", "*.example.test"}, authzIDs: []string{"base", "wild"}, status: statusReady, authMode: profile.ACMEAuthModeTrustAuthenticated, profile: "services"}
+	az := []*authorization{
+		{id: "base", orderID: o.id, domain: o.domains[0], status: statusValid, challenges: []*challenge{{id: "1", authzID: "base", typ: ChallengeDNS01, status: statusValid}}},
+		{id: "wild", orderID: o.id, domain: o.domains[1], status: statusValid, challenges: []*challenge{{id: "2", authzID: "wild", typ: ChallengeHTTP01, status: statusValid}}},
+	}
+	if err := s.applyOrderCreatedEventLocked(orderCreatedEventFrom(o, az, 3), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows := s.DomainValidationActivities(2)
+	if len(rows) != 2 {
+		t.Fatalf("expected two activity rows, got %d", len(rows))
+	}
+	for _, row := range rows {
+		if row.Domain == o.domains[1] && (!row.ValidationSkipped || row.ValidatedMethod != "") {
+			t.Fatal("historical trusted wildcard reported a synthetic validation as real proof")
+		}
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "http://ca.test/acme/order/order/finalize", nil)
+	req.SetPathValue("id", o.id)
+	s.finalize(rec, req, &jose.ACMEMessage{}, acct)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "wildcard DNS proof is missing") || s.orders[o.id].status != statusReady {
+		t.Fatalf("pre-upgrade order response %d, got %s", rec.Code, rec.Body.String())
+	}
 }

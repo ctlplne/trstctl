@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -365,8 +366,9 @@ type Server struct {
 	ca        ca.CA
 	validator Validator
 
-	meta     DirectoryMeta
-	authMode profile.ACMEAuthMode
+	meta                  DirectoryMeta
+	staticProfile         *profile.CertificateProfile
+	unboundWildcardPolicy func(context.Context, string) (bool, error)
 	// A served tenant can change the active profile without restarting ACME.
 	// Resolve before each order, outside the state lock, so the profile store's
 	// tenant-scoped read is authoritative and cannot block unrelated ACME work.
@@ -454,9 +456,8 @@ type Server struct {
 func New(ca ca.CA, validator Validator) *Server {
 	s := &Server{
 		ca: ca, validator: validator,
-		authMode: profile.ACMEAuthModePublicTrust,
-		quota:    DefaultQuotaConfig(),
-		nonces:   map[string]time.Time{}, accounts: map[string]*account{}, byKey: map[string]*account{},
+		quota:  DefaultQuotaConfig(),
+		nonces: map[string]time.Time{}, accounts: map[string]*account{}, byKey: map[string]*account{},
 		orders: map[string]*order{}, authzs: map[string]*authorization{},
 		challenges: map[string]*challenge{}, certs: map[string][]byte{},
 		issued: map[string]*issuedCert{}, revoked: map[string]revocation{},
@@ -642,7 +643,8 @@ func (s *Server) WithCertificateProfile(p profile.CertificateProfile) (*Server, 
 	if err != nil {
 		return nil, err
 	}
-	s.authMode = mode
+	p.ACMEAuthMode = mode
+	s.staticProfile = &p
 	return s, nil
 }
 
@@ -684,31 +686,41 @@ func (s *Server) selectOrderProfile(requested, pinned string) (string, string) {
 	return requested, ""
 }
 
-// authModeForProfile reads the authentication mode of the selected profile,
-// or of the mount's active default when none was selected.
-func (s *Server) authModeForProfile(ctx context.Context, name string) (profile.ACMEAuthMode, error) {
-	if name == "" {
-		return s.currentAuthMode(ctx)
-	}
-	if s.namedProfileResolver == nil {
-		return "", errors.New("acme: named certificate profiles are not resolvable on this mount")
-	}
-	p, err := s.namedProfileResolver(ctx, name)
-	if err != nil {
-		return "", err
-	}
-	return profile.NormalizeACMEAuthMode(p.ACMEAuthMode)
+// WithUnboundWildcardPolicy supplies the tenant decision when neither a
+// default profile nor a named profile was bound to the ACME order.
+func (s *Server) WithUnboundWildcardPolicy(allow func(context.Context, string) (bool, error)) *Server {
+	s.unboundWildcardPolicy = allow
+	return s
 }
 
-func (s *Server) currentAuthMode(ctx context.Context) (profile.ACMEAuthMode, error) {
-	if s.profileResolver == nil {
-		return profile.NormalizeACMEAuthMode(s.authMode)
+// Resolve both settings from the same active revision.
+type orderPolicy struct {
+	mode           profile.ACMEAuthMode
+	bound          bool
+	allowWildcards bool
+}
+
+func (s *Server) policyForProfile(ctx context.Context, name string) (orderPolicy, error) {
+	var p profile.CertificateProfile
+	var err error
+	switch {
+	case name != "":
+		if s.namedProfileResolver == nil {
+			return orderPolicy{}, errors.New("acme: named certificate profiles are not resolvable on this mount")
+		}
+		p, err = s.namedProfileResolver(ctx, name)
+	case s.profileResolver != nil:
+		p, err = s.profileResolver(ctx)
+	case s.staticProfile != nil:
+		p = *s.staticProfile
+	default:
+		return orderPolicy{mode: profile.ACMEAuthModePublicTrust}, nil
 	}
-	p, err := s.profileResolver(ctx)
 	if err != nil {
-		return "", err
+		return orderPolicy{}, err
 	}
-	return profile.NormalizeACMEAuthMode(p.ACMEAuthMode)
+	mode, err := profile.NormalizeACMEAuthMode(p.ACMEAuthMode)
+	return orderPolicy{mode: mode, bound: true, allowWildcards: p.AllowWildcards}, err
 }
 
 // WithRevocationHook installs the served-platform revocation effect. The hook is
@@ -733,7 +745,7 @@ func (s *Server) challengeTypesForDomain(ctx context.Context, domain, profileNam
 	// C0452: a wildcard name is provable only through DNS (RFC 8555 section 8.3).
 	filtered := challengeTypes[:0:0]
 	for _, t := range challengeTypes {
-		if t == ChallengeDNS01 || t == ChallengeDNSPersist01 {
+		if wildcardMethod(t) {
 			filtered = append(filtered, t)
 		}
 	}
@@ -1420,7 +1432,8 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		s.problem(w, r, http.StatusBadRequest, "invalidProfile", profileProblem)
 		return
 	}
-	authMode, err := s.authModeForProfile(r.Context(), selectedProfile)
+	policy, err := s.policyForProfile(r.Context(), selectedProfile)
+	authMode := policy.mode
 	if err != nil {
 		s.problem(w, r, http.StatusServiceUnavailable, "serverInternal", "the ACME certificate profile for this order is unavailable")
 		return
@@ -1450,15 +1463,20 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	}
 	challengeTypesByDomain := make(map[string][]string, len(req.Identifiers))
 	pendingChallengeDelta := 0
-	if authMode == profile.ACMEAuthModeTrustAuthenticated {
-		pendingChallengeDelta = 0
-	} else if emailAddresses != nil {
+	if emailAddresses != nil {
 		for _, address := range emailAddresses {
 			challengeTypesByDomain[address] = []string{ChallengeEmailReply00}
 			pendingChallengeDelta++
 		}
 	} else {
 		for _, id := range req.Identifiers {
+			if authMode == profile.ACMEAuthModeTrustAuthenticated && !IsWildcard(id.Value) {
+				continue
+			}
+			if err := s.checkWildcardPermission(r.Context(), policy, id.Value); err != nil {
+				s.writeDVPolicyProblem(w, r, err)
+				return
+			}
 			challengeTypes, err := s.challengeTypesForDomain(r.Context(), id.Value, selectedProfile)
 			if err != nil {
 				s.writeDVPolicyProblem(w, r, err)
@@ -1487,10 +1505,8 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	if emailAddresses != nil {
 		values, identType = emailAddresses, IdentifierEmail
 	}
-	pendingAuthzDelta := len(values)
-	if authMode == profile.ACMEAuthModeTrustAuthenticated {
-		pendingAuthzDelta = 0
-	}
+	// Only the identifiers that actually need proof consume pending work.
+	pendingAuthzDelta := len(challengeTypesByDomain)
 	globalPending, accountPending, credentialPending := s.pendingWorkLocked(acct)
 	if globalPending.authorizations+pendingAuthzDelta > s.quota.MaxPendingAuthorizations {
 		s.mu.Unlock()
@@ -1515,12 +1531,8 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		return
 	}
 	orderStatus := statusPending
-	authzStatus := statusPending
-	challengeStatus := statusPending
-	if authMode == profile.ACMEAuthModeTrustAuthenticated {
+	if pendingAuthzDelta == 0 {
 		orderStatus = statusReady
-		authzStatus = statusValid
-		challengeStatus = statusValid
 	}
 	o := &order{id: s.nextID(), accountURL: acct.url, status: orderStatus, authMode: authMode, replaces: req.Replaces, profile: selectedProfile, identType: identType, createdAt: now}
 	// Persist this identity before issuance. A new order must renew even when
@@ -1531,13 +1543,14 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	var mails []EmailChallengeMail
 	for _, value := range values {
 		o.domains = append(o.domains, value)
-		az := &authorization{id: s.nextID(), orderID: o.id, domain: value, identType: identType, status: authzStatus, createdAt: now}
+		az := &authorization{id: s.nextID(), orderID: o.id, domain: value, identType: identType, status: statusPending, createdAt: now}
 		challengeTypes := challengeTypesByDomain[value]
-		if authMode == profile.ACMEAuthModeTrustAuthenticated {
+		if authMode == profile.ACMEAuthModeTrustAuthenticated && !IsWildcard(value) {
+			az.status = statusValid
 			challengeTypes = []string{ChallengeHTTP01}
 		}
 		for _, ct := range challengeTypes {
-			ch := &challenge{id: s.nextID(), typ: ct, token: randomToken(), status: challengeStatus, authzID: az.id}
+			ch := &challenge{id: s.nextID(), typ: ct, token: randomToken(), status: az.status, authzID: az.id}
 			if ct == ChallengeEmailReply00 {
 				mails = append(mails, s.newEmailChallenge(ch, value, acct.key.Thumbprint(), now))
 			}
@@ -1676,6 +1689,17 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 	s.mu.Unlock()
 	r = withACMEDiagnosticIdentity(r, "dns:"+strings.ToLower(strings.TrimSpace(az.domain)))
 
+	if IsWildcard(az.domain) {
+		policy, err := s.policyForProfile(r.Context(), o.profile)
+		if err != nil {
+			s.problem(w, r, http.StatusServiceUnavailable, "serverInternal", "the ACME certificate profile for this order is unavailable")
+			return
+		}
+		if err := s.checkWildcardPermission(r.Context(), policy, az.domain); err != nil {
+			s.writeDVPolicyProblem(w, r, err)
+			return
+		}
+	}
 	if err := s.challengeAllowed(r.Context(), az.domain, ch.typ, o.profile); err != nil {
 		s.writeDVPolicyProblem(w, r, err)
 		return
@@ -1941,22 +1965,44 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		s.problemWithError(w, r, http.StatusForbidden, "caa", "the CAA records for this order do not allow this CA to issue", err)
 		return
 	}
-	if o.authMode == profile.ACMEAuthModeTrustAuthenticated {
-		// Recheck the retained profile and the account's current pin. An
-		// unnamed order cannot prove which profile its grant authorized.
-		mode, err := s.authModeForProfile(r.Context(), o.profile)
+	var policy orderPolicy
+	if o.authMode == profile.ACMEAuthModeTrustAuthenticated || slices.ContainsFunc(o.domains, IsWildcard) {
+		var err error
+		policy, err = s.policyForProfile(r.Context(), o.profile)
 		if err != nil {
 			s.problem(w, r, http.StatusServiceUnavailable, "serverInternal", "the ACME certificate profile for this order is unavailable")
 			return
 		}
+	}
+	if o.authMode == profile.ACMEAuthModeTrustAuthenticated || policy.mode == profile.ACMEAuthModeTrustAuthenticated {
+		// Recheck the retained profile and the account's current pin. An
+		// unnamed order cannot prove which profile its grant authorized.
 		s.mu.Lock()
 		credential := s.eabCredentials[acct.eabKeyID]
 		authorized := s.meta.ExternalAccountRequired && o.profile != "" &&
 			credential != nil && strings.TrimSpace(credential.policy.Profile) == o.profile &&
 			credential.pendingFinalizationAllowed(time.Now())
 		s.mu.Unlock()
-		if mode != profile.ACMEAuthModeTrustAuthenticated || !authorized {
+		if o.authMode != policy.mode || !authorized {
 			s.problem(w, r, http.StatusForbidden, "unauthorized", "internal-trust ACME authorization is no longer active")
+			return
+		}
+	}
+	for _, domain := range o.domains {
+		if !IsWildcard(domain) {
+			continue
+		}
+		if err := s.checkWildcardPermission(r.Context(), policy, domain); err != nil {
+			s.writeDVPolicyProblem(w, r, err)
+			return
+		}
+		method := s.wildcardProof(o, domain)
+		if method == "" {
+			s.problem(w, r, http.StatusForbidden, "unauthorized", "wildcard DNS proof is missing. Start a new ACME order.")
+			return
+		}
+		if err := s.challengeAllowed(r.Context(), domain, method, o.profile); err != nil {
+			s.writeDVPolicyProblem(w, r, err)
 			return
 		}
 	}
@@ -2614,11 +2660,18 @@ func (s *Server) authzJSON(base string, az *authorization) map[string]any {
 	for _, ch := range az.challenges {
 		chals = append(chals, s.challengeJSON(base, ch))
 	}
-	return map[string]any{
+	// RFC 8555 sections 7.1.3 and 7.1.4. Keep the full identifier in
+	// the order, event log and validators. Only the wire authorization
+	// carries the base name and a separate wildcard marker.
+	out := map[string]any{
 		"status":     az.status,
-		"identifier": map[string]string{"type": identifierTypeOf(az.identType), "value": az.domain},
+		"identifier": map[string]string{"type": identifierTypeOf(az.identType), "value": strings.TrimPrefix(az.domain, "*.")},
 		"challenges": chals,
 	}
+	if IsWildcard(az.domain) {
+		out["wildcard"] = true
+	}
+	return out
 }
 
 func (s *Server) rateLimited(w http.ResponseWriter, r *http.Request, detail string) {

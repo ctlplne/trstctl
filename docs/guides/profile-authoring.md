@@ -124,8 +124,20 @@ A profile spec is JSON:
 | `max_validity` | validity ceiling as a duration, e.g. `"2160h"` (0 = no ceiling) |
 | `allowed_protocols` | enrollment protocols that may use this profile, e.g. `["api","acme"]` |
 | `allowed_dns_suffixes` | name constraint on SAN dNSNames (empty = unconstrained) |
+| `allow_wildcards` | Permit wildcard ACME orders with DNS proof. Defaults to `false` and applies even to trusted accounts. |
 | `acme_device_attestation` | explicit, default-off TPM `device-attest-01` policy: operator roots, device identifier allowlist, COSE algorithms, and maximum proof age |
 | `public_tls` | the profile issues publicly trusted TLS server certificates (default `false`); requires `serverAuth` to be allowed, and the [lifetime-reduction readiness report](../features/lifecycle-and-pqc.md#lifetime-reduction-readiness-a178) flags a `max_validity` over the CA/Browser Forum's dated maximum, or none |
+
+### Wildcards in ACME orders
+
+In **Certificate rules**, select **acme** and check **Allow ACME wildcard
+certificates**. Limit `allowed_dns_suffixes` to the domains this team manages.
+Confirm that the selected rule version says **Allowed with DNS proof** after
+approval. A matching managed zone must also permit wildcards. Turning off this
+setting blocks pending wildcard orders at signing and prevents future wildcard
+renewals. Check which certificates depend on the rule before changing it.
+See [Wildcard validation](../features/acme-and-dns.md#wildcards-f74) for DNS
+records and the separate administrator acknowledgment for machine identities.
 
 ### Public TLS profiles and the dated maximum
 

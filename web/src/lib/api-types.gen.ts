@@ -3430,6 +3430,7 @@ export interface CertificateList {
 export interface CertificateProfileSpec {
   acme_auth_mode?: "public_trust" | "trust_authenticated";
   acme_device_attestation?: ACMEDeviceAttestationPolicy;
+  allow_wildcards?: boolean;
   allowed_dns_suffixes?: string[];
   allowed_ekus?: string[];
   allowed_email_domains?: string[];

@@ -50,6 +50,7 @@ type CertificateProfile struct {
 	AllowedEKUs           []string                    `json:"allowed_ekus"`                      // e.g. ["serverAuth","clientAuth"]; empty = DefaultEKUs; never ocspSigning or any
 	MaxValidity           Duration                    `json:"max_validity"`                      // full signed validity ceiling, including backdating; 0 = no ceiling
 	AllowedProtocols      []string                    `json:"allowed_protocols"`                 // enrollment protocols permitted; empty = any
+	AllowWildcards        bool                        `json:"allow_wildcards,omitempty"`         // ACME only. DNS proof remains mandatory.
 	ACMEAuthMode          ACMEAuthMode                `json:"acme_auth_mode,omitempty"`          // public_trust (default) or trust_authenticated
 	AllowedDNSSuffixes    []string                    `json:"allowed_dns_suffixes"`              // name constraint; empty = unconstrained
 	AllowedIPCIDRs        []string                    `json:"allowed_ip_cidrs"`                  // IP SAN ranges; set to permit IP SANs under a SAN policy
@@ -439,6 +440,11 @@ func (p CertificateProfile) ValidateRequestMetadata(r Request) error {
 		}
 	}
 	for _, dns := range r.DNSNames {
+		// Also enforce the version used by the signer, which may be newer
+		// than the one that admitted the ACME challenge.
+		if r.Protocol == "acme" && strings.HasPrefix(dns, "*.") && !p.AllowWildcards {
+			return refuse(true, "%s requires allow_wildcards for ACME wildcard issuance", id)
+		}
 		if len(p.AllowedDNSSuffixes) == 0 {
 			if sanPolicy {
 				return refuse(true, "%s does not permit DNS SAN %q (no allowed DNS suffixes configured)", id, dns)

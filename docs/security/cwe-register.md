@@ -573,7 +573,7 @@ not this file.
 | `internal/server/acme_dns01_live_txt_served_test.go:28` | fabricated fixture reference, no value is real (CWE-798) |
 | `internal/server/acme_dns01_qualification.go:23` | this is an operator-facing disclosure sentence, not credential material. |
 | `internal/server/acme_dns_persist_delegated_served_test.go:48` | a secret:// reference, no credential value (CWE-798) |
-| `internal/server/acme_dns_persist_policy_served_test.go:41` | fabricated fixture reference, no value is real (CWE-798) |
+| `internal/server/acme_dns_persist_policy_served_test.go:42` | fabricated fixture reference, no value is real (CWE-798) |
 | `internal/server/acme_eab_rotation_served_test.go:40` | logical fixture name, not secret material (CWE-798) |
 | `internal/server/acme_eab_rotation_served_test.go:41` | a reference, not secret material (CWE-798) |
 | `internal/server/adcs_endpoint_probe_command_test.go:23` | public secret:// reference fixture; contains no credential value (CWE-798). |
@@ -1607,8 +1607,8 @@ not this file.
 | `internal/server/pam_gateway_private_ca_served_test.go:71` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/pam_health.go:100` | a positive interval in nanoseconds, never negative (CWE-190) |
 | `internal/server/pam_served_test.go:749` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/server/protocol_mounts.go:1039` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
-| `internal/server/protocol_mounts.go:1041` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
+| `internal/server/protocol_mounts.go:1043` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
+| `internal/server/protocol_mounts.go:1045` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
 | `internal/server/protocol_ra.go:429` | certificate, key and handle lengths are far below the uint32 bound (CWE-190) |
 | `internal/server/recovery_projection_factory_test.go:174` | event test sequence is PostgreSQL bigint-bounded. |
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
@@ -3459,10 +3459,10 @@ not this file.
 | `internal/server/pqc_posture_two_hosts_lab_a176_test.go:115` | the repository's own fixture (CWE-22) |
 | `internal/server/pqc_posture_two_hosts_lab_a176_test.go:135` | the repository's own fixture (CWE-22) |
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/server/protocol_mounts.go:791` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_mounts.go:913` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_mounts.go:991` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_mounts.go:1413` | operator-configured trust bundle path (CWE-22) |
+| `internal/server/protocol_mounts.go:795` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_mounts.go:917` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_mounts.go:995` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_mounts.go:1417` | operator-configured trust bundle path (CWE-22) |
 | `internal/server/protocol_ra.go:298` | sibling of the operator-configured RA key file (CWE-22) |
 | `internal/server/protocol_ra.go:382` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:602` | test reads its own fixture/tempdir path (CWE-22) |

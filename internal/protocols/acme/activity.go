@@ -45,7 +45,18 @@ func (s *Server) DomainValidationActivities(limit int) []DomainValidationActivit
 		if o := s.orders[az.orderID]; o != nil {
 			row.OrderID = o.id
 			row.OrderStatus = o.status
+			// Previous versions also preauthorized wildcard identifiers with
+			// a synthetic HTTP challenge. Only an actual DNS challenge
+			// distinguishes new wildcard orders from those historical rows.
 			row.ValidationSkipped = o.authMode == profileACMEAuthMode("trust_authenticated")
+			if row.ValidationSkipped && IsWildcard(az.domain) {
+				for _, ch := range az.challenges {
+					if ch != nil && ch.authzID == az.id && wildcardMethod(ch.typ) {
+						row.ValidationSkipped = false
+						break
+					}
+				}
+			}
 		}
 		for _, ch := range az.challenges {
 			if ch == nil {

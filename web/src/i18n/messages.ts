@@ -18620,6 +18620,18 @@ export const messages = {
   "protocols.acmePlan.blocked": { defaultMessage: "ACME needs attention", description: "ACME plan blocked badge." },
   "protocols.acmePlan.directory": { defaultMessage: "Directory", description: "ACME directory path label." },
   "protocols.acmePlan.challenges": { defaultMessage: "Challenge methods", description: "ACME validation methods label." },
+  "profiles.wildcards.enable": {
+    defaultMessage: "Allow ACME wildcard certificates",
+    description: "Explicit permission to request certificates that cover one full level of DNS names.",
+  },
+  "profiles.wildcards.help": {
+    defaultMessage:
+      "A wildcard such as *.example.com covers all direct subdomains. It requires DNS proof even for trusted accounts. A managed DNS zone must also permit wildcards.",
+    description: "Explain why an internal account still needs to prove a wildcard.",
+  },
+  "profiles.wildcards.label": { defaultMessage: "ACME wildcards", description: "Wildcard permission on a specific certificate rule version." },
+  "profiles.wildcards.allowed": { defaultMessage: "Allowed with DNS proof", description: "This rule permits wildcard orders with DNS validation." },
+  "profiles.wildcards.off": { defaultMessage: "Disabled by this rule", description: "Default wildcard state on a certificate rule." },
   "profiles.acmeAuthMode.internal": {
     defaultMessage: "Skip domain checks for EAB-bound internal accounts",
     description: "Explicit internal ACME profile admission mode; unchecked keeps domain validation.",

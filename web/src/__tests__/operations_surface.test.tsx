@@ -346,6 +346,59 @@ describe("operational console surface", () => {
     );
   });
 
+  it("reports wildcard permission on the selected version and clears the choice when ACME is removed", async () => {
+    const active = { id: "p2", name: "payments", active: true, version: 2, spec: { allowed_protocols: ["acme"], allow_wildcards: true } };
+    const prior = { id: "p1", name: "payments", active: false, version: 1, spec: { allowed_protocols: ["acme"] } };
+    apiMock.profiles.mockResolvedValue([active, prior]);
+    apiMock.getProfileVersion.mockResolvedValueOnce(prior).mockResolvedValueOnce(active);
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "View payments version 1" }));
+    expect(await screen.findByText("Disabled by this rule")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "View payments version 2" }));
+    expect(await screen.findByText("Allowed with DNS proof")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Create rule" }));
+    const optIn = { name: "Allow ACME wildcard certificates" };
+    await user.click(screen.getByRole("checkbox", optIn));
+    const protocol = screen.getByRole("checkbox", { name: "acme" });
+    await user.click(protocol);
+    expect(screen.queryByRole("checkbox", optIn)).toBeNull();
+    expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).not.toHaveProperty("allow_wildcards");
+    await user.click(protocol);
+    expect(screen.getByRole("checkbox", optIn)).not.toBeChecked();
+  });
+
+  it("requires explicit ACME wildcard permission even on a trusted profile", async () => {
+    apiMock.profiles.mockResolvedValue([]);
+    apiMock.createProfile.mockResolvedValue({ id: "internal", name: "internal-acme", version: 1, active: true });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "Create rule" }));
+    await user.type(screen.getByLabelText("Rule name"), "internal-acme");
+    await user.click(screen.getByRole("checkbox", { name: "Skip domain checks for EAB-bound internal accounts" }));
+    const wildcard = screen.getByRole("checkbox", { name: "Allow ACME wildcard certificates" });
+    expect(wildcard).not.toBeChecked();
+    expect(wildcard).toHaveAccessibleDescription(/DNS.*even for trusted accounts/i);
+    const preview = () => JSON.parse(screen.getByTestId("profile-spec-preview").textContent!);
+    expect(preview()).not.toHaveProperty("allow_wildcards");
+    await user.click(wildcard);
+    expect(preview()).toMatchObject({ allow_wildcards: true, acme_auth_mode: "trust_authenticated" });
+    await user.click(screen.getByRole("button", { name: "Expert JSON" }));
+    const text = screen.getByLabelText("JSON spec") as HTMLTextAreaElement;
+    expect(JSON.parse(text.value)).toMatchObject({ allow_wildcards: true });
+    fireEvent.change(text, { target: { value: JSON.stringify({ ...JSON.parse(text.value), allow_wildcards: false }) } });
+    await user.click(screen.getByRole("button", { name: "Guided form" }));
+    expect(screen.getByRole("checkbox", { name: "Allow ACME wildcard certificates" })).not.toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: "Allow ACME wildcard certificates" }));
+    await user.click(screen.getByRole("button", { name: "Create rule" }));
+    await waitFor(() =>
+      expect(apiMock.createProfile).toHaveBeenCalledWith({
+        name: "internal-acme",
+        spec: expect.objectContaining({ allow_wildcards: true, acme_auth_mode: "trust_authenticated" }),
+      }),
+    );
+  });
+
   it("lets an operator explicitly author an EAB-bound internal ACME rule", async () => {
     apiMock.profiles.mockResolvedValue([]);
     apiMock.createProfile.mockResolvedValue({ id: "internal", name: "internal-acme", version: 1, active: true });

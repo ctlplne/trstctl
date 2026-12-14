@@ -17767,6 +17767,8 @@ export interface components {
             /** @enum {string} */
             acme_auth_mode?: "public_trust" | "trust_authenticated";
             acme_device_attestation?: components["schemas"]["ACMEDeviceAttestationPolicy"];
+            /** @description Permit ACME wildcard orders under this profile. Defaults to false. Wildcards always require DNS proof, including for trusted accounts. */
+            allow_wildcards?: boolean;
             allowed_dns_suffixes?: string[];
             allowed_ekus?: string[];
             allowed_email_domains?: string[];

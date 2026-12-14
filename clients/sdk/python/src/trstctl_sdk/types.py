@@ -4814,6 +4814,7 @@ CertificateProfileSpec = TypedDict(
     {
         'acme_auth_mode': str,
         'acme_device_attestation': dict[str, Any],
+        'allow_wildcards': bool,
         'allowed_dns_suffixes': list[str],
         'allowed_ekus': list[str],
         'allowed_email_domains': list[str],

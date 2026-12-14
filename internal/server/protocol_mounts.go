@@ -313,6 +313,10 @@ func (s *Server) buildServedACME(ctx context.Context, cfg config.Protocols, tena
 		acmeSrv = acmeSrv.WithCertificateProfileResolver(acmeActiveCertificateProfile{
 			store: s.store, tenantID: acmeTenant, profileName: s.defaultProfile,
 		}.Resolve).WithDefaultProfileName(s.defaultProfile)
+	} else {
+		acmeSrv = acmeSrv.WithUnboundWildcardPolicy(func(ctx context.Context, domain string) (bool, error) {
+			return s.unboundACMEWildcardAllowed(ctx, acmeTenant, domain)
+		})
 	}
 	if s.store != nil {
 		// A55/A56: a credential-pinned or client-requested profile is read by

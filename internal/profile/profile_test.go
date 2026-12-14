@@ -423,3 +423,19 @@ func TestUpstreamExternalCAMustBeARegistryID(t *testing.T) {
 		}
 	}
 }
+
+func TestACMEWildcardPermissionIsEnforcedAtSigning(t *testing.T) {
+	p := webProfile()
+	r := profile.Request{KeyAlgorithm: "ECDSA", KeyBits: 256, RequestedEKUs: []string{"serverAuth"}, TTL: time.Hour, Protocol: "acme", DNSNames: []string{"app.example.com", "*.example.com"}}
+	if err := p.Validate(r); err == nil || !strings.Contains(err.Error(), "allow_wildcards") {
+		t.Fatalf("default wildcard policy: %v", err)
+	}
+	p.AllowWildcards = true
+	if err := p.Validate(r); err != nil {
+		t.Fatal(err)
+	}
+	r.DNSNames = []string{"*.other.test"}
+	if err := p.Validate(r); err == nil {
+		t.Fatal("wildcard permission changed the allowed suffixes")
+	}
+}
