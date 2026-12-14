@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/server"
 )
 
 func newAPIServer(t *testing.T) *httptest.Server {
@@ -246,15 +247,28 @@ func TestAPIIssuerValidation(t *testing.T) {
 	assertProblem(t, hdr, body, http.StatusUnprocessableEntity)
 }
 
-// TestAPIIdentityLifecycle covers create + lifecycle transition + invalid
-// transition (409).
+// TestAPIIdentityLifecycle distinguishes acceptance from completed issuance
+// before checking that the issued identity cannot be retired directly.
 func TestAPIIdentityLifecycle(t *testing.T) {
-	srv := newAPIServer(t)
+	db := newStore(t)
+	log, deployment := openRegisteredTenantLog(t, db)
+	provider, stop := startSignerChild(t)
+	defer stop()
+	app, err := server.Build(t.Context(), server.Deps{Store: db, Log: log, Signer: provider, KEK: deployment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	token := mintToken(t, db, "owners:write", "identities:write", "identities:read", "certs:read", "certs:issue")
 
-	_, _, ob := do(t, srv, "POST", "/api/v1/owners", reqOpts{tenant: tenantA, idem: "o", body: map[string]any{"kind": "service", "name": "svc"}})
+	ownerStatus, _, ob := do(t, srv, "POST", "/api/v1/owners", reqOpts{bearer: token, idem: "o", body: map[string]any{"kind": "service", "name": "svc"}})
+	if ownerStatus != http.StatusCreated {
+		t.Fatalf("create owner status = %d: %s", ownerStatus, ob)
+	}
 	ownerID := decode(t, ob)["id"].(string)
 
-	st, _, body := do(t, srv, "POST", "/api/v1/identities", reqOpts{tenant: tenantA, idem: "id1", body: map[string]any{"kind": "x509_certificate", "name": "svc.acme.test", "owner_id": ownerID}})
+	st, _, body := do(t, srv, "POST", "/api/v1/identities", reqOpts{bearer: token, idem: "id1", body: map[string]any{"kind": "x509_certificate", "name": "svc.acme.test", "owner_id": ownerID}})
 	if st != http.StatusCreated {
 		t.Fatalf("create identity status = %d: %s", st, body)
 	}
@@ -263,13 +277,33 @@ func TestAPIIdentityLifecycle(t *testing.T) {
 		t.Fatalf("new identity status = %v, want requested", decode(t, body)["status"])
 	}
 
-	st, _, body = do(t, srv, "POST", "/api/v1/identities/"+identID+"/transitions", reqOpts{tenant: tenantA, idem: "t1", body: map[string]any{"to": "issued"}})
-	if st != http.StatusOK || decode(t, body)["status"] != "issued" {
+	st, _, body = do(t, srv, "POST", "/api/v1/identities/"+identID+"/transitions", reqOpts{bearer: token, idem: "t1", body: map[string]any{"to": "issued"}})
+	if st != http.StatusOK || decode(t, body)["status"] != "issuing" || decode(t, body)["inventory_state"] != "issuing" {
+		t.Fatalf("accept issuance = %d %s, want 200 and issuing", st, body)
+	}
+	// The original transition is committed, but the signer has not run.
+	projected, err := db.GetIdentity(t.Context(), tenantA, identID)
+	if err != nil || projected.Status != "issued" {
+		t.Fatalf("projected transition = %q, %v, want issued", projected.Status, err)
+	}
+	path := "/api/v1/identities/" + identID
+	st, _, body = do(t, srv, "GET", path, reqOpts{bearer: token})
+	if st != http.StatusOK || decode(t, body)["status"] != "issuing" || len(list(t, srv, token, "/api/v1/certificates")) != 0 {
+		t.Fatalf("before signing = %d %s, want issuing and empty inventory", st, body)
+	}
+	if attempted, err := app.DispatchIssuanceOnce(t.Context()); err != nil || !attempted {
+		t.Fatalf("dispatch issuance: attempted=%v error=%v", attempted, err)
+	}
+	if cert := oneIssuedCertificate(t, srv, token); cert["fingerprint"] == nil || cert["fingerprint"] == "" {
+		t.Fatal("missing fingerprint after signing")
+	}
+	st, _, body = do(t, srv, "GET", path, reqOpts{bearer: token})
+	if st != http.StatusOK || decode(t, body)["status"] != "issued" || decode(t, body)["inventory_state"] != "issued" || decode(t, body)["id"] != identID {
 		t.Fatalf("transition to issued = %d %s", st, body)
 	}
 
 	// issued -> retired is not a valid transition.
-	st, hdr, body := do(t, srv, "POST", "/api/v1/identities/"+identID+"/transitions", reqOpts{tenant: tenantA, idem: "t2", body: map[string]any{"to": "retired"}})
+	st, hdr, body := do(t, srv, "POST", "/api/v1/identities/"+identID+"/transitions", reqOpts{bearer: token, idem: "t2", body: map[string]any{"to": "retired"}})
 	if st != http.StatusConflict {
 		t.Fatalf("invalid transition status = %d, want 409: %s", st, body)
 	}
