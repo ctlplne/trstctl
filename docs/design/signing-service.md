@@ -55,7 +55,11 @@ memory-safety obligations, the dependency budget, and the fuzzing plan.
 - **Single-binary mode.** The control plane launches the signer as a child
   process over a Unix domain socket (UDS). The child inherits no secrets via
   argv/env (socket path and config are passed explicitly); the parent
-  supervises its lifecycle (see below).
+  supervises its lifecycle. Each child receives an empty standard input pipe
+  with `--parent-stdin`. If the control plane exits, the operating system
+  closes the writer, even after a crash. The signer then drains requests,
+  clears keys and exits. Only a child launched in this mode watches the pipe.
+  An independently managed signer can run with standard input closed.
 - **Multi-node mode.** Across hosts the signer is reached over mTLS (TLS 1.3,
   AEAD-only suites enforced at build time); UDS is the default path, mTLS the
   cross-node escape hatch.

@@ -48,14 +48,14 @@ func StartChild(ctx context.Context, binaryPath, socketPath string, extraArgs ..
 	cmd := exec.Command(binaryPath, append([]string{"--socket", socketPath}, extraArgs...)...) // #nosec G204 -- spawns the repo's own signer binary; AN-4 child-process mode (CWE-78)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
+	if err := startSignerChild(cmd); err != nil {
 		return nil, nil, fmt.Errorf("start signer: %w", err)
 	}
 
 	client, err := dialReady(ctx, socketPath, 10*time.Second)
 	if err != nil {
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+		_ = cmd.Wait()
 		return nil, nil, err
 	}
 
@@ -63,7 +63,7 @@ func StartChild(ctx context.Context, binaryPath, socketPath string, extraArgs ..
 		_ = client.Close()
 		_ = cmd.Process.Signal(os.Interrupt)
 		done := make(chan struct{})
-		go func() { _, _ = cmd.Process.Wait(); close(done) }()
+		go func() { _ = cmd.Wait(); close(done) }()
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
@@ -249,7 +249,7 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 		cmd.WaitDelay = 5 * time.Second
 		cmd.Stdout = os.Stderr
 		cmd.Stderr = os.Stderr
-		if err := cmd.Start(); err != nil {
+		if err := startSignerChild(cmd); err != nil {
 			if first {
 				ready <- fmt.Errorf("start signer: %w", err)
 				return
@@ -272,7 +272,7 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 		}
 		if err != nil {
 			_ = cmd.Process.Kill()
-			_, _ = cmd.Process.Wait()
+			_ = cmd.Wait()
 			if first {
 				ready <- err
 				return
@@ -383,4 +383,15 @@ func checkSocketPeerPID(socketPath string, wantPID int) error {
 		return fmt.Errorf("signer socket %s is served by pid %d, not the signer child %d; refusing to trust it", socketPath, pid, wantPID)
 	}
 	return nil
+}
+
+// startSignerChild keeps an empty pipe open for the lifetime of this process.
+// The OS closes its writer even on abrupt parent exit. Cmd.Wait releases the
+// writer when the child exits first, including on a failed readiness check.
+func startSignerChild(cmd *exec.Cmd) error {
+	cmd.Args = append(cmd.Args, "--parent-stdin")
+	if _, err := cmd.StdinPipe(); err != nil {
+		return fmt.Errorf("signer parent pipe: %w", err)
+	}
+	return cmd.Start()
 }

@@ -45,6 +45,7 @@ func main() {
 	netsec.HardenProcessDefaults()
 	showVersion := flag.Bool("version", false, "print version information and exit")
 	fipsRequired := flag.Bool("fips", false, "require an active Go FIPS 140-3 module before the signer loads or serves keys")
+	parentStdin := flag.Bool("parent-stdin", false, "child mode: shut down when the control plane closes its empty stdin pipe")
 	socket := flag.String("socket", "", "path to the Unix domain socket to listen on (single-node/sidecar transport)")
 	keystore := flag.String("keystore", "", "directory for sealed key persistence; keys survive a restart (R3.2)")
 	kekFile := flag.String("kek", "", "path to the key-encryption key file that seals persisted keys (required with --keystore)")
@@ -312,6 +313,15 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *parentStdin {
+		// The control plane never sends bytes here. EOF, an unexpected byte
+		// or a read error all initiate the normal shutdown and key cleanup.
+		go func() {
+			var b [1]byte
+			_, _ = os.Stdin.Read(b[:])
+			stop()
+		}()
+	}
 
 	// Verify any supplied license before the Enterprise managed-key attach seam.
 	// An absent license leaves those providers unavailable; core families still attach.
