@@ -94,14 +94,15 @@ type Server struct {
 	principalWindow              time.Duration
 	principalLimiter             *windowCounter
 	auth                         Authenticator
-	caChain                      [][]byte // CA certificate chain, DER, for /cacerts
-	profile                      string   // the certificate profile this endpoint binds (S8.1)
+	caChain                      [][]byte
+	resolveCAChain               func(context.Context) ([][]byte, error)
+	profile                      string // the certificate profile this endpoint binds (S8.1)
 	pool                         *bulkhead.Pool
 	log                          *events.Log
 	verifyCSR                    func([]byte) error
 	inspectCSR                   func([]byte) (crypto.CSRInfo, error)
 	onFailure                    func(context.Context, enrollmentdiag.Diagnosis)
-	authorizeEnrollment          func(context.Context, *http.Request, AuthenticationResult, []byte, string, string, []byte) error
+	authorizeEnrollment          func(context.Context, *http.Request, AuthenticationResult, []byte, string, string, []byte) (context.Context, error)
 	mux                          *http.ServeMux
 }
 
@@ -123,9 +124,12 @@ type Config struct {
 	PrincipalRateLimitWindow   time.Duration
 	Auth                       Authenticator
 	CAChainDER                 [][]byte
-	ProfileName                string
-	Pool                       *bulkhead.Pool // AN-7; nil runs inline
-	Log                        *events.Log    // AN-2; nil disables audit emit
+	// ResolveCAChain reads the current enrollment authority for this mount.
+	// Resolution errors are terminal so a client never installs a different root.
+	ResolveCAChain func(context.Context) ([][]byte, error)
+	ProfileName    string
+	Pool           *bulkhead.Pool // AN-7; nil runs inline
+	Log            *events.Log    // AN-2; nil disables audit emit
 	// CSRVerifier/CSRInspector are feature-neutral production seams for subject
 	// algorithms not yet understood by the Go toolchain. Nil uses the strict
 	// internal/crypto classical parser.
@@ -136,7 +140,7 @@ type Config struct {
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
 	// AuthorizeEnrollment applies the served issuance decision to a parsed CSR
 	// and the authenticated principal before the signer is reached.
-	AuthorizeEnrollment func(context.Context, *http.Request, AuthenticationResult, []byte, string, string, []byte) error
+	AuthorizeEnrollment func(context.Context, *http.Request, AuthenticationResult, []byte, string, string, []byte) (context.Context, error)
 }
 
 // New builds the EST server.
@@ -146,7 +150,7 @@ func New(cfg Config) *Server {
 		channelBindingRequired: cfg.ChannelBindingRequired, channelBindingCertificateDER: cfg.ChannelBindingCertificateDER, mtlsClientCAsDER: cfg.MTLSClientCAsDER,
 		mtlsClientCertificate: cfg.MTLSClientCertificate,
 		principalLimit:        cfg.MaxEnrollmentsPerPrincipal, principalWindow: cfg.PrincipalRateLimitWindow,
-		auth: cfg.Auth, caChain: cfg.CAChainDER, profile: cfg.ProfileName, pool: cfg.Pool, log: cfg.Log,
+		auth: cfg.Auth, caChain: cfg.CAChainDER, resolveCAChain: cfg.ResolveCAChain, profile: cfg.ProfileName, pool: cfg.Pool, log: cfg.Log,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector, onFailure: cfg.FailureDiagnosis,
 		authorizeEnrollment: cfg.AuthorizeEnrollment,
 	}
@@ -243,8 +247,17 @@ func mimeBase64(src []byte) []byte {
 
 // cacerts returns the CA chain as a certs-only PKCS#7 (RFC 7030 §4.1). No auth
 // required — a client needs the CA to establish explicit TLS trust.
-func (s *Server) cacerts(w http.ResponseWriter, _ *http.Request) {
-	p7, err := crypto.DegeneratePKCS7(s.caChain)
+func (s *Server) cacerts(w http.ResponseWriter, r *http.Request) {
+	chain := s.caChain
+	if s.resolveCAChain != nil {
+		current, err := s.resolveCAChain(r.Context())
+		if err != nil || len(current) == 0 {
+			http.Error(w, "ca unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		chain = current
+	}
+	p7, err := crypto.DegeneratePKCS7(chain)
 	if err != nil {
 		http.Error(w, "ca unavailable", http.StatusServiceUnavailable)
 		return
@@ -392,9 +405,14 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 				}
 			}
 			if s.authorizeEnrollment != nil {
-				if err := s.authorizeEnrollment(ctx, r.WithContext(ctx), authentication, csrDER, s.profile, opType, clientLeafDER); err != nil {
+				admitted, err := s.authorizeEnrollment(ctx, r.WithContext(ctx), authentication, csrDER, s.profile, opType, clientLeafDER)
+				if err != nil {
 					return nil, err
 				}
+				if admitted == nil {
+					return nil, errors.New("est: missing enrollment authorization")
+				}
+				ctx = admitted
 			}
 			return s.enroller.Enroll(ctx, csrDER, s.profile, "est", idem)
 		})
@@ -544,9 +562,14 @@ func (s *Server) serverKeygenHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	result, rerr := s.runServerKeygenBounded(r.Context(), func(ctx context.Context) (ServerKeygenResult, error) {
 		if s.authorizeEnrollment != nil {
-			if err := s.authorizeEnrollment(ctx, r.WithContext(ctx), authentication, csrDER, s.profile, opType, nil); err != nil {
+			admitted, err := s.authorizeEnrollment(ctx, r.WithContext(ctx), authentication, csrDER, s.profile, opType, nil)
+			if err != nil {
 				return ServerKeygenResult{}, err
 			}
+			if admitted == nil {
+				return ServerKeygenResult{}, errors.New("est: missing enrollment authorization")
+			}
+			ctx = admitted
 		}
 		idem := r.Header.Get("Idempotency-Key")
 		if idem == "" {
@@ -631,7 +654,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, opType string
 			http.Error(w, "mTLS client certificate required", http.StatusUnauthorized)
 			return nil, AuthenticationResult{}, false
 		}
-		// CR-059, CR-058: only an active EST certificate the platform CA issued
+		// CR-059, CR-058: only an active EST certificate the selected CA issued
 		// into this mount's tenant renews; a missing check refuses.
 		if s.mtlsClientCertificate == nil {
 			err = errors.New("est: no mutual-TLS client certificate check is configured")

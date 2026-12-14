@@ -64,7 +64,16 @@ func (s *Server) RunESTMTLS(ctx context.Context) {
 
 // estMTLSClientCAs is the trust anchor set a re-enrolling device chains to: the
 // enrollment CA whose leaves EST itself issues.
-func (s *Server) estMTLSClientCAs() ([][]byte, error) {
+func (s *Server) estMTLSClientCAs(ctx context.Context) ([][]byte, error) {
+	chain, err := s.newProtocolIssuer().managedEnrollmentChain(ctx, s.protocols.estTenant)
+	if err != nil {
+		return nil, err
+	}
+	if len(chain) != 0 {
+		// Only the enrolled device's direct issuer is a trust anchor. Trusting
+		// its parent here would also admit other intermediate CAs.
+		return chain[:1], nil
+	}
 	if len(s.caCertDER) == 0 {
 		return nil, errors.New("server: EST mutual-TLS listener needs the enrollment CA certificate")
 	}
@@ -73,7 +82,7 @@ func (s *Server) estMTLSClientCAs() ([][]byte, error) {
 
 // estMTLSClientCertificate is the EST mount's mutual-TLS client gate (CR-059,
 // CR-058): a verified leaf renews only when it is an active EST certificate the
-// platform issuing CA issued into the mount's own tenant. The leaf's standing is
+// configured issuing CA issued into the mount's own tenant. The leaf's standing is
 // read as the OCSP responder reads it (pending revocation, then the issued-
 // certificate ledger); the tenant's inventory row for its fingerprint must carry
 // the same serial, must not be revoked, and must be an EST leaf. Any error refuses.
@@ -86,20 +95,34 @@ func (s *Server) estMTLSClientCertificate(tenantID string) func(context.Context,
 		if err != nil {
 			return fmt.Errorf("server: inspect the EST client certificate: %w", err)
 		}
-		caID := IssuingCAID()
-		standing, _, err := issuedCertStatus(ctx, s.store, tenantID, caID, info.SerialNumber)
-		if err != nil {
-			return fmt.Errorf("server: read the EST client certificate's standing: %w", err)
-		}
-		if standing != issuedCertGood {
-			return errors.New("server: the EST client certificate is not in good standing at the issuing CA")
-		}
 		row, err := s.store.GetCertificateByFingerprint(ctx, tenantID, info.SHA256Fingerprint)
 		if err != nil {
 			return fmt.Errorf("server: the EST client certificate is not in the mount's inventory: %w", err)
 		}
 		if !strings.EqualFold(row.Serial, info.SerialNumber) || row.Status == "revoked" {
 			return errors.New("server: the EST client certificate's inventory row does not match or is revoked")
+		}
+		issuer := s.newProtocolIssuer()
+		route, err := issuer.profileRoute(ctx, tenantID, issuer.defaultProfile)
+		if err != nil {
+			return err
+		}
+		caID := IssuingCAID()
+		if route.external != "" {
+			return errors.New("server: EST mutual-TLS renewal requires a local enrollment CA")
+		}
+		if route.managed != "" || managedEnrollmentReceipt(row) {
+			caID, err = s.managedRenewalAuthority(ctx, row, route)
+			if err != nil {
+				return err
+			}
+		}
+		standing, _, err := issuedCertStatus(ctx, s.store, tenantID, caID, info.SerialNumber)
+		if err != nil {
+			return fmt.Errorf("server: read the EST client certificate's standing: %w", err)
+		}
+		if standing != issuedCertGood {
+			return errors.New("server: the EST client certificate is not in good standing at the issuing CA")
 		}
 		// Only a leaf the EST enrollment path issued renews here, so a credential
 		// another platform-CA path issued (a per-attempt SVID, a just-in-time or
@@ -171,7 +194,7 @@ func (s *Server) serveESTMTLS(ctx context.Context, ln net.Listener, sc *mtls.Ser
 		_ = ln.Close()
 		return
 	}
-	casDER, err := s.estMTLSClientCAs()
+	casDER, err := s.estMTLSClientCAs(ctx)
 	if err != nil {
 		s.logger.Error("EST mutual-TLS listener trust failed", "error", err.Error())
 		_ = ln.Close()

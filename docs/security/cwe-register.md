@@ -1607,8 +1607,8 @@ not this file.
 | `internal/server/pam_gateway_private_ca_served_test.go:71` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/pam_health.go:100` | a positive interval in nanoseconds, never negative (CWE-190) |
 | `internal/server/pam_served_test.go:749` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/server/protocol_mounts.go:1043` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
-| `internal/server/protocol_mounts.go:1045` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
+| `internal/server/protocol_mounts.go:1052` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
+| `internal/server/protocol_mounts.go:1054` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
 | `internal/server/protocol_ra.go:429` | certificate, key and handle lengths are far below the uint32 bound (CWE-190) |
 | `internal/server/recovery_projection_factory_test.go:174` | event test sequence is PostgreSQL bigint-bounded. |
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
@@ -1959,7 +1959,7 @@ not this file.
 |---|---|
 | `internal/events/privacy_erasure_test.go:1592` | test goroutine lifecycle is managed by the test (CWE-664) |
 | `internal/server/agenthttprenewal.go:72` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
-| `internal/server/estmtls.go:194` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
+| `internal/server/estmtls.go:217` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
 
 ### G122 — CWE-367 Time-of-check time-of-use race (walk callback) (25 sites)
 
@@ -2629,7 +2629,7 @@ not this file.
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/secret_third_party_scan_served_test.go:172` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/secrets_rotation_served_test.go:2584` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/server.go:3518` | served CA certificate directory; the PEM is public material (CWE-276) |
+| `internal/server/server.go:3519` | served CA certificate directory; the PEM is public material (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:24` | the loose mode IS the attack fixture this test defends against (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:58` | the wide mode IS the precondition this test proves gets narrowed (CWE-276) |
 | `internal/trustbundlecmd/trustbundlecmd.go:98` | build-time output path named by the image build (CWE-22) |
@@ -3398,7 +3398,7 @@ not this file.
 | `internal/server/ca_custody_test.go:270` | same test-owned path proves the mismatch was not overwritten (CWE-22) |
 | `internal/server/cbom_cyclonedx_served_test.go:243` | the repository's own fixture path (CWE-22) |
 | `internal/server/cmdb_readonly_test.go:126` | test reads repo source files it names itself (CWE-22) |
-| `internal/server/cmp_qualification.go:167` | operator-configured local public CRL path, not request input; read bounded below (CWE-22) |
+| `internal/server/cmp_qualification.go:188` | operator-configured local public CRL path, not request input; read bounded below (CWE-22) |
 | `internal/server/code_signing_config.go:99` | operator-configured certificate chain path (CWE-22) |
 | `internal/server/codesign_pkcs11_lab_p9_test.go:69` | the lab runner's build output (CWE-22) |
 | `internal/server/cr260_mysql_sessions_served_test.go:35` | test-owned CA file path returned by the pinned MySQL fixture (CWE-22) |
@@ -3459,10 +3459,10 @@ not this file.
 | `internal/server/pqc_posture_two_hosts_lab_a176_test.go:115` | the repository's own fixture (CWE-22) |
 | `internal/server/pqc_posture_two_hosts_lab_a176_test.go:135` | the repository's own fixture (CWE-22) |
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/server/protocol_mounts.go:795` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_mounts.go:917` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_mounts.go:995` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_mounts.go:1417` | operator-configured trust bundle path (CWE-22) |
+| `internal/server/protocol_mounts.go:804` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_mounts.go:926` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_mounts.go:1004` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_mounts.go:1426` | operator-configured trust bundle path (CWE-22) |
 | `internal/server/protocol_ra.go:298` | sibling of the operator-configured RA key file (CWE-22) |
 | `internal/server/protocol_ra.go:382` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:602` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3511,8 +3511,8 @@ not this file.
 | `internal/server/serve_test.go:81` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:125` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/server.go:1930` | operator-configured key file path (CWE-22) |
-| `internal/server/server.go:3445` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/server.go:3522` | same operator-configured directory as the target certificate (CWE-22) |
+| `internal/server/server.go:3446` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/server.go:3523` | same operator-configured directory as the target certificate (CWE-22) |
 | `internal/server/signer_authorization_test.go:169` | test-owned temp path (CWE-22) |
 | `internal/server/soar_playbooks_served_test.go:62` | the repository's own SOAR pack (CWE-22) |
 | `internal/server/soar_playbooks_served_test.go:72` | a playbook the repository's own pack names (CWE-22) |
@@ -3816,7 +3816,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:588` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/secrets_scan_served_test.go:27` | isolated executable test fixture |
 | `internal/server/secrets_scan_served_test.go:157` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/server.go:3528` | served CA certificate PEM is public material (CWE-276) |
+| `internal/server/server.go:3529` | served CA certificate PEM is public material (CWE-276) |
 | `internal/server/signer_authorization_test.go:133` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/signer_authorization_test.go:159` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/signer_authorization_test.go:245` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |

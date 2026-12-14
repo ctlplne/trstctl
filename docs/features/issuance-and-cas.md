@@ -703,7 +703,62 @@ seven days, from the certificates it issued and the refusals trstctl diagnosed,
 with the latest refusal's cause (for example the template's permissions not
 allowing the requester to enroll) and what to do about it.
 
-A profile can also choose **who signs**. With `upstream_external_ca` set to a
+#### Choose the private CA that signs device certificates
+
+For ACME, EST, SCEP or CMP, use **Certificate rules** at `/profiles`. Select
+**Create rule**, choose **Private issuing authority**, select the enrollment
+methods, and set the allowed names, key usages and lifetime. A device that
+renews over mutual TLS needs `clientAuth`. The rule and the issuing CA must
+both allow the requested names and usages. Use an online issuing intermediate
+and keep the root offline. You need `profiles:write` and `issuers:write` for the
+selected authority. The picker also needs `issuers:read`.
+
+The equivalent request body for `POST /api/v1/profiles` looks like this.
+Replace the example UUID with the issuer ID from your own CA hierarchy.
+Send a fresh `Idempotency-Key` with a new request. Reuse it for retries.
+
+```json
+{
+  "name": "device-clients",
+  "spec": {
+    "managed_ca_id": "c3823193-7433-44c2-827f-0723a428cdfe",
+    "allowed_protocols": ["est"],
+    "allowed_ekus": ["clientAuth"],
+    "allowed_dns_suffixes": ["devices.example.test"],
+    "max_validity": "8h"
+  }
+}
+```
+
+1. Confirm the saved rule is active. Finish independent review if the change
+   is pending. A rule requiring approval of each issuance cannot be used for
+   automatic managed enrollment without an approved issuance request. The
+   automatic route refuses such a rule.
+2. Explicitly bind the rule on the supported enrollment route or set
+   `ca.default_profile` to its name and restart the control plane. The default
+   is shared by mounts. Check each enabled protocol before restricting it.
+   Saving a sole managed rule never selects a signing authority implicitly.
+3. Compare the issuing certificate with the CA you selected. EST publishes the
+   chain at `/.well-known/est/cacerts`. SCEP's `GetCACert` also includes the
+   registration authority certificates needed to exchange messages. The
+   registration authority protects the exchange. The selected CA signs the
+   device certificate.
+4. Check the first certificate and a renewal against that CA. For CMP,
+   configure the protection trust anchors independently. Selecting an issuer
+   grants no new devices permission to enroll. Restart the EST mutual TLS
+   listener after changing the issuer. A device from the former issuer needs
+   a new enrollment under the new issuer. Revocation of a previously issued
+   certificate still belongs to the CA that signed it.
+
+Keep `managed_ca_id` separate from `upstream_external_ca`, public TLS and
+API issuance. If the selected authority is unavailable, fix the issuer or
+activate a reviewed replacement rule. Enrollment stops instead of falling
+back to the platform CA. These settings do not change SSH or timestamp
+signing keys.
+
+#### Choose a registered external CA
+
+With `upstream_external_ca` set to a
 configured external CA's registry ID, ACME, EST, SCEP and CMP enrollments under
 that profile pass the profile's checks in trstctl and are then signed by that
 CA instead of trstctl's own: for example ACME in front of an AD CS template, with

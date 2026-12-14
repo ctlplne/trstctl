@@ -12,6 +12,7 @@ const { apiMock } = vi.hoisted(() => ({
     me: vi.fn(),
     authMethods: vi.fn().mockResolvedValue({ oidc: true, saml: false, ldap: false }),
     profiles: vi.fn(),
+    caAuthorities: vi.fn(),
     getProfileVersion: vi.fn(),
     createProfile: vi.fn(),
     previewProfileRestore: vi.fn(),
@@ -79,6 +80,7 @@ describe("operational console surface", () => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
+    apiMock.caAuthorities.mockResolvedValue({ items: [] });
     apiMock.rotationRuns.mockResolvedValue({ items: [] });
     apiMock.connectorDeliveries.mockResolvedValue({ items: [] });
     apiMock.identities.mockResolvedValue([]);
@@ -414,6 +416,47 @@ describe("operational console surface", () => {
         spec: expect.objectContaining({ acme_auth_mode: "trust_authenticated" }),
       }),
     );
+  });
+
+  it("selects an active private authority by name for enrollment and sends its exact ID", async () => {
+    apiMock.profiles.mockResolvedValue([]);
+    apiMock.createProfile.mockResolvedValue({ id: "devices", name: "device-rule", version: 1, active: true });
+    const issuer = {
+      id: "a7b81cfc-b728-4ae7-858c-fc97c4adda2e",
+      common_name: "Device issuing CA",
+      tenant_id: "t1",
+      kind: "intermediate",
+      status: "active",
+      signer_handle: "fixture",
+      not_after: "2099-08-16T10:00:00Z",
+    };
+    apiMock.caAuthorities.mockResolvedValue({
+      items: [
+        issuer,
+        { ...issuer, id: "inactive", common_name: "Revoked CA", status: "revoked" },
+        { ...issuer, id: "retired", common_name: "Former CA", status: "superseded" },
+        { ...issuer, id: "offline", common_name: "Offline root", kind: "root", signer_handle: "" },
+        { ...issuer, id: "expired", common_name: "Expired CA", not_after: "2000-01-01T00:00:00Z" },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: /Create rule/i }));
+    await user.type(screen.getByLabelText(/Rule name/i), "device-rule");
+    const choice = await screen.findByRole("option", { name: /Device issuing CA/ });
+    expect(screen.queryByRole("option", { name: /Revoked CA|Former CA|Offline root|Expired CA/ })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Private issuing authority" }), choice);
+    expect(screen.getByLabelText("Issue through an external CA (optional)")).toBeDisabled();
+    expect(screen.getByText(/ca.default_profile/)).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: /^est$/i }));
+    await user.click(screen.getByRole("button", { name: /Create rule/i }));
+    await waitFor(() =>
+      expect(apiMock.createProfile).toHaveBeenCalledWith({
+        name: "device-rule",
+        spec: expect.objectContaining({ managed_ca_id: issuer.id, allowed_protocols: ["acme", "est"] }),
+      }),
+    );
+    expect(apiMock.createProfile.mock.calls[0][0].spec).not.toHaveProperty("upstream_external_ca");
   });
 
   it("A159 routes a rule's protocol issuance to a named external CA", async () => {

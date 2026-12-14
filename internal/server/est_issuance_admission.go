@@ -15,12 +15,12 @@ import (
 
 // estEnrollmentAdmission binds the verified enrollment principal and CSR to
 // the served issuance gate before local or upstream signing begins.
-func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer, auth servedEnrollAuth) func(context.Context, *http.Request, est.AuthenticationResult, []byte, string, string, []byte) error {
+func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer, auth servedEnrollAuth) func(context.Context, *http.Request, est.AuthenticationResult, []byte, string, string, []byte) (context.Context, error) {
 	return func(ctx context.Context, request *http.Request, authentication est.AuthenticationResult,
 		csrDER []byte, profileName, _ string, clientLeafDER []byte,
-	) error {
+	) (context.Context, error) {
 		if s.orch == nil || issuer == nil || tenantID == "" || !authentication.Allowed {
-			return errors.New("server: EST issuance authority is unavailable")
+			return nil, errors.New("server: EST issuance authority is unavailable")
 		}
 		selectedProfile := strings.TrimSpace(profileName)
 		if selectedProfile == "" {
@@ -29,25 +29,27 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 		if selectedProfile == "" {
 			rec, err := unboundProtocolProfile(ctx, issuer.store, tenantID, "est")
 			if err != nil {
-				return err
+				return nil, err
 			}
 			selectedProfile = rec.Name
 		}
 		requirement, err := s.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		upstream, err := issuer.profileUpstream(ctx, tenantID, selectedProfile)
+		route, err := issuer.profileRoute(ctx, tenantID, selectedProfile)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		issuerID := IssuingCAID()
-		if upstream != "" {
-			issuerID = upstream
+		if route.external != "" {
+			issuerID = route.external
+		} else if route.managed != "" {
+			issuerID = route.managed
 		}
 		csrInfo, err := issuer.inspectCSRInfo(csrDER)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		subject := strings.TrimSpace(csrInfo.CommonName)
 		if len(csrInfo.DNSNames) > 0 {
@@ -61,6 +63,25 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 			// The mTLS route already verified this active tenant certificate and
 			// bound its identity to the CSR. Its renewal authority is scoped to
 			// that verified leaf and cannot name a different identity.
+			// The active profile can change between the client standing check
+			// and this admission. Bind the same issuer all the way to signing.
+			if route.external != "" {
+				return nil, errors.New("server: EST mutual-TLS renewal requires a local enrollment CA")
+			}
+			caDER := s.caCertDER
+			if route.managed != "" {
+				authority, err := issuer.enrollmentAuthority(ctx, tenantID, route.managed)
+				if err != nil {
+					return nil, err
+				}
+				caDER, err = firstCertDER(authority.CertificatePEM)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if err := crypto.VerifyLeafSignedByCA(clientLeafDER, caDER); err != nil {
+				return nil, errors.New("server: the EST renewal issuer changed before admission")
+			}
 			principal = authz.Principal{TenantID: tenantID,
 				Subject: "est-client:sha256:" + crypto.SHA256Hex(clientLeafDER),
 				Grants: []authz.Grant{{Role: authz.Role{Name: "est-renewal", Permissions: []authz.Permission{authz.CertsIssue}},
@@ -70,15 +91,18 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 			// Re-resolve the bearer at issuance admission. A revoked token or
 			// grant change while the request waited must not use the old decision.
 			if request == nil {
-				return errors.New("server: EST issuance request is unavailable")
+				return nil, errors.New("server: EST issuance request is unavailable")
 			}
 			fresh := auth.Authenticate(request)
 			if !fresh.Allowed {
-				return errors.New("server: EST issuance authority is no longer active")
+				return nil, errors.New("server: EST issuance authority is no longer active")
 			}
 			principal = fresh.Principal
 		}
-		return s.protocolGate.CheckProtocolIssue(ctx, principal, tenantID, subject, issuerID,
-			selectedProfile, requirement.RequiresApproval)
+		if err := s.protocolGate.CheckProtocolIssue(ctx, principal, tenantID, subject, issuerID,
+			selectedProfile, requirement.RequiresApproval); err != nil {
+			return nil, err
+		}
+		return context.WithValue(ctx, admittedEnrollmentRoute{}, route), nil
 	}
 }

@@ -255,44 +255,47 @@ func (h *caHierarchyService) IssuePCASLeaf(ctx context.Context, tenantID, caHand
 	return issued.DER, nil
 }
 
-func (h *caHierarchyService) issueLeafForExactAuthority(
+// signLeafForExactAuthority is shared by direct issuance and enrollment.
+// Each caller records its own single issuance event so the inventory and
+// issuer ledger retain the correct source and the protocol replay key.
+func (h *caHierarchyService) signLeafForExactAuthority(
 	ctx context.Context, tenantID, authorityID string, csrDER []byte, ttl time.Duration,
 	profile crypto.LeafProfile, keyOrigin custody.KeyOrigin, opts exactAuthorityLeafOptions,
-) (crypto.IssuedLeaf, []byte, string, error) {
+) (crypto.IssuedLeaf, store.CAAuthority, error) {
 	if len(csrDER) == 0 || ttl <= 0 {
-		return crypto.IssuedLeaf{}, nil, "", fmt.Errorf("%w: CSR and positive TTL are required", api.ErrCAHierarchyInvalid)
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, fmt.Errorf("%w: CSR and positive TTL are required", api.ErrCAHierarchyInvalid)
 	}
 	if keyOrigin != custody.OriginRequester && keyOrigin != custody.OriginHostAgent &&
 		keyOrigin != custody.OriginAppliance && keyOrigin != custody.OriginControlPlane {
-		return crypto.IssuedLeaf{}, nil, "", fmt.Errorf("%w: exact-authority issuance requires a known subject-key origin", api.ErrCAHierarchyInvalid)
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, fmt.Errorf("%w: exact-authority issuance requires a known subject-key origin", api.ErrCAHierarchyInvalid)
 	}
 	if err := refuseCompromisedCSRKey(ctx, h.store, tenantID, csrDER); err != nil {
-		return crypto.IssuedLeaf{}, nil, "", err
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, err
 	}
 	authority, err := h.store.GetCAAuthority(ctx, tenantID, authorityID)
 	if err != nil {
-		return crypto.IssuedLeaf{}, nil, "", err
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, err
 	}
 	if authority.Status != "active" {
-		return crypto.IssuedLeaf{}, nil, "", fmt.Errorf("%w: exact authority %s is no longer active", api.ErrCAHierarchyConflict, authority.ID)
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, fmt.Errorf("%w: exact authority %s is no longer active", api.ErrCAHierarchyConflict, authority.ID)
 	}
 	if opts.expectedSignerHandle != "" && authority.SignerHandle != opts.expectedSignerHandle {
-		return crypto.IssuedLeaf{}, nil, "", fmt.Errorf("%w: PCAS signer handle changed", api.ErrCAHierarchyConflict)
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, fmt.Errorf("%w: PCAS signer handle changed", api.ErrCAHierarchyConflict)
 	}
 	signer, err := h.signerForAuthority(ctx, authority)
 	if err != nil {
-		return crypto.IssuedLeaf{}, nil, "", err
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, err
 	}
 	caDER, err := firstCertDER(authority.CertificatePEM)
 	if err != nil {
-		return crypto.IssuedLeaf{}, nil, "", err
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, err
 	}
 	if len(opts.expectedCACertDER) != 0 && !bytes.Equal(caDER, opts.expectedCACertDER) {
-		return crypto.IssuedLeaf{}, nil, "", fmt.Errorf("%w: PCAS issuer certificate changed", api.ErrCAHierarchyConflict)
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, fmt.Errorf("%w: PCAS issuer certificate changed", api.ErrCAHierarchyConflict)
 	}
 	profile, err = h.leafProfileForAuthority(tenantID, authority, profile)
 	if err != nil {
-		return crypto.IssuedLeaf{}, nil, "", err
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, err
 	}
 	// A migration member is pinned to this exact authority, so it cannot follow a
 	// later rotation. It still must stop when that pinned authority expires.
@@ -300,8 +303,19 @@ func (h *caHierarchyService) issueLeafForExactAuthority(
 	issued, err := signSubjectLifecycleLeaf(ctx, caDER, signer, csrDER, ttl, profile, h.parseSubjectCSR, h.inspectHybridSubjectCSR, h.preparedSubjectLeafSigner)
 	if err != nil {
 		if crypto.IsLeafProfileViolation(err) {
-			return crypto.IssuedLeaf{}, nil, "", fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
+			return crypto.IssuedLeaf{}, store.CAAuthority{}, fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
 		}
+		return crypto.IssuedLeaf{}, store.CAAuthority{}, err
+	}
+	return issued, authority, nil
+}
+
+func (h *caHierarchyService) issueLeafForExactAuthority(
+	ctx context.Context, tenantID, authorityID string, csrDER []byte, ttl time.Duration,
+	profile crypto.LeafProfile, keyOrigin custody.KeyOrigin, opts exactAuthorityLeafOptions,
+) (crypto.IssuedLeaf, []byte, string, error) {
+	issued, authority, err := h.signLeafForExactAuthority(ctx, tenantID, authorityID, csrDER, ttl, profile, keyOrigin, opts)
+	if err != nil {
 		return crypto.IssuedLeaf{}, nil, "", err
 	}
 	info, err := certinfo.Inspect(issued.DER)

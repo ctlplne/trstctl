@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto"
@@ -58,6 +59,9 @@ func (s *Server) certificateRevocationAuthority(ctx context.Context, certificate
 				return orchestrator.ExternalCertificateAuthorityPrefix + origin.ExternalID, nil
 			}
 		}
+	}
+	if managedEnrollmentReceipt(certificate) {
+		return s.managedEnrollmentOrigin(ctx, certificate)
 	}
 	if s.caHierarchy != nil && certificate.IssuanceEventID != "" {
 		event, found, err := s.log.EventByID(ctx, certificate.IssuanceEventID)
@@ -265,4 +269,58 @@ func caKeyDestroyed(ctx context.Context, state func(context.Context, string, str
 		return false, err
 	}
 	return found && status == "destroyed", nil
+}
+
+// Enrollment events have a deterministic ID from RecordCertificate.
+// Inventory's issuance_event_id is for lifecycle and hierarchy projections.
+// A later inventory observation must never select the authority for a renewal.
+func managedEnrollmentReceipt(cert store.Certificate) bool {
+	return cert.EnrollmentProtocol != "" && cert.IssuanceRequestBinding != "" &&
+		strings.HasPrefix(cert.IssuanceIdempotencyKey, "protocol-issue:")
+}
+
+func (s *Server) managedEnrollmentOrigin(ctx context.Context, cert store.Certificate) (string, error) {
+	if s.caHierarchy == nil || s.log == nil {
+		return "", orchestrator.ErrCertificateRevocationUnsupported
+	}
+	id := projections.LifecycleCertificateEventID(cert.TenantID, cert.Fingerprint, cert.IssuanceIdempotencyKey)
+	event, found, err := s.log.EventByID(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	var minted projections.CertificateRecorded
+	if !found || event.TenantID != cert.TenantID || event.ID != id || event.Type != projections.EventCertificateRecorded ||
+		json.Unmarshal(event.Data, &minted) != nil || minted.CAID == "" || minted.CAID == IssuingCAID() ||
+		minted.ObservationOnly || minted.IssuanceRequestBinding != cert.IssuanceRequestBinding ||
+		minted.IssuanceIdempotencyKey != cert.IssuanceIdempotencyKey || minted.Source != "protocol:"+cert.EnrollmentProtocol ||
+		minted.ID != cert.ID || minted.Fingerprint != cert.Fingerprint || minted.Serial != cert.Serial || minted.EnrollmentProtocol != cert.EnrollmentProtocol ||
+		!bytes.Equal(minted.CertificateDER, cert.CertificateDER) {
+		return "", orchestrator.ErrCertificateRevocationUnsupported
+	}
+	info, err := certinfo.Inspect(minted.CertificateDER)
+	if err != nil || info.IsCA || info.SHA256Fingerprint != cert.Fingerprint || info.SerialNumber != cert.Serial {
+		return "", orchestrator.ErrCertificateRevocationUnsupported
+	}
+	protocol, err := s.ledgerMintProtocol(ctx, cert.TenantID, minted.CAID, info)
+	if err != nil {
+		return "", err
+	}
+	if protocol != minted.EnrollmentProtocol {
+		return "", orchestrator.ErrCertificateRevocationUnsupported
+	}
+	return s.managedLeafRevocationAuthority(ctx, cert.TenantID, minted.CAID, minted.CertificateDER, minted.Serial)
+}
+
+func (s *Server) protocolRevocationIssuer(ctx context.Context, tenantID, protocol, fingerprint, serial string, der []byte) (string, error) {
+	cert, err := s.store.GetCertificateByFingerprint(ctx, tenantID, fingerprint)
+	if err != nil {
+		return "", err
+	}
+	if !managedEnrollmentReceipt(cert) {
+		return IssuingCAID(), nil
+	}
+	if cert.Serial != serial || cert.EnrollmentProtocol != protocol || (len(der) > 0 && !bytes.Equal(der, cert.CertificateDER)) {
+		return "", orchestrator.ErrCertificateRevocationUnsupported
+	}
+	return s.managedEnrollmentOrigin(ctx, cert)
 }

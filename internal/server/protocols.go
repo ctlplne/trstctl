@@ -69,6 +69,9 @@ const protocolLeafTTL = 30 * 24 * time.Hour
 // ca_issued_certs for served OCSP/CRL (EXC-REVOKE-01) from the same log fact the
 // inventory uses.
 type protocolIssuer struct {
+	revocationIssuer   func(context.Context, string, string, string, string, []byte) (string, error)
+	hierarchy          *caHierarchyService
+	managedStatus      func(context.Context, string, string, bool) (*revocationService, error)
 	tenantServiceCheck tenancy.ServiceCheck
 	issue              issueFunc                  // Server.IssueLeafWithProfile — signs through the signer (AN-3/AN-4)
 	issueLicensed      issueFunc                  // PQC signer path; nil until attachPQC installs it
@@ -205,12 +208,22 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		idempotencyKey = protocolName + ":" + fingerprintOf(csrDER)
 	}
 	idemKey := "protocol-issue:" + idempotencyKey
-	upstream, err := p.profileUpstream(ctx, tenantID, selectedProfile)
+	route, err := p.profileRoute(ctx, tenantID, selectedProfile)
 	if err != nil {
 		return nil, nil, err
 	}
-	if upstream != "" {
-		return p.issueUpstream(ctx, tenantID, protocolName, idemKey, csrDER, ttl, origin, selectedProfile, upstream)
+	if admitted, ok := ctx.Value(admittedEnrollmentRoute{}).(enrollmentRoute); ok && admitted != route {
+		return nil, nil, errors.New("server: enrollment authority changed after admission")
+	}
+	if route.external != "" {
+		return p.issueUpstream(ctx, tenantID, protocolName, idemKey, csrDER, ttl, origin, selectedProfile, route.external)
+	}
+	issuerID := p.caID
+	if route.managed != "" {
+		if p.hierarchy == nil || p.managedStatus == nil {
+			return nil, nil, api.ErrCAHierarchyUnavailable
+		}
+		issuerID = route.managed
 	}
 	// Idempotent on (tenant, key): the first enrollment mints + records; a replay
 	// returns the recorded leaf without minting again (AN-5).
@@ -218,6 +231,13 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 	// someone else's key gets a conflict instead of that enrollment's
 	// certificate (C0457).
 	binding := crypto.SHA256Hex([]byte(protocolName + "\x00" + string(csrDER)))
+	requestBinding := ""
+	if route.managed != "" {
+		// The historical platform binding remains byte-for-byte unchanged.
+		// A managed request cannot replay another issuer's result.
+		binding = crypto.SHA256Hex([]byte("protocol.managed.v1\x00" + issuerID + "\x00" + binding))
+		requestBinding = binding
+	}
 	raw, err := p.idem.DoBound(ctx, tenantID, idemKey, binding, func(ctx context.Context) ([]byte, error) {
 		recovered, err := recoverCertificatesByIssuanceKey(ctx, p.store, p.log, tenantID, idemKey)
 		if err != nil {
@@ -226,6 +246,9 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		if len(recovered) > 0 {
 			if len(recovered) != 1 {
 				return nil, fmt.Errorf("server: protocol issuance key %q recovered %d certificates, want 1", idemKey, len(recovered))
+			}
+			if recovered[0].IssuanceRequestBinding != requestBinding {
+				return nil, orchestrator.ErrIdempotencyConflict
 			}
 			if len(recovered[0].CertificateDER) == 0 {
 				return nil, fmt.Errorf("server: protocol issuance key %q recovered certificate without DER", idemKey)
@@ -240,7 +263,7 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		// PKIGOV-002 served profile gate: validate before signing, fail closed, and
 		// record the decision (AN-2). An unbound mount still applies the
 		// tenant's sole active certificate profile.
-		leafProfile, selectedTTL, err := p.enforceProfile(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl)
+		leafProfile, selectedTTL, err := p.enforceRoutedProfile(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl, &route)
 		if err != nil {
 			return nil, err
 		}
@@ -262,29 +285,39 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		// Sign through the signer (AN-3/AN-4). Proprietary CSR formats are recognized
 		// only by the licensed attach seam; core sees a boolean and never imports the
 		// proprietary implementation.
-		issue := p.issue
-		useLicensedSigner := parsedLicensedCSR
-		if !useLicensedSigner && p.inspectLicensedCSR != nil {
-			useLicensedSigner, err = p.inspectLicensedCSR(csrDER, csrInfo)
+		var certDER []byte
+		if route.managed != "" {
+			leaf, _, err := p.hierarchy.signLeafForExactAuthority(ctx, tenantID, issuerID, csrDER, selectedTTL, leafProfile, origin, exactAuthorityLeafOptions{})
 			if err != nil {
 				return nil, err
 			}
-		}
-		if useLicensedSigner {
-			if p.issueLicensed == nil {
-				return nil, errors.New("server: licensed protocol issuance unavailable (fail closed)")
+			certDER = leaf.DER
+		} else {
+			issue := p.issue
+			useLicensedSigner := parsedLicensedCSR
+			if !useLicensedSigner && p.inspectLicensedCSR != nil {
+				useLicensedSigner, err = p.inspectLicensedCSR(csrDER, csrInfo)
+				if err != nil {
+					return nil, err
+				}
 			}
-			issue = p.issueLicensed
+			if useLicensedSigner {
+				if p.issueLicensed == nil {
+					return nil, errors.New("server: licensed protocol issuance unavailable (fail closed)")
+				}
+				issue = p.issueLicensed
+			}
+			leafPEM, err := issue(withPlatformIssuanceTenant(ctx, tenantID), csrDER, selectedTTL, leafProfile)
+			if err != nil {
+				return nil, err
+			}
+			blk, _ := pem.Decode(leafPEM)
+			if blk == nil {
+				return nil, errors.New("server: protocol-issued certificate is not PEM")
+			}
+			certDER = blk.Bytes
 		}
-		leafPEM, err := issue(withPlatformIssuanceTenant(ctx, tenantID), csrDER, selectedTTL, leafProfile)
-		if err != nil {
-			return nil, err
-		}
-		blk, _ := pem.Decode(leafPEM)
-		if blk == nil {
-			return nil, errors.New("server: protocol-issued certificate is not PEM")
-		}
-		info, err := certinfo.Inspect(blk.Bytes)
+		info, err := certinfo.Inspect(certDER)
 		if err != nil {
 			return nil, err
 		}
@@ -297,11 +330,11 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		// read-model rebuild. Bound to the tenant (AN-1).
 		nb, na := info.NotBefore, info.NotAfter
 		if _, err := p.orch.RecordCertificate(ctx, tenantID, store.Certificate{
-			CAID: p.caID, Subject: info.Subject, SANs: sansOf(info), Issuer: info.Issuer,
+			CAID: issuerID, Subject: info.Subject, SANs: sansOf(info), Issuer: info.Issuer,
 			Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &nb, NotAfter: &na,
-			Source: "protocol:" + protocolName, CertificateDER: append([]byte(nil), blk.Bytes...),
-			IssuanceIdempotencyKey: idemKey,
+			Source: "protocol:" + protocolName, CertificateDER: append([]byte(nil), certDER...),
+			IssuanceIdempotencyKey: idemKey, IssuanceRequestBinding: requestBinding,
 			// The enrollment adapter knows whether it received a client CSR.
 			// That establishes neither storage nor exportability nor an actor.
 			KeyOrigin: string(origin),
@@ -319,36 +352,18 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 				return nil, err
 			}
 		}
-		return blk.Bytes, nil
+		return certDER, nil
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if route.managed != "" {
+		return p.managedEnrollmentResponse(ctx, tenantID, issuerID, raw)
 	}
 	if err := p.ensureTenantCRL(ctx, tenantID); err != nil {
 		return nil, nil, err
 	}
 	return raw, nil, nil
-}
-
-// profileUpstream returns the external CA a selected profile routes protocol
-// issuance to, or "" for trstctl's own signer (A159). An unknown profile is
-// left to enforceProfile, which refuses it on the signer path.
-func (p *protocolIssuer) profileUpstream(ctx context.Context, tenantID, selectedProfile string) (string, error) {
-	if selectedProfile == "" || p.store == nil {
-		return "", nil
-	}
-	rec, err := p.store.GetActiveProfile(ctx, tenantID, selectedProfile)
-	if err != nil {
-		if store.IsNotFound(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	var prof profile.CertificateProfile
-	if err := json.Unmarshal(rec.Spec, &prof); err != nil {
-		return "", fmt.Errorf("server: decode profile %q: %w", selectedProfile, err)
-	}
-	return strings.TrimSpace(prof.UpstreamExternalCA), nil
 }
 
 // issueUpstream brokers protocol issuance to the external CA a profile names
@@ -370,7 +385,7 @@ func (p *protocolIssuer) issueUpstream(ctx context.Context, tenantID, protocolNa
 		return nil, nil, fmt.Errorf("server: protocol CSR does not parse: %w", err)
 	}
 	dnsNames := protocolDNSNames(csrInfo)
-	_, ttl, err = p.enforceProfile(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl)
+	_, ttl, err = p.enforceRoutedProfile(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl, &enrollmentRoute{external: upstream})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -487,10 +502,21 @@ func (p *protocolIssuer) revokeProtocolLeaf(ctx context.Context, tenantID, proto
 			return err
 		}
 	}
+	issuerID := p.caID
+	if p.revocationIssuer != nil {
+		selected, err := p.revocationIssuer(ctx, tenantID, protocolName, fingerprint, serial, certDER)
+		if err != nil {
+			return err
+		}
+		issuerID = selected
+		if issuerID != p.caID && p.managedStatus == nil {
+			return api.ErrCAHierarchyUnavailable
+		}
+	}
 	key := "protocol-revoke:" + protocolName + ":" + fingerprint
 	revoke := func(ctx context.Context) ([]byte, error) {
 		now := time.Now()
-		if err := p.orch.RevokeCertificateForCA(ctx, tenantID, fingerprint, serial, p.caID, reason, reasonCode, now); err != nil {
+		if err := p.orch.RevokeCertificateForCA(ctx, tenantID, fingerprint, serial, issuerID, reason, reasonCode, now); err != nil {
 			return nil, err
 		}
 		p.auditRevoked(ctx, tenantID, protocolName, serial, reasonCode)
@@ -506,6 +532,14 @@ func (p *protocolIssuer) revokeProtocolLeaf(ctx context.Context, tenantID, proto
 		_, err = p.idem.Do(ctx, tenantID, "protocol-revoke-recovery:v1:"+protocolName+":"+fingerprint, revoke)
 	}
 	if err != nil {
+		return err
+	}
+	if issuerID != p.caID {
+		svc, err := p.managedStatus(ctx, tenantID, issuerID, true)
+		if err != nil {
+			return err
+		}
+		_, err = svc.generateCRLFromCurrentProjection(ctx, tenantID)
 		return err
 	}
 	return p.publishTenantCRL(ctx, tenantID)
@@ -535,6 +569,10 @@ func (p *protocolIssuer) ensureTenantCRL(ctx context.Context, tenantID string) e
 // issuance's idempotency callback, so validation, audit and signing use one version
 // and a replay still returns its original certificate after policy changes.
 func (p *protocolIssuer) enforceProfile(ctx context.Context, tenantID, protocolName, selectedProfile string, csrInfo crypto.CSRInfo, dnsNames []string, ttl time.Duration) (crypto.LeafProfile, time.Duration, error) {
+	return p.enforceRoutedProfile(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl, nil)
+}
+
+func (p *protocolIssuer) enforceRoutedProfile(ctx context.Context, tenantID, protocolName, selectedProfile string, csrInfo crypto.CSRInfo, dnsNames []string, ttl time.Duration, expected *enrollmentRoute) (crypto.LeafProfile, time.Duration, error) {
 	var rec store.ProfileRecord
 	var err error
 	if selectedProfile == "" {
@@ -564,6 +602,18 @@ func (p *protocolIssuer) enforceProfile(ctx context.Context, tenantID, protocolN
 	if err := json.Unmarshal(rec.Spec, &prof); err != nil {
 		return crypto.LeafProfile{}, 0, fmt.Errorf("server: decode profile %q: %w", selectedProfile, err)
 	}
+	actual, err := enrollmentRouteFor(prof)
+	if err != nil {
+		return crypto.LeafProfile{}, 0, err
+	}
+	if expected != nil && actual != *expected {
+		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "issuer changed")
+		return crypto.LeafProfile{}, 0, errors.New("server: certificate profile issuer changed before signing")
+	}
+	if actual.managed != "" && prof.RequiresApproval {
+		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
+		return crypto.LeafProfile{}, 0, errors.New("server: managed enrollment requires an exact approval intent")
+	}
 	// EST has no exact approval intent to consume. Recheck the profile version
 	// used for signing so an approval requirement activated after admission
 	// still stops issuance.
@@ -582,7 +632,7 @@ func (p *protocolIssuer) enforceProfile(ctx context.Context, tenantID, protocolN
 		RequestedEKUs:  requestedEKUs,
 		DeploymentEKUs: p.leafProfile.AllowedExtKeyUsage,
 		// Without an upstream external CA the platform issuing CA signs.
-		PlatformCA:     strings.TrimSpace(prof.UpstreamExternalCA) == "",
+		PlatformCA:     actual == (enrollmentRoute{}),
 		TTL:            ttl,
 		DNSNames:       profileDNSNames(csrInfo, dnsNames),
 		IPAddresses:    csrInfo.IPAddresses,

@@ -152,11 +152,13 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 			// CR-059, CR-058: the mutual-TLS listener renews only active EST
 			// leaves the platform CA issued into this mount's tenant.
 			MTLSClientCertificate: s.estMTLSClientCertificate(sp.estTenant),
-			CAChainDER:            [][]byte{s.caCertDER},
-			Pool:                  pool,
-			Log:                   s.log,
-			CSRVerifier:           issuer.verifyCSR,
-			CSRInspector:          issuer.inspectCSRInfo,
+			ResolveCAChain: func(ctx context.Context) ([][]byte, error) {
+				return issuer.estCAChain(ctx, sp.estTenant, s.caCertDER)
+			},
+			Pool:         pool,
+			Log:          s.log,
+			CSRVerifier:  issuer.verifyCSR,
+			CSRInspector: issuer.inspectCSRInfo,
 			FailureDiagnosis: func(requestCtx context.Context, diagnosis enrollmentdiag.Diagnosis) {
 				if s.api == nil {
 					return
@@ -254,8 +256,11 @@ func (s *Server) protocolUpstream() externalCAIssuer {
 
 func (s *Server) newProtocolIssuer() *protocolIssuer {
 	return &protocolIssuer{
+		revocationIssuer:   s.protocolRevocationIssuer,
 		tenantServiceCheck: s.tenantServiceCheck,
 		issue:              s.IssueLeafWithProfile,
+		hierarchy:          s.caHierarchy,
+		managedStatus:      s.managedCARevocationService,
 		issueLicensed:      s.IssueLicensedLeafWithProfile,
 		inspectLicensedCSR: s.licensedCSRInspector,
 		parseLicensedCSR:   s.licensedCSRParser,
@@ -453,13 +458,17 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 	// GetCACert returns the RSA encryption certificate FIRST (the CMS recipient
 	// a SCEP client envelops its request to; the issuing CA key is in the
 	// signer and cannot be one, AN-4), then the reply-signing certificate, then
-	// the issuing CA that issued both and signs the leaf.
+	// the platform CA that signed both. The device leaf can have its own
+	// issuing chain, resolved from the active profile for this tenant.
 	ra, caCertDER := s.protoRA, s.caCertDER
 	scepSrv := scep.New(scep.Config{
 		Enroller:     enrollerAdapter{tenantID: tenantID, issuer: issuer},
 		CSRVerifier:  issuer.verifyCSR,
 		CSRInspector: issuer.inspectCSRInfo,
 		ProfileName:  s.defaultProfile,
+		EnrollmentChain: func(ctx context.Context) ([][]byte, error) {
+			return issuer.managedEnrollmentChain(ctx, tenantID)
+		},
 		Identity: func() *scep.Identity {
 			id := ra.Identity()
 			if id == nil {

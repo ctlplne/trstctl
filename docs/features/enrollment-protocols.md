@@ -27,11 +27,13 @@ When neither supplies a name, the shared X.509 signer uses these rules.
 | Active profiles in this tenant | What happens to a new enrollment |
 | --- | --- |
 | None | The platform issuer uses its built-in policy and the deployment's restrictions. |
-| One local profile | Its current version governs the permitted protocol, names, key, usage and lifetime. A new version replaces the previous one for new requests. |
+| One platform profile | Its current version governs the permitted protocol, names, key, usage and lifetime. A new version replaces the previous one for new requests. |
 | Several | The signer refuses to guess. Set `ca.default_profile` to the intended name and restart, or configure the protocol's supported profile binding. |
 
-Creating an external CA profile alone never sends a device request to that
-CA. Bind it explicitly. Profiles requiring approval need a workflow that can
+A profile selecting a private CA with `managed_ca_id` or a registered upstream
+with `upstream_external_ca` needs an explicit binding. See the
+[private issuer example](issuance-and-cas.md#choose-the-private-ca-that-signs-device-certificates).
+A missing or unavailable managed issuer stops issuance. Profiles requiring approval need a workflow that can
 carry that decision. Configure ACME account trust and device attestation
 explicitly before using those modes. The ACME operator plan reports when
 the default route needs a binding.
@@ -118,10 +120,14 @@ certificate and retain every subject alternative name, including internationaliz
 mailboxes. The new key may differ, and the SANs may appear in a different order.
 Adding, dropping or changing an identity requires a new enrollment.
 
-The enrollment CA is the platform issuing CA every tenant shares, so a chain to it
-proves nothing about whose certificate it is. A renewal goes through only when the
-presented certificate is one EST enrollment obtained for the EST mount's own
-tenant and is still in good standing:
+By default the listener trusts the platform CA shared by tenants. With an
+explicit private CA binding, it trusts that direct issuer. Restart the listener
+after changing the issuer so the TLS handshake uses the new trust anchor.
+A device from the previous issuer must enroll again. The listener checks
+the original enrollment and the current rule, even on an open connection.
+
+For a renewal the certificate must belong to this mount's tenant and be in
+good standing.
 
 - it lists clientAuth (and not anyExtendedKeyUsage) and the enrollment CA issued
   it directly; an intermediate the client sends along is not used;
@@ -197,6 +203,12 @@ two certificates, each issued by the issuing CA and each good for one job:
 - a **reply-signing certificate** (`digitalSignature` only). Its key is held by the
   isolated signing service and never enters the control plane.
 
+When the mount's default rule selects a managed CA, `GetCACert` also carries
+that issuer's chain. The two registration certificates still protect the
+exchange. If an MDM challenge selects a more specific rule, provision its
+issuer chain with the MDM profile. The initial trust download precedes the
+challenge. A renewal requires a fresh challenge.
+
 No key both decrypts and signs, neither certificate can issue, and a client can check
 every reply against the CA it already trusts. Replies are signed with SHA-256. The
 certificates are valid for 90 days and are replaced 30 days before they expire, at
@@ -271,8 +283,15 @@ issued by an enrollment path allowed to renew here: CMP itself unless
 `protocols.cmp_renewal_enrollment_protocols` adds `est` or `scep`. A certificate
 any other path issued (just-in-time, broker, attested, ACME, API) is refused, so a
 short-lived or single-purpose certificate cannot be exchanged for a CMP certificate
-that renews itself. For a certificate
-under an external CA, set `protocols.cmp_client_crl_file` to a local PEM bundle
+that renews itself.
+
+For a certificate obtained through managed enrollment, select its original
+private issuer in the active rule and include the appropriate protection
+anchor in `protocols.cmp_client_trust_anchor_file`. trstctl checks the local
+issuance record and revocation status. Choosing a signing CA never changes
+which protection anchors the mount trusts.
+
+For a certificate under an external CA, set `protocols.cmp_client_crl_file` to a local PEM bundle
 of complete, issuer-signed CRLs covering every certificate below the trust
 anchor. The mount rereads this file on each request and refuses enrollment if
 coverage is missing, invalid, or past `nextUpdate`. Update the bundle before it

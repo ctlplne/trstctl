@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/crypto"
 )
 
@@ -73,6 +75,9 @@ type CertificateProfile struct {
 	// template, one template per external CA entry. The profile's checks still
 	// run first, and the upstream signs the client's CSR.
 	UpstreamExternalCA string `json:"upstream_external_ca,omitempty"`
+	// ManagedCAID binds explicitly selected enrollment profiles to one
+	// signer-backed authority in the tenant's private hierarchy.
+	ManagedCAID string `json:"managed_ca_id,omitempty"`
 }
 
 // DefaultEKUs are the extended key usages a profile that lists none allows:
@@ -243,6 +248,28 @@ func (p CertificateProfile) ValidateDefinition() error {
 	}
 	if p.PublicTLS && !p.AllowsServerAuth() {
 		return fmt.Errorf("%s: public_tls requires serverAuth in allowed_ekus", id)
+	}
+	if p.ManagedCAID != "" {
+		authority, err := uuid.Parse(p.ManagedCAID)
+		if err != nil || authority == uuid.Nil || authority.String() != p.ManagedCAID {
+			return fmt.Errorf("%s: managed_ca_id must be a canonical authority UUID", id)
+		}
+		if p.UpstreamExternalCA != "" {
+			return fmt.Errorf("%s: choose either managed_ca_id or upstream_external_ca", id)
+		}
+		if p.PublicTLS {
+			return fmt.Errorf("%s: a managed private authority cannot issue publicly trusted TLS certificates", id)
+		}
+		if len(p.AllowedProtocols) == 0 {
+			return fmt.Errorf("%s: select the enrollment protocols for managed_ca_id", id)
+		}
+		for _, protocol := range p.AllowedProtocols {
+			switch protocol {
+			case "acme", "est", "scep", "cmp":
+			default:
+				return fmt.Errorf("%s: managed_ca_id supports acme, est, scep and cmp enrollment", id)
+			}
+		}
 	}
 	if p.UpstreamExternalCA != "" && !upstreamExternalCAPattern.MatchString(p.UpstreamExternalCA) {
 		return fmt.Errorf("%s: upstream_external_ca must be an external CA registry ID", id)

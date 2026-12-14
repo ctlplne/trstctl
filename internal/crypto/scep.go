@@ -239,6 +239,16 @@ func buildSCEPSuccess(issuedCertDER, signerCertDER []byte, key stdcrypto.Signer,
 // (raCertDER) and signs the result with the client's self-signed cert, carrying the SCEP
 // messageType/transactionID/senderNonce attributes. Used by enrolling clients and tests.
 func BuildSCEPRequest(csrDER, clientCertDER, clientKeyPKCS8, raCertDER []byte, transactionID string) ([]byte, error) {
+	return buildSCEPRequest(csrDER, clientCertDER, clientKeyPKCS8, raCertDER, transactionID, SCEPMessagePKCSReq)
+}
+
+// BuildSCEPRenewalRequest signs a RenewalReq with the device's existing
+// certificate. The enrollment service still requires a fresh challenge.
+func BuildSCEPRenewalRequest(csrDER, currentCertDER, currentKeyPKCS8, raCertDER []byte, transactionID string) ([]byte, error) {
+	return buildSCEPRequest(csrDER, currentCertDER, currentKeyPKCS8, raCertDER, transactionID, SCEPMessageRenewalReq)
+}
+
+func buildSCEPRequest(csrDER, clientCertDER, clientKeyPKCS8, raCertDER []byte, transactionID, messageType string) ([]byte, error) {
 	raCert, err := x509.ParseCertificate(raCertDER)
 	if err != nil {
 		return nil, fmt.Errorf("scep: parse RA cert: %w", err)
@@ -264,7 +274,7 @@ func BuildSCEPRequest(csrDER, clientCertDER, clientKeyPKCS8, raCertDER []byte, t
 		return nil, err
 	}
 	attrs := []pkcs7.Attribute{
-		{Type: oidSCEPMessageType, Value: SCEPMessagePKCSReq},
+		{Type: oidSCEPMessageType, Value: messageType},
 		{Type: oidSCEPTransactionID, Value: transactionID},
 		{Type: oidSCEPSenderNonce, Value: nonce},
 	}

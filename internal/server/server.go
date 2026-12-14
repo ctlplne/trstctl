@@ -2885,6 +2885,7 @@ func (s *Server) protocolLeafIssuer(d Deps, orch *orchestrator.Orchestrator, ide
 			defaultProfile: d.DefaultProfile, leafProfile: s.leafProfile,
 			ensureCRL: ensureCRL, publishCRL: publishCRL,
 			tenantCrypto: d.TenantCrypto, upstream: s.protocolUpstream,
+			hierarchy: s.caHierarchy, managedStatus: s.managedCARevocationService,
 		}
 		return issuer.issueProtocolLeafWithOrigin(ctx, tenantID, protocol, idempotencyKey, csrDER, protocolLeafTTL, origin)
 	}

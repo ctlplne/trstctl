@@ -152,6 +152,10 @@ func TestPlatformTimeStampingIsRefusedByTheProfileDecisionCR052(t *testing.T) {
 	if _, _, err := issuer.enforceProfile(ctx, h.tenant, "est", "cr052-stamp-upstream", info, []string{"tsa.cr052.test"}, time.Hour); err != nil {
 		t.Fatalf("an upstream CA's timeStamping decision refused it: %v", err)
 	}
+	storeServerTestProfile(t, h.store, h.tenant, "cr052-stamp-managed", profile.CertificateProfile{Name: "cr052-stamp-managed", AllowedEKUs: []string{"timeStamping"}, AllowedProtocols: []string{"est"}, ManagedCAID: "e214ab22-80c4-4fb3-a7de-8edabf3970d1"})
+	if _, _, err := issuer.enforceProfile(ctx, h.tenant, "est", "cr052-stamp-managed", info, []string{"tsa.cr052.test"}, time.Hour); err != nil {
+		t.Fatalf("a managed issuer was classified as the platform CA: %v", err)
+	}
 	d := &issuanceDispatcher{store: h.store, defaultProfile: "cr052-stamp"}
 	if _, err := d.enforceProfileForPurpose(ctx, h.tenant, "platform", ekuCSR(t, "tsa.cr052.test"), []string{"tsa.cr052.test"}, time.Hour, "api"); !errors.As(err, &refusal) {
 		t.Fatalf("the lifecycle platform decision = %v, want a profile refusal", err)

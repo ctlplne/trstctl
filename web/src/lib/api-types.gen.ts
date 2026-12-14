@@ -3439,6 +3439,7 @@ export interface CertificateProfileSpec {
   allowed_protocols?: string[];
   allowed_uri_prefixes?: string[];
   host_key_attestation?: HostKeyAttestationPolicy;
+  managed_ca_id?: string;
   max_validity?: string;
   min_ecdsa_bits?: number;
   min_rsa_bits?: number;

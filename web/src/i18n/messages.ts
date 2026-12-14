@@ -39793,6 +39793,41 @@ export const messages = {
     defaultMessage: "47-day target",
     description: "Target endpoint of the certificate lifetime-readiness planning scale.",
   },
+  "profiles.privateIssuer.label": { defaultMessage: "Private issuing authority", description: "Private authority choice in the certificate rule builder." },
+  "profiles.privateIssuer.none": { defaultMessage: "No private authority selected", description: "Private authority choice in the certificate rule builder." },
+  "profiles.privateIssuer.hint": {
+    defaultMessage:
+      "Choose a private CA for ACME, EST, SCEP or CMP. This excludes API issuance. Bind the rule by name on the enrollment route or set ca.default_profile and restart the server.",
+    description: "Private authority choice in the certificate rule builder.",
+  },
+  "profiles.privateIssuer.permission": {
+    defaultMessage: "Selecting a private CA requires permission to read and manage issuers.",
+    description: "Private authority choice in the certificate rule builder.",
+  },
+  "profiles.privateIssuer.conflict": {
+    defaultMessage: "Clear the external CA and turn off public TLS to select a private CA.",
+    description: "Private authority choice in the certificate rule builder.",
+  },
+  "profiles.privateIssuer.loading": {
+    defaultMessage: "Loading private authorities\u2026",
+    description: "Private authority choice in the certificate rule builder.",
+  },
+  "profiles.privateIssuer.error": {
+    defaultMessage: "Could not load private authorities. Check your permissions and reopen the form.",
+    description: "Private authority choice in the certificate rule builder.",
+  },
+  "profiles.privateIssuer.empty": {
+    defaultMessage: "No active private authority with an available signer. Set one up in the CA hierarchy.",
+    description: "Private authority choice in the certificate rule builder.",
+  },
+  "profiles.privateIssuer.unavailable": {
+    defaultMessage: "Selected authority unavailable",
+    description: "Private authority choice in the certificate rule builder.",
+  },
+  "profiles.privateIssuer.chooseProtocol": {
+    defaultMessage: "Choose at least one enrollment protocol for the private CA.",
+    description: "Private authority choice in the certificate rule builder.",
+  },
   "profiles.upstreamExternalCA.label": {
     defaultMessage: "Issue through an external CA (optional)",
     description: "A159: the external CA registry ID protocol issuance under this profile routes to.",
@@ -39803,7 +39838,7 @@ export const messages = {
   },
   "profiles.upstreamExternalCA.hint": {
     defaultMessage:
-      "ACME, EST, SCEP and CMP enrollments under this profile are signed by this configured external CA (for example an AD CS template) after the profile's checks pass. Leave empty to sign with trstctl's own CA.",
+      "ACME, EST, SCEP and CMP enrollments under this profile are signed by this configured external CA (for example an AD CS template) after the profile's checks pass. Leave both issuer fields empty to use the platform CA.",
     description: "A159: what routing a profile to an external CA does.",
   },
   "profiles.publicTLS.label": {

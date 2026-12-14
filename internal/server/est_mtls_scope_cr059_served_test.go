@@ -67,7 +67,11 @@ type estIssuance struct {
 
 func newESTMTLSScope(t *testing.T, protocols config.Protocols, opts ...func(*Deps)) *estMTLSScope {
 	t.Helper()
-	h := newOperatingServedHarness(t, protocols, opts...)
+	return startESTMTLSScope(t, newOperatingServedHarness(t, protocols, opts...))
+}
+
+func startESTMTLSScope(t *testing.T, h *servedHarness) *estMTLSScope {
+	t.Helper()
 	main := httptest.NewTLSServer(h.srv.Handler())
 	t.Cleanup(main.Close)
 	sc, err := mtls.SelfSignedServerCert([]string{"localhost", "127.0.0.1"}, time.Hour)

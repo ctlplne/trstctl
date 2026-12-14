@@ -1,3 +1,7 @@
+import { useAuth } from "@/auth/AuthProvider";
+import { Select } from "@/components/ui/select";
+import { hasPermission } from "@/lib/access";
+import { useApiQuery } from "@/lib/query";
 import { type FormEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Eye, GitCompare, Plus, RotateCcw, X } from "lucide-react";
@@ -30,6 +34,7 @@ interface BuilderFields {
   requiresApproval: boolean;
   publicTLS: boolean;
   upstreamExternalCA: string;
+  managedCAID: string;
   allowedProtocols: string[];
   trustEABAccounts: boolean;
   allowWildcards: boolean;
@@ -56,6 +61,7 @@ const defaultBuilder: BuilderFields = {
   requiresApproval: false,
   publicTLS: false,
   upstreamExternalCA: "",
+  managedCAID: "",
   allowedProtocols: ["api", "acme"],
   trustEABAccounts: false,
   allowWildcards: false,
@@ -365,6 +371,68 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
   );
 }
 
+// A choice here binds the enrollment method to a particular private CA.
+// Only fetch this tenant's authorities when the operator can select one.
+function PrivateIssuerField({ fields, onChange }: { fields: BuilderFields; onChange: (fields: BuilderFields) => void }) {
+  const { user } = useAuth();
+  const allowed = hasPermission(user, "issuers:read") && hasPermission(user, "issuers:write");
+  const tenant = user?.tenant_id ?? "";
+  const issuers = useApiQuery(
+    ["profile-private-cas", tenant, user?.subject],
+    async ({ signal }) => {
+      const { items } = await api.caAuthorities({ signal, headers: { "X-Tenant-ID": tenant } });
+      const now = Date.now();
+      return items.filter(
+        (item) => item.tenant_id === tenant && item.status === "active" && item.signer_handle && item.not_after && Date.parse(item.not_after) > now,
+      );
+    },
+    { enabled: allowed && Boolean(tenant), retry: false },
+  );
+  const choices = !allowed || issuers.error ? [] : (issuers.data ?? []);
+  const disabled = Boolean(fields.upstreamExternalCA.trim()) || fields.publicTLS;
+  let help = translateNow("profiles.privateIssuer.hint");
+  if (!allowed) help = translateNow("profiles.privateIssuer.permission");
+  else if (disabled) help = translateNow("profiles.privateIssuer.conflict");
+  else if (issuers.error) help = translateNow("profiles.privateIssuer.error");
+  else if (issuers.loading) help = translateNow("profiles.privateIssuer.loading");
+  else if (!choices.length) help = translateNow("profiles.privateIssuer.empty");
+  return (
+    <div className="space-y-1 text-sm">
+      <label className="space-y-1 font-medium">
+        <span>{translateNow("profiles.privateIssuer.label")}</span>
+        <Select
+          value={fields.managedCAID}
+          disabled={!allowed || disabled || (!choices.length && !fields.managedCAID)}
+          aria-describedby="private-ca-help"
+          onChange={(event) => {
+            const managedCAID = event.target.value;
+            onChange({
+              ...fields,
+              managedCAID,
+              allowedProtocols: managedCAID ? fields.allowedProtocols.filter((value) => value !== "api") : fields.allowedProtocols,
+            });
+          }}
+        >
+          <option value="">{translateNow("profiles.privateIssuer.none")}</option>
+          {fields.managedCAID && !choices.some((item) => item.id === fields.managedCAID) && (
+            <option disabled value={fields.managedCAID}>
+              {translateNow("profiles.privateIssuer.unavailable")}
+            </option>
+          )}
+          {choices.map((item) => (
+            <option value={item.id} key={item.id}>
+              {item.common_name} · {item.id}
+            </option>
+          ))}
+        </Select>
+      </label>
+      <p id="private-ca-help" className="text-xs text-muted-foreground">
+        {help}
+      </p>
+    </div>
+  );
+}
+
 function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (fields: BuilderFields) => void }) {
   return (
     <div className="grid gap-4 md:grid-cols-2">
@@ -426,15 +494,21 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
       </div>
       <div className="space-y-1 text-sm md:col-span-2">
         <label className="inline-flex items-center gap-2 font-medium">
-          <Checkbox checked={fields.publicTLS} onChange={(event) => onChange({ ...fields, publicTLS: event.target.checked })} />
+          <Checkbox
+            disabled={Boolean(fields.managedCAID)}
+            checked={fields.publicTLS}
+            onChange={(event) => onChange({ ...fields, publicTLS: event.target.checked })}
+          />
           {translateNow("profiles.publicTLS.label")}
         </label>
         <p className="text-xs text-muted-foreground">{translateNow("profiles.publicTLS.hint")}</p>
       </div>
+      <PrivateIssuerField fields={fields} onChange={onChange} />
       <div className="space-y-1 text-sm">
         <label className="space-y-1 font-medium">
           <span>{translateNow("profiles.upstreamExternalCA.label")}</span>
           <input
+            disabled={Boolean(fields.managedCAID)}
             value={fields.upstreamExternalCA}
             onChange={(e) => onChange({ ...fields, upstreamExternalCA: e.target.value })}
             placeholder={translateNow("profiles.upstreamExternalCA.placeholder")}
@@ -455,7 +529,7 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
       <div className="md:col-span-2">
         <CheckboxSet
           legend="Allowed enrollment protocols"
-          values={enrollmentProtocols}
+          values={fields.managedCAID ? enrollmentProtocols.filter((value) => value !== "api") : enrollmentProtocols}
           selected={fields.allowedProtocols}
           onToggle={(value) => {
             const allowedProtocols = toggleValue(fields.allowedProtocols, value);
@@ -963,6 +1037,7 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.maxValidity.trim()) spec.max_validity = fields.maxValidity.trim();
   if (fields.requiresApproval) spec.requires_approval = true;
   if (fields.publicTLS) spec.public_tls = true;
+  if (fields.managedCAID) spec.managed_ca_id = fields.managedCAID;
   if (fields.upstreamExternalCA.trim()) spec.upstream_external_ca = fields.upstreamExternalCA.trim();
   if (fields.allowedProtocols.length > 0) spec.allowed_protocols = fields.allowedProtocols;
   if (fields.allowedProtocols.includes("acme") && fields.allowWildcards) spec.allow_wildcards = true;
@@ -992,6 +1067,7 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
 }
 
 function validateBuilder(fields: BuilderFields): string | null {
+  if (fields.managedCAID && !fields.allowedProtocols.length) return translateNow("profiles.privateIssuer.chooseProtocol");
   if (fields.allowedKeyAlgorithms.length === 0) return "Choose at least one allowed key algorithm.";
   if (fields.allowedKeyAlgorithms.includes("RSA") && fields.minRsaBits < 2048) {
     return "RSA profiles should require at least 2048 bits.";

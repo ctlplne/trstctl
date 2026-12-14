@@ -40,7 +40,7 @@ type Server struct {
 	log                        *events.Log
 	verifyCSR                  func([]byte) error
 	inspectCSR                 func([]byte) (crypto.CSRInfo, error)
-	checkProtectionCertificate func(context.Context, *crypto.CMPRequest) error
+	checkProtectionCertificate func(context.Context, *crypto.CMPRequest) (context.Context, error)
 	onFailure                  func(context.Context, enrollmentdiag.Diagnosis)
 	responseIdentity           func() (certDER []byte, signer crypto.DigestSigner)
 	mux                        *http.ServeMux
@@ -80,7 +80,7 @@ type Config struct {
 	CSRInspector func([]byte) (crypto.CSRInfo, error)
 	// CheckProtectionCertificate checks current standing after the protected
 	// message and trust chain verify, before the enroller can mint a leaf.
-	CheckProtectionCertificate func(context.Context, *crypto.CMPRequest) error
+	CheckProtectionCertificate func(context.Context, *crypto.CMPRequest) (context.Context, error)
 	// ClientTrustAnchorsDER are the anchors a PKIMessage's protection identity
 	// must chain to. CMP carries that identity in the message's own extraCerts,
 	// so without anchors the protection check proves only that the sender signed
@@ -216,9 +216,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	txid := hex.EncodeToString(req.TransactionID)
 	reply, rerr := s.runBounded(r.Context(), func(ctx context.Context) ([]byte, error) {
 		if s.checkProtectionCertificate != nil {
-			if err := s.checkProtectionCertificate(ctx, req); err != nil {
+			admitted, err := s.checkProtectionCertificate(ctx, req)
+			if err != nil {
 				return nil, fmt.Errorf("%w: %w", errCMPProtectionNotStanding, err)
 			}
+			if admitted == nil {
+				return nil, errCMPProtectionNotStanding
+			}
+			ctx = admitted
 		}
 		leaf, err := s.enroller.Enroll(ctx, req.CSRDER, s.profile, "cmp", cmpIdempotencyKey(req, txid))
 		if err != nil {

@@ -45,6 +45,9 @@ func unboundProtocolProfile(ctx context.Context, st *store.Store, tenantID, prot
 		}
 		// Adding a profile may restrict the local signer. Sending a CSR to
 		// a different issuer or selecting a challenge policy must be explicit.
+		if spec.ManagedCAID != "" {
+			return rec, fmt.Errorf("%w before routing to a managed authority", errProtocolProfileBinding)
+		}
 		if strings.TrimSpace(spec.UpstreamExternalCA) != "" {
 			return rec, fmt.Errorf("%w before routing to an external issuer", errProtocolProfileBinding)
 		}

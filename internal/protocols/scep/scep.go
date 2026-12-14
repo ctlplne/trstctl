@@ -95,6 +95,7 @@ type Server struct {
 	verifyCSR        func([]byte) error
 	inspectCSR       func([]byte) (crypto.CSRInfo, error)
 	identity         func() *Identity
+	enrollmentChain  func(context.Context) ([][]byte, error)
 	mux              *http.ServeMux
 }
 
@@ -173,6 +174,9 @@ type Config struct {
 	// replaces CAChainDER, RACertDER and RAKeyPKCS8. A nil result answers
 	// "unavailable".
 	Identity func() *Identity
+	// EnrollmentChain adds the current leaf issuer chain when a separate
+	// authority signs device certificates. Keep the RA certificates first.
+	EnrollmentChain func(context.Context) ([][]byte, error)
 }
 
 // New builds the SCEP server.
@@ -185,6 +189,7 @@ func New(cfg Config) *Server {
 		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), messageFailures: newFailureWindow(nil), onFailure: cfg.FailureDiagnosis,
 		onRefusal: cfg.RefusalCount,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector, identity: cfg.Identity,
+		enrollmentChain: cfg.EnrollmentChain,
 	}
 	if s.inspectCSR == nil {
 		s.inspectCSR = crypto.InspectCSR
@@ -209,7 +214,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	case "GetCACaps":
 		s.getCACaps(w)
 	case "GetCACert":
-		s.getCACert(w)
+		s.getCACert(w, r)
 	case "PKIOperation":
 		s.pkiOperation(w, r)
 	default:
@@ -222,10 +227,18 @@ func (s *Server) getCACaps(w http.ResponseWriter) {
 	_, _ = io.WriteString(w, "Renewal\nPOSTPKIOperation\nSHA-256\nSHA-512\nAES\nSCEPStandard\n")
 }
 
-func (s *Server) getCACert(w http.ResponseWriter) {
+func (s *Server) getCACert(w http.ResponseWriter, r *http.Request) {
 	var chain [][]byte
 	if id := s.current(); id != nil {
 		chain = id.ChainDER
+	}
+	if len(chain) > 0 && s.enrollmentChain != nil {
+		issuers, err := s.enrollmentChain(r.Context())
+		if err != nil {
+			http.Error(w, "scep: CA unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		chain = append(chain[:len(chain):len(chain)], issuers...)
 	}
 	switch len(chain) {
 	case 0:

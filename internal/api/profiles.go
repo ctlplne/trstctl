@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
@@ -81,12 +83,30 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// checkProfileUpstream refuses a profile whose upstream_external_ca (A159) is
-// not an external CA configured for this tenant, so a typo cannot save a profile
-// whose protocol issuance would then fail closed.
+// Authoring or restoring an enrollment profile must resolve its selected
+// issuer in this tenant before that revision can be activated.
 func (a *API) checkProfileUpstream(ctx context.Context, tenantID string, spec json.RawMessage) error {
 	var p profile.CertificateProfile
-	if err := json.Unmarshal(spec, &p); err != nil || strings.TrimSpace(p.UpstreamExternalCA) == "" {
+	if err := json.Unmarshal(spec, &p); err != nil {
+		return errStatus(http.StatusBadRequest, "invalid certificate profile")
+	}
+	if p.ManagedCAID != "" {
+		principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+		if !ok || !principal.Can(authz.IssuersWrite, authz.Scope{TenantID: tenantID, Issuer: p.ManagedCAID}) {
+			return errStatus(http.StatusForbidden, "selecting a managed authority requires issuers:write on that authority")
+		}
+		if a.caHierarchy != nil && a.store != nil {
+			ca, err := a.store.GetCAAuthority(ctx, tenantID, p.ManagedCAID)
+			if err != nil && !store.IsNotFound(err) {
+				return err
+			}
+			if err == nil && ca.Status == "active" && ca.SignerHandle != "" && ca.NotAfter != nil && time.Now().Before(*ca.NotAfter) {
+				return nil
+			}
+		}
+		return errStatus(http.StatusUnprocessableEntity, "managed_ca_id must identify an active, unexpired, signer-backed authority in this tenant")
+	}
+	if strings.TrimSpace(p.UpstreamExternalCA) == "" {
 		return nil
 	}
 	if a.externalCAs == nil {
@@ -215,6 +235,15 @@ func (a *API) restoreProfileVersion(w http.ResponseWriter, r *http.Request) {
 		}
 		req, err := decodeProfileRestoreRequest(r)
 		if err != nil {
+			return 0, nil, err
+		}
+		// Restoring a prior version can switch the signing authority just like
+		// creating a profile. Check the immutable version before activation.
+		previous, err := a.store.GetProfileVersion(ctx, tenantID, r.PathValue("name"), version)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.checkProfileUpstream(ctx, tenantID, previous.Spec); err != nil {
 			return 0, nil, err
 		}
 		rec, err := a.orch.RestoreProfileVersion(ctx, tenantID, r.PathValue("name"), version, req.ExpectedActiveVersion, req.Reason)

@@ -123,6 +123,8 @@ A profile spec is JSON:
 | `allowed_ekus` | permitted extended key usages, e.g. `["serverAuth"]` (empty = `serverAuth` and `clientAuth`); a CSR may ask only for usages listed here. One that asks for none gets this list or, when the profile lists none, the deployment default (`serverAuth` and `clientAuth`) or a managed CA's own usages. List `codeSigning`, `emailProtection` or `timeStamping` explicitly to issue them; the platform issuing CA never signs `timeStamping` (its own TSA certificate anchors the audit trail), so such a leaf comes from a tenant-managed CA. `ocspSigning` and `any` (by name or OID) are never allowed: a profile listing them is refused, and one stored before that check issues nothing until they are removed |
 | `max_validity` | validity ceiling as a duration, e.g. `"2160h"` (0 = no ceiling) |
 | `allowed_protocols` | enrollment protocols that may use this profile, e.g. `["api","acme"]` |
+| `managed_ca_id` | UUID of an active private CA with a signer in this tenant. Choose one or more of `acme`, `est`, `scep` and `cmp`. Set an explicit profile binding. See [device enrollment with a private CA](../features/issuance-and-cas.md#choose-the-private-ca-that-signs-device-certificates). |
+| `upstream_external_ca` | Registry name of an external CA, for example an AD CS template. Leave this empty when using a managed private CA. |
 | `allowed_dns_suffixes` | name constraint on SAN dNSNames (empty = unconstrained) |
 | `allow_wildcards` | Permit wildcard ACME orders with DNS proof. Defaults to `false` and applies even to trusted accounts. |
 | `acme_device_attestation` | explicit, default-off TPM `device-attest-01` policy: operator roots, device identifier allowlist, COSE algorithms, and maximum proof age |
