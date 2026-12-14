@@ -380,6 +380,29 @@ rows select a logical profile name but cannot add a root, executable, or argumen
 }
 ```
 
+For Caddy, the agent requests `reload --force`. With a plain reload, Caddy
+can accept the same Caddyfile and keep the previous certificate in memory.
+Pin the configuration file on the host. For example, use this action with
+the directory containing the certificate and key in `allowed_roots`.
+
+```json
+{
+  "logical_name": "caddy",
+  "logical_args": ["reload", "--force"],
+  "command": "/usr/bin/caddy",
+  "args": ["reload", "--config", "/etc/caddy/Caddyfile", "--force"],
+  "pass_args": false,
+  "timeout_seconds": 15
+}
+```
+
+When upgrading a profile pinned to `["reload"]`, update the logical arguments
+and the fixed command together, restart the agent and run the target preview.
+If a previous attempt left the intended pair on disk while the old leaf is
+still live, verify the files first. Run the approved forced reload once and
+verify the served fingerprint. A repeat delivery of identical files skips
+activation.
+
 For HAProxy, pin the configuration check to the host's operator-owned file:
 
 ```json

@@ -129,7 +129,7 @@ func TestHostRenewalPendingRecoveryAndAuthorityBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 			profile := connector.LocalOpsConfig{AllowedRoots: []string{dir}, Actions: []connector.LocalAction{
-				{LogicalName: "caddy", LogicalArgs: []string{"reload"}, Command: exe, Args: []string{"-test.run=^$"}},
+				{LogicalName: "caddy", LogicalArgs: []string{"reload", "--force"}, Command: exe, Args: []string{"-test.run=^$"}},
 			}}
 			limit := 5 * time.Second
 			switch mode {

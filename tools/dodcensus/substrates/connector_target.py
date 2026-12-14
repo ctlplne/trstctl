@@ -86,7 +86,7 @@ def _iis_netsh_add(payload: dict) -> bool:
 SIGNAL_CONTRACTS = {
     "connector.nginx": [_exact("nginx", "-t"), _exact("nginx", "-s", "reload")],
     "connector.apache": [_exact("apachectl", "configtest"), _exact("apachectl", "graceful")],
-    "connector.caddy": [_exact("caddy", "reload")],
+    "connector.caddy": [_exact("caddy", "reload", "--force")],
     "connector.iis": [_iis_import, _iis_netsh_delete, _iis_netsh_add],
     "connector.haproxy": [_haproxy_validate, _exact("systemctl", "reload", "haproxy")],
     "connector.postfix": [

@@ -20,6 +20,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/connector/caddy"
 	"trstctl.com/trstctl/internal/connector/javakeystore"
 	"trstctl.com/trstctl/internal/connector/mysql"
 	"trstctl.com/trstctl/internal/connector/nginx"
@@ -433,6 +434,11 @@ func ExecuteOnHost(
 	if err := refuseContainmentReloadAction(profile, intent.Connector, target); err != nil {
 		return connector.Stats{}, err
 	}
+	if intent.Connector == "caddy" {
+		if err := requireCaddyReload(profile); err != nil {
+			return connector.Stats{}, err
+		}
+	}
 	if intent.Connector == "haproxy" {
 		if err := requirePinnedHAProxyConfig(profile, target.ConfigPath); err != nil {
 			return connector.Stats{}, err
@@ -499,6 +505,25 @@ func ExecuteOnHost(
 		KeyPEM:      keyPEM,
 		Fingerprint: intent.Fingerprint,
 	})
+}
+
+// A fixed command can discard the connector's arguments. Refuse a stale
+// profile before writing any files, including on a first install. Never
+// silently expand an operator's pinned argument list.
+func requireCaddyReload(profile connector.LocalOpsConfig) error {
+	for _, action := range profile.Actions {
+		if strings.TrimSpace(action.LogicalName) != "caddy" {
+			continue
+		}
+		if action.LogicalArgs != nil && !slices.Equal(action.LogicalArgs, caddy.ReloadArgs()) {
+			return errors.New("relay: update the Caddy host action's logical_args to [\"reload\", \"--force\"]")
+		}
+		if !action.PassArgs && len(action.Args) != 0 && action.Args[0] == "reload" && !slices.Contains(action.Args, "--force") {
+			return errors.New("relay: include --force in the fixed Caddy reload command so unchanged paths reopen the certificate")
+		}
+		return nil
+	}
+	return errors.New("relay: the host profile needs a caddy action for reload --force")
 }
 
 func pinnedHAProxyArgs(args []string) bool {
@@ -670,6 +695,12 @@ func DryRunOnHost(
 			})
 			return plan, nil
 		}
+		if intent.Connector == "caddy" {
+			if err := requireCaddyReload(profile); err != nil {
+				plan.Steps = append(plan.Steps, PlanStep{Name: "host-authority", Status: StepFailed, Detail: err.Error()})
+				return plan, nil
+			}
+		}
 		if err := connector.PreflightLocalOps(profile, built.Capabilities(), actions); err != nil {
 			plan.Steps = append(plan.Steps, PlanStep{
 				Name: "host-authority", Status: StepFailed,
@@ -740,7 +771,7 @@ func hostPreflightActions(name string, target HostTargetConfig) ([]connector.Loc
 		if err := require(field("cert_path", target.CertPath), field("key_path", target.KeyPath)); err != nil {
 			return nil, err
 		}
-		return []connector.LocalActionInvocation{action("caddy", "reload")}, nil
+		return []connector.LocalActionInvocation{action("caddy", caddy.ReloadArgs()...)}, nil
 	case "haproxy":
 		if err := require(field("crt_path", target.CRTPath), field("config_path", target.ConfigPath)); err != nil {
 			return nil, err

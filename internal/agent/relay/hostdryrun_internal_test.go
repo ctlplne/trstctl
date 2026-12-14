@@ -2,7 +2,68 @@
 
 package relay
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"trstctl.com/trstctl/internal/connector"
+)
+
+func TestCaddyPlanAndExecutionRequireAnEffectiveReload(t *testing.T) {
+	dir := t.TempDir()
+	target := HostTargetConfig{CertPath: filepath.Join(dir, "server.pem"), KeyPath: filepath.Join(dir, "server.key")}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := DeployIntent{Connector: "caddy", Target: "edge", TargetConfig: raw}
+	plan, err := hostPreflightActions("caddy", target)
+	if err != nil || len(plan) != 1 || plan[0].LogicalName != "caddy" ||
+		!plan[0].ArgsKnown || !slices.Equal(plan[0].LogicalArgs, []string{"reload", "--force"}) {
+		t.Fatalf("preview must show the forced reload: %v, %v", plan, err)
+	}
+	cmd, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name        string
+		pin, fixed  []string
+		pass, valid bool
+	}{
+		{"old pin", []string{"reload"}, nil, true, false},
+		{"fixed command missing force", nil, []string{"reload", "--config", "/lab/Caddyfile"}, false, false},
+		{"connector arguments", nil, nil, true, true},
+		{"pinned fixed command", []string{"reload", "--force"}, []string{"reload", "--config", "/lab/Caddyfile", "--force"}, false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			profile := connector.LocalOpsConfig{AllowedRoots: []string{dir}, Actions: []connector.LocalAction{{
+				LogicalName: "caddy", LogicalArgs: test.pin, Command: cmd, Args: test.fixed, PassArgs: test.pass,
+			}}}
+			if err := requireCaddyReload(profile); (err == nil) != test.valid {
+				t.Fatalf("wrong profile decision: %v", err)
+			}
+			if test.valid {
+				return
+			}
+			preview, err := DryRunOnHost(t.Context(), nil, profile, intent, nil)
+			if err != nil || preview.Ready || len(preview.Steps) == 0 ||
+				!strings.Contains(preview.Steps[len(preview.Steps)-1].Detail, "--force") {
+				t.Fatalf("expected actionable preview refusal: %+v %v", preview, err)
+			}
+			if _, err := ExecuteOnHost(t.Context(), profile, intent, nil); err == nil || !strings.Contains(err.Error(), "--force") {
+				t.Fatalf("expected the same refusal before handling material: %v", err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("unexpected files after refusal: %v %v", entries, err)
+			}
+		})
+	}
+}
 
 // HostConnectorKinds is an operator-facing capability census. Every advertised
 // family must also have an effect-free preflight description; otherwise the API

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package caddy is the Caddy deployment connector. It installs a renewed
-// certificate/key pair into the file paths Caddy watches, then runs a validated
+// certificate/key pair into the configured file paths, then runs a validated
 // reload command to activate it.
 //
 // Deployment is outbox-driven through the connector.Registry (AN-6). This package
@@ -56,10 +56,13 @@ func WithMetrics(reg *observ.Registry) Option {
 	}
 }
 
-// New returns a Caddy file connector for certPath/keyPath. Caddy watches these
-// paths, and the reload command activates the updated files.
+// ReloadArgs is shared by deployment and preview. Caddy can accept an
+// unchanged Caddyfile without reopening the certificate and key it names.
+func ReloadArgs() []string { return []string{"reload", "--force"} }
+
+// New returns a Caddy file connector for certPath/keyPath.
 func New(certPath, keyPath string, opts ...Option) *Connector {
-	c := &Connector{certPath: certPath, keyPath: keyPath, reloadCmd: []string{"caddy", "reload"}}
+	c := &Connector{certPath: certPath, keyPath: keyPath, reloadCmd: append([]string{"caddy"}, ReloadArgs()...)}
 	for _, o := range opts {
 		o(c)
 	}

@@ -8,7 +8,7 @@
     { "logical_name": "systemctl", "logical_args": ["reload", "haproxy"], "command": "/lab/reload-haproxy", "timeout_seconds": 15 },
     {
       "logical_name": "caddy",
-      "logical_args": ["reload"],
+      "logical_args": ["reload", "--force"],
       "command": "/usr/sbin/caddy",
       "args": ["reload", "--config", "/lab/Caddyfile", "--force"],
       "timeout_seconds": 15

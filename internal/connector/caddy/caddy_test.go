@@ -5,6 +5,7 @@ package caddy_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +31,29 @@ O9xXOtFRqPTY0dXn
 	certB = []byte("-----BEGIN CERTIFICATE-----\ncert-b\n-----END CERTIFICATE-----\n")
 	keyB  = []byte("-----BEGIN PRIVATE KEY-----\nkey-b\n-----END PRIVATE KEY-----\n")
 )
+
+func TestDefaultReloadReopensUnchangedCertificatePaths(t *testing.T) {
+	ops := connector.NewMemoryOps()
+	c := caddy.New("/etc/caddy/cert.pem", "/etc/caddy/key.pem")
+	first := connector.NewDeployment("edge", certA, keyA)
+	next := connector.NewDeployment("edge", certB, keyB)
+	for _, dep := range []connector.Deployment{first, first, next} {
+		if _, err := connector.Run(context.Background(), c, ops, dep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execs := ops.Execs()
+	if len(execs) != 2 {
+		t.Fatalf("expected one activation per change, got %v", execs)
+	}
+	for _, args := range execs {
+		if !slices.Equal(args, []string{"caddy", "reload", "--force"}) {
+			t.Fatalf("unchanged Caddyfile would skip loading the new pair: %v", args)
+		}
+	}
+	assertFile(t, ops, "/etc/caddy/cert.pem", certB)
+	assertFile(t, ops, "/etc/caddy/key.pem", keyB)
+}
 
 func TestDeployWritesIdempotentlyAndReloads(t *testing.T) {
 	ops := connector.NewMemoryOps()

@@ -24,7 +24,7 @@ State = ns["State"]
 sequences = {
     "connector.nginx": [("nginx", ["-t"]), ("nginx", ["-s", "reload"])],
     "connector.apache": [("apachectl", ["configtest"]), ("apachectl", ["graceful"])],
-    "connector.caddy": [("caddy", ["reload"])],
+    "connector.caddy": [("caddy", ["reload", "--force"])],
     "connector.haproxy": [("haproxy", ["-c", "-f", "/target/haproxy.cfg"]), ("systemctl", ["reload", "haproxy"])],
     "connector.postfix": [("postfix", ["check"]), ("doveconf", ["-n"]), ("postfix", ["reload"]), ("doveadm", ["reload"])],
     "connector.postgresql": [("pg_ctl", ["reload"])],
@@ -50,6 +50,9 @@ for entry, sequence in sequences.items():
     assert not wrong.passed()
 
 root = pathlib.Path(tempfile.mkdtemp())
+caddy = State("connector.caddy", root)
+assert not caddy.record_signal({"entry_id": "connector.caddy", "logical": "caddy", "args": ["reload"]})
+assert not caddy.passed()
 nginx = State("connector.nginx", root)
 assert nginx.readback_path_ok((root / "server.crt").resolve())
 assert not nginx.readback_path_ok((root / "attacker.crt").resolve())

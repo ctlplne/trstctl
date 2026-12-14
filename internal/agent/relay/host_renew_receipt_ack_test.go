@@ -87,7 +87,7 @@ func TestHostRenewalReceivesAcknowledgementAfterTheJobRetires(t *testing.T) {
 				t.Fatal(err)
 			}
 			profile := connector.LocalOpsConfig{AllowedRoots: []string{root}, Actions: []connector.LocalAction{
-				{LogicalName: "caddy", LogicalArgs: []string{"reload"}, Command: exe, Args: []string{"-test.run=^$"}},
+				{LogicalName: "caddy", LogicalArgs: []string{"reload", "--force"}, Command: exe, Args: []string{"-test.run=^$"}},
 			}}
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
