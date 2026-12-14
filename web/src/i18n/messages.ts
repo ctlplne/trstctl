@@ -20896,6 +20896,132 @@ export const messages = {
     description: "Successful governed profile decision and application notice.",
   },
   "approvals.design.issueSubject": { defaultMessage: "Issue a credential for {subject}", description: "Human-readable issuance request change." },
+  "approvals.design.action.activate": { defaultMessage: "Allow temporary access to {resource}", description: "Approval inbox title for pam activate." },
+  "approvals.design.consequence.activate": {
+    defaultMessage: "Once all required reviewers approve, the requester can activate the specified role for the approved duration.",
+    description: "Approval inbox explanation for pam activate.",
+  },
+  "approvals.design.action.execute": {
+    defaultMessage: "Allow a privileged command on {resource}",
+    description: "Approval inbox title for pam_command execute.",
+  },
+  "approvals.design.consequence.execute": {
+    defaultMessage: "The operator can run the reviewed command in the specified session. Check the command and destination before approving.",
+    description: "Approval inbox explanation for pam_command execute.",
+  },
+  "approvals.design.action.reveal": {
+    defaultMessage: "Allow credential checkout for {resource}",
+    description: "Approval inbox title for pam_checkout reveal.",
+  },
+  "approvals.design.consequence.reveal": {
+    defaultMessage: "The requester can check out a stored credential. Check the account and the approved access window.",
+    description: "Approval inbox explanation for pam_checkout reveal.",
+  },
+  "approvals.design.action.import": {
+    defaultMessage: "Import privileged accounts into {resource}",
+    description: "Approval inbox title for pam_import import.",
+  },
+  "approvals.design.consequence.import": {
+    defaultMessage: "The reviewed accounts can be added to the selected folder. Check both the account list and the destination.",
+    description: "Approval inbox explanation for pam_import import.",
+  },
+  "approvals.design.action.reassign": { defaultMessage: "Reassign ownership of {resource}", description: "Approval inbox title for pam_account reassign." },
+  "approvals.design.consequence.reassign": {
+    defaultMessage: "The named replacement owner can take responsibility for this privileged account.",
+    description: "Approval inbox explanation for pam_account reassign.",
+  },
+  "approvals.design.action.rotateDisable": {
+    defaultMessage: "Rotate and disable {resource}",
+    description: "Approval inbox title for pam_account rotate_disable.",
+  },
+  "approvals.design.consequence.rotateDisable": {
+    defaultMessage: "The account credential can be replaced and the account disabled. Services that still use it may stop working.",
+    description: "Approval inbox explanation for pam_account rotate_disable.",
+  },
+  "approvals.design.action.applySshTrustRollout": {
+    defaultMessage: "Apply SSH trust changes for {resource}",
+    description: "Approval inbox title for ssh_trust_rollout apply.",
+  },
+  "approvals.design.consequence.applySshTrustRollout": {
+    defaultMessage: "The reviewed SSH trust configuration can be deployed to the selected systems. Check which systems and authorities will change.",
+    description: "Approval inbox explanation for ssh_trust_rollout apply.",
+  },
+  "approvals.design.action.applySecretScopedSync": {
+    defaultMessage: "Apply the secret sync plan for {resource}",
+    description: "Approval inbox title for secret_scoped_sync apply.",
+  },
+  "approvals.design.consequence.applySecretScopedSync": {
+    defaultMessage: "The reviewed secret versions can be synchronized to the listed destinations. Verify the scope and destination before approving.",
+    description: "Approval inbox explanation for secret_scoped_sync apply.",
+  },
+  "approvals.design.action.adopt": { defaultMessage: "Adopt SSH revocations for {resource}", description: "Approval inbox title for ssh_krl_adoption adopt." },
+  "approvals.design.consequence.adopt": {
+    defaultMessage: "The listed SSH revocations become permanent when the reviewed list is adopted.",
+    description: "Approval inbox explanation for ssh_krl_adoption adopt.",
+  },
+  "approvals.design.action.release": {
+    defaultMessage: "Release the delivery hold for {resource}",
+    description: "Approval inbox title for uncertain_delivery release.",
+  },
+  "approvals.design.consequence.release": {
+    defaultMessage: "The external result is unknown. Releasing the hold permits tenant operations to proceed while that uncertainty remains.",
+    description: "Approval inbox explanation for uncertain_delivery release.",
+  },
+  "approvals.design.action.approve": {
+    defaultMessage: "Allow approval of AD CS request {resource}",
+    description: "Approval inbox title for adcs_request approve.",
+  },
+  "approvals.design.consequence.approve": {
+    defaultMessage: "The operator can approve this pending request at Active Directory Certificate Services. Check the request and certificate template.",
+    description: "Approval inbox explanation for adcs_request approve.",
+  },
+  "approvals.design.action.deny": { defaultMessage: "Allow denial of AD CS request {resource}", description: "Approval inbox title for adcs_request deny." },
+  "approvals.design.consequence.deny": {
+    defaultMessage: "The operator can deny this pending certificate request at Active Directory Certificate Services.",
+    description: "Approval inbox explanation for adcs_request deny.",
+  },
+  "approvals.design.action.checkInMdmDevice": {
+    defaultMessage: "Request a device check-in for {resource}",
+    description: "Approval inbox title for mdm_device check_in.",
+  },
+  "approvals.design.consequence.checkInMdmDevice": {
+    defaultMessage: "The device can be asked to contact its management service and fetch its assigned certificate profiles.",
+    description: "Approval inbox explanation for mdm_device check_in.",
+  },
+  "approvals.design.action.checkInMdmCheckInWave": {
+    defaultMessage: "Request a device check-in wave for {resource}",
+    description: "Approval inbox title for mdm_check_in_wave check_in.",
+  },
+  "approvals.design.consequence.checkInMdmCheckInWave": {
+    defaultMessage: "The selected devices can be asked to fetch updated certificate profiles. Check the number and scope of the affected devices.",
+    description: "Approval inbox explanation for mdm_check_in_wave check_in.",
+  },
+  "approvals.design.action.startMigrationRun": { defaultMessage: "Start migration {resource}", description: "Approval inbox title for migration_run start." },
+  "approvals.design.consequence.startMigrationRun": {
+    defaultMessage: "The reviewed migration can begin. Check which credentials and systems are in scope.",
+    description: "Approval inbox explanation for migration_run start.",
+  },
+  "approvals.design.action.startPqcMigrationRun": {
+    defaultMessage: "Start post-quantum migration {resource}",
+    description: "Approval inbox title for pqc_migration_run start.",
+  },
+  "approvals.design.consequence.startPqcMigrationRun": {
+    defaultMessage: "The reviewed cryptography migration can begin. Check the target algorithms and affected systems.",
+    description: "Approval inbox explanation for pqc_migration_run start.",
+  },
+  "approvals.design.action.promote": { defaultMessage: "Promote the secret for {resource}", description: "Approval inbox title for secret_promotion promote." },
+  "approvals.design.consequence.promote": {
+    defaultMessage: "The reviewed secret version can be promoted to the target environment. Check its destination and intended consumers.",
+    description: "Approval inbox explanation for secret_promotion promote.",
+  },
+  "approvals.design.action.unsupported": {
+    defaultMessage: "Review unfamiliar action {action} for {resource}",
+    description: "Approval inbox title for fallback unsupported.",
+  },
+  "approvals.design.consequence.unsupported": {
+    defaultMessage: "This console cannot explain the requested change. Update the console before approving it.",
+    description: "Approval inbox explanation for fallback unsupported.",
+  },
   "approvals.design.action.issue": { defaultMessage: "Issue a credential for {resource}", description: "Human-readable generic issue action." },
   "approvals.design.action.create": { defaultMessage: "Create {resource}", description: "Human-readable generic create action." },
   "approvals.design.action.rotate": { defaultMessage: "Rotate {resource}", description: "Human-readable generic rotate action." },

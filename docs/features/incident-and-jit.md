@@ -306,9 +306,23 @@ of standing database or shell access. A requester sends the exact target, role, 
 attestation proof, TTL, and SSH public key when applicable to
 `POST /api/v1/access/session-requests`, with a UUID `request_id` and an
 `Idempotency-Key`. The response returns the immutable `approval_request_id` and
-`intent_digest`, but no credential. Distinct custodians find it through
-`GET /api/v1/approval-requests` and approve that digest with
-`POST /api/v1/approval-requests/{id}/approvals`; the requester cannot approve it.
+`intent_digest`, but no credential. Each independent reviewer opens
+**Approvals** and selects **Review request**. For a PAM activation, look for
+**Allow temporary access to** followed by the target and role. Check the
+requester, reason, duration, destination evidence and request ID. Select
+**Approve request** only if the details match. The requester cannot approve
+their own activation. Each reviewer records one decision. The requester
+still needs to activate the approved session.
+
+An older console can encounter a new operation it cannot explain. It shows
+the action and resource and disables approval for that row. Update the console
+to match the server before reviewing the change. Other reviews remain usable.
+
+API clients list pending decisions through `GET /api/v1/approval-requests`
+and submit the exact digest to `POST /api/v1/approval-requests/{id}/approvals`.
+The OpenAPI schema for `PendingApprovalRequest` lists supported actions per
+resource under `x-trstctl-approval-actions`. The same verb can have a different
+effect on different resources. Check the pair before displaying a decision.
 The original requester can read the current non-secret count and status at
 `GET /api/v1/access/session-requests/{approval_request_id}` with `access:write`.
 Other requesters receive 404, even in the same tenant. The console refreshes this

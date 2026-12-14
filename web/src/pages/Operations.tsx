@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, XCircle } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Num } from "@/components/typography";
+import { approvalActionText } from "@/lib/approvalActions";
 import { approvalRequestsQueryKey, approvalRows, type ApprovalQueueRow } from "@/lib/approvalQueue";
 import { api, ApiError, type BulkheadStats, type ConnectorDelivery, type PendingApprovalRequest, type RenewalSLO, type RotationRun } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
@@ -138,6 +139,7 @@ export function Operations() {
   );
 
   async function approve(row: Extract<OperationRow, { type: "approval" }>) {
+    if (!approvalActionText(row.approval)) return;
     setBusyKey(row.id);
     setNotice(null);
     setError(null);
@@ -438,11 +440,20 @@ function OperationWorkList({
                   <StatusBadge value={row.statusKey} label={humanStatus(row)} tone={statusTone(row.statusKey)} />
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{operationSummary(row)}</p>
+                {row.type === "approval" && !approvalActionText(row.approval) ? (
+                  <p className="mt-1 text-sm text-muted-foreground">{translateNow("approvals.design.consequence.unsupported")}</p>
+                ) : null}
                 <p className="mt-1 text-caption text-muted-foreground">{translateNow("operations.list.updated", { date: formatDateTime(row.updatedAt) })}</p>
               </div>
               {row.type === "approval" ? (
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" variant="outline" disabled={busyKey === row.id} onClick={() => onApprove(row)}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyKey === row.id || !approvalActionText(row.approval)}
+                    onClick={() => onApprove(row)}
+                  >
                     {translateNow("source.approve.value1.for.value2.f59c2fc633", {
                       value1: row.approval.action,
                       value2: row.approval.resource_name || row.approval.resource_id,

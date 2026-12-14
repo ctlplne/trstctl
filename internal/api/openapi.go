@@ -126,6 +126,8 @@ type Schema struct {
 	Maximum     int64              `json:"maximum,omitempty"`
 	// AdditionalProperties types free-key maps (e.g. principal -> scopes).
 	AdditionalProperties *Schema `json:"additionalProperties,omitempty"`
+	// ApprovalActions preserves the valid pairs behind two separate string enums.
+	ApprovalActions map[string][]string `json:"x-trstctl-approval-actions,omitempty"`
 }
 
 func ref(name string) *Schema { return &Schema{Ref: "#/components/schemas/" + name} }
@@ -1315,12 +1317,7 @@ func componentSchemas() map[string]*Schema {
 	}, "total_matched", "total_revoked", "total_skipped", "total_failed", "items", "runs", "sessions")
 
 	operationApprovalStatuses := []string{"pending", "approved", "denied", "expired", "superseded", "consumed"}
-	operationApprovalResourceKinds := []string{"identity", "secret", "managed_key", "code_signing", "ephemeral", "cloud_machine", "pam_service_reconcile"}
-	operationApprovalActions := []string{
-		"issue", "create", "rotate", "revoke", "sign", "recover", "delete", "undelete",
-		"managedkey:rotate", "managedkey:revoke", "managedkey:zeroize", "revoke_key", "tighten_policy", "replace_key", "reconcile",
-		"csr", "attach_certificate", "detach_certificate",
-	}
+	operationApprovalResourceKinds, operationApprovalActions, byKind := approvalOperationEnums()
 	approvalReq := object(map[string]*Schema{
 		"action":          {Type: "string", Enum: identityApprovalActions},
 		"request_id":      uuid(),
@@ -1345,6 +1342,7 @@ func componentSchemas() map[string]*Schema {
 		"status":             {Type: "string", Enum: operationApprovalStatuses},
 		"created_at":         timestamp(), "expires_at": timestamp(),
 	}, "id", "intent_digest", "resource_id", "resource_name", "resource_kind", "action", "requester", "target_version", "evidence_refs", "approval_count", "required_approvals", "status", "created_at", "expires_at")
+	approvalRequestRecord.ApprovalActions = byKind
 	approvalRequestList := object(map[string]*Schema{
 		"items":       {Type: "array", Items: ref("PendingApprovalRequest")},
 		"next_cursor": str(),

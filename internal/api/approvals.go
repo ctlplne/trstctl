@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -498,76 +499,66 @@ func (a *API) checkApprovalSelfDecision(r *http.Request, record ApprovalRequestR
 	return nil
 }
 
+// The served queue and its API contract share this list. A resource may have
+// different reviewers for different operations (for example code signing).
+// Always check the exact resource/action pair, never the two enums separately.
+var approvalOperations = [...]struct {
+	kind       string
+	permission authz.Permission
+	actions    []string
+}{
+	{"identity", authz.CertsIssue, []string{"issue", "rotate", "revoke", "sign"}},
+	{"ca_authority", authz.CertsIssue, []string{"issue"}},
+	{"ephemeral", authz.CertsIssue, []string{"issue"}},
+	{"code_signing", authz.CertsIssue, []string{"sign"}},
+	// C0374: changes to the key's certificate belong to key reviewers.
+	{"code_signing", authz.KeysApprove, []string{"csr", "attach_certificate", "detach_certificate"}},
+	{"ssh_trust_rollout", authz.CertsIssue, []string{"apply"}},
+	// C0463: adopting a revocation is permanent.
+	{"ssh_krl_adoption", authz.SSHKRLAdopt, []string{"adopt"}},
+	// Only a tenant administrator may release an uncertain delivery.
+	{projections.UncertainDeliveryApprovalKind, authz.Wildcard, []string{projections.UncertainDeliveryApprovalAction}},
+	{"adcs_request", authz.CertsIssue, []string{"approve", "deny"}},
+	{"mdm_device", authz.CertsIssue, []string{"check_in"}},
+	{"mdm_check_in_wave", authz.CertsIssue, []string{"check_in"}},
+	{"migration_run", authz.CertsIssue, []string{"start"}},
+	{"pqc_migration_run", authz.CertsIssue, []string{"start"}},
+	{"secret", authz.SecretsWrite, []string{"create", "rotate", "recover", "delete", "undelete"}},
+	{secretPromotionApprovalKind, authz.SecretsWrite, []string{"promote"}},
+	{scopedSyncApprovalKind, authz.SecretsWrite, []string{"apply"}},
+	{"managed_key", authz.KeysApprove, []string{ManagedKeyActionRotate, ManagedKeyActionRevoke, ManagedKeyActionZeroize}},
+	{"cloud_machine", authz.AccessApprove, []string{"revoke_key", "tighten_policy", "replace_key"}},
+	{"pam", authz.AccessApprove, []string{"activate"}},
+	{projections.ServiceReconcileApprovalKind, authz.AccessApprove, []string{"reconcile"}},
+	{"pam_command", authz.AccessApprove, []string{"execute"}},
+	{"pam_checkout", authz.AccessApprove, []string{"reveal"}},
+	{"pam_import", authz.AccessApprove, []string{"import"}},
+	{"pam_account", authz.AccessApprove, []string{"reassign", "rotate_disable"}},
+}
+
 func approvalRecordPermission(resourceKind, action string) (authz.Permission, bool) {
-	switch resourceKind {
-	case "identity":
-		return authz.CertsIssue, action == "issue" || action == "rotate" || action == "revoke" || action == "sign"
-	case "ca_authority":
-		return authz.CertsIssue, action == "issue"
-	case "ephemeral":
-		return authz.CertsIssue, action == "issue"
-	case "code_signing":
-		// C0374: a key's certificate request, chain attach and chain removal
-		// are reviewed by those who may approve key operations.
-		if action == "csr" || action == "attach_certificate" || action == "detach_certificate" {
-			return authz.KeysApprove, true
+	for _, op := range approvalOperations {
+		if op.kind == resourceKind && slices.Contains(op.actions, action) {
+			return op.permission, true
 		}
-		return authz.CertsIssue, action == "sign"
-	case "ssh_trust_rollout":
-		return authz.CertsIssue, action == "apply"
-	case "ssh_krl_adoption":
-		// C0463: adopted revocations are permanent; only those who may adopt
-		// may approve another's adoption.
-		return authz.SSHKRLAdopt, action == "adopt"
-	case projections.UncertainDeliveryApprovalKind:
-		// Releasing a delivery whose outcome is unknown lets the tenant be
-		// suspended, erased or restored over work the remote system may have
-		// done; only a tenant administrator reviews it.
-		return authz.Wildcard, action == projections.UncertainDeliveryApprovalAction
-	case "adcs_request":
-		// N1: a decision on a pending AD CS request is reviewed by those who may issue.
-		return authz.CertsIssue, action == "approve" || action == "deny"
-	case "mdm_device", "mdm_check_in_wave":
-		// N9: a device check-in at the MDM fetches certificate profiles; it is
-		// reviewed by those who may issue. N9-L2: so is a wave of them.
-		return authz.CertsIssue, action == "check_in"
-	case "migration_run", "pqc_migration_run":
-		return authz.CertsIssue, action == "start"
-	case "secret":
-		return authz.SecretsWrite, action == "create" || action == "rotate" || action == "recover" || action == "delete" || action == "undelete"
-	case secretPromotionApprovalKind:
-		// A236-L1: a promotion into a restricted environment is reviewed by
-		// those who write secrets there.
-		return authz.SecretsWrite, action == "promote"
-	case scopedSyncApprovalKind:
-		// A237-L1: an approved scoped sync's plan is reviewed by those who
-		// write secrets.
-		return authz.SecretsWrite, action == "apply"
-	case "managed_key":
-		return authz.KeysApprove, action == ManagedKeyActionRotate || action == ManagedKeyActionRevoke || action == ManagedKeyActionZeroize
-	case "cloud_machine":
-		return authz.AccessApprove, action == "revoke_key" || action == "tighten_policy" || action == "replace_key"
-	case "pam":
-		return authz.AccessApprove, action == "activate"
-	case projections.ServiceReconcileApprovalKind:
-		return authz.AccessApprove, action == "reconcile"
-	case "pam_command":
-		return authz.AccessApprove, action == "execute"
-	case "pam_checkout":
-		// A261: revealing a vaulted account's credential is reviewed by those
-		// who approve privileged access.
-		return authz.AccessApprove, action == "reveal"
-	case "pam_import":
-		// A260: importing discovered privileged accounts into a folder is
-		// reviewed by those who approve privileged access.
-		return authz.AccessApprove, action == "import"
-	case "pam_account":
-		// A276: reassigning a flagged brokered account's owner, or rotating
-		// and disabling it, is reviewed by those who approve privileged access.
-		return authz.AccessApprove, action == "reassign" || action == "rotate_disable"
-	default:
-		return "", false
 	}
+	return "", false
+}
+
+func approvalOperationEnums() (kinds, actions []string, byKind map[string][]string) {
+	byKind = make(map[string][]string)
+	for _, op := range approvalOperations {
+		if _, ok := byKind[op.kind]; !ok {
+			kinds = append(kinds, op.kind)
+		}
+		byKind[op.kind] = append(byKind[op.kind], op.actions...)
+		for _, action := range op.actions {
+			if !slices.Contains(actions, action) {
+				actions = append(actions, action)
+			}
+		}
+	}
+	return kinds, actions, byKind
 }
 
 func encodeApprovalRequestCursor(record ApprovalRequestRecord) string {

@@ -459,6 +459,46 @@ describe("dedicated approvals inbox", () => {
     await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c"));
   });
 
+  it("reviews a pending PAM activation and submits the exact request and digest", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["access:approve"], subject: "reviewer", tenant_id: "t1" });
+    apiMock.approvalRequests.mockResolvedValue([
+      {
+        ...approvalRequest(),
+        resource_kind: "pam",
+        resource_id: "pam:lab-session",
+        resource_name: "postgres/lab:reader",
+        action: "activate",
+        reason: "Inspect the reporting replica",
+        from_state: "attested",
+        to_state: "active",
+        evidence_refs: ["pam-ttl-seconds:900", "pam-subject:lab-operator"],
+      },
+    ]);
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    expect(await screen.findByRole("heading", { name: "Allow temporary access to postgres/lab:reader" })).toBeInTheDocument();
+    await user.click(screen.getByTestId("page-depth-operate").querySelector("button")!);
+    const dialog = screen.getByRole("dialog", { name: "Review request" });
+    expect(within(dialog).getByText(/requester can activate/i)).toBeInTheDocument();
+    expect(within(dialog).getByText("pam-ttl-seconds:900")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("Inspect the reporting replica").length).toBeGreaterThan(0);
+    await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
+    await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c"));
+    expect(apiMock.approveIdentityAction).not.toHaveBeenCalled();
+  });
+
+  it("keeps a future operation visible without offering an uninformed approval", async () => {
+    apiMock.approvalRequests.mockResolvedValue([{ ...approvalRequest(), resource_kind: "future", action: "future_change" }]);
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    expect(await screen.findByRole("heading", { name: /future_change.*jit-db/ })).toBeInTheDocument();
+    await user.click(screen.getByTestId("page-depth-operate").querySelector("button")!);
+    const dialog = screen.getByRole("dialog", { name: "Review request" });
+    expect(within(dialog).getByText(/update the console/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
+  });
+
   it("AUD-77 approves a genuine served request by immutable request id and digest", async () => {
     apiMock.identities.mockResolvedValue([]);
     apiMock.approvalRequests.mockResolvedValue([approvalRequest()]);

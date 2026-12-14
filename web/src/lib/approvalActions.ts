@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+import type { MessageKey } from "@/i18n/messages";
+import type { ApprovalActionKind, ApprovalQueueRow } from "@/lib/approvalQueue";
+
+type ApprovalText = readonly [summary: MessageKey, consequence: MessageKey];
+type Operation = Pick<ApprovalQueueRow, "resource_kind" | "action">;
+type ByResource = Partial<Record<Operation["resource_kind"], ApprovalText>>;
+
+// A verb alone is ambiguous. Applying an SSH rollout and applying a secret
+// sync require different explanations. Cover every generated action at build
+// time and handle a newer server at runtime without guessing its meaning.
+const descriptions: Record<ApprovalActionKind, ByResource> = {
+  issue: {
+    identity: ["approvals.design.action.issue", "approvals.design.consequence.issue"],
+    ca_authority: ["approvals.design.action.issue", "approvals.design.consequence.issue"],
+    ephemeral: ["approvals.design.action.issue", "approvals.design.consequence.issue"],
+  },
+  create: {
+    secret: ["approvals.design.action.create", "approvals.design.consequence.create"],
+  },
+  rotate: {
+    identity: ["approvals.design.action.rotate", "approvals.design.consequence.rotate"],
+    secret: ["approvals.design.action.rotate", "approvals.design.consequence.rotate"],
+  },
+  "managedkey:rotate": {
+    managed_key: ["approvals.design.action.rotate", "approvals.design.consequence.rotate"],
+  },
+  revoke: {
+    identity: ["approvals.design.action.revoke", "approvals.design.consequence.revoke"],
+  },
+  "managedkey:revoke": {
+    managed_key: ["approvals.design.action.revoke", "approvals.design.consequence.revoke"],
+  },
+  sign: {
+    identity: ["approvals.design.action.sign", "approvals.design.consequence.sign"],
+    code_signing: ["approvals.design.action.sign", "approvals.design.consequence.sign"],
+  },
+  recover: {
+    secret: ["approvals.design.action.recover", "approvals.design.consequence.recover"],
+  },
+  delete: {
+    secret: ["approvals.design.action.delete", "approvals.design.consequence.delete"],
+  },
+  undelete: {
+    secret: ["approvals.design.action.undelete", "approvals.design.consequence.undelete"],
+  },
+  "managedkey:zeroize": {
+    managed_key: ["caHierarchy.custody.actions.zeroize.label", "approvals.design.consequence.managedKeyDelete"],
+  },
+  reconcile: {
+    pam_service_reconcile: ["admin.access.rotation.approveSummary", "admin.access.rotation.reconcileHelp"],
+  },
+  replace_key: {
+    cloud_machine: ["discovery.machine.approveReplace", "discovery.machine.replacementHelp"],
+  },
+  revoke_key: {
+    cloud_machine: ["discovery.machine.approveRevoke", "discovery.machine.effectHelp"],
+  },
+  tighten_policy: {
+    cloud_machine: ["discovery.machine.approveTighten", "discovery.machine.effectHelp"],
+  },
+  csr: {
+    code_signing: ["approvals.design.action.codeSigningCSR", "approvals.design.consequence.codeSigningCSR"],
+  },
+  attach_certificate: {
+    code_signing: ["approvals.design.action.codeSigningAttach", "approvals.design.consequence.codeSigningAttach"],
+  },
+  detach_certificate: {
+    code_signing: ["approvals.design.action.codeSigningDetach", "approvals.design.consequence.codeSigningDetach"],
+  },
+  activate: {
+    pam: ["approvals.design.action.activate", "approvals.design.consequence.activate"],
+  },
+  execute: {
+    pam_command: ["approvals.design.action.execute", "approvals.design.consequence.execute"],
+  },
+  reveal: {
+    pam_checkout: ["approvals.design.action.reveal", "approvals.design.consequence.reveal"],
+  },
+  import: {
+    pam_import: ["approvals.design.action.import", "approvals.design.consequence.import"],
+  },
+  reassign: {
+    pam_account: ["approvals.design.action.reassign", "approvals.design.consequence.reassign"],
+  },
+  rotate_disable: {
+    pam_account: ["approvals.design.action.rotateDisable", "approvals.design.consequence.rotateDisable"],
+  },
+  apply: {
+    ssh_trust_rollout: ["approvals.design.action.applySshTrustRollout", "approvals.design.consequence.applySshTrustRollout"],
+    secret_scoped_sync: ["approvals.design.action.applySecretScopedSync", "approvals.design.consequence.applySecretScopedSync"],
+  },
+  adopt: {
+    ssh_krl_adoption: ["approvals.design.action.adopt", "approvals.design.consequence.adopt"],
+  },
+  release: {
+    uncertain_delivery: ["approvals.design.action.release", "approvals.design.consequence.release"],
+  },
+  approve: {
+    adcs_request: ["approvals.design.action.approve", "approvals.design.consequence.approve"],
+  },
+  deny: {
+    adcs_request: ["approvals.design.action.deny", "approvals.design.consequence.deny"],
+  },
+  check_in: {
+    mdm_device: ["approvals.design.action.checkInMdmDevice", "approvals.design.consequence.checkInMdmDevice"],
+    mdm_check_in_wave: ["approvals.design.action.checkInMdmCheckInWave", "approvals.design.consequence.checkInMdmCheckInWave"],
+  },
+  start: {
+    migration_run: ["approvals.design.action.startMigrationRun", "approvals.design.consequence.startMigrationRun"],
+    pqc_migration_run: ["approvals.design.action.startPqcMigrationRun", "approvals.design.consequence.startPqcMigrationRun"],
+  },
+  promote: {
+    secret_promotion: ["approvals.design.action.promote", "approvals.design.consequence.promote"],
+  },
+};
+
+export function approvalActionText({ resource_kind: kind, action }: Operation): ApprovalText | undefined {
+  if (!Object.prototype.hasOwnProperty.call(descriptions, action)) return undefined;
+  const byResource = descriptions[action];
+  return Object.prototype.hasOwnProperty.call(byResource, kind) ? byResource[kind] : undefined;
+}

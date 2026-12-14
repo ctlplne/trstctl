@@ -10105,23 +10105,37 @@
           "action": {
             "enum": [
               "issue",
-              "create",
               "rotate",
               "revoke",
               "sign",
+              "csr",
+              "attach_certificate",
+              "detach_certificate",
+              "apply",
+              "adopt",
+              "release",
+              "approve",
+              "deny",
+              "check_in",
+              "start",
+              "create",
               "recover",
               "delete",
               "undelete",
+              "promote",
               "managedkey:rotate",
               "managedkey:revoke",
               "managedkey:zeroize",
               "revoke_key",
               "tighten_policy",
               "replace_key",
+              "activate",
               "reconcile",
-              "csr",
-              "attach_certificate",
-              "detach_certificate"
+              "execute",
+              "reveal",
+              "import",
+              "reassign",
+              "rotate_disable"
             ],
             "type": "string"
           },
@@ -10177,23 +10191,37 @@
           "action": {
             "enum": [
               "issue",
-              "create",
               "rotate",
               "revoke",
               "sign",
+              "csr",
+              "attach_certificate",
+              "detach_certificate",
+              "apply",
+              "adopt",
+              "release",
+              "approve",
+              "deny",
+              "check_in",
+              "start",
+              "create",
               "recover",
               "delete",
               "undelete",
+              "promote",
               "managedkey:rotate",
               "managedkey:revoke",
               "managedkey:zeroize",
               "revoke_key",
               "tighten_policy",
               "replace_key",
+              "activate",
               "reconcile",
-              "csr",
-              "attach_certificate",
-              "detach_certificate"
+              "execute",
+              "reveal",
+              "import",
+              "reassign",
+              "rotate_disable"
             ],
             "type": "string"
           },
@@ -52533,23 +52561,37 @@
           "action": {
             "enum": [
               "issue",
-              "create",
               "rotate",
               "revoke",
               "sign",
+              "csr",
+              "attach_certificate",
+              "detach_certificate",
+              "apply",
+              "adopt",
+              "release",
+              "approve",
+              "deny",
+              "check_in",
+              "start",
+              "create",
               "recover",
               "delete",
               "undelete",
+              "promote",
               "managedkey:rotate",
               "managedkey:revoke",
               "managedkey:zeroize",
               "revoke_key",
               "tighten_policy",
               "replace_key",
+              "activate",
               "reconcile",
-              "csr",
-              "attach_certificate",
-              "detach_certificate"
+              "execute",
+              "reveal",
+              "import",
+              "reassign",
+              "rotate_disable"
             ],
             "type": "string"
           },
@@ -52595,12 +52637,28 @@
           "resource_kind": {
             "enum": [
               "identity",
-              "secret",
-              "managed_key",
-              "code_signing",
+              "ca_authority",
               "ephemeral",
+              "code_signing",
+              "ssh_trust_rollout",
+              "ssh_krl_adoption",
+              "uncertain_delivery",
+              "adcs_request",
+              "mdm_device",
+              "mdm_check_in_wave",
+              "migration_run",
+              "pqc_migration_run",
+              "secret",
+              "secret_promotion",
+              "secret_scoped_sync",
+              "managed_key",
               "cloud_machine",
-              "pam_service_reconcile"
+              "pam",
+              "pam_service_reconcile",
+              "pam_command",
+              "pam_checkout",
+              "pam_import",
+              "pam_account"
             ],
             "type": "string"
           },
@@ -52641,7 +52699,94 @@
           "created_at",
           "expires_at"
         ],
-        "type": "object"
+        "type": "object",
+        "x-trstctl-approval-actions": {
+          "adcs_request": [
+            "approve",
+            "deny"
+          ],
+          "ca_authority": [
+            "issue"
+          ],
+          "cloud_machine": [
+            "revoke_key",
+            "tighten_policy",
+            "replace_key"
+          ],
+          "code_signing": [
+            "sign",
+            "csr",
+            "attach_certificate",
+            "detach_certificate"
+          ],
+          "ephemeral": [
+            "issue"
+          ],
+          "identity": [
+            "issue",
+            "rotate",
+            "revoke",
+            "sign"
+          ],
+          "managed_key": [
+            "managedkey:rotate",
+            "managedkey:revoke",
+            "managedkey:zeroize"
+          ],
+          "mdm_check_in_wave": [
+            "check_in"
+          ],
+          "mdm_device": [
+            "check_in"
+          ],
+          "migration_run": [
+            "start"
+          ],
+          "pam": [
+            "activate"
+          ],
+          "pam_account": [
+            "reassign",
+            "rotate_disable"
+          ],
+          "pam_checkout": [
+            "reveal"
+          ],
+          "pam_command": [
+            "execute"
+          ],
+          "pam_import": [
+            "import"
+          ],
+          "pam_service_reconcile": [
+            "reconcile"
+          ],
+          "pqc_migration_run": [
+            "start"
+          ],
+          "secret": [
+            "create",
+            "rotate",
+            "recover",
+            "delete",
+            "undelete"
+          ],
+          "secret_promotion": [
+            "promote"
+          ],
+          "secret_scoped_sync": [
+            "apply"
+          ],
+          "ssh_krl_adoption": [
+            "adopt"
+          ],
+          "ssh_trust_rollout": [
+            "apply"
+          ],
+          "uncertain_delivery": [
+            "release"
+          ]
+        }
       },
       "PlatformAirGap": {
         "properties": {

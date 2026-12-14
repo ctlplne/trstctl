@@ -13,7 +13,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Eyebrow, Num } from "@/components/typography";
 import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
-import type { MessageKey } from "@/i18n/messages";
+import { approvalActionText } from "@/lib/approvalActions";
 import {
   ApiError,
   UnauthorizedError,
@@ -239,6 +239,7 @@ export function Approvals() {
 
   const approve = useCallback(
     async (row: ApprovalQueueRow, singleOperator = false) => {
+      if (!approvalActionText(row)) return;
       if (row.resource_kind === "pam_service_reconcile" && (reconcileUnavailable || selectedRequest?.id !== row.id)) return;
       const key = rowKey(row);
       setBusyKey(key);
@@ -793,7 +794,7 @@ export function Approvals() {
                 <Button
                   type="button"
                   disabled={
-                    Boolean(cloudReviewUnavailable || reconcileUnavailable) ||
+                    Boolean(cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest)) ||
                     busyKey === rowKey(selectedRequest) ||
                     requesterMatchesPrincipal(selectedRequest, user)
                   }
@@ -805,7 +806,7 @@ export function Approvals() {
                 {singleOperatorOn && requesterMatchesPrincipal(selectedRequest, user) ? (
                   <SingleOperatorApproveAction
                     busy={busyKey === rowKey(selectedRequest)}
-                    disabled={Boolean(cloudReviewUnavailable || reconcileUnavailable)}
+                    disabled={Boolean(cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest))}
                     onConfirm={() => approve(selectedRequest, true)}
                   />
                 ) : null}
@@ -1013,7 +1014,7 @@ function GenericRequestSummary({ row, detailed = false }: { row: ApprovalQueueRo
       </div>
       <dl className="grid gap-3 sm:grid-cols-3">
         <ReviewFact label={t("approvals.design.why")} value={row.reason || t("approvals.design.noReason")} />
-        <ReviewFact label={t("approvals.design.consequence")} value={t(consequenceKey(row.action))} />
+        <ReviewFact label={t("approvals.design.consequence")} value={t(approvalActionText(row)?.[1] ?? "approvals.design.consequence.unsupported")} />
         <ReviewFact label={t("approvals.design.requester")} value={row.requester} />
       </dl>
       {!detailed ? <p className="text-caption text-muted-foreground">{t("approvals.design.expiresOn", { date: formatDate(row.expires_at) })}</p> : null}
@@ -1061,85 +1062,10 @@ function ReviewFact({ label, value, mono = false, className = "" }: { label: str
 
 function actionSummary(row: ApprovalQueueRow): string {
   const resource = row.resource_name || row.resource_id;
-  const key = actionSummaryKey(row.action);
+  const text = approvalActionText(row);
+  if (!text) return translateNow("approvals.design.action.unsupported", { action: row.action, resource });
+  const [key] = text;
   return key === "caHierarchy.custody.actions.zeroize.label" ? translateNow(key, { keyId: resource }) : translateNow(key, { resource });
-}
-
-function actionSummaryKey(action: ApprovalQueueRow["action"]): MessageKey {
-  switch (action) {
-    case "reconcile":
-      return "admin.access.rotation.approveSummary";
-    case "replace_key":
-      return "discovery.machine.approveReplace";
-    case "revoke_key":
-      return "discovery.machine.approveRevoke";
-    case "tighten_policy":
-      return "discovery.machine.approveTighten";
-    case "issue":
-      return "approvals.design.action.issue";
-    case "create":
-      return "approvals.design.action.create";
-    case "rotate":
-    case "managedkey:rotate":
-      return "approvals.design.action.rotate";
-    case "revoke":
-    case "managedkey:revoke":
-      return "approvals.design.action.revoke";
-    case "sign":
-      return "approvals.design.action.sign";
-    case "recover":
-      return "approvals.design.action.recover";
-    case "delete":
-      return "approvals.design.action.delete";
-    case "undelete":
-      return "approvals.design.action.undelete";
-    case "managedkey:zeroize":
-      return "caHierarchy.custody.actions.zeroize.label";
-    case "csr":
-      return "approvals.design.action.codeSigningCSR";
-    case "attach_certificate":
-      return "approvals.design.action.codeSigningAttach";
-    case "detach_certificate":
-      return "approvals.design.action.codeSigningDetach";
-  }
-}
-
-function consequenceKey(action: ApprovalQueueRow["action"]): MessageKey {
-  switch (action) {
-    case "reconcile":
-      return "admin.access.rotation.reconcileHelp";
-    case "replace_key":
-      return "discovery.machine.replacementHelp";
-    case "revoke_key":
-    case "tighten_policy":
-      return "discovery.machine.effectHelp";
-    case "issue":
-      return "approvals.design.consequence.issue";
-    case "create":
-      return "approvals.design.consequence.create";
-    case "rotate":
-    case "managedkey:rotate":
-      return "approvals.design.consequence.rotate";
-    case "revoke":
-    case "managedkey:revoke":
-      return "approvals.design.consequence.revoke";
-    case "sign":
-      return "approvals.design.consequence.sign";
-    case "recover":
-      return "approvals.design.consequence.recover";
-    case "delete":
-      return "approvals.design.consequence.delete";
-    case "undelete":
-      return "approvals.design.consequence.undelete";
-    case "managedkey:zeroize":
-      return "approvals.design.consequence.managedKeyDelete";
-    case "csr":
-      return "approvals.design.consequence.codeSigningCSR";
-    case "attach_certificate":
-      return "approvals.design.consequence.codeSigningAttach";
-    case "detach_certificate":
-      return "approvals.design.consequence.codeSigningDetach";
-  }
 }
 
 function rowKey(row: ApprovalQueueRow): string {
