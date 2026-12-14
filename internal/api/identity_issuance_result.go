@@ -60,7 +60,7 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 	if cert := result.Certificate; cert != nil {
 		chain, _, err := retainedPublicCertificate(cert)
 		if err != nil {
-			a.writeError(w, errStatus(http.StatusConflict, err.Error()))
+			a.writeError(w, errStatusFrom(http.StatusConflict, err))
 			return
 		}
 		metadata := toCertificateResponse(*cert)
