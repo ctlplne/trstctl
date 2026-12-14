@@ -165,6 +165,12 @@ func TestServedACMEStockCertbotGetsAnADCSCertificateThroughTrstctl(t *testing.T)
 		}
 		t.Skip("certbot not on PATH; set TRSTCTL_REQUIRE_CERTBOT=1 in CI to make the stock ACME client mandatory")
 	}
+	t.Run("client_publishes", func(t *testing.T) { runADCSCertbot(t, certbot, false) })
+	t.Run("scoped_server_publication", func(t *testing.T) { runADCSCertbot(t, certbot, true) })
+}
+
+func runADCSCertbot(t *testing.T, certbot string, managed bool) {
+	t.Helper()
 	standIn, certsrv := newADCSCertsrvStandIn(t)
 	upstreams := adcsUpstreamConfig(t, certsrv.URL)
 
@@ -182,9 +188,20 @@ func TestServedACMEStockCertbotGetsAnADCSCertificateThroughTrstctl(t *testing.T)
 	const dnsWebhookToken = "certbot-a159-webhook-token" // #nosec G101 -- fabricated test-only webhook credential (CWE-798)
 	dns := newServedDNSWebhookFixture(t, dnsWebhookToken)
 	validators := acmesrv.Validators{DNS01: acmesrv.DNS01Validator{Resolver: servedCertbotDNSResolver{recordsPath: recordsPath}}}
-	h := newServedHarness(t,
-		config.Protocols{ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}},
+	protocols := config.Protocols{ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}}
+	var bindingArgs []string
+	if managed {
+		// Only this case grants trstctl permission to publish for this name.
+		const keyID = "adcs-dns-publisher"
+		key := bytes.Repeat([]byte{0x61}, 32)
+		protocols.ACMEEAB = config.ACMEExternalAccountBinding{Required: true, Keys: []config.ACMEExternalAccountBindingKey{{
+			KeyID: keyID, HMACKey: key, AllowedIdentifiers: []string{domain},
+		}}}
+		bindingArgs = []string{"--eab-kid", keyID, "--eab-hmac-key", base64.RawURLEncoding.EncodeToString(key)}
+	}
+	h := newServedHarness(t, protocols,
 		withSecretsEnabled(t, nil),
+		withDNS01LoopbackEgress, // This fixture publishes to its own local DNS webhook.
 		func(d *Deps) {
 			d.ACMEValidators = &validators
 			d.ExternalCAs = upstreams
@@ -212,18 +229,23 @@ func TestServedACMEStockCertbotGetsAnADCSCertificateThroughTrstctl(t *testing.T)
 	env := append(os.Environ(), "REQUESTS_CA_BUNDLE="+caFile, "SSL_CERT_FILE="+caFile,
 		"TRSTCTL_CERTBOT_RECORDS="+recordsPath, "TRSTCTL_CERTBOT_HOOK_LOG="+hookLogPath)
 	issueLogPath := filepath.Join(dir, "certbot-issue.log")
-	servedRunExternalClient(t, certbot, []string{
+	servedRunExternalClient(t, certbot, append([]string{
 		"certonly", "--manual", "--preferred-challenges", "dns",
 		"--manual-auth-hook", authHook, "--manual-cleanup-hook", cleanupHook,
 		"--agree-tos", "--email", "acme-adcs@example.com", "--no-eff-email",
 		"--cert-name", certName, "-d", domain,
 		"--server", ts.URL + "/directory", "--config-dir", configDir, "--work-dir", workDir, "--logs-dir", logsDir,
 		"--non-interactive",
-	}, env, issueLogPath)
+	}, bindingArgs...), env, issueLogPath)
 
 	liveDir := filepath.Join(configDir, "live", certName)
 	certPath := filepath.Join(liveDir, "cert.pem")
 	servedAssertCertbotIssuedDomain(t, certPath, domain)
+	if managed {
+		servedAssertCertbotDNSProofAUD73(t, dns, recordsPath, hookLogPath, domain, 1)
+	} else {
+		dns.assertNeverRequested(t, acmesrv.DNS01RecordName(domain))
+	}
 	leafDER := servedReadPEMCert(t, certPath)
 	if err := crypto.VerifyLeafSignedByCA(leafDER, standIn.caDER); err != nil {
 		t.Fatalf("certbot's certificate was not issued by AD CS: %v", err)
@@ -244,7 +266,11 @@ func TestServedACMEStockCertbotGetsAnADCSCertificateThroughTrstctl(t *testing.T)
 	if !h.hasEvent(t, "certificate.recorded") {
 		t.Fatal("the AD CS certificate was not recorded in inventory")
 	}
-	servedArchiveConformanceTranscripts(t, "served-acme-certbot-adcs", caFile, issueLogPath, certPath)
+	transcript := "served-acme-certbot-adcs"
+	if managed {
+		transcript += "-managed"
+	}
+	servedArchiveConformanceTranscripts(t, transcript, caFile, issueLogPath, certPath)
 }
 
 // adcsUpstreamConfig is the adcs external CA in front of the stand-in.

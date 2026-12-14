@@ -3207,6 +3207,7 @@ jobs:
           command -v certbot
           mkdir -p "${TRSTCTL_INTEROP_TRANSCRIPT_DIR}"
           go test ./internal/server -run 'TestServedACMECertbotManualDNSIssueRenewRevoke' -count=1 -v
+          go test ./internal/server -run '^TestServedACMEStockCertbotGetsAnADCSCertificateThroughTrstctl$' -count=1 -v
 
       - name: Upload ACME certbot conformance transcripts
         if: always()

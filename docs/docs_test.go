@@ -3347,6 +3347,26 @@ func TestACMEAndARICoreInteropEvidenceStaysRequired(t *testing.T) {
 		t.Error("INTEROP-101: internal/server must keep the served certbot issue/renew/revoke proof")
 	}
 
+	const adcsClient = "TestServedACMEStockCertbotGetsAnADCSCertificateThroughTrstctl"
+	if !anyTestDeclaresUnder(t, "../internal/server", adcsClient) {
+		t.Error("the stock Certbot test must still check the certificate from the selected AD CS stand-in")
+	}
+	stockJob := readCIWorkflow(t).Jobs["acme-stock-client-conformance"]
+	adcsRequired := false
+	for _, step := range stockJob.Steps {
+		if step.Env["TRSTCTL_REQUIRE_CERTBOT"] != "1" || step.If != "" {
+			continue
+		}
+		for _, line := range strings.Split(step.Run, "\n") {
+			if strings.TrimSpace(line) == "go test ./internal/server -run '^"+adcsClient+"$' -count=1 -v" {
+				adcsRequired = true
+			}
+		}
+	}
+	if !adcsRequired {
+		t.Error("run the AD CS stand-in test in the job that installs and requires Certbot")
+	}
+
 	branchProtection := read(t, "branch-protection.md")
 	for _, want := range []string{
 		"acme conformance (Pebble differential)",
