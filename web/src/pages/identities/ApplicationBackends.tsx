@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
+import { backendLabels as label, backendReviewLabel, liveBackendReview, observationLifetime } from "@/lib/backendReview";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -7,21 +9,6 @@ import { newIdempotencyKey } from "@/lib/apiTransport";
 
 type Target = Awaited<ReturnType<typeof api.connectorTargets>>["items"][number];
 type Props = { view: IdentityApplicationView; refresh: () => void };
-
-const label = {
-  verified: "identities.backends.success",
-  previous: "identities.backends.previous",
-  missing: "identities.backends.waiting",
-  stale: "identities.backends.stale",
-  unreachable: "identities.backends.unreachable",
-  different: "identities.backends.different",
-  unconfirmed: "identities.backends.proof",
-  superseded: "identities.backends.superseded",
-  address_changed: "identities.backends.wrongAddress",
-  revision_changed: "identities.backends.changed",
-  invalid: "identities.backends.invalid",
-  conflict: "identities.backends.conflict",
-} as const;
 
 function address(target: Target) {
   const raw = target.config.verify_address;
@@ -154,29 +141,48 @@ function Membership({ view, refresh }: Props) {
 
 export function ApplicationBackends({ view, refresh }: Props) {
   const { t, formatDateTime } = useTranslation();
-  const verification = view.backend_verification;
-  if (!verification && !view.can_review_backends) return null;
-  const status =
-    verification?.state === "verified"
-      ? t("identities.backends.verified")
-      : verification?.state === "rolled_back"
-        ? t("identities.backends.rollback")
-        : verification?.state === "open"
-          ? verification.direction === "rollback"
-            ? t("identities.backends.rollbackOpen")
-            : t("identities.backends.open")
-          : t("identities.backends.incomplete");
+  const { hash } = useLocation();
+  const section = useRef<HTMLElement>(null);
+  const visible = !!(view.backend_verification || view.can_review_backends || hash === "#backend-verification");
+  // The target arrives asynchronously inside the identity drawer.
+  useEffect(() => {
+    if (visible && hash === "#backend-verification") section.current?.focus();
+  }, [hash, visible, view.identity.id]);
+  // The detailed view can stay mounted through a missed poll. Schedule
+  // only the next expiry, never another read or a second polling loop.
+  const [now, setNow] = useState(Date.now);
+  const check = view.backend_verification;
+  useEffect(() => {
+    if (!check) return;
+    const deadline = Math.min(
+      ...check.backends
+        .filter((b) => b.state === "verified")
+        .map((b) => Date.parse(b.checked_at ?? "") + observationLifetime)
+        .filter((at) => at > Math.max(now, Date.parse(check.as_of))),
+    );
+    if (!Number.isFinite(deadline)) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(observationLifetime, Math.max(0, deadline - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [check, now]);
+  if (!visible) return null;
+  const verification = check && liveBackendReview(check, now);
   return (
-    <section aria-label={t("identities.backends.heading")} className="mt-4 space-y-2 rounded-md border border-border p-4">
+    <section
+      ref={section}
+      id="backend-verification"
+      tabIndex={-1}
+      aria-label={t("identities.backends.heading")}
+      className="mt-4 space-y-2 rounded-md border border-border p-4"
+    >
       <h4 className="font-semibold">{t("identities.backends.heading")}</h4>
       <p className="text-xs text-muted-foreground">{t("identities.backends.scope")}</p>
       {!verification ? (
-        <p>{t("identities.backends.needsReview")}</p>
+        <p>{t(view.can_review_backends ? "identities.backends.needsReview" : "identities.backends.incomplete")}</p>
       ) : (
         <>
           <div role="status" className="flex flex-wrap justify-between gap-2">
             <strong>{t("identities.backends.count", { verified: String(verification.verified), expected: String(verification.expected) })}</strong>
-            <span>{status}</span>
+            <span>{t(backendReviewLabel(verification))}</span>
           </div>
           <div>
             {t("identities.backends.desired")}

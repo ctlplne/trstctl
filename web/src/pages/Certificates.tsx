@@ -52,6 +52,7 @@ import {
 } from "@/lib/certificatePresentation";
 import type { MessageKey } from "@/i18n/messages";
 import { ReadinessPanel, ValidityReadinessPanel, DeploymentReceipts, RenewalHistory, AssuranceRecordPanel } from "@/components/certs";
+import { backendReviewPath } from "@/lib/backendReview";
 import { LifecycleCockpit } from "@/components/certs/LifecycleCockpit";
 import type { GridViewPrimitive } from "@/lib/gridViews";
 import { revocationReasons } from "@/lib/revocation";
@@ -571,6 +572,7 @@ function CertificateWorkspace() {
     { enabled: inspectionOpen, retry: false, gcTime: 0 },
   );
   const detail = inspection.data;
+  const detailBackendPath = detail && backendReviewPath(user, detail);
   const detailError = inspection.errorValue ? noticeForError(inspection.errorValue, "read certificate detail") : null;
   const [showIngest, setShowIngest] = useState(false);
   const [ingestStep, setIngestStep] = useState(0);
@@ -1751,6 +1753,11 @@ function CertificateWorkspace() {
                   })()}
                 </dt>
                 <dd>
+                  {detailBackendPath && (
+                    <Link to={detailBackendPath} className="text-sm font-semibold text-brand-accent hover:underline">
+                      {t("identities.backends.heading")}
+                    </Link>
+                  )}
                   <RenewalHistory
                     runs={rotationRuns.filter((r) => r.predecessor_fingerprint === detail.fingerprint || r.successor_fingerprint === detail.fingerprint)}
                     externalController={Boolean(detail.kubernetes_provenance?.length)}

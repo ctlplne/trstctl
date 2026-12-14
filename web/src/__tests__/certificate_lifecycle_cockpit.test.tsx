@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import * as auth from "@/auth/AuthProvider";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { axe } from "vitest-axe";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -344,6 +345,35 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(timeline).getByText("restore selected predecessor")).toBeInTheDocument();
     expect(within(timeline).queryByText("newer-only rollback")).not.toBeInTheDocument();
     expect(within(timeline).queryByText("no connector delivery receipt yet")).not.toBeInTheDocument();
+  });
+
+  it("links to the exact backend review even outside the expiry queue", async () => {
+    const certificate = {
+      id: "long-lived",
+      tenant_id: "tenant-1",
+      subject: "CN=jobs.example.test",
+      owner_id: "team-platform",
+      fingerprint: "jobs-leaf",
+      status: "active",
+      not_after: "2027-08-30T12:00:00Z",
+      identity_ids: ["jobs"],
+    };
+    apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
+    apiMock.getCertificate.mockResolvedValue(certificate);
+    apiMock.identities.mockResolvedValue([{ id: "jobs", kind: "x509_certificate", name: "jobs.example.test", owner_id: "team-platform", status: "deployed" }]);
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi
+      .spyOn(auth, "useAuth")
+      .mockReturnValue({ ...state, user: { tenant_id: "tenant-1", subject: "operator", permissions: ["certs:read", "identities:read", "connectors:read"] } });
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "View" }));
+      const drawer = within(await screen.findByRole("dialog", { name: "Certificate details" }));
+      expect(await drawer.findByRole("link", { name: "Backend verification" })).toHaveAttribute("href", "/identities?identity=jobs#backend-verification");
+      expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toBeInTheDocument();
+    } finally {
+      session.mockRestore();
+    }
   });
 
   it("routes a newly issued certificate to its exact identity and exposes revocation without offering renewal", async () => {

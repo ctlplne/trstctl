@@ -674,6 +674,22 @@ least two hours old cannot satisfy the review. Duplicate receipts for the
 same backend count once. Rollback requires fresh readings of the predecessor
 after the recorded restore. A later mismatch reopens the comparison.
 
+In **Certificates**, the action queue distinguishes a completed rotation
+from a verified rollout. For a rotated certificate linked to one identity,
+open **Backend verification** to see the reviewed servers. The same link
+appears in the active certificate’s details under renewal history, including
+certificates outside the action queue. If two of three
+have switched, the row shows the first outstanding server, the last reading
+when available and the reason the change remains open. Check all members
+before closing the change. A verified rollback means the previous certificate
+is serving again.
+
+The queue checks completed rotations for up to ten visible rows at a time.
+It refreshes the saved evidence every 30 seconds while visible. Refreshing
+the display does not itself contact the servers. A missing review, a
+different active certificate or insufficient read access cannot confirm
+that rollout.
+
 After a completed delivery on the configured route, the next scheduled
 check asks an enrolled network relay to compare each reviewed listener
 with the delivered certificate. The default interval is one hour. On

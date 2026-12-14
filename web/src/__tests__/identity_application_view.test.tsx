@@ -133,6 +133,7 @@ describe("certificate application view (A244)", () => {
         state: id === "c" ? "previous" : "verified",
         checked_at: "2030-01-01T00:29:00Z",
         agent: "relay",
+        evidence_digest: "d".repeat(64),
         observed_fingerprint: id === "c" ? old : current,
         next_action: id === "c" ? "Check the listener reload." : undefined,
       })),

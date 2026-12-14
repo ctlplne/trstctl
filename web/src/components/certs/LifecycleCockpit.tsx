@@ -1,3 +1,7 @@
+import { useAuth } from "@/auth/AuthProvider";
+import { useApiQuery } from "@/lib/query";
+import { api } from "@/lib/api";
+import { backendLabels, backendReviewPath, backendReviewLabel, liveBackendReview } from "@/lib/backendReview";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, BellRing, CheckCircle2 } from "lucide-react";
@@ -47,14 +51,14 @@ export interface LifecycleCockpitProps {
   routingPolicies: Evidence<NotificationRoutingPolicy>;
 }
 
-type AutomationState = "failed" | "delayed" | "running" | "verified" | "managed-unverified" | "external-controller" | "manual" | "unknown";
+type AutomationState = "failed" | "delayed" | "running" | "rotated" | "managed-unverified" | "external-controller" | "manual" | "unknown";
 
 type ActionRow = {
   certificate: Certificate;
   commonName: string;
   environment: string;
   deadline: string;
-  automation: AutomationState;
+  rotation?: RotationRun;
   automationLabel: string;
   ownerLabel: string;
   ownerGap: boolean;
@@ -159,7 +163,15 @@ function automationState(
     if (Number.isFinite(lastUpdate) && now - lastUpdate > 30 * 60_000) return "delayed";
     return "running";
   }
-  if (run?.status === "succeeded" && run.successor_fingerprint === certificate.fingerprint) return "verified";
+  if (
+    run?.status === "succeeded" &&
+    identity &&
+    run.identity_id === identity.id &&
+    run.tenant_id === certificate.tenant_id &&
+    (!identity.tenant_id || identity.tenant_id === run.tenant_id) &&
+    run.successor_fingerprint === certificate.fingerprint
+  )
+    return "rotated";
   if (identity) return "managed-unverified";
   if (certificate.identity_ids?.length) return "unknown";
   if (certificate.kubernetes_provenance?.length) return "external-controller";
@@ -229,7 +241,7 @@ function outcomeData(
   }));
 }
 
-/** This cockpit composes tenant-scoped read models. It never calls an API,
+/** This cockpit composes tenant-scoped read models. It never
  * guesses that a provider delivery reached a human, or treats a configured
  * job as proof that renewal and deployment actually succeeded. */
 export function LifecycleCockpit(props: LifecycleCockpitProps) {
@@ -349,8 +361,9 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
         commonName: certificate.subject.trim() ? commonName(certificate.subject) : certificateDisplayName(certificate),
         environment: environmentFor(certificate, owner),
         deadline,
-        automation,
-        automationLabel: t(`certificateCockpit.automation.${automation}` as MessageKey),
+        rotation: automation === "rotated" && !deploymentFailure ? run : undefined,
+        automationLabel:
+          automation === "rotated" ? t("certificateCockpit.automation.managed-unverified") : t(`certificateCockpit.automation.${automation}` as MessageKey),
         ownerLabel: !hasOwner
           ? t("certificateCockpit.owner.missing")
           : owner
@@ -579,7 +592,9 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                   </th>
                   <td className="px-3 py-3">{row.environment}</td>
                   <td className="px-3 py-3 whitespace-nowrap">{row.deadline}</td>
-                  <td className="px-3 py-3 whitespace-nowrap">{row.automationLabel}</td>
+                  <td className="px-3 py-3">
+                    {row.rotation ? <RotationEvidence rotation={row.rotation} certificate={row.certificate} now={now} /> : row.automationLabel}
+                  </td>
                   <td className="px-3 py-3">{row.ownerLabel}</td>
                   <td className="max-w-sm px-3 py-3 text-muted-foreground">{row.reason}</td>
                   <td className="px-4 py-3 whitespace-nowrap">
@@ -681,5 +696,74 @@ function DataTable({ children, headings, label }: { children: ReactNode; heading
       </thead>
       <tbody>{children}</tbody>
     </table>
+  );
+}
+
+// A successful rotation records what was issued. Only observations from
+// the currently reviewed targets can say which leaf reached every listener.
+// Read only visible rotations (at most ten) with an unambiguous binding.
+function RotationEvidence({ certificate, rotation, now }: { certificate: Certificate; rotation: RotationRun; now: number }) {
+  const { t, formatDateTime } = useTranslation();
+  const { user } = useAuth();
+  const id = rotation.identity_id;
+  const reviewPath = backendReviewPath(user, certificate);
+  const result = useApiQuery(
+    [
+      "certificate-queue-review",
+      user?.tenant_id,
+      user?.subject,
+      user?.permissions,
+      id,
+      rotation.id,
+      rotation.updated_at,
+      certificate.id,
+      certificate.fingerprint,
+    ],
+    async () => {
+      const view = await api.identityApplication(id);
+      const check = view.backend_verification;
+      if (
+        view.identity.id !== id ||
+        view.identity.kind !== "x509_certificate" ||
+        (view.identity.tenant_id && view.identity.tenant_id !== certificate.tenant_id) ||
+        view.certificate?.id !== certificate.id ||
+        view.certificate.status !== "active" ||
+        view.certificate.fingerprint !== certificate.fingerprint ||
+        !check ||
+        check.fingerprint !== (check.direction === "rollback" ? rotation.predecessor_fingerprint : certificate.fingerprint)
+      )
+        return null;
+      return check;
+    },
+    { enabled: !!reviewPath, retry: false, gcTime: 0, live: { intervalMs: 30_000 } },
+  );
+  if (!reviewPath || result.loading || result.errorValue) return t("certificateCockpit.automation.unknown");
+  const check = result.data && liveBackendReview(result.data, now);
+  const behind = check?.backends.find((b) => b.state !== "verified");
+  return (
+    <div className="min-w-36 max-w-60 space-y-1">
+      {!check || check.state === "unknown" ? (
+        <div>{t("identities.backends.incomplete")}</div>
+      ) : (
+        <>
+          <div>{t(check.state === "verified" ? "certificateCockpit.automation.verified" : backendReviewLabel(check))}</div>
+          <div>{t("identities.backends.count", { verified: String(check.verified), expected: String(check.expected) })}</div>
+          {behind && (
+            <div className="break-words text-xs text-muted-foreground">
+              <strong>{behind.name || behind.target_id}</strong>
+              <div>{t(backendLabels[behind.state as keyof typeof backendLabels] ?? "identities.backends.unknown")}</div>
+              {behind.checked_at && Number.isFinite(Date.parse(behind.checked_at)) && (
+                <div>
+                  {t("identities.backends.checked", { time: formatDateTime(behind.checked_at), agent: behind.agent || t("identities.backends.unknown") })}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      <Link to={reviewPath} className="text-sm font-semibold text-brand-accent hover:underline">
+        {t("identities.backends.heading")}
+      </Link>
+    </div>
   );
 }
