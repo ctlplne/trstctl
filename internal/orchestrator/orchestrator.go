@@ -799,6 +799,17 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 			if err != nil {
 				return err
 			}
+			// Resolve a prepared deployment against the current target before
+			// appending its durable intent. Deletion takes this same row lock.
+			// Replay of an existing event follows the reconciliation path.
+			if hasSideEffect && !sideEffectCompleted && sideEffectDest == "connector.deploy" {
+				lane := ConnectorDeployEffectLane(identityID, outboxPayload)
+				if id, bound := strings.CutPrefix(lane, store.ConnectorTargetLanePrefix); bound {
+					if err := o.store.LockTargetBindingTx(ctx, tx, tenantID, id); err != nil {
+						return fmt.Errorf("orchestrator: confirm deployment target: %w", err)
+					}
+				}
+			}
 			if option.selectedRenewal != nil {
 				if err := o.store.ValidateSelectedRenewalTx(ctx, tx, tenantID, locked, *option.selectedRenewal); err != nil {
 					return err

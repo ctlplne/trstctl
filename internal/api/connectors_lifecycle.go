@@ -686,10 +686,14 @@ func (a *API) deleteConnectorTarget(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	id := r.PathValue("id")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
-		if _, err := a.store.GetDeploymentTarget(ctx, tenantID, id); err != nil {
+		target, err := a.store.GetDeploymentTarget(ctx, tenantID, id)
+		if err != nil {
 			return 0, nil, err
 		}
-		if err := a.orch.DeleteDeploymentTarget(ctx, tenantID, id); err != nil {
+		if err := a.orch.DeleteDeploymentTarget(ctx, tenantID, target.ID); err != nil {
+			if errors.Is(err, orchestrator.ErrTargetCallInProgress) || errors.Is(err, orchestrator.ErrTargetCleanupPending) {
+				return 0, nil, errWithStatus(http.StatusConflict, err)
+			}
 			return 0, nil, err
 		}
 		return http.StatusNoContent, nil, nil

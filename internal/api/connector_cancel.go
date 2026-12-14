@@ -50,9 +50,8 @@ func (a *API) cancelConnectorTargetWork(w http.ResponseWriter, r *http.Request) 
 		if a.orch == nil {
 			return 0, nil, errors.New("connector orchestrator is unavailable")
 		}
-		target, err := a.store.GetDeploymentTarget(ctx, tenantID, targetID)
-		if err != nil {
-			return 0, nil, err
+		if !validUUIDText(targetID) {
+			return 0, nil, errStatus(http.StatusNotFound, "deployment target not found")
 		}
 		if strings.TrimSpace(req.IdentityID) != "" {
 			if _, err := a.store.GetIdentity(ctx, tenantID, req.IdentityID); err != nil {
@@ -61,14 +60,14 @@ func (a *API) cancelConnectorTargetWork(w http.ResponseWriter, r *http.Request) 
 		}
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 		cancelled, err := a.orch.CancelConnectorTargetWork(ctx, tenantID, orchestrator.CancelConnectorWorkRequest{
-			TargetID: target.ID, IdentityID: strings.TrimSpace(req.IdentityID),
+			TargetID: targetID, IdentityID: strings.TrimSpace(req.IdentityID),
 			Reason: strings.TrimSpace(req.Reason), RequestedBy: principal.Subject,
 		})
 		if err != nil {
 			return 0, nil, err
 		}
 		out := connectorWorkCancellationResponse{
-			TargetID: target.ID, Withdrawn: []int64{}, Recalled: []int64{}, Executing: []int64{},
+			TargetID: cancelled.TargetID, Withdrawn: []int64{}, Recalled: []int64{}, Executing: []int64{},
 			Receipts: []connectorDeliveryResponse{},
 		}
 		out.Withdrawn = append(out.Withdrawn, maskOutboxIDs(tenantID, cancelled.Withdrawn)...)

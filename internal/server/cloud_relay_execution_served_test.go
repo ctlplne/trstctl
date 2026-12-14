@@ -19,14 +19,14 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 )
 
-// A59: with a network relay enrolled, a GCP Certificate Manager deploy is
-// relay work. The control plane refuses to execute it, the relay claims it over
-// the agent channel, redeems the bearer-token reference and the issued
-// credential for one attempt, drives the real connector against the
-// Certificate Manager double, and its signed report becomes the delivery
-// receipt. A rollback follows the same path: the relay redeems only the bearer
-// token, re-points the map entry, and the receipt reads rolled_back.
-func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T) {
+type queuedCloudDelivery struct {
+	harness                                                   *roleHarness
+	provider                                                  *gcpcmtest.Server
+	token, targetID, identityID, secretName, certID, mapEntry string
+}
+
+func queueCloudDelivery(t *testing.T) queuedCloudDelivery {
+	t.Helper()
 	const (
 		gcpToken   = "a59-gcp-bearer-token" // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		secretName = "connectors/gcp/a59"   // #nosec G101 -- a secret-store NAME the target references, not a credential value (CWE-798)
@@ -130,6 +130,64 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 		t.Fatalf("the control plane executed a cloud deploy while a relay is enrolled (create=%d patch=%d)", provider.CreateCalls(), provider.PatchCalls())
 	}
 
+	return queuedCloudDelivery{harness: h, provider: provider, token: tok,
+		targetID: target.ID, identityID: ident.ID, secretName: secretName, certID: certID, mapEntry: mapEntry}
+}
+
+// Start with an issued certificate and a sealed deployment awaiting the relay.
+// Deletion must close that exact command before the provider sees it.
+func TestServedDeleteCancelsUnclaimedCloudDeployment(t *testing.T) {
+	setup := queueCloudDelivery(t)
+	h, provider := setup.harness, setup.provider
+	ctx := t.Context()
+	path := "/api/v1/connectors/targets/" + setup.targetID
+	for range 2 {
+		status, _ := secretsReqKey(t, h.servedHarness, http.MethodDelete, path, setup.token, "remove-cloud-delivery", nil)
+		if status != http.StatusNoContent {
+			t.Fatalf("remove target returned HTTP %d", status)
+		}
+	}
+	if err := h.srv.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// RunOnce counts successful work. An obsolete claim that later fails
+	// would also count as zero, so check the queue itself first.
+	claims, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{"connector.deploy"}, Limit: 1, LeaseSeconds: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims.Jobs) != 0 {
+		t.Errorf("relay claimed %d jobs after target removal", len(claims.Jobs))
+	}
+	ch := &servedHostRelayChannel{client: h.client, identity: h.identity}
+	n, err := relay.RunOnce(ctx, ch, provider.Client(), 1, 120)
+	if err != nil || n != 0 || provider.CreateCalls() != 0 || provider.PatchCalls() != 0 || len(provider.MapEntry(setup.mapEntry)) != 0 {
+		t.Fatalf("removed target reached relay or provider: executions=%d create=%d patch=%d err=%v", n, provider.CreateCalls(), provider.PatchCalls(), err)
+	}
+	history := connectorDeliveriesForIdentity(t, h.servedHarness, setup.token, setup.identityID)
+	if len(history.Items) != 1 {
+		t.Fatalf("delivery receipts=%d, want one cancellation", len(history.Items))
+	}
+	row := history.Items[0]
+	if row.Status != "cancelled" || row.IdentityID != setup.identityID || row.Target != setup.certID || row.Destination != "connector.deploy" || row.Fingerprint == "" || !strings.Contains(row.Reason, "target deleted") {
+		t.Fatalf("cancellation history lost its binding: status=%s target=%s reason=%s", row.Status, row.Target, row.Reason)
+	}
+}
+
+// A59: with a network relay enrolled, a GCP Certificate Manager deploy is
+// relay work. The control plane refuses to execute it, the relay claims it over
+// the agent channel, redeems the bearer-token reference and the issued
+// credential for one attempt, drives the real connector against the
+// Certificate Manager double, and its signed report becomes the delivery
+// receipt. A rollback follows the same path: the relay redeems only the bearer
+// token, re-points the map entry, and the receipt reads rolled_back.
+func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T) {
+
+	setup := queueCloudDelivery(t)
+	ctx := t.Context()
+	h, provider, tok := setup.harness, setup.provider, setup.token
+	secretName, certID, mapEntry := setup.secretName, setup.certID, setup.mapEntry
+
 	// The relay claims, redeems and executes the deploy.
 	runRelayJob := func(kind string) (int64, int) {
 		t.Helper()
@@ -182,7 +240,7 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 		return job.JobID, job.Attempt
 	}
 	runRelayJob("connector.deploy")
-	first := connectorDeliveriesForIdentity(t, h.servedHarness, tok, ident.ID)
+	first := connectorDeliveriesForIdentity(t, h.servedHarness, tok, setup.identityID)
 	if len(first.Items) != 1 || first.Items[0].Status != "delivered" || first.Items[0].Fingerprint == "" {
 		t.Fatalf("delivery after the relay deploy = %+v raw=%s", first.Items, first.Raw)
 	}
@@ -204,7 +262,7 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 		t.Fatalf("drain renewal: %v", err)
 	}
 	runRelayJob("connector.deploy")
-	afterRenew := connectorDeliveriesForIdentity(t, h.servedHarness, tok, ident.ID)
+	afterRenew := connectorDeliveriesForIdentity(t, h.servedHarness, tok, setup.identityID)
 	if len(afterRenew.Items) != 2 {
 		t.Fatalf("deliveries after renewal = %d (%s)", len(afterRenew.Items), afterRenew.Raw)
 	}
@@ -215,8 +273,8 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 	// Rollback: queued for the relay, refused by the control plane, executed
 	// by the relay without a key.
 	keysBefore := provider.UploadedKeys()
-	status, body = secretsReq(t, h.servedHarness, http.MethodPost, "/api/v1/connectors/targets/"+target.ID+"/rollback", tok, map[string]any{
-		"identity_id": ident.ID, "reason": "a59 relay rollback drill",
+	status, body := secretsReq(t, h.servedHarness, http.MethodPost, "/api/v1/connectors/targets/"+setup.targetID+"/rollback", tok, map[string]any{
+		"identity_id": setup.identityID, "reason": "a59 relay rollback drill",
 	})
 	if status != http.StatusOK || !jsonContains(t, body, "rollback_queued_for_agent_execution") || !jsonContains(t, body, "network-relay execution") {
 		t.Fatalf("rollback request: status %d body %s", status, body)
@@ -234,7 +292,7 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 	if provider.UploadedKeys() != keysBefore {
 		t.Fatal("the relay rollback uploaded a private key")
 	}
-	afterRollback := connectorDeliveriesForIdentity(t, h.servedHarness, tok, ident.ID)
+	afterRollback := connectorDeliveriesForIdentity(t, h.servedHarness, tok, setup.identityID)
 	found := false
 	for _, item := range afterRollback.Items {
 		if item.Destination == "connector.rollback" && item.Status == "rolled_back" {

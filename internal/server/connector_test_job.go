@@ -95,6 +95,9 @@ func (s *Server) connectorTestEnqueuer(claimable map[string]bool) func(context.C
 		}
 
 		if err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			if err := s.store.LockTargetBindingTx(ctx, tx, tenantID, target.ID); err != nil {
+				return fmt.Errorf("server: confirm preview target: %w", err)
+			}
 			_, err := s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 				TenantID:          tenantID,
 				Destination:       "connector.test",

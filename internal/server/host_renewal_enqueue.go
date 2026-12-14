@@ -227,6 +227,11 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 	// queue a second job for the same identity, or two agents each generate a
 	// key and one of the two certificates becomes an orphan nothing serves.
 	return d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		// Keep deletion ordered with this insert even though renewals
+		// use the identity lane and can be prepared outside this transaction.
+		if err := d.store.LockTargetBindingTx(ctx, tx, tenantID, target.ID); err != nil {
+			return fmt.Errorf("server: confirm host renewal target: %w", err)
+		}
 		// A36 heal: say which renewals for this target have ended, so its
 		// agent can wipe a key an ended job left unsigned instead of refusing
 		// every later renewal as another job's.

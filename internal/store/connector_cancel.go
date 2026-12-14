@@ -14,10 +14,9 @@ import (
 
 // Cancelling queued or running connector work (A48).
 //
-// Every deploy, rollback, host renewal and containment for one deployment
-// target shares that target's effect lane, so "everything in flight for this
-// target" is one lane query. A row is in one of three states and the honest
-// answer differs for each:
+// Deployment and rollback use the target lane. A preview has its own
+// lane and a host renewal can be ordered by identity. Find those commands
+// by their exact target as well. A row is in one of three states:
 //
 //   - withdrawn: nobody holds it. It stops being claimable and never executes.
 //   - recalled: an enrolled agent holds its lease. The row is recalled the way
@@ -85,7 +84,8 @@ func (s *Store) CancelConnectorTargetWorkTx(ctx context.Context, tx pgx.Tx, tena
 		   FROM outbox
 		  WHERE tenant_id = $1
 		    AND (effect_lane = $2
-		      OR (destination = 'endpoint.renew' AND required_agent_role IN ('host', 'network')
+		      OR (destination = 'connector.test' AND effect_lane = 'connector.test:target:' || $4::text)
+              OR (destination = 'endpoint.renew' AND required_agent_role IN ('host', 'network')
 		          AND convert_from(payload, 'UTF8')::jsonb ->> 'target_id' = $4))
 		    AND status IN ('pending', 'processing')
 		    AND delivered_at IS NULL

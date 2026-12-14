@@ -1719,8 +1719,19 @@ func (o *Orchestrator) DeleteDeploymentTarget(ctx context.Context, tenantID, id 
 	if err != nil {
 		return err
 	}
-	_, err = o.emit(ctx, projections.EventDeploymentTargetDeleted, tenantID, payload)
-	return err
+	next := events.Event{Type: projections.EventDeploymentTargetDeleted, TenantID: tenantID, Data: payload}
+	metadata, err := projections.CertificateMetadataEvent(next)
+	if err != nil {
+		return err
+	}
+	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		req := CancelConnectorWorkRequest{TargetID: id, Reason: "deployment target deleted"}
+		if err := o.cancelConnectorWorkTx(ctx, tx, tenantID, req, &ConnectorWorkCancelled{}, true); err != nil {
+			return err
+		}
+		var ev events.Event
+		return o.emitPreparedTx(ctx, tx, next, metadata, &ev)
+	})
 }
 
 // BindIdentityDeploymentTarget records the route that lifecycle deployment uses

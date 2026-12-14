@@ -69,9 +69,11 @@ func (o *Orchestrator) CancelConnectorTargetWork(ctx context.Context, tenantID s
 		TargetID: strings.TrimSpace(in.TargetID), IdentityID: strings.TrimSpace(in.IdentityID),
 		Reason: strings.TrimSpace(in.Reason), RequestedBy: strings.TrimSpace(in.RequestedBy),
 	}
-	if _, err := uuid.Parse(req.TargetID); err != nil {
+	target, err := uuid.Parse(req.TargetID)
+	if err != nil {
 		return ConnectorWorkCancelled{}, errors.New("orchestrator: cancelling connector work needs an exact target id")
 	}
+	req.TargetID = target.String()
 	if req.IdentityID != "" {
 		if _, err := uuid.Parse(req.IdentityID); err != nil {
 			return ConnectorWorkCancelled{}, errors.New("orchestrator: cancelling connector work needs an exact identity id when one is named")
@@ -86,40 +88,73 @@ func (o *Orchestrator) CancelConnectorTargetWork(ctx context.Context, tenantID s
 		}
 	}
 	out := ConnectorWorkCancelled{TargetID: req.TargetID}
-	err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		var connectorName, targetName string
-		if err := tx.QueryRow(ctx,
-			`SELECT type, name FROM deployment_targets WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
-			tenantID, req.TargetID).Scan(&connectorName, &targetName); err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		cancelled, err := o.store.CancelConnectorTargetWorkTx(ctx, tx, tenantID, req.TargetID, req.IdentityID, now)
-		if err != nil {
-			return err
-		}
-		for _, c := range cancelled {
-			switch c.Disposition {
-			case store.ConnectorWorkExecuting:
-				out.Executing = append(out.Executing, c.OutboxID)
-				continue
-			case store.ConnectorWorkRecalled:
-				out.Recalled = append(out.Recalled, c.OutboxID)
-			default:
-				out.Withdrawn = append(out.Withdrawn, c.OutboxID)
-			}
-			receipt, err := o.recordCancelledReceiptTx(ctx, tx, tenantID, connectorName, targetName, req, c, now)
-			if err != nil {
-				return err
-			}
-			out.Receipts = append(out.Receipts, receipt)
-		}
-		return nil
+	err = o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		return o.cancelConnectorWorkTx(ctx, tx, tenantID, req, &out, false)
 	})
 	if err != nil {
 		return ConnectorWorkCancelled{}, fmt.Errorf("orchestrator: cancel connector work: %w", err)
 	}
 	return out, nil
+}
+
+// Keep the target available until a running external call or required
+// cleanup finishes. The operator can inspect the result before retrying.
+var (
+	ErrTargetCallInProgress = errors.New("a connector is updating this target. Wait for it to finish, verify the result and retry deletion")
+	ErrTargetCleanupPending = errors.New("this target still has containment or removal work. Resolve that work before deleting the target")
+)
+
+func (o *Orchestrator) cancelConnectorWorkTx(ctx context.Context, tx pgx.Tx, tenantID string, req CancelConnectorWorkRequest, out *ConnectorWorkCancelled, removing bool) error {
+	var connectorName, targetName string
+	err := tx.QueryRow(ctx,
+		`SELECT type, name FROM deployment_targets WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+		tenantID, req.TargetID).Scan(&connectorName, &targetName)
+	if !removing && errors.Is(err, pgx.ErrNoRows) {
+		// A previous release could delete the target without withdrawing
+		// its jobs. Read only the last recorded name and connector in
+		// this tenant. Never restore a target or load its configuration.
+		err = tx.QueryRow(ctx, `SELECT type, name FROM deployment_target_revisions
+                    WHERE tenant_id=$1 AND target_id=$2 ORDER BY created_at DESC, revision_id DESC LIMIT 1`,
+			tenantID, req.TargetID).Scan(&connectorName, &targetName)
+	}
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	cancelled, err := o.store.CancelConnectorTargetWorkTx(ctx, tx, tenantID, req.TargetID, req.IdentityID, now)
+	if err != nil {
+		return err
+	}
+	if removing {
+		// Check the whole lane before appending even the first receipt.
+		// A refusal rolls the tentative outbox changes back together.
+		for _, c := range cancelled {
+			if c.Disposition == store.ConnectorWorkExecuting {
+				return ErrTargetCallInProgress
+			}
+			switch c.Destination {
+			case DestinationEndpointContainment, DestinationEndpointPurge, DestinationConnectorTakedown:
+				return ErrTargetCleanupPending
+			}
+		}
+	}
+	for _, c := range cancelled {
+		switch c.Disposition {
+		case store.ConnectorWorkExecuting:
+			out.Executing = append(out.Executing, c.OutboxID)
+			continue
+		case store.ConnectorWorkRecalled:
+			out.Recalled = append(out.Recalled, c.OutboxID)
+		default:
+			out.Withdrawn = append(out.Withdrawn, c.OutboxID)
+		}
+		receipt, err := o.recordCancelledReceiptTx(ctx, tx, tenantID, connectorName, targetName, req, c, now)
+		if err != nil {
+			return err
+		}
+		out.Receipts = append(out.Receipts, receipt)
+	}
+	return nil
 }
 
 // recordCancelledReceiptTx appends the cancelled receipt for one row. An

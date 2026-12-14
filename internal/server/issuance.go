@@ -1449,12 +1449,18 @@ func (d *issuanceDispatcher) enqueueCredentialDeploy(ctx context.Context, tenant
 		return err
 	}
 	return d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		lane := orchestrator.ConnectorDeployEffectLane(identityID, sealedPayload)
+		if id, bound := strings.CutPrefix(lane, store.ConnectorTargetLanePrefix); bound {
+			if err := d.store.LockTargetBindingTx(ctx, tx, tenantID, id); err != nil {
+				return fmt.Errorf("server: confirm credential deployment target: %w", err)
+			}
+		}
 		_, err := d.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 			TenantID:          tenantID,
 			Destination:       "connector.deploy",
 			IdempotencyKey:    idemKey,
 			Payload:           sealedPayload,
-			EffectLane:        orchestrator.ConnectorDeployEffectLane(identityID, sealedPayload),
+			EffectLane:        lane,
 			RequiredAgentRole: requiredAgentRole,
 			RequiredAgentID:   requiredAgentID,
 		})

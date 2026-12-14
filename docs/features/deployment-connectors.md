@@ -460,7 +460,7 @@ a fresh preview. Check the fingerprint against the live endpoint before acting.
 
 **Cancel in-flight work.** `POST /api/v1/connectors/targets/{id}/cancel`
 (`trstctl-cli connector target cancel <id> <body.json>`, body `{"reason": ...,
-"identity_id": optional}`) drains the target's deploy/rollback lane and answers
+"identity_id": optional}`) covers deployment, rollback, preview and host renewal for the target. It answers
 with three honest dispositions plus a `cancelled` receipt for each stopped
 command. A command nobody holds is *withdrawn*: it stops being claimable and the
 target was not changed by it. A command an enrolled agent holds is *recalled*:
@@ -472,6 +472,27 @@ worker is executing inside a connector call right now is reported as
 *executing* and left alone, because interrupting it would leave the appliance
 half-written; cancel again once it lands, or roll back. A second cancel finds
 nothing. Cancellation never undoes an effect that already happened.
+
+**Removing a deployment target.** Before you delete a destination, decide
+whether the service should keep its current certificate. Removing a target
+leaves the files or provider configuration already installed. If the service
+needs a rollback or takedown, complete that operation and check the live
+service first.
+
+`DELETE /api/v1/connectors/targets/{id}` withdraws waiting deployments,
+rollbacks, previews and host renewals. It recalls jobs an agent already
+holds. The delivery history records each cancellation. If an agent held a
+lease, check the live service because it may have acted before the recall.
+The same request key returns the same deletion outcome.
+
+An active control-plane call or pending containment, purge or takedown
+returns HTTP 409. The target and pending work stay in place. Inspect the
+operation, verify its outcome and retry deletion after it finishes.
+
+If an older release removed a target while its jobs stayed queued, use
+the cancel command above with the original target ID and a reason. The
+server uses the tenant's saved revision to identify those jobs. It keeps
+the target deleted. Check the cancellation receipts and the actual service.
 
 **Job leases on a skewed clock (A227-L1).** An agent or relay holds a claimed job for
 the lease the server grants and extends it while the work runs. The server answers each

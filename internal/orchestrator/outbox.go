@@ -1775,7 +1775,7 @@ func (o *Outbox) CircuitStates() []CircuitSnapshot {
 
 // Pending returns the tenant's not-yet-delivered entries (pending, processing,
 // or failed), newest bookkeeping included, for observability. It is tenant-scoped
-// under RLS.
+// under RLS. Cancelled rows remain readable by ID and in delivery history.
 func (o *Outbox) Pending(ctx context.Context, tenantID string) ([]Record, error) {
 	var out []Record
 	now := o.clockNow()
@@ -1784,7 +1784,7 @@ func (o *Outbox) Pending(ctx context.Context, tenantID string) ([]Record, error)
 			`SELECT id, tenant_id::text, destination, payload, idempotency_key, status, attempts, COALESCE(last_error, ''),
 			        (status = 'processing' AND lease_until IS NOT NULL AND lease_until > $2) AS lease_held
 			   FROM outbox
-			  WHERE tenant_id = $1 AND status <> 'delivered'
+			  WHERE tenant_id = $1 AND status NOT IN ('delivered', 'cancelled')
 			  ORDER BY id`, tenantID, now)
 		if err != nil {
 			return err
