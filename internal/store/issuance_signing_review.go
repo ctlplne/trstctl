@@ -105,3 +105,31 @@ func (s *Store) CheckSigningReviewerTx(ctx context.Context, tx pgx.Tx, request O
 	}
 	return nil
 }
+
+// PreparedSigningCSRs fetches the public requests for one bounded approval
+// page. Both sides of the tenant-scoped link must agree. The caller still
+// has to verify the mint attempt and CSR against the approval's evidence.
+func (s *Store) PreparedSigningCSRs(ctx context.Context, tenantID string, identityIDs []string) (map[string]IssuanceRequest, error) {
+	if len(identityIDs) == 0 {
+		return nil, nil
+	}
+	if len(identityIDs) > 100 {
+		return nil, errors.New("store: signing review exceeds one approval page")
+	}
+	out := make(map[string]IssuanceRequest, len(identityIDs))
+	err := s.tenantQuery(ctx, tenantID, `SELECT i.id::text,r.id::text,r.csr_pem
+  FROM identities i JOIN issuance_requests r ON r.tenant_id=i.tenant_id AND r.identity_id=i.id
+    AND r.id::text=i.attributes->>'issuance_request_id'
+  WHERE i.tenant_id=$1 AND r.tenant_id=$1 AND i.id=ANY($2::uuid[]) AND r.status='approved'`, []any{tenantID, identityIDs},
+		func(rows pgx.Rows) error {
+			for rows.Next() {
+				var req IssuanceRequest
+				if err := rows.Scan(&req.IdentityID, &req.ID, &req.CSRPEM); err != nil {
+					return err
+				}
+				out[req.IdentityID] = req
+			}
+			return rows.Err()
+		})
+	return out, err
+}

@@ -191,6 +191,27 @@ test("two local people request and approve a certificate from the selected autho
     await other.getByText("Decision lifecycle and history", { exact: true }).click();
     await other.getByRole("button", { name: "Review request", exact: true }).first().click();
     const dialog = other.getByRole("dialog");
+    const review = dialog.getByRole("region", { name: "Certificate identifiers to approve" });
+    const csrDigest = createHash("sha256")
+      .update(execFileSync("openssl", ["req", "-in", csr, "-outform", "DER"]))
+      .digest("hex");
+    const publicKey = execFileSync("openssl", ["req", "-in", csr, "-noout", "-pubkey"]);
+    const keyDigest = createHash("sha256")
+      .update(execFileSync("openssl", ["pkey", "-pubin", "-outform", "DER"], { input: publicKey }))
+      .digest("hex");
+    await expect(review).toContainText(csrDigest);
+    await expect(review).toContainText(keyDigest);
+    await expect(review).toContainText("ECDSA");
+    await expect(review).toContainText("256 bits");
+    await expect(review.getByText(name, { exact: true })).toHaveCount(2);
+    await expect(review).toContainText("Requested certificate lifetime");
+    await expect(review).toContainText("30 days");
+    await expect(review).not.toContainText("Effective certificate lifetime");
+    await expect(dialog).toContainText("Request deadline");
+    const desktop = other.viewportSize();
+    await other.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+    if (desktop) await other.setViewportSize(desktop);
     await dialog.getByRole("button", { name: "Approve request", exact: true }).click();
     await expect.poll(() => other.evaluate(async (id) => (await (await fetch("/api/v1/issuance-requests/" + id)).json()).status, requestID)).toBe("approved");
     await other.goto("/approvals");

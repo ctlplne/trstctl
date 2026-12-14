@@ -350,3 +350,29 @@ func approvalAuthorizationFixtures() []ApprovalRequestRecord {
 
 var _ ApprovalRecorder = (*approvalQueueRecorder)(nil)
 var _ ApprovalRequestLister = (*approvalQueueRecorder)(nil)
+
+// A friendly label and even a shared public key cannot identify the original
+// request. Both bindings have to agree, and each must occur exactly once.
+func TestSigningReviewRequiresExactAttemptAndPublicRequest(t *testing.T) {
+	req := store.IssuanceRequest{ID: "request-a", CSRPEM: "  public request data\n"}
+	key, csr := identityTransitionAttemptDigests(orchestrator.IssuanceRequestIssueIdempotencyKey(req.ID), strings.TrimSpace(req.CSRPEM))
+	otherKey, otherCSR := identityTransitionAttemptDigests(orchestrator.IssuanceRequestIssueIdempotencyKey("request-b"), "other public request data")
+	attempt := "idempotency-key-sha256:" + key
+	digest := "csr-sha256:" + csr
+	if !matchesSigningCSR(req, []string{digest, "profile:payments", attempt}) {
+		t.Fatal("matching evidence was lost")
+	}
+	for label, refs := range map[string][]string{
+		"missing CSR":            {attempt},
+		"missing attempt":        {digest},
+		"another request":        {digest, "idempotency-key-sha256:" + otherKey},
+		"another CSR":            {attempt, "csr-sha256:" + otherCSR},
+		"repeated attempt":       {digest, attempt, attempt},
+		"repeated CSR":           {attempt, digest, digest},
+		"two different requests": {digest, attempt, "idempotency-key-sha256:" + otherKey},
+	} {
+		if matchesSigningCSR(req, refs) {
+			t.Errorf("accepted %s", label)
+		}
+	}
+}

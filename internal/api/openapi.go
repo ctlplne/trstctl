@@ -1331,8 +1331,16 @@ func componentSchemas() map[string]*Schema {
 		"approval_count": {Type: "integer"}, "required_approvals": {Type: "integer"},
 		"status": {Type: "string", Enum: operationApprovalStatuses},
 	}, "id", "intent_digest", "resource", "action", "approver", "approvals", "approval_count", "required_approvals", "status")
+	certificateSigningReview := object(map[string]*Schema{
+		"requested_ttl_seconds": {Type: "integer", Description: "Certificate lifetime requested by this signing attempt."},
+		"effective_ttl_seconds": {Type: "integer", Description: "Certificate lifetime authorized by this signing policy. The issued certificate determines actual validity."},
+		"profile":               str(), "profile_version": {Type: "integer"}, "issuer_source": str(), "issuer_id": str(),
+		"issuance_request_id": uuid(), "csr_identifiers": ref("IssuanceRequestCSRIdentifiers"),
+		"csr_supplied": {Type: "boolean", Description: "The approval includes a CSR digest. Parsed details require certificate read access and a matching prepared request."},
+	}, "requested_ttl_seconds", "effective_ttl_seconds", "csr_supplied")
 	approvalRequestRecord := object(map[string]*Schema{
-		"id": uuid(), "intent_digest": str(), "resource_id": str(), "resource_name": str(),
+		"certificate_review": ref("CertificateSigningReview"),
+		"id":                 uuid(), "intent_digest": str(), "resource_id": str(), "resource_name": str(),
 		"resource_kind": {Type: "string", Enum: operationApprovalResourceKinds},
 		"action":        {Type: "string", Enum: operationApprovalActions}, "requester": str(),
 		"from_state": str(), "to_state": str(), "target_version": str(), "reason": str(),
@@ -6875,13 +6883,15 @@ func componentSchemas() map[string]*Schema {
 		"common_name": str(), "dns_names": {Type: "array", Items: str()},
 		"ip_addresses": {Type: "array", Items: str()}, "email_addresses": {Type: "array", Items: str()},
 		"uris": {Type: "array", Items: str()}, "requested_ekus": {Type: "array", Items: str()},
-		"key_algorithm": str(), "spki_sha256": str(), "csr_sha256": str(),
+		"key_algorithm": str(), "key_bits": {Type: "integer", Description: "Public key size in bits, when known."}, "spki_sha256": str(), "csr_sha256": str(),
 	}, "common_name", "dns_names", "ip_addresses", "email_addresses", "uris", "requested_ekus", "key_algorithm", "spki_sha256", "csr_sha256")
 	issuanceRequestSchema := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
 		"requester": str(), "justification": str(), "origin": str(), "ticket_ref": str(),
-		"issuer":          ref("IssuanceRequestIssuer"),
-		"csr_identifiers": ref("IssuanceRequestCSRIdentifiers"),
+		"issuer":                ref("IssuanceRequestIssuer"),
+		"csr_identifiers":       ref("IssuanceRequestCSRIdentifiers"),
+		"csr_supplied":          {Type: "boolean"},
+		"requested_ttl_seconds": {Type: "integer", Description: "Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at."},
 		// status is an enum drawn from issuancerequest.States, the same list the
 		// server validates against — a hand-copied second enum drifts, and the
 		// one that drifts accepts a state the other rejects.
@@ -10132,6 +10142,7 @@ func componentSchemas() map[string]*Schema {
 		"BrokerAgentIdentityRevokeResult": brokerAgentIdentityRevokeResult,
 		"ApprovalRequest":                 approvalReq,
 		"Approval":                        approval,
+		"CertificateSigningReview":        certificateSigningReview,
 		"PendingApprovalRequest":          approvalRequestRecord,
 		"ApprovalRequestList":             approvalRequestList,
 		"ApprovalDecisionInput":           approvalDecisionInput,

@@ -417,6 +417,28 @@ func TestServedConfiguredDefaultProfileRequiresApprovalInStandardMode(t *testing
 		use.Issuance.ProfileSpecDigest == "" || use.Issuance.EffectiveTTLSeconds != int64((6*time.Hour)/time.Second) {
 		t.Fatalf("standard-mode configured profile binding = (%+v, %v)", use.Issuance, err)
 	}
+	read, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/approval-requests?status=pending", nil)
+	read.Header.Set("X-Tenant-ID", tenantID)
+	read.Header.Set("X-Roles", "operator")
+	read.Header.Set("X-Subject", "bob")
+	code, response := doReq(t, ts, read)
+	var approvals struct {
+		Items []struct {
+			Review struct {
+				Requested int64  `json:"requested_ttl_seconds"`
+				Effective int64  `json:"effective_ttl_seconds"`
+				Profile   string `json:"profile"`
+				Version   int    `json:"profile_version"`
+			} `json:"certificate_review"`
+		} `json:"items"`
+	}
+	if code != http.StatusOK || json.Unmarshal(response, &approvals) != nil || len(approvals.Items) != 1 {
+		t.Fatalf("missing profile review, status %d", code)
+	}
+	view := approvals.Items[0].Review
+	if view.Requested != 2592000 || view.Effective != 21600 || view.Profile != profileName || view.Version != 1 {
+		t.Errorf("profile reviewer saw the wrong lifetime or revision: %+v", view)
+	}
 	if _, err := srv.orch.RecordOperationApprovalDecision(ctx, tenantID, orchestrator.OperationApprovalDecision{
 		RequestID: request.ID, IntentDigest: request.IntentDigest,
 		Approver: "bob", Decision: store.ApprovalDecisionApprove,

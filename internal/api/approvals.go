@@ -25,23 +25,24 @@ import (
 // approval request. Inventory state never becomes a row implicitly: every item
 // came from approval.requested and is keyed by ID + IntentDigest.
 type ApprovalRequestRecord struct {
-	ID                string   `json:"id"`
-	IntentDigest      string   `json:"intent_digest"`
-	ResourceID        string   `json:"resource_id"`
-	ResourceName      string   `json:"resource_name"`
-	ResourceKind      string   `json:"resource_kind"`
-	Action            string   `json:"action"`
-	Requester         string   `json:"requester"`
-	FromState         string   `json:"from_state,omitempty"`
-	ToState           string   `json:"to_state,omitempty"`
-	TargetVersion     string   `json:"target_version"`
-	Reason            string   `json:"reason,omitempty"`
-	EvidenceRefs      []string `json:"evidence_refs"`
-	ApprovalCount     int      `json:"approval_count"`
-	RequiredApprovals int      `json:"required_approvals"`
-	Status            string   `json:"status"`
-	CreatedAt         string   `json:"created_at"`
-	ExpiresAt         string   `json:"expires_at"`
+	CertificateReview *certificateSigningReview `json:"certificate_review,omitempty"`
+	ID                string                    `json:"id"`
+	IntentDigest      string                    `json:"intent_digest"`
+	ResourceID        string                    `json:"resource_id"`
+	ResourceName      string                    `json:"resource_name"`
+	ResourceKind      string                    `json:"resource_kind"`
+	Action            string                    `json:"action"`
+	Requester         string                    `json:"requester"`
+	FromState         string                    `json:"from_state,omitempty"`
+	ToState           string                    `json:"to_state,omitempty"`
+	TargetVersion     string                    `json:"target_version"`
+	Reason            string                    `json:"reason,omitempty"`
+	EvidenceRefs      []string                  `json:"evidence_refs"`
+	ApprovalCount     int                       `json:"approval_count"`
+	RequiredApprovals int                       `json:"required_approvals"`
+	Status            string                    `json:"status"`
+	CreatedAt         string                    `json:"created_at"`
+	ExpiresAt         string                    `json:"expires_at"`
 }
 
 type ApprovalDecisionCommand struct {
@@ -194,6 +195,10 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 	next := ""
 	if len(rows) == limit && len(rows) > 0 {
 		next = encodeApprovalRequestCursor(rows[len(rows)-1])
+	}
+	if err := a.describeSigningReviews(r, principal, tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
 	}
 	a.writeJSON(w, http.StatusOK, approvalRequestList{Items: items, NextCursor: next})
 }

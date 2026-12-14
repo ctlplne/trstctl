@@ -36519,6 +36519,28 @@ export const messages = {
     defaultMessage: "Issuance requests",
     description: "I3: heading for the request queue with its real lifecycle.",
   },
+  "issuance.review.requested": { defaultMessage: "Requested certificate lifetime", description: "Validity requested before applying the signing policy." },
+  "issuance.review.effective": { defaultMessage: "Effective certificate lifetime", description: "Lifetime bound to this signing approval." },
+  "issuance.review.policy": {
+    defaultMessage: "The signing policy sets this limit. Check the issued certificate for its actual validity dates.",
+    description: "Explains the signing decision and certificate dates.",
+  },
+  "issuance.review.beforePolicy": {
+    defaultMessage: "The signing policy can shorten this lifetime.",
+    description: "Intake review before the signing decision.",
+  },
+  "issuance.review.deadline": { defaultMessage: "Request deadline", description: "Last time to act on this request." },
+  "issuance.review.original": { defaultMessage: "Original certificate request", description: "Matching approved intake request." },
+  "issuance.review.fingerprint": { defaultMessage: "Public key SHA-256", description: "Fingerprint of the requested public key." },
+  "issuance.review.incomplete": {
+    defaultMessage: "The public signing request details are unavailable. Check the original request before approving.",
+    description: "No matching readable public CSR details.",
+  },
+  "issuance.review.missingPolicy": {
+    defaultMessage: "The signing record has no verified certificate lifetime. Check the original request before approving.",
+    description: "Old or incomplete signing evidence.",
+  },
+  "issuance.review.unknown": { defaultMessage: "Unknown", description: "No confirmed duration for the approval." },
   "issuance.review.identifiers": { defaultMessage: "Certificate identifiers to approve", description: "Names and public key requested for this certificate." },
   "issuance.review.commonName": { defaultMessage: "Common name", description: "Requested certificate common name." },
   "issuance.review.dnsNames": { defaultMessage: "DNS names", description: "Requested DNS subject alternative names." },

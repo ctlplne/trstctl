@@ -326,6 +326,113 @@ describe("dedicated approvals inbox", () => {
     expect(screen.getByRole("form", { name: "Approve ephemeral credential" })).toBeInTheDocument();
   });
 
+  const identifiers = {
+    common_name: "gateway.example.test",
+    dns_names: ["api.example.test", "payments.example.test"],
+    ip_addresses: ["192.0.2.31"],
+    email_addresses: ["ra-team@example.test"],
+    uris: ["spiffe://example.test/payments"],
+    requested_ekus: ["serverAuth", "clientAuth"],
+    key_algorithm: "ECDSA",
+    key_bits: 256,
+    spki_sha256: "public-key-fingerprint",
+    csr_sha256: "request-der-fingerprint",
+  };
+  const intake = {
+    id: "request-origin",
+    tenant_id: "t1",
+    subject: "Payments gateway",
+    requester: "operator@example.test",
+    status: "requested",
+    created_at: "2026-08-30T16:00:00Z",
+    expires_at: "2026-09-06T16:00:00Z",
+    csr_supplied: true,
+    csr_identifiers: identifiers,
+    requested_ttl_seconds: 2592000,
+  };
+
+  it("shows the actual signing names, key and requested lifetime before an intake decision", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({ items: [intake], open: 1, guidance: "" });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    expect(await screen.findByRole("heading", { name: "Issue a credential for Payments gateway" })).toBeInTheDocument();
+    await user.click(screen.getByTestId("page-depth-operate").querySelector("button")!);
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    for (const fact of [
+      "gateway.example.test",
+      "api.example.test",
+      "payments.example.test",
+      "192.0.2.31",
+      "ra-team@example.test",
+      "spiffe://example.test/payments",
+      "serverAuth",
+      "clientAuth",
+      "ECDSA",
+      "256 bits",
+      "public-key-fingerprint",
+      "request-der-fingerprint",
+      "Requested certificate lifetime",
+      "30 days",
+      "Decision window ends",
+    ])
+      expect(dialog).toHaveTextContent(fact);
+    expect(dialog).not.toHaveTextContent("Effective certificate lifetime");
+    expect(apiMock.approveIssuanceRequest).not.toHaveBeenCalled();
+  });
+
+  it("uses the signing record for the policy limit and CSR even when the request list contains a lookalike", async () => {
+    apiMock.approvalRequests.mockResolvedValue([
+      approvalRequest({
+        certificate_review: {
+          issuance_request_id: intake.id,
+          csr_supplied: true,
+          csr_identifiers: identifiers,
+          requested_ttl_seconds: 2592000,
+          effective_ttl_seconds: 21600,
+          profile: "payments",
+          profile_version: 7,
+        },
+      }),
+    ]);
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [{ ...intake, id: "lookalike", identity_id: "jit-1", status: "approved", csr_identifiers: { ...identifiers, common_name: "stale.example.test" } }],
+      open: 0,
+      guidance: "",
+    });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByRole("button", { name: "Review request" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    for (const fact of [
+      "request-origin",
+      "payments:7",
+      "gateway.example.test",
+      "Requested certificate lifetime",
+      "30 days",
+      "Effective certificate lifetime",
+      "6 hours",
+      "256 bits",
+    ])
+      expect(dialog).toHaveTextContent(fact);
+    expect(dialog).not.toHaveTextContent("stale.example.test");
+  });
+
+  it("never borrows CSR fields from another approval when the bound signing details are unavailable", async () => {
+    apiMock.approvalRequests.mockResolvedValue([
+      approvalRequest({ certificate_review: { csr_supplied: true, requested_ttl_seconds: 3600, effective_ttl_seconds: 90 } }),
+    ]);
+    apiMock.issuanceRequests.mockResolvedValue({ items: [{ ...intake, identity_id: "jit-1", status: "approved" }], open: 0, guidance: "" });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByRole("button", { name: "Review request" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    expect(dialog).toHaveTextContent("1 hour");
+    expect(dialog).toHaveTextContent("90 seconds");
+    expect(dialog).toHaveTextContent("The public signing request details are unavailable");
+    expect(dialog).not.toHaveTextContent("gateway.example.test");
+    expect(dialog).not.toHaveTextContent("No requester CSR");
+  });
+
   it("reviews a first-class JIT certificate request directly, then reveals the safe issuance step", async () => {
     apiMock.issuanceRequests.mockResolvedValue({
       items: [

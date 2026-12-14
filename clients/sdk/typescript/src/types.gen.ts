@@ -17787,6 +17787,21 @@ export interface components {
             upstream_external_ca?: string;
             version?: number;
         };
+        CertificateSigningReview: {
+            csr_identifiers?: components["schemas"]["IssuanceRequestCSRIdentifiers"];
+            /** @description The approval includes a CSR digest. Parsed details require certificate read access and a matching prepared request. */
+            csr_supplied: boolean;
+            /** @description Certificate lifetime authorized by this signing policy. The issued certificate determines actual validity. */
+            effective_ttl_seconds: number;
+            /** Format: uuid */
+            issuance_request_id?: string;
+            issuer_id?: string;
+            issuer_source?: string;
+            profile?: string;
+            profile_version?: number;
+            /** @description Certificate lifetime requested by this signing attempt. */
+            requested_ttl_seconds: number;
+        };
         CertificateSourceHealth: {
             count: number;
             expired: number;
@@ -22156,6 +22171,7 @@ export interface components {
         IssuanceRequest: {
             created_at: string;
             csr_identifiers?: components["schemas"]["IssuanceRequestCSRIdentifiers"];
+            csr_supplied?: boolean;
             decided_at?: string;
             decided_by?: string;
             decision_reason?: string;
@@ -22172,6 +22188,8 @@ export interface components {
             /** Format: uuid */
             owner_id?: string;
             profile?: string;
+            /** @description Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at. */
+            requested_ttl_seconds?: number;
             requester: string;
             sole_operator?: boolean;
             /** @enum {string} */
@@ -22188,6 +22206,8 @@ export interface components {
             email_addresses: string[];
             ip_addresses: string[];
             key_algorithm: string;
+            /** @description Public key size in bits, when known. */
+            key_bits?: number;
             requested_ekus: string[];
             spki_sha256: string;
             uris: string[];
@@ -27331,6 +27351,7 @@ export interface components {
             /** @enum {string} */
             action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
+            certificate_review?: components["schemas"]["CertificateSigningReview"];
             /** Format: date-time */
             created_at: string;
             evidence_refs: string[];

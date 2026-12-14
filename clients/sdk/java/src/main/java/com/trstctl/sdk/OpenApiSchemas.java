@@ -359,6 +359,7 @@ public final class OpenApiSchemas {
       "CertificateKeyObservation",
       "CertificateList",
       "CertificateProfileSpec",
+      "CertificateSigningReview",
       "CertificateSourceHealth",
       "CertificateTransparencyEntry",
       "CertificationResult",

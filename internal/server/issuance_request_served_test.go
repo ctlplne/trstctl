@@ -31,21 +31,24 @@ import (
 // whole thing over HTTP against the assembled server.
 
 type servedRequest struct {
-	ID             string `json:"id"`
-	IdentityID     string `json:"identity_id"`
-	Status         string `json:"status"`
-	Requester      string `json:"requester"`
-	DecidedBy      string `json:"decided_by"`
-	DecisionReason string `json:"decision_reason"`
-	IssuedBy       string `json:"issued_by"`
-	IssuedAt       string `json:"issued_at"`
-	ExpiresAt      string `json:"expires_at"`
-	CSRIdentifiers *struct {
-		CommonName  string   `json:"common_name"`
-		DNSNames    []string `json:"dns_names"`
-		IPAddresses []string `json:"ip_addresses"`
-		SPKISHA256  string   `json:"spki_sha256"`
-		CSRSHA256   string   `json:"csr_sha256"`
+	ID                  string `json:"id"`
+	IdentityID          string `json:"identity_id"`
+	Status              string `json:"status"`
+	Requester           string `json:"requester"`
+	DecidedBy           string `json:"decided_by"`
+	DecisionReason      string `json:"decision_reason"`
+	IssuedBy            string `json:"issued_by"`
+	IssuedAt            string `json:"issued_at"`
+	ExpiresAt           string `json:"expires_at"`
+	RequestedTTLSeconds int64  `json:"requested_ttl_seconds"`
+	CSRIdentifiers      *struct {
+		KeyBits      int      `json:"key_bits"`
+		KeyAlgorithm string   `json:"key_algorithm"`
+		CommonName   string   `json:"common_name"`
+		DNSNames     []string `json:"dns_names"`
+		IPAddresses  []string `json:"ip_addresses"`
+		SPKISHA256   string   `json:"spki_sha256"`
+		CSRSHA256    string   `json:"csr_sha256"`
 	} `json:"csr_identifiers"`
 }
 
@@ -680,7 +683,9 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 		review.CSRIdentifiers.CommonName != csrName || len(review.CSRIdentifiers.DNSNames) != 1 ||
 		review.CSRIdentifiers.IPAddresses == nil ||
 		review.CSRIdentifiers.DNSNames[0] != csrName || review.CSRIdentifiers.SPKISHA256 == "" ||
-		review.CSRIdentifiers.CSRSHA256 == "" {
+		review.CSRIdentifiers.CSRSHA256 == "" || review.CSRIdentifiers.KeyAlgorithm != "ECDSA" ||
+		review.CSRIdentifiers.KeyBits != 256 || review.RequestedTTLSeconds != 30*24*60*60 ||
+		bytes.Contains(body, []byte("BEGIN CERTIFICATE REQUEST")) {
 		t.Fatalf("review view lacks the requested certificate identifiers: %+v err=%v", review, err)
 	}
 
@@ -859,5 +864,84 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 		if !h.hasEvent(t, eventType) {
 			t.Fatalf("missing %s event for the fulfilled first-class request", eventType)
 		}
+	}
+}
+
+func TestServedSigningReviewShowsTheExactApprovedCSR(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.RequireApproval = true; d.RequiredApprovals = 2 })
+	actor := func(name string, perms ...string) string {
+		return seedScopedTokenSubject(t, h.store, h.tenant, name+"@example.test", perms...)
+	}
+	owner := servedCreateID(t, h, actor("admin", string(authz.OwnersWrite)), "review-owner", "/api/v1/owners", map[string]any{"kind": "workload", "name": "edge"})
+	requester := actor("requester", string(authz.CertsRequest), string(authz.CertsRead))
+	reviewer := actor("reviewer", string(authz.CertsIssue), string(authz.CertsRead))
+	issuer := actor("issuer", string(authz.IdentitiesWrite), string(authz.IdentitiesRead), string(authz.CertsIssue), string(authz.CertsRead), string(authz.CertsWrite))
+	const cn = "payments.internal.example.test"
+	key, err := trstcrypto.GenerateHostSubjectKey(cn, []string{cn, "web.internal.example.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Destroy()
+	csr := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: key.CSRDER}))
+	post := func(path, token, key string, input any, want int) []byte {
+		t.Helper()
+		code, body := secretsReqKey(t, h, http.MethodPost, path, token, key, input)
+		if code != want {
+			t.Fatalf("%s returned %d, want %d", path, code, want)
+		}
+		return body
+	}
+	const requests = "/api/v1/issuance-requests"
+	var opened servedRequest
+	body := post(requests, requester, "open-for-review", map[string]any{"subject": "Friendly title", "csr_pem": csr, "owner_id": owner}, http.StatusCreated)
+	if json.Unmarshal(body, &opened) != nil || opened.ID == "" || opened.CSRIdentifiers == nil {
+		t.Fatal("missing opened request")
+	}
+	path := requests + "/" + opened.ID
+	post(path+"/approve", reviewer, "intake-review", nil, http.StatusOK)
+	body = post(path+"/prepare", issuer, "prepare-review", nil, http.StatusOK)
+	var prepared struct {
+		Request servedRequest `json:"request"`
+	}
+	if json.Unmarshal(body, &prepared) != nil || prepared.Request.IdentityID == "" {
+		t.Fatal("missing identity")
+	}
+	transition := "/api/v1/identities/" + prepared.Request.IdentityID + "/transitions"
+	post(transition, issuer, orchestrator.IssuanceRequestIssueIdempotencyKey(opened.ID), map[string]string{"to": "issued", "reason": "review the exact certificate", "subject_csr_pem": csr}, http.StatusForbidden)
+	queue := func(tok string) []byte {
+		t.Helper()
+		code, data := secretsReq(t, h, http.MethodGet, "/api/v1/approval-requests?status=pending&limit=1", tok, nil)
+		if code != http.StatusOK || bytes.Contains(data, []byte("BEGIN CERTIFICATE REQUEST")) {
+			t.Fatalf("unexpected review response, HTTP %d", code)
+		}
+		return data
+	}
+	var list struct {
+		Items []struct {
+			ResourceID string `json:"resource_id"`
+			Review     struct {
+				ID        string `json:"issuance_request_id"`
+				Requested int64  `json:"requested_ttl_seconds"`
+				Effective int64  `json:"effective_ttl_seconds"`
+				CSR       struct {
+					CN     string   `json:"common_name"`
+					Names  []string `json:"dns_names"`
+					Digest string   `json:"csr_sha256"`
+					Bits   int      `json:"key_bits"`
+				} `json:"csr_identifiers"`
+			} `json:"certificate_review"`
+		} `json:"items"`
+	}
+	data := queue(reviewer)
+	if json.Unmarshal(data, &list) != nil || len(list.Items) != 1 || list.Items[0].ResourceID != prepared.Request.IdentityID {
+		t.Fatal("missing signing approval")
+	}
+	r := list.Items[0].Review
+	if r.ID != opened.ID || r.CSR.CN != cn || r.CSR.Digest != trstcrypto.SHA256Hex(key.CSRDER) || r.CSR.Bits != 256 || len(r.CSR.Names) != 2 || r.Requested != 2592000 || r.Effective != 2592000 {
+		t.Errorf("signing review does not match the approved CSR and lifetime, details=%+v", r)
+	}
+	limited := queue(actor("issue-only", string(authz.CertsIssue)))
+	if !bytes.Contains(limited, []byte(prepared.Request.IdentityID)) || bytes.Contains(limited, []byte(cn)) || bytes.Contains(limited, []byte("csr_identifiers")) {
+		t.Error("issue-only reviewer must see the approval without certificate read details")
 	}
 }

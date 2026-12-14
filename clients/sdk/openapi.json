@@ -17924,6 +17924,47 @@
         },
         "type": "object"
       },
+      "CertificateSigningReview": {
+        "properties": {
+          "csr_identifiers": {
+            "$ref": "#/components/schemas/IssuanceRequestCSRIdentifiers"
+          },
+          "csr_supplied": {
+            "description": "The approval includes a CSR digest. Parsed details require certificate read access and a matching prepared request.",
+            "type": "boolean"
+          },
+          "effective_ttl_seconds": {
+            "description": "Certificate lifetime authorized by this signing policy. The issued certificate determines actual validity.",
+            "type": "integer"
+          },
+          "issuance_request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "issuer_id": {
+            "type": "string"
+          },
+          "issuer_source": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "profile_version": {
+            "type": "integer"
+          },
+          "requested_ttl_seconds": {
+            "description": "Certificate lifetime requested by this signing attempt.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requested_ttl_seconds",
+          "effective_ttl_seconds",
+          "csr_supplied"
+        ],
+        "type": "object"
+      },
       "CertificateSourceHealth": {
         "properties": {
           "count": {
@@ -33897,6 +33938,9 @@
           "csr_identifiers": {
             "$ref": "#/components/schemas/IssuanceRequestCSRIdentifiers"
           },
+          "csr_supplied": {
+            "type": "boolean"
+          },
           "decided_at": {
             "type": "string"
           },
@@ -33938,6 +33982,10 @@
           },
           "profile": {
             "type": "string"
+          },
+          "requested_ttl_seconds": {
+            "description": "Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at.",
+            "type": "integer"
           },
           "requester": {
             "type": "string"
@@ -34006,6 +34054,10 @@
           },
           "key_algorithm": {
             "type": "string"
+          },
+          "key_bits": {
+            "description": "Public key size in bits, when known.",
+            "type": "integer"
           },
           "requested_ekus": {
             "items": {
@@ -52609,6 +52661,9 @@
           },
           "approval_count": {
             "type": "integer"
+          },
+          "certificate_review": {
+            "$ref": "#/components/schemas/CertificateSigningReview"
           },
           "created_at": {
             "format": "date-time",

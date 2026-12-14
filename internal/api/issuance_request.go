@@ -57,32 +57,35 @@ type issuanceRequestCSRIdentifiers struct {
 	URIs           []string `json:"uris"`
 	RequestedEKUs  []string `json:"requested_ekus"`
 	KeyAlgorithm   string   `json:"key_algorithm"`
+	KeyBits        int      `json:"key_bits,omitempty"`
 	SPKISHA256     string   `json:"spki_sha256"`
 	CSRSHA256      string   `json:"csr_sha256"`
 }
 
 type issuanceRequestResponse struct {
-	ID             string                         `json:"id"`
-	TenantID       string                         `json:"tenant_id"`
-	Subject        string                         `json:"subject"`
-	OwnerID        string                         `json:"owner_id,omitempty"`
-	Profile        string                         `json:"profile,omitempty"`
-	Issuer         *issuanceRequestIssuer         `json:"issuer,omitempty"`
-	CSRIdentifiers *issuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
-	Requester      string                         `json:"requester"`
-	Justification  string                         `json:"justification,omitempty"`
-	Origin         string                         `json:"origin,omitempty"`
-	TicketRef      string                         `json:"ticket_ref,omitempty"`
-	Status         string                         `json:"status"`
-	DecidedBy      string                         `json:"decided_by,omitempty"`
-	SoleOperator   bool                           `json:"sole_operator,omitempty"`
-	DecisionReason string                         `json:"decision_reason,omitempty"`
-	DecidedAt      string                         `json:"decided_at,omitempty"`
-	IdentityID     string                         `json:"identity_id,omitempty"`
-	IssuedBy       string                         `json:"issued_by,omitempty"`
-	IssuedAt       string                         `json:"issued_at,omitempty"`
-	ExpiresAt      string                         `json:"expires_at"`
-	CreatedAt      string                         `json:"created_at"`
+	RequestedTTLSeconds int64                          `json:"requested_ttl_seconds,omitempty"`
+	CSRSupplied         bool                           `json:"csr_supplied"`
+	ID                  string                         `json:"id"`
+	TenantID            string                         `json:"tenant_id"`
+	Subject             string                         `json:"subject"`
+	OwnerID             string                         `json:"owner_id,omitempty"`
+	Profile             string                         `json:"profile,omitempty"`
+	Issuer              *issuanceRequestIssuer         `json:"issuer,omitempty"`
+	CSRIdentifiers      *issuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
+	Requester           string                         `json:"requester"`
+	Justification       string                         `json:"justification,omitempty"`
+	Origin              string                         `json:"origin,omitempty"`
+	TicketRef           string                         `json:"ticket_ref,omitempty"`
+	Status              string                         `json:"status"`
+	DecidedBy           string                         `json:"decided_by,omitempty"`
+	SoleOperator        bool                           `json:"sole_operator,omitempty"`
+	DecisionReason      string                         `json:"decision_reason,omitempty"`
+	DecidedAt           string                         `json:"decided_at,omitempty"`
+	IdentityID          string                         `json:"identity_id,omitempty"`
+	IssuedBy            string                         `json:"issued_by,omitempty"`
+	IssuedAt            string                         `json:"issued_at,omitempty"`
+	ExpiresAt           string                         `json:"expires_at"`
+	CreatedAt           string                         `json:"created_at"`
 }
 
 type issuanceRequestPreparationResponse struct {
@@ -209,16 +212,14 @@ func (a *API) toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequest
 	if r.IssuerSource != "" && r.IssuerID != "" {
 		out.Issuer = &issuanceRequestIssuer{Source: r.IssuerSource, ID: r.IssuerID, Name: r.IssuerName}
 	}
-	if strings.TrimSpace(r.CSRPEM) != "" {
-		der, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(r.CSRPEM), a.inspectSubjectCSR())
-		if err == nil {
-			out.CSRIdentifiers = &issuanceRequestCSRIdentifiers{
-				CommonName: info.CommonName, DNSNames: append([]string{}, info.DNSNames...), IPAddresses: append([]string{}, info.IPAddresses...),
-				EmailAddresses: append([]string{}, info.EmailAddresses...), URIs: append([]string{}, info.URIs...),
-				RequestedEKUs: append([]string{}, info.RequestedEKUs...),
-				KeyAlgorithm:  info.KeyAlgorithm, SPKISHA256: info.SPKISHA256, CSRSHA256: crypto.SHA256Hex(der),
-			}
-		}
+	// Only pending work has a prospective default. Never infer the lifetime
+	// of an already issued certificate from today's configuration.
+	if r.Status == issuancerequest.StateRequested || r.Status == issuancerequest.StateApproved {
+		out.RequestedTTLSeconds = int64(orchestrator.DefaultIdentityIssuanceTTL / time.Second)
+	}
+	out.CSRSupplied = strings.TrimSpace(r.CSRPEM) != ""
+	if out.CSRSupplied {
+		out.CSRIdentifiers = a.reviewCSR(r.CSRPEM)
 	}
 	if r.DecidedAt != nil {
 		out.DecidedAt = r.DecidedAt.UTC().Format(time.RFC3339)
@@ -227,6 +228,19 @@ func (a *API) toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequest
 		out.IssuedAt = r.IssuedAt.UTC().Format(time.RFC3339)
 	}
 	return out
+}
+
+func (a *API) reviewCSR(pem string) *issuanceRequestCSRIdentifiers {
+	der, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(pem), a.inspectSubjectCSR())
+	if err != nil {
+		return nil
+	}
+	return &issuanceRequestCSRIdentifiers{
+		CommonName: info.CommonName, DNSNames: append([]string{}, info.DNSNames...), IPAddresses: append([]string{}, info.IPAddresses...),
+		EmailAddresses: append([]string{}, info.EmailAddresses...), URIs: append([]string{}, info.URIs...),
+		RequestedEKUs: append([]string{}, info.RequestedEKUs...),
+		KeyAlgorithm:  info.KeyAlgorithm, KeyBits: info.KeyBits, SPKISHA256: info.SPKISHA256, CSRSHA256: crypto.SHA256Hex(der),
+	}
 }
 
 // principalSubject reads the authenticated caller. Empty means unauthenticated,
@@ -625,4 +639,93 @@ func cleanDecisionReason(reason string) string {
 		reason = reason[:i] + "(trstctl note" + reason[i+len("[trstctl note"):]
 	}
 	return strings.TrimSpace(reason)
+}
+
+// certificateSigningReview is a display projection of the exact signing
+// decision. The approval ID and intent digest remain the decision authority.
+type certificateSigningReview struct {
+	RequestedTTLSeconds int64                          `json:"requested_ttl_seconds"`
+	EffectiveTTLSeconds int64                          `json:"effective_ttl_seconds"`
+	Profile             string                         `json:"profile,omitempty"`
+	ProfileVersion      int                            `json:"profile_version,omitempty"`
+	IssuerSource        string                         `json:"issuer_source,omitempty"`
+	IssuerID            string                         `json:"issuer_id,omitempty"`
+	CSRSupplied         bool                           `json:"csr_supplied"`
+	IssuanceRequestID   string                         `json:"issuance_request_id,omitempty"`
+	CSRIdentifiers      *issuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
+}
+
+func (a *API) describeSigningReviews(r *http.Request, principal authz.Principal, tenantID string, items []ApprovalRequestRecord) error {
+	var ids []string
+	for i := range items {
+		item := &items[i]
+		if item.ResourceKind != "identity" || item.Action != "issue" || item.Status != store.ApprovalStatusPending {
+			continue
+		}
+		use, err := store.OperationApprovalUseFromRequest(store.OperationApprovalRequest{EvidenceRefs: item.EvidenceRefs})
+		if err != nil || use.Issuance == nil {
+			continue
+		} // Historical or incomplete evidence stays unknown.
+		b := use.Issuance
+		view := &certificateSigningReview{
+			RequestedTTLSeconds: b.RequestedTTLSeconds, EffectiveTTLSeconds: b.EffectiveTTLSeconds,
+			Profile: b.ProfileName, ProfileVersion: b.ProfileVersion, IssuerSource: b.IssuerSource, IssuerID: b.IssuerID,
+		}
+		item.CertificateReview = view
+		for _, ref := range item.EvidenceRefs {
+			if strings.HasPrefix(ref, "csr-sha256:") {
+				view.CSRSupplied = true
+				break
+			}
+		}
+		if view.CSRSupplied && item.FromState == "requested" && validUUIDText(item.ResourceID) {
+			ids = append(ids, item.ResourceID)
+		}
+	}
+	// CertsIssue alone permits seeing the signing policy, not the parsed intake.
+	if len(ids) == 0 || !a.approvalPermissionAuthorized(r, principal, tenantID, authz.CertsRead) {
+		return nil
+	}
+	byIdentity, err := a.store.PreparedSigningCSRs(r.Context(), tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		view := item.CertificateReview
+		if view == nil || !view.CSRSupplied || item.FromState != "requested" {
+			continue
+		}
+		req, found := byIdentity[item.ResourceID]
+		if !found || !matchesSigningCSR(req, item.EvidenceRefs) {
+			continue
+		}
+		view.IssuanceRequestID = req.ID
+		view.CSRIdentifiers = a.reviewCSR(req.CSRPEM)
+	}
+	return nil
+}
+
+// The approval hashes trimmed PEM, whereas the reviewer compares a DER
+// fingerprint. Match the stored PEM and the exact attempt before parsing it.
+func matchesSigningCSR(req store.IssuanceRequest, refs []string) bool {
+	key, digest := identityTransitionAttemptDigests(orchestrator.IssuanceRequestIssueIdempotencyKey(req.ID), strings.TrimSpace(req.CSRPEM))
+	if digest == "" {
+		return false
+	}
+	var attempt, csr bool
+	for _, ref := range refs {
+		if v, ok := strings.CutPrefix(ref, "idempotency-key-sha256:"); ok {
+			if attempt || v != key {
+				return false
+			}
+			attempt = true
+		}
+		if v, ok := strings.CutPrefix(ref, "csr-sha256:"); ok {
+			if csr || v != digest {
+				return false
+			}
+			csr = true
+		}
+	}
+	return attempt && csr
 }

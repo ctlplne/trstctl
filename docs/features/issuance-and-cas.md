@@ -842,6 +842,30 @@ console offers **Retry safely**. Preparation reuses the request's deterministic
 identity and stable issuance key, so retry continues the same operation instead of
 minting a second certificate.
 
+### Which lifetime am I approving?
+
+Open **Requests waiting for approval** and select **Review request**.
+Compare the actual certificate names, usages, key type and size with the requester's
+plan. The public key fingerprint identifies the key. The CSR fingerprint identifies
+the whole signing request, including its names. The inbox shows both SHA-256
+fingerprints without displaying the raw request.
+
+The request deadline is the last time to act on the request. At intake the
+certificate lifetime is the duration that the signing command will ask for,
+currently 30 days. A separate signing review shows the requested and effective
+lifetimes from that exact attempt. For example, a six-hour policy limit can
+reduce a 30-day request to six hours. Check the signed certificate for its
+actual validity dates.
+
+The request API reports `requested_ttl_seconds` for pending and approved
+requests. The pending approval API reports `certificate_review` when the
+signing evidence includes a complete policy binding. Its
+`effective_ttl_seconds` comes from the saved decision, even if the active
+profile changes later. Viewing parsed names at signing requires `certs:read`,
+a linked approved request and a match to both the issuance attempt and its
+CSR. If the details are unavailable, verify the original request before
+deciding. A missing CSR is labeled separately.
+
 ### Who can review signing after intake?
 
 When dual control requires signing approval, there are two decisions. An

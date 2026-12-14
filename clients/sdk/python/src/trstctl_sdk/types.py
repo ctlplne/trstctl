@@ -4834,6 +4834,22 @@ CertificateProfileSpec = TypedDict(
     total=False,
 )
 
+CertificateSigningReview = TypedDict(
+    'CertificateSigningReview',
+    {
+        'csr_identifiers': dict[str, Any],
+        'csr_supplied': bool,
+        'effective_ttl_seconds': int,
+        'issuance_request_id': str,
+        'issuer_id': str,
+        'issuer_source': str,
+        'profile': str,
+        'profile_version': int,
+        'requested_ttl_seconds': int,
+    },
+    total=False,
+)
+
 CertificateSourceHealth = TypedDict(
     'CertificateSourceHealth',
     {
@@ -8900,6 +8916,7 @@ IssuanceRequest = TypedDict(
     {
         'created_at': str,
         'csr_identifiers': dict[str, Any],
+        'csr_supplied': bool,
         'decided_at': str,
         'decided_by': str,
         'decision_reason': str,
@@ -8913,6 +8930,7 @@ IssuanceRequest = TypedDict(
         'origin': str,
         'owner_id': str,
         'profile': str,
+        'requested_ttl_seconds': int,
         'requester': str,
         'sole_operator': bool,
         'status': str,
@@ -8932,6 +8950,7 @@ IssuanceRequestCSRIdentifiers = TypedDict(
         'email_addresses': list[str],
         'ip_addresses': list[str],
         'key_algorithm': str,
+        'key_bits': int,
         'requested_ekus': list[str],
         'spki_sha256': str,
         'uris': list[str],
@@ -14810,6 +14829,7 @@ PendingApprovalRequest = TypedDict(
     {
         'action': str,
         'approval_count': int,
+        'certificate_review': dict[str, Any],
         'created_at': str,
         'evidence_refs': list[str],
         'expires_at': str,

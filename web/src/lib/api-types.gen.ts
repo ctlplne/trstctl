@@ -3448,6 +3448,18 @@ export interface CertificateProfileSpec {
   version?: number;
 }
 
+export interface CertificateSigningReview {
+  csr_identifiers?: IssuanceRequestCSRIdentifiers;
+  csr_supplied: boolean;
+  effective_ttl_seconds: number;
+  issuance_request_id?: string;
+  issuer_id?: string;
+  issuer_source?: string;
+  profile?: string;
+  profile_version?: number;
+  requested_ttl_seconds: number;
+}
+
 export interface CertificateSourceHealth {
   count: number;
   expired: number;
@@ -6416,6 +6428,7 @@ export interface IssuanceRegion {
 export interface IssuanceRequest {
   created_at: string;
   csr_identifiers?: IssuanceRequestCSRIdentifiers;
+  csr_supplied?: boolean;
   decided_at?: string;
   decided_by?: string;
   decision_reason?: string;
@@ -6429,6 +6442,7 @@ export interface IssuanceRequest {
   origin?: string;
   owner_id?: string;
   profile?: string;
+  requested_ttl_seconds?: number;
   requester: string;
   sole_operator?: boolean;
   status: "requested" | "approved" | "denied" | "expired" | "cancelled" | "issued";
@@ -6444,6 +6458,7 @@ export interface IssuanceRequestCSRIdentifiers {
   email_addresses: string[];
   ip_addresses: string[];
   key_algorithm: string;
+  key_bits?: number;
   requested_ekus: string[];
   spki_sha256: string;
   uris: string[];
@@ -10642,6 +10657,7 @@ export interface PQCPilotWaveRequest {
 export interface PendingApprovalRequest {
   action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
+  certificate_review?: CertificateSigningReview;
   created_at: string;
   evidence_refs: string[];
   expires_at: string;

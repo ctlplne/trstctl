@@ -4,6 +4,7 @@ import { Info } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAuth } from "@/auth/AuthProvider";
 import { IssuanceRequestsPanel, issuanceRequestsQueryKey, readIssuanceRequests } from "@/components/IssuanceRequestsPanel";
+import { CertificateReview } from "@/components/issuance/CertificateReview";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
 import { EmptyState } from "@/components/EmptyState";
@@ -45,7 +46,7 @@ type OpenSections = { queue: boolean; history: boolean; specialized: boolean; sl
 const profileApprovalsQueryKey = ["profile-edit-approvals"] as const;
 
 export function Approvals() {
-  const { formatDate, t } = useTranslation();
+  const { formatDate, formatDateTime, t } = useTranslation();
   const [searchParams] = useSearchParams();
   const linkedRequest = searchParams.get("request");
   const openedLink = useRef<string | null>(null);
@@ -685,7 +686,7 @@ export function Approvals() {
         panelClassName="fixed left-1/2 top-1/2 grid max-h-[calc(100dvh-2rem)] w-[min(94vw,48rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-panel border border-border bg-card p-5 shadow-elevation3"
       >
         {selectedRequest ? (
-          <div className="grid min-w-0 gap-4 text-sm">
+          <div className="grid min-w-0 grid-cols-1 gap-4 text-sm wrap-anywhere">
             <div>
               <h2 ref={reviewHeadingRef} id="review-request-heading" className="text-title font-semibold" tabIndex={-1}>
                 {t("approvals.design.review")}
@@ -719,16 +720,23 @@ export function Approvals() {
                 <ErrorState title={t("discovery.machine.evidenceUnavailable")}>{cloudReview.error ?? t("discovery.machine.loadingChanges")}</ErrorState>
               ))}
 
-            <dl className="grid gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
+            <dl className="grid min-w-0 grid-cols-1 gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
               <ReviewFact label={t("approvals.design.policyResult")} value={t("approvals.design.policyRequired")} />
               <ReviewFact label={t("approvals.design.requester")} value={selectedRequest.requester} />
               <ReviewFact label={t("approvals.design.approvalProgress")} value={`${selectedRequest.approval_count}/${selectedRequest.required_approvals}`} />
-              <ReviewFact label={t("approvals.design.expires")} value={formatDate(selectedRequest.expires_at)} />
+              <ReviewFact label={t("approvals.design.expires")} value={formatDateTime(selectedRequest.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedRequest.id} mono />
               <ReviewFact label={t("approvals.design.targetVersion")} value={selectedRequest.target_version} mono />
               <ReviewFact label={t("approvals.design.intentDigest")} value={selectedRequest.intent_digest} mono className="sm:col-span-2" />
             </dl>
 
+            {selectedRequest.resource_kind === "identity" &&
+              selectedRequest.action === "issue" &&
+              (selectedRequest.certificate_review ? (
+                <CertificateReview review={selectedRequest.certificate_review} />
+              ) : (
+                <p className="text-caption text-muted-foreground">{t("issuance.review.missingPolicy")}</p>
+              ))}
             <section aria-labelledby="approval-evidence-heading" className="grid gap-2">
               <h3 id="approval-evidence-heading" className="font-semibold">
                 {t("approvals.design.evidence")}
@@ -826,7 +834,7 @@ export function Approvals() {
         panelClassName="fixed left-1/2 top-1/2 grid max-h-[calc(100dvh-2rem)] w-[min(94vw,48rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-panel border border-border bg-card p-5 shadow-elevation3"
       >
         {selectedProfile ? (
-          <div className="grid gap-4 text-sm">
+          <div className="grid min-w-0 grid-cols-1 gap-4 text-sm wrap-anywhere">
             <div>
               <h2 ref={profileReviewHeadingRef} id="profile-review-request-heading" className="text-title font-semibold" tabIndex={-1}>
                 {t("approvals.design.review")}
@@ -836,7 +844,7 @@ export function Approvals() {
               </p>
             </div>
             <ProfileRequestSummary request={selectedProfile} />
-            <dl className="grid gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
+            <dl className="grid min-w-0 grid-cols-1 gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
               <ReviewFact label={t("approvals.design.requester")} value={selectedProfile.requester} />
               <ReviewFact label={t("approvals.design.approvalProgress")} value={`${selectedProfile.approvals.length}/${selectedProfile.required_approvals}`} />
               <ReviewFact label={t("approvals.design.expires")} value={formatDate(selectedProfile.expires_at)} />
@@ -901,7 +909,7 @@ export function Approvals() {
         panelClassName="fixed left-1/2 top-1/2 grid max-h-[calc(100dvh-2rem)] w-[min(94vw,48rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-panel border border-border bg-card p-5 shadow-elevation3"
       >
         {selectedIssuance ? (
-          <div className="grid min-w-0 gap-4 text-sm">
+          <div className="grid min-w-0 grid-cols-1 gap-4 text-sm wrap-anywhere">
             <div>
               <h2 ref={issuanceReviewHeadingRef} id="issuance-review-request-heading" className="text-title font-semibold" tabIndex={-1}>
                 {t("approvals.design.review")}
@@ -912,13 +920,14 @@ export function Approvals() {
             </div>
 
             <IssuanceRequestSummary request={selectedIssuance} />
+            <CertificateReview review={selectedIssuance} />
 
-            <dl className="grid gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
+            <dl className="grid min-w-0 grid-cols-1 gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
               <ReviewFact label={t("approvals.design.policyResult")} value={t("approvals.design.policyRequired")} />
               <ReviewFact label={t("approvals.design.requester")} value={selectedIssuance.requester} />
               <ReviewFact label={translateNow("source.profile.d696a35bdd")} value={selectedIssuance.profile || "—"} mono />
               <ReviewFact label={translateNow("source.owner.4b1b8aa360")} value={selectedIssuance.owner_id || "—"} mono />
-              <ReviewFact label={t("approvals.design.expires")} value={formatDate(selectedIssuance.expires_at)} />
+              <ReviewFact label={t("issuance.review.deadline")} value={formatDateTime(selectedIssuance.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedIssuance.id} mono />
             </dl>
 
@@ -1023,7 +1032,7 @@ function GenericRequestSummary({ row, detailed = false }: { row: ApprovalQueueRo
 }
 
 function IssuanceRequestSummary({ request }: { request: IssuanceRequest }) {
-  const { formatDate, t } = useTranslation();
+  const { formatDateTime, t } = useTranslation();
   return (
     <section aria-label={t("approvals.design.nextRequest")} className="grid gap-3 rounded-control border border-border bg-muted/20 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1046,16 +1055,16 @@ function IssuanceRequestSummary({ request }: { request: IssuanceRequest }) {
           }
         />
       </dl>
-      <p className="text-caption text-muted-foreground">{t("approvals.design.expiresOn", { date: formatDate(request.expires_at) })}</p>
+      <p className="text-caption text-muted-foreground">{t("approvals.design.expiresOn", { date: formatDateTime(request.expires_at) })}</p>
     </section>
   );
 }
 
 function ReviewFact({ label, value, mono = false, className = "" }: { label: string; value: string; mono?: boolean; className?: string }) {
   return (
-    <div className={className}>
+    <div className={`min-w-0 ${className}`}>
       <dt className="text-caption font-medium text-muted-foreground">{label}</dt>
-      <dd className={`mt-1 wrap-break-word text-sm ${mono ? "font-mono text-xs" : ""}`}>{value}</dd>
+      <dd className={`mt-1 wrap-anywhere text-sm ${mono ? "font-mono text-xs" : ""}`}>{value}</dd>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { CertificateReview } from "@/components/issuance/CertificateReview";
 import { Card } from "@/components/ui/card";
 import { issuanceRequestRecovery, type IssuanceRequestRecovery } from "@/lib/issuanceRequestRecovery";
 import { api, ApiError, type IssuanceRequest, type IssuanceRequestList } from "@/lib/api";
@@ -186,46 +187,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
                   <span className="text-caption text-muted-foreground">
                     {item.status === "expired" ? translateNow("source.issuance.requests.expired.i3req00003") : item.status}
                   </span>
-                  {item.csr_identifiers ? (
-                    <div className="mt-2 grid gap-1 rounded-md border border-border p-2 text-caption" aria-label={translateNow("issuance.review.identifiers")}>
-                      <span className="font-semibold">{translateNow("issuance.review.identifiers")}</span>
-                      <span>
-                        {translateNow("issuance.review.commonName")}:{" "}
-                        <span className="font-mono">{item.csr_identifiers.common_name || translateNow("issuance.review.none")}</span>
-                      </span>
-                      <span>
-                        {translateNow("issuance.review.dnsNames")}:{" "}
-                        <span className="font-mono">{item.csr_identifiers.dns_names.join(", ") || translateNow("issuance.review.none")}</span>
-                      </span>
-                      <span>
-                        {translateNow("issuance.review.ipAddresses")}:{" "}
-                        <span className="font-mono">{item.csr_identifiers.ip_addresses.join(", ") || translateNow("issuance.review.none")}</span>
-                      </span>
-                      <span>
-                        {translateNow("issuance.review.emailAddresses")}:{" "}
-                        <span className="font-mono">{item.csr_identifiers.email_addresses.join(", ") || translateNow("issuance.review.none")}</span>
-                      </span>
-                      <span>
-                        {translateNow("issuance.review.uris")}:{" "}
-                        <span className="font-mono">{item.csr_identifiers.uris.join(", ") || translateNow("issuance.review.none")}</span>
-                      </span>
-                      <span>
-                        {translateNow("issuance.review.usages")}:{" "}
-                        <span className="font-mono">{item.csr_identifiers.requested_ekus.join(", ") || translateNow("issuance.review.none")}</span>
-                      </span>
-                      <span>
-                        {translateNow("issuance.review.key")}:{" "}
-                        <span className="break-all font-mono">
-                          {item.csr_identifiers.key_algorithm} · {item.csr_identifiers.spki_sha256}
-                        </span>
-                      </span>
-                      <span>
-                        {translateNow("issuance.review.csrDigest")}: <span className="break-all font-mono">{item.csr_identifiers.csr_sha256}</span>
-                      </span>
-                    </div>
-                  ) : (
-                    <p className="mt-2 text-caption text-muted-foreground">{translateNow("issuance.review.noCSR")}</p>
-                  )}
+                  <CertificateReview review={item} />
                   <span className="mt-1 block text-caption text-muted-foreground">
                     {item.decided_by
                       ? translateNow("source.issuance.requests.decidedby.i3req00004", {
