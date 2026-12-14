@@ -29,10 +29,14 @@ func TestHostServiceReadGroupActivation(t *testing.T) {
 	cert, key, fp := hostTestCredential(t)
 	intent.Fingerprint = fp
 	material := relay.Material{"credential.cert_pem": cert, "credential.key_pem": key}
+	// Use the approved regular executable even on distributions that ship
+	// true as a symlink. The host profile still rejects symlink commands.
+	check := trueAction("haproxy", false)
+	reload := trueAction("systemctl", false)
 	for _, step := range []string{"first", "refuse", "retry"} {
 		profile := map[string]any{"allowed_roots": []string{dir}, "actions": []map[string]any{
-			{"logical_name": "haproxy", "logical_args": []string{"-c", "-f", cfg}, "command": "/usr/bin/true"},
-			{"logical_name": "systemctl", "logical_args": []string{"reload", "haproxy"}, "command": "/usr/bin/true"},
+			{"logical_name": check.LogicalName, "logical_args": []string{"-c", "-f", cfg}, "command": check.Command},
+			{"logical_name": reload.LogicalName, "logical_args": []string{"reload", "haproxy"}, "command": reload.Command},
 		}}
 		if step != "refuse" {
 			profile["service_read_groups"] = []map[string]any{{"connector": "haproxy", "path": bundle, "gid": gid}}

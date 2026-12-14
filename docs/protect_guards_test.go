@@ -511,6 +511,7 @@ func TestServedRevocationRegressionGuardsStayRequired(t *testing.T) {
 	for _, testName := range []string{
 		"TestServedACMEEndToEnd",
 		"TestServedRevocationOCSPAndCRLReflectsRevocation",
+		"TestServedESTExplicitManagedIssuer",
 		"TestServedOCSPAndCRLOverHTTP",
 	} {
 		if !anyTestDeclaresUnder(t, "../internal", testName) {
@@ -532,7 +533,17 @@ func TestServedRevocationRegressionGuardsStayRequired(t *testing.T) {
 	for _, want := range []string{
 		"func (p *protocolIssuer) RevokeProtocolLeaf(",
 		"p.idem.Do(ctx, tenantID, key",
-		"p.orch.RevokeCertificateForCA(ctx, tenantID, fingerprint, serial, p.caID, reason, reasonCode, now)",
+		// The platform remains the default. A managed leaf must be revoked
+		// and published by its own issuer, with the same reason and serial.
+		"issuerID := p.caID",
+		"if p.revocationIssuer != nil {",
+		"selected, err := p.revocationIssuer(ctx, tenantID, protocolName, fingerprint, serial, certDER)",
+		"issuerID = selected",
+		"if issuerID != p.caID && p.managedStatus == nil {",
+		"p.orch.RevokeCertificateForCA(ctx, tenantID, fingerprint, serial, issuerID, reason, reasonCode, now)",
+		"if issuerID != p.caID {",
+		"svc, err := p.managedStatus(ctx, tenantID, issuerID, true)",
+		"svc.generateCRLFromCurrentProjection(ctx, tenantID)",
 		"p.auditRevoked(ctx, tenantID, protocolName, serial, reasonCode)",
 		"return p.publishTenantCRL(ctx, tenantID)",
 	} {
