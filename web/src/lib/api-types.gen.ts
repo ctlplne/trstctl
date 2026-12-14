@@ -2952,6 +2952,8 @@ export interface CBOMInventory {
   certificate_keys?: CBOMCertificateKeyPage;
   items: CBOMAsset[];
   migration_progress: CBOMMigrationProgress;
+  tls_coverage?: CBOMTLSCoverage[];
+  tls_coverage_truncated?: boolean;
 }
 
 export interface CBOMMigrationProgress {
@@ -2975,6 +2977,7 @@ export interface CBOMScan {
   migration_progress: CBOMMigrationProgress;
   observed_asset_ids: string[];
   report: CBOMReport;
+  tls_coverage?: CBOMTLSCoverage[];
 }
 
 export interface CBOMScanPreview {
@@ -3006,6 +3009,18 @@ export interface CBOMScanRequest {
   host_configs?: string[];
   private_egress_cidrs?: string[];
   tls_endpoints?: string[];
+}
+
+export interface CBOMTLSCoverage {
+  attempt_id: string;
+  attempted_at: string;
+  last_observed_at?: string;
+  location: string;
+  next_step: string;
+  owner: string;
+  reason: string;
+  reconciled: boolean;
+  status: "observed" | "partial" | "unassessed";
 }
 
 export interface CMDBCertificateExport {

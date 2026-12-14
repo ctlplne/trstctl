@@ -1847,8 +1847,10 @@ A transition to `renewing` through `POST /api/v1/identities/{id}/transitions` is
   `licensed_crypto.migration.rollback_completed`, `protocol.issued`.
 - **CBOM migration feed:** `POST /api/v1/cbom/scans` records
   `cbom.asset.observed` and, after a complete observation,
-  `cbom.source.reconciled`; `GET /api/v1/cbom/assets` returns current crypto
-  posture, available migration targets, and `migration_progress`.
+  `cbom.source.reconciled`. A request with TLS services also records
+  `cbom.tls.assessed`. `GET /api/v1/cbom/assets` returns current crypto
+  posture, available migration targets, `migration_progress` and
+  [TLS service coverage](observability-and-risk.md) including failed attempts.
 - **PQC migration API:** Core attaches `POST /api/v1/pqc/migrations` (CBOM
   certificate-key assets) and `POST /api/v1/pqc/migrations/{run_id}/rollback`.
 - **Core PQC campaign API:** `/api/v1/pqc/campaigns` plus detail, update, readiness,

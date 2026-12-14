@@ -2342,6 +2342,7 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 		{EventNotificationDeliveryRecorded, 2}:                                     privacyPayloadShape[NotificationDeliveryRecorded](),
 		{EventCBOMAssetObserved, 1}:                                                privacyPayloadShape[CBOMAssetObserved](),
 		{EventCBOMAssetsObserved, 1}:                                               privacyPayloadShape[CBOMAssetsObserved](),
+		{EventCBOMTLSAssessed, 1}:                                                  privacyPayloadShape[store.CBOMTLSAssessment](),
 		{EventCBOMSourceReconciled, 1}:                                             privacyPayloadShape[CBOMSourceReconciled](),
 		{EventCBOMImportReconciled, 1}:                                             privacyPayloadShape[CBOMImportReconciled](),
 		{EventDeploymentTargetUpserted, 1}:                                         privacyPayloadShape[DeploymentTargetUpserted](),

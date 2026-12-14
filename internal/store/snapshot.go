@@ -436,7 +436,9 @@ import (
 // version. Earlier snapshots omit the evidence needed for comparison.
 // Version 163 retains each local invitation's role. Earlier snapshots must
 // rebuild from the log so a limited grant can never become an administrator.
-const SnapshotFormatVersion = 163
+// Version 164 retains failed and successful CBOM service assessments. An
+// earlier snapshot can lack a failed service even though it has its old assets.
+const SnapshotFormatVersion = 164
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -520,6 +522,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
 	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows",
 	"application_catalog_reviews",
+	"cbom_tls_coverage",
 	"ca_account_order_observations",
 	// Format 131: MSP-2's billing sync pushes.
 	"provider_billing_sync_pushes",
@@ -999,6 +1002,7 @@ SELECT jsonb_build_object(
 ) || jsonb_build_object(
   -- The fourth object is full (49 tables and the snapshot set, 100
   -- arguments): N1-L2 starts a fifth.
+  'cbom_tls_coverage', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM cbom_tls_coverage t),
   'application_catalog_reviews', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM application_catalog_reviews t),
   'ca_account_order_observations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_account_order_observations t),
   'adcs_ca_pending_requests', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM adcs_ca_pending_requests t),

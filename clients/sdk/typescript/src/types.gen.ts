@@ -17221,6 +17221,10 @@ export interface components {
             certificate_keys?: components["schemas"]["CBOMCertificateKeyPage"];
             items: components["schemas"]["CBOMAsset"][];
             migration_progress: components["schemas"]["CBOMMigrationProgress"];
+            /** @description Latest recorded result per explicitly assessed TLS service. Failed observations appear even without an asset. */
+            tls_coverage?: components["schemas"]["CBOMTLSCoverage"][];
+            /** @description The service list exceeded its limit. Open gaps are prioritized. */
+            tls_coverage_truncated?: boolean;
         };
         CBOMMigrationProgress: {
             out_of_policy_assets: number;
@@ -17242,6 +17246,8 @@ export interface components {
             /** @description Stable tenant-scoped asset IDs durably observed by this scan; use these for an exact independent inventory readback. */
             observed_asset_ids: string[];
             report: components["schemas"]["CBOMReport"];
+            /** @description Outcomes from this request only. Read the inventory for historical success and owner information. */
+            tls_coverage?: components["schemas"]["CBOMTLSCoverage"][];
         };
         CBOMScanPreview: {
             blockers: string[];
@@ -17273,6 +17279,30 @@ export interface components {
             /** @description Exact CIDRs for this scan, each contained by the operator cbom.private_egress_cidrs ceiling. */
             private_egress_cidrs?: string[];
             tls_endpoints?: string[];
+        };
+        CBOMTLSCoverage: {
+            attempt_id: string;
+            /**
+             * Format: date-time
+             * @description Time the result was recorded.
+             */
+            attempted_at: string;
+            /**
+             * Format: date-time
+             * @description Most recent complete observation known in this response. The inventory also retains older successes after a failure.
+             */
+            last_observed_at?: string;
+            location: string;
+            next_step: string;
+            owner: string;
+            reason: string;
+            /** @description The service was observed and older, absent facts were retired. */
+            reconciled: boolean;
+            /**
+             * @description A complete protocol and leaf-key observation, some evidence, or no saved TLS evidence for this attempt.
+             * @enum {string}
+             */
+            status: "observed" | "partial" | "unassessed";
         };
         CMDBCertificateExport: {
             attempts: number;

@@ -4156,6 +4156,8 @@ CBOMInventory = TypedDict(
         'certificate_keys': dict[str, Any],
         'items': list[dict[str, Any]],
         'migration_progress': dict[str, Any],
+        'tls_coverage': list[dict[str, Any]],
+        'tls_coverage_truncated': bool,
     },
     total=False,
 )
@@ -4191,6 +4193,7 @@ CBOMScan = TypedDict(
         'migration_progress': dict[str, Any],
         'observed_asset_ids': list[str],
         'report': dict[str, Any],
+        'tls_coverage': list[dict[str, Any]],
     },
     total=False,
 )
@@ -4230,6 +4233,22 @@ CBOMScanRequest = TypedDict(
         'host_configs': list[str],
         'private_egress_cidrs': list[str],
         'tls_endpoints': list[str],
+    },
+    total=False,
+)
+
+CBOMTLSCoverage = TypedDict(
+    'CBOMTLSCoverage',
+    {
+        'attempt_id': str,
+        'attempted_at': str,
+        'last_observed_at': str,
+        'location': str,
+        'next_step': str,
+        'owner': str,
+        'reason': str,
+        'reconciled': bool,
+        'status': str,
     },
     total=False,
 )

@@ -114,6 +114,135 @@ describe("WIRE-03 Posture CBOM wiring", () => {
     });
   });
 
+  it("takes an operator straight to the assessment without running anything", async () => {
+    const user = userEvent.setup();
+    renderPosture();
+    const start = await screen.findByRole("button", { name: "Assess cryptography" });
+    expect(screen.queryByRole("textbox", { name: /TLS services/ })).toBeNull();
+    await user.click(start);
+    expect(await screen.findByRole("heading", { name: "Assess cryptography" })).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: /TLS services/ })).toBeVisible();
+    expect(apiMock.previewCBOMScan).not.toHaveBeenCalled();
+    expect(apiMock.startCBOMScan).not.toHaveBeenCalled();
+  });
+
+  it("shows an incomplete assessment when the inventory contains only the successful observations", async () => {
+    const user = userEvent.setup();
+    apiMock.startCBOMScan.mockResolvedValueOnce({
+      migration_progress: scannedProgress,
+      observed_asset_ids: ["asset-weak-1"],
+      report: { sources: 1, findings: 1, failed: 1, weak: 1, out_of_policy: 1, quantum_vulnerable: 1 },
+    });
+    renderPosture();
+    await user.click(screen.getByText("Algorithm inventory and scan evidence", { exact: true }));
+    await user.type(screen.getByLabelText("TLS services"), "legacy.example.com:443\napi.internal:8443");
+    await user.click(screen.getByRole("button", { name: "Review scan plan" }));
+    await user.click(await screen.findByRole("button", { name: "Run this reviewed plan" }));
+    expect(await screen.findByRole("heading", { name: "Some observations are missing" })).toBeVisible();
+    expect(screen.queryByText("The scan finished and the inventory was refreshed")).toBeNull();
+    expect(screen.getByText("Correct an unreachable target and retry only that target.")).toBeVisible();
+  });
+
+  it("keeps the missing service and its last known observation visible on a fresh visit", async () => {
+    const user = userEvent.setup();
+    const record = {
+      location: "archived.example.test:443",
+      owner: "Payments team",
+      status: "unassessed",
+      reconciled: false,
+      reason: "No TLS observation was saved for this service.",
+      next_step: "Ask the owner to confirm the service.",
+      attempted_at: "2026-12-12T01:00:00Z",
+      last_observed_at: "2026-12-11T01:00:00Z",
+      attempt_id: "receipt-1",
+    };
+    apiMock.listCBOMAssets.mockReset().mockResolvedValue({
+      items: [],
+      migration_progress: emptyProgress,
+      tls_coverage: [
+        record,
+        {
+          ...record,
+          location: "working.example.test:443",
+          status: "observed",
+          reconciled: true,
+          owner: "unknown",
+          reason: "",
+          next_step: "",
+          attempt_id: "receipt-2",
+        },
+      ],
+    });
+    renderPosture();
+    const link = await screen.findByRole("button", { name: "Review incomplete assessments" });
+    await user.click(link);
+    const heading = await screen.findByRole("heading", { name: "TLS service coverage" });
+    expect(heading).toHaveFocus();
+    const panel = screen.getByRole("region", { name: "TLS service coverage" });
+    expect(within(panel).getByText("1 of 2 services observed")).toBeVisible();
+    expect(within(panel).getByText(record.location)).toBeVisible();
+    expect(within(panel).getByText(record.owner)).toBeVisible();
+    expect(within(panel).getByText(record.reason)).toBeVisible();
+    expect(within(panel).getByText(record.next_step)).toBeVisible();
+    expect(within(panel).getByText("Unassessed")).toBeVisible();
+    expect(panel.querySelector('time[datetime="2026-12-11T01:00:00Z"]')).toBeInTheDocument();
+    expect(apiMock.startCBOMScan).not.toHaveBeenCalled();
+  });
+
+  it("warns when only part of the requested inventory could be shown", async () => {
+    const user = userEvent.setup();
+    apiMock.listCBOMAssets.mockReset().mockResolvedValue({
+      items: [],
+      migration_progress: emptyProgress,
+      tls_coverage_truncated: true,
+      tls_coverage: [
+        {
+          location: "old.example.test:443",
+          status: "partial",
+          attempt_id: "t-1",
+          attempted_at: "2026-12-12T01:00:00Z",
+          owner: "unknown",
+          reconciled: false,
+          reason: "Partial observation",
+          next_step: "Review the service.",
+        },
+      ],
+    });
+    renderPosture();
+    await user.click(await screen.findByRole("button", { name: "Review incomplete assessments" }));
+    expect(await screen.findByText(/The service list is incomplete/)).toBeVisible();
+    expect(screen.getByText("Partial observation")).toBeVisible();
+    expect(screen.getByText("Unknown owner")).toBeVisible();
+    expect(screen.queryByText("0 of 1 services observed")).toBeNull();
+  });
+
+  it("explains why an allowed TLS version may still have a migration target", async () => {
+    const user = userEvent.setup();
+    apiMock.listCBOMAssets.mockReset().mockResolvedValue({
+      items: [
+        {
+          id: "tls-1",
+          kind: "tls-endpoint",
+          location: "service.example.test:443",
+          protocol: "TLSv1.3",
+          strength: "strong",
+          quantum_vulnerable: false,
+          out_of_policy: false,
+          migration_generation: "migration-required",
+          migration_standard: "FIPS 203",
+          migration_target: "ML-KEM-768",
+        },
+      ],
+      migration_progress: { ...emptyProgress, total_assets: 1 },
+    });
+    renderPosture();
+    await user.click(await screen.findByRole("button", { name: "Assess cryptography" }));
+    const protocol = await screen.findByRole("row", { name: /service.example.test:443 tls-endpoint/ });
+    expect(within(protocol).getByText("Allowed")).toBeVisible();
+    expect(within(protocol).getByText(/The TLS version alone cannot establish which key exchange was used/)).toBeVisible();
+    expect(within(protocol).getByText("ML-KEM-768")).toBeVisible();
+  });
+
   it("starts a served CBOM scan and renders inventory rows from the refreshed endpoint", async () => {
     const user = userEvent.setup();
     renderPosture();

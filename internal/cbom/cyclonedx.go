@@ -3,6 +3,7 @@
 package cbom
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -642,4 +643,17 @@ func cycloneDXAlgorithm(algorithm string, bits int) (string, cdxCryptoProperties
 		name = "unknown"
 	}
 	return name, cdxCryptoProperties{AssetType: "algorithm", AlgorithmProperties: &props, OID: oid}
+}
+
+// AddTLSCoverage adds signed metadata, not synthetic cryptographic components.
+// Each value is one JSON record so consumers never have to align parallel lists.
+func (doc *CycloneDXBOM) AddTLSCoverage(rows []store.CBOMTLSCoverage) error {
+	for _, item := range rows {
+		b, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+		doc.Metadata.Properties = append(doc.Metadata.Properties, cdxProperty{Name: "trstctl:coverage:tls_endpoint", Value: string(b)})
+	}
+	return nil
 }

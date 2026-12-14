@@ -409,9 +409,38 @@ is first recorded as an immutable `cbom.asset.observed` event. After a complete
 scan, a `cbom.source.reconciled` event for each observed file and TLS endpoint
 retires older facts no longer present at that exact location. Retired rows remain
 in the projection for audit and replay but disappear from current inventory.
-Partial input or write failures remain visible in `report.failed`; they retain
-prior facts so a failed probe cannot falsely clear a risk. `GET /api/v1/cbom/assets`
-(`risk:read`) returns the current tenant-scoped inventory and migration progress.
+Partial input or write failures remain visible in `report.failed`. The inventory
+retains prior facts so a failed assessment cannot falsely clear a risk.
+`GET /api/v1/cbom/assets` (`risk:read` and `discovery:read`) returns the tenant's
+observations, migration progress and latest recorded TLS service coverage.
+
+On **Posture**, select **Assess cryptography** to open the existing assessment
+form. Opening the form has no side effects. If **Review incomplete assessments**
+appears, use it to see which services still need review. For a private service,
+the administrator manages the approved ranges with
+`TRSTCTL_CBOM_PRIVATE_EGRESS_CIDRS` on the control plane. A configuration change
+requires a restart. The request still needs the appropriate permission and
+explicit approval of the requested range.
+
+Count services separately from facts. One service can produce several protocol
+and key records. A second service can return no evidence at all. In this case
+only one of two services was observed. A TLS version can meet the current
+protocol policy while the key exchange still needs review for migration.
+
+Each completed request with TLS services records one `cbom.tls.assessed` event.
+The response lists `tls_coverage` for that request. The inventory keeps the
+latest attempt per service. **Observed** means both protocol and leaf key
+evidence were saved. **Partial evidence** means some evidence is missing.
+**Unassessed** means no TLS evidence was saved for this attempt. A previous
+success remains visible with its own time. If `reconciled` is false, older
+observations can remain in the inventory. Check the service with its owner and
+review it again before retiring old facts. The inventory shows an owner only
+when one can be determined from a current reviewed target and the reader can
+view owners, identities and connectors. Otherwise the owner is unknown.
+
+The list prioritizes gaps and displays at most 10,000 services. When
+`tls_coverage_truncated` is true, the displayed rows cannot establish total
+coverage. Historical attempts from before this feature have no coverage record.
 The four-worker, 64-slot CBOM bulkhead prevents a wide sweep from starving API or
 enrollment work.
 
@@ -450,6 +479,12 @@ Use `GET /api/v1/cbom/export/cyclonedx` with `risk:read`. Set
 The same option works on `cbom export-application` and `identities application cbom`.
 Only a single value of `1.6` or `1.7` is accepted. The offline verifier checks
 that the envelope version agrees with the signed document.
+
+With `discovery:read` the signed document contains one
+`trstctl:coverage:tls_endpoint` metadata property per listed service. Its value
+is a JSON record containing the attempt ID, time, outcome, available owner,
+reason and next action. The signed `trstctl:coverage:cut_at` property records
+any service limit. A service without evidence contributes no synthetic asset.
 
 The component's `bom-ref` is the inventory asset ID. A library is a
 `library` component. A `cryptographic-asset` component can describe

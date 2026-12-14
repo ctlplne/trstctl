@@ -112,6 +112,7 @@ const (
 	EventSecretStaticRotationAdvanced             = "secret.static_rotation.advanced"
 	EventCBOMAssetObserved                        = "cbom.asset.observed"
 	EventCBOMAssetsObserved                       = "cbom.assets.observed"
+	EventCBOMTLSAssessed                          = "cbom.tls.assessed"
 	EventCBOMSourceReconciled                     = "cbom.source.reconciled"
 	EventCBOMImportReconciled                     = "cbom.import.reconciled"
 	EventPQCMigrationCampaignStarted              = "pqc.migration_campaign.started"
@@ -286,7 +287,7 @@ var ledger = []FeatureEvent{
 	{"H2", "CA migration waves", "record_run", "startMigrationRun", []string{EventMigrationRunRecorded}},
 	{"F2", "Network discovery", "triage_finding", "claimDiscoveryFinding", []string{EventDiscoveryFindingTriageChanged}},
 	{"F2", "Network discovery", "dismiss_finding", "dismissDiscoveryFinding", []string{EventDiscoveryFindingTriageChanged}},
-	{"F52", "Cryptographic Bill of Materials", "scan", "startCBOMScan", []string{EventCBOMAssetObserved, EventCBOMSourceReconciled}},
+	{"F52", "Cryptographic Bill of Materials", "scan", "startCBOMScan", []string{EventCBOMAssetObserved, EventCBOMSourceReconciled, EventCBOMTLSAssessed}},
 	{"F52", "Cryptographic Bill of Materials", "import", "importCBOM", []string{EventDiscoverySourceUpserted, EventDiscoveryRunQueued, EventCBOMAssetObserved, EventCBOMAssetsObserved, EventCBOMImportReconciled}},
 	{"F52", "Cryptographic Bill of Materials", "start_campaign", "startPQCMigrationCampaign", []string{EventPQCMigrationCampaignStarted}},
 	{"F52", "Cryptographic Bill of Materials", "update_campaign", "updatePQCMigrationCampaign", []string{EventPQCMigrationCampaignUpdated}},

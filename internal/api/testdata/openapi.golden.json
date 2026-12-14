@@ -15784,6 +15784,17 @@
           },
           "migration_progress": {
             "$ref": "#/components/schemas/CBOMMigrationProgress"
+          },
+          "tls_coverage": {
+            "description": "Latest recorded result per explicitly assessed TLS service. Failed observations appear even without an asset.",
+            "items": {
+              "$ref": "#/components/schemas/CBOMTLSCoverage"
+            },
+            "type": "array"
+          },
+          "tls_coverage_truncated": {
+            "description": "The service list exceeded its limit. Open gaps are prioritized.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -15865,6 +15876,13 @@
           },
           "report": {
             "$ref": "#/components/schemas/CBOMReport"
+          },
+          "tls_coverage": {
+            "description": "Outcomes from this request only. Read the inventory for historical success and owner information.",
+            "items": {
+              "$ref": "#/components/schemas/CBOMTLSCoverage"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -16009,6 +16027,59 @@
             "type": "array"
           }
         },
+        "type": "object"
+      },
+      "CBOMTLSCoverage": {
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "attempted_at": {
+            "description": "Time the result was recorded.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_observed_at": {
+            "description": "Most recent complete observation known in this response. The inventory also retains older successes after a failure.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reconciled": {
+            "description": "The service was observed and older, absent facts were retired.",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "A complete protocol and leaf-key observation, some evidence, or no saved TLS evidence for this attempt.",
+            "enum": [
+              "observed",
+              "partial",
+              "unassessed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "location",
+          "status",
+          "attempted_at",
+          "attempt_id",
+          "owner",
+          "reason",
+          "next_step",
+          "reconciled"
+        ],
         "type": "object"
       },
       "CMDBCertificateExport": {

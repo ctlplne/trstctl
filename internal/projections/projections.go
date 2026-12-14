@@ -323,6 +323,7 @@ const (
 	EventNotificationDeliveryRecorded             = "notification.delivery.recorded"
 	EventCBOMAssetObserved                        = "cbom.asset.observed"
 	EventCBOMAssetsObserved                       = "cbom.assets.observed"
+	EventCBOMTLSAssessed                          = "cbom.tls.assessed"
 	EventCBOMSourceReconciled                     = "cbom.source.reconciled"
 	EventCBOMImportReconciled                     = "cbom.import.reconciled"
 	EventLicensedCryptoMigrationStarted           = "licensed_crypto.migration.started"
@@ -6548,6 +6549,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventNotificationDeliveryRecorded:             {1: true, NotificationDeliveryRoutingSchemaVersion: true, NotificationDeliveryRefSchemaVersion: true},
 	EventCBOMAssetObserved:                        {1: true},
 	EventCBOMAssetsObserved:                       {1: true},
+	EventCBOMTLSAssessed:                          {1: true},
 	EventCBOMSourceReconciled:                     {1: true},
 	EventCBOMImportReconciled:                     {1: true, CBOMImportReconciledRefSchemaVersion: true},
 	EventDeploymentTargetUpserted:                 {1: true},
@@ -9750,6 +9752,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: %s names an observation this deployment did not reference for the tenant", e.Type)
 		}
 		return p.store.ApplyCryptoImportReconciledTx(ctx, tx, e.TenantID, pl.Source, observedFrom, e.Sequence)
+	case EventCBOMTLSAssessed:
+		var pl store.CBOMTLSAssessment
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyCBOMTLSAssessmentTx(ctx, tx, e.TenantID, e.ID, e.Time, e.Sequence, pl)
 	case EventCBOMSourceReconciled:
 		var pl CBOMSourceReconciled
 		if err := decode(e, &pl); err != nil {

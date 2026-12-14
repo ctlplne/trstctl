@@ -62,7 +62,7 @@ type CBOMScanRequest struct {
 const (
 	// CBOMMaxTLSEndpoints and CBOMMaxHostConfigs keep one operator request
 	// reviewable and prevent discovery work from monopolizing the control plane.
-	CBOMMaxTLSEndpoints = 64
+	CBOMMaxTLSEndpoints = store.MaxCBOMTLSEndpoints
 	CBOMMaxHostConfigs  = 64
 	cbomMaxInputLength  = 2048
 )
@@ -256,9 +256,11 @@ type CBOMAsset struct {
 // CBOMInventoryResponse is the read API for the CBOM plus its migration-progress
 // rollup.
 type CBOMInventoryResponse struct {
-	Items             []CBOMAsset             `json:"items"`
-	CertificateKeys   *CBOMCertificateKeyPage `json:"certificate_keys,omitempty"`
-	MigrationProgress cbom.MigrationProgress  `json:"migration_progress"`
+	TLSCoverage          []store.CBOMTLSCoverage `json:"tls_coverage,omitempty"`
+	TLSCoverageTruncated bool                    `json:"tls_coverage_truncated,omitempty"`
+	Items                []CBOMAsset             `json:"items"`
+	CertificateKeys      *CBOMCertificateKeyPage `json:"certificate_keys,omitempty"`
+	MigrationProgress    cbom.MigrationProgress  `json:"migration_progress"`
 }
 
 // CBOMCertificateKeyPage contains public facts retained in the certificate
@@ -275,9 +277,10 @@ func (a *API) canReadCBOMCertificates(r *http.Request, tenantID string) bool {
 
 // CBOMScanResponse is returned after a served scan completes.
 type CBOMScanResponse struct {
-	Report            CBOMReport             `json:"report"`
-	MigrationProgress cbom.MigrationProgress `json:"migration_progress"`
-	ObservedAssetIDs  []string               `json:"observed_asset_ids"`
+	TLSCoverage       []store.CBOMTLSCoverage `json:"tls_coverage,omitempty"`
+	Report            CBOMReport              `json:"report"`
+	MigrationProgress cbom.MigrationProgress  `json:"migration_progress"`
+	ObservedAssetIDs  []string                `json:"observed_asset_ids"`
 }
 
 // CBOMInventoryFromAssets adapts store rows to the public inventory shape.
@@ -453,6 +456,10 @@ func (a *API) listCBOMAssets(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if err := a.cbomCoverageForReader(r, tenantID, &resp); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	if a.canReadCBOMCertificates(r, tenantID) {
 		limit, after, err := a.pageParams(r)
 		if err != nil {
@@ -475,4 +482,36 @@ func (a *API) listCBOMAssets(w http.ResponseWriter, r *http.Request) {
 		resp.CertificateKeys = &page
 	}
 	a.writeJSON(w, http.StatusOK, resp)
+}
+
+// The current owner is a separate, permission-scoped fact. A scan receipt
+// itself confirms only what this request recorded.
+func (a *API) cbomCoverageForReader(r *http.Request, tenantID string, inv *CBOMInventoryResponse) error {
+	if len(inv.TLSCoverage) == 0 {
+		return nil
+	}
+	p, err := a.principal(r)
+	scope := authz.Scope{TenantID: tenantID}
+	if err != nil || !p.Can(authz.DiscoveryRead, scope) {
+		inv.TLSCoverage = nil
+		inv.TLSCoverageTruncated = false
+		return nil
+	}
+	if a.store == nil || !p.Can(authz.OwnersRead, scope) || !p.Can(authz.IdentitiesRead, scope) || !p.Can(authz.ConnectorsRead, scope) {
+		return nil
+	}
+	locations := make([]string, 0, len(inv.TLSCoverage))
+	for _, row := range inv.TLSCoverage {
+		locations = append(locations, row.Location)
+	}
+	owners, err := a.store.CBOMTLSOwners(r.Context(), tenantID, locations)
+	if err != nil {
+		return err
+	}
+	for i, row := range inv.TLSCoverage {
+		if owner := owners[row.Location]; owner != "" {
+			inv.TLSCoverage[i].Owner = owner
+		}
+	}
+	return nil
 }

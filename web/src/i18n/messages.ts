@@ -37737,7 +37737,7 @@ export const messages = {
   },
   "posture.cbom.workflow.privateCIDRsHelp": {
     defaultMessage:
-      "Optional. One approved private range per line. Requires your egress:private permission and must stay inside the operator's CBOM ceiling. Metadata and link-local addresses are always blocked.",
+      "Optional. One approved private range per line. Requires egress:private permission. Ask your administrator to approve the ranges on the control plane and restart it after any changes. Metadata and link-local addresses stay blocked.",
     description: "CBOM private egress authorization help.",
   },
   "posture.cbom.workflow.privateCIDRsPlaceholder": {
@@ -37799,6 +37799,48 @@ export const messages = {
   "posture.cbom.workflow.safety": { defaultMessage: "Safety boundary", description: "CBOM safety notes heading." },
   "posture.cbom.workflow.blockers": { defaultMessage: "Why scanning is blocked", description: "CBOM blockers heading." },
   "posture.cbom.workflow.recovery": { defaultMessage: "If something fails", description: "CBOM recovery steps heading." },
+  "posture.coverage.attention": { defaultMessage: "Some TLS services still need review", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.explain": {
+    defaultMessage: "The inventory can retain earlier observations after an incomplete assessment. Check the affected services before planning an upgrade.",
+    description: "TLS service coverage on the Posture page.",
+  },
+  "posture.coverage.review": { defaultMessage: "Review incomplete assessments", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.protocol": {
+    defaultMessage:
+      "This protocol meets the current policy. The TLS version alone cannot establish which key exchange was used. Verify that separately before marking the migration complete.",
+    description: "Separate protocol policy from key exchange migration.",
+  },
+  "posture.coverage.title": { defaultMessage: "TLS service coverage", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.summary": { defaultMessage: "{observed} of {total} services observed", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.single": { defaultMessage: "{observed} of 1 service observed", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.truncated": {
+    defaultMessage: "The service list is incomplete. It shows up to 10,000 services, with missing observations first.",
+    description: "TLS service coverage on the Posture page.",
+  },
+  "posture.coverage.owner": { defaultMessage: "Service owner", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.unknownOwner": { defaultMessage: "Unknown owner", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.last": { defaultMessage: "Last complete observation", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.never": { defaultMessage: "None recorded", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.attempt": { defaultMessage: "Latest attempt", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.retained": {
+    defaultMessage: "Assessment incomplete. This record may predate the last attempt.",
+    description: "TLS service coverage on the Posture page.",
+  },
+  "posture.coverage.inconclusive": {
+    defaultMessage: "The available records leave gaps. Resolve the incomplete assessments before concluding that no upgrade is needed.",
+    description: "TLS service coverage on the Posture page.",
+  },
+  "posture.coverage.observed": { defaultMessage: "Observed", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.unassessed": { defaultMessage: "Unassessed", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.partial": { defaultMessage: "Partial evidence", description: "TLS service coverage on the Posture page." },
+  "posture.coverage.more": { defaultMessage: "Show more services", description: "TLS service coverage on the Posture page." },
+  "posture.cbom.workflow.assess": { defaultMessage: "Assess cryptography", description: "Open the CBOM assessment form for review." },
+  "posture.cbom.workflow.partialTitle": { defaultMessage: "Some observations are missing", description: "CBOM partial completion heading." },
+  "posture.cbom.workflow.partialBody": {
+    defaultMessage:
+      "The inventory contains the observations we could verify. At least one input failed. Its current cryptography is unknown. Review the failures before planning a change.",
+    description: "Explain the limits of an incomplete assessment.",
+  },
   "posture.cbom.workflow.completeTitle": { defaultMessage: "The scan finished and the inventory was refreshed", description: "CBOM completion heading." },
   "posture.cbom.workflow.emptyTitle": { defaultMessage: "No crypto observations were saved", description: "CBOM zero-finding scan heading." },
   "posture.cbom.workflow.emptyBody": {
@@ -37811,8 +37853,7 @@ export const messages = {
     description: "CBOM zero-finding partial failure guidance.",
   },
   "posture.cbom.workflow.completeBody": {
-    defaultMessage:
-      "Successful public crypto observations are now durable tenant evidence. A non-zero failure count means some targets still need attention; it does not erase successful observations.",
+    defaultMessage: "The inventory now includes the observations from this assessment.",
     description: "CBOM completion explanation.",
   },
   "posture.cbom.workflow.verifyRegionLabel": {

@@ -109,6 +109,10 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if err := a.cbomCoverageForReader(r, tenantID, &inventory); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	assets := make([]cbom.CycloneDXAsset, 0, len(inventory.Items))
 	readCertificates := a.canReadCBOMCertificates(r, tenantID)
 	for _, item := range inventory.Items {
@@ -153,6 +157,12 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if inventory.TLSCoverageTruncated {
+		if extra.CutAt == nil {
+			extra.CutAt = map[string]int{}
+		}
+		extra.CutAt["tls_endpoints"] = store.MaxCBOMExportFindingsPerKind
+	}
 	if inventoryTruncated {
 		if extra.CutAt == nil {
 			extra.CutAt = map[string]int{}
@@ -162,6 +172,10 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 	document := cbom.CycloneDXWith(assets, extra, cbom.CycloneDXMeta{
 		SpecVersion: version, SerialUUID: gouuid.NewString(), GeneratedAt: time.Now().UTC(), ToolVersion: buildinfo.Version(),
 	})
+	if err := document.AddTLSCoverage(inventory.TLSCoverage); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.writeSignedCBOM(w, document)
 }
 

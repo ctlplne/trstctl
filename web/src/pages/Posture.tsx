@@ -89,6 +89,26 @@ export function Posture() {
   const [inventoryOpen, setInventoryOpen] = useState(Boolean(applicationID));
   const [planningOpen, setPlanningOpen] = useState(false);
   const planningDisclosureRef = useRef<HTMLDetailsElement>(null);
+  const assessmentHeading = useRef<HTMLHeadingElement>(null);
+  const coverageHeading = useRef<HTMLHeadingElement>(null);
+  const pendingFocus = useRef<"assessment" | "coverage" | null>(null);
+
+  useEffect(() => {
+    if (!inventoryOpen || !pendingFocus.current) return;
+    const target = pendingFocus.current === "assessment" ? assessmentHeading : coverageHeading;
+    pendingFocus.current = null;
+    target.current?.focus();
+  }, [inventoryOpen]);
+
+  function focusInventory(section: "assessment" | "coverage") {
+    if (inventoryOpen) {
+      const target = section === "assessment" ? assessmentHeading : coverageHeading;
+      target.current?.focus();
+      return;
+    }
+    pendingFocus.current = section;
+    setInventoryOpen(true);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -195,6 +215,9 @@ export function Posture() {
   }, [certificateCursor]);
 
   const cbomProgress = cbomInventory.migration_progress ?? lastCBOMScan?.migration_progress ?? emptyCBOMProgress;
+  const coverage = cbomInventory.tls_coverage ?? [];
+  const uncertain = new Set(coverage.filter((row) => row.status !== "observed" || !row.reconciled).map((row) => row.location));
+  const incomplete = uncertain.size > 0 || !!cbomInventory.tls_coverage_truncated;
   const upgradeAssets = cbomInventory.items.filter((asset) => asset.out_of_policy || asset.quantum_vulnerable);
 
   // A105: "load more" appends the next server page to what the dashboard shows.
@@ -300,7 +323,30 @@ export function Posture() {
         }
       />
 
-      <CryptoUpgradeSummary assets={upgradeAssets} total={cbomProgress.total_assets} loading={cbomLoading} error={cbomError} />
+      {!cbomLoading && !cbomError && incomplete ? (
+        <section
+          aria-labelledby="cbom-gap-title"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-panel border border-status-warning/35 bg-status-warning/5 p-comfortable"
+        >
+          <div className="grid max-w-3xl gap-1">
+            <h2 id="cbom-gap-title" className="font-semibold">
+              {t("posture.coverage.attention")}
+            </h2>
+            <p className="text-sm">{t("posture.coverage.explain")}</p>
+          </div>
+          <Button type="button" variant="outline" onClick={() => focusInventory("coverage")} aria-controls="application-inventory">
+            {t("posture.coverage.review")}
+          </Button>
+        </section>
+      ) : null}
+      <CryptoUpgradeSummary
+        onAssess={() => focusInventory("assessment")}
+        incomplete={incomplete}
+        assets={upgradeAssets}
+        total={cbomProgress.total_assets}
+        loading={cbomLoading}
+        error={cbomError}
+      />
 
       <details className="rounded-panel border border-border bg-card shadow-elevation1" onToggle={(event) => setSupportingOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer px-4 py-3 font-semibold text-foreground">{t("posture.design.disclosure.supporting")}</summary>
@@ -431,6 +477,9 @@ export function Posture() {
             </div>
           </div>
           {inventoryOpen && <ApplicationEstatePanel key={applicationID} initialID={applicationID} />}
+          <h3 ref={assessmentHeading} tabIndex={-1} className="scroll-mt-20 text-base font-semibold">
+            {t("posture.cbom.workflow.assess")}
+          </h3>
           <CBOMScanWorkflow
             onCompleted={(scan, inventory) => {
               setLastCBOMScan(scan);
@@ -439,6 +488,14 @@ export function Posture() {
               setCBOMError(null);
             }}
           />
+          {coverage.length ? (
+            <section aria-labelledby="tls-coverage-heading" className="grid gap-3 rounded-panel border border-border p-comfortable">
+              <h3 ref={coverageHeading} id="tls-coverage-heading" tabIndex={-1} className="scroll-mt-20 text-base font-semibold">
+                {t("posture.coverage.title")}
+              </h3>
+              <TLSCoverageList rows={coverage} truncated={!!cbomInventory.tls_coverage_truncated} />
+            </section>
+          ) : null}
           <CBOMImportPanel
             onImported={(_result, inventory) => {
               setCertificateCursors([]);
@@ -530,6 +587,7 @@ export function Posture() {
                 <td className="font-medium">
                   <span className="block">{asset.location}</span>
                   <span className="text-xs text-muted-foreground">{asset.kind}</span>
+                  {uncertain.has(asset.location) ? <p className="text-sm font-medium text-status-warning">{t("posture.coverage.retained")}</p> : null}
                   {asset.config_source === "default" ? (
                     <span className="block text-xs text-muted-foreground">{t("posture.cbom.productDefault", { version: asset.product_version ?? "" })}</span>
                   ) : null}
@@ -546,6 +604,13 @@ export function Posture() {
                 </td>
                 <td>
                   <span className="block">{asset.migration_target}</span>
+                  {asset.kind === "tls-endpoint" &&
+                  asset.protocol &&
+                  !asset.out_of_policy &&
+                  !asset.quantum_vulnerable &&
+                  asset.migration_generation === "migration-required" ? (
+                    <p className="mt-1 max-w-sm text-xs text-muted-foreground">{t("posture.coverage.protocol")}</p>
+                  ) : null}
                   <span className="text-xs text-muted-foreground">
                     {asset.migration_standard} / {asset.migration_generation}
                   </span>
@@ -592,13 +657,88 @@ export function Posture() {
   );
 }
 
-function CryptoUpgradeSummary({ assets, total, loading, error }: { assets: CBOMAsset[]; total: number; loading: boolean; error: string | null }) {
+function TLSCoverageList({ rows, truncated }: { rows: NonNullable<CBOMInventory["tls_coverage"]>; truncated: boolean }) {
+  const { t, formatDateTime } = useTranslation();
+  const [limit, setLimit] = useState(10);
+  const observed = rows.filter((row) => row.status === "observed").length;
+  return (
+    <>
+      {truncated ? (
+        <p className="font-medium text-status-warning">{t("posture.coverage.truncated")}</p>
+      ) : (
+        <p className="text-sm font-medium">
+          {rows.length === 1 ? t("posture.coverage.single", { observed }) : t("posture.coverage.summary", { observed, total: rows.length })}
+        </p>
+      )}
+      <ul className="grid divide-y divide-border">
+        {rows.slice(0, limit).map((row) => (
+          <li key={row.location} className="grid gap-2 py-3 text-sm">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <code className="break-all font-semibold">{row.location}</code>
+              <span className={row.reconciled ? "font-medium" : "font-semibold text-status-warning"}>
+                {row.status === "observed"
+                  ? t("posture.coverage.observed")
+                  : row.status === "partial"
+                    ? t("posture.coverage.partial")
+                    : t("posture.coverage.unassessed")}
+              </span>
+            </div>
+            <dl className="grid gap-2 sm:grid-cols-3">
+              <div>
+                <dt className="text-muted-foreground">{t("posture.coverage.owner")}</dt>
+                <dd className="break-words">{row.owner === "unknown" ? t("posture.coverage.unknownOwner") : row.owner}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">{t("posture.coverage.attempt")}</dt>
+                <dd>
+                  <time dateTime={row.attempted_at}>{formatDateTime(row.attempted_at)}</time>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">{t("posture.coverage.last")}</dt>
+                <dd>
+                  {row.last_observed_at ? <time dateTime={row.last_observed_at}>{formatDateTime(row.last_observed_at)}</time> : t("posture.coverage.never")}
+                </dd>
+              </div>
+            </dl>
+            {row.reason ? <p>{row.reason}</p> : null}
+            {row.next_step ? <p className="text-muted-foreground">{row.next_step}</p> : null}
+          </li>
+        ))}
+      </ul>
+      {rows.length > limit ? (
+        <Button type="button" variant="outline" onClick={() => setLimit((count) => count + 25)}>
+          {t("posture.coverage.more")}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+function CryptoUpgradeSummary({
+  assets,
+  total,
+  loading,
+  error,
+  incomplete,
+  onAssess,
+}: {
+  onAssess: () => void;
+  incomplete: boolean;
+  assets: CBOMAsset[];
+  total: number;
+  loading: boolean;
+  error: string | null;
+}) {
   return (
     <section aria-labelledby="crypto-upgrade-status" className="ui-panel grid gap-4 p-comfortable">
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="crypto-upgrade-status" className="text-title font-semibold">
           {translateNow("posture.design.upgradeStatus")}
         </h2>
+        <Button type="button" variant="outline" onClick={onAssess} aria-controls="application-inventory">
+          {translateNow("posture.cbom.workflow.assess")}
+        </Button>
       </div>
 
       {loading ? <LoadingState>{translateNow("source.loading.cbom.readiness.0b111b06ca")}</LoadingState> : null}
@@ -616,7 +756,9 @@ function CryptoUpgradeSummary({ assets, total, loading, error }: { assets: CBOMA
             />
           </div>
 
-          {total === 0 ? (
+          {incomplete && assets.length === 0 ? (
+            <p className="text-sm">{translateNow("posture.coverage.inconclusive")}</p>
+          ) : total === 0 ? (
             <EmptyState title={translateNow("posture.cbom.noUpgradeObservations")}>
               {translateNow("source.run.a.scan.against.tls.endpoints.or.host.c.e657e656ce")}
             </EmptyState>

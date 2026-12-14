@@ -7537,12 +7537,23 @@ func componentSchemas() map[string]*Schema {
 		"evidence": {Type: "string", Enum: []string{"verified_leaf", "metadata_only", "unverified_leaf"}, Description: "verified_leaf means the retained public leaf matches the inventory fingerprint. Listener verification is separate."},
 	}, "certificate_id", "fingerprint", "subject", "status", "evidence")
 	cbomCertKeys := object(map[string]*Schema{"items": {Type: "array", Items: ref("CBOMCertificateKey")}, "next_cursor": str()}, "items")
+	cbomTLSCoverage := object(map[string]*Schema{
+		"location":         str(),
+		"status":           {Type: "string", Enum: []string{"observed", "partial", "unassessed"}, Description: "A complete protocol and leaf-key observation, some evidence, or no saved TLS evidence for this attempt."},
+		"attempted_at":     {Type: "string", Format: "date-time", Description: "Time the result was recorded."},
+		"last_observed_at": {Type: "string", Format: "date-time", Description: "Most recent complete observation known in this response. The inventory also retains older successes after a failure."},
+		"attempt_id":       str(), "owner": str(), "reason": str(), "next_step": str(),
+		"reconciled": {Type: "boolean", Description: "The service was observed and older, absent facts were retired."},
+	}, "location", "status", "attempted_at", "attempt_id", "owner", "reason", "next_step", "reconciled")
 	cbomInventory := object(map[string]*Schema{
-		"certificate_keys":   ref("CBOMCertificateKeyPage"),
-		"items":              {Type: "array", Items: ref("CBOMAsset")},
-		"migration_progress": ref("CBOMMigrationProgress"),
+		"tls_coverage":           {Type: "array", Items: ref("CBOMTLSCoverage"), Description: "Latest recorded result per explicitly assessed TLS service. Failed observations appear even without an asset."},
+		"tls_coverage_truncated": {Type: "boolean", Description: "The service list exceeded its limit. Open gaps are prioritized."},
+		"certificate_keys":       ref("CBOMCertificateKeyPage"),
+		"items":                  {Type: "array", Items: ref("CBOMAsset")},
+		"migration_progress":     ref("CBOMMigrationProgress"),
 	}, "items", "migration_progress")
 	cbomScan := object(map[string]*Schema{
+		"tls_coverage":       {Type: "array", Items: ref("CBOMTLSCoverage"), Description: "Outcomes from this request only. Read the inventory for historical success and owner information."},
 		"report":             ref("CBOMReport"),
 		"migration_progress": ref("CBOMMigrationProgress"),
 		"observed_asset_ids": {Type: "array", Items: uuid(), Description: "Stable tenant-scoped asset IDs durably observed by this scan; use these for an exact independent inventory readback."},
@@ -8983,6 +8994,7 @@ func componentSchemas() map[string]*Schema {
 		"CBOMAsset":                             cbomAsset,
 		"CBOMCertificateKey":                    cbomCertKey,
 		"CBOMCertificateKeyPage":                cbomCertKeys,
+		"CBOMTLSCoverage":                       cbomTLSCoverage,
 		"CBOMInventory":                         cbomInventory,
 		"CBOMCycloneDXExport":                   cbomCycloneDXExport,
 		"CBOMScan":                              cbomScan,

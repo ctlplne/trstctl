@@ -91,6 +91,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventSecretStaticRotationAdvanced:             "EventSecretStaticRotationAdvanced",
 	projections.EventCBOMAssetObserved:                        "EventCBOMAssetObserved",
 	projections.EventCBOMAssetsObserved:                       "EventCBOMAssetsObserved",
+	projections.EventCBOMTLSAssessed:                          "EventCBOMTLSAssessed",
 	projections.EventCBOMSourceReconciled:                     "EventCBOMSourceReconciled",
 	projections.EventCBOMImportReconciled:                     "EventCBOMImportReconciled",
 	projections.EventPQCMigrationCampaignStarted:              "EventPQCMigrationCampaignStarted",

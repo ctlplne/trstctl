@@ -116,6 +116,7 @@ var TenantScopedTables = []string{
 	"attestations",
 	"discovery_coverage",
 	"application_catalog_reviews",
+	"cbom_tls_coverage",
 	"ca_account_order_observations",
 	"discovery_findings",
 	"notification_reads",

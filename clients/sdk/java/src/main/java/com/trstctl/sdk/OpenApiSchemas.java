@@ -319,6 +319,7 @@ public final class OpenApiSchemas {
       "CBOMScan",
       "CBOMScanPreview",
       "CBOMScanRequest",
+      "CBOMTLSCoverage",
       "CMDBCertificateExport",
       "CMDBCertificateExportBinding",
       "CMDBCertificateExportBindingList",

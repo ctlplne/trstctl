@@ -157,6 +157,10 @@ func (s *cbomService) plan(req api.CBOMScanRequest) (api.CBOMScanPreview, error)
 	if s.store == nil || s.log == nil {
 		blockers = append(blockers, "The tenant-scoped CBOM store and immutable event log must be attached before a scan can run.")
 	}
+	writes := []string{}
+	if len(normalized.TLSEndpoints) > 0 {
+		writes = append(writes, fmt.Sprintf("Record one cbom.tls.assessed receipt for %d requested services, including any for which no observations were saved.", len(normalized.TLSEndpoints)))
+	}
 	return api.CBOMScanPreview{
 		Capability: "F52", Ready: len(blockers) == 0, EffectFree: true,
 		NormalizedRequest: normalized, SourceCount: sourceCount,
@@ -166,10 +170,10 @@ func (s *cbomService) plan(req api.CBOMScanRequest) (api.CBOMScanPreview, error)
 		FindingWriteLimit: findingWriteLimit, WorkerLimit: cbomWorkerLimit,
 		QueueDepth: cbomQueueDepth, PerEndpointTimeoutSeconds: int(tlsprobe.DefaultTimeout.Seconds()),
 		OutsideCalls: outsideCalls, HostReads: hostReads,
-		DurableWrites: []string{
-			fmt.Sprintf("Append and project at most %d tenant-scoped cbom.asset.observed records; unreachable, unreadable, oversized, or capped inputs remain visible in the failed count.", findingWriteLimit),
+		DurableWrites: append(writes,
+			fmt.Sprintf("Append and project at most %d tenant-scoped cbom.asset.observed records; unreadable, oversized, or capped inputs remain visible in the failed count.", findingWriteLimit),
 			"After every source completes without failure, append cbom.source.reconciled records for its exact observed files and endpoints; retire facts absent from the latest complete observation while retaining immutable audit history.",
-		},
+		),
 		SignerCalls: 0, OutboxCalls: 0, Blockers: blockers,
 		RecoverySteps: []string{
 			"If a target is unreachable, correct its host or port, confirm this control plane can reach it, then preview and retry only that target.",
@@ -266,10 +270,13 @@ func (s *cbomService) ScanPrepared(ctx context.Context, tenantID string, req api
 	rep := scanner.Scan(ctx, sources)
 	// Retire stale facts only after every requested input and event write in this
 	// scan succeeded. On partial failure we cannot tell absence from omission.
+	reconciled := make(map[string]bool)
 	if rep.Failed == 0 {
 		for _, location := range plan.NormalizedRequest.TLSEndpoints {
 			if err := sink.Reconcile(ctx, "tls-endpoints", location); err != nil {
 				rep.Failed++
+			} else {
+				reconciled[location] = true
 			}
 		}
 		if len(plan.NormalizedRequest.HostConfigs) > 0 {
@@ -280,11 +287,16 @@ func (s *cbomService) ScanPrepared(ctx context.Context, tenantID string, req api
 			}
 		}
 	}
+	coverage, err := sink.recordTLSCoverage(ctx, req.TLSEndpoints, reconciled)
+	if err != nil {
+		return api.CBOMScanResponse{}, err
+	}
 	inv, err := s.Inventory(ctx, tenantID)
 	if err != nil {
 		return api.CBOMScanResponse{}, err
 	}
 	return api.CBOMScanResponse{
+		TLSCoverage: coverage,
 		Report: api.CBOMReport{
 			Sources: rep.Sources, Findings: rep.Findings, Weak: rep.Weak,
 			QuantumVulnerable: rep.QuantumVulnerable, OutOfPolicy: rep.OutOfPolicy,
@@ -300,7 +312,12 @@ func (s *cbomService) Inventory(ctx context.Context, tenantID string) (api.CBOMI
 	if err != nil {
 		return api.CBOMInventoryResponse{}, err
 	}
-	return api.CBOMInventoryFromAssets(assets), nil
+	inv := api.CBOMInventoryFromAssets(assets)
+	inv.TLSCoverage, inv.TLSCoverageTruncated, err = s.store.ListCBOMTLSCoverage(ctx, tenantID)
+	if err != nil {
+		return api.CBOMInventoryResponse{}, err
+	}
+	return inv, nil
 }
 
 type preparedHostSource struct{ snapshot api.CBOMPreparedHost }
@@ -324,9 +341,10 @@ type eventedCBOMSink struct {
 	tenantID string
 	// importSource names the CBOM import source on each observation (X6-L3);
 	// empty for trstctl's own scans.
-	importSource string
-	mu           sync.Mutex
-	observed     map[string]store.CryptoAsset
+	importSource    string
+	mu              sync.Mutex
+	observed        map[string]store.CryptoAsset
+	failedTLSWrites map[string]bool
 	// firstObserved is the stream sequence of the sink's first recorded
 	// observation: an import's reconciliation retires its source's facts
 	// projected before it.
@@ -416,7 +434,19 @@ func retryCBOMWrite(ctx context.Context, operation func() error) error {
 	return err
 }
 
-func (s *eventedCBOMSink) Record(ctx context.Context, f cbom.Finding) error {
+func (s *eventedCBOMSink) Record(ctx context.Context, f cbom.Finding) (err error) {
+	if f.Kind == cbom.AssetTLSEndpoint || f.Kind == cbom.AssetCertKey {
+		defer func() {
+			if err != nil {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.failedTLSWrites == nil {
+					s.failedTLSWrites = make(map[string]bool)
+				}
+				s.failedTLSWrites[f.Location] = true
+			}
+		}()
+	}
 	if s.log == nil || s.store == nil {
 		return errors.New("server: CBOM sink requires store and event log")
 	}
@@ -574,4 +604,52 @@ func (s *eventedCBOMSink) appendAndProjectStored(ctx context.Context, event even
 		return events.Event{}, fmt.Errorf("server: project CBOM %s event: %w", event.Type, err)
 	}
 	return stored, nil
+}
+
+// recordTLSCoverage runs after the bounded workers finish. Only facts saved
+// by this request count. An old asset or a different endpoint with the same
+// certificate cannot supply missing evidence.
+func (s *eventedCBOMSink) recordTLSCoverage(ctx context.Context, endpoints []string, reconciled map[string]bool) ([]store.CBOMTLSCoverage, error) {
+	if len(endpoints) == 0 {
+		return nil, nil
+	}
+	type evidence struct{ protocol, leaf bool }
+	collected := make(map[string]evidence)
+	for _, a := range s.observed {
+		ev := collected[a.Location]
+		switch a.Kind {
+		case string(cbom.AssetTLSEndpoint):
+			ev.protocol = true
+		case string(cbom.AssetCertKey):
+			ev.leaf = true
+		default:
+			continue
+		}
+		collected[a.Location] = ev
+	}
+	var receipt store.CBOMTLSAssessment
+	for _, addr := range endpoints {
+		ev := collected[addr]
+		status := store.CBOMTLSUnassessed
+		switch {
+		case ev.protocol && ev.leaf && !s.failedTLSWrites[addr]:
+			status = store.CBOMTLSObserved
+		case ev.protocol || ev.leaf:
+			status = store.CBOMTLSPartial
+		}
+		receipt.Endpoints = append(receipt.Endpoints, store.CBOMTLSOutcome{Location: addr, Status: status, Reconciled: status == store.CBOMTLSObserved && reconciled[addr]})
+	}
+	payload, err := json.Marshal(receipt)
+	if err != nil {
+		return nil, err
+	}
+	event, err := s.appendAndProjectStored(ctx, events.Event{ID: events.NewID(), TenantID: s.tenantID, Type: projections.EventCBOMTLSAssessed, Data: payload})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]store.CBOMTLSCoverage, 0, len(endpoints))
+	for _, result := range receipt.Endpoints {
+		out = append(out, result.Coverage(event.ID, event.Time))
+	}
+	return out, nil
 }

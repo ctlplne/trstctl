@@ -122,6 +122,21 @@ export function CBOMScanWorkflow({ onCompleted }: { onCompleted: (scan: CBOMScan
     setScanError(null);
   }
 
+  const hasObservations = Boolean(result && result.report.findings > 0);
+  const complete = hasObservations && result?.report.failed === 0;
+  const outcomeTitle = complete
+    ? t("posture.cbom.workflow.completeTitle")
+    : hasObservations
+      ? t("posture.cbom.workflow.partialTitle")
+      : t("posture.cbom.workflow.emptyTitle");
+  const outcomeBody = complete
+    ? t("posture.cbom.workflow.completeBody")
+    : hasObservations
+      ? t("posture.cbom.workflow.partialBody")
+      : result && result.report.failed > 0
+        ? t("posture.cbom.workflow.emptyFailedBody")
+        : t("posture.cbom.workflow.emptyBody");
+
   return (
     <StepShell
       steps={steps}
@@ -208,26 +223,18 @@ export function CBOMScanWorkflow({ onCompleted }: { onCompleted: (scan: CBOMScan
       {step === 2 && result ? (
         <div className="grid gap-4">
           <section
-            className={`rounded-panel border p-comfortable ${result.report.findings > 0 ? "border-status-success/35 bg-status-success/5" : "border-status-warning/35 bg-status-warning/5"}`}
+            className={`rounded-panel border p-comfortable ${complete ? "border-status-success/35 bg-status-success/5" : "border-status-warning/35 bg-status-warning/5"}`}
             aria-live="polite"
           >
             <div className="flex items-start gap-3">
-              {result.report.findings > 0 ? (
+              {complete ? (
                 <ShieldCheck className="mt-0.5 h-5 w-5 text-status-success" aria-hidden="true" />
               ) : (
                 <FileSearch className="mt-0.5 h-5 w-5 text-status-warning" aria-hidden="true" />
               )}
               <div>
-                <h3 className="font-semibold">{t(result.report.findings > 0 ? "posture.cbom.workflow.completeTitle" : "posture.cbom.workflow.emptyTitle")}</h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t(
-                    result.report.findings > 0
-                      ? "posture.cbom.workflow.completeBody"
-                      : result.report.failed > 0
-                        ? "posture.cbom.workflow.emptyFailedBody"
-                        : "posture.cbom.workflow.emptyBody",
-                  )}
-                </p>
+                <h3 className="font-semibold">{outcomeTitle}</h3>
+                <p className="mt-1 text-sm text-muted-foreground">{outcomeBody}</p>
               </div>
             </div>
             <dl className="mt-4 grid gap-3 sm:grid-cols-3">
