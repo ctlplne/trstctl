@@ -429,10 +429,11 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// The tenant local sign-in policy adds its read and update operations.
 	// Certificate inventory adds one exact, tenant-scoped fingerprint lookup.
 	// The selected public inventory export adds one read-only operation.
-	// The application view adds a membership decision and a signed report.
+	// The application view adds a membership decision, a scoped recheck and a signed report.
 	// Pin both method and path so an unrelated operation cannot replace one.
 	for _, want := range []struct{ method, path, id string }{
 		{"post", "/api/v1/identities/{id}/application/backends", "reviewApplicationBackends"},
+		{"post", "/api/v1/identities/{id}/application/backends/verify", "verifyApplicationBackends"},
 		{"get", "/api/v1/identities/{id}/application/cbom", "exportApplicationCBOM"},
 		{"get", "/api/v1/cbom/application", "getApplicationEstate"},
 		{"post", "/api/v1/cbom/application/compare", "compareApplicationEstate"},
@@ -447,8 +448,8 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 			t.Fatalf("OpenAPI %s %s = %v, want %s", want.method, want.path, op["operationId"], want.id)
 		}
 	}
-	if len(out) != 880 {
-		t.Fatalf("OpenAPI operationIds = %d, want 880", len(out))
+	if len(out) != 881 {
+		t.Fatalf("OpenAPI operationIds = %d, want 881", len(out))
 	}
 	return out
 }

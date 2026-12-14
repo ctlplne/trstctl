@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -122,4 +123,39 @@ func applicationVerificationSchema() *Schema {
 		"review_id": str(), "started_at": timestamp(), "as_of": timestamp(), "direction": str(), "state": str(), "previous": str(),
 		"fingerprint": str(), "verified": {Type: "integer"}, "expected": {Type: "integer"}, "backends": {Type: "array", Items: member},
 	}, "review_id", "started_at", "as_of", "direction", "state", "verified", "expected", "backends")
+}
+
+//trstctl:mutation
+func (a *API) verifyApplicationBackends(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: principal.TenantID}
+	for _, perm := range []authz.Permission{authz.IdentitiesRead, authz.IdentitiesWrite, authz.ConnectorsRead, authz.CertsRead} {
+		if !principal.Can(perm, scope) || a.checkABAC(ctx, r, principal, perm, scope) != nil {
+			a.writeError(w, errStatus(http.StatusForbidden, "Checking reviewed servers requires identity and connector read and write access plus certificate read access."))
+			return
+		}
+	}
+	key := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
+		var req struct {
+			ReviewID    string `json:"review_id"`
+			Fingerprint string `json:"expected_fingerprint"`
+		}
+		if err := decodeJSONWithLimitOptions(r, &req, defaultRESTJSONBodyLimit, true); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		id := r.PathValue("id")
+		if _, err := hex.DecodeString(req.Fingerprint); err != nil || len(req.Fingerprint) != 64 || !validUUIDText(id) || strings.TrimSpace(req.ReviewID) == "" || len(req.ReviewID) > 256 {
+			return 0, nil, errStatus(http.StatusBadRequest, "Select the current backend review and the expected SHA-256 certificate fingerprint.")
+		}
+		event, count, err := a.orch.RequestApplicationRecheck(ctx, tenantID, id, req.ReviewID, req.Fingerprint, principal.Subject, key)
+		if errors.Is(err, store.ErrBackendReviewConflict) {
+			return 0, nil, errWithStatus(http.StatusConflict, err)
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusAccepted, map[string]any{"request_id": event.ID, "queued_at": event.Time.UTC(), "expected": count}, nil
+	})
 }

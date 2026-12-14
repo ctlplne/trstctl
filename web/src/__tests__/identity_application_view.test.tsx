@@ -6,6 +6,7 @@ import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import type { IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
+import { ApplicationBackends } from "@/pages/identities/ApplicationBackends";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
 import { api } from "@/lib/api";
 
@@ -148,6 +149,84 @@ describe("certificate application view (A244)", () => {
     expect(last.getByText("Still presenting the previous certificate")).toBeInTheDocument();
     expect(last.getByText("Check the listener reload.")).toBeInTheDocument();
     expect(evidence.queryByRole("button", { name: "Review backends" })).not.toBeInTheDocument();
+    expect(evidence.queryByRole("button", { name: "Check servers now" })).not.toBeInTheDocument();
+  });
+
+  it("rechecks the exact reviewed servers and waits for fresh evidence, including failed observations", async () => {
+    const user = userEvent.setup();
+    const view = fixture();
+    view.can_review_backends = true;
+    const wanted = "b".repeat(64);
+    view.backend_verification = {
+      review_id: "members-v1",
+      direction: "rollback",
+      state: "open",
+      expected: 3,
+      verified: 2,
+      fingerprint: wanted,
+      started_at: "2030-01-01T00:00:00Z",
+      as_of: "2030-01-01T00:32:00Z",
+      backends: ["a", "b", "c"].map((id) => ({
+        target_id: id,
+        name: id,
+        address: id + ".test:443",
+        revision: "1",
+        state: id === "c" ? "missing" : "verified",
+        agent: "office",
+        observed_fingerprint: wanted,
+        evidence_digest: "d".repeat(64),
+        checked_at: "2030-01-01T00:29:00Z",
+      })),
+    };
+    const request = vi.spyOn(api, "verifyApplicationBackends").mockRejectedValueOnce(new Error("interrupted")).mockResolvedValue({
+      expected: 3,
+      request_id: "request-one",
+      queued_at: "2030-01-01T00:31:00Z",
+    });
+    const refresh = vi.fn();
+    const page = () => (
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <ApplicationBackends view={view} refresh={refresh} />
+        </IntlProvider>
+      </MemoryRouter>
+    );
+    try {
+      const { rerender } = render(page());
+      const button = screen.getByRole("button", { name: "Check servers now" });
+      expect(request).not.toHaveBeenCalled();
+      await user.click(button);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm");
+      await user.click(button);
+      expect(request.mock.calls[0]).toEqual(["app-1", { review_id: "members-v1", expected_fingerprint: wanted }, expect.any(String)]);
+      expect(request.mock.calls[1]).toEqual(request.mock.calls[0]);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/New readings from 0 of 3/)).toBeVisible();
+      expect(button).toBeDisabled();
+      expect(screen.getByText("2 of 3 verified")).toBeVisible();
+      const review = view.backend_verification;
+      view.backend_verification = {
+        ...review,
+        backends: review.backends.map((b, i) => ({ ...b, checked_at: i === 2 ? b.checked_at : "2030-01-01T00:31:30Z" })),
+      };
+      rerender(page());
+      expect(screen.getByText(/New readings from 2 of 3/)).toBeVisible();
+      view.backend_verification = {
+        ...review,
+        backends: review.backends.map((b, i) => ({ ...b, checked_at: "2030-01-01T00:31:30Z", state: i === 2 ? "unreachable" : "verified" })),
+      };
+      rerender(page());
+      expect(screen.getByText(/New readings from 3 of 3/)).toBeVisible();
+      expect(screen.getByText("2 of 3 verified")).toBeVisible();
+      expect(button).toBeEnabled();
+      view.backend_verification = { ...review, review_id: "members-v2" };
+      rerender(page());
+      expect(screen.queryByText(/New readings from/)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Check servers now" }));
+      expect(request.mock.calls[2][2]).not.toBe(request.mock.calls[1][2]);
+    } finally {
+      request.mockRestore();
+    }
   });
 
   it("keeps a signed CBOM tied to the selected identity and distinguishes the rollback from inventory", async () => {

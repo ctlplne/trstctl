@@ -65,6 +65,7 @@ type applicationReadback struct {
 	ReviewID       string                `json:"-"`
 	ReceiptID      string                `json:"-"`
 	Endpoints      []ReviewedDestination `json:"endpoints"`
+	reviewedCount  int
 	reviewSequence uint64
 	commandID      *int64
 }
@@ -100,7 +101,7 @@ func readDestinationsTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID, id
 			)
 			SELECT reading.endpoint, btrim(d.config->>'verify_address'), d.type,
 			       coalesce(d.config->>'verify_server_name',''), app.fingerprint,
-			       app.primary_id::text, app.review_id, app.application_backend_sequence, app.receipt_id::text, app.outbox_id
+			       app.primary_id::text, app.review_id, jsonb_array_length(app.members), app.application_backend_sequence, app.receipt_id::text, app.outbox_id
 			  FROM reviewed app
 			  CROSS JOIN LATERAL jsonb_array_elements(app.members) member
 			  JOIN deployment_targets d ON d.tenant_id=app.tenant_id AND d.id=(member->>'target_id')::uuid
@@ -130,7 +131,7 @@ func readDestinationsTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID, id
 	for rows.Next() {
 		var d ReviewedDestination
 		if err := rows.Scan(&d.EndpointID, &d.Address, &d.Connector, &d.ServerName, &d.Fingerprint,
-			&out.TargetID, &out.ReviewID, &out.reviewSequence, &out.ReceiptID, &out.commandID); err != nil {
+			&out.TargetID, &out.ReviewID, &out.reviewedCount, &out.reviewSequence, &out.ReceiptID, &out.commandID); err != nil {
 			return applicationReadback{}, err
 		}
 		out.Endpoints = append(out.Endpoints, d)
@@ -164,6 +165,60 @@ func queueDeliveryReadbackTx(ctx context.Context, tx pgx.Tx, r ConnectorDelivery
 		return nil
 	}
 
+	return enqueueApplicationReadbackTx(ctx, tx, r.TenantID, set, r.UpdatedAt, "")
+}
+
+// ApplicationRecheck binds one operator request to a reviewed membership and
+// the last successful delivery. The event carries no addresses or credentials.
+type ApplicationRecheck struct {
+	IdentityID  string `json:"identity_id"`
+	ReviewID    string `json:"review_id"`
+	ReceiptID   string `json:"receipt_id"`
+	Fingerprint string `json:"expected_fingerprint"`
+	Expected    int    `json:"expected"`
+}
+
+func (s *Store) PrepareApplicationRecheckTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, reviewID, fingerprint string) (ApplicationRecheck, error) {
+	review, _, err := applicationBackendsTx(ctx, tx, tenantID, identityID)
+	if err != nil {
+		return ApplicationRecheck{}, err
+	}
+	if err := s.CheckBackendReviewTx(ctx, tx, tenantID, identityID, reviewID, review.Backends); err != nil {
+		return ApplicationRecheck{}, err
+	}
+	set, err := readDestinationsTx(ctx, tx, tenantID, "", identityID)
+	if err != nil {
+		return ApplicationRecheck{}, err
+	}
+	if len(set.Endpoints) == 0 || set.ReviewID != reviewID || set.Endpoints[0].Fingerprint != fingerprint || len(set.Endpoints) != len(review.Backends) {
+		return ApplicationRecheck{}, fmt.Errorf("%w. Refresh the application and check the certificate, last completed delivery and all reviewed destinations", ErrBackendReviewConflict)
+	}
+	return ApplicationRecheck{IdentityID: identityID, ReviewID: reviewID, ReceiptID: set.ReceiptID, Fingerprint: fingerprint, Expected: len(set.Endpoints)}, nil
+}
+
+// ApplyApplicationRecheckTx never retargets an old request during recovery.
+// A new observation must still come from the network relay.
+func (s *Store) ApplyApplicationRecheckTx(ctx context.Context, tx pgx.Tx, tenantID, requestID string, at time.Time, req ApplicationRecheck) error {
+	if !isUUIDText(requestID) || !isUUIDText(req.IdentityID) || !isUUIDText(req.ReceiptID) || req.ReviewID == "" || req.Fingerprint == "" || req.Expected < 1 || req.Expected > MaxApplicationBackends || at.IsZero() {
+		return fmt.Errorf("incomplete application verification request")
+	}
+	if effectsAlreadyQueued(ctx) {
+		return nil
+	}
+	set, err := readDestinationsTx(ctx, tx, tenantID, "", req.IdentityID)
+	if err != nil {
+		return err
+	}
+	if set.ReviewID != req.ReviewID || set.ReceiptID != req.ReceiptID || len(set.Endpoints) != req.Expected || set.reviewedCount != req.Expected || set.Endpoints[0].Fingerprint != req.Fingerprint {
+		return nil
+	}
+	return enqueueApplicationReadbackTx(ctx, tx, tenantID, set, at, requestID)
+}
+
+func enqueueApplicationReadbackTx(ctx context.Context, tx pgx.Tx, tenantID string, set applicationReadback, at time.Time, requestID string) error {
+	if effectsAlreadyQueued(ctx) {
+		return nil
+	}
 	// Keep scheduling in the same function as the replay check. Rebuilding
 	// a receipt must never request new observations after outbox cleanup.
 	// Keep the relay protocol unchanged. The control plane owns the
@@ -172,7 +227,7 @@ func queueDeliveryReadbackTx(ctx context.Context, tx pgx.Tx, r ConnectorDelivery
 	lane := applicationReadbackPrefix + set.IdentityID + ":" + set.TargetID + ":" + set.ReviewID
 	// The worker and relay claim independently. Record both deadlines,
 	// leaving a full second after the receipt for whole-second timestamps.
-	due := r.UpdatedAt.UTC().Truncate(time.Second).Add(2 * time.Second)
+	due := at.UTC().Truncate(time.Second).Add(2 * time.Second)
 	for start := 0; start < len(set.Endpoints); start += applicationReadbackBatch {
 		batch := set
 		batch.Endpoints = set.Endpoints[start:min(start+applicationReadbackBatch, len(set.Endpoints))]
@@ -180,17 +235,25 @@ func queueDeliveryReadbackTx(ctx context.Context, tx pgx.Tx, r ConnectorDelivery
 		if err != nil {
 			return err
 		}
-		key := applicationReadbackPrefix + set.ReceiptID + ":" + strconv.Itoa(start/applicationReadbackBatch)
+		key := applicationReadbackKey(set.ReceiptID, start/applicationReadbackBatch, requestID)
 		_, err = tx.Exec(ctx, `INSERT INTO outbox
 		       (tenant_id, destination, effect_lane, idempotency_key, payload, required_agent_role, next_attempt_at, agent_next_attempt_at)
 		 SELECT $1, 'endpoint.verify', $2, $3, $4, 'network', $5, $5
 		  WHERE NOT EXISTS (SELECT 1 FROM outbox WHERE tenant_id=$1 AND idempotency_key=$3)`,
-			r.TenantID, lane, key, payload, due)
+			tenantID, lane, key, payload, due)
 		if err != nil {
 			return fmt.Errorf("queue application readback: %w", err)
 		}
 	}
 	return nil
+}
+
+func applicationReadbackKey(receipt string, page int, requestID string) string {
+	key := applicationReadbackPrefix + receipt + ":" + strconv.Itoa(page)
+	if requestID != "" {
+		key += ":" + requestID
+	}
+	return key
 }
 
 // A relay may return hours later, or a lease may expire during a restart.
@@ -206,9 +269,10 @@ func admitApplicationReadbackTx(ctx context.Context, tx pgx.Tx, job AgentJob, la
 	}
 	scope := strings.SplitN(strings.TrimPrefix(lane, applicationReadbackPrefix), ":", 3)
 	receipt, page, _ := strings.Cut(strings.TrimPrefix(job.IdempotencyKey, applicationReadbackPrefix), ":")
+	page, requestID, manual := strings.Cut(page, ":")
 	n, err := strconv.Atoi(page)
 	if !strings.HasPrefix(lane, applicationReadbackPrefix) || len(scope) != 3 || !isUUIDText(scope[0]) || !isUUIDText(scope[1]) || scope[2] == "" ||
-		!isUUIDText(receipt) || err != nil || n < 0 || n >= (MaxApplicationBackends+applicationReadbackBatch-1)/applicationReadbackBatch ||
+		!isUUIDText(receipt) || (manual && !isUUIDText(requestID)) || err != nil || n < 0 || n >= (MaxApplicationBackends+applicationReadbackBatch-1)/applicationReadbackBatch ||
 		len(queued.Endpoints) == 0 || len(queued.Endpoints) > applicationReadbackBatch {
 		return false, fmt.Errorf("incomplete application readback")
 	}
@@ -222,12 +286,22 @@ func admitApplicationReadbackTx(ctx context.Context, tx pgx.Tx, job AgentJob, la
 		return false, err
 	}
 	start := n * applicationReadbackBatch
-	if same && start < len(live.Endpoints) && slices.Equal(queued.Endpoints, live.Endpoints[start:min(start+applicationReadbackBatch, len(live.Endpoints))]) {
+	if same && (!manual || live.reviewedCount == len(live.Endpoints)) && start < len(live.Endpoints) && slices.Equal(queued.Endpoints, live.Endpoints[start:min(start+applicationReadbackBatch, len(live.Endpoints))]) {
 		return true, nil
+	}
+	// Only one page of a lane is offered per claim. If this manual
+	// request is obsolete, withdraw every remaining page in the same
+	// transaction. Never recall a newer request for the same delivery.
+	var siblings []string
+	if manual {
+		for offset := 0; offset < MaxApplicationBackends; offset += applicationReadbackBatch {
+			siblings = append(siblings, applicationReadbackKey(receipt, offset/applicationReadbackBatch, requestID))
+		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE outbox SET status='cancelled',last_error='application_review_superseded',
 	       agent_recalled_at=$3, claimed_by_agent_id=NULL, claim_expires_at=NULL
-	 WHERE tenant_id=$1 AND id=$2 AND status='pending' AND destination='endpoint.verify'`, job.TenantID, job.ID, now)
+	 WHERE tenant_id=$1 AND status='pending' AND destination='endpoint.verify' AND effect_lane=$4
+          AND (id=$2 OR idempotency_key=ANY($5::text[]))`, job.TenantID, job.ID, now, lane, siblings)
 	return false, err
 }
 

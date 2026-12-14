@@ -3,9 +3,11 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/events"
@@ -40,4 +42,44 @@ func (o *Orchestrator) ReviewApplicationBackends(ctx context.Context, tenantID, 
 		return o.proj.ApplyTx(ctx, tx, event)
 	})
 	return review, err
+}
+
+// RequestApplicationRecheck uses the same tenant and identity locks as
+// membership changes. The request ID also distinguishes two deliberate checks
+// of one delivery while deduplicating the same HTTP command after a restart.
+func (o *Orchestrator) RequestApplicationRecheck(ctx context.Context, tenantID, identityID, reviewID, fingerprint, subject, key string) (events.Event, int, error) {
+	var e events.Event
+	var count int
+	err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		identity, _, err := o.store.IdentityApprovalTargetTx(ctx, tx, tenantID, identityID, true)
+		if err != nil {
+			return err
+		}
+		if identity.Kind != store.KindX509Certificate && string(identity.Kind) != "x509" {
+			return store.ErrBackendReviewConflict
+		}
+		req, err := o.store.PrepareApplicationRecheckTx(ctx, tx, tenantID, identityID, reviewID, fingerprint)
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(req)
+		if err != nil {
+			return err
+		}
+		seed, err := json.Marshal([]string{projections.EventApplicationRecheckRequested, tenantID, subject, key})
+		if err != nil {
+			return err
+		}
+		requestID := uuid.NewSHA1(uuid.NameSpaceURL, seed).String()
+		e, err = o.log.Append(ctx, events.Event{ID: requestID, TenantID: tenantID, Type: projections.EventApplicationRecheckRequested, Data: data})
+		if err != nil {
+			return err
+		}
+		if e.ID != requestID || e.TenantID != tenantID || e.Type != projections.EventApplicationRecheckRequested || !bytes.Equal(e.Data, data) {
+			return store.ErrIdempotencyConflict
+		}
+		count = req.Expected
+		return o.proj.ApplyTx(ctx, tx, e)
+	})
+	return e, count, err
 }

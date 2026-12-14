@@ -6124,6 +6124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/identities/{id}/application/backends/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue fresh network observations for all reviewed servers of the last completed delivery. A receipt records the request only. Read the application for results. */
+        post: operations["verifyApplicationBackends"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identities/{id}/application/cbom": {
         parameters: {
             query?: never;
@@ -15551,6 +15568,17 @@ export interface components {
             /** Format: uuid */
             tenant_id: string;
             version: number;
+        };
+        ApplicationRecheckReceipt: {
+            expected: number;
+            /** Format: date-time */
+            queued_at: string;
+            /** Format: uuid */
+            request_id: string;
+        };
+        ApplicationRecheckRequest: {
+            expected_fingerprint: string;
+            review_id: string;
         };
         ApplicationTicketSelection: {
             /** @enum {string} */
@@ -49793,6 +49821,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplicationBackendReview"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verifyApplicationBackends: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description identity ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplicationRecheckRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationRecheckReceipt"];
                 };
             };
             /** @description client error */

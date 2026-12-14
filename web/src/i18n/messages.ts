@@ -41227,6 +41227,38 @@ export const messages = {
     defaultMessage: "Previous certificate",
     description: "Independent certificate readings for the reviewed application backends.",
   },
+  "identities.backends.recheck": {
+    defaultMessage: "Check servers now",
+    description: "Operator requests fresh network observations for the reviewed application servers.",
+  },
+  "identities.backends.reviewChanged": {
+    defaultMessage: "Review changed, disabled or removed servers before requesting another check.",
+    description: "Operator requests fresh network observations for the reviewed application servers.",
+  },
+  "identities.backends.progress": {
+    defaultMessage: "Requested at {time}. New readings from {recent} of {expected} servers.",
+    description: "Operator requests fresh network observations for the reviewed application servers.",
+  },
+  "identities.backends.pending": {
+    defaultMessage: "Waiting for the network relay. Earlier readings stay visible until they are replaced.",
+    description: "Operator requests fresh network observations for the reviewed application servers.",
+  },
+  "identities.backends.delayed": {
+    defaultMessage: "Check that the network relay is online and can reach these servers. You can request another check.",
+    description: "Operator requests fresh network observations for the reviewed application servers.",
+  },
+  "identities.backends.readings": {
+    defaultMessage: "Review the results below. A server can respond with the wrong certificate.",
+    description: "Operator requests fresh network observations for the reviewed application servers.",
+  },
+  "identities.backends.recheckConflict": {
+    defaultMessage: "Check the latest delivery, expected certificate and reviewed servers before trying again.",
+    description: "Operator requests fresh network observations for the reviewed application servers.",
+  },
+  "identities.backends.recheckFailed": {
+    defaultMessage: "Could not confirm the request. Try again to retrieve the same request.",
+    description: "Operator requests fresh network observations for the reviewed application servers.",
+  },
   "identities.backends.checkpoint": { defaultMessage: "Review {id}", description: "Independent certificate readings for the reviewed application backends." },
   "identities.backends.rollbackOpen": {
     defaultMessage: "Rollback open",

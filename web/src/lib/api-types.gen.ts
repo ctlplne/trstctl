@@ -1580,6 +1580,17 @@ export interface ApplicationEstateIdentity {
   version: number;
 }
 
+export interface ApplicationRecheckReceipt {
+  expected: number;
+  queued_at: string;
+  request_id: string;
+}
+
+export interface ApplicationRecheckRequest {
+  expected_fingerprint: string;
+  review_id: string;
+}
+
 export interface ApplicationTicketSelection {
   action: "refresh" | "reassign" | "reopen" | "review" | "confirm";
   application_id: string;

@@ -333,6 +333,7 @@ const (
 	EventIdentityConnectorTargetBound             = "identity.connector_target_bound"
 	EventApplicationCatalogReviewed               = "application.catalog_reviewed"
 	EventApplicationBackendsReviewed              = "application.backends_reviewed"
+	EventApplicationRecheckRequested              = "application.recheck_requested"
 	EventConnectorDeliveryRecorded                = "connector.delivery.recorded"
 	EventLifecycleRotationRecorded                = "lifecycle.rotation.recorded"
 	EventOutboxReconciliationConflictRecorded     = "outbox.reconciliation_conflict.recorded"
@@ -6554,6 +6555,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventIdentityConnectorTargetBound:             {1: true, 2: true},
 	EventApplicationCatalogReviewed:               {1: true},
 	EventApplicationBackendsReviewed:              {1: true},
+	EventApplicationRecheckRequested:              {1: true},
 	EventConnectorDeliveryRecorded:                {1: true, ConnectorReceiverCompletionSchemaVersion: true, ConnectorDeliveryRefSchemaVersion: true, ConnectorDeliveryTargetSchemaVersion: true},
 	"endpoint.containment.requested":              {1: true, 2: true, EndpointContainmentRequestedRefSchemaVersion: true},
 	"endpoint.purge.requested":                    {1: true, EndpointPurgeRequestedRefSchemaVersion: true},
@@ -9907,6 +9909,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyDeploymentTargetDeletedTx(ctx, tx, e.TenantID, pl.ID)
 	case EventApplicationCatalogReviewed:
 		return p.applyApplicationCatalogReview(ctx, tx, e)
+	case EventApplicationRecheckRequested:
+		var pl store.ApplicationRecheck
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyApplicationRecheckTx(ctx, tx, e.TenantID, e.ID, e.Time, pl)
 	case EventApplicationBackendsReviewed:
 		var pl ApplicationBackendsReviewed
 		if err := decode(e, &pl); err != nil {

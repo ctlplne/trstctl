@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type IdentityApplicationView } from "@/lib/api";
-import { newIdempotencyKey } from "@/lib/apiTransport";
+import { ApiError, newIdempotencyKey } from "@/lib/apiTransport";
 
 type Target = Awaited<ReturnType<typeof api.connectorTargets>>["items"][number];
 type Props = { view: IdentityApplicationView; refresh: () => void };
@@ -139,6 +139,69 @@ function Membership({ view, refresh }: Props) {
   );
 }
 
+// The parent already reads the application every ten seconds. A queued
+// request cannot update a verdict. Only newer relay evidence can do that.
+function Recheck({ view, refresh }: Props) {
+  const { t, formatDateTime } = useTranslation();
+  const review = view.backend_verification;
+  const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof api.verifyApplicationBackends>>>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const key = useRef("");
+  if (!review?.fingerprint || !review.review_id || !review.expected || review.expected !== review.backends.length) return null;
+  if (review.backends.some((b) => b.revision_changed)) return <p>{t("identities.backends.reviewChanged")}</p>;
+  const fingerprint = review.fingerprint;
+  const now = Date.parse(review.as_of);
+  const queued = Date.parse(receipt?.queued_at ?? "");
+  const recent = review.backends.filter((b) => {
+    const checked = Date.parse(b.checked_at ?? "");
+    return checked > queued && checked <= now && b.agent && b.evidence_digest;
+  }).length;
+  const pending = !!receipt && recent < receipt.expected;
+  const delayed = pending && now - queued >= 120_000;
+  const request = async () => {
+    if (busy || (pending && !delayed)) return;
+    setBusy(true);
+    setError("");
+    key.current ||= newIdempotencyKey();
+    try {
+      const accepted = await api.verifyApplicationBackends(view.identity.id, { review_id: review.review_id, expected_fingerprint: fingerprint }, key.current);
+      if (!accepted.request_id || accepted.expected !== review.expected || !Number.isFinite(Date.parse(accepted.queued_at))) throw new Error();
+      key.current = "";
+      setReceipt(accepted);
+      refresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        key.current = "";
+        setError(t("identities.backends.recheckConflict"));
+        refresh();
+      } else {
+        setError(t("identities.backends.recheckFailed"));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2">
+      <Button type="button" variant="outline" disabled={busy || (pending && !delayed)} onClick={request}>
+        {t("identities.backends.recheck")}
+      </Button>
+      {receipt && (
+        <p role="status" className="text-sm">
+          {t("identities.backends.progress", { time: formatDateTime(receipt.queued_at), recent: String(recent), expected: String(receipt.expected) })}{" "}
+          {pending ? t(delayed ? "identities.backends.delayed" : "identities.backends.pending") : t("identities.backends.readings")}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ApplicationBackends({ view, refresh }: Props) {
   const { t, formatDateTime } = useTranslation();
   const { hash } = useLocation();
@@ -193,6 +256,13 @@ export function ApplicationBackends({ view, refresh }: Props) {
               {t("identities.backends.prior")}
               <code className="block break-all text-xs">{verification.previous}</code>
             </div>
+          )}
+          {view.can_review_backends && (
+            <Recheck
+              key={JSON.stringify([view.identity.id, verification.review_id, verification.fingerprint, verification.direction, verification.started_at])}
+              view={view}
+              refresh={refresh}
+            />
           )}
           <ul className="divide-y divide-border">
             {verification.backends.map((b) => (

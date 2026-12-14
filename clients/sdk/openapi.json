@@ -10034,6 +10034,42 @@
         ],
         "type": "object"
       },
+      "ApplicationRecheckReceipt": {
+        "properties": {
+          "expected": {
+            "type": "integer"
+          },
+          "queued_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "queued_at",
+          "expected"
+        ],
+        "type": "object"
+      },
+      "ApplicationRecheckRequest": {
+        "properties": {
+          "expected_fingerprint": {
+            "type": "string"
+          },
+          "review_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "review_id",
+          "expected_fingerprint"
+        ],
+        "type": "object"
+      },
       "ApplicationTicketSelection": {
         "properties": {
           "action": {
@@ -96606,6 +96642,83 @@
           }
         ],
         "summary": "Record the exact backend revisions a certificate rollout must reach. This leaves deployment routes unchanged.",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/identities/{id}/application/backends/verify": {
+      "post": {
+        "operationId": "verifyApplicationBackends",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "identity ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationRecheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationRecheckReceipt"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Queue fresh network observations for all reviewed servers of the last completed delivery. A receipt records the request only. Read the application for results.",
         "x-trstctl-permission": "connectors:write"
       }
     },

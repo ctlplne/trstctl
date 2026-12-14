@@ -472,6 +472,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["identities application backends"] {
 		t.Fatal("missing command for reviewing application backends")
 	}
+	if !out["identities application recheck"] {
+		t.Fatal("missing command for requesting fresh observations of reviewed backends")
+	}
 	if !out["identities application cbom"] {
 		t.Fatal("missing command for exporting a signed application CBOM")
 	}
@@ -496,8 +499,8 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["cbom sync-ticket"] || !out["cbom ticket-sync"] {
 		t.Fatal("missing ticket synchronization or receipt command")
 	}
-	if len(out) != 953 {
-		t.Fatalf("CLI commands = %d, want 953", len(out))
+	if len(out) != 954 {
+		t.Fatalf("CLI commands = %d, want 954", len(out))
 	}
 	return out
 }

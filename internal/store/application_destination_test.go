@@ -215,7 +215,7 @@ func TestApplicationDeliveryReadback(t *testing.T) {
 		countRows("pending", 0)
 	}
 	// Both bounded batches must survive replay and include every member once.
-	r, _ = makeDelivery(store.MaxApplicationBackends)
+	r, review = makeDelivery(store.MaxApplicationBackends)
 	project(ctx, r)
 	project(ctx, r)
 	countRows("pending", 2)
@@ -241,4 +241,69 @@ func TestApplicationDeliveryReadback(t *testing.T) {
 		t.Fatal("incomplete readback")
 	}
 	claim(tenantA, "network", due, 0)
+
+	// A deliberate check covers all 100 members even after the delivery jobs
+	// completed. Replaying the same request must never fan out a second time.
+	var recheck store.ApplicationRecheck
+	must(s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		var err error
+		recheck, err = s.PrepareApplicationRecheckTx(ctx, tx, tenantA, *r.IdentityID, review.ReviewID, r.Fingerprint)
+		return err
+	}))
+	if recheck.ReceiptID != r.ID || recheck.Expected != store.MaxApplicationBackends {
+		t.Fatal("missing complete delivery scope")
+	}
+	apply := func(c context.Context, requestID string, abortTx bool) error {
+		return s.WithTenant(c, tenantA, func(tx pgx.Tx) error {
+			if err := s.ApplyApplicationRecheckTx(c, tx, tenantA, requestID, at, recheck); err != nil {
+				return err
+			}
+			if abortTx {
+				return abort
+			}
+			return nil
+		})
+	}
+	requestID := guuid.NewString()
+	if err := apply(ctx, requestID, true); !errors.Is(err, abort) {
+		t.Fatal(err)
+	}
+	countRows("pending", 0)
+	must(apply(store.WithEffectsAlreadyQueued(ctx), requestID, false))
+	countRows("pending", 0)
+	must(apply(ctx, requestID, false))
+	must(apply(ctx, requestID, false))
+	countRows("pending", 2)
+	claim(tenantB, "network", due, 0)
+	claim(tenantA, "host", due, 0)
+	first := claim(tenantA, "network", due, 1)[0]
+	if !strings.HasSuffix(first.IdempotencyKey, ":"+requestID) {
+		t.Fatal("manual request identity lost")
+	}
+	must(json.Unmarshal(first.Payload, &got))
+	if len(got.Endpoints) != 50 {
+		t.Fatalf("first batch %d", len(got.Endpoints))
+	}
+	// Change a member of the first page before a lease retry. The second
+	// page must also stop even though all of its members might still match.
+	memberID := got.Endpoints[0].EndpointID
+	if i := strings.LastIndexByte(memberID, '/'); i >= 0 {
+		memberID = memberID[i+1:]
+	}
+	must(apply(ctx, guuid.NewString(), false))
+	countRows("pending", 4)
+	must(s.DeleteDeploymentTarget(ctx, tenantA, memberID))
+	claim(tenantA, "network", due.Add(2*time.Minute), 0)
+	countRows("pending", 2)
+	claim(tenantA, "network", due.Add(2*time.Minute), 0)
+	countRows("pending", 0)
+	must(apply(ctx, guuid.NewString(), false))
+	countRows("pending", 0)
+	err = s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := s.PrepareApplicationRecheckTx(ctx, tx, tenantA, *r.IdentityID, review.ReviewID, r.Fingerprint)
+		return err
+	})
+	if !errors.Is(err, store.ErrBackendReviewConflict) {
+		t.Fatalf("expected explicit conflict for missing member: %v", err)
+	}
 }

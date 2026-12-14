@@ -1,0 +1,1 @@
+import{g as s,n}from"./schemas-C0NMzheZ.js";function r(r){return s(n,r)}export{r as t};

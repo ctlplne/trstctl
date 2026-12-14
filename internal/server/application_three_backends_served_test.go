@@ -345,6 +345,70 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	check(next.Fingerprint, 2, "open")
 	t.Log("the same issued certificate, controller assignment and 2/3 open review survived an API and relay channel restart")
 	backends[2].serve(after)
+	// The third service switched after the last observation. Reading the
+	// application view again must stay passive. Ask for a fresh comparison
+	// explicitly and require the new signed observation from the real relay.
+	if active().ID != next.ID {
+		t.Fatal("unexpected certificate change")
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		code, raw := secretsReq(t, h, http.MethodGet, base+"/application", tok, nil)
+		var app struct {
+			Verification cbom.ApplicationVerification `json:"backend_verification"`
+		}
+		if code != http.StatusOK || json.Unmarshal(raw, &app) != nil || app.Verification.Verified != 2 || app.Verification.ReviewID != initial.ReviewID || app.Verification.Fingerprint != next.Fingerprint {
+			t.Fatalf("GET before explicit refresh %d/%d", code, app.Verification.Verified)
+		}
+	}
+	for i, lb := range backends {
+		result, err := verify.Endpoint(ctx, verify.Request{Address: lb.addr, ServerName: name, Vantage: transport.VantageRelay, Expect: certinfo.Expectation{SHA256Fingerprint: next.Fingerprint}})
+		if err != nil || result.Transcript.ObservedFingerprint != next.Fingerprint {
+			t.Fatalf("listener %d did not switch: %v", i, err)
+		}
+	}
+	t.Log("All three independent TLS reads show the successor. Two ordinary application GETs still show the previous 2/3 measurement.")
+	recheckPath := base + "/application/backends/verify"
+	recheck := func(actor, key, review, fp string, want int) []byte {
+		t.Helper()
+		code, raw := secretsReqKey(t, h, http.MethodPost, recheckPath, actor, key, map[string]any{"review_id": review, "expected_fingerprint": fp})
+		if code != want {
+			t.Fatalf("recheck %s status %d, want %d", key, code, want)
+		}
+		return raw
+	}
+	restricted := seedScopedToken(t, h.store, h.tenant, "connectors:write", "connectors:read", "identities:read", "certs:read")
+	recheck(restricted, "read-only-orders", initial.ReviewID, next.Fingerprint, http.StatusForbidden)
+	recheck(tok, "orders-review-stale", "previous-review", next.Fingerprint, http.StatusConflict)
+	recheck(tok, "orders-wrong-certificate", initial.ReviewID, old.Fingerprint, http.StatusConflict)
+	recheck(tok, "", initial.ReviewID, next.Fingerprint, http.StatusBadRequest)
+	if code, _ := secretsReqKey(t, h, http.MethodPost, recheckPath, tok, "orders-custom-address", map[string]any{
+		"review_id": initial.ReviewID, "expected_fingerprint": next.Fingerprint, "address": backends[0].addr,
+	}); code != http.StatusBadRequest {
+		t.Fatalf("caller supplied address returned %d", code)
+	}
+	key := "orders-recheck-current"
+	raw := recheck(tok, key, initial.ReviewID, next.Fingerprint, http.StatusAccepted)
+	var receipt struct {
+		RequestID string    `json:"request_id"`
+		Expected  int       `json:"expected"`
+		QueuedAt  time.Time `json:"queued_at"`
+	}
+	if err := json.Unmarshal(raw, &receipt); err != nil || receipt.Expected != 3 || receipt.QueuedAt.IsZero() || receipt.RequestID == "" {
+		t.Fatalf("invalid verification receipt: %v", err)
+	}
+	if string(recheck(tok, key, initial.ReviewID, next.Fingerprint, http.StatusAccepted)) != string(raw) {
+		t.Fatal("request retry changed the receipt")
+	}
+	recheck(tok, key, initial.ReviewID, old.Fingerprint, http.StatusConflict)
+	if saved := readScope().Comparison.Services[0]; saved.VerifiedTargets != 2 || saved.State != "open" {
+		t.Fatal("request acceptance must not confirm a certificate")
+	}
+	readAfterDelivery(next.Fingerprint, "replace", 3, "verified")
+	if live := readScope().Comparison.Services[0]; live.VerifiedTargets != 3 || live.State != "verified" {
+		t.Fatal("the application catalog did not pick up the fresh measurements")
+	}
+	t.Log("one request, one relay job, and all three listeners now verified before any scheduled sweep")
+
 	check(next.Fingerprint, 3, "verified")
 	backends[2].serve(before)
 	check(next.Fingerprint, 2, "open")
@@ -371,6 +435,9 @@ func TestServedApplicationThreeLiveBackends(t *testing.T) {
 	saveScope()
 	check(old.Fingerprint, 1, "open")
 	backends[1].serve(before)
+	recheck(tok, "orders-rollback-changed", initial.ReviewID, next.Fingerprint, http.StatusConflict)
+	recheck(tok, "orders-recheck-recovery", initial.ReviewID, old.Fingerprint, http.StatusAccepted)
+	readAfterDelivery(old.Fingerprint, "rollback", 2, "open")
 	check(old.Fingerprint, 2, "open")
 	backends[2].serve(before)
 	check(old.Fingerprint, 3, "rolled_back")

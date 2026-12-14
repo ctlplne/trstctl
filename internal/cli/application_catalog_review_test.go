@@ -63,3 +63,14 @@ func TestApplicationTicketSyncCLI(t *testing.T) {
 		t.Fatalf("could not inspect the ticket receipt, exit=%d %s", code, stderr)
 	}
 }
+
+func TestApplicationRecheckUsesReviewedScope(t *testing.T) {
+	var got capture
+	srv := mockServer(t, http.StatusAccepted, `{"request_id":"request-1","expected":3,"queued_at":"2026-01-01T01:04:00Z"}`, &got)
+	env := cli.Env{Server: srv.URL, Token: "fixture", Tenant: "tenant-a", HTTPClient: srv.Client()}
+	file := `{"review_id":"orders-v1","expected_fingerprint":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
+	code, _, stderr := run(t, []string{"--idempotency-key", "orders-check-1", "identities", "application", "recheck", "app-1", "-f", "-"}, env, file)
+	if code != 0 || got.Method != "POST" || got.Path != "/api/v1/identities/app-1/application/backends/verify" || string(got.Body) != file || got.Header.Get("Idempotency-Key") != "orders-check-1" {
+		t.Fatalf("recheck lost scope or retry key, exit=%d %s", code, stderr)
+	}
+}

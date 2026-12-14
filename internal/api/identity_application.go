@@ -910,6 +910,10 @@ func (a *API) listIdentityApplicationAlerts(w http.ResponseWriter, r *http.Reque
 
 func identityApplicationRoutes(a *API) []route {
 	return []route{
+		{method: "POST", path: "/api/v1/identities/{id}/application/backends/verify", opID: "verifyApplicationBackends",
+			summary: "Queue fresh network observations for all reviewed servers of the last completed delivery. A receipt records the request only. Read the application for results.",
+			handler: a.verifyApplicationBackends, pathParams: []param{pathString("id", "identity ID")}, reqSchema: "ApplicationRecheckRequest",
+			resSchema: "ApplicationRecheckReceipt", successCode: "202", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "POST", path: "/api/v1/identities/{id}/application/backends", opID: "reviewApplicationBackends",
 			summary: "Record the exact backend revisions a certificate rollout must reach. This leaves deployment routes unchanged.",
 			handler: a.reviewApplicationBackends, pathParams: []param{pathString("id", "identity ID")}, reqSchema: "ApplicationBackendReviewRequest",
@@ -943,6 +947,8 @@ func identityApplicationSchemas() map[string]*Schema {
 	}, "id", "destination", "status", "created_at")
 	states := inventoryStates()
 	return map[string]*Schema{
+		"ApplicationRecheckRequest":       object(map[string]*Schema{"review_id": str(), "expected_fingerprint": str()}, "review_id", "expected_fingerprint"),
+		"ApplicationRecheckReceipt":       object(map[string]*Schema{"request_id": uuid(), "queued_at": timestamp(), "expected": {Type: "integer"}}, "request_id", "queued_at", "expected"),
 		"ApplicationBackendReviewRequest": object(map[string]*Schema{"backends": backends, "previous_review_id": str()}, "backends"),
 		"ApplicationBackendReview":        object(map[string]*Schema{"review_id": str(), "reviewed_at": timestamp(), "backends": backends}, "review_id", "reviewed_at", "backends"),
 		"IdentityApplicationView": object(map[string]*Schema{

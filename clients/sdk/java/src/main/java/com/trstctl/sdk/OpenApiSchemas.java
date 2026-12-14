@@ -169,6 +169,8 @@ public final class OpenApiSchemas {
       "ApplicationCatalogReview",
       "ApplicationEstate",
       "ApplicationEstateIdentity",
+      "ApplicationRecheckReceipt",
+      "ApplicationRecheckRequest",
       "ApplicationTicketSelection",
       "ApplicationTicketStatus",
       "Approval",

@@ -447,6 +447,8 @@ import type {
   IdentityDeploymentEvidence,
   ApplicationBackendReview,
   ApplicationBackendReviewRequest,
+  ApplicationRecheckRequest,
+  ApplicationRecheckReceipt,
   IdentityApplicationAlertPage,
   IdentityApplicationApprovalPage,
   IdentityApplicationView,
@@ -2594,6 +2596,7 @@ export interface Api {
   identityDeploymentEvidence(id: string): Promise<IdentityDeploymentEvidence>;
   identityApplication(id: string): Promise<IdentityApplicationView>;
   exportApplicationCBOM(id: string, version?: CBOMCycloneDXExport["spec_version"]): Promise<CBOMCycloneDXExport>;
+  verifyApplicationBackends(id: string, input: ApplicationRecheckRequest, idempotencyKey: string): Promise<ApplicationRecheckReceipt>;
   reviewApplicationBackends(id: string, input: ApplicationBackendReviewRequest, idempotencyKey: string): Promise<ApplicationBackendReview>;
   /** A244-L3: the view's approvals and alerts past its first page. */
   identityApplicationApprovals(id: string, cursor: string): Promise<IdentityApplicationApprovalPage>;
@@ -3665,6 +3668,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   identityApplication: (id) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`),
   exportApplicationCBOM: (id, version) =>
     req<CBOMCycloneDXExport>(`/api/v1/identities/${encodeURIComponent(id)}/application/cbom` + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
+  verifyApplicationBackends: (id, input, key) =>
+    mutate<ApplicationRecheckReceipt>("POST", `/api/v1/identities/${encodeURIComponent(id)}/application/backends/verify`, input, key),
   reviewApplicationBackends: (id, input, key) =>
     mutate<ApplicationBackendReview>("POST", `/api/v1/identities/${encodeURIComponent(id)}/application/backends`, input, key),
   identityApplicationApprovals: (id, cursor) =>

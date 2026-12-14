@@ -2206,6 +2206,25 @@ ApplicationEstateIdentity = TypedDict(
     total=False,
 )
 
+ApplicationRecheckReceipt = TypedDict(
+    'ApplicationRecheckReceipt',
+    {
+        'expected': int,
+        'queued_at': str,
+        'request_id': str,
+    },
+    total=False,
+)
+
+ApplicationRecheckRequest = TypedDict(
+    'ApplicationRecheckRequest',
+    {
+        'expected_fingerprint': str,
+        'review_id': str,
+    },
+    total=False,
+)
+
 ApplicationTicketSelection = TypedDict(
     'ApplicationTicketSelection',
     {

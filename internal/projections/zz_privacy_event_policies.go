@@ -1424,6 +1424,9 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	addSwitchingImportPrivacyPolicies(policies)
 	addSwitchingWavePrivacyPolicies(policies)
 	policies[privacyEventPolicyKey{EventApplicationCatalogReviewed, 1}] = applicationCatalogPolicy()
+	policies[privacyEventPolicyKey{EventApplicationRecheckRequested, 1}] = privacyRules(
+		privacyRule("/identity_id", events.PrivacyFieldOpaqueExact), privacyRule("/review_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/receipt_id", events.PrivacyFieldOpaqueExact), privacyRule("/expected_fingerprint", events.PrivacyFieldOpaqueExact))
 	policies[privacyEventPolicyKey{EventApplicationBackendsReviewed, 1}] = privacyRules(
 		privacyRule("/identity_id", events.PrivacyFieldOpaqueExact), privacyRule("/previous_review_id", events.PrivacyFieldOpaqueExact),
 		privacyRule("/backends/*/target_id", events.PrivacyFieldOpaqueExact), privacyRule("/backends/*/revision", events.PrivacyFieldOpaqueExact))
@@ -2114,6 +2117,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addSwitchingImportPrivacyShapes(shapes)
 	addSwitchingWavePrivacyShapes(shapes)
 	shapes[privacyEventPolicyKey{EventApplicationCatalogReviewed, 1}] = privacyPayloadShape[ApplicationCatalogReviewed]()
+	shapes[privacyEventPolicyKey{EventApplicationRecheckRequested, 1}] = privacyPayloadShape[store.ApplicationRecheck]()
 	shapes[privacyEventPolicyKey{EventApplicationBackendsReviewed, 1}] = privacyPayloadShape[ApplicationBackendsReviewed]()
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatSSHTrustSchemaVersion}] = privacyPayloadShape[agentHeartbeatBeforeRelayEgress]()
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = privacyPayloadShape[AgentHeartbeat]()

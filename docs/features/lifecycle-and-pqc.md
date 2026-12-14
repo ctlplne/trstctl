@@ -676,6 +676,35 @@ still match. If they changed while the relay was offline, refresh the
 backend list and review any changes. The periodic sweep continues to look
 for later drift, hourly by default.
 
+To request a check through the API, copy `review_id` and `fingerprint` from
+`backend_verification` in `GET /api/v1/identities/{id}/application`. During
+rollback use the fingerprint expected by that review. Save the two values
+as `recheck.json`, naming the second one `expected_fingerprint`.
+
+```json
+{
+  "review_id": "review-from-the-application",
+  "expected_fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+Run `trstctl-cli --idempotency-key orders-check-1 identities application recheck <id> -f recheck.json`
+or send `POST /api/v1/identities/{id}/application/backends/verify` with that
+body and an `Idempotency-Key` header. Use the same permissions as for reviewing
+the servers. The service takes addresses only from those approved revisions.
+HTTP 202 returns `request_id`, `queued_at` and `expected`, the number of
+servers. Retry an interrupted request with its original key. Use a new key
+for another measurement. On HTTP 409 reload the application, confirm its
+completed delivery and review any changed destinations. If new readings do
+not arrive, check that the network relay is running and can reach each server.
+
+If a server changes after the last reading, open **Backend verification**
+on its certificate and select **Check servers now**. This requests fresh
+observations of the reviewed servers without deploying a certificate.
+The saved readings remain visible while the network relay works. Compare
+the time of each reading with the request time. A new reading can still
+report the previous certificate or a connection failure.
+
 Run `trstctl-cli identities application <id>` to read `backend_verification`.
 With identity, certificate and connector read access, a reviewer can see the
 expected certificate, each last reported fingerprint, the observation time,
