@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/usage"
 )
@@ -92,6 +94,10 @@ type certificateResponse struct {
 	// CertificateBytesHeld says whether trstctl holds the certificate itself,
 	// not only what was recorded about it (A215).
 	CertificateBytesHeld bool `json:"certificate_bytes_held"`
+	// Only a detail read reports what was retained at issuance. Public
+	// bytes require an explicit request by inventory ID, never a list query.
+	PublicChainState string `json:"public_chain_state,omitempty"`
+	CertificatePEM   string `json:"certificate_pem,omitempty"`
 	// DERRecovery is how those bytes were recovered for a row that recorded
 	// none (detail reads only).
 	DERRecovery *CertificateDERRecoveryRecord `json:"der_recovery,omitempty"`
@@ -383,12 +389,17 @@ func (a *API) getCertificate(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	options, supplied := r.URL.Query()["include_public_chain"]
+	if supplied && (len(options) != 1 || (options[0] != "true" && options[0] != "false")) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "include_public_chain must be a single true or false value"))
+		return
+	}
 	c, err := a.store.GetCertificate(r.Context(), tenantID, r.PathValue("id"))
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
-	a.writeCertificateDetail(w, r, tenantID, c)
+	a.writeCertificateDetail(w, r, tenantID, c, supplied && options[0] == "true")
 }
 
 func (a *API) getCertificateByFingerprint(w http.ResponseWriter, r *http.Request) {
@@ -411,16 +422,69 @@ func (a *API) getCertificateByFingerprint(w http.ResponseWriter, r *http.Request
 		a.writeError(w, err)
 		return
 	}
-	a.writeCertificateDetail(w, r, tenantID, c)
+	a.writeCertificateDetail(w, r, tenantID, c, false)
 }
 
-func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, tenantID string, c store.Certificate) {
+// Renewal projections retain a completed mint receipt even when the initial
+// issuance event column is empty. Resolve only the deterministic successor
+// event, in the reader's tenant. Keep this evidence local to the read.
+func (a *API) resolveRenewalReceipt(ctx context.Context, tenantID string, c *store.Certificate) error {
+	if c.TenantID != tenantID || c.IssuanceEventID != "" || c.ReplacesID == nil || *c.ReplacesID == "" ||
+		!strings.HasPrefix(c.IssuanceIdempotencyKey, "renew:") || c.IssuanceIdempotencyKey == "renew:" {
+		return nil
+	}
+	eventID := projections.LifecycleCertificateEventID(tenantID, c.Fingerprint, c.IssuanceIdempotencyKey)
+	found, err := a.store.CertificateMintReceipt(ctx, tenantID, eventID, c.Fingerprint)
+	if err != nil {
+		return err
+	}
+	if found {
+		c.IssuanceEventID = eventID
+	}
+	return nil
+}
+
+// Older issuance records can have the exact leaf DER without the issuer
+// chain. Offer that leaf explicitly. Never reconstruct missing issuers
+// from today's CA configuration or replace an inconsistent stored PEM.
+func certificateDownload(c store.Certificate) (string, []byte, error) {
+	if c.IssuanceEventID == "" || len(c.CertificateDER) == 0 {
+		return "unavailable", nil, errors.New("no signed public certificate was retained for this issuance")
+	}
+	if len(c.CertificatePEM) == 0 {
+		c.CertificatePEM = crypto.EncodeCertificatePEM(c.CertificateDER)
+	}
+	chain, _, err := c.RetainedPublicCertificate()
+	if err != nil {
+		return "inconsistent", nil, err
+	}
+	if bytes.Count(chain, []byte("-----BEGIN CERTIFICATE-----")) == 1 {
+		return "leaf_only", chain, nil
+	}
+	return "chain", chain, nil
+}
+
+func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, tenantID string, c store.Certificate, includePublicChain bool) {
+	if err := a.resolveRenewalReceipt(r.Context(), tenantID, &c); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	state, chain, downloadErr := certificateDownload(c)
+	if includePublicChain && downloadErr != nil {
+		a.writeError(w, errStatusFrom(http.StatusConflict, downloadErr))
+		return
+	}
 	bindings, err := a.store.CertificateIdentityBindings(r.Context(), tenantID, []string{c.ID})
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	response := toCertificateResponse(c)
+	response.PublicChainState = state
+	if includePublicChain {
+		response.CertificatePEM = string(chain)
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	pending, err := a.store.PendingCertificateRevocationFingerprints(r.Context(), tenantID, []string{c.Fingerprint})
 	if err != nil {
 		a.writeError(w, err)

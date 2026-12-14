@@ -2523,7 +2523,7 @@ export interface Api {
   enrollmentDiagnostics(): Promise<EnrollmentDiagnosticList>;
   /** I4/AUD-49: queue one network relay to re-check the exact failed target. */
   proveEnrollmentDiagnosticFixed(id: string): Promise<EnrollmentDiagnosticVerification>;
-  getCertificate(id: string): Promise<Certificate>;
+  getCertificate(id: string, options?: { includePublicChain?: boolean; signal?: AbortSignal }): Promise<Certificate>;
   getCertificateByFingerprint(sha256: string): Promise<Certificate>;
   previewSwitchingImport: typeof certificateImports.previewSwitchingImport;
   applySwitchingImport: typeof certificateImports.applySwitchingImport;
@@ -3574,7 +3574,10 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<EnrollmentDiagnosticVerification>("POST", `/api/v1/enrollment/diagnostics/${encodeURIComponent(id)}/prove-fixed`, {}),
   mdmSCEPStatus: () => req<MDMSCEPStatus>("/api/v1/mdm/scep/status"),
   mdmSCEPPolicies: () => req<MDMSCEPPolicyList>("/api/v1/mdm/scep/policies"),
-  getCertificate: (id) => req<Certificate>(`/api/v1/certificates/${encodeURIComponent(id)}`),
+  getCertificate: (id, options) =>
+    req<Certificate>(`/api/v1/certificates/${encodeURIComponent(id)}${options?.includePublicChain ? "?include_public_chain=true" : ""}`, {
+      signal: options?.signal,
+    }),
   getCertificateByFingerprint: (sha256) => req<Certificate>(`/api/v1/certificates/by-fingerprint?sha256=${encodeURIComponent(sha256)}`),
   ...certificateImports,
   recoverCertificateDER: certificateBytes.recoverCertificateDER,

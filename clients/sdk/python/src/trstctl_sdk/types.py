@@ -4595,6 +4595,7 @@ Certificate = TypedDict(
     'Certificate',
     {
         'certificate_bytes_held': bool,
+        'certificate_pem': str,
         'created_at': str,
         'custody_summary': str,
         'deployment_location': str,
@@ -4616,6 +4617,7 @@ Certificate = TypedDict(
         'not_after': str,
         'not_before': str,
         'owner_id': str,
+        'public_chain_state': str,
         'revocation_observations': list[dict[str, Any]],
         'revocation_pending': bool,
         'revocation_reason': str,

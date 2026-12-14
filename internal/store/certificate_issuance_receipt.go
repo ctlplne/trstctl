@@ -26,6 +26,20 @@ type CertificateIssuanceReceipt struct {
 	LegacyInventoryProjected bool
 }
 
+// CertificateMintReceipt verifies a specific, completed issuance. A later
+// inventory observation of the same fingerprint cannot replace the original
+// event, and a receipt for a different leaf cannot qualify this one.
+func (s *Store) CertificateMintReceipt(ctx context.Context, tenantID, eventID, fingerprint string) (bool, error) {
+	var found bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (
+		    SELECT 1 FROM certificate_metadata_receipts
+		    WHERE tenant_id=$1 AND event_id=$2 AND issuance_status='mint'
+		      AND issuance_fingerprint=$3)`, tenantID, eventID, fingerprint).Scan(&found)
+	})
+	return found, err
+}
+
 // CertificateIssuanceReceiptsNeedBackfill identifies pre-upgrade receipts and
 // old snapshot rows. Only exact retained source envelopes can fill these fields.
 func (s *Store) CertificateIssuanceReceiptsNeedBackfill(ctx context.Context) (bool, error) {

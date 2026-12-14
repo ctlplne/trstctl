@@ -17545,6 +17545,8 @@ export interface components {
         Certificate: {
             /** @description Whether trstctl holds the certificate itself, not only what was recorded about it. A row without its bytes cannot take part in cross-authority reconciliation until they are recovered. */
             certificate_bytes_held?: boolean;
+            /** @description Only on a successful getCertificate with include_public_chain=true. Public certificate first, followed by any issuer certificates saved with this exact issuance. Never includes a private key. */
+            certificate_pem?: string;
             /** Format: date-time */
             created_at?: string;
             custody_summary?: string;
@@ -17583,6 +17585,11 @@ export interface components {
             not_before?: string;
             /** Format: uuid */
             owner_id?: string;
+            /**
+             * @description Certificate detail only. The saved issuance contains the leaf and one or more issuers, only the leaf, no verifiable issuance record, or conflicting data. This does not establish current trust or deployment.
+             * @enum {string}
+             */
+            public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
             /** @description Relay-verified CRL and OCSP answers that name this certificate, newest first (detail reads only): checks of its own serial when it is known only from a scan, and endpoint checks it represents. */
             revocation_observations?: components["schemas"]["RevocationEndpointHealth"][];
             /** @description An exact local issuer revocation command is authoritative while its event projection is pending; OCSP Good and predecessor CRLs are refused. */
@@ -43464,7 +43471,10 @@ export interface operations {
     };
     getCertificate: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Include the exact public certificate and any retained issuers in leaf-first PEM order. Defaults to false. Returns 409 when this issuance has no verifiable public result. */
+                include_public_chain?: boolean;
+            };
             header?: never;
             path: {
                 id: string;

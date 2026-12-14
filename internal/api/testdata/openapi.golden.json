@@ -17105,6 +17105,10 @@
             "description": "Whether trstctl holds the certificate itself, not only what was recorded about it. A row without its bytes cannot take part in cross-authority reconciliation until they are recovered.",
             "type": "boolean"
           },
+          "certificate_pem": {
+            "description": "Only on a successful getCertificate with include_public_chain=true. Public certificate first, followed by any issuer certificates saved with this exact issuance. Never includes a private key.",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -17224,6 +17228,16 @@
           },
           "owner_id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "public_chain_state": {
+            "description": "Certificate detail only. The saved issuance contains the leaf and one or more issuers, only the leaf, no verifiable issuance record, or conflicting data. This does not establish current trust or deployment.",
+            "enum": [
+              "chain",
+              "leaf_only",
+              "unavailable",
+              "inconsistent"
+            ],
             "type": "string"
           },
           "revocation_observations": {
@@ -86930,6 +86944,14 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "description": "Include the exact public certificate and any retained issuers in leaf-first PEM order. Defaults to false. Returns 409 when this issuance has no verifiable public result.",
+            "in": "query",
+            "name": "include_public_chain",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

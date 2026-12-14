@@ -327,7 +327,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"revocation", "rogue-certificates", "takedown"}, Method: "POST", Path: "/api/v1/revocation/rogue-certificates/takedown", Body: bodyFile, Summary: "Queue removal of a rogue certificate from the connector target where trstctl installed it"},
 	{Name: []string{"revocation", "ct-submit"}, Method: "POST", Path: "/api/v1/revocation/ct-submissions", Body: bodyFile, Summary: "Queue precertificate and certificate submission to Certificate Transparency logs"},
 	{Name: []string{"certificates", "by-fingerprint"}, Method: "GET", Path: "/api/v1/certificates/by-fingerprint", Query: []string{"sha256"}, RequiredQuery: []string{"sha256"}, Summary: "Look up a certificate in this tenant by the signed leaf's SHA-256 fingerprint"},
-	{Name: []string{"certificates", "get"}, Method: "GET", Path: "/api/v1/certificates/{id}", Summary: "Get an inventoried certificate"},
+	{Name: []string{"certificates", "get"}, Method: "GET", Path: "/api/v1/certificates/{id}", Query: []string{"include_public_chain"}, Summary: "Get an inventoried certificate and optionally its saved public chain"},
 	{Name: []string{"certificates", "key-vault-disable"}, Method: "POST", Path: "/api/v1/certificates/{id}/key-vault-disable", Body: bodyFile, Summary: "Disable the Key Vault certificate version this row was found as (not a revocation)"},
 	{Name: []string{"certificates", "key-vault-disables"}, Method: "GET", Path: "/api/v1/certificates/{id}/key-vault-disables", Summary: "List a certificate's Key Vault disables; none is a revocation"},
 	{Name: []string{"certificates", "key-attestation"}, Method: "GET", Path: "/api/v1/certificates/{id}/key-attestation", Summary: "Print a certificate's device-bound custody evidence for offline re-verification"},

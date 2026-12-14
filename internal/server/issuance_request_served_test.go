@@ -854,6 +854,7 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 			certs[0].IssuanceIdempotencyKey, certs[0].Subject, len(certs[0].CertificateDER), len(certs[0].CertificatePEM))
 	}
 
+	checkSavedCertificateDownload(t, h, certs[0].ID, certs[0].Serial)
 	for _, eventType := range []string{"issuance.request.prepared", "identity.issued", "certificate.recorded", "issuance.request.issued"} {
 		if !h.hasEvent(t, eventType) {
 			t.Fatalf("missing %s event for the fulfilled first-class request", eventType)

@@ -2150,6 +2150,8 @@ func componentSchemas() map[string]*Schema {
 		"transparency": {Type: "array", Items: ref("CertificateTransparencyEntry"),
 			Description: "What each Certificate Transparency log answered for this certificate's submissions, newest first (detail reads only)."},
 		"certificate_bytes_held": {Type: "boolean", Description: "Whether trstctl holds the certificate itself, not only what was recorded about it. A row without its bytes cannot take part in cross-authority reconciliation until they are recovered."},
+		"public_chain_state":     {Type: "string", Enum: []string{"chain", "leaf_only", "unavailable", "inconsistent"}, Description: "Certificate detail only. The saved issuance contains the leaf and one or more issuers, only the leaf, no verifiable issuance record, or conflicting data. This does not establish current trust or deployment."},
+		"certificate_pem":        {Type: "string", Description: "Only on a successful getCertificate with include_public_chain=true. Public certificate first, followed by any issuer certificates saved with this exact issuance. Never includes a private key."},
 		"der_recovery":           ref("CertificateDERRecoveryRecord"),
 	}, "id", "tenant_id", "subject", "fingerprint", "status")
 	certificateDERRecoveryRecord := object(map[string]*Schema{

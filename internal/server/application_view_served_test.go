@@ -64,7 +64,7 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 	}
 
 	// The operator finds the certificate the application serves today.
-	post("/api/v1/certificates", "a244-import", map[string]any{"pem": servedCloudCertPEM(t, hostname), "source": "import"})
+	imported := post("/api/v1/certificates", "a244-import", map[string]any{"pem": servedCloudCertPEM(t, hostname), "source": "import"})
 	owner := post("/api/v1/owners", "a244-owner", map[string]any{"kind": "workload", "name": "a244-orders-app"})
 	target := post("/api/v1/connectors/targets", "a244-target", map[string]any{
 		"name": acmARN, "connector": "aws-acm", "enabled": true,
@@ -106,6 +106,7 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 		t.Fatalf("drain issue and deploy: %v", err)
 	}
 	serials := map[string]bool{}
+	savedCertificates := map[string]string{}
 	// ACM takes the certificate but reads nothing back, so each deploy reads
 	// delivered until something sees an endpoint present the certificate.
 	check := func(stage string) {
@@ -127,6 +128,7 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 			t.Fatalf("%s: the serial did not change", stage)
 		}
 		serials[cert["serial"].(string)] = true
+		savedCertificates[cert["id"].(string)] = cert["serial"].(string)
 		if len(v["actions"].([]any)) != 3 || v["renewal"].(map[string]any)["next_action"] == "" {
 			t.Fatalf("%s: actions/renewal = %v / %v", stage, v["actions"], v["renewal"])
 		}
@@ -196,6 +198,15 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 		}
 		check("after renewal " + string(rune('0'+round)))
 	}
+	if len(savedCertificates) != 3 {
+		t.Fatalf("want distinct inventory IDs before and after both renewals, got %d", len(savedCertificates))
+	}
+	for id, serial := range savedCertificates {
+		checkSavedCertificateDownload(t, h, id, serial)
+	}
+	// A fresh issuance at the same DNS name cannot turn the original
+	// imported observation into a saved issuance for that inventory ID.
+	checkObservedCertificateDownload(t, h, imported["id"].(string))
 
 	t.Run("operator renews only the reviewed certificate at its named target", func(t *testing.T) {
 		leaf := view("before selected renewal")["certificate"].(map[string]any)

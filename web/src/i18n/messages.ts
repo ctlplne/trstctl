@@ -15139,6 +15139,31 @@ export const messages = {
     defaultMessage: "a rule this console does not name yet",
     description: "Fallback for a derivation rule without its own sentence.",
   },
+  "certificates.download.chain": {
+    defaultMessage: "Download public chain (.pem)",
+    description: "Save this exact public certificate followed by its retained issuers.",
+  },
+  "certificates.download.leaf": { defaultMessage: "Download certificate (.pem)", description: "Download a single retained public certificate." },
+  "certificates.download.chainHint": {
+    defaultMessage: "Includes this certificate and the issuers saved with it. No private key is included.",
+    description: "Contents of the public chain download.",
+  },
+  "certificates.download.leafHint": {
+    defaultMessage: "Only this public certificate was saved. The issuer chain is unavailable.",
+    description: "Explain a certificate-only download.",
+  },
+  "certificates.download.unavailable": {
+    defaultMessage: "No verified issuance copy is available for this record. Check the original issuer for the public certificate.",
+    description: "Explain why the issued certificate cannot be downloaded.",
+  },
+  "certificates.download.inconsistent": {
+    defaultMessage: "The saved certificate could not be verified against this record. Check the serial and fingerprint with the issuer.",
+    description: "A retained certificate failed validation.",
+  },
+  "certificates.download.failed": {
+    defaultMessage: "Could not download this exact certificate. Refresh the record and check its serial before trying again.",
+    description: "The requested certificate changed or could not be read.",
+  },
   "certificateCockpit.detail.keyAttested": {
     defaultMessage:
       "The device's TPM attested at issuance that it generated this key and will not release it. Check that claim yourself with trstctl-cli certificates verify-key-attestation and your own TPM roots.",

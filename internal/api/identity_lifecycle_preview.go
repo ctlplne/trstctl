@@ -400,6 +400,9 @@ func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id str
 	if !found {
 		return "No active certificate is available for this identity. Check the issuance result and any pending agent work before deploying.", nil
 	}
+	if err := a.resolveRenewalReceipt(ctx, tenantID, &cert); err != nil {
+		return "", err
+	}
 	_, info, err := cert.RetainedPublicCertificate()
 	if err != nil {
 		return "The stored certificate could not be verified. Check the recorded issuance result before deploying.", nil

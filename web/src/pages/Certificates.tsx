@@ -31,6 +31,7 @@ import { CertificateRenewalReview } from "./certificates/CertificateRenewalRevie
 import { Button } from "@/components/ui/button";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
+import { PublicCertificateDownload } from "./certificates/PublicCertificateDownload";
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
 import { CertificateImport } from "@/pages/certificates/CertificateImport";
@@ -1549,6 +1550,7 @@ function CertificateWorkspace() {
                 </Link>
               )}
             </nav>
+            <PublicCertificateDownload key={detail.id} certificate={detail} />
             <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere md:grid-cols-2 [&>div]:min-w-0 [&_dd]:min-w-0">
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.subject.6897128384")}</dt>

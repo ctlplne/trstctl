@@ -91,6 +91,75 @@ async function openCertificateEvidence() {
 }
 
 describe("Certificate Lifecycle cockpit", () => {
+  it("downloads the selected historical chain and refuses a different serial on a later read", async () => {
+    prepareCertificateEvidence();
+    const detail = {
+      id: "history-leaf",
+      tenant_id: "tenant-1",
+      subject: "CN=history.example.test",
+      serial: "17",
+      fingerprint: "history-fingerprint",
+      status: "superseded",
+      public_chain_state: "chain",
+    };
+    const pem = "-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nZGVm\n-----END CERTIFICATE-----\n";
+    let selectedSerial = detail.serial;
+    apiMock.getCertificate.mockImplementation(async (_id, options) =>
+      options?.includePublicChain ? { ...detail, serial: selectedSerial, certificate_pem: pem } : detail,
+    );
+    const createObjectURL = vi.fn((blob: Blob) => {
+      expect(blob.type).toBe("application/pem-certificate-chain");
+      return "blob:public-chain";
+    });
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    try {
+      const drawer = await openCertificateEvidence();
+      const download = await within(drawer).findByRole("button", { name: "Download public chain (.pem)" });
+      expect(createObjectURL).not.toHaveBeenCalled();
+      fireEvent.click(download);
+      await vi.waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+      expect(apiMock.getCertificate).toHaveBeenCalledWith("history-leaf", { includePublicChain: true, signal: expect.any(AbortSignal) });
+      expect(click.mock.contexts[0]).toMatchObject({ download: "certificate-history-leaf-chain.pem" });
+      const content = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(createObjectURL.mock.calls[0][0]);
+      });
+      expect(content).toBe(pem);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:public-chain");
+      selectedSerial = "18";
+      fireEvent.click(download);
+      expect(await within(drawer).findByRole("alert")).toHaveTextContent("Could not download this exact certificate");
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(click).toHaveBeenCalledTimes(1);
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  it.each([
+    ["leaf_only", "Only this public certificate was saved", true],
+    ["unavailable", "No verified issuance copy is available", false],
+    ["inconsistent", "The saved certificate could not be verified", false],
+  ] as const)("explains %s without promising the issuer chain", async (state, message, hasLeaf) => {
+    prepareCertificateEvidence();
+    apiMock.getCertificate.mockResolvedValue({
+      tenant_id: "tenant-1",
+      id: "history-leaf",
+      subject: "CN=history.example.test",
+      fingerprint: "history-fingerprint",
+      serial: "17",
+      public_chain_state: state,
+    });
+    const drawer = await openCertificateEvidence();
+    expect(await within(drawer).findByText(message, { exact: false })).toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "Download public chain (.pem)" })).not.toBeInTheDocument();
+    expect(Boolean(within(drawer).queryByRole("button", { name: "Download certificate (.pem)" }))).toBe(hasLeaf);
+  });
+
   it.each([
     { overrides: { identity_ids: [] }, notice: "No managed identity is linked to this certificate, so its lifecycle evidence cannot be correlated." },
     { overrides: { fingerprint: "" }, notice: "This certificate has no fingerprint available to correlate lifecycle evidence." },

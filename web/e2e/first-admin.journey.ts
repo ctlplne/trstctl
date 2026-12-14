@@ -23,7 +23,7 @@ async function openConsolePage(page: Page, label: string) {
     .click();
 }
 
-async function verifyFirstCertificateHistory(page: Page, name: string, leaf: X509Certificate) {
+async function verifyFirstCertificateHistory(page: Page, name: string, leaf: X509Certificate, originalChain: string, downloadPath: string) {
   const fingerprint = leaf.fingerprint256.replaceAll(":", "").toLowerCase();
   await openConsolePage(page, "Certificates");
   await page.getByPlaceholder("Subject, issuer, serial, fingerprint...").fill(name);
@@ -32,6 +32,10 @@ async function verifyFirstCertificateHistory(page: Page, name: string, leaf: X50
   await expect(certificateRow).toHaveCount(1);
   await certificateRow.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByRole("dialog").getByTitle(fingerprint, { exact: true })).toBeVisible();
+  await downloadPublicPEM(page, "Download public chain (.pem)", downloadPath);
+  const saved = await readFile(downloadPath);
+  expect(new X509Certificate(saved).serialNumber).toBe(leaf.serialNumber);
+  expect(saved.equals(await readFile(originalChain))).toBe(true);
   await page.keyboard.press("Escape");
 
   await openConsolePage(page, "Change history");
@@ -312,7 +316,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
     await verifyFirstCertificateReports(page, certificate);
     await importExistingCertificate(page, work);
     await reviewReportDeliveryOnCleanInstall(page);
-    await verifyFirstCertificateHistory(page, name, certificate);
+    await verifyFirstCertificateHistory(page, name, certificate, chain, join(work, "inventory.pem"));
 
     const returning = await browser.newContext({ baseURL: origin });
     try {
@@ -333,7 +337,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
         return { status: response.status, subject: (await response.json()).subject };
       });
       expect(me).toEqual({ status: 200, subject: "first-admin" });
-      await verifyFirstCertificateHistory(signIn, name, certificate);
+      await verifyFirstCertificateHistory(signIn, name, certificate, chain, join(work, "returning-inventory.pem"));
       await signIn.keyboard.press("Control+k");
       const palette = signIn.getByRole("dialog");
       await palette.getByRole("searchbox").fill("ACME");

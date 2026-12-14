@@ -3267,6 +3267,7 @@ export interface CapabilityViewStage {
 
 export interface Certificate {
   certificate_bytes_held?: boolean;
+  certificate_pem?: string;
   created_at?: string;
   custody_summary?: string;
   deployment_location?: string;
@@ -3288,6 +3289,7 @@ export interface Certificate {
   not_after?: string;
   not_before?: string;
   owner_id?: string;
+  public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
   revocation_observations?: RevocationEndpointHealth[];
   revocation_pending?: boolean;
   revocation_reason?: string;

@@ -104,6 +104,38 @@ tenant's metadata; this endpoint does not establish a large-estate latency guara
 When `expiring_before` is set, the result contains active certificates only. Omit it
 to search historical revoked and superseded rows as well.
 
+### Download an approved or renewed certificate later
+
+Open **Certificates**, search for the serial or SHA-256 fingerprint and
+choose **Review** on the matching row. Clear any expiry filter to find a
+superseded or revoked version. Compare the serial and fingerprint in the
+drawer with your approval or deployment record.
+
+Choose **Download public chain (.pem)** to save the selected certificate
+first, followed by the issuer certificates saved at signing. When only the
+leaf was retained, the action reads **Download certificate (.pem)**. Both
+downloads contain public certificates only. A replacement has its own ID,
+so reopening an old row still returns the original version. Downloading a
+historical certificate does not restore its validity or show what a live
+service is serving.
+
+The same read requires `certs:read` in the certificate's tenant. Copy the
+certificate ID from the drawer. You do not need the original request key.
+
+```sh
+trstctl-cli certificates get "$CERTIFICATE_ID" --include_public_chain true > certificate.json
+jq -er '.certificate_pem | select(length > 0)' certificate.json > public-chain.pem
+openssl x509 -in public-chain.pem -noout -serial -fingerprint -sha256
+```
+
+The API call is `GET /api/v1/certificates/{id}?include_public_chain=true`.
+An ordinary detail read reports `public_chain_state` without the PEM bytes.
+`chain` means at least one issuer was retained. `leaf_only` means there is
+no saved issuer chain. With `unavailable` or `inconsistent`, requesting
+the bytes returns HTTP 409. Check the original issuance record and the
+issuer's copy before retrying. An inventory observation alone cannot prove
+which certificate was signed.
+
 ### Export selected certificates
 
 In **Certificates**, select up to 100 rows and choose **Export selected**. The JSON download contains a public certificate for each selected row when the service holds its signed bytes. It also contains the fingerprint, observed status and a record identifying which renewal settings the service could verify. A missing certificate stops the download so a partial selection cannot look complete.
