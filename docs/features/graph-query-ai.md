@@ -360,6 +360,12 @@ break-glass ceremonies. The MCP-vs-REST parity CI guard reads that exclusion fro
 served route table and fails when any other served REST route has neither an MCP tool
 nor an allowlist entry.
 
+A successful REST operation that returns no content (HTTP 204 or 205)
+still produces an MCP receipt. The tool call returns HTTP 200 with a
+structured result that names the operation and records its original status.
+The CLI includes that result in `structuredContent`. The underlying REST
+response and its audit status stay unchanged.
+
 ## Use it
 
 In the web console, open **Product help** at `/assistant`. Before it exposes a question

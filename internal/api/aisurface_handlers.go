@@ -615,6 +615,12 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		return
 	}
 	text := mcpRESTResponseSummary(rt, status)
+	// The REST operation can succeed without returning a resource. The MCP
+	// client still needs its structured receipt. Keep the original status in
+	// the finding and audit event before choosing the outer response code.
+	if status == http.StatusNoContent || status == http.StatusResetContent {
+		status = http.StatusOK
+	}
 	a.writeJSON(w, status, mcpResult(tool, text, []string{rt.Method + " " + rt.Path}, []mcpserver.Finding{{
 		FindingID: "rest_response:operation:" + rt.OperationID, Kind: "rest_response", Summary: text,
 		EvidenceIDs: []string{"operation:" + rt.OperationID}, Source: "rest", ObservedAt: mcpserver.At(time.Now()),
