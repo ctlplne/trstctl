@@ -974,6 +974,22 @@ authorized inventory when their minter metadata is retained, but native write
 routes return 403. Tokens with no recorded minter cannot authenticate. Replace
 them with self-minted credentials before using write automation.
 
+## Owner request files
+
+Run `trstctl-cli owners create --help` or `trstctl-cli owners update --help`
+to see a minimal JSON file. Both commands require a nonblank `name` and a
+`kind` of `user`, `team`, `workload`, `service` or `vendor`. For a team,
+save the following as `request.json`.
+
+```json
+{"kind":"team","name":"Payments"}
+```
+
+Run `trstctl-cli owners create -f request.json` to create the team. To replace
+a record, first read it with `trstctl-cli owners get <id>`. Include every
+optional field you want to keep, such as `email` and `escalation_chain`,
+in the request file before running `trstctl-cli owners update <id> -f request.json`.
+
 ## Examples
 
 ```bash

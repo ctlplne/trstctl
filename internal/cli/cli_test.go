@@ -2707,3 +2707,48 @@ JSON
 	}
 	return path
 }
+
+func TestOwnerHelpSuppliesUsableJSON(t *testing.T) {
+	schema := api.New(nil, nil, nil).Spec().Components.Schemas["OwnerRequest"]
+	for _, verb := range []string{"create", "update"} {
+		t.Run(verb, func(t *testing.T) {
+			args := []string{"owners", verb}
+			code, out, errout := run(t, []string{"owners", verb, "--help"}, cli.Env{}, "")
+			if code != 0 {
+				t.Fatalf("help exit %d: %s", code, errout)
+			}
+			_, rest, ok := strings.Cut(out, "Minimal request.json\n")
+			if !ok {
+				t.Fatalf("no owner JSON in help: %s", out)
+			}
+			sample, _, _ := strings.Cut(rest, "\n")
+			var payload map[string]string
+			if err := json.Unmarshal([]byte(sample), &payload); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range schema.Required {
+				if strings.TrimSpace(payload[key]) == "" {
+					t.Errorf("example missing required field %s", key)
+				}
+			}
+			kinds := schema.Properties["kind"].Enum
+			if !slices.Contains(kinds, payload["kind"]) || !strings.Contains(out, strings.Join(kinds, ", ")) {
+				t.Errorf("expected the API owner kinds %v, got %s", kinds, out)
+			}
+			var got capture
+			srv := mockServer(t, http.StatusOK, `{"id":"example"}`, &got)
+			path, method := "/api/v1/owners", http.MethodPost
+			if verb == "update" {
+				args = append(args, "example")
+				path, method = path+"/example", http.MethodPut
+				if !strings.Contains(out, "Include every optional field you want to keep") {
+					t.Error("missing replacement warning")
+				}
+			}
+			code, _, errout = run(t, append(args, "-f", "-"), cli.Env{Server: srv.URL, HTTPClient: srv.Client()}, sample)
+			if code != 0 || got.Method != method || got.Path != path || strings.TrimSpace(string(got.Body)) != sample {
+				t.Errorf("printed example did not reach %s %s unchanged, exit %d: %s", method, path, code, errout)
+			}
+		})
+	}
+}

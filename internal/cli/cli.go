@@ -1079,6 +1079,15 @@ func commandUsage(w io.Writer, cmd Command) {
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintf(w, "\n%s\n", cmd.Summary)
 	_, _ = fmt.Fprintf(w, "\nExample: %s\n", commandExample(cmd))
+	if (cmd.Method == http.MethodPost && cmd.Path == "/api/v1/owners") ||
+		(cmd.Method == http.MethodPut && cmd.Path == "/api/v1/owners/{id}") {
+		_, _ = fmt.Fprintln(w, "Provide kind and a nonblank name. Choose a kind from user, team, workload, service, vendor.")
+		if cmd.Method == http.MethodPut {
+			_, _ = fmt.Fprintln(w, "This replaces the owner record. Include every optional field you want to keep.")
+		}
+		_, _ = fmt.Fprintln(w, "\nMinimal request.json")
+		_, _ = fmt.Fprintln(w, `{"kind":"team","name":"Payments"}`)
+	}
 	if cmd.Path == "/api/v1/certificates" && cmd.Method == http.MethodGet {
 		_, _ = fmt.Fprintln(w, "Use --q VALUE to search the inventory, --expiring-in 30d for a relative cutoff, and --output table for a readable page (default json).")
 	}
