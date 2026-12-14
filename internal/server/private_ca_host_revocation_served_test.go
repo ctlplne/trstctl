@@ -4,6 +4,7 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A host-executed identity issued from a private CA hierarchy authority is
@@ -113,6 +115,39 @@ func TestServedPrivateCAHostLeafRevocationPublishes(t *testing.T) {
 		t.Fatalf("served leaf is not in the inventory: %+v %v", leaf, err)
 	}
 
+	// A client fetching this hierarchy's CRL must see the serial change,
+	// even with no platform-issued certificate and no scheduler or restart.
+	fetch := func() *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.ts.URL+"/crl/"+h.tenant+"/authorities/"+issuer.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := h.ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	checkPublished := func(wantRevoked bool) {
+		t.Helper()
+		if err := h.srv.Drain(ctx); err != nil {
+			t.Fatalf("dispatch the issuer's pending publications: %v", err)
+		}
+		response := fetch()
+		der, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		if closeErr := response.Body.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("private issuer CRL after worker completion, revoked=%t: HTTP %d, read error %v", wantRevoked, response.StatusCode, err)
+		}
+		crl, err := crypto.ParseCRL(der, caCertDER(t, []byte(issuer.CertificatePEM)))
+		if err != nil || protoContains(crl.RevokedSerials, leaf.Serial) != wantRevoked {
+			t.Fatalf("private issuer's signed CRL must report revoked=%t for this exact leaf, verification error %v", wantRevoked, err)
+		}
+	}
+	checkPublished(false)
 	servedHostLifecycleTransition(t, h, operator, identity.ID, "revoked", "private-ca-revocation", http.StatusOK)
 	var rowStatus, lastError string
 	for attempt := 0; attempt < 5; attempt++ {
@@ -141,4 +176,38 @@ func TestServedPrivateCAHostLeafRevocationPublishes(t *testing.T) {
 	if err != nil || !found || issuedCert.RevokedAt == nil {
 		t.Fatalf("the issuing authority's own issued-certificate record does not carry the revocation: found=%v err=%v record=%+v", found, err, issuedCert)
 	}
+	// Only the lifecycle intent has run. A client must retry while the
+	// signed replacement is queued. Never cache this interval as a missing CA.
+	checkQueued := func(want int) {
+		t.Helper()
+		rows, err := h.srv.outbox.Pending(ctx, h.tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := 0
+		for _, row := range rows {
+			if row.Destination != store.CertificateCRLPublicationDestination {
+				continue
+			}
+			var publication store.CertificateCRLPublication
+			if json.Unmarshal(row.Payload, &publication) != nil || publication.CAID != issuer.ID || publication.EventID == "" {
+				t.Fatal("revocation publication must reference this private issuer and a durable event")
+			}
+			got++
+		}
+		if got != want {
+			t.Fatalf("pending private issuer publications = %d, want %d", got, want)
+		}
+	}
+	checkQueued(1)
+	pending := fetch()
+	if err := pending.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if pending.StatusCode != http.StatusServiceUnavailable || pending.Header.Get("Retry-After") == "" ||
+		pending.Header.Get("Cache-Control") != "no-store" || pending.Header.Get("Content-Type") == "application/pkix-crl" {
+		t.Fatalf("waiting for signed private CRL: HTTP %d retry=%q cache=%q", pending.StatusCode, pending.Header.Get("Retry-After"), pending.Header.Get("Cache-Control"))
+	}
+	checkPublished(true)
+	checkQueued(0)
 }

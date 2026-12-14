@@ -86,6 +86,28 @@ func (s *Store) ApplyExactCertificateRevocationTx(ctx context.Context, tx pgx.Tx
 	return s.SetCertificateRevokedTx(ctx, tx, tenantID, fingerprint, string(canonicalReason), canonicalAt)
 }
 
+// EnsureManagedRevocationPublicationTx records the private issuer's work in
+// the transaction that revokes the serial. The identity may now use a
+// different CA. Use the original authority, including a superseded issuer
+// with a live signing key, just as the managed refresh scheduler does.
+// Platform and external revocations retain their own publication paths.
+func (s *Store) EnsureManagedRevocationPublicationTx(ctx context.Context, tx pgx.Tx, tenantID, eventID, caID string) error {
+	if effectsAlreadyQueued(ctx) {
+		return nil
+	}
+	var publish bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+	    SELECT 1 FROM ca_authorities
+	    WHERE tenant_id=$1 AND id::text=$2 AND NULLIF(signer_handle,'') IS NOT NULL
+	      AND status <> 'revoked')`, tenantID, caID).Scan(&publish); err != nil {
+		return err
+	}
+	if !publish {
+		return nil
+	}
+	return s.EnsureCertificateCRLPublicationTx(ctx, tx, tenantID, eventID, caID)
+}
+
 // EnsureCertificateCRLPublicationTx preserves delivered work on replay and
 // refuses a colliding command instead of overwriting a different outbox intent.
 func (s *Store) EnsureCertificateCRLPublicationTx(ctx context.Context, tx pgx.Tx, tenantID, eventID, caID string) error {

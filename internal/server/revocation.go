@@ -131,8 +131,9 @@ type revocationStore interface {
 }
 
 var (
-	errNoCRLSurface    = errors.New("server: tenant has no issued certificates for this CA")
-	errCRLNotPublished = errors.New("server: CRL is not published yet")
+	errNoCRLSurface          = errors.New("server: tenant has no issued certificates for this CA")
+	errCRLNotPublished       = errors.New("server: CRL is not published yet")
+	errCRLPublicationPending = errors.New("server: the signed CRL has not caught up with revocation")
 )
 
 // newRevocationService wires the served responder over the assembled store, event
@@ -741,7 +742,7 @@ func (s *revocationService) requireFreshFullCRL(ctx context.Context, tenantID st
 		return err
 	}
 	if int64(full.RevokedCount) != revoked {
-		return errCRLNotPublished
+		return errCRLPublicationPending
 	}
 	if !s.fullCRLScopeMatches(tenantID, full.DER) {
 		return errCRLNotPublished
@@ -1061,13 +1062,7 @@ func (s *revocationService) crlHandler() http.HandlerFunc {
 		}
 		der, err := s.servedCRL(r.Context(), tenantID)
 		if err != nil {
-			status := http.StatusBadGateway
-			msg := "crl: cannot serve CRL"
-			if errors.Is(err, errNoCRLSurface) || errors.Is(err, errCRLNotPublished) {
-				status = http.StatusNotFound
-				msg = "crl: not found"
-			}
-			http.Error(w, msg, status)
+			writeCRLReadError(w, err)
 			return
 		}
 		writeCRLDER(w, r, der)
@@ -1127,6 +1122,12 @@ func (s *revocationService) crlManifestHandler() http.HandlerFunc {
 }
 
 func writeCRLReadError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errCRLPublicationPending) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "crl: a signed update is pending. Retry shortly.", http.StatusServiceUnavailable)
+		return
+	}
 	status := http.StatusBadGateway
 	msg := "crl: cannot serve CRL"
 	if errors.Is(err, errNoCRLSurface) || errors.Is(err, errCRLNotPublished) {

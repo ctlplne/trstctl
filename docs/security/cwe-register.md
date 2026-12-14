@@ -1551,10 +1551,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8710` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8727` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8740` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8775` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8713` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8730` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8743` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8778` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1613,7 +1613,7 @@ not this file.
 | `internal/server/recovery_projection_factory_test.go:174` | event test sequence is PostgreSQL bigint-bounded. |
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
 | `internal/server/restore_outbox_pairs.go:109` | positive int64 is representable. |
-| `internal/server/revocation.go:570` | value reduced modulo the shard count before conversion (CWE-190) |
+| `internal/server/revocation.go:571` | value reduced modulo the shard count before conversion (CWE-190) |
 | `internal/server/run.go:406` | bounded small ints from config (CWE-190) |
 | `internal/server/secret_integrations_outbox.go:1365` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_integrations_outbox.go:1369` | positive int64 is exactly representable as uint64. |

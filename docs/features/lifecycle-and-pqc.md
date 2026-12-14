@@ -110,6 +110,14 @@ three signals, tenant-isolated at the database layer:
 - **Revoke with propagation.** `Revoke(certID, reason)` is idempotent, updates the
   inventory, enqueues a `revocation.publish` to the [outbox](../glossary.md) in the same
   transaction so a crash can't drop it, and emits `certificate.revoked`.
+  For a managed private issuer, recording the revoked serial also queues a
+  signed certificate revocation list (CRL) update for the original issuer.
+  Fetch `GET /crl/{tenant}/authorities/{ca}` with that issuer's ID. If the
+  published list is behind the revocation count, the service returns HTTP 503
+  with `Retry-After` and `Cache-Control: no-store`. Retry after the indicated
+  delay. HTTP 404 can mean an unknown issuer or no current list. After the
+  worker publishes the update, verify the list's signature and the exact
+  serial. A client must check revocation to reject that certificate.
 - **Alert before expiry.** It finds certificates inside the `alert_before` window,
   enriches the alert with the owner and approver recipients, enqueues a notification,
   stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`.

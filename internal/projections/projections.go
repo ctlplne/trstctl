@@ -7847,6 +7847,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := p.store.RevokeIssuedCertTx(ctx, tx, e.TenantID, pl.CAID, pl.Serial, pl.ReasonCode, revokedAt); err != nil {
 			return err
 		}
+		if err := p.store.EnsureManagedRevocationPublicationTx(ctx, tx, e.TenantID, e.ID, pl.CAID); err != nil {
+			return err
+		}
 		return p.store.CompleteCertificateRevocationAuthorityTx(ctx, tx, e, nil)
 	case EventCertificateRevocationBatchApplied:
 		return p.applyCertificateRevocationBatchTx(ctx, tx, e)
