@@ -70,69 +70,29 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 		if count != 1 {
 			return ErrIdempotencyConflict
 		}
-		var delivery IdentityIssuanceDelivery
-		var destination string
-		var payload []byte
-		var matches int
-		err = tx.QueryRow(ctx, `SELECT status, attempts, destination, payload, count(*) OVER ()
-			FROM (SELECT status, attempts, destination, payload FROM outbox
-			      WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 2) AS receipts`,
-			tenantID, "transition:"+requestKey).Scan(&delivery.Status, &delivery.Attempts, &destination, &payload, &matches)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		delivery, hostJob, err := issuanceReceiptsTx(ctx, tx, tenantID, identityID, requestKey)
+		if err != nil {
 			return err
 		}
-		if err == nil {
-			if matches != 1 {
-				return ErrIdempotencyConflict
-			}
-			var command struct {
-				IdentityID string `json:"identity_id"`
-				To         string `json:"to"`
-			}
-			if json.Unmarshal(payload, &command) != nil || destination != "ca.issue" || command.IdentityID != identityID || command.To != "issued" || delivery.Attempts < 0 {
-				return ErrIdempotencyConflict
-			}
-			switch delivery.Status {
-			case "pending", "processing", "delivered", "failed", "cancelled":
-			default:
-				return fmt.Errorf("store: unknown issuance delivery state")
-			}
-			result.Delivery = &delivery
-		}
-		// ca.issue may only have handed a request to a host. Its own
-		// acknowledgement does not tell us whether the host CSR was signed.
-		// Match the immutable command's child key and the same identity.
-		var hostJob int64
-		var hostDelivery IdentityIssuanceDelivery
-		err = tx.QueryRow(ctx, `SELECT id,status,attempts,count(*) OVER () FROM outbox
-			WHERE tenant_id=$1 AND idempotency_key=$2 AND destination='endpoint.renew'
-			  AND required_agent_role IN ('host','network')
-			  AND convert_from(payload,'UTF8')::jsonb->>'identity_id'=$3::text LIMIT 2`,
-			tenantID, "host-issue:issue:transition:"+requestKey, identityID).Scan(&hostJob, &hostDelivery.Status, &hostDelivery.Attempts, &matches)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if err == nil {
-			if matches != 1 || hostJob <= 0 || hostDelivery.Attempts < 0 {
-				return ErrIdempotencyConflict
-			}
-			hostDelivery.Agent = true
-			result.Delivery = &hostDelivery
-		}
+		result.Delivery = delivery
 		// Read the certificate after delivery bookkeeping. A receiver that
 		// records its public result before failing must still expose that leaf.
-		var legacy string
-		var ref *string
-		if hostJob != 0 {
-			legacy, ref = agentCSRJobKeyArgs(tenantID, hostJob)
+		// Keep the common lookup as a plain equality. A generic plan cannot
+		// simplify a parameterized OR across legacy and agent CSR keys.
+		const lookup = `SELECT ` + certificateColumns + ` FROM certificates
+            WHERE tenant_id = $1 AND issuance_idempotency_key <> '' AND `
+		const order = ` ORDER BY id LIMIT 2`
+		key := "issue:transition:" + requestKey
+		if hostJob == 0 {
+			rows, err = tx.Query(ctx, lookup+`issuance_idempotency_key = $2`+order, tenantID, key)
+		} else {
+			legacy, ref := agentCSRJobKeyArgs(tenantID, hostJob)
+			rows, err = tx.Query(ctx, lookup+`(issuance_idempotency_key = $2 OR
+                ($3::text <> '' AND issuance_idempotency_key LIKE 'agentcsr:%' AND
+                  (split_part(issuance_idempotency_key,':',2)=$3 OR
+                    (split_part(issuance_idempotency_key,':',2)='v2' AND split_part(issuance_idempotency_key,':',3)=$4))))`+order,
+				tenantID, key, legacy, ref)
 		}
-		rows, err = tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
-			WHERE tenant_id = $1 AND issuance_idempotency_key <> ''
-			  AND (issuance_idempotency_key = $2 OR
-			    ($3::text <> '' AND issuance_idempotency_key LIKE 'agentcsr:%' AND
-			      (split_part(issuance_idempotency_key,':',2)=$3 OR
-			        (split_part(issuance_idempotency_key,':',2)='v2' AND split_part(issuance_idempotency_key,':',3)=$4))))
-			ORDER BY id LIMIT 2`, tenantID, "issue:transition:"+requestKey, legacy, ref)
 		if err != nil {
 			return err
 		}
@@ -145,7 +105,7 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 			if err := scanCertificate(rows, &cert); err != nil {
 				return err
 			}
-			if cert.IssuanceIdempotencyKey != "issue:transition:"+requestKey {
+			if cert.IssuanceIdempotencyKey != key {
 				if job, ok := AgentCSRJobID(tenantID, cert.IssuanceIdempotencyKey); !ok || job != hostJob {
 					return ErrIdempotencyConflict
 				}
@@ -155,6 +115,65 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 		return rows.Err()
 	})
 	return result, err
+}
+
+// issuanceReceiptsTx reads the CA command and its optional agent handoff in one
+// snapshot. Each key has a separate indexed lookup and duplicate check. A host
+// can still be waiting for a signature after the CA command reports delivery.
+func issuanceReceiptsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, requestKey string) (*IdentityIssuanceDelivery, int64, error) {
+	rows, err := tx.Query(ctx, `(SELECT false, id, status, attempts, destination, payload FROM outbox
+        WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 2)
+        UNION ALL
+        (SELECT true, id, status, attempts, destination, NULL::bytea FROM outbox
+        WHERE tenant_id=$1 AND idempotency_key='host-issue:issue:' || $2 AND destination='endpoint.renew'
+          AND required_agent_role IN ('host','network')
+          AND convert_from(payload,'UTF8')::jsonb->>'identity_id'=$3::text LIMIT 2)`,
+		tenantID, "transition:"+requestKey, identityID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var parent, host *IdentityIssuanceDelivery
+	var hostJob int64
+	for rows.Next() {
+		var delivery IdentityIssuanceDelivery
+		var id int64
+		var destination string
+		var payload []byte
+		if err := rows.Scan(&delivery.Agent, &id, &delivery.Status, &delivery.Attempts, &destination, &payload); err != nil {
+			return nil, 0, err
+		}
+		if delivery.Attempts < 0 {
+			return nil, 0, ErrIdempotencyConflict
+		}
+		switch delivery.Status {
+		case "pending", "processing", "delivered", "failed", "cancelled":
+		default:
+			return nil, 0, fmt.Errorf("store: unknown issuance delivery state")
+		}
+		if delivery.Agent {
+			if host != nil || id <= 0 {
+				return nil, 0, ErrIdempotencyConflict
+			}
+			host, hostJob = &delivery, id
+			continue
+		}
+		var command struct {
+			IdentityID string `json:"identity_id"`
+			To         string `json:"to"`
+		}
+		if parent != nil || json.Unmarshal(payload, &command) != nil || destination != "ca.issue" || command.IdentityID != identityID || command.To != "issued" {
+			return nil, 0, ErrIdempotencyConflict
+		}
+		parent = &delivery
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if host != nil {
+		return host, hostJob, nil
+	}
+	return parent, 0, nil
 }
 
 // RetainedPublicCertificate makes retrieval and deployment agree on the exact public leaf. Retrieval
