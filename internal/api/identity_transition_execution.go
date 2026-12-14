@@ -81,6 +81,15 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	if req.ExpectedVersion != nil && targetVersion != *req.ExpectedVersion {
 		return 0, nil, lifecyclePreviewAPIError(orchestrator.ErrStaleLifecyclePreview)
 	}
+	if needsDeploymentCertificate(identity, state) {
+		refusal, err := a.deploymentCertificateRefusal(ctx, tenantID, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		if refusal != "" {
+			return 0, nil, errStatus(http.StatusConflict, refusal)
+		}
+	}
 	gate := a.gate
 	var selected *store.ReviewedCertificateRenewal
 	if req.SelectedCertificateID != "" {

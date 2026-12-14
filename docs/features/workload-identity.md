@@ -867,6 +867,19 @@ sends it to the effect-free preview route without adding an `Idempotency-Key`. A
 reviewing that response, add its `expected_version` to the body and run
 `identities transition` with a stable idempotency key.
 
+For X.509, the CA can still be working after it accepts a request. Before the
+`issued` → `deployed` transition, both preview and execution check for an active
+certificate tied to this identity. The public certificate must match its stored
+serial and fingerprint and be within its validity dates. A certificate for the
+same DNS name on another identity cannot satisfy the check.
+
+If the certificate is missing, the preview returns `ready: false` and a direct
+deployment returns `409 Conflict` without queuing work. Check
+`trstctl-cli identities issuance-result <id> --request_key <original-issue-key>`
+and any pending agent job. Once signing completes, preview deployment again.
+Use a fresh deployment key for a new attempt. Check the live endpoint after
+delivery to see which certificate it actually serves.
+
 Execution echoes the preview's server-owned `expected_version` to
 `POST /api/v1/identities/{id}/transitions`. The orchestrator checks that version while
 holding the identity row lock in the same tenant transaction that appends the event

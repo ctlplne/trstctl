@@ -275,6 +275,11 @@ func TestServedFirstLeafResultRejectsMissingMaterialAndAmbiguousRecords(t *testi
 		if status != http.StatusConflict {
 			t.Fatalf("missing material/duplicate result = %d %s, want 409", status, body)
 		}
+		if code, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+id+"/transitions", token,
+			"reject-incomplete-deploy-"+digit, map[string]string{"to": "deployed"}); code != http.StatusConflict ||
+			!strings.Contains(string(raw), "certificate") {
+			t.Fatalf("deploy without retrievable public bytes returned %d, want 409 explaining why", code)
+		}
 	}
 }
 

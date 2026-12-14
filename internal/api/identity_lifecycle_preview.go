@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
@@ -312,6 +313,16 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			}
 		}
 	}
+	if needsDeploymentCertificate(identity, to) {
+		plan.Prerequisites = append(plan.Prerequisites, "This identity must have a retrievable, active certificate within its validity period.")
+		refusal, err := a.deploymentCertificateRefusal(ctx, tenantID, id)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if refusal != "" {
+			plan.refuse(refusal)
+		}
+	}
 	if to == orchestrator.StateRevoked && (identity.Kind == store.KindX509Certificate || identity.Kind == "x509") {
 		if orchestrator.KeyCompromiseNeedsContainment(identity, to, req.Reason) {
 			plan.refuse(
@@ -367,6 +378,33 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		}
 	}
 	return plan, nil
+}
+
+func needsDeploymentCertificate(identity store.Identity, to orchestrator.State) bool {
+	return to == orchestrator.StateDeployed && orchestrator.State(identity.Status) == orchestrator.StateIssued &&
+		(identity.Kind == store.KindX509Certificate || identity.Kind == "x509")
+}
+
+// The issued transition records acceptance of a command. Signing can still
+// be queued, waiting for an agent, or failed. Never use a matching DNS name
+// or owner as evidence that this identity obtained a certificate.
+func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id string) (string, error) {
+	cert, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, id)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "No active certificate is available for this identity. Check the issuance result and any pending agent work before deploying.", nil
+	}
+	_, info, err := retainedPublicCertificate(&cert)
+	if err != nil {
+		return "The stored certificate could not be verified. Check the recorded issuance result before deploying.", nil
+	}
+	now := time.Now()
+	if info.IsCA || now.Before(info.NotBefore) || !now.Before(info.NotAfter) {
+		return "Deployment requires a currently valid end-entity certificate. Check its type and validity dates.", nil
+	}
+	return "", nil
 }
 
 // issuingAuthorityFacts explains which CA will sign when this identity moves to

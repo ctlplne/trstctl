@@ -70,6 +70,11 @@ func TestServedFirstLeafResultReportsExhaustedDelivery(t *testing.T) {
 			t.Fatal("result leaked the receiver diagnostic")
 		}
 	}
+	if code, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+id+"/transitions", token,
+		"deploy-with-exhausted-issuance", map[string]string{"to": "deployed"}); code != http.StatusConflict ||
+		!strings.Contains(string(raw), "certificate") || strings.Contains(string(raw), "private-provider-diagnostic") {
+		t.Fatalf("deploy after failed issuance returned %d, want 409 with a safe explanation", code)
+	}
 	if after, err := h.log.LastSequence(t.Context()); err != nil || before != after {
 		t.Fatalf("reading failure changed source history: %d -> %d, %v", before, after, err)
 	}

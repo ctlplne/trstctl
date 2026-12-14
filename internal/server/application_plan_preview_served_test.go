@@ -209,5 +209,8 @@ func TestServedApplicationReviewPlanCarriesTheTransitionPreviewA244L2(t *testing
 		!slices.Equal(deploy.Policy, standalone.Prerequisites) || !slices.Equal(deploy.Readback, standalone.VerificationSteps) {
 		t.Fatalf("deploy once issued = %+v, want the standalone preview's %+v", deploy, standalone)
 	}
+	if standalone.Ready || len(deploy.Refusals) == 0 || accepted["verify"].Preview.Ready || accepted["verify"].Preview.WaitsOn != "deploy" {
+		t.Fatalf("pending agent issuance must block deployment and verification: deploy=%+v verify=%+v", deploy, accepted["verify"].Preview)
+	}
 	t.Log("A244L2_OK")
 }

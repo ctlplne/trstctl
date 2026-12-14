@@ -131,6 +131,14 @@ func TestServedSingleOperatorIdentityRouteHonorsMark(t *testing.T) {
 		map[string]any{"to": "issued", "reason": "single operator"}); st != http.StatusOK {
 		t.Fatalf("issue after the marked approval: %d %s", st, body)
 	}
+	// Approval authorizes a request. It cannot supply the certificate.
+	// Run the real issuance worker before testing profile-bound deployment.
+	if err := h.srv.Drain(t.Context()); err != nil {
+		t.Fatalf("complete the approved issuance: %v", err)
+	}
+	if cert, ok, err := h.store.LatestActiveIdentityCertificate(t.Context(), h.tenant, identity.ID); err != nil || !ok || len(cert.CertificatePEM) == 0 {
+		t.Fatalf("approved issuance missing public certificate: found=%t err=%v", ok, err)
+	}
 	// The identity carries its profile, so deployment is judged against it.
 	if st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+identity.ID+"/transitions", solo, "route-deploy",
 		map[string]any{"to": "deployed"}); st != http.StatusOK {

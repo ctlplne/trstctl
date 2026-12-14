@@ -58,18 +58,9 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if cert := result.Certificate; cert != nil {
-		if cert.IssuanceEventID == "" || len(cert.CertificateDER) == 0 || len(cert.CertificatePEM) == 0 {
-			a.writeError(w, errStatus(http.StatusConflict, "the exact issuance has no retained public certificate result"))
-			return
-		}
-		chain, err := certinfo.ParsePublicPEMChain(cert.CertificatePEM, cert.CertificateDER)
+		chain, _, err := retainedPublicCertificate(cert)
 		if err != nil {
-			a.writeError(w, errStatus(http.StatusConflict, "the retained public certificate envelope is invalid"))
-			return
-		}
-		info, err := certinfo.Inspect(cert.CertificateDER)
-		if err != nil || info.SHA256Fingerprint != cert.Fingerprint || info.SerialNumber != cert.Serial {
-			a.writeError(w, errStatus(http.StatusConflict, "the retained certificate identity is inconsistent"))
+			a.writeError(w, errStatus(http.StatusConflict, err.Error()))
 			return
 		}
 		metadata := toCertificateResponse(*cert)
@@ -86,4 +77,21 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 	// revocation/supersession. This never claims deployment or TLS verification.
 	w.Header().Set("Cache-Control", "no-store")
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// Retrieval and deployment must agree on the exact public leaf. Retrieval
+// remains available for audit even after a certificate expires or is revoked.
+func retainedPublicCertificate(cert *store.Certificate) ([]byte, certinfo.Info, error) {
+	if cert.IssuanceEventID == "" || len(cert.CertificateDER) == 0 || len(cert.CertificatePEM) == 0 {
+		return nil, certinfo.Info{}, errors.New("the exact issuance has no retained public certificate result")
+	}
+	chain, err := certinfo.ParsePublicPEMChain(cert.CertificatePEM, cert.CertificateDER)
+	if err != nil {
+		return nil, certinfo.Info{}, errors.New("the retained public certificate envelope is invalid")
+	}
+	info, err := certinfo.Inspect(cert.CertificateDER)
+	if err != nil || info.SHA256Fingerprint != cert.Fingerprint || info.SerialNumber != cert.Serial {
+		return nil, certinfo.Info{}, errors.New("the retained certificate identity is inconsistent")
+	}
+	return chain, info, nil
 }
