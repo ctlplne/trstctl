@@ -30,6 +30,10 @@ const (
 // plane.
 type HierarchyCAProfile struct {
 	CommonName string
+	// For a subordinate certificate these identify its parent's status
+	// services. A self-signed trust anchor has no parent.
+	CRLDistributionPoints []string
+	OCSPServers           []string
 	// SignatureAlgorithm names the reviewed CA public-key algorithm for imported
 	// certificates. A signer-created CA still gets its key from the signer.
 	SignatureAlgorithm  string
@@ -815,6 +819,8 @@ func signHierarchyCA(signer DigestSigner, subjectPublic PublicKey, issuer *x509.
 		issuer = tmpl
 		tmpl.AuthorityKeyId = ski
 	} else {
+		tmpl.CRLDistributionPoints = append([]string(nil), profile.CRLDistributionPoints...)
+		tmpl.OCSPServer = append([]string(nil), profile.OCSPServers...)
 		if len(issuer.SubjectKeyId) > 0 {
 			tmpl.AuthorityKeyId = issuer.SubjectKeyId
 		}

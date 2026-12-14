@@ -100,6 +100,48 @@ func (s *Store) LookupIssuedCert(ctx context.Context, tenantID, caID, serial str
 	return c, found, err
 }
 
+// ManagedCAStatus reads the two projections used by the managed CA responder.
+// A CA certificate must never become a leaf in inventory, enrollment or renewal.
+type ManagedCAStatus struct{ *Store }
+
+// LookupIssuedCert also recognizes a live intermediate signed by this exact
+// parent. The normal ledger takes precedence, including for revoked children.
+// One snapshot avoids a gap when a child moves from active to revoked.
+func (s ManagedCAStatus) LookupIssuedCert(ctx context.Context, tenantID, caID, serial string) (IssuedCert, bool, error) {
+	var c IssuedCert
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+            SELECT tenant_id::text, ca_id::text, serial, issued_at, revoked_at, reason_code
+              FROM ca_issued_certs WHERE tenant_id=$1 AND ca_id=$2 AND serial=$3
+            UNION ALL
+            SELECT tenant_id::text, parent_id::text, serial, created_at, NULL, 0
+              FROM ca_authorities
+             WHERE tenant_id=$1 AND parent_id=$2 AND serial=$3
+               AND kind='intermediate' AND status IN ('active','superseded')
+               AND NOT EXISTS (SELECT 1 FROM ca_issued_certs
+                               WHERE tenant_id=$1 AND ca_id=$2 AND serial=$3)`,
+			tenantID, caID, serial).Scan(&c.TenantID, &c.CAID, &c.Serial, &c.IssuedAt, &c.RevokedAt, &c.ReasonCode)
+	})
+	if IsNotFound(err) {
+		return IssuedCert{}, false, nil
+	}
+	return c, err == nil, err
+}
+
+// HasIssuedCerts lets a parent publish an empty revocation list as soon as it
+// signs the first managed intermediate, even before that child issues a leaf.
+func (s ManagedCAStatus) HasIssuedCerts(ctx context.Context, tenantID, caID string) (bool, error) {
+	var ok bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+            SELECT EXISTS (SELECT 1 FROM ca_issued_certs WHERE tenant_id=$1 AND ca_id=$2)
+                OR EXISTS (SELECT 1 FROM ca_authorities
+                           WHERE tenant_id=$1 AND parent_id=$2 AND kind='intermediate'
+                             AND status IN ('active','superseded'))`, tenantID, caID).Scan(&ok)
+	})
+	return ok, err
+}
+
 // ExactIssuedCertificateAuthority resolves the one tenant CA ledger row that
 // owns serial. Incident response refuses zero or ambiguous rows because a
 // revocation sent to the wrong responder is only an inventory label, not a

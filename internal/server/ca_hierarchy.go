@@ -161,6 +161,9 @@ func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID strin
 			return api.CACeremonyPlanPreview{}, loadErr
 		}
 		preview.Parent = caCeremonyPlanAuthority(parent)
+		if req.Operation == "create_intermediate" && parent.SignerHandle != "" {
+			h.previewIntermediateStatus(&preview, tenantID, parent.ID)
+		}
 	}
 	if req.AuthorityID != "" {
 		authority, loadErr := h.store.GetCAAuthority(ctx, tenantID, strings.TrimSpace(req.AuthorityID))
@@ -171,6 +174,9 @@ func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID strin
 			return api.CACeremonyPlanPreview{}, err
 		}
 		preview.Authority = caCeremonyPlanAuthority(authority)
+		if req.Operation == "rekey_ca" && authority.Kind == "intermediate" && authority.ParentID != nil {
+			h.previewIntermediateStatus(&preview, tenantID, *authority.ParentID)
+		}
 	}
 	return preview, nil
 }
@@ -768,7 +774,7 @@ func (h *caHierarchyService) CreateIntermediate(ctx context.Context, tenantID st
 		}
 		// eMudhra, Part 4: the new key signs a fresh challenge that verifies
 		// against the exact public key going into the certificate first.
-		issued, err := crypto.SignIntermediateHierarchyCAForSigner(parentDER, parentSigner, childSigner, cryptoProfile(req.Spec))
+		issued, err := crypto.SignIntermediateHierarchyCAForSigner(parentDER, parentSigner, childSigner, h.intermediateProfile(tenantID, lockedParent.ID, req.Spec))
 		if err != nil {
 			return fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
 		}
@@ -1913,6 +1919,25 @@ func applyAuthorityLane(profile crypto.LeafProfile, ca store.CAAuthority) crypto
 	return profile
 }
 
+// authorityStatusURLs names the actual signer of this certificate, even
+// when an operator later rotates the authority behind its issuance URL.
+func (h *caHierarchyService) authorityStatusURLs(tenantID, issuerID string) ([]string, []string) {
+	base := strings.TrimRight(h.revocationBaseURL, "/")
+	if base == "" {
+		return nil, nil
+	}
+	path := "/" + tenantID + "/authorities/" + issuerID
+	return []string{base + "/crl" + path}, []string{base + "/ocsp" + path}
+}
+
+// Only locally managed, parent-signed intermediates have both a projected
+// serial and a managed parent responder. Imported chains retain their own URLs.
+func (h *caHierarchyService) intermediateProfile(tenantID, parentID string, spec api.CASpec) crypto.HierarchyCAProfile {
+	profile := cryptoProfile(spec)
+	profile.CRLDistributionPoints, profile.OCSPServers = h.authorityStatusURLs(tenantID, parentID)
+	return profile
+}
+
 // leafProfileForAuthority keeps revocation pointers bound to the CA that signs
 // this exact leaf. The global ca.* pointers describe the built-in issuer and
 // would send managed-CA relying parties to a different authority's responder.
@@ -1935,9 +1960,7 @@ func (h *caHierarchyService) leafProfileForAuthority(tenantID string, ca store.C
 		}
 		return profile, nil
 	}
-	base := strings.TrimRight(h.revocationBaseURL, "/")
-	profile.CRLDistributionPoints = []string{base + "/crl/" + tenantID + "/authorities/" + ca.ID}
-	profile.OCSPServers = []string{base + "/ocsp/" + tenantID + "/authorities/" + ca.ID}
+	profile.CRLDistributionPoints, profile.OCSPServers = h.authorityStatusURLs(tenantID, ca.ID)
 	return profile, nil
 }
 

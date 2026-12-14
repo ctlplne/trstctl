@@ -5687,8 +5687,11 @@ In `regulated` mode, CA key ceremonies also need at least two custodian approval
 besides the opener, whatever the request asks for (see `ca.ceremony_min_approvals`).
 Managed CA leaves require the separate `ca.hierarchy_revocation_base_url` before
 issuance in this mode. It must be the externally reachable HTTP(S) origin of this
-control plane. The issuer-specific CRL and OCSP paths are added to each leaf;
-the built-in CA's global status pointers are never copied onto managed CA leaves.
+control plane. Set it before creating an online intermediate so its signed
+certificate carries the parent's CRL and OCSP addresses. Each subsequent leaf
+carries its own issuer's addresses. Existing and imported certificates keep
+their original extensions. The built-in CA's global status pointers are
+never copied onto managed CA leaves.
 
 A **complete** regulated config boots normally. The default posture
 (`ca.governance_mode` unset, or `standard`) imposes no coupling, so existing
@@ -5703,7 +5706,7 @@ single-node deployments are unaffected.
 | `TRSTCTL_CA_REQUIRE_FIPS` | `false` | In `regulated` mode, additionally require the FIPS 140-3 module to be active (build with `GOFIPS140=v1.0.0` or run with `GODEBUG=fips140=on`); otherwise startup fails closed. Ignored outside regulated mode. |
 | `TRSTCTL_CA_CEREMONY_MIN_APPROVALS` | `0` (floor of 1) | Fewest custodian approvals, besides the opener, that a CA key ceremony (root, intermediate, rekey, cross-sign, import) may require. A ceremony request may ask for more but never fewer; preview and start both refuse a lower `threshold` with 422. `regulated` mode raises the floor to at least 2. A re-key ceremony drafted by the CA calendar (`ca.rollover_draft_band_months`) always needs at least 2 approvals, because the calendar is the opener and is not a person. |
 | `TRSTCTL_CA_ROLLOVER_DRAFT_BAND_MONTHS` | `0` (off) | `ca.rollover_draft_band_months`: when an active signer-backed authority's remaining life enters this CA calendar band (`36`, `24`, `12`, `6` or `3`), the lifecycle sweep opens a `rekey_ca` ceremony for it with the reviewed plan (the authority's profile and lifetime, a scheduled-rollover reason) at the approval floor, opened by `trstctl:ca-calendar` so every custodian may approve it. Nothing changes until custodians approve and a person executes the re-key; an authority that cannot be re-keyed online records why. Any other value is refused at startup. |
-| `TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL` | unset | HTTP(S) origin published in managed CA leaves for the exact issuer's CRL and OCSP URLs. Use a relying-party-reachable control-plane address. Required before managed CA leaf issuance in `regulated` mode; without it, `standard` mode issues leaves with no managed CA status pointer. |
+| `TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL` | unset | HTTP(S) origin for the exact issuer's CRL and OCSP URLs in new managed leaves and new or re-keyed online intermediates. Use a relying-party-reachable control-plane address. Required before managed CA leaf issuance in `regulated` mode; without it, `standard` mode issues leaves with no managed CA status pointer. |
 
 ## Served AI surface and model adapter
 

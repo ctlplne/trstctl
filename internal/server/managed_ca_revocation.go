@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,12 +70,16 @@ func (s *Server) managedCARevocationService(ctx context.Context, tenantID, caID 
 	if service == nil {
 		return nil, api.ErrCAHierarchyUnavailable
 	}
-	if base := strings.TrimRight(s.caHierarchy.revocationBaseURL, "/"); base != "" {
+	service.managedStatus = store.ManagedCAStatus{Store: s.store}
+	if authority.ParentID != nil {
+		service.managedParentID = *authority.ParentID
+	}
+	if urls, _ := s.caHierarchy.authorityStatusURLs(tenantID, caID); len(urls) != 0 {
 		service.fullCRLURLs = func(requestTenant string) []string {
 			if requestTenant != tenantID {
 				return nil
 			}
-			return []string{base + "/crl/" + tenantID + "/authorities/" + caID}
+			return append([]string(nil), urls...)
 		}
 	}
 	if s.revoc != nil {
@@ -109,8 +112,27 @@ func (s *Server) publishManagedAuthorityCRL(ctx context.Context, tenantID, caID 
 	if _, err := service.generateCRLFromCurrentProjection(ctx, tenantID); err != nil && !errors.Is(err, errNoCRLSurface) {
 		return err
 	}
-	_, err = service.activeOCSPResponder(ctx, tenantID)
-	return err
+	if _, err = service.activeOCSPResponder(ctx, tenantID); err != nil {
+		return err
+	}
+	// The parent's creation intent may have finished before this child
+	// existed. Use the child's durable publication intent to close that gap.
+	// Never provision a key or publish on a public read.
+	if service.managedParentID == "" {
+		return nil
+	}
+	parent, err := s.store.GetCAAuthority(ctx, tenantID, service.managedParentID)
+	if err != nil {
+		return err
+	}
+	if parent.SignerHandle == "" || parent.Status == "revoked" {
+		return nil
+	}
+	publisher, err := s.managedCARevocationService(ctx, tenantID, parent.ID, true)
+	if err != nil {
+		return err
+	}
+	return publisher.ensureCRL(ctx, tenantID)
 }
 
 func (s *Server) regenerateDueManagedCRLs(ctx context.Context) (int, error) {
@@ -127,7 +149,7 @@ func (s *Server) regenerateDueManagedCRLs(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return count, errors.Join(append(failures, err)...)
 		}
-		ids, err := s.store.ManagedCAAuthoritiesWithIssuedCerts(ctx, tenant.TenantID)
+		ids, err := s.store.ManagedCAAuthoritiesForStatus(ctx, tenant.TenantID)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("tenant %s managed CRL authorities: %w", tenant.TenantID, err))
 			continue

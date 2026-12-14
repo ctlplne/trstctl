@@ -74,16 +74,18 @@ const (
 // revocationService answers served OCSP queries and generates/serves CRLs for the
 // served issuing CA's leaves, signing through the signer (AN-4).
 type revocationService struct {
-	store       revocationStore
-	log         *events.Log
-	proj        *projections.Projector
-	caID        string
-	caSigner    crypto.DigestSigner // the CA key in the signer (a *signing.RemoteSigner)
-	caCertDER   []byte
-	ocspSigner  crypto.DigestSigner // delegated responder key in the signer
-	ocspCache   *ocspResponseCache
-	ocspMetrics *observ.OCSPMetrics
-	now         func() time.Time
+	store           revocationStore
+	managedStatus   statusReader
+	managedParentID string
+	log             *events.Log
+	proj            *projections.Projector
+	caID            string
+	caSigner        crypto.DigestSigner // the CA key in the signer (a *signing.RemoteSigner)
+	caCertDER       []byte
+	ocspSigner      crypto.DigestSigner // delegated responder key in the signer
+	ocspCache       *ocspResponseCache
+	ocspMetrics     *observ.OCSPMetrics
+	now             func() time.Time
 	// fullCRLURLs returns this tenant/authority's signed full-CRL scopes.
 	// Where leaves have a tenant CDP, its URL is included. Without one, a
 	// tenant-specific URN prevents this partial list looking issuer-wide.
@@ -162,7 +164,7 @@ func (s *revocationService) respondOCSP(ctx context.Context, tenantID string, re
 	if noncePresent {
 		s.observeOCSPNonce("echoed")
 	}
-	issued, err := s.store.HasIssuedCerts(ctx, tenantID, s.caID)
+	issued, err := s.statusSource().HasIssuedCerts(ctx, tenantID, s.caID)
 	if err != nil {
 		return nil, err
 	}
@@ -194,6 +196,20 @@ type issuedCertReader interface {
 	LookupIssuedCert(ctx context.Context, tenantID, caID, serial string) (store.IssuedCert, bool, error)
 }
 
+// statusReader separates managed parent status from the leaf-only ledger.
+// Publication, responder key locking and audit continue to use the same store.
+type statusReader interface {
+	issuedCertReader
+	HasIssuedCerts(ctx context.Context, tenantID, caID string) (bool, error)
+}
+
+func (s *revocationService) statusSource() statusReader {
+	if s.managedStatus != nil {
+		return s.managedStatus
+	}
+	return s.store
+}
+
 // issuedCertStatus reads a serial's standing the one way both the OCSP responder
 // and the EST mutual-TLS gate read it (CR-059, CR-058): a pending revocation
 // decision first, then the CA's issued-certificate ledger under the tenant's RLS.
@@ -218,6 +234,13 @@ func issuedCertStatus(ctx context.Context, st issuedCertReader, tenantID, caID, 
 
 func (s *revocationService) signedStatus(ctx context.Context, tenantID, serial string, nonce []byte, noncePresent, provision bool) ([]byte, error) {
 	standing, rec, err := issuedCertStatus(ctx, s.store, tenantID, s.caID, serial)
+	// Keep the original revocation fence and ledger authoritative. Only
+	// an unknown serial can be a live intermediate outside that ledger.
+	// Recheck the fence and the ledger alongside the child projection so a
+	// concurrent revocation cannot be mistaken for a live child.
+	if err == nil && standing == issuedCertUnknown && s.managedStatus != nil {
+		standing, rec, err = issuedCertStatus(ctx, s.managedStatus, tenantID, s.caID, serial)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +440,7 @@ func (s *revocationService) generateCRLLocked(ctx context.Context, tenantID stri
 	} else if pending {
 		return nil, errors.New("server: issuer has a pending revocation decision")
 	}
-	ok, err := s.store.HasIssuedCerts(ctx, tenantID, s.caID)
+	ok, err := s.statusSource().HasIssuedCerts(ctx, tenantID, s.caID)
 	if err != nil {
 		return nil, err
 	}
@@ -639,7 +662,7 @@ func (s *revocationService) servedCRL(ctx context.Context, tenantID string) ([]b
 	} else if pending {
 		return nil, errors.New("server: issuer has a pending revocation decision")
 	}
-	ok, err := s.store.HasIssuedCerts(ctx, tenantID, s.caID)
+	ok, err := s.statusSource().HasIssuedCerts(ctx, tenantID, s.caID)
 	if err != nil {
 		return nil, err
 	}
@@ -665,7 +688,7 @@ func (s *revocationService) servedCRLShard(ctx context.Context, tenantID string,
 	} else if pending {
 		return nil, errors.New("server: issuer has a pending revocation decision")
 	}
-	ok, err := s.store.HasIssuedCerts(ctx, tenantID, s.caID)
+	ok, err := s.statusSource().HasIssuedCerts(ctx, tenantID, s.caID)
 	if err != nil {
 		return nil, err
 	}
@@ -698,7 +721,7 @@ func (s *revocationService) servedDeltaCRL(ctx context.Context, tenantID string,
 	} else if pending {
 		return nil, errors.New("server: issuer has a pending revocation decision")
 	}
-	ok, err := s.store.HasIssuedCerts(ctx, tenantID, s.caID)
+	ok, err := s.statusSource().HasIssuedCerts(ctx, tenantID, s.caID)
 	if err != nil {
 		return nil, err
 	}
@@ -799,7 +822,7 @@ func (s *revocationService) servedCRLManifest(ctx context.Context, tenantID stri
 	} else if pending {
 		return crlManifestResponse{}, errors.New("server: issuer has a pending revocation decision")
 	}
-	ok, err := s.store.HasIssuedCerts(ctx, tenantID, s.caID)
+	ok, err := s.statusSource().HasIssuedCerts(ctx, tenantID, s.caID)
 	if err != nil {
 		return crlManifestResponse{}, err
 	}

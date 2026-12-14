@@ -2,7 +2,11 @@
 
 package server
 
-import "strings"
+import (
+	"strings"
+
+	"trstctl.com/trstctl/internal/api"
+)
 
 // The operator-facing copy of an effect-free CA ceremony preview: what each
 // operation will change, its risks, and how to verify it afterwards. Split out
@@ -102,4 +106,19 @@ func ceremonyPreviewVerification(operation string) []string {
 		steps = append(steps, "Verify both predecessor and successor trust paths before retiring any old trust material.")
 	}
 	return steps
+}
+
+// The configured origin describes future signatures. Reading it does not
+// prove that the relying application's network can reach the responder.
+func (h *caHierarchyService) previewIntermediateStatus(preview *api.CACeremonyPlanPreview, tenantID, parentID string) {
+	crl, ocsp := h.authorityStatusURLs(tenantID, parentID)
+	if len(crl) == 0 {
+		preview.Risks = append(preview.Risks,
+			"Clients cannot discover this intermediate's revocation list (CRL) or online status (OCSP) from the certificate. Set TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL to a reachable control plane address and restart before signing. Existing certificates keep their original settings.")
+		return
+	}
+	preview.Changes = append(preview.Changes,
+		"With the current configuration, the intermediate will name its parent's revocation list (CRL) at "+crl[0]+" and online status (OCSP) at "+ocsp[0]+".")
+	preview.VerificationSteps = append(preview.VerificationSteps,
+		"After signing, check both addresses in the new certificate from the application network. Verify the parent's signature on the revocation list and the online response for this intermediate.")
 }

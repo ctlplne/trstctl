@@ -177,16 +177,30 @@ func (s *Store) ListCAAuthorities(ctx context.Context, tenantID string) ([]CAAut
 // CRL cannot be refreshed, and its own certificate's revocation covers its
 // leaves. Both joined tables carry the tenant predicate under RLS.
 func (s *Store) ManagedCAAuthoritiesWithIssuedCerts(ctx context.Context, tenantID string) ([]string, error) {
+	return s.managedCAAuthorities(ctx, tenantID, false)
+}
+
+// ManagedCAAuthoritiesForStatus includes parents that have signed only
+// intermediates. The issuance ledger records a child's revocation, but its
+// original issuance lives in ca_authorities. Keep the leaf ledger unchanged.
+func (s *Store) ManagedCAAuthoritiesForStatus(ctx context.Context, tenantID string) ([]string, error) {
+	return s.managedCAAuthorities(ctx, tenantID, true)
+}
+
+func (s *Store) managedCAAuthorities(ctx context.Context, tenantID string, includeChildren bool) ([]string, error) {
 	var ids []string
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT DISTINCT authority.id::text
-			FROM ca_authorities AS authority
-			JOIN ca_issued_certs AS issued
-			  ON issued.tenant_id = authority.tenant_id AND issued.ca_id = authority.id
-			WHERE authority.tenant_id = $1 AND issued.tenant_id = $1
-			  AND NULLIF(authority.signer_handle, '') IS NOT NULL
-			  AND authority.status <> 'revoked'
-			ORDER BY 1`, tenantID)
+		rows, err := tx.Query(ctx, `SELECT authority.id::text
+            FROM ca_authorities AS authority
+            WHERE authority.tenant_id = $1
+              AND NULLIF(authority.signer_handle, '') IS NOT NULL
+              AND authority.status <> 'revoked'
+              AND (EXISTS (SELECT 1 FROM ca_issued_certs AS issued
+                           WHERE issued.tenant_id = $1 AND issued.ca_id = authority.id)
+                   OR ($2 AND EXISTS (SELECT 1 FROM ca_authorities AS child
+                       WHERE child.tenant_id = $1 AND child.parent_id = authority.id
+                         AND child.kind = 'intermediate' AND child.status IN ('active','superseded'))))
+            ORDER BY 1`, tenantID, includeChildren)
 		if err != nil {
 			return err
 		}

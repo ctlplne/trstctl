@@ -262,24 +262,48 @@ Leaf issuance (once an intermediate exists) is served at
 `POST /api/v1/ca/authorities/{id}/issue` (CSR PEM, validity, a `certs:issue`
 token); the CA key still signs inside the isolated signer process.
 
-Before issuing a managed-CA leaf, set `ca.hierarchy_revocation_base_url` to the
+Set `ca.hierarchy_revocation_base_url` **before creating an issuing
+intermediate or issuing the first workload certificate**. Choose the
 operator-owned HTTP(S) **origin** that clients can reach, for example
 `https://pki.example.internal`. The matching environment override is
 `TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL`. trstctl stamps the exact authority
-and tenant into each signed leaf's CRL and OCSP URLs:
+and tenant into the revocation list (CRL) and online status (OCSP) addresses.
+A workload names its issuing CA. A new or re-keyed online intermediate names
+the parent that signed it. The self-signed root is a trust anchor, so it has
+no parent address. Remove a distrusted root from the clients' trust stores.
 
 ```text
 /crl/{tenant}/authorities/{ca-id}
 /ocsp/{tenant}/authorities/{ca-id}
 ```
 
-Publish those paths at the configured origin without client authentication;
-relying parties use them to check status. The built-in issuer's
+Publish those paths at the configured origin without client authentication.
+Test from the network your application uses. Save the public certificates as
+`root.pem`, `intermediate.pem` and `workload.pem`. For an HTTP distribution
+point, use a client with CRL download support to check each signature and
+its revocation status. These examples use OpenSSL.
+
+```sh
+openssl x509 -in intermediate.pem -noout -ocsp_uri -ext crlDistributionPoints
+openssl x509 -in workload.pem -noout -ocsp_uri -ext crlDistributionPoints
+openssl verify -CAfile root.pem -crl_download -crl_check intermediate.pem
+openssl verify -CAfile root.pem -untrusted intermediate.pem -crl_download -crl_check workload.pem
+```
+
+Both checks should return `OK` for valid certificates. Missing addresses
+require a configuration check and reissuance or explicit client settings.
+If a list cannot be downloaded, check the address and publication job.
+For HTTPS, use a client with HTTPS download support or fetch the signed
+lists separately and supply the matching file with `-CRLfile` instead of
+`-crl_download`. A normal TLS connection alone does not check either list.
+
+The built-in issuer's
 `ca.crl_distribution_points` and `ca.ocsp_servers` are separate and are never
 copied onto a managed-CA leaf. Configure the built-in issuer with
 `https://pki.example.internal/crl/{tenant_id}` and
 `https://pki.example.internal/ocsp/{tenant_id}`; issuance expands the tenant ID
-before signing each leaf. Existing leaves keep their signed URLs until reissued.
+before signing each leaf. Existing certificates and imported chains retain
+their signed addresses. Setting the origin only affects future signatures.
 In regulated governance mode, managed-CA leaf
 issuance refuses to sign until the hierarchy origin is configured. In standard
 mode without this setting, issued leaves omit automatic status pointers;

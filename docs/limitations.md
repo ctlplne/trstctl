@@ -7522,6 +7522,11 @@ CDP/AIA pointers require the operator's `ca.hierarchy_revocation_base_url`;
 without it, standard-mode leaves have no automatic status pointer, while
 regulated mode refuses the managed-CA issue request. Existing leaves retain
 their original extensions, so reissue them to add discoverable pointers.
+Set the origin before creating or re-keying an online intermediate so its
+certificate names its signing parent's status endpoints. The parent can
+publish status before the first workload exists. Imported or offline-signed
+certificates keep the addresses their issuer signed. The self-signed root
+requires a trust-store decision by the relying party.
 
 Older managed-CA hierarchy version-2 issuance events include the public leaf
 and are replayed into inventory on upgrade after exact issuer-signature

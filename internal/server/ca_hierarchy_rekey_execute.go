@@ -184,7 +184,7 @@ func (h *caHierarchyService) issueRekeyedCA(ctx context.Context, tx pgx.Tx, tena
 		if err != nil {
 			return crypto.IssuedHierarchyCA{}, "", err
 		}
-		issued, err := crypto.SignIntermediateHierarchyCAForSigner(parentDER, parentSigner, signer, cryptoProfile(spec))
+		issued, err := crypto.SignIntermediateHierarchyCAForSigner(parentDER, parentSigner, signer, h.intermediateProfile(tenantID, parent.ID, spec))
 		if err != nil {
 			return crypto.IssuedHierarchyCA{}, "", fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
 		}
