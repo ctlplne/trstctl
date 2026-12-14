@@ -202,26 +202,67 @@ func TestLifecycleOutboxSideEffects(t *testing.T) {
 	ob := orchestrator.NewOutbox(s)
 	orch := orchestrator.NewOrchestrator(log, s, ob)
 
-	for _, to := range []orchestrator.State{orchestrator.StateIssued, orchestrator.StateDeployed, orchestrator.StateRevoked} {
-		if err := orch.Transition(ctx, tenantA, idIdentity, to, ""); err != nil {
-			t.Fatalf("transition to %s: %v", to, err)
+	// Check the new record at each transition. Revocation cancels idle
+	// issuance, so the final pending queue is not a history of all three jobs.
+	var issued orchestrator.Record
+	var pending []orchestrator.Record
+	for _, step := range []struct {
+		to      orchestrator.State
+		pending []string
+	}{
+		{orchestrator.StateIssued, []string{"ca.issue"}},
+		{orchestrator.StateDeployed, []string{"ca.issue", "connector.deploy"}},
+		{orchestrator.StateRevoked, []string{"connector.deploy", "revocation.publish"}},
+	} {
+		if err := orch.Transition(ctx, tenantA, idIdentity, step.to, ""); err != nil {
+			t.Fatalf("transition to %s: %v", step.to, err)
+		}
+		var err error
+		pending, err = ob.Pending(ctx, tenantA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) != len(step.pending) {
+			t.Fatalf("after %s: got %d pending effects, want %v", step.to, len(pending), step.pending)
+		}
+		for i, row := range pending {
+			if row.Destination != step.pending[i] || row.Status != "pending" || row.IdempotencyKey == "" {
+				t.Fatalf("after %s: entry %d = %s (%s), want keyed pending %s", step.to, row.ID, row.Destination, row.Status, step.pending[i])
+			}
+		}
+		if step.to == orchestrator.StateIssued {
+			issued = pending[0]
 		}
 	}
 
-	pending, err := ob.Pending(ctx, tenantA)
+	// The cancelled intent must still be readable by its original ID. Check
+	// each retained job against the exact event that created it.
+	cancelled, err := ob.Get(ctx, tenantA, issued.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotDest := map[string]bool{}
-	for _, r := range pending {
-		gotDest[r.Destination] = true
-		if r.IdempotencyKey == "" {
-			t.Errorf("outbox entry %d has no idempotency key (should be the emitting event id)", r.ID)
-		}
+	if cancelled.Status != store.OutboxStatusCancelled || cancelled.Attempts != 0 || cancelled.IdempotencyKey != issued.IdempotencyKey {
+		t.Fatalf("idle issue %d did not retain its original key and unattempted cancellation (status %s, attempts %d)", issued.ID, cancelled.Status, cancelled.Attempts)
 	}
-	for _, want := range []string{"ca.issue", "connector.deploy", "revocation.publish"} {
-		if !gotDest[want] {
-			t.Errorf("missing outbox side effect %q; got destinations %v", want, gotDest)
+	effects := append([]orchestrator.Record{cancelled}, pending...)
+	var eventIDs []string
+	if err := log.Replay(ctx, 0, func(e events.Event) error {
+		if e.TenantID == tenantA {
+			switch e.Type {
+			case projections.EventIdentityIssued, projections.EventIdentityDeployed, projections.EventIdentityRevoked:
+				eventIDs = append(eventIDs, e.ID)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(eventIDs) != 3 || len(effects) != 3 {
+		t.Fatalf("got %d lifecycle events and %d outbox effects, want three of each", len(eventIDs), len(effects))
+	}
+	for i, want := range []string{"ca.issue", "connector.deploy", "revocation.publish"} {
+		if effects[i].Destination != want || effects[i].IdempotencyKey == "" || effects[i].IdempotencyKey != eventIDs[i] {
+			t.Errorf("entry %d (%s) does not match the emitting event for %s", effects[i].ID, effects[i].Destination, want)
 		}
 	}
 }
