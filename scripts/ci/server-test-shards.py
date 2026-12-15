@@ -109,7 +109,30 @@ def partition_selected(selected, index, slices):
         raise ValueError("--slice must be in [0, --slices)")
     long_case = "TestServedLargeSealedManifestExecutesEveryDependentA267"
     ordinary = [name for name in selected if name != long_case]
-    groups = [group for group in (ordinary[::2], ordinary[1::2]) if group]
+    # Each cold agent compiles the shipped WebAssembly connector from scratch.
+    # In CI 49502873681 its first 90-second pass overlapped the full control
+    # plane build in the other process. Keep those sequential Go tests in
+    # one process when their slice coincides. Preserve every other assignment,
+    # the original per-agent deadlines and the single wall for the whole slice.
+    agents = {
+        "TestServedHostAgentOwnsDeployAndReloadsRemoteListenerAUD30",
+        "TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32",
+    }
+    builders = {
+        "TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep",
+        "TestAutoTrustOffKeepsTheManualStep",
+        "TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt",
+        "TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase",
+    }
+    if agents.intersection(ordinary) and builders.intersection(ordinary):
+        heavy = agents | builders
+        worker = next(i % 2 for i, name in enumerate(ordinary) if name in agents)
+        groups = [[], []]
+        for i, name in enumerate(ordinary):
+            groups[worker if name in heavy else i % 2].append(name)
+        groups = [group for group in groups if group]
+    else:
+        groups = [group for group in (ordinary[::2], ordinary[1::2]) if group]
     if long_case in selected:
         groups.append([long_case])
     return groups
@@ -363,7 +386,7 @@ def run(args):
         # CI 45117748730 showed the long A267 execution started nine minutes
         # into slice 3 and exhausted the unchanged 22-minute wall. Give that
         # exact test a full wall wherever census ordering assigns it, while
-        # every other test retains the proven two-process order.
+        # the remaining tests share two workers with cold builds serialized.
         groups = partition_selected(selected, args.slice, args.slices)
         record.update(census_seconds=time.monotonic() - began, census=names, selected=selected, partitions=groups,
                       workers=len(groups), census_sha256=census_digest(names))

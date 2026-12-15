@@ -325,6 +325,35 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(profile.count('internal/test.go'), 2)
         self.assertNotIn('stale', profile)
 
+    def test_cold_agent_does_not_compile_wasm_alongside_a_full_binary_build(self):
+        # CI 49502873681 assigned the first boot and cold rollback to different
+        # processes on the same runner. A change in census order can flip either.
+        agents = [
+            'TestServedHostAgentOwnsDeployAndReloadsRemoteListenerAUD30',
+            'TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32',
+        ]
+        builders = [
+            'TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep',
+            'TestAutoTrustOffKeepsTheManualStep',
+            'TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt',
+            'TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase',
+        ]
+        isolated = 'TestServedLargeSealedManifestExecutesEveryDependentA267'
+        for agent in agents:
+            for build in builders:
+                for shift in range(2):
+                    with self.subTest(agent=agent, build=build, shift=shift):
+                        selected = ['TestFirst'][:shift] + [build, agent, 'TestNext', isolated, 'TestLast']
+                        groups = runner.partition_selected(selected, 5, 8)
+                        self.assertTrue(any(agent in g and build in g for g in groups))
+                        self.assertEqual(groups[-1], [isolated])
+                        self.assertEqual(len(groups), 3)
+                        self.assertCountEqual([n for g in groups for n in g], selected)
+        selected = sorted(agents + builders + ['TestOtherA', 'TestOtherB'])
+        groups = runner.partition_selected(selected, 0, 1)
+        self.assertTrue(any(set(agents + builders) <= set(g) for g in groups))
+        self.assertCountEqual([n for g in groups for n in g], selected)
+
     def test_long_served_case_gets_its_own_full_wall_without_losing_any_test(self):
         long_case = 'TestServedLargeSealedManifestExecutesEveryDependentA267'
         ordinary = [f'TestCase{index}' for index in range(9)]
