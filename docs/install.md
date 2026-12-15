@@ -23,10 +23,15 @@ in its own container. The installation generates a private database password
 and keeps it across restarts. The default directory is
 `$HOME/.local/share/trstctl/compose`.
 
+The installer prefers `docker compose`. If a fresh Docker profile has only
+`docker-compose` on the command path, it uses that executable instead. Both
+forms must support `up --wait-timeout`. If the installer prints a command with
+`docker-compose`, use that spelling for the Compose commands below.
+
 To select the latest published release automatically, run this command.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/161406da033408759a1d9699b97d946ccef3f050/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/8c09d703e16a059158cd3e5fb274a17728705a17/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
 
 To start a specific published release, replace the final `--compose` with
@@ -86,7 +91,7 @@ The release workflow packages four executables together so the control plane can
 **Install and start the latest published bundle** under your own account. The installer uses Bash, curl, tar and the system SHA-256 utility. It obtains the pinned verifier automatically.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/161406da033408759a1d9699b97d946ccef3f050/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/8c09d703e16a059158cd3e5fb274a17728705a17/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
 To choose a published version, replace the final `--start` with `--start v0.7.4`
