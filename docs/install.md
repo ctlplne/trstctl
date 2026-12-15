@@ -68,7 +68,7 @@ stable TLS and key-encryption material, and an independent signer authorization
 provider. A disposable container would lose or misrepresent those boundaries.
 
 Use the supported blank Compose stack for a local evaluation. It starts the
-separate signer, PostgreSQL, NATS, local login, persistent named volumes, and
+separate signer, PostgreSQL, NATS, a loopback identity provider, persistent named volumes, and
 the browser trust-publication path together:
 
 ```bash
@@ -213,19 +213,25 @@ does not move records. Before relying on upgrades or backups, follow the
 
 #### First sign-in
 
-On a fresh install with no identity provider, the first start also registers a
-default organization and issues a one-time setup link for the first administrator.
-The service prints the link when it runs in a terminal, and otherwise writes it
-to `data/setup/first-admin-link.txt`; run `trstctl setup-link` (or
-`docker compose exec trstctl trstctl setup-link` for a container) to print it. The
-link works for 60 minutes and a restart issues a new one. Open it, choose a user
-name and passphrase, and you are signed in as the first administrator and land in
-the setup wizard ([Claim the install](getting-started.md#claim-the-install)). The
-details are in [Getting started](getting-started.md#the-one-time-setup-link). The
-Docker Compose evaluation stack bundles an identity provider and does not issue a
-setup link unless you start it without that provider (also in Getting started).
-A forgotten or locked-out administrator passphrase is recovered on the host with
-`trstctl admin local-signin reset <username>`.
+Choose the sign-in instructions for the way you started trstctl.
+
+- **Published Compose installer** (`--compose`). Use the
+  [private setup command](#start-a-blank-evaluation-from-a-tagged-release)
+  in the installation directory. The stack uses a local administrator and
+  keeps the one-time link out of service logs.
+- **Standalone binary**. Open the link printed in the service terminal or
+  run `trstctl setup-link` in the same working directory with the same
+  configuration if the service wrote the link to a file.
+- **Compose from a checkout**. The default file starts a loopback identity
+  provider. Follow the [source sign-in steps](getting-started.md#build-the-blank-compose-stack-from-source).
+  To use a local administrator instead, start a fresh project with the
+  [no-IdP override](getting-started.md#compose-with-a-local-administrator).
+
+For local setup, [claim the install](getting-started.md#claim-the-install)
+and choose a user name and passphrase. The default link lasts 60 minutes.
+Restarting before the claim replaces the link. After the claim, sign in with
+the account you created. For a forgotten or locked-out local passphrase, run
+`trstctl admin local-signin reset <username>` on the host.
 
 For a pre-populated click-through environment, use
 `deploy/demo/docker-compose.yml`. Both Compose files are intentionally local

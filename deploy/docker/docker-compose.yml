@@ -313,11 +313,9 @@ services:
       # and verify with the certificate-only public trust file below.
       # For production set TRSTCTL_SERVER_TLS_MODE=file with your certificate.
       TRSTCTL_SERVER_TLS_INTERNAL_TRUST_FILE: /public-trust/control-plane.crt
-      # First run (a default organization and a one-time setup link) acts only on
-      # an install with no identity provider, so it stays idle in this stack. A
-      # stack without the bundled provider prints the link into `docker compose
-      # logs` and also writes it for `docker compose exec trstctl trstctl setup-link`.
-      TRSTCTL_SETUP_PRINT_LINK: "always"
+      # The no-IdP override enables local setup. Keep its one-time administrator
+      # link out of container logs. Retrieve it with the setup-link command.
+      TRSTCTL_SETUP_PRINT_LINK: "never"
       # EVALUATION ONLY — a loopback-only local IdP gives the first operator a
       # real browser session instead of leaving a healthy blank stack behind an
       # unconfigured-login wall. The product default remains authentication-off

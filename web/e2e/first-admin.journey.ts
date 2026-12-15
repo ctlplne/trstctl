@@ -189,6 +189,20 @@ async function importExistingCertificate(page: Page, work: string) {
   const inventory = page.getByRole("table", { name: "Inventoried certificates", exact: true });
   await expect(inventory.getByRole("row").filter({ hasText: name })).toHaveCount(1);
   process.stdout.write("Verified imported certificate " + JSON.stringify({ name, fingerprint, rows_recorded: 3, rows_applied: 1 }) + "\n");
+  return { name, fingerprint };
+}
+
+async function verifyImportedCertificate(page: Page, imported: { name: string; fingerprint: string }) {
+  await openConsolePage(page, "Certificates");
+  await page.getByPlaceholder("Subject, issuer, serial, fingerprint...").fill(imported.fingerprint);
+  const inventory = page.getByRole("table", { name: "Inventoried certificates", exact: true });
+  const row = inventory.getByRole("row").filter({ hasText: imported.name });
+  await expect(row).toHaveCount(1);
+  await row.getByRole("button", { name: "View", exact: true }).click();
+  const detail = page.getByRole("dialog");
+  await expect(detail.getByTitle(imported.fingerprint, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(detail).toBeHidden();
 }
 
 test("a new administrator claims the installation, issues a CSR-backed certificate and finishes setup", async ({ browser }) => {
@@ -314,7 +328,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
       setup_issuer_source: "deferred",
     });
     await verifyFirstCertificateReports(page, certificate);
-    await importExistingCertificate(page, work);
+    const imported = await importExistingCertificate(page, work);
     await reviewReportDeliveryOnCleanInstall(page);
     await verifyFirstCertificateHistory(page, name, certificate, chain, join(work, "inventory.pem"));
 
@@ -338,6 +352,7 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
       });
       expect(me).toEqual({ status: 200, subject: "first-admin" });
       await verifyFirstCertificateHistory(signIn, name, certificate, chain, join(work, "returning-inventory.pem"));
+      await verifyImportedCertificate(signIn, imported);
       await signIn.keyboard.press("Control+k");
       const palette = signIn.getByRole("dialog");
       await palette.getByRole("searchbox").fill("ACME");

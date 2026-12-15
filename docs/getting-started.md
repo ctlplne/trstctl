@@ -364,7 +364,7 @@ the service runs.
 - **No terminal** (a service manager, a container). The service writes the link to
   `data/setup/first-admin-link.txt` (directory `0700`, file `0600`) and logs only
   that path. Run `trstctl setup-link` on the same host, or
-  `docker compose exec trstctl trstctl setup-link` in a container, to print it. The
+  `docker compose exec -T trstctl /usr/local/bin/trstctl setup-link` in Compose, to print it. The
   command reads only that file, so it works while the service runs.
 - **Automation.** `TRSTCTL_SETUP_SECRET_FILE` pre-seeds the secret from a file (for
   example a Kubernetes Secret). It is read, never printed, and works for 24 hours
@@ -431,25 +431,31 @@ failure so you can retry). To accept the claim only from the machine itself, set
 has the routes, the waits after wrong passphrases, and how an install with an
 identity provider differs.
 
-**Docker Compose without the bundled identity provider.** The evaluation Compose
-file turns on a loopback identity provider so the first operator can sign in, and
-first run stays idle while any identity provider is configured. For a **new**
-installation with a local administrator, use the shipped override. It disables
-the OIDC login and its protocol preset so first run can create your organization.
-An existing evaluation tenant keeps its original sign-in method. Use a fresh
-Compose project with its own volumes to try the local flow separately.
+#### Compose with a local administrator
+
+The [published Compose installer](install.md#start-a-blank-evaluation-from-a-tagged-release)
+already uses a local administrator. Use the private setup command in that guide.
+
+**From a source checkout**, the default Compose file enables a loopback identity
+provider. To try the same local claim as the published installer, use the
+following override with free ports. It selects a separate project named
+`trstctl-first-run`. Choose a fresh name if that project already exists.
+It disables OIDC and the enrollment protocol preset so first run can create
+your organization. An existing tenant keeps its original sign-in method.
 
 ```bash
-docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.no-idp.yml \
-  up --build --detach --wait --wait-timeout 180
-docker compose -f deploy/docker/docker-compose.yml exec trstctl trstctl setup-link
+docker compose -p trstctl-first-run -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.no-idp.yml \
+  up --build --detach --wait --wait-timeout 180 &&
+docker compose -p trstctl-first-run -f deploy/docker/docker-compose.yml cp trstctl:/public-trust/control-plane.crt ./trstctl-eval-control-plane.crt &&
+curl -fsS --cacert ./trstctl-eval-control-plane.crt https://localhost:8443/healthz &&
+docker compose -p trstctl-first-run -f deploy/docker/docker-compose.yml exec -T trstctl /usr/local/bin/trstctl setup-link
 ```
 
-The Compose file sets `TRSTCTL_SETUP_PRINT_LINK=always`, so the link is also in
-`docker compose logs trstctl`. Open it in a browser that trusts the control
-plane's certificate (the link shows its fingerprint), claim the install, and
-sign in. The wizard can issue a certificate for your organization. The enrollment
-protocol step reports the evaluation profile unavailable and lets you continue.
+Run these commands in a private terminal. The service keeps the one-time
+link out of container logs. [Trust the public certificate](local-evaluation-tls.md)
+in your evaluation browser and [claim the install](#claim-the-install). The
+wizard can issue a certificate for your organization. Continue past the
+unavailable enrollment protocol preset.
 
 #### Optional CLI token for the bare binary
 
