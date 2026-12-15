@@ -4063,7 +4063,28 @@ paths into names. Values are text (UTF-8). Keys are variable names except where 
 
 ### Privileged access broker targets
 
-The `pam` block enables the broker and can seed operator-owned targets. A tenant
+An enabled broker normally requires at least one operator target. To let a
+tenant register its first target after startup, merge this block into the
+JSON file selected by `TRSTCTL_CONFIG_FILE` and restart the control plane.
+
+```json
+{
+  "pam": {
+    "enabled": true,
+    "allow_empty_targets": true,
+    "required_approvals": 2
+  }
+}
+```
+
+This starts the broker without inventing a destination. An unregistered
+target cannot receive a session. The option leaves destination validation,
+reviewer permissions and approval rules in place. It also permits an empty
+operator list on later restarts. Keep the default `false` if missing operator
+targets should block startup. Check the service configuration with
+`trstctl --check-config` before restarting.
+
+A tenant
 registrar with `access:targets.write` can add targets through the console,
 `POST /api/v1/access/targets`, or `trstctl-cli access targets register -f target.json`.
 The matching list/get/disable API and CLI commands provide readback and retirement.
@@ -4112,7 +4133,7 @@ enable the flag on destinations intended for interactive human access.
 }
 ```
 
-An enabled broker with no target starts so a tenant can register its first one.
+The example above supplies operator targets, so it needs no empty-list option.
 Startup rejects an unknown PostgreSQL provider or role in an operator target,
 an invalid SSH host/port/principal allowlist, and malformed lifetimes. The tenant
 registration endpoint applies the same checks before appending an event.

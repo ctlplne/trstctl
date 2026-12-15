@@ -306,6 +306,11 @@ resource.
 A person can request temporary access without supplying a machine identity when
 a registrar has explicitly allowed personal sessions on the destination.
 
+The deployment administrator must first enable the broker with a configured
+target or [allow the first registration after startup](../configuration.md#privileged-access-broker-targets).
+For a database, configure the provider for the same tenant before registration.
+If the deployment already supplies the target, start at step 2.
+
 1. In **People and roles**, open **Sessions and access keys**. A registrar with
    `access:targets.write` selects **Register target**, chooses a configured provider
    or host, sets the allowed roles or SSH principals and selects **Allow personal

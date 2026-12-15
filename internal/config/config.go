@@ -2315,6 +2315,9 @@ func (r AgentReachCeilings) Validate() []error {
 // whose administrator DSN lives in a protected file:/secret:// reference. This
 // config never carries an administrator DSN or a private SSH key.
 type PAM struct {
+	// AllowEmptyTargets permits an explicit tenant registration bootstrap.
+	// It does not grant access or change how a target or request is checked.
+	AllowEmptyTargets bool   `json:"allow_empty_targets,omitempty"`
 	Enabled           bool   `json:"enabled"`
 	DefaultTTL        string `json:"default_ttl,omitempty"`
 	MaxTTL            string `json:"max_ttl,omitempty"`
@@ -6341,8 +6344,8 @@ func validatePAM(p PAM) []error {
 		return nil
 	}
 	var errs []error
-	if len(p.PostgresTargets)+len(p.DatabaseTargets)+len(p.KubernetesTargets)+len(p.SSHTargets) == 0 {
-		errs = append(errs, errors.New("pam requires at least one postgres_targets, database_targets, kubernetes_targets or ssh_targets entry"))
+	if !p.AllowEmptyTargets && len(p.PostgresTargets)+len(p.DatabaseTargets)+len(p.KubernetesTargets)+len(p.SSHTargets) == 0 {
+		errs = append(errs, errors.New("pam requires at least one postgres_targets, database_targets, kubernetes_targets or ssh_targets entry. To register the first target after startup, set pam.allow_empty_targets to true"))
 	}
 	parsePositive := func(name, raw string) time.Duration {
 		if strings.TrimSpace(raw) == "" {

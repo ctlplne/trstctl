@@ -2,7 +2,12 @@
 
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestPAMRequiresCompleteOperatorTargetReferences(t *testing.T) {
 	const tenantID = "22222222-2222-4222-8222-222222222222"
@@ -118,5 +123,44 @@ func TestPAMKubernetesTargetsNameAProviderAndAGateway(t *testing.T) {
 	dup.KubernetesTargets = append(append([]PAMKubernetesTarget(nil), valid.KubernetesTargets...), valid.KubernetesTargets...)
 	if errs := validatePAM(dup); len(errs) == 0 {
 		t.Fatal("a repeated Kubernetes target id passed validation")
+	}
+}
+
+func TestPAMTenantRegistrationBootstrap(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings, wantError string
+	}{
+		{"default refuses an empty enabled broker", `{"enabled":true}`, "pam requires at least one"},
+		{"explicit opt out still requires a target", `{"enabled":true,"allow_empty_targets":false}`, "pam requires at least one"},
+		{"wait for tenant registration", `{"enabled":true,"allow_empty_targets":true,"required_approvals":2}`, ""},
+		{"negative quorum", `{"enabled":true,"allow_empty_targets":true,"required_approvals":-1}`, "pam.required_approvals"},
+		{"invalid deadline", `{"enabled":true,"allow_empty_targets":true,"approval_ttl":"never"}`, "pam.approval_ttl"},
+		{"incomplete destination", `{"enabled":true,"allow_empty_targets":true,"postgres_targets":[{}]}`, "pam.postgres_targets[0]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "evaluation.json")
+			if err := os.WriteFile(path, []byte(`{"pam":`+tc.settings+`}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(func(name string) string {
+				if name == "TRSTCTL_CONFIG_FILE" {
+					return path
+				}
+				return ""
+			})
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("want rejection containing %q, got %v", tc.wantError, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := cfg.PAM
+			if !p.Enabled || !p.AllowEmptyTargets || p.RequiredApprovals != 2 || p.AutoApprovalAlone || len(p.PostgresTargets)+len(p.DatabaseTargets)+len(p.KubernetesTargets)+len(p.SSHTargets) != 0 {
+				t.Fatal("bootstrap must keep the approval policy without injecting a destination")
+			}
+		})
 	}
 }
