@@ -2875,6 +2875,46 @@ describe("secrets surface", () => {
     expect(apiMock.syncSecret).not.toHaveBeenCalled();
   });
 
+  it("keeps a focused sync name empty when inventory arrives during editing", async () => {
+    let release!: (page: unknown) => void;
+    apiMock.secretPage.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    const user = userEvent.setup();
+    renderSecrets("/secrets/sync");
+    const form = within(await screen.findByRole("form", { name: "Sync stored secret" }));
+    const name = form.getByLabelText("Secret name");
+    await user.click(name);
+    expect(name).toHaveFocus();
+    await act(async () => {
+      release({ items: [{ name: "other/app", version: 1 }] });
+    });
+    await waitFor(() => expect(form.getByLabelText("Target")).toHaveValue("aws-secrets-manager"));
+    expect(name).toHaveValue("");
+    expect(form.getByRole("button", { name: "Review sync" })).toBeDisabled();
+    await user.type(name, "app/db/password");
+    await user.selectOptions(form.getByLabelText("Target"), "github-actions");
+    await user.click(form.getByRole("button", { name: "Review sync" }));
+    expect(apiMock.previewSecretSync).toHaveBeenCalledExactlyOnceWith({ name: "app/db/password", target: "github-actions" });
+    expect(apiMock.syncSecret).not.toHaveBeenCalled();
+  });
+
+  it("leaves a cleared sync source or destination empty until the operator replaces it", async () => {
+    const user = userEvent.setup();
+    renderSecrets("/secrets/sync");
+    const form = within(await screen.findByRole("form", { name: "Sync stored secret" }));
+    const name = form.getByLabelText("Secret name");
+    const target = form.getByLabelText("Target");
+    await waitFor(() => expect(name).toHaveValue("app/db/password"));
+    await user.clear(name);
+    expect(name).toHaveValue("");
+    expect(form.getByRole("button", { name: "Review sync" })).toBeDisabled();
+    await user.type(name, "another/app");
+    await user.selectOptions(target, "");
+    expect(target).toHaveValue("");
+    expect(form.getByRole("button", { name: "Review sync" })).toBeDisabled();
+    expect(apiMock.previewSecretSync).not.toHaveBeenCalled();
+    expect(apiMock.syncSecret).not.toHaveBeenCalled();
+  });
+
   it("fails F68 closed when the server describes a preview with effects", async () => {
     apiMock.previewSecretSync.mockResolvedValueOnce({
       capability: "F68",

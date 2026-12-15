@@ -186,7 +186,13 @@ export function SecretSyncWorkflow({
   const [error, setError] = useState<string | null>(null);
   const [retryable, setRetryable] = useState(false);
   const [result, setResult] = useState<SecretSync | null>(null);
-  const [values, setValues] = useState<SecretSyncForm>(() => ({ name: initialName, target: catalog?.configured_targets[0] ?? "", remoteKey: "" }));
+  // Only untouched fields follow the asynchronous defaults. An empty edit is intentional.
+  const [editedName, setEditedName] = useState<string>();
+  const [editedTarget, setEditedTarget] = useState<string>();
+  const [remoteKey, setRemoteKey] = useState("");
+  const name = editedName ?? initialName;
+  const target = editedTarget ?? catalog?.configured_targets[0] ?? "";
+  const values = { name, target, remoteKey };
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedJobID = searchParams.get("job_id") ?? "";
   const [lookupJobID, setLookupJobID] = useState(linkedJobID);
@@ -198,8 +204,7 @@ export function SecretSyncWorkflow({
   });
   const receipt = jobQuery.data ?? (result?.job_id === jobID || !result?.job_id ? result : null);
   const job = jobQuery.data;
-  const { name, target, remoteKey } = values;
-  const request = normalizedRequest({ name, target, remoteKey });
+  const request = normalizedRequest(values);
   const currentReview = review?.requestKey === requestKey(request) ? review : null;
   const configuredTargets = useMemo(
     () =>
@@ -210,15 +215,7 @@ export function SecretSyncWorkflow({
     [catalog],
   );
 
-  useEffect(() => {
-    if (!name && initialName) setValues((current) => ({ ...current, name: initialName }));
-  }, [initialName, name]);
-
   useEffect(() => setLookupJobID(linkedJobID), [linkedJobID]);
-
-  useEffect(() => {
-    if (!target && configuredTargets[0]) setValues((current) => ({ ...current, target: configuredTargets[0].id }));
-  }, [configuredTargets, target]);
 
   function invalidateReview() {
     setReview(null);
@@ -402,8 +399,10 @@ export function SecretSyncWorkflow({
                   <Input
                     {...field}
                     value={name}
+                    // Inventory can arrive between focus and the browser's first input event.
+                    onFocus={(event) => setEditedName(event.currentTarget.value)}
                     onChange={(event) => {
-                      setValues((current) => ({ ...current, name: event.target.value }));
+                      setEditedName(event.currentTarget.value);
                       invalidateReview();
                     }}
                     placeholder={t("secrets.sync.secretNameExample")}
@@ -417,7 +416,7 @@ export function SecretSyncWorkflow({
                     {...field}
                     value={target}
                     onChange={(event) => {
-                      setValues((current) => ({ ...current, target: event.target.value }));
+                      setEditedTarget(event.currentTarget.value);
                       invalidateReview();
                     }}
                     required
@@ -437,7 +436,7 @@ export function SecretSyncWorkflow({
                     {...field}
                     value={remoteKey}
                     onChange={(event) => {
-                      setValues((current) => ({ ...current, remoteKey: event.target.value }));
+                      setRemoteKey(event.currentTarget.value);
                       invalidateReview();
                     }}
                     placeholder={t("secrets.sync.remoteKeyExample")}
