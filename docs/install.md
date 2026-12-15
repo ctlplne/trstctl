@@ -392,9 +392,35 @@ Open the production console through the hostname covered by the certificate in
 `tls.existingSecret`. A localhost port-forward does not change certificate names;
 do not disable TLS verification to make that mismatch disappear.
 
-The release pipeline also publishes the packaged chart as a cosign-signed OCI
-artifact to GHCR, so you can verify the chart's provenance before installing —
-the same keyless-OIDC identity that signs the image:
+### Verify a Helm chart without registry access
+
+On releases after v0.7.5, use the **Kubernetes** links on the
+[release page](https://github.com/ctlplne/trstctl/releases) to download the
+chart, its `.sha256` file and `trstctl-helm-chart.intoto.jsonl` into the root of
+the matching source checkout. The signed build record ties both files to the
+selected tag. Install [slsa-verifier](supply-chain.md#verify-release-slsa-provenance)
+and run the following commands with that tag.
+
+```bash
+tag='v<release-version>'
+chart="trstctl-${tag#v}.tgz"
+scripts/verify-release-artifact.sh "$tag" trstctl-helm-chart.intoto.jsonl \
+  "$chart" "$chart.sha256" && helm show chart "./$chart"
+```
+
+Continue only if verification succeeds and both `version` and `appVersion`
+match the tag without its leading `v`. Replace `deploy/helm/trstctl` in the
+install command above with `"./$chart"`. Keep the pinned image digest.
+
+For **v0.7.5**, use `deploy/helm/trstctl` in the tagged source checkout or
+sign in to GitHub and extract the two chart files from the `trstctl-helm-chart`
+artifact in the [release run](https://github.com/ctlplne/trstctl/actions/runs/49585719695).
+Get the signed build record from the release page and verify it as above.
+
+### Verify a chart in the registry
+
+If you have pull access to the chart repository on GHCR, you can also verify
+the cosign signature on the OCI artifact before installing.
 
 ```bash
 export TRSTCTL_CHART_REF="$(cat trstctl-helm-chart.oci-ref)"

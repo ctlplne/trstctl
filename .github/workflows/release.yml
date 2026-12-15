@@ -2235,6 +2235,40 @@ jobs:
         with:
           name: release-inventory-${{ needs.draft-release.outputs.release_id }}
           path: ${{ runner.temp }}
+      - name: Collect the signed Helm chart
+        if: ${{ steps.published.outputs.verify_only != 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: trstctl-helm-chart
+          path: ${{ runner.temp }}/chart
+      - name: Attach the verified Helm chart to the draft
+        if: ${{ steps.published.outputs.verify_only != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
+          CHART_SUBJECTS: ${{ needs.helm-chart.outputs.slsa_subjects }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]] || exit 1
+          release="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")"
+          jq -e --arg tag "$GITHUB_REF_NAME" --arg id "$RELEASE_ID" \
+            '.draft == true and .tag_name == $tag and (.id | tostring) == $id' <<<"$release" >/dev/null
+          # Use the exact chart and checksum sent to the provenance generator.
+          chart="trstctl-${GITHUB_REF_NAME#v}.tgz"
+          dir="$RUNNER_TEMP/chart"
+          subjects="$RUNNER_TEMP/helm-downloads.subjects"
+          scripts/release/slsa-subjects.sh files "$subjects" "$dir/$chart" "$dir/$chart.sha256"
+          actual="$(scripts/release/slsa-subjects.sh encode "$subjects")"
+          if [[ -z "$CHART_SUBJECTS" || "$actual" != "$CHART_SUBJECTS" ]]; then
+            echo "::error::Helm chart or checksum differs from the signed build"
+            exit 1
+          fi
+          (cd "$dir" && sha256sum "$chart" | cmp - "$chart.sha256")
+          gh release upload "$GITHUB_REF_NAME" "$dir/$chart" "$dir/$chart.sha256" --clobber
+          for asset in "$chart" "$chart.sha256"; do
+            gh release download "$GITHUB_REF_NAME" --pattern "$asset" --output "$RUNNER_TEMP/$asset"
+            cmp "$dir/$asset" "$RUNNER_TEMP/$asset"
+          done
       - name: Check the draft holds the binaries, evidence and every provenance file
         if: ${{ steps.published.outputs.verify_only != 'true' }}
         env:
@@ -2279,8 +2313,10 @@ jobs:
             terraform-provider-trstctl.intoto.jsonl \
             trstctl-python-sdk.intoto.jsonl \
             trstctl-sdk-packages.intoto.jsonl \
+            "trstctl-${GITHUB_REF_NAME#v}.tgz" \
+            "trstctl-${GITHUB_REF_NAME#v}.tgz.sha256" \
             trstctl-helm-chart.intoto.jsonl; do
-            if ! grep -qx "$name" <<<"$assets"; then
+            if ! grep -Fqx -- "$name" <<<"$assets"; then
               echo "::error::draft release ${GITHUB_REF_NAME} is missing ${name}; not publishing"
               missing=1
             fi
@@ -2322,6 +2358,8 @@ jobs:
             printf '\n## Start with Docker Compose\n\nRun the verified installer on a workstation with Docker Compose. It pulls three pinned images and starts the blank installation.\n\n```bash\n'
             printf "installer=\$(curl -fsSL --proto \"=https\" --proto-redir \"=https\" \"%s\") && bash -c \"\$installer\" -- --compose \"%s\"\n" "$installer_url" "$GITHUB_REF_NAME"
             printf '```\n\n[Download the signed Compose manifest](%s/trstctl-compose.yaml)\n' "$downloads"
+            chart="trstctl-${GITHUB_REF_NAME#v}.tgz"
+            printf '\n## Kubernetes\n\n[Helm chart](%s/%s) · [Checksum](%s/%s.sha256) · [Signed build record](%s/trstctl-helm-chart.intoto.jsonl)\n' "$downloads" "$chart" "$downloads" "$chart" "$downloads"
             printf '\n- %s\n- %s\n- %s' "$WINDOWS_DISTRIBUTION" "$TERRAFORM_DISTRIBUTION" "$PYTHON_DISTRIBUTION")"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false -f body="$notes" >/dev/null
           [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.draft')" = "false" ]

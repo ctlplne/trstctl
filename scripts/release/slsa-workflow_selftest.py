@@ -377,6 +377,87 @@ printf '%s\\n' "$RESPONSE"
         assert (result.returncode == 0) == valid
         assert output.read_text().strip() == ("verify_only=true" if valid and not draft else "")
 
+# A registry can require a separate login even when the release is public.
+# Test the same upload command that publishes the chart from the signing job.
+chart_stage = "Collect the signed Helm chart"
+chart_step = "Attach the verified Helm chart to the draft"
+for title in (chart_stage, chart_step):
+    assert title + "\n        if: ${{ steps.published.outputs.verify_only != 'true' }}" in publication
+assert publication.index(chart_stage) < publication.index(chart_step) < publication.index("Check the draft holds")
+chart_download = publication.split("      - name: " + chart_stage + "\n", 1)[1].split("\n      - name:", 1)[0]
+assert "name: trstctl-helm-chart\n" in chart_download and "path: ${{ runner.temp }}/chart" in chart_download
+inventory = publication.split("      - name: Check the draft holds", 1)[1].split("\n      - name:", 1)[0]
+required_assets = dedent(inventory.split("          missing=0\n", 1)[1])
+# Get all names from the real loop, then replace each chart file with a near match.
+env = dict(PATH=os.environ["PATH"], GITHUB_REF_NAME="v1.2.3")
+list_names = required_assets.split("; do", 1)[0] + '; do echo "$name"; done'
+names = subprocess.check_output(["bash", "-c", list_names], env=env, text=True).splitlines()
+for absent in ("", "trstctl-1.2.3.tgz", "trstctl-1.2.3.tgz.sha256", "trstctl-helm-chart.intoto.jsonl"):
+    assert not absent or absent in names
+    assets = "\n".join(n.replace(".", "X") if n == absent else n for n in names)
+    result = subprocess.run(["bash", "-c", "set -eu\nmissing=0\n" + required_assets],
+                            env=dict(env, assets=assets), capture_output=True, timeout=15)
+    assert (result.returncode == 0) == (not absent), (absent, result.stderr)
+    if absent:
+        assert f"missing {absent}" in result.stdout.decode()
+chart_job = publication.split("      - name: " + chart_step + "\n", 1)[1].split("\n      - name:", 1)[0]
+assert "CHART_SUBJECTS: ${{ needs.helm-chart.outputs.slsa_subjects }}" in chart_job
+chart_command = dedent(chart_job.split("        run: |\n", 1)[1])
+for failure in ("", "wrong-tag", "already-public", "wrong-release", "missing", "changed", "bad-checksum", "bad-download"):
+    with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp)
+        (work / "scripts").symlink_to(repo / "scripts", target_is_directory=True)
+        stage = work / "chart"
+        stage.mkdir()
+        name = "trstctl-1.2.3.tgz"
+        archive = stage / name
+        archive.write_bytes(b"chart archive")
+        sums = stage / (name + ".sha256")
+        sums.write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + name + "\n")
+        if failure == "bad-checksum":
+            sums.write_text("0" * 64 + "  " + name + "\n")
+        subjects = "".join(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}\n" for f in (archive, sums))
+        if failure == "missing":
+            sums.unlink()
+        if failure == "changed":
+            archive.write_bytes(b"replacement chart")
+            sums.write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + name + "\n")
+        gh = work / "gh"
+        gh.write_text("""#!/usr/bin/env python3
+import os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args == ["api", "repos/ctlplne/trstctl/releases/42"]:
+    print(os.environ["RELEASE"])
+elif args[:3] == ["release", "upload", "v1.2.3"] and args[-1] == "--clobber":
+    Path("draft").mkdir()
+    for file in args[3:-1]:
+        shutil.copyfile(file, Path("draft") / Path(file).name)
+elif args[:3] == ["release", "download", "v1.2.3"]:
+    name = args[args.index("--pattern") + 1]
+    out = Path(args[args.index("--output") + 1])
+    shutil.copyfile(Path("draft") / name, out)
+    if os.environ["FAILURE"] == "bad-download":
+        out.write_bytes(b"corrupt")
+else:
+    raise SystemExit(1)
+""")
+        gh.chmod(0o755)
+        metadata = {"draft": failure != "already-public", "id": 41 if failure == "wrong-release" else 42,
+                    "tag_name": "v1.2.4" if failure == "wrong-tag" else "v1.2.3"}
+        env = dict(PATH=temp + os.pathsep + os.environ["PATH"], RUNNER_TEMP=temp, RELEASE_ID="42",
+                   GITHUB_REPOSITORY="ctlplne/trstctl", GITHUB_REF_NAME="v1.2.3",
+                   CHART_SUBJECTS=base64.b64encode(subjects.encode()).decode(),
+                   FAILURE=failure, RELEASE=json.dumps(metadata))
+        result = subprocess.run(["bash", "-c", chart_command], cwd=work, env=env, capture_output=True, timeout=15)
+        assert (result.returncode == 0) == (not failure), (failure, result.stderr)
+        if not failure:
+            assert {p.name for p in (work / "draft").iterdir()} == {name, sums.name}
+            for path in (archive, sums):
+                assert path.read_bytes() == (work / "draft" / path.name).read_bytes()
+        elif failure != "bad-download":
+            assert not (work / "draft").exists(), failure
+
 # Exercise the publication shell step against a local release. Each link in the
 # published notes must address an exact file checked above, including the tag.
 publish = jobs["publish-release"].split("      - name: Publish the release\n", 1)[1]
@@ -429,6 +510,8 @@ else:
         if name.endswith(".tar.gz"):
             assert f"]({base}{name})" in notes, name
     assert f"]({base}trstctl-standalone.intoto.jsonl)" in notes
+    for name in ("trstctl-1.2.3.tgz", "trstctl-1.2.3.tgz.sha256", "trstctl-helm-chart.intoto.jsonl"):
+        assert f"]({base}{name})" in notes, name
     for text in ("Existing draft notes", "Windows distribution", "Terraform distribution", "Python distribution"):
         assert text in notes, text
 
