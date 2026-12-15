@@ -13,6 +13,7 @@ import { Card } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Num } from "@/components/typography";
+import { useProtocolOperation } from "@/lib/useProtocolOperation";
 import { useApiQuery } from "@/lib/query";
 import { EphemeralCredentialWorkflow } from "@/pages/workloads/EphemeralCredentialWorkflow";
 import { AttestedSVIDWorkflow } from "@/pages/workloads/AttestedSVIDWorkflow";
@@ -206,7 +207,10 @@ export function Workloads() {
   // B3: per-host SPIFFE Workload API status, read from agent heartbeats. Loaded
   // separately so a deployment without the agent fleet still renders the rest.
   const [workloadAPIHosts, setWorkloadAPIHosts] = useState<Agent[]>([]);
-  const [overview, setOverview] = useState<WorkloadOverviewState>({
+  const sshAccess = useProtocolOperation("getSSHStatus");
+  const { runnable: canReadSSH } = sshAccess;
+  const { runnable: canReadFleet } = useProtocolOperation("getSSHFleet");
+  const [loadedOverview, setOverview] = useState<WorkloadOverviewState>({
     agents: null,
     identities: null,
     risks: null,
@@ -215,6 +219,7 @@ export function Workloads() {
     deliveries: null,
     rotations: null,
   });
+  const overview = { ...loadedOverview, ssh: canReadSSH ? loadedOverview.ssh : null, sshFleet: canReadFleet ? loadedOverview.sshFleet : null };
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [leaseError, setLeaseError] = useState<string | null>(null);
   const [attestationFailures, setAttestationFailures] = useState<AttestationFailure[]>([]);
@@ -228,13 +233,14 @@ export function Workloads() {
   }, [searchParams]);
 
   useEffect(() => {
+    if (sshAccess.checking) return;
     let active = true;
     void Promise.all([
       readOverview(() => api.agents()),
       readOverview(() => api.identities()),
       readOverview(() => api.contextualRiskPriorities()),
-      readOverview(() => api.sshStatus()),
-      readOverview(() => api.sshFleet()),
+      canReadSSH ? readOverview(() => api.sshStatus()) : null,
+      canReadFleet ? readOverview(() => api.sshFleet()) : null,
       readOverview(() => api.connectorDeliveries({ limit: 100 })),
       readOverview(() => api.rotationRuns({ limit: 100 })),
     ]).then(([agents, identities, risks, ssh, sshFleet, deliveries, rotations]) => {
@@ -254,7 +260,7 @@ export function Workloads() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [sshAccess.checking, canReadSSH, canReadFleet]);
 
   useEffect(() => {
     let cancelled = false;
@@ -519,6 +525,12 @@ export function Workloads() {
   const identityHealthAvailable = overview.identities !== null && overview.risks !== null;
   const agentHealthAvailable = overview.agents !== null;
   const sshHealthAvailable = overview.ssh !== null && overview.sshFleet !== null;
+  const sshSummary = overview.sshFleet
+    ? t(overview.sshFleet.standing_key_count === 1 ? "workloads.overview.sshOne" : "workloads.overview.sshMany", {
+        count: String(overview.sshFleet.standing_key_count),
+      })
+    : null;
+  const sshSupplement = sshAccess.unavailable?.code === "dependency_not_configured" ? t("workloads.overview.sshOff") : t("workloads.overview.sshUnavailable");
   const deliveryHealthAvailable = overview.identities !== null && overview.deliveries !== null && overview.rotations !== null;
   const overviewComplete = identityHealthAvailable && agentHealthAvailable && sshHealthAvailable && deliveryHealthAvailable;
   const attentionRows: Array<{
@@ -678,14 +690,8 @@ export function Workloads() {
               <WorkloadHealthLink
                 to="/ssh"
                 icon={<Network className="h-4 w-4" aria-hidden="true" />}
-                label={
-                  sshHealthAvailable
-                    ? t((overview.sshFleet?.standing_key_count ?? 0) === 1 ? "workloads.overview.sshOne" : "workloads.overview.sshMany", {
-                        count: String(overview.sshFleet?.standing_key_count ?? 0),
-                      })
-                    : t("workloads.overview.sshUnavailable")
-                }
-                urgent={sshHealthAvailable && ((overview.sshFleet?.standing_key_count ?? 0) > 0 || overview.ssh?.served === false)}
+                label={[sshSummary, sshHealthAvailable ? null : sshSupplement].filter(Boolean).join(" · ")}
+                urgent={(overview.sshFleet?.standing_key_count ?? 0) > 0 || overview.ssh?.served === false}
               />
               <WorkloadHealthLink
                 to="/connectors"

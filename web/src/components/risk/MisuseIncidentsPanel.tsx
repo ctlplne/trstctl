@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { UnavailableState } from "@/components/StatePrimitives";
+import { MisuseAccess } from "./MisuseAccess";
+import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError, api, type MisuseIncidentResolution } from "@/lib/api";
 
@@ -18,8 +20,17 @@ const resolutions = [
 // without it answers 404, a lapsed license 402, and the section stays out of
 // the way.
 export function MisuseIncidentsPanel() {
+  return (
+    <MisuseAccess operation="listMisuseIncidents">
+      <IncidentsContent />
+    </MisuseAccess>
+  );
+}
+
+function IncidentsContent() {
   const { t, formatDateTime } = useTranslation();
   const queryClient = useQueryClient();
+  const write = useRuntimeOperationExecution("closeMisuseIncident");
   const incidents = useQuery({ queryKey: ["misuse-incidents", "open"], queryFn: () => api.misuseIncidents("open"), retry: false });
   const [chosen, setChosen] = useState<Record<string, MisuseIncidentResolution>>({});
   const close = useMutation({
@@ -38,6 +49,9 @@ export function MisuseIncidentsPanel() {
         {t("risk.misuseIncidents.title")}
       </h3>
       <p className="text-sm text-muted-foreground">{t("risk.misuseIncidents.description")}</p>
+      {!write.runnable && (
+        <p className="text-sm text-muted-foreground">{write.state === "denied" ? t("risk.misuse.noCloseAccess") : t("risk.misuse.writeUnavailable")}</p>
+      )}
       {incidents.error ? <UnavailableState title={t("risk.misuseIncidents.unavailable")}>{incidents.error.message}</UnavailableState> : null}
       {incidents.data && items.length === 0 ? <p className="text-sm text-muted-foreground">{t("risk.misuseIncidents.empty")}</p> : null}
       {items.length > 0 ? (
@@ -67,6 +81,7 @@ export function MisuseIncidentsPanel() {
                       <select
                         aria-label={t("risk.misuseIncidents.resolutionLabel", { token: incident.credential_id })}
                         className="rounded border px-1 text-sm"
+                        disabled={!write.runnable || close.isPending}
                         value={resolution}
                         onChange={(event) => setChosen({ ...chosen, [incident.id]: event.target.value as MisuseIncidentResolution })}
                       >
@@ -76,7 +91,14 @@ export function MisuseIncidentsPanel() {
                           </option>
                         ))}
                       </select>
-                      <Button type="button" variant="outline" disabled={close.isPending} onClick={() => close.mutate({ id: incident.id, resolution })}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!write.runnable || close.isPending}
+                        onClick={() => {
+                          if (write.runnable) close.mutate({ id: incident.id, resolution });
+                        }}
+                      >
                         {t("risk.misuseIncidents.close")}
                       </Button>
                     </td>

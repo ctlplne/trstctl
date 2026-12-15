@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
+import type { CapabilityView } from "@/lib/api-types.gen";
 import { AppQueryProvider } from "@/lib/query";
 import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
@@ -183,6 +185,47 @@ describe("SSH trust served workflow surface", () => {
       status: "retired",
       recorded_at: "2026-06-27T10:20:00Z",
     });
+  });
+
+  it("keeps independent SSH inventory when signing is off without reporting a service failure", async () => {
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Each operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations: [
+        { operation_id: "getSSHStatus", state: "unavailable", code: "dependency_not_configured", detail: "No active SSH CA for this workspace." },
+        { operation_id: "getSSHKRLFleet", state: "unavailable", code: "dependency_not_configured", detail: "No active SSH CA for this workspace." },
+        { operation_id: "getSSHFleet", state: "allowed" },
+      ],
+    };
+    const tree = (access: CapabilityView) => (
+      <MemoryRouter>
+        <AppQueryProvider>
+          <CapabilityFixtureProvider view={access}>
+            <SSHTrust />
+          </CapabilityFixtureProvider>
+        </AppQueryProvider>
+      </MemoryRouter>
+    );
+    const page = render(tree(view));
+    expect(await screen.findByText(/protocols\.ssh\.enabled/)).toHaveTextContent(/restart/i);
+    expect(screen.getByRole("heading", { name: "SSH trust is not configured yet" })).toBeInTheDocument();
+    expect(screen.queryByText("SSH workflow failed")).not.toBeInTheDocument();
+    expect(apiMock.sshStatus).not.toHaveBeenCalled();
+    expect(apiMock.sshKRLFleet).not.toHaveBeenCalled();
+    expect(apiMock.sshFleet).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("heading", { name: "Standing SSH access inventory" })).toBeInTheDocument();
+    page.rerender(tree({ ...view, operations: view.operations.map(({ operation_id }) => ({ operation_id, state: "denied" })) }));
+    expect(await screen.findByText(/cannot read SSH trust/i)).toBeInTheDocument();
+    expect(screen.queryByText(/protocols\.ssh\.enabled/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Standing SSH access inventory" })).not.toBeInTheDocument();
+    expect(apiMock.sshFleet).toHaveBeenCalledTimes(1);
+    page.rerender(tree({ ...view, operations: view.operations.map(({ operation_id }) => ({ operation_id, state: "allowed" })) }));
+    expect(await screen.findByRole("heading", { name: "Choose what you want to do" })).toBeInTheDocument();
+    expect(apiMock.sshStatus).toHaveBeenCalledTimes(1);
+    expect(apiMock.sshKRLFleet).toHaveBeenCalledTimes(1);
   });
 
   it("loads SSH status and records an explicitly confirmed trust rollout", async () => {

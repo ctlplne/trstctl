@@ -74,7 +74,7 @@ func (a *API) mcpVisibleTools(r *http.Request, p authz.Principal, srv *mcpserver
 			if !found || rt.unavailableReason != "" {
 				continue
 			}
-			if enabled, _ := a.runtimeRouteAvailability(*rt); !enabled {
+			if enabled, _ := a.runtimeRouteAvailability(*rt, p.TenantID); !enabled {
 				continue
 			}
 			switch capabilityOperationAccess(p, *rt) {

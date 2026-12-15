@@ -117,7 +117,7 @@ func (a *API) listCapabilities(w http.ResponseWriter, r *http.Request) {
 		if rt.opID == "" {
 			continue
 		}
-		enabled, detail := a.runtimeRouteAvailability(rt)
+		enabled, detail := a.runtimeRouteAvailability(rt, principal.TenantID)
 		routes[rt.opID] = capabilityRouteState{route: rt, enabled: enabled, unavailableDetail: detail}
 	}
 

@@ -47,10 +47,7 @@ func (s *Server) exchangeFor(tenantID string) *workloadExchange {
 	if sp == nil || tenantID == "" {
 		return nil
 	}
-	if canonicalExchangeTenant(tenantID) == canonicalExchangeTenant(sp.tenantID) {
-		return &workloadExchange{tenantID: sp.tenantID, trustDomain: sp.trustDomain, issuer: sp.issuer, jwtKeys: sp.jwtKeys}
-	}
-	if ex := sp.exchanges[strings.ToLower(tenantID)]; ex != nil {
+	if ex := sp.configuredExchange(tenantID); ex != nil {
 		return ex
 	}
 	// N5-L2: one already created on first use.
@@ -153,4 +150,45 @@ func (s *Server) exchangeForCtx(ctx context.Context, tenantID string) *workloadE
 	}
 	sp.lazy[tenantID] = ex
 	return ex
+}
+
+// configuredExchange looks only at the bindings installed at startup.
+func (sp *spiffeProtocol) configuredExchange(tenantID string) *workloadExchange {
+	if canonicalExchangeTenant(tenantID) == canonicalExchangeTenant(sp.tenantID) {
+		return &workloadExchange{tenantID: sp.tenantID, trustDomain: sp.trustDomain, issuer: sp.issuer, jwtKeys: sp.jwtKeys}
+	}
+	return sp.exchanges[strings.ToLower(tenantID)]
+}
+
+// exchangeConfigured is a read-only preflight. Calling exchangeForCtx here
+// could allocate a tenant key while listing tools. The real operation still
+// checks tenant status, capacity and live dependencies at the time of use.
+func (s *Server) exchangeConfigured(tenantID string, needKeys bool) bool {
+	sp := s.spiffeForExchange()
+	if sp == nil || tenantID == "" || (s.protocols.activation != nil && !s.protocols.activation.Active()) {
+		return false
+	}
+	if ex := sp.configuredExchange(tenantID); ex != nil {
+		return !needKeys || ex.jwtKeys != nil
+	}
+	if !sp.allTenants || sp.jwtClient == nil || s.store == nil {
+		return false
+	}
+	_, err := uuid.Parse(tenantID)
+	return err == nil
+}
+
+// OIDCIssuerAvailable requires the canonical subject of the published URL.
+func (s *Server) OIDCIssuerAvailable(tenantID string) bool {
+	sp := s.spiffeForExchange()
+	if sp == nil || sp.oidcIssuerBase == "" {
+		return false
+	}
+	id, err := uuid.Parse(tenantID)
+	return err == nil && id.String() == tenantID && s.exchangeConfigured(tenantID, false)
+}
+
+// WorkloadJWTKeysAvailable is independent of OpenID publication.
+func (s *Server) WorkloadJWTKeysAvailable(tenantID string) bool {
+	return s.exchangeConfigured(canonicalExchangeTenant(tenantID), true)
 }

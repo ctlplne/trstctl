@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Workloads } from "@/pages/Workloads";
 import { kubernetesControllerBadgeValue } from "@/pages/workloads/KubernetesControllerState";
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { AppQueryProvider } from "@/lib/query";
 import { RbacProvider } from "@/components/rbac";
 import { brokerHistoryPage } from "./support/brokerIdentity";
@@ -154,6 +155,36 @@ describe("workload identity disclosure surface", () => {
     apiMock.issueDynamicLease.mockReset();
     apiMock.renewDynamicLease.mockReset();
     apiMock.getDynamicLease.mockReset();
+  });
+
+  it("keeps standing grants visible with SSH certificates off without fetching the disabled CA", async () => {
+    render(
+      <MemoryRouter initialEntries={["/workloads"]}>
+        <RbacProvider permissions={null}>
+          <AppQueryProvider>
+            <CapabilityFixtureProvider
+              view={{
+                schema_version: 2,
+                contract_schema_version: 3,
+                enforcement_note: "Each operation",
+                license: { tier: "community", state: "community" },
+                items: [],
+                operations: [
+                  { operation_id: "getSSHStatus", state: "unavailable", code: "dependency_not_configured", detail: "No SSH CA" },
+                  { operation_id: "getSSHFleet", state: "allowed" },
+                ],
+              }}
+            >
+              <Workloads />
+            </CapabilityFixtureProvider>
+          </AppQueryProvider>
+        </RbacProvider>
+      </MemoryRouter>,
+    );
+    const health = await screen.findByRole("list", { name: "Machine and workload health" });
+    expect(await within(health).findByRole("link", { name: /4 standing SSH grants.*SSH certificates off/i })).toHaveAttribute("href", "/ssh");
+    expect(apiMock.sshStatus).not.toHaveBeenCalled();
+    expect(apiMock.sshFleet).toHaveBeenCalledTimes(1);
   });
 
   it("opens as a served Machine and Workload cockpit and keeps unopened Kubernetes diagnostics quiet", async () => {

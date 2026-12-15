@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { PageHeader } from "@/components/PageHeader";
 import { ProgressiveTaskList } from "@/components/ProgressiveTaskList";
-import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
+import { useProtocolOperation } from "@/lib/useProtocolOperation";
+import { ErrorState, LoadingState, PermissionDeniedState, UnavailableState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import {
@@ -94,9 +95,16 @@ export function SSHTrust() {
   const { user } = useAuth();
   const { t } = useTranslation();
   const [activeTask, setActiveTask] = useState<"certificate" | "rollout" | "access" | "remove" | null>(null);
-  const [status, setStatus] = useState<SSHStatus | null>(null);
-  const [fleet, setFleet] = useState<SSHFleetInventory | null>(null);
-  const [krlFleet, setKRLFleet] = useState<SSHKRLFleet | null>(null);
+  const statusAccess = useProtocolOperation("getSSHStatus");
+  const { runnable: canReadStatus } = statusAccess;
+  const { runnable: canReadFleet } = useProtocolOperation("getSSHFleet");
+  const { runnable: canReadReceipts } = useProtocolOperation("getSSHKRLFleet");
+  const [loadedStatus, setStatus] = useState<SSHStatus | null>(null);
+  const status = canReadStatus ? loadedStatus : null;
+  const [loadedFleet, setFleet] = useState<SSHFleetInventory | null>(null);
+  const fleet = canReadFleet ? loadedFleet : null;
+  const [loadedReceipts, setKRLFleet] = useState<SSHKRLFleet | null>(null);
+  const krlFleet = canReadReceipts ? loadedReceipts : null;
   const [error, setError] = useState<string | null>(null);
   const [actionResult, setActionResult] = useState<string | null>(null);
   const [rollout, setRollout] = useState<SSHTrustRollout | null>(null);
@@ -142,29 +150,36 @@ export function SSHTrust() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.allSettled([api.sshStatus(), api.sshFleet(), api.sshKRLFleet()]).then(([statusResult, fleetResult, krlFleetResult]) => {
-      if (cancelled) return;
+    setStatus(null);
+    setFleet(null);
+    setKRLFleet(null);
+    setError(null);
+    Promise.allSettled([canReadStatus ? api.sshStatus() : null, canReadFleet ? api.sshFleet() : null, canReadReceipts ? api.sshKRLFleet() : null]).then(
+      ([statusResult, fleetResult, krlFleetResult]) => {
+        if (cancelled) return;
 
-      if (statusResult.status === "fulfilled") setStatus(statusResult.value);
-      if (fleetResult.status === "fulfilled") setFleet(fleetResult.value);
-      // Host receipts are secondary, like the fleet inventory: a failure
-      // leaves the panel out rather than hiding the workflow status.
-      if (krlFleetResult.status === "fulfilled") setKRLFleet(krlFleetResult.value);
+        if (statusResult.status === "fulfilled") setStatus(statusResult.value);
+        if (fleetResult.status === "fulfilled") setFleet(fleetResult.value);
+        // Host receipts are secondary, like the fleet inventory: a failure
+        // leaves the panel out rather than hiding the workflow status.
+        if (krlFleetResult.status === "fulfilled") setKRLFleet(krlFleetResult.value);
 
-      // The status response says whether SSH exists at all; the fleet response
-      // is secondary inventory. During overload both can fail, and Promise.all
-      // used to surface whichever network rejection won the race. That let a
-      // fleet 429 hide the more important "SSH workflow is not enabled" 503.
-      const failure = statusResult.status === "rejected" ? statusResult.reason : fleetResult.status === "rejected" ? fleetResult.reason : null;
-      setError(failure ? apiProblemMessage(failure, "Could not load the SSH workflow") : null);
-    });
+        // The status response says whether SSH exists at all; the fleet response
+        // is secondary inventory. During overload both can fail, and Promise.all
+        // used to surface whichever network rejection won the race. That let a
+        // fleet 429 hide the more important "SSH workflow is not enabled" 503.
+        const failure = statusResult.status === "rejected" ? statusResult.reason : fleetResult.status === "rejected" ? fleetResult.reason : null;
+        setError(failure ? apiProblemMessage(failure, "Could not load the SSH workflow") : null);
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canReadStatus, canReadFleet, canReadReceipts]);
 
   const attestors = useMemo(() => status?.attestors ?? [], [status?.attestors]);
-  const workflowUnavailable = !status && Boolean(error?.toLowerCase().includes("ssh workflow is not enabled"));
+  const needsSetup = statusAccess.unavailable?.code === "dependency_not_configured";
+  const workflowUnavailable = needsSetup || (!status && canReadStatus && Boolean(error?.toLowerCase().includes("ssh workflow is not enabled")));
   // Route-level and rolling-upgrade callers can briefly see the pre-inventory
   // SSH payload, which has no `hosts` member. Keep that honest empty state
   // renderable instead of crashing the entire console shell.
@@ -292,22 +307,26 @@ export function SSHTrust() {
       <PageHeader
         titleId="ssh-heading"
         title={t("nav.item.sshTrust")}
-        description={t(status ? "sshTrust.page.answerReady" : "sshTrust.page.answerUnavailable")}
+        description={t(status ? "sshTrust.page.answerReady" : workflowUnavailable ? "sshTrust.page.answerUnavailable" : "sshTrust.page.verify")}
         technicalDetails={t("sshTrust.page.details")}
         actions={
           status ? (
             <Button type="button" onClick={() => setActiveTask("certificate")}>
               {t("sshTrust.certificate.taskAction")}
             </Button>
-          ) : (
+          ) : workflowUnavailable ? (
             <Link className={buttonVariants()} to="/protocols">
               {t("sshTrust.page.setupAction")}
             </Link>
-          )
+          ) : null
         }
       />
 
       {error && <ErrorState title={translateNow("source.ssh.workflow.failed.e76cbdb07c")}>{error}</ErrorState>}
+      {statusAccess.state === "denied" && <PermissionDeniedState>{t("sshTrust.page.denied")}</PermissionDeniedState>}
+      {!statusAccess.checking && !canReadStatus && !needsSetup && statusAccess.state !== "denied" && (
+        <UnavailableState title={t("sshTrust.page.verify")}>{statusAccess.unavailable?.detail ?? t("capabilities.readFailed.title")}</UnavailableState>
+      )}
       {workflowUnavailable ? (
         <UnavailableState title={t("sshTrust.readiness.unavailableHeading")}>
           <section aria-labelledby="ssh-unavailable-heading">
@@ -315,10 +334,11 @@ export function SSHTrust() {
               {t("sshTrust.readiness.unavailableHeading")}
             </h2>
             {t("sshTrust.readiness.unavailableBody")}
+            {needsSetup && <p className="mt-2">{t("sshTrust.page.enable")}</p>}
           </section>
         </UnavailableState>
       ) : null}
-      {!status && !error && <LoadingState>{translateNow("source.loading.ssh.workflow.eee4586266")}</LoadingState>}
+      {(statusAccess.checking || (canReadStatus && !status && !error)) && <LoadingState>{translateNow("source.loading.ssh.workflow.eee4586266")}</LoadingState>}
       {actionResult && (
         <details className="text-sm text-muted-foreground">
           <summary className="cursor-pointer font-medium text-foreground">{t("pageHeader.openDetails")}</summary>

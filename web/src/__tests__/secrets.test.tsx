@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ApiError, type DynamicLease } from "@/lib/api";
@@ -3192,6 +3192,82 @@ describe("secrets surface", () => {
     expect(screen.queryByRole("heading", { name: "Some secret checks are turned off" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "No urgent secrets work" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Secrets and access health" })).not.toBeInTheDocument();
+  });
+
+  it("explains the disabled store and how to verify the host change without attempting a read", async () => {
+    renderSecretsWithRuntime(secretsRuntime(false));
+    expect(await screen.findByText("Secret store is off")).toBeInTheDocument();
+    expect(screen.getByText(/set secrets\.enable_api to true/)).toHaveTextContent(/validate.*restart.*refresh.*empty inventory/i);
+    expect(screen.queryByText(/TRSTCTL_SECRETS_ENABLE_API/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Secrets API unavailable or disabled")).not.toBeInTheDocument();
+    expect(apiMock.secretPage).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /add secret/i })).toBeDisabled();
+  });
+
+  it.each(["denied", "unknown", "not_attached"] as const)("keeps %s listing separate from host setup", async (state) => {
+    const view = secretsRuntime(true);
+    const actions = view.items[0].actions;
+    actions.allowed = [];
+    if (state === "denied") actions.denied = ["listSecrets"];
+    if (state === "not_attached") actions.unavailable = [{ operation_id: "listSecrets", code: "not_attached", detail: "The list route is absent." }];
+    renderSecretsWithRuntime(view);
+    const note =
+      state === "denied"
+        ? /secrets:read/
+        : state === "not_attached"
+          ? /Secret inventory is missing from this server/
+          : /Could not confirm access to the secret store/;
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(screen.queryByText(/TRSTCTL_SECRETS_ENABLE_API/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/set secrets\.enable_api/)).not.toBeInTheDocument();
+    expect(apiMock.secretPage).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /add secret/i })).toBeDisabled();
+    expect(screen.queryByText("Some secret checks are turned off")).not.toBeInTheDocument();
+  });
+
+  it.each([401, 403, 503])("handles a list request returning %s without recommending server enablement", async (status) => {
+    apiMock.secretPage.mockRejectedValueOnce(new ApiError(status, JSON.stringify({ detail: "request failed" })));
+    renderSecretsWithRuntime(secretsRuntime(true));
+    expect(
+      await screen.findByText(
+        status === 401 ? /Sign in again to view the secret inventory/ : status === 403 ? /secrets:read/ : /Check service health and refresh/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/TRSTCTL_SECRETS_ENABLE_API/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/set secrets\.enable_api/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /add secret/i })).toBeDisabled();
+    expect(apiMock.secretPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not restore an obsolete inventory after its access check changes", async () => {
+    let release!: (page: unknown) => void;
+    apiMock.secretPage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const tree = (view: CapabilityView) => (
+      <CapabilityFixtureProvider view={view}>
+        <MemoryRouter initialEntries={["/secrets"]}>
+          <AppQueryProvider>
+            <Secrets />
+          </AppQueryProvider>
+        </MemoryRouter>
+      </CapabilityFixtureProvider>
+    );
+    const page = render(tree(secretsRuntime(true)));
+    await waitFor(() => expect(apiMock.secretPage).toHaveBeenCalledTimes(1));
+    const blocked = secretsRuntime(true);
+    blocked.items[0].actions.allowed = [];
+    blocked.items[0].actions.denied = ["listSecrets"];
+    page.rerender(tree(blocked));
+    await act(async () => {
+      release({ items: [{ name: "stale-store-name", version: 1 }] });
+    });
+    expect(await screen.findByText(/secrets:read/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("stale-store-name");
+    expect(screen.getByRole("button", { name: /add secret/i })).toBeDisabled();
   });
 
   it("preflights unavailable optional Secrets APIs while preserving independent posture reads", async () => {

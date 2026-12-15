@@ -255,7 +255,7 @@ func (a *API) routeNotAttached(r route) http.HandlerFunc {
 			return
 		}
 		detail := "this operation's service is not attached in this deployment"
-		if ok, why := a.runtimeRouteAvailability(r); !ok && why != "" {
+		if ok, why := a.runtimeRouteAvailability(r, principal.TenantID); !ok && why != "" {
 			detail = why
 		}
 		a.writeProblem(w, problem.New(http.StatusNotFound, detail).WithExtension("code", "service_not_attached"))

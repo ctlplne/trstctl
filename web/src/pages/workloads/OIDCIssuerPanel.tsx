@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from "react";
+import { useProtocolOperation } from "@/lib/useProtocolOperation";
+import { PermissionDeniedState } from "@/components/StatePrimitives";
 import { useAuth } from "@/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -34,11 +36,16 @@ const tokenTypeLabel: Record<string, MessageKey> = {
 export function OIDCIssuerPanel() {
   const { t, formatDateTime } = useTranslation();
   const { user } = useAuth();
-  const canRotate = hasPermission(user, "issuers:write");
+  const publish = useProtocolOperation("getOIDCIssuer");
+  const keyList = useProtocolOperation("listWorkloadJWTKeys");
+  const rotation = useProtocolOperation("rotateWorkloadJWTKey");
+  const canRotate = keyList.runnable && rotation.runnable && hasPermission(user, "issuers:write");
   const queryClient = useQueryClient();
   // An issuer that is not published answers 404 at once; asking again changes nothing.
-  const issuer = useApiQuery(["oidc-issuer"], api.oidcIssuer, { retry: false });
-  const keys = useApiQuery(["workload-jwt-keys"], api.workloadJWTKeys);
+  const issuerQuery = useApiQuery(["oidc-issuer"], api.oidcIssuer, { enabled: publish.runnable, retry: false });
+  const keysQuery = useApiQuery(["workload-jwt-keys"], api.workloadJWTKeys, { enabled: keyList.runnable, retry: false });
+  const issuer = publish.runnable ? issuerQuery : { data: null, error: null };
+  const keys = keyList.runnable ? keysQuery : { data: null, error: null };
   const [draft, setDraft] = useState({ aheadHours: "24", retainHours: "24" });
   // A retried rotation keeps its key, so a lost response never rotates twice.
   const [key, setKey] = useState(() => newIdempotencyKey());
@@ -55,6 +62,7 @@ export function OIDCIssuerPanel() {
   };
 
   const rotate = async () => {
+    if (!canRotate || !valid || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -88,6 +96,15 @@ export function OIDCIssuerPanel() {
         </h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("workloads.oidcIssuer.description")}</p>
       </div>
+      {publish.state === "denied" && <PermissionDeniedState>{t("workloads.oidcIssuer.denied")}</PermissionDeniedState>}
+      {publish.unavailable && (
+        <p className="text-sm text-muted-foreground">
+          {publish.unavailable.code === "dependency_not_configured" ? t("workloads.oidcIssuer.publish") : publish.unavailable.detail}
+        </p>
+      )}
+      {publish.enforced && !publish.checking && (publish.state === "unknown" || keyList.state === "unknown") && (
+        <p className="text-sm text-muted-foreground">{t("capabilities.readFailed.title")}</p>
+      )}
       {issuer.error ? <p className="text-sm text-muted-foreground">{issuer.error}</p> : null}
       {issuer.data ? (
         <dl className="grid gap-1 text-sm md:grid-cols-[max-content_1fr] md:gap-x-4">
@@ -128,6 +145,13 @@ export function OIDCIssuerPanel() {
       ) : null}
 
       <h3 className="font-medium">{t("workloads.jwtKeys.heading")}</h3>
+      {keyList.state === "denied" && <PermissionDeniedState>{t("workloads.keys.denied")}</PermissionDeniedState>}
+      {keyList.unavailable && (
+        <p className="text-sm text-muted-foreground">
+          {keyList.unavailable.code === "dependency_not_configured" ? t("workloads.oidcIssuer.setup") : keyList.unavailable.detail}
+        </p>
+      )}
+      {keys.data && rotation.state === "denied" && <p className="text-sm text-muted-foreground">{t("workloads.keys.readOnly")}</p>}
       {keys.error ? <p className="text-sm text-muted-foreground">{keys.error}</p> : null}
       {keys.data && Array.isArray(keys.data.keys) ? (
         <div className="min-w-0 overflow-x-auto">

@@ -7962,6 +7962,33 @@ export const messages = {
     defaultMessage: "Secret urgency is not fully known",
     description: "Secrets and Access heading when one or more required checks could not be read.",
   },
+  "secrets.store.off": { defaultMessage: "Secret store is off", description: "Heading when listSecrets reports an unconfigured dependency." },
+  "secrets.store.enable": {
+    defaultMessage:
+      "Ask the host administrator to set secrets.enable_api to true, validate the control plane configuration and restart it. Refresh this page and check for a list or an empty inventory.",
+    description: "Host steps for the optional store. Refresh is the page action.",
+  },
+  "secrets.store.denied": {
+    defaultMessage: "This account cannot list secrets. Ask the workspace administrator to review your project access and secrets:read permission.",
+    description: "Advice only for a denied list operation or a forbidden response.",
+  },
+  "secrets.store.expired": {
+    defaultMessage: "Sign in again to view the secret inventory.",
+    description: "Inventory request returned an authentication challenge.",
+  },
+  "secrets.store.absent": {
+    defaultMessage: "Secret inventory is missing from this server",
+    description: "Inventory route absent from an otherwise readable registry.",
+  },
+  "secrets.store.unknown": { defaultMessage: "Could not confirm access to the secret store", description: "No trusted action status." },
+  "secrets.store.refresh": {
+    defaultMessage: "Refresh to check access again. No inventory request was sent.",
+    description: "Explanation for an unknown capability state.",
+  },
+  "secrets.store.failed": {
+    defaultMessage: "Check service health and refresh. The inventory could not be loaded. Other services on this page may still work.",
+    description: "Recovery for a failed inventory request.",
+  },
   "secrets.overview.attentionDependencyUnavailable": {
     defaultMessage: "Some secret checks are turned off",
     description: "Secrets and Access heading when the runtime projection says the native secret dependency is intentionally unavailable.",
@@ -19346,6 +19373,33 @@ export const messages = {
     defaultMessage: "See who and what can connect over SSH, then replace standing keys with short-lived, approved certificates.",
     description: "Plain-language answer shown when the SSH trust workflow is ready.",
   },
+  "sshTrust.page.verify": {
+    defaultMessage: "SSH trust status has not been confirmed.",
+    description: "No SSH service response, including pending or temporarily unsuccessful reads.",
+  },
+  "sshTrust.page.denied": {
+    defaultMessage: "You cannot read SSH trust for this workspace. Ask an administrator to review your certs:read access.",
+    description: "SSH status denied by the runtime.",
+  },
+  "sshTrust.page.enable": {
+    defaultMessage:
+      "Ask the host administrator to check protocols.ssh.enabled and protocols.ssh.tenant_id for this workspace. Validate the configuration before a restart, then reopen this page and confirm the authority key.",
+    description: "Optional SSH authority setup.",
+  },
+  "workloads.overview.sshOff": { defaultMessage: "SSH certificates off", description: "Discovery can report standing keys independently of the SSH issuer." },
+  "workloads.oidcIssuer.setup": {
+    defaultMessage:
+      "For workload signing, ask the host administrator to check protocols.spiffe.enabled, the tenant ID and the trust domain. Validate the configuration before a restart, then check the signing keys here.",
+    description: "Workload signing prerequisites.",
+  },
+  "workloads.oidcIssuer.publish": {
+    defaultMessage:
+      "To publish an OpenID issuer, check protocols.spiffe.oidc_issuer_url for this workspace. Validate the configuration and restart the control plane, then verify the discovery URL here.",
+    description: "The issuer may be absent even with a working key ring.",
+  },
+  "workloads.oidcIssuer.denied": { defaultMessage: "You cannot view the OpenID issuer for this workspace.", description: "Issuer access denied." },
+  "workloads.keys.denied": { defaultMessage: "You cannot view workload signing keys for this workspace.", description: "Signing key read denied." },
+  "workloads.keys.readOnly": { defaultMessage: "Rotating the signing key requires issuers:write permission.", description: "Rotation permission denied." },
   "sshTrust.page.answerUnavailable": {
     defaultMessage: "SSH trust is not configured yet. Open setup guidance before changing any host.",
     description: "Plain-language answer shown when the SSH trust workflow is disabled.",
@@ -23114,6 +23168,31 @@ export const messages = {
   "agents.executors.relayCABundleError": {
     defaultMessage: "Latest bundle replacement rejected; the previous bundle stays in force: {error}",
     description: "A86: the relay's last CA bundle reload error.",
+  },
+  "risk.misuse.governance": {
+    defaultMessage: "Token misuse detection requires Enterprise governance. This server has no detection service attached.",
+    description: "Shown once on a server without any of the three governance reads.",
+  },
+  "risk.misuse.unknown": {
+    defaultMessage: "Could not check misuse detection. Refresh to check which operations this server provides.",
+    description: "No trusted route registry.",
+  },
+  "risk.misuse.noFindingsAccess": {
+    defaultMessage: "You cannot view misuse findings. Ask an administrator to review audit:read access.",
+    description: "Permission for token misuse findings.",
+  },
+  "risk.misuse.noIncidentAccess": {
+    defaultMessage: "You cannot view misuse incidents. Ask an administrator to review incidents:read access.",
+    description: "Permission for token misuse incidents.",
+  },
+  "risk.misuse.noPolicyAccess": {
+    defaultMessage: "You cannot view detection thresholds. Ask an administrator to review policy:read access.",
+    description: "Permission for token misuse policy.",
+  },
+  "risk.misuse.noCloseAccess": { defaultMessage: "Closing an incident requires incidents:write access.", description: "Read-only incident list." },
+  "risk.misuse.writeUnavailable": {
+    defaultMessage: "This server has no available action to save changes here.",
+    description: "Missing or unavailable write operation in the server registry.",
   },
   "risk.misuse.title": { defaultMessage: "Token misuse findings", description: "M2-L1: heading of the misuse findings panel." },
   "risk.misuse.description": {
@@ -39138,10 +39217,6 @@ export const messages = {
   },
   "source.secret.metadata.ad1b1e1608": {
     defaultMessage: "Secret metadata",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Secrets.tsx.",
-  },
-  "source.secret.operations.are.fail.closed.until.th.09b52b9f62": {
-    defaultMessage: "Secret operations are fail-closed until the feature is enabled and a key-encryption key is configured.",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Secrets.tsx.",
   },
   "source.secret.payments.db.password.cf46ca15a9": {

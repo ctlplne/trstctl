@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IntlProvider } from "@/i18n/I18nProvider";
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { AppQueryProvider } from "@/lib/query";
 import { MisuseIncidentsPanel } from "@/components/risk/MisuseIncidentsPanel";
 import { ApiError, api, type MisuseIncident } from "@/lib/api";
@@ -53,6 +54,36 @@ describe("Open misuse incidents", () => {
     expect(close).toHaveBeenCalledWith("inc-1", { resolution: "expected_use" });
     expect(await screen.findByText("No open misuse incidents.")).toBeInTheDocument();
     expect(list).toHaveBeenCalledWith("open");
+  });
+
+  it("shows incidents without allowing a read-only reviewer to close one", async () => {
+    vi.spyOn(api, "misuseIncidents").mockResolvedValue({ items: [reader] });
+    const close = vi.spyOn(api, "closeMisuseIncident");
+    render(
+      <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+        <AppQueryProvider>
+          <CapabilityFixtureProvider
+            view={{
+              schema_version: 2,
+              contract_schema_version: 3,
+              enforcement_note: "Each request",
+              license: { tier: "enterprise", state: "active" },
+              items: [],
+              operations: [
+                { operation_id: "listMisuseIncidents", state: "allowed" },
+                { operation_id: "closeMisuseIncident", state: "denied" },
+              ],
+            }}
+          >
+            <MisuseIncidentsPanel />
+          </CapabilityFixtureProvider>
+        </AppQueryProvider>
+      </IntlProvider>,
+    );
+    expect(await screen.findByText("svc-reader")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close incident" })).toBeDisabled();
+    expect(screen.getByLabelText("Resolution for reader")).toBeDisabled();
+    expect(close).not.toHaveBeenCalled();
   });
 
   it("shows nothing when the server has no misuse detection", async () => {

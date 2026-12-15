@@ -9,7 +9,7 @@ package api
 // product contract. Many also remain mounted so a direct caller receives the
 // handler's fail-closed problem response. The capability view uses this registry
 // to stop a declared route from being mistaken for a configured service.
-func (a *API) runtimeRouteAvailability(r route) (bool, string) {
+func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) {
 	switch r.opID {
 	case "createPolicyVersion", "activatePolicyVersion", "rollbackPolicyVersion":
 		_, configured := a.liveLifecyclePolicy()
@@ -55,8 +55,23 @@ func (a *API) runtimeRouteAvailability(r route) (bool, string) {
 	case "previewSSHTrustFleet", "requestSSHTrustFleetApproval", "startSSHTrustFleet", "listSSHTrustFleetRollouts", "getSSHTrustFleetRollout":
 		return runtimeDependency(a.sshTrustFleet != nil, "SSH fleet execution requires the enrolled agent channel in this deployment.")
 	case "getSSHStatus", "recordSSHTrustRollout", "previewSSHCertificate", "issueSSHCertificate", "previewAttestedSSHUserCert", "issueAttestedSSHUserCert", "revokeSSHCertificate", "adoptSSHKRL", "listSSHKRLAdoptions", "getSSHKRLAdoption", "resetSSHKRLAdoption", "getSSHKRLFleet", "retireSSHHost":
-		return runtimeDependency(a.sshWorkflow != nil,
-			"The SSH certificate workflow is not configured in this deployment.")
+		configured := a.sshWorkflow != nil
+		if service, ok := a.sshWorkflow.(interface{ SSHWorkflowAvailable(string) bool }); ok {
+			configured = service.SSHWorkflowAvailable(tenantID)
+		}
+		return runtimeDependency(configured, "SSH certificates are unavailable for this workspace. Check evaluation profile activation, protocols.ssh.enabled and protocols.ssh.tenant_id on the control plane.")
+	case "getOIDCIssuer":
+		configured := a.oidcIssuer != nil
+		if service, ok := a.oidcIssuer.(interface{ OIDCIssuerAvailable(string) bool }); ok {
+			configured = service.OIDCIssuerAvailable(tenantID)
+		}
+		return runtimeDependency(configured, "The OpenID issuer is unavailable for this workspace. Check evaluation profile activation, the SPIFFE tenant configuration and protocols.spiffe.oidc_issuer_url.")
+	case "listWorkloadJWTKeys", "rotateWorkloadJWTKey":
+		configured := a.workloadJWTKeys != nil
+		if service, ok := a.workloadJWTKeys.(interface{ WorkloadJWTKeysAvailable(string) bool }); ok {
+			configured = service.WorkloadJWTKeysAvailable(tenantID)
+		}
+		return runtimeDependency(configured, "Workload signing keys are unavailable for this workspace. Check evaluation profile activation, protocols.spiffe.enabled and the SPIFFE tenant configuration.")
 	case "issueBrokerAgentIdentity", "previewBrokerAgentIdentity":
 		configured := a.broker != nil
 		// The assembled server is attached before optional issuance services

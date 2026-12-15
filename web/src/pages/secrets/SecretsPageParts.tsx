@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { Copy, Loader2, PlayCircle, ShieldCheck, X } from "lucide-react";
-import { ErrorState } from "@/components/StatePrimitives";
+import { ErrorState, PermissionDeniedState, UnavailableState } from "@/components/StatePrimitives";
+import type { CapabilityExecutionPosture } from "@/lib/capabilities";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,44 @@ import {
 import { StatusBadge } from "@/components/StatusBadge";
 
 export { GrantSecretVerification } from "./GrantSecretVerification";
+
+export function SecretStoreNotice({
+  access,
+  checkFailed,
+  problem,
+}: {
+  access: CapabilityExecutionPosture;
+  checkFailed: boolean;
+  problem: { status: number; message: string } | null;
+}) {
+  const { t } = useTranslation();
+  if (access.checking) return <p role="status">{t("capabilities.loading")}</p>;
+  if (checkFailed || (access.enforced && access.state === "unknown")) {
+    return <UnavailableState title={t("secrets.store.unknown")}>{t("secrets.store.refresh")}</UnavailableState>;
+  }
+  if (access.state === "denied" || (access.runnable && problem?.status === 403)) {
+    return <PermissionDeniedState>{t("secrets.store.denied")}</PermissionDeniedState>;
+  }
+  if (!access.runnable) {
+    if (access.unavailable?.code === "dependency_not_configured") {
+      return (
+        <UnavailableState title={t("secrets.store.off")}>
+          <p>{access.unavailable.detail}</p>
+          <p className="mt-2">{t("secrets.store.enable")}</p>
+        </UnavailableState>
+      );
+    }
+    return <UnavailableState title={t("secrets.store.absent")}>{access.unavailable?.detail}</UnavailableState>;
+  }
+  if (!problem) return null;
+  if (problem.status === 401) return <PermissionDeniedState>{t("secrets.store.expired")}</PermissionDeniedState>;
+  return (
+    <UnavailableState title={t("source.secrets.api.unavailable.or.disabled.90f9a5c4b4")}>
+      <p>{problem.message}</p>
+      <p className="mt-2">{t("secrets.store.failed")}</p>
+    </UnavailableState>
+  );
+}
 
 export function NativeSecretCreateForm({
   name,

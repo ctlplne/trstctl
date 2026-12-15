@@ -934,3 +934,10 @@ func sshWorkflowUnavailable(hint string, cause error) error {
 	}
 	return sshWorkflowCause{hint: hint, cause: cause}
 }
+
+// SSHWorkflowAvailable checks the same tenant binding as SSHStatus without
+// reading a key or syncing revocations while a caller lists capabilities.
+func (s *Server) SSHWorkflowAvailable(tenantID string) bool {
+	_, err := s.sshWorkflowProtocol(tenantID)
+	return err == nil && (s.protocols.activation == nil || s.protocols.activation.Active())
+}

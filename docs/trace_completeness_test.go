@@ -345,9 +345,25 @@ func TestSecretsExpansionDisclosedLibraryOnlyInProductAndDocs(t *testing.T) {
 	if !containsAll(secretsPage, []string{"dynamic secret leases are served", "post /api/v1/secrets/leases", "secrets:read"}) {
 		t.Error("web/src/pages/Secrets.tsx must disclose dynamic-secret leases as served now that F65 has API/CLI routes — TRACE-005")
 	}
-	// Other unserved slices still use the UnavailableState primitive.
-	if !strings.Contains(read(t, "../web/src/pages/Secrets.tsx"), "UnavailableState") {
-		t.Error("web/src/pages/Secrets.tsx no longer uses UnavailableState for the unserved secrets surfaces; the TRACE-005 in-product disclosure has no anchor — revisit this reality test")
+	// Bind the mounted notice to its implementation. An unused import of
+	// UnavailableState or an unrelated notice cannot satisfy this disclosure.
+	page := read(t, "../web/src/pages/Secrets.tsx")
+	_, usage, mounted := strings.Cut(page, "<SecretStoreNotice ")
+	props, _, closed := strings.Cut(usage, "/>")
+	if !mounted || !closed || !strings.Contains(page, `from "./secrets/SecretsPageParts"`) ||
+		!containsAll(props, []string{"access={nativeStoreList}", "checkFailed={capabilityError}", "problem={storeProblem}"}) {
+		t.Error("Secrets.tsx must render SecretStoreNotice with the current capability and request outcome — TRACE-005")
+	}
+	parts := read(t, "../web/src/pages/secrets/SecretsPageParts.tsx")
+	_, body, found := strings.Cut(parts, "export function SecretStoreNotice(")
+	notice, _, complete := strings.Cut(body, "\n}\n")
+	if !found || !complete || !containsAll(notice, []string{
+		`<UnavailableState title={t("secrets.store.unknown")}`,
+		`<UnavailableState title={t("secrets.store.off")}`, `t("secrets.store.enable")`,
+		`<UnavailableState title={t("secrets.store.absent")}`,
+		`<PermissionDeniedState>{t("secrets.store.denied")}`, `t("secrets.store.failed")`,
+	}) {
+		t.Error("SecretStoreNotice must distinguish unknown availability, disabled or missing storage, denied access and a failed request — TRACE-005")
 	}
 
 	// Docs disclosure for secret-sync: library-only while no served importer exists.

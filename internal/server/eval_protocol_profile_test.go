@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -141,6 +142,34 @@ func TestEvalProfileProtocolsEnabledInAssembledServer(t *testing.T) {
 	if got := h.srv.ServedProtocols(); len(got) != 0 {
 		t.Fatalf("ServedProtocols() before wizard activation = %v, want none", got)
 	}
+	checkProtocolCatalog := func(active bool) {
+		t.Helper()
+		reader := seedScopedToken(t, h.store, h.tenant, "certs:read", "capabilities:read")
+		status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/capabilities", reader, nil)
+		var view struct {
+			Operations []struct {
+				ID    string `json:"operation_id"`
+				State string `json:"state"`
+			} `json:"operations"`
+		}
+		if status != http.StatusOK || json.Unmarshal(raw, &view) != nil {
+			t.Fatalf("capabilities HTTP %d", status)
+		}
+		found := 0
+		for _, op := range view.Operations {
+			if op.ID != "getSSHStatus" && op.ID != "getSSHKRLFleet" && op.ID != "listWorkloadJWTKeys" {
+				continue
+			}
+			found++
+			if (active && op.State != "allowed" && op.State != "scoped") || (!active && op.State != "unavailable") {
+				t.Errorf("activation %v: %s advertised %s", active, op.ID, op.State)
+			}
+		}
+		if found != 3 {
+			t.Fatalf("got %d profile operations", found)
+		}
+	}
+	checkProtocolCatalog(false)
 	response, err := h.ts.Client().Get(h.ts.URL + "/directory")
 	if err != nil {
 		t.Fatalf("pre-activation ACME directory: %v", err)
@@ -162,6 +191,7 @@ func TestEvalProfileProtocolsEnabledInAssembledServer(t *testing.T) {
 	if got := h.srv.ServedProtocols(); !slices.Equal(got, want) {
 		t.Fatalf("ServedProtocols() = %v, want %v", got, want)
 	}
+	checkProtocolCatalog(true)
 	response, err = h.ts.Client().Get(h.ts.URL + "/directory")
 	if err != nil {
 		t.Fatalf("active ACME directory: %v", err)

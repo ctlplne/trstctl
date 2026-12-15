@@ -35,6 +35,32 @@ services to stop hard-coding secrets.
   set the master key-encryption key file (`TRSTCTL_SECRETS_KEK_FILE`, mode 0600) — the
   surface fails closed without it. See [Secrets](../features/secrets.md).
 
+### Turn on the store for a local evaluation
+
+The control plane keeps the store off until an administrator enables it.
+From the same directory, with the same user and configuration as the running
+service, validate the proposed setting before restarting. If you normally
+supply a `--config` file, include it in the check.
+
+```sh
+TRSTCTL_SECRETS_ENABLE_API=true trstctl --check-config
+```
+
+Confirm `secrets.enable_api: true` and the expected `secrets.kek_file` path.
+Keep the existing encryption key and data directory. The check only inspects
+the proposed configuration. To apply it, set `secrets.enable_api` to `true`
+in the service configuration or set `TRSTCTL_SECRETS_ENABLE_API=true` in the
+control plane's environment and restart it. For Compose, configure the
+environment of the control plane service and recreate that service while
+preserving its volumes. Setting a variable in a separate terminal leaves the
+running process unchanged.
+
+Open **Secrets & Access** and choose **Refresh**. A new store shows an empty
+inventory. If access is denied, ask the administrator to check project
+membership and `secrets:read`. A service error calls for checking the control
+plane and its key file. Do not replace an existing encryption key to clear an
+error.
+
 ## Served scope and deliberate boundaries
 
 Every command below stays on a route or listener the running binary serves

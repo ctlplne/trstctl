@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IntlProvider } from "@/i18n/I18nProvider";
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
+import type { CapabilityView } from "@/lib/api-types.gen";
 import { AppQueryProvider } from "@/lib/query";
 import { OIDCIssuerPanel } from "@/pages/workloads/OIDCIssuerPanel";
 
@@ -74,6 +76,50 @@ describe("OpenID issuer and signing keys", () => {
     principal.permissions = ["certs:read", "issuers:write"];
     apiMock.oidcIssuer.mockResolvedValue(issuer);
     apiMock.workloadJWTKeys.mockResolvedValue({ keys: [firstKey] });
+  });
+
+  it("preflights the issuer, keys and rotation separately and hides cached data after permission changes", async () => {
+    const tree = (operations: CapabilityView["operations"]) => (
+      <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+        <AppQueryProvider>
+          <CapabilityFixtureProvider
+            view={{
+              schema_version: 2,
+              contract_schema_version: 3,
+              enforcement_note: "Each operation",
+              license: { tier: "community", state: "community" },
+              items: [],
+              operations,
+            }}
+          >
+            <OIDCIssuerPanel />
+          </CapabilityFixtureProvider>
+        </AppQueryProvider>
+      </IntlProvider>
+    );
+    const view: CapabilityView["operations"] = [
+      { operation_id: "getOIDCIssuer", state: "unavailable", code: "dependency_not_configured", detail: "No issuer published." },
+      { operation_id: "listWorkloadJWTKeys", state: "unavailable", code: "dependency_not_configured", detail: "Keys disabled." },
+      { operation_id: "rotateWorkloadJWTKey", state: "denied" },
+    ];
+    const page = render(tree(view));
+    expect(await screen.findByText(/protocols\.spiffe\.enabled/)).toHaveTextContent(/restart/i);
+    expect(apiMock.oidcIssuer).not.toHaveBeenCalled();
+    expect(apiMock.workloadJWTKeys).not.toHaveBeenCalled();
+    page.rerender(tree([view[0], { operation_id: "listWorkloadJWTKeys", state: "scoped" }, view[2]]));
+    expect(await screen.findByRole("table", { name: "Workload JWT signing keys" })).toBeInTheDocument();
+    expect(screen.getByText(/protocols\.spiffe\.oidc_issuer_url/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rotate signing key" })).not.toBeInTheDocument();
+    expect(apiMock.oidcIssuer).not.toHaveBeenCalled();
+    page.rerender(tree(view.map(({ operation_id }) => ({ operation_id, state: "allowed" }))));
+    expect(await screen.findByText(issuer.issuer)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rotate signing key" })).toBeEnabled();
+    page.rerender(tree(view.map(({ operation_id }) => ({ operation_id, state: "denied" }))));
+    expect(await screen.findByText(/cannot view workload signing keys/i)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(issuer.issuer);
+    expect(screen.queryByRole("table", { name: "Workload JWT signing keys" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rotate signing key" })).not.toBeInTheDocument();
+    expect(apiMock.rotateWorkloadJWTKey).not.toHaveBeenCalled();
   });
 
   it("shows the issuer and rotates the signing key with the chosen windows, keeping one key for the request", async () => {

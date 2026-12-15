@@ -13,7 +13,7 @@ import { ProgressiveTaskList } from "@/components/ProgressiveTaskList";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useCan } from "@/components/rbac";
 import { useAuth } from "@/auth/AuthProvider";
-import { ErrorState, UnavailableState } from "@/components/StatePrimitives";
+import { ErrorState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { SecretTree, ReferenceResolver, EnvDiffPanel, VersionHistory } from "@/components/secrets";
@@ -53,6 +53,7 @@ import {
   Snippet,
   mergeMeta,
   NativeSecretCreateForm,
+  SecretStoreNotice,
   GrantSecretVerification,
   secretApprovalActionLabel,
   secretApprovalQueueID,
@@ -64,7 +65,7 @@ import {
 } from "./secrets/SecretsPageParts";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { newIdempotencyKey } from "@/lib/apiTransport";
-import { useCapabilityExecution } from "@/lib/capabilities";
+import { useCapabilities, useCapabilityExecution } from "@/lib/capabilities";
 import { SecretSyncWorkloadIdentityPanel } from "./secrets/SecretSyncWorkloadIdentityPanel";
 import { PKISecretWorkflow } from "./secrets/PKISecretWorkflow";
 import { MachineAuthWorkflow } from "./secrets/MachineAuthWorkflow";
@@ -193,7 +194,10 @@ function SecretsHealthLink({ to, label, urgent, icon }: { to: string; label: str
 export function Secrets() {
   const { t } = useTranslation();
   const { user } = useAuth();
+  const { error: capabilityError, refetch: refreshCapabilities } = useCapabilities();
   const nativeStoreList = useCapabilityExecution("F63", "listSecrets");
+  const canListStore = nativeStoreList.runnable && !capabilityError;
+  const loadGeneration = useRef<symbol | null>(null);
   const rotationScheduleList = useCapabilityExecution("F37", "listSecretRotationSchedules");
   const machineAuthMethodList = useCapabilityExecution("F58", "listMachineAuthMethods");
   const machineSessionList = useCapabilityExecution("F58", "listMachineSessions");
@@ -205,13 +209,15 @@ export function Secrets() {
   const tab = secretsTabFromPath(location.pathname);
   const routeUX = secretsRouteUX[tab];
   const legacyTab = location.pathname === "/secrets" ? secretsTabFromSearchParam(searchParams.get("tab")) : "store";
-  const [items, setItems] = useState<SecretMeta[]>([]);
+  const [storedItems, setItems] = useState<SecretMeta[]>([]);
+  const items = useMemo(() => (canListStore ? storedItems : []), [canListStore, storedItems]);
   const [reviewRequired, setReviewRequired] = useState<boolean>();
   // A236-L4: bumped after a deletion so the deleted secrets panel lists it.
   const [deletedRefresh, setDeletedRefresh] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [storeProblem, setStoreProblem] = useState<{ status: number; message: string } | null>(null);
+  const loadError = !canListStore || storeProblem !== null;
   const [notice, setNotice] = useState<string | null>(null);
   const [secretSearch, setSecretSearch] = useState("");
   const [detailSecretName, setDetailSecretName] = useState<string | null>(null);
@@ -369,7 +375,18 @@ export function Secrets() {
 
   async function load(cursor?: string) {
     if (nativeStoreList.checking) return;
-    setLoadError(null);
+    const generation = Symbol();
+    loadGeneration.current = generation;
+    // Clear previously visible metadata as soon as access changes, even if
+    // a slow, independent posture check is still running.
+    if (!canListStore) {
+      setItems([]);
+      setAccessName("");
+      setDetailSecretName(null);
+      setNextCursor(undefined);
+      setReviewRequired(undefined);
+      setStoreProblem(null);
+    }
     setLoading(true);
     try {
       const posturePromise =
@@ -397,7 +414,7 @@ export function Secrets() {
       const unvaultedPosturePromise =
         typeof api.unvaultedSecrets === "function" ? api.unvaultedSecrets().catch(() => null) : Promise.resolve<UnvaultedSecretPosture | null>(null);
       const ownersPromise = typeof api.owners === "function" ? api.owners().catch(() => null) : Promise.resolve<Owner[] | null>(null);
-      const pagePromise = nativeStoreList.runnable ? api.secretPage({ limit: 20, cursor }) : Promise.resolve(null);
+      const pagePromise = canListStore ? api.secretPage({ limit: 20, cursor }) : Promise.resolve(null);
       const [page, posture, thirdParty, catalog, cloudManagerPosture, operator, injection, unvaulted, ownerRows] = await Promise.all([
         pagePromise,
         posturePromise,
@@ -409,18 +426,14 @@ export function Secrets() {
         unvaultedPosturePromise,
         ownersPromise,
       ]);
+      if (generation !== loadGeneration.current) return;
+      if (canListStore && !page) throw new Error(t("secrets.store.unknown"));
+      setStoreProblem(null);
       setReviewRequired(page?.secret_change_approval_required);
       if (page) {
         setItems((current) => (cursor ? mergeMeta(current, page.items) : page.items));
         setNextCursor(page.next_cursor);
         setAccessName((current) => current || page.items[0]?.name || "");
-      } else {
-        setItems([]);
-        setNextCursor(undefined);
-        setLoadError(
-          nativeStoreList.unavailable?.detail ??
-            "The runtime capability check could not confirm that the native secret store is available. No secret operation was attempted.",
-        );
       }
       if (posture) setRepoScanPosture(posture);
       if (thirdParty) setThirdPartyPosture(thirdParty);
@@ -445,20 +458,31 @@ export function Secrets() {
       }
       setOwnersAvailable(ownerRows !== null);
     } catch (err) {
+      if (generation !== loadGeneration.current) return;
+      const status = err instanceof ApiError ? err.status : 0;
+      if (status === 401 || status === 403) {
+        setItems([]);
+        setAccessName("");
+        setDetailSecretName(null);
+        setNextCursor(undefined);
+      }
       setReviewRequired(undefined);
-      setLoadError(apiProblemMessage(err, "Secrets API unavailable or disabled"));
+      setStoreProblem({ status, message: apiProblemMessage(err, t("secrets.store.unknown")) });
       setOwnersAvailable(false);
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     if (!nativeStoreList.checking) void load();
+    return () => {
+      loadGeneration.current = null;
+    };
     // The primitive posture fields intentionally retrigger the first read when
     // the live capability projection finishes loading or changes at runtime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nativeStoreList.checking, nativeStoreList.runnable, nativeStoreList.unavailable?.detail]);
+  }, [nativeStoreList.checking, canListStore, nativeStoreList.state, nativeStoreList.unavailable?.detail]);
 
   const refreshRotationSchedules = () => {
     if (rotationScheduleList.checking) return Promise.resolve();
@@ -518,7 +542,7 @@ export function Secrets() {
     [rotationSchedules],
   );
   const leakedFindings = unvaultedPosture?.summary.leaked_secret_findings ?? 0;
-  const nativeStoreUnavailable = nativeStoreList.enforced && nativeStoreList.state === "unavailable";
+  const nativeStoreUnavailable = !capabilityError && !nativeStoreList.checking && nativeStoreList.unavailable?.code === "dependency_not_configured";
   const secretOverviewComplete = !loading && !loadError && rotationSchedules !== null && unvaultedPosture !== null && ownersAvailable === true;
   const secretAttention = useMemo(() => {
     const rows: Array<{ id: string; name: string; detail: string; consequence: string; to: string; action: string }> = [];
@@ -1344,7 +1368,15 @@ export function Secrets() {
             >
               {t(routeUX.actionKey)}
             </Button>
-            <Button type="button" variant="outline" onClick={() => void load()} disabled={loading}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                refreshCapabilities();
+                void load();
+              }}
+              disabled={loading || nativeStoreList.checking}
+            >
               {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
               {translateNow("source.refresh.0e91610117")}
             </Button>
@@ -1358,13 +1390,7 @@ export function Secrets() {
         </p>
       )}
 
-      {loadError && (
-        <UnavailableState title={translateNow("source.secrets.api.unavailable.or.disabled.90f9a5c4b4")}>
-          {loadError}
-          {/[.!?]$/.test(loadError.trim()) ? " " : ". "}
-          {translateNow("source.secret.operations.are.fail.closed.until.th.09b52b9f62")}
-        </UnavailableState>
-      )}
+      <SecretStoreNotice access={nativeStoreList} checkFailed={capabilityError} problem={storeProblem} />
 
       {tab === "store" && (
         <div className="grid gap-6">

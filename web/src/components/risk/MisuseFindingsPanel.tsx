@@ -3,6 +3,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { UnavailableState } from "@/components/StatePrimitives";
+import { MisuseAccess } from "./MisuseAccess";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError, api, type MisuseFinding } from "@/lib/api";
 
@@ -11,6 +12,14 @@ import { ApiError, api, type MisuseFinding } from "@/lib/api";
 // whose alert was capped is still seen. The route is Enterprise governance: a
 // server without it answers 404, a lapsed license 402.
 export function MisuseFindingsPanel() {
+  return (
+    <MisuseAccess operation="listMisuseFindings">
+      <FindingsContent />
+    </MisuseAccess>
+  );
+}
+
+function FindingsContent() {
   const { t, formatDateTime } = useTranslation();
   const findings = useInfiniteQuery({
     queryKey: ["misuse-findings"],

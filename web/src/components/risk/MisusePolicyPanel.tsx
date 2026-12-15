@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { UnavailableState } from "@/components/StatePrimitives";
+import { MisuseAccess } from "./MisuseAccess";
+import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError, api, type MisusePolicyThresholds } from "@/lib/api";
 
@@ -22,8 +24,17 @@ const fields = [
 // governance: a server without it answers 404, a lapsed license 402, and the
 // section stays out of the way.
 export function MisusePolicyPanel() {
+  return (
+    <MisuseAccess operation="getMisusePolicy">
+      <PolicyContent />
+    </MisuseAccess>
+  );
+}
+
+function PolicyContent() {
   const { t, formatDateTime } = useTranslation();
   const queryClient = useQueryClient();
+  const write = useRuntimeOperationExecution("setMisusePolicy");
   const policy = useQuery({ queryKey: ["misuse-policy"], queryFn: () => api.misusePolicy(), retry: false });
   const [draft, setDraft] = useState<MisusePolicyThresholds | null>(null);
   useEffect(() => {
@@ -61,7 +72,7 @@ export function MisusePolicyPanel() {
           className="grid gap-2 sm:grid-cols-2"
           onSubmit={(event) => {
             event.preventDefault();
-            save.mutate(draft);
+            if (write.runnable) save.mutate(draft);
           }}
         >
           {fields.map((field) => (
@@ -69,6 +80,7 @@ export function MisusePolicyPanel() {
               <span>{t(field.messageKey)}</span>
               <Input
                 type="number"
+                disabled={!write.runnable}
                 min={field.min}
                 max={field.max}
                 required
@@ -78,14 +90,18 @@ export function MisusePolicyPanel() {
             </label>
           ))}
           <div className="sm:col-span-2">
-            <Button type="submit" disabled={save.isPending}>
+            <Button type="submit" disabled={!write.runnable || save.isPending}>
               {t("risk.misusePolicy.save")}
             </Button>
           </div>
         </form>
       ) : null}
       {save.isSuccess ? <p className="text-sm">{t("risk.misusePolicy.saved")}</p> : null}
-      {saveStatus === 403 ? <p className="text-sm text-muted-foreground">{t("risk.misusePolicy.readOnly")}</p> : null}
+      {saveStatus === 403 || write.state === "denied" ? (
+        <p className="text-sm text-muted-foreground">{t("risk.misusePolicy.readOnly")}</p>
+      ) : !write.runnable ? (
+        <p className="text-sm text-muted-foreground">{t("risk.misuse.writeUnavailable")}</p>
+      ) : null}
       {save.error && saveStatus !== 403 ? (
         <p className="text-sm text-destructive">{t("risk.misusePolicy.saveFailed", { reason: save.error.message })}</p>
       ) : null}
