@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Rolling back a deploy the listener never accepted (epic D2 + D4).
@@ -41,27 +41,21 @@ const autoRollbackConfigKey = "auto_rollback_on_verify_failure"
 // maybeAutoRollbackAfterVerifyFailure queues a rollback when a deploy applied
 // but the listener is not serving it.
 //
-// Everything it needs comes from the job payload the control plane itself
-// queued — never from the agent's report. An agent that could name the target
-// in its result could trigger rollback of a target it was never given.
-func (a *agentService) maybeAutoRollbackAfterVerifyFailure(ctx context.Context, tenantID, reportingAgentID string, jobID int64) {
+// The completed claim supplies the target. A host renewal learns its leaf
+// only after signing, so its accepted custody report must also agree with
+// the certificate the server issued for that job.
+func (a *agentService) maybeAutoRollbackAfterVerifyFailure(ctx context.Context, tenantID, reportingAgentID string,
+	claim store.AgentJobResultClaim, credentialFingerprint string) {
 	if a.store == nil || a.orch == nil {
 		return
 	}
-	payload, _, err := a.store.AgentJobPayload(ctx, tenantID, jobID)
-	if err != nil || len(payload) == 0 {
-		return
-	}
-	var intent relay.DeployIntent
-	if err := json.Unmarshal(payload, &intent); err != nil {
-		return
-	}
-	if strings.TrimSpace(intent.TargetID) == "" {
+	intent, rollback := deployIntentForVerificationReceipt(claim.Payload)
+	if rollback || strings.TrimSpace(intent.TargetID) == "" {
 		return
 	}
 
 	target, err := a.store.GetDeploymentTarget(ctx, tenantID, intent.TargetID)
-	if err != nil {
+	if err != nil || !target.Enabled || target.Type != intent.Connector {
 		return
 	}
 	if !autoRollbackEnabled(target.Config) {
@@ -75,6 +69,18 @@ func (a *agentService) maybeAutoRollbackAfterVerifyFailure(ctx context.Context, 
 	// every other family there is nothing to automate, so fail closed here.
 	if !connector.CanExecuteRollback(target.Type) {
 		return
+	}
+	if claim.Destination == agentJobKindEndpointRenew {
+		// A later edit must not turn an earlier renewal into consent to
+		// restore a different configuration. Only the host owns this backup.
+		if !connector.CanRollbackOnHost(target.Type) || !autoRollbackEnabled(intent.TargetConfig) ||
+			(intent.Revision != "" && intent.Revision != target.RevisionID) {
+			return
+		}
+		intent.Fingerprint = strings.TrimSpace(credentialFingerprint)
+		if intent.Fingerprint == "" {
+			return
+		}
 	}
 
 	predecessor := a.store.ResolvePredecessorCertificateForFingerprint(ctx, tenantID, intent.Fingerprint)

@@ -829,8 +829,8 @@ func (a *agentService) recordExecutedReportObservations(ctx context.Context, inf
 	// the one condition under which a rollback is unambiguously the right
 	// response, and it is the decision D4's executed re-bind was waiting for.
 	// Opt-in per target — see maybeAutoRollbackAfterVerifyFailure.
-	if destination == "connector.deploy" && req.Outcome == transport.JobOutcomeVerifyFailed {
-		a.maybeAutoRollbackAfterVerifyFailure(ctx, info.TenantID, agentID, req.JobID)
+	if req.Outcome == transport.JobOutcomeVerifyFailed && (destination == "connector.deploy" || destination == agentJobKindEndpointRenew) {
+		a.maybeAutoRollbackAfterVerifyFailure(ctx, info.TenantID, agentID, claim, req.CredentialFingerprint)
 	}
 	// D4: a re-bind that actually happened. The receipt is written from the
 	// JOB payload rather than from the agent's report, because the payload

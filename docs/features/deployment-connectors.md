@@ -517,6 +517,19 @@ between checks. A mismatch resets the count. The receipt describes the
 final connection. This sample covers the configured address. Check each
 backend separately when a load balancer can route traffic to several hosts.
 
+For a host that supports restoring its previous files, set
+`auto_rollback_on_verify_failure` to `true` in the target configuration
+before starting a renewal. The default is off. When a host-generated
+certificate fails its live check, the control plane can request a restore
+from the same agent. It checks the target revision, the certificate issued
+for that job and the prior delivery. A changed target or missing predecessor
+requires operator review. A failed command alone does not trigger a restore.
+
+Check the delivery history for a separate `rolled_back` receipt. A
+`verify_failed` receipt only tells you the new certificate failed its
+live check. If recovery is missing or incomplete, check the agent and
+service logs, then verify the certificate on each listener before retrying.
+
 The containment and combined key-compromise previews return 503 with the exact
 missing job kind when the channel is absent or `endpoint.contain` is disabled.
 
