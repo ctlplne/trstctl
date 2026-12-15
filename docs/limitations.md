@@ -10852,12 +10852,15 @@ A deployment with one tenant is not affected. Holding `audit:read` is what it ta
 
 The projection worker remembers, for every secret-sync job and dynamic-secret lease in the retained event history, a small fixed record: its IDs, sequence numbers and a digest. It needs them to refuse a late or repeated event that belongs to a tenant registration that was since offboarded. Secret payloads are not kept. The records are not pruned while the history is retained, so worker memory grows by roughly a few hundred bytes per job or lease, and start-up reads the retained history to rebuild them. Event retention bounds both.
 
-## Embedded event store: admin commands need the service stopped
+## Administration with the embedded event store
 
-With `nats.mode: embedded` the event store has one writer. An admin command
-that opens the event log (`trstctl token create`, backup and restore commands)
-is refused while the control plane runs, with a message that says so. Stop the
-service, run the command, and start it again; or create tokens through the API;
-or use an external event store, where the commands run beside the service.
-There is no path yet for an admin command to write through the running
-service's embedded broker.
+With `nats.mode: embedded` the running server owns the event log. On Linux
+and macOS, supported host commands use its private socket under the service
+account. After first administrator setup, use `trstctl token create --claimed`
+in that installation's working directory to select its existing workspace.
+This option requires the live service. See [local API tokens](cli.md#bootstrapping-or-recovering-a-local-api-token).
+
+Commands that need to open the embedded log directly require the service to
+stop first. Check the [storage and recovery limits](install.md#storage-and-recovery)
+before using backup or restore. Deployments with external storage have
+separate operating procedures.

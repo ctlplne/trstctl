@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	LocalReset  = "local-signin.reset"
-	LocalEnable = "local-signin.enable"
-	TokenCreate = "token.create"
+	LocalReset         = "local-signin.reset"
+	LocalEnable        = "local-signin.enable"
+	TokenCreate        = "token.create"
+	ClaimedTokenCreate = "token.create-claimed"
 
 	wireVersion      = 1
 	maxHeader        = 8192
@@ -44,6 +45,7 @@ type Request struct {
 }
 
 type Metadata struct {
+	TenantID    string    `json:"tenant_id,omitempty"`
 	ExpiresAt   time.Time `json:"expires_at,omitzero"`
 	Fingerprint string    `json:"fingerprint,omitempty"`
 }

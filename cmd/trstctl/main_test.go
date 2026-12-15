@@ -780,3 +780,28 @@ func TestRun_CheckConfigShowsTransitKeyringDir(t *testing.T) {
 		t.Errorf("check-config output should echo the configured transit.keyring_dir, got:\n%s", stdout.String())
 	}
 }
+
+func TestClaimedTokenRequiresTheRunningHostAndNoOtherTenant(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no live socket", nil, "running"},
+		{"explicit UUID", []string{"--tenant", "11111111-1111-4111-8111-111111111111"}, "--tenant"},
+		{"tenant name", []string{"--tenant-name", "default"}, "--tenant-name"},
+		{"extra argument", []string{"extra"}, "unexpected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, notes bytes.Buffer
+			err := runToken(t.Context(), append([]string{"create", "--claimed"}, tc.args...), emptyEnv, &out, &notes)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
+				t.Fatalf("claimed token should fail before issuing a credential, got %v, stdout length %d", err, out.Len())
+			}
+			if _, err := os.Stat("data/postgres"); !os.IsNotExist(err) {
+				t.Fatal("a claimed token must never initialize another installation")
+			}
+		})
+	}
+}

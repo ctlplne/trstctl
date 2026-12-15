@@ -484,12 +484,13 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 // against. It never requires an existing HTTP credential.
 func runToken(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]")
+		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]")
 	}
 
 	fs := flag.NewFlagSet("trstctl token create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	tenant := fs.String("tenant", "", "tenant id (UUID) the token is scoped to (required); registered via the event log if new")
+	claimed := fs.Bool("claimed", false, "use the workspace claimed by the first local administrator on this running embedded server")
+	tenant := fs.String("tenant", "", "explicit workspace UUID instead of --claimed. An unknown UUID creates a new workspace")
 	tenantName := fs.String("tenant-name", "default", "human label recorded for a freshly registered tenant")
 	subject := fs.String("subject", "bootstrap-admin", "the token's principal subject (who it acts as)")
 	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes; default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes")
@@ -500,8 +501,21 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		}
 		return err
 	}
-	if *tenant == "" {
-		return errors.New("token create: --tenant <uuid> is required (the tenant the token is scoped to; a single-tenant deployment picks one well-known id)")
+	if fs.NArg() != 0 {
+		return errors.New("token create: unexpected positional argument")
+	}
+	if *claimed {
+		conflict := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "tenant" || f.Name == "tenant-name" {
+				conflict = true
+			}
+		})
+		if conflict {
+			return errors.New("token create: --claimed cannot be combined with --tenant or --tenant-name")
+		}
+	} else if *tenant == "" {
+		return errors.New("token create: use --claimed for the running local installation or supply --tenant <uuid> for an explicit workspace")
 	}
 
 	cfg, err := config.Load(getenv)
@@ -518,11 +532,15 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		}
 	}
 
-	writeToken := func(_ hostadmin.Metadata, raw []byte) error {
+	writeToken := func(meta hostadmin.Metadata, raw []byte) error {
 		// The raw token is printed ONCE, to stdout only, so it can be captured by a
 		// pipe; it is never logged or stored (only its hash is persisted). Operator
 		// guidance goes to stderr so `... | read TOKEN` gets the bare secret.
-		_, _ = fmt.Fprintf(stderr, "Created a tenant-scoped API token for tenant %s (subject %q).\n", *tenant, *subject)
+		target := *tenant
+		if *claimed {
+			target = meta.TenantID
+		}
+		_, _ = fmt.Fprintf(stderr, "Created a tenant-scoped API token for tenant %s (subject %q).\n", target, *subject)
 		_, _ = fmt.Fprintln(stderr, "Store it now — it is shown only once and cannot be recovered. Use it as: Authorization: Bearer <token>")
 		if _, err := stdout.Write(raw); err != nil {
 			return fmt.Errorf("token create: write token: %w", err)
@@ -540,8 +558,15 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		ExpiresIn:  *expiresIn,
 	}
 	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	if *claimed {
+		req.Operation = hostadmin.ClaimedTokenCreate
+		req.TenantName = ""
+	}
 	if live, err := server.CallHostAdmin(ctx, cfg, req, writeToken); live || err != nil {
 		return err
+	}
+	if *claimed {
+		return errors.New("token create: --claimed requires the running embedded service. Use its working directory, configuration and operating-system account")
 	}
 	raw, err := server.RunTokenCreate(ctx, cfg, options)
 	if err != nil {

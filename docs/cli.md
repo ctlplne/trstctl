@@ -859,13 +859,23 @@ newest first, with what explained each (A274: `--provider_id`, `--unexplained tr
 
 ## Bootstrapping or recovering a local API token
 
-`trstctl-cli` authenticates with an API token, but a freshly deployed control
-plane has none and fails closed (every route `401`s). Mint the first one with the
-**server** binary's local bootstrap verb, run inside the control-plane custody
-boundary. It writes straight to the datastore (no existing HTTP credential or
-network trust required) and prints a tenant-scoped token once:
+Use the **server** executable on the control-plane host to create a token
+for `trstctl-cli`. The command returns a secret on standard output only once.
+Capture it in a private shell with tracing off.
+
+If you claimed the first local administrator in the browser, use
+`trstctl token create --claimed` from the running embedded server's working
+directory as its operating-system user on Linux or macOS. The command checks
+the registration for the workspace that owns the installation claim. It
+refuses an absent or ambiguous claim, a missing service socket and any
+explicit `--tenant` or `--tenant-name` argument. See the
+[read-only inventory example](getting-started.md#optional-cli-token-for-the-bare-binary).
+
+Use `--tenant` only when you intend to select a particular UUID or register
+a new tenant. A previously unknown UUID creates a new workspace.
 
 ```bash
+trstctl token create --claimed [--subject <name>] [--scopes a,b,c] [--expires-in <duration>]
 trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]
 ```
 

@@ -453,33 +453,48 @@ protocol step reports the evaluation profile unavailable and lets you continue.
 
 #### Optional CLI token for the bare binary
 
-To create a CLI token, stop the running control plane with Ctrl-C or SIGTERM.
-The token command needs exclusive access to the built-in event store. Run it
-from the same evaluation directory and restart the control plane there.
-A lone evaluator needs `--scopes '*'`: the default scopes exclude
-`certs:issue`, so a default token cannot issue a certificate or approve its own
-request.
+Keep the Linux or macOS server running. After claiming the first administrator
+and issuing a certificate in the browser, open a second terminal as the same
+operating-system user. Use the same evaluation directory, configuration and
+matching pair of executables. For the one-line installer, use
+`BIN="$HOME/.local/share/trstctl/bin"` and
+`cd "$HOME/.local/share/trstctl/evaluation"`. For a manually extracted archive,
+set `BIN` to its absolute directory and change to the directory where you started
+the server.
+
+Open **Account and preferences** in the console. The UUID under your name
+identifies your workspace. The standalone server generates it during first
+setup. The Compose example uses a different ID. Passing an unknown UUID to
+`--tenant` can create a separate workspace with an empty inventory.
+
+This command uses the private host socket to select the claimed workspace.
+It prints the UUID on the terminal and passes a read-only, 15-minute token to
+the CLI. The subshell discards the token when it exits. Keep shell tracing off.
 
 ```bash
-umask 077
-"$BIN/trstctl" token create --tenant 11111111-1111-4111-8111-111111111111 \
-  --subject first-operator --scopes '*' > api-token
-"$BIN/trstctl"    # serves https://localhost:8443; stop it with Ctrl-C or SIGTERM
+(
+  set -eu
+  export TRSTCTL_SERVER=https://127.0.0.1:8443
+  export TRSTCTL_CA_FILE="$PWD/data/tls/internal-server.crt"
+  TRSTCTL_TOKEN=$("$BIN/trstctl" token create --claimed \
+    --subject first-inventory --scopes certs:read --expires-in 15m)
+  export TRSTCTL_TOKEN
+  "$BIN/trstctl-cli" certificates list --limit 10
+)
 ```
 
-In a second terminal, trust the certificate the server published and call it:
+Compare the UUID and the certificate fingerprint with the console. If you
+changed the listener, use its actual HTTPS address. If the command cannot
+find a claim, check that setup finished, the server is running and this shell
+uses the same working directory and configuration. It will never register a
+tenant or initialize a stopped database with `--claimed`.
 
-```bash
-curl -fsS --cacert data/tls/internal-server.crt https://localhost:8443/healthz   # {"status":"ok"}
-export TRSTCTL_SERVER=https://localhost:8443 TRSTCTL_CA_FILE="$PWD/data/tls/internal-server.crt"
-export TRSTCTL_TOKEN="$(cat api-token)"
-```
-
-Then create the CSR, owner and identity and request issuance with the CLI exactly as
-in [Prefer the command line?](#prefer-the-command-line), using `$BIN/trstctl-cli`
-and this one token for every call. Skip `setup protocols activate`: the eval
-protocol profile exists only in the Compose stack, and the bare binary answers it
-with 404.
+For [issuance from the CLI](#prefer-the-command-line), create a separate
+bootstrap token using `token create --claimed --subject first-operator` with
+the default scopes, and use a distinct issuer credential as described there.
+Run `"$BIN/trstctl-cli"` against this server and its public certificate.
+Skip the Compose certificate copy and `setup protocols activate` for the bare
+server. The example below uses the Compose evaluation profile.
 
 If `ca.policy.require_approval` is on (`TRSTCTL_CA_POLICY_ENABLED=true` and
 `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`), the issue request is answered `403`
@@ -843,8 +858,10 @@ SAML, or LDAP / Active Directory only after their `auth.*.enabled` blocks are
 configured. SCIM 2.0 can then provision users with a tenant-bound SCIM token.
 
 For automation or recovery, the network-independent first credential is the
-host-local bootstrap verb. It talks straight to the deployment datastore (no
-existing HTTP token required) and prints a tenant-scoped token once:
+host-local bootstrap command. It prints a tenant-scoped token once without
+requiring an existing HTTP token. If you claimed the standalone server in
+the browser, follow the [bare binary instructions](#optional-cli-token-for-the-bare-binary).
+The following example uses the Compose evaluation workspace.
 
 ```bash
 # Use the tenant selected by the blank evaluation profile. If you set

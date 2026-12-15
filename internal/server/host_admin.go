@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/hostadmin"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 func hostAdminPath(cfg *config.Config) (string, error) {
@@ -62,21 +63,45 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 	tenantID := req.TenantID
 	var run func(context.Context) (hostadmin.Metadata, []byte, error)
 	switch req.Operation {
-	case hostadmin.TokenCreate:
-		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: req.TenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn})
+	case hostadmin.TokenCreate, hostadmin.ClaimedTokenCreate:
+		claimed := req.Operation == hostadmin.ClaimedTokenCreate
+		var meta hostadmin.Metadata
+		if claimed {
+			if tenantID != "" || req.TenantName != "" {
+				return zero, nil, errors.New("a claimed workspace command cannot specify a tenant")
+			}
+			var found bool
+			tenantID, found, err = s.store.LocalSignInTenant(ctx)
+			if err != nil {
+				return zero, nil, err
+			}
+			if !found {
+				return zero, nil, errors.New("no unique claimed workspace. Finish first administrator setup on this installation")
+			}
+			// Include the resolved workspace in the one-time delivery binding.
+			req.TenantID = tenantID
+			meta.TenantID = tenantID
+		}
+		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: tenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn})
 		if err != nil {
 			return zero, nil, err
 		}
 		if _, err := uuid.Parse(tenantID); err != nil {
 			return zero, nil, errors.New("token create requires a tenant UUID")
 		}
-		newTenant, err := registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName)
+		var newTenant bool
+		if claimed {
+			// A vanished or stale claim must never create a new registration.
+			_, err = orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, s.log, s.store, tenantID)
+		} else {
+			newTenant, err = registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName)
+		}
 		if err != nil {
 			return zero, nil, err
 		}
 		run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
 			raw, err := mintBootstrapToken(ctx, s.store, s.orch, command, newTenant)
-			return zero, raw, err
+			return meta, raw, err
 		}
 	case hostadmin.LocalReset, hostadmin.LocalEnable:
 		if tenantID != "" {

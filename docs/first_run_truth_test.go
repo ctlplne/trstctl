@@ -72,3 +72,27 @@ func TestColdFirstRunDocumentationMatchesTheSafeBlankStack(t *testing.T) {
 		}
 	}
 }
+
+func TestBareBinaryTokenGuideStaysInTheClaimedWorkspace(t *testing.T) {
+	_, steps, ok := strings.Cut(read(t, "getting-started.md"), "#### Optional CLI token for the bare binary")
+	if !ok {
+		t.Fatal("missing standalone token instructions")
+	}
+	steps, _, _ = strings.Cut(steps, "\n##")
+	steps = strings.Join(strings.Fields(steps), " ")
+	for _, wanted := range []string{"token create --claimed", "certificates list", "Account and preferences"} {
+		if !strings.Contains(steps, wanted) {
+			t.Errorf("standalone first run needs %q", wanted)
+		}
+	}
+	for _, bad := range []string{"11111111-1111-4111-8111-111111111111", "stop the running control plane", "needs exclusive access to the built-in event store"} {
+		if strings.Contains(steps, bad) {
+			t.Errorf("standalone token instructions can leave the operator in the wrong workspace or interrupt service: %q", bad)
+		}
+	}
+	for _, file := range []string{"cli.md", "limitations.md"} {
+		if !strings.Contains(read(t, file), "token create --claimed") {
+			t.Errorf("%s must describe the live claimed workspace command", file)
+		}
+	}
+}
