@@ -2499,7 +2499,7 @@ func componentSchemas() map[string]*Schema {
 		"rejected": {Type: "integer"}, "blocked": {Type: "integer"}, "error": str(), "started_at": timestamp(),
 		"completed_at": timestamp(), "created_at": timestamp(),
 		"target_results": {Type: "array", Items: object(map[string]*Schema{
-			"kind":   {Type: "string", Enum: []string{"network", "ssh", "cloud_provider", "k8s_tls_auto_issuance"}},
+			"kind":   {Type: "string", Enum: []string{"network", "ssh", "cloud_provider", "k8s_tls_auto_issuance", "filesystem"}},
 			"target": str(),
 			"status": {Type: "string", Enum: []string{"succeeded", "failed", "blocked", "rejected", "not_delivered", "delivery_queued", "delivered"}},
 			"error":  str(),
@@ -2529,7 +2529,7 @@ func componentSchemas() map[string]*Schema {
 		"first_seen_at": timestamp(), "last_seen_at": timestamp(), "seen_count": {Type: "integer"},
 		"triage_assignee": str(), "triage_due_at": timestamp(), "triage_evidence_ref": str(), "risk_accepted_until": timestamp(),
 		"overdue": {Type: "boolean"}, "regressed": {Type: "boolean"}, "secret_move": discoveryFindingSecretMove,
-		"removed_at": {Type: "string", Format: "date-time", Description: "when the finding's source, which reports its whole inventory each time, last reported without it (an MCP server whose configuration left the host)"},
+		"removed_at": {Type: "string", Format: "date-time", Description: "when a complete report confirmed absence from this source, including an MCP configuration or a filesystem scan of the same roots"},
 	}, "id", "tenant_id", "run_id", "source_id", "kind", "ref", "provenance", "fingerprint", "metadata", "discovered_at", "first_seen_at", "last_seen_at", "seen_count")
 	discoveryFindingSecretMoveReq := object(map[string]*Schema{
 		"secret_name": str(), "secret_version": {Type: "integer"},

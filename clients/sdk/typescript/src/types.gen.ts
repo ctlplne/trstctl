@@ -19815,7 +19815,7 @@ export interface components {
             regressed?: boolean;
             /**
              * Format: date-time
-             * @description when the finding's source, which reports its whole inventory each time, last reported without it (an MCP server whose configuration left the host)
+             * @description when a complete report confirmed absence from this source, including an MCP configuration or a filesystem scan of the same roots
              */
             removed_at?: string;
             /** Format: date-time */
@@ -20037,7 +20037,7 @@ export interface components {
             target_results: {
                 error?: string;
                 /** @enum {string} */
-                kind: "network" | "ssh" | "cloud_provider" | "k8s_tls_auto_issuance";
+                kind: "network" | "ssh" | "cloud_provider" | "k8s_tls_auto_issuance" | "filesystem";
                 /** @enum {string} */
                 status: "succeeded" | "failed" | "blocked" | "rejected" | "not_delivered" | "delivery_queued" | "delivered";
                 target: string;

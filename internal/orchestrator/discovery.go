@@ -5,6 +5,7 @@ package orchestrator
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1112,6 +1113,39 @@ func mergeDiscoveryFindingMetadata(current, patch json.RawMessage) json.RawMessa
 // run, findings, and terminal counts are still immutable discovery events, so replay
 // rebuilds the served inventory exactly.
 func (o *Orchestrator) RecordAgentInventory(ctx context.Context, tenantID, agentName, agentID, sourceKind string, findings []store.DiscoveryFinding) (store.DiscoveryRun, int, int, error) {
+	return o.RecordAgentInventoryWithCoverage(ctx, tenantID, agentName, agentID, sourceKind, findings, InventoryCoverage{})
+}
+
+// InventoryCoverage records the scanner's root digest and the receiver's
+// independently counted rejections. Neither side can override the other.
+type InventoryCoverage struct {
+	FilesystemScope      string
+	FilesystemIncomplete bool
+	Refused              int
+}
+
+const filesystemIncomplete = "Certificate scan incomplete. Check the agent log for malformed certificates, unreadable files or scan limits, then rescan. Missing files remain unconfirmed."
+
+// RecordAgentInventoryWithCoverage commits the scope and success of the
+// scan in the same completion event as the counts. An empty successful
+// report can prove removal, but a partial one can only add observations.
+func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, tenantID, agentName, agentID, sourceKind string, findings []store.DiscoveryFinding, coverage InventoryCoverage) (store.DiscoveryRun, int, int, error) {
+	if coverage.Refused < 0 || coverage.Refused > 1000 {
+		return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
+	}
+	if scope := coverage.FilesystemScope; scope != "" || coverage.FilesystemIncomplete {
+		if sourceKind != "filesystem" || len(scope) != 64 || strings.ToLower(scope) != scope {
+			return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
+		}
+		if _, err := hex.DecodeString(scope); err != nil {
+			return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
+		}
+		for _, row := range findings {
+			if row.Kind != "x509_certificate" {
+				return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
+			}
+		}
+	}
 	agentName = strings.TrimSpace(agentName)
 	agentID = strings.TrimSpace(agentID)
 	// Validate the durable agent row before emitting the first discovery event.
@@ -1191,7 +1225,7 @@ func (o *Orchestrator) RecordAgentInventory(ctx context.Context, tenantID, agent
 		return store.DiscoveryRun{}, 0, 0, err
 	}
 
-	recorded, rejected := 0, 0
+	recorded, rejected := 0, coverage.Refused
 	for i, f := range findings {
 		f.Kind = strings.TrimSpace(f.Kind)
 		f.Ref = strings.TrimSpace(f.Ref)
@@ -1216,6 +1250,10 @@ func (o *Orchestrator) RecordAgentInventory(ctx context.Context, tenantID, agent
 		status = "partial"
 		msg = "some agent inventory findings were rejected"
 	}
+	if coverage.FilesystemIncomplete {
+		status = "partial"
+		msg = filesystemIncomplete
+	}
 	// An empty report (P7-L2: a host with no MCP client configuration left)
 	// is a complete inventory that lists nothing, not a failure.
 	if recorded == 0 && len(findings) > 0 {
@@ -1224,17 +1262,20 @@ func (o *Orchestrator) RecordAgentInventory(ctx context.Context, tenantID, agent
 			msg = "agent inventory report contained no valid findings"
 		}
 	}
-	if err := o.CompleteDiscoveryRun(ctx, tenantID, store.DiscoveryRun{
-		ID: runID, Status: status, Targets: len(findings), Discovered: recorded, Rejected: rejected, Error: msg,
-		ExecutedByAgentID: agentID,
-	}); err != nil {
+	var results []store.DiscoveryTargetResult
+	if coverage.FilesystemScope != "" {
+		outcome := "succeeded"
+		if status != "succeeded" {
+			outcome = "failed"
+		}
+		results = []store.DiscoveryTargetResult{{Kind: "filesystem", Target: coverage.FilesystemScope, Status: outcome, Error: msg}}
+	}
+	run := store.DiscoveryRun{ID: runID, TenantID: tenantID, SourceID: sourceID, Status: status, RequestedBy: requestedBy,
+		Targets: len(findings) + coverage.Refused, Discovered: recorded, Rejected: rejected, Error: msg, CreatedAt: ev.Time, ExecutedByAgentID: agentID, TargetResults: results}
+	if err := o.CompleteDiscoveryRun(ctx, tenantID, run); err != nil {
 		return store.DiscoveryRun{}, recorded, rejected, err
 	}
-	return store.DiscoveryRun{
-		ID: runID, TenantID: tenantID, SourceID: sourceID, Status: status,
-		RequestedBy: requestedBy, Targets: len(findings), Discovered: recorded,
-		Rejected: rejected, Error: msg, CreatedAt: ev.Time, ExecutedByAgentID: agentID,
-	}, recorded, rejected, nil
+	return run, recorded, rejected, nil
 }
 
 // RecordSecretScan records one already-executed code secret-scan batch. The
@@ -1497,7 +1538,7 @@ func validateDiscoveryTargetResults(results []store.DiscoveryTargetResult) error
 	seen := make(map[string]struct{}, len(results))
 	for _, result := range results {
 		switch result.Kind {
-		case "ct_log", "network", "ssh", "cloud_provider", "k8s_tls_auto_issuance":
+		case "ct_log", "network", "ssh", "cloud_provider", "k8s_tls_auto_issuance", "filesystem":
 		default:
 			return fmt.Errorf("orchestrator: unsupported discovery target result kind %q", result.Kind)
 		}

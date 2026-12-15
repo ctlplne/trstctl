@@ -29,6 +29,25 @@ and `risk_desc`. Keep the same filters and order and pass `next_cursor` as
 changing the sort. A rescan can change findings during a long review.
 Refresh before making decisions on a changing inventory.
 
+### When a certificate disappears from an agent directory
+
+The agent scans the directories configured with `--inventory-cert-roots`
+at startup. In **Runs**, check for a partial result. The agent log counts
+malformed certificate files, unreadable or oversized entries and scan limits.
+Check the PEM or DER format, file access and sizes, then run the agent again.
+A partial scan still reports the valid certificates it could read.
+
+A completed scan of the same directories on the same agent can confirm that a
+previously observed certificate is missing, even when the directories are now
+empty. Find its history under **Triage status → No longer observed**.
+It leaves the open count. If it returns, its previous triage is preserved.
+Changing the directories, losing read access or using an older agent that
+sends observations without scan coverage cannot establish removal. After
+upgrading, scan while files are present to establish that coverage.
+
+A missing file does not prove that a running service reloaded its certificate
+or that the issuer revoked it. Check the live endpoint and issuer separately.
+
 trstctl discovers credentials five ways, and each suits a different corner of your
 estate: scanning the network from outside, asking a
 [trstctl Edge runtime](../glossary.md#agent-trstctl-edge-runtime) what a host can see from

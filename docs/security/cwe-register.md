@@ -193,8 +193,8 @@ not this file.
 | `internal/agent/relay/ticketnote_test.go:88` | a stand-in fixture value, not a credential (CWE-798) |
 | `internal/agent/relay/ticketsync_test.go:66` | TokenRef is a non-secret locator in a deterministic test fixture (CWE-798). |
 | `internal/agent/secretrender/secretrender_test.go:126` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/agent/transport/agentservice.go:966` | an RPC method name, not a credential. The material this |
-| `internal/agent/transport/agentservice.go:973` | an RPC method name. This call carries a CSR up and returns |
+| `internal/agent/transport/agentservice.go:970` | an RPC method name, not a credential. The material this |
+| `internal/agent/transport/agentservice.go:977` | an RPC method name. This call carries a CSR up and returns |
 | `internal/agent/transport/receipt.go:235` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/agent/transport/receipt.go:280` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/agent/transport/receipt_custody_test.go:15` | the credential fingerprint is public fixture metadata, not a credential (CWE-798). |
@@ -1167,7 +1167,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `cmd/trstctl-agent/bootstrap_token_test.go:586` | loopback-only assembled test listener (CWE-918) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:587` | loopback-only assembled test listener (CWE-918) |
 | `ee/auditcompliance/protected_archive_minio_fixture_test.go:55` | loopback URL of the container this test started (CWE-88) |
 | `internal/crypto/ctlog/sct_test.go:27` | loopback test log (CWE-918) |
 | `internal/crypto/ctlog/sct_test.go:45` | loopback test log (CWE-918) |
@@ -1187,7 +1187,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `cmd/trstctl-agent/bootstrap_token_test.go:459` | local test listener owned and torn down by the test (CWE-400) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:460` | local test listener owned and torn down by the test (CWE-400) |
 | `cmd/trstctl-agent/role_grant_renewal_test.go:66` | local test listener owned and torn down by the test (CWE-400) |
 | `cmd/trstctl/healthprobe_test.go:31` | local test listener owned and torn down by the test (CWE-400) |
 | `internal/agent/http_enroll_test.go:168` | local test listener owned and torn down by the test (CWE-400) |
@@ -1525,7 +1525,7 @@ not this file.
 | `internal/objectstore/s3.go:433` | page is at most listPageSize (CWE-190) |
 | `internal/objectstore/s3.go:515` | limit is at most listPageSize (CWE-190) |
 | `internal/observ/trace.go:228` | deliberate byte packing of a trace id (CWE-190) |
-| `internal/orchestrator/discovery.go:400` | retained sequence was checked against MaxInt64 before conversion. |
+| `internal/orchestrator/discovery.go:401` | retained sequence was checked against MaxInt64 before conversion. |
 | `internal/orchestrator/main_test.go:77` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/orchestrator/operation_approvals.go:473` | a tombstone version is positive (CHECK version > 0) (CWE-190). |
 | `internal/orchestrator/operation_approvals.go:483` | a negative stored version is classified as drift before conversion (CWE-190). |
@@ -1579,7 +1579,7 @@ not this file.
 | `internal/rotationcommand/identity_test.go:100` | small positive test values (CWE-190) |
 | `internal/scancollect/cilogs.go:245` | bounded by maxLogArchiveExpanded above |
 | `internal/secretmigrate/assess.go:361` | bounded by MaxValueBytes (CWE-190) |
-| `internal/server/agentchannel_served_test.go:926` | fixture sequences are single-digit seconds (CWE-190). |
+| `internal/server/agentchannel_served_test.go:938` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/aud65_test.go:37` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/audit_archive_download_served_test.go:70` | a test fixture count (CWE-190) |
 | `internal/server/backup.go:308` | record counts bounded by the event log (CWE-190) |
@@ -2613,7 +2613,7 @@ not this file.
 | `internal/protocols/scep/sscep_client_test.go:196` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/acme_adcs_upstream_served_test.go:182` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/acme_adcs_upstream_served_test.go:224` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/agentchannel_served_test.go:1648` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `internal/server/agentchannel_served_test.go:1660` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/c0466_backup_file_mode_test.go:48` | the test plants a looser directory to prove it is tightened (CWE-276) |
 | `internal/server/decoy_failed_login_served_test.go:35` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:65` | the kind node reads the lab's audit configuration |
@@ -2785,8 +2785,8 @@ not this file.
 | `cmd/trstctl-agent/found_inventory_posture_test.go:17` | a fixed test fixture, named by the test itself (CWE-22) |
 | `cmd/trstctl-agent/inventory_hostcrypto.go:89` | operator-configured keystore password file (CWE-22) |
 | `cmd/trstctl-agent/main.go:876` | configured public enrollment trust (CWE-22) |
-| `cmd/trstctl-agent/main.go:1459` | operator-supplied PIN file path, read at their instruction (CWE-22) |
-| `cmd/trstctl-agent/main.go:2183` | operator-named key file (CWE-22) |
+| `cmd/trstctl-agent/main.go:1470` | operator-supplied PIN file path, read at their instruction (CWE-22) |
+| `cmd/trstctl-agent/main.go:2194` | operator-named key file (CWE-22) |
 | `cmd/trstctl-agent/observe.go:105` | the operator names the capture file on the command line (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:217` | operator-supplied trust key path (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:487` | operator-supplied runtime configuration path (CWE-22) |
@@ -3694,7 +3694,7 @@ not this file.
 | Location | Reason |
 |---|---|
 | `clients/signing/cmd/trstctl-ksp-register/main.go:88` | System32 images are world-readable; only administrators write there |
-| `cmd/trstctl-agent/bootstrap_token_test.go:231` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:232` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `cmd/trstctl-agent/edgeca_test.go:312` | deliberately loose fixture proves atomic replacement tightens the mode |
 | `cmd/trstctl-agent/host_profile_census_test.go:19` | fixture executable written by this test (CWE-276) |
 | `cmd/trstctl-agent/ssh_trust_fleet_policy_test.go:36` | executable fixture owned by this test; its executable bit is the behavior under test (CWE-276). |
@@ -3922,9 +3922,9 @@ not this file.
 | `cmd/trstctl-agent/backoff_test.go:86` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/backoff_test.go:95` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/backoff_test.go:113` | test jitter/shuffle, not a security decision (CWE-338) |
-| `cmd/trstctl-agent/bootstrap_token_test.go:406` | test jitter/shuffle, not a security decision (CWE-338) |
-| `cmd/trstctl-agent/bootstrap_token_test.go:412` | test jitter/shuffle, not a security decision (CWE-338) |
-| `cmd/trstctl-agent/bootstrap_token_test.go:420` | test jitter/shuffle, not a security decision (CWE-338) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:407` | test jitter/shuffle, not a security decision (CWE-338) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:413` | test jitter/shuffle, not a security decision (CWE-338) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:421` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/main.go:1027` | reconnect jitter, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:28` | jitter spread, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:61` | jitter spread (CWE-338) |

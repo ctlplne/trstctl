@@ -1361,11 +1361,22 @@ func splitList(raw string) []string {
 }
 
 func reportFilesystemInventory(ctx context.Context, a *agent.Agent, ch agent.ChannelClient, roots []string) error {
-	found, err := agentdiscovery.NewFilesystemSource(roots...).Discover(ctx)
+	found, coverage, err := agentdiscovery.NewFilesystemSource(roots...).Scan(ctx)
 	if err != nil {
 		return err
 	}
-	return reportFoundInventory(ctx, a, ch, agentdiscovery.SourceFilesystem, found, 10, "inventory")
+	if !coverage.Complete() {
+		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete certificate scan (malformed files %d, unreadable or oversized entries %d, limits reached %d). Check certificate encoding, directory access and file sizes, then rescan. Missing files remain unconfirmed.\n", coverage.Malformed, coverage.Unreadable, coverage.Limited)
+	}
+	if coverage.Scope == "" {
+		return errors.New("no certificate scan roots available")
+	}
+	resp, err := ch.ReportInventory(ctx, &agent.InventoryRequest{SourceKind: agentdiscovery.SourceFilesystem, Findings: foundInventoryFindings(agentdiscovery.SourceFilesystem, found, 10), FilesystemScope: coverage.Scope, FilesystemIncomplete: !coverage.Complete()})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("trstctl-agent: reported %d inventory findings (run %s, rejected %d)\n", resp.Recorded, resp.RunID, resp.Rejected)
+	return nil
 }
 
 // reportKubernetesSecretInventory is the shipped-agent caller for the k8s-secret
@@ -1970,7 +1981,7 @@ func (a channelAdapter) ReportInventory(ctx context.Context, req *agent.Inventor
 			RiskScore: f.RiskScore, Metadata: f.Metadata,
 		})
 	}
-	resp, err := a.c.ReportInventory(ctx, &transport.InventoryRequest{SourceKind: req.SourceKind, Findings: findings})
+	resp, err := a.c.ReportInventory(ctx, &transport.InventoryRequest{SourceKind: req.SourceKind, Findings: findings, FilesystemScope: req.FilesystemScope, FilesystemIncomplete: req.FilesystemIncomplete})
 	if err != nil {
 		return nil, err
 	}

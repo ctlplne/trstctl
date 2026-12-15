@@ -1286,9 +1286,9 @@ func (s *Store) listDiscoveryMonitoringSourcesPage(ctx context.Context, tenantID
 		       ) run_counts ON true
 		  LEFT JOIN LATERAL (
 			        SELECT count(*)::integer AS finding_count,
-			               count(*) FILTER (WHERE df.triage_status = 'unmanaged')::integer AS open_finding_count,
+			               count(*) FILTER (WHERE df.triage_status = 'unmanaged' AND absent.completed_at IS NULL)::integer AS open_finding_count,
 			               max(df.discovered_at) AS last_discovery_at
-			          FROM discovery_findings df
+			          FROM discovery_findings df `+filesystemAbsenceJoins+`
 			         WHERE df.tenant_id = $1 AND df.source_id = s.id
 		       ) finding_counts ON true
 		  LEFT JOIN LATERAL (

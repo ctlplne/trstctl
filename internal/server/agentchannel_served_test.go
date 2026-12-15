@@ -73,6 +73,18 @@ func TestAgentInventoryRejectsPoisonBatchBeforeAnyDiscoveryEvent(t *testing.T) {
 	client := transport.NewAgentClient(conn)
 	registerInventoryAgent(t, client)
 	before := servedEventCount(t, h, projections.EventDiscoverySourceUpserted)
+	for _, request := range []*transport.InventoryRequest{
+		{SourceKind: "filesystem"},
+		{SourceKind: "filesystem", FilesystemScope: "/untrusted/path"},
+		{SourceKind: "filesystem", FilesystemIncomplete: true},
+		{SourceKind: "other", FilesystemScope: strings.Repeat("a", 64)},
+		{SourceKind: "filesystem", FilesystemScope: strings.Repeat("a", 64), Findings: []transport.InventoryFinding{{Kind: "api_key", Ref: "one", Fingerprint: "fp"}}},
+	} {
+		if _, err := client.ReportInventory(t.Context(), request); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("invalid filesystem scope accepted: %v", err)
+		}
+	}
+
 	// A batch with nothing valid is refused whole, before any event.
 	for _, findings := range [][]transport.InventoryFinding{
 		{{Kind: "api_key", Ref: strings.Repeat("r", 1025), Fingerprint: "fp"}},

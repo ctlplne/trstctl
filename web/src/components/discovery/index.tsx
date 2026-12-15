@@ -11,7 +11,7 @@ function kindCounts(findings: DiscoveryFinding[]): Array<[string, number]> {
 
 export function DiscoveryHero({ findings }: { findings: DiscoveryFinding[] }) {
   const { t } = useTranslation();
-  const unmanaged = findings.filter((finding) => (finding.triage_status ?? "unmanaged") === "unmanaged");
+  const unmanaged = findings.filter((finding) => !finding.removed_at && (finding.triage_status ?? "unmanaged") === "unmanaged");
   const kinds = kindCounts(unmanaged);
   const highRisk = unmanaged.filter((finding) => (finding.risk_score ?? 0) >= 70).length;
   return (

@@ -855,6 +855,29 @@ describe("discovery control-plane surface", () => {
     expect(within(matched).getByText("203.0.113.0/24")).toBeInTheDocument();
   });
 
+  it("retains historical certificate evidence outside the open count and prevents claiming a missing file", async () => {
+    const [present] = (await apiMock.discoveryFindings()).items;
+    const past = { ...present, id: "past", ref: "/test/removed.pem", risk_score: 98, removed_at: "2026-11-11T05:00:00Z" };
+    apiMock.discoveryFindings.mockReset().mockResolvedValue({ items: [present, past] });
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText(past.ref)).closest("tr") as HTMLElement;
+    expect(within(row).getByText(/Absent from the same directories/)).toBeInTheDocument();
+    expect(within(row).queryByText("Unmanaged")).not.toBeInTheDocument();
+    const attention = screen.getByText("What needs attention").closest("section") as HTMLElement;
+    expect(within(within(attention).getByText("Unmanaged").closest(".rounded-panel") as HTMLElement).getByText("1")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const status = screen.getByRole("combobox", { name: "Triage status" });
+    await user.selectOptions(status, "unmanaged");
+    expect(screen.queryByText(past.ref)).not.toBeInTheDocument();
+    await user.selectOptions(status, "removed");
+    expect(screen.queryByText(present.ref)).not.toBeInTheDocument();
+    const old = (await screen.findByText(past.ref)).closest("tr") as HTMLElement;
+    await user.click(within(old).getByRole("button", { name: "Review finding" }));
+    expect(screen.getByText("Previous triage")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Claim" })).toBeDisabled();
+  });
+
   // P7-L2: an MCP server whose configuration left the host reads removed,
   // with the time of the host's report that no longer listed it.
   it("marks an MCP server the host's newest report no longer lists as removed", async () => {

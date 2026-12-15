@@ -47,3 +47,54 @@ func (s *Store) LatestSucceededDiscoveryRuns(ctx context.Context, tenantID strin
 	})
 	return out, err
 }
+
+// A newer complete observation can prove absence only for the same agent
+// and directory set. Overlapping runs cannot establish which scan came
+// first. Inventory predating the scoped protocol has no such proof.
+// Both consumers use the same joins, with df as the tenant-scoped finding.
+const filesystemAbsenceJoins = `
+ LEFT JOIN discovery_runs seen ON seen.tenant_id = $1
+   AND df.kind = 'x509_certificate'
+   AND seen.id = df.run_id AND seen.source_id = df.source_id
+   AND seen.target_results->0->>'kind' = 'filesystem'
+ LEFT JOIN LATERAL (
+   SELECT newer.completed_at
+   FROM discovery_runs newer
+   WHERE newer.tenant_id = $1 AND newer.source_id = seen.source_id
+     AND newer.executed_by_agent_id = seen.executed_by_agent_id
+     AND newer.created_at > seen.completed_at AND newer.completed_at IS NOT NULL
+     AND newer.status = 'succeeded' AND NOT newer.dry_run
+     AND newer.rejected = 0 AND newer.failed = 0 AND newer.blocked = 0
+     AND newer.target_results->0->>'kind' = 'filesystem'
+     AND newer.target_results->0->>'status' = 'succeeded'
+     AND newer.target_results->0->>'target' = seen.target_results->0->>'target'
+   ORDER BY newer.created_at DESC, newer.id DESC LIMIT 1
+ ) absent ON true `
+
+// FilesystemAbsences returns proof dates only for the requested page.
+// Recheck the finding's current run, so a rediscovery retires the absence.
+func (s *Store) FilesystemAbsences(ctx context.Context, tenantID string, ids []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT df.id::text, absent.completed_at
+ FROM discovery_findings df `+filesystemAbsenceJoins+`
+ WHERE df.tenant_id=$1 AND df.id=ANY($2::uuid[]) AND absent.completed_at IS NOT NULL`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var at time.Time
+			if err := rows.Scan(&id, &at); err != nil {
+				return err
+			}
+			out[id] = at
+		}
+		return rows.Err()
+	})
+	return out, err
+}

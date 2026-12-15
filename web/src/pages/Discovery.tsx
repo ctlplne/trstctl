@@ -71,7 +71,7 @@ function knownDecoyName(finding: DiscoveryFinding): string {
   const decoy = metadata?.known_decoy as { name?: unknown } | undefined;
   return typeof decoy?.name === "string" ? decoy.name : "";
 }
-type FindingTriageFilter = "all" | FindingTriageStatus;
+type FindingTriageFilter = "all" | "removed" | FindingTriageStatus;
 type FindingFacetFilter = string;
 type FindingFilters = { triage: FindingTriageFilter; owner: FindingFacetFilter; team: FindingFacetFilter; tag: FindingFacetFilter };
 type FindingLifecycleAction = "rotate" | "revoke" | "decommission" | "remediate";
@@ -594,6 +594,7 @@ const structuredSourceConfigs: Record<StructuredSourceKind, StructuredSourceConf
 };
 const triageFilterOptions = [
   { value: "all", labelKey: "discovery.findings.filterStatusAll" },
+  { value: "removed", labelKey: "discovery.findings.historical" },
   { value: "unmanaged", labelKey: "discovery.findings.statusUnmanaged" },
   { value: "investigating", labelKey: "discovery.findings.statusInvestigating" },
   { value: "managed", labelKey: "discovery.findings.statusManaged" },
@@ -2635,13 +2636,17 @@ function FindingTable({
         <span className="grid gap-1">
           <span className="font-medium">{finding.ref}</span>
           <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <TriagePill status={findingTriageStatus(finding)} />
+            {!finding.removed_at && <TriagePill status={findingTriageStatus(finding)} />}
             <span>{discoveryFindingKindLabel(t, finding.kind)}</span>
             {knownDecoyName(finding) ? (
               <span className="font-medium text-muted-foreground">{t("discovery.findings.knownDecoy", { name: knownDecoyName(finding) })}</span>
             ) : null}
             {finding.removed_at ? (
-              <span className="font-medium text-status-warning">{t("discovery.findings.removedFromSource", { date: formatDateTime(finding.removed_at) })}</span>
+              <span className="font-medium text-status-warning">
+                {t(finding.kind === "x509_certificate" ? "discovery.findings.missingCertificate" : "discovery.findings.removedFromSource", {
+                  date: formatDateTime(finding.removed_at),
+                })}
+              </span>
             ) : null}
           </span>
         </span>
@@ -2772,7 +2777,18 @@ function FindingTable({
 
           <dl className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             <FindingDetail label={t("discovery.findings.columnReference")} value={selected.ref} />
-            <FindingDetail label={t("discovery.findings.columnStatus")} value={triageStatusLabel(t, findingTriageStatus(selected))} />
+            {selected.removed_at && (
+              <FindingDetail
+                label={t("discovery.findings.historical")}
+                value={t(selected.kind === "x509_certificate" ? "discovery.findings.missingCertificate" : "discovery.findings.removedFromSource", {
+                  date: formatDateTime(selected.removed_at),
+                })}
+              />
+            )}
+            <FindingDetail
+              label={t(selected.removed_at ? "discovery.findings.previousTriage" : "discovery.findings.columnStatus")}
+              value={triageStatusLabel(t, findingTriageStatus(selected))}
+            />
             <FindingDetail label={t("discovery.findings.columnOwner")} value={findingOwner(selected) || "-"} />
             <FindingDetail label={t("discovery.findings.columnTeam")} value={findingTeam(selected) || "-"} />
             <FindingDetail
@@ -2847,7 +2863,7 @@ function FindingTable({
 
           {!action && (
             <div className="flex flex-wrap items-start gap-2 border-t border-border pt-4">
-              <Button type="button" size="sm" onClick={() => openAction(selected, "claim")} disabled={actionBusy}>
+              <Button type="button" size="sm" onClick={() => openAction(selected, "claim")} disabled={actionBusy || !!selected.removed_at}>
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 {t("discovery.findings.claim")}
               </Button>
@@ -3291,6 +3307,7 @@ function identitySelectionSummary(t: (key: MessageKey, values?: Record<string, s
 
 function triageFilterFromSearchParam(value: string | null): FindingTriageFilter {
   switch (value) {
+    case "removed":
     case "unmanaged":
     case "investigating":
     case "managed":
@@ -3307,7 +3324,8 @@ function triageStatusLabel(t: (key: MessageKey) => string, status: FindingTriage
 
 function applyFindingFilters(findings: DiscoveryFinding[], filters: FindingFilters): DiscoveryFinding[] {
   return findings.filter((finding) => {
-    if (filters.triage !== "all" && findingTriageStatus(finding) !== filters.triage) return false;
+    const current = finding.removed_at ? "removed" : findingTriageStatus(finding);
+    if (filters.triage !== "all" && current !== filters.triage) return false;
     if (filters.owner !== "all" && findingOwner(finding) !== filters.owner) return false;
     if (filters.team !== "all" && findingTeam(finding) !== filters.team) return false;
     if (filters.tag !== "all" && !findingTags(finding).includes(filters.tag)) return false;

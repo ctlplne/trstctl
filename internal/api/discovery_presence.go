@@ -24,13 +24,20 @@ func completeInventoryKind(kind string) bool { return kind == agentdiscovery.Fin
 // source stopped listing it, for findings of complete-inventory kinds; a
 // finding still listed is absent from the map.
 func (a *API) removedFromSource(ctx context.Context, tenantID string, findings []store.DiscoveryFinding) (map[string]time.Time, error) {
+	var certificates []string
 	sources := map[string]bool{}
 	for _, f := range findings {
+		if f.Kind == "x509_certificate" {
+			certificates = append(certificates, f.ID)
+		}
 		if completeInventoryKind(f.Kind) {
 			sources[f.SourceID] = true
 		}
 	}
-	out := map[string]time.Time{}
+	out, err := a.store.FilesystemAbsences(ctx, tenantID, certificates)
+	if err != nil {
+		return nil, err
+	}
 	if len(sources) == 0 {
 		return out, nil
 	}

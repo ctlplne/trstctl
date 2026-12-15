@@ -216,8 +216,9 @@ func (c *inventoryChannel) ReportInventory(_ context.Context, req *agent.Invento
 	if c.err != nil {
 		return nil, c.err
 	}
-	clone := &agent.InventoryRequest{SourceKind: req.SourceKind, Findings: append([]agent.InventoryFinding(nil), req.Findings...)}
-	c.requests = append(c.requests, clone)
+	clone := *req
+	clone.Findings = append([]agent.InventoryFinding(nil), req.Findings...)
+	c.requests = append(c.requests, &clone)
 	return &agent.InventoryResponse{TenantID: "tenant-a", RunID: "run-a", Recorded: len(req.Findings)}, nil
 }
 
@@ -617,5 +618,33 @@ func TestServiceRetainsSeparateEnrollmentTrust(t *testing.T) {
 	args := serviceArguments(agentOptions{caBundle: "channel.pem", enrollCA: "https.pem"})
 	if got := strings.Join(args, " "); !strings.Contains(got, "--ca-bundle channel.pem") || !strings.Contains(got, "--enroll-ca-bundle https.pem") {
 		t.Fatalf("service lost separately configured trust: %v", args)
+	}
+}
+
+func TestFilesystemScannerReportsEmptyAndIncompleteCoverage(t *testing.T) {
+	dir := t.TempDir()
+	a := agent.New(agent.Config{CommonName: "inventory-agent"}, nil)
+	channel := &inventoryChannel{}
+	send := func() *agent.InventoryRequest {
+		t.Helper()
+		n := len(channel.requests)
+		if err := reportFilesystemInventory(t.Context(), a, channel, []string{dir}); err != nil {
+			t.Fatal(err)
+		}
+		if len(channel.requests) != n+1 {
+			t.Fatalf("want one report per configured scan, got %d", len(channel.requests)-n)
+		}
+		return channel.requests[n]
+	}
+	first := send()
+	if first.SourceKind != agentdiscovery.SourceFilesystem || len(first.FilesystemScope) != 64 || first.FilesystemIncomplete || len(first.Findings) > 0 {
+		t.Fatal("empty scan lost its complete scope")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "invalid.pem"), []byte("not a valid certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := send()
+	if first.FilesystemScope != second.FilesystemScope || !second.FilesystemIncomplete || len(second.Findings) > 0 {
+		t.Fatal("malformed input presented as complete")
 	}
 }

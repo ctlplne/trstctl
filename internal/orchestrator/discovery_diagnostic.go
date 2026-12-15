@@ -140,7 +140,7 @@ func (authority DiscoveryDiagnosticAuthority) classifyMessage(detail string) str
 		"Some SSH targets were not observed; inspect per-target outcomes, fix account/helper/pin/egress prerequisites, and rerun.",
 		"attempt_failed_before_public_readback", "connection_or_auth_failed", "invalid_snapshot", "report_too_large", "cancelled",
 		"secret scan completed with no findings", "some secret-scan findings were rejected",
-		"some agent inventory findings were rejected", "agent inventory report contained no valid findings",
+		filesystemIncomplete, "some agent inventory findings were rejected", "agent inventory report contained no valid findings",
 		"third-party secret scan completed with no findings", "some third-party secret findings were rejected",
 		"cloud certificate providers returned no certificates", "cloud secret-manager providers returned no certificate secrets":
 		return detail

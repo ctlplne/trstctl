@@ -3,12 +3,16 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"encoding/pem"
 	"io/fs"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"trstctl.com/trstctl/internal/agent/decoy"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/safefile"
 )
@@ -50,59 +54,142 @@ func (s *FilesystemSource) Kind() string { return SourceFilesystem }
 
 // Discover walks the roots and returns every certificate found.
 func (s *FilesystemSource) Discover(ctx context.Context) ([]Found, error) {
+	rows, _, err := s.Scan(ctx)
+	return rows, err
+}
+
+// FilesystemCoverage accompanies a scan, including a successful empty scan.
+// Only a digest of the configured directories and counts leave the agent.
+type FilesystemCoverage struct {
+	Scope      string
+	Malformed  int
+	Unreadable int
+	Limited    int
+}
+
+// Complete means this result can establish absence within the same scope.
+func (c FilesystemCoverage) Complete() bool {
+	return c.Scope != "" && c.Malformed == 0 && c.Unreadable == 0 && c.Limited == 0
+}
+
+// Scan keeps valid observations even when one file cannot be inventoried.
+// An unreadable root, bad certificate or scan cap precludes proving removal.
+func (s *FilesystemSource) Scan(ctx context.Context) ([]Found, FilesystemCoverage, error) {
 	var out []Found
+	var coverage FilesystemCoverage
+	var roots []string
 	for _, root := range s.roots {
+		if root == "" {
+			coverage.Unreadable++
+			continue
+		}
+		absolute, err := filepath.Abs(root)
+		if err != nil {
+			return nil, coverage, err
+		}
+		roots = append(roots, absolute)
+	}
+	slices.Sort(roots)
+	roots = slices.Compact(roots)
+	for _, root := range roots {
+		if err := ctx.Err(); err != nil {
+			return out, coverage, err
+		}
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil // unreadable entry; skip
-			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if d.IsDir() {
+			if err != nil {
+				coverage.Unreadable++
 				return nil
 			}
-			if decoy.Is(path) {
-				return nil // the agent's own decoy (Q6-O1): never opened
+			if d.IsDir() || decoy.Is(path) {
+				return nil
 			}
-			// Symlinks stay supported (hash links in /etc/ssl/certs), but the
-			// opened descriptor must be a regular file within the size bound: a
-			// FIFO or /dev/zero link is skipped, never blocked on or slurped.
+			// Only read regular files within the existing byte bound. Keep support
+			// for certificate hash links and never follow a FIFO or device.
 			data, rerr := safefile.ReadRegularPath(ctx, path, s.maxSize)
 			if rerr != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				coverage.Unreadable++
 				return nil
 			}
-			blocks := certBlocks(data)
-			if len(blocks) > maxCertsPerFile {
-				blocks = blocks[:maxCertsPerFile]
+			rows, malformed, limited := inspectCertificateFile(path, data)
+			if malformed {
+				coverage.Malformed++
 			}
-			for i, der := range blocks {
-				info, perr := certinfo.Inspect(der)
-				if perr != nil {
-					continue
-				}
-				// The other certificates in the same file are its likely chain.
-				var chain [][]byte
-				for j, other := range blocks {
-					if j != i {
-						chain = append(chain, other)
-					}
-				}
-				out = append(out, Found{Source: SourceFilesystem, Location: path, Cert: info, Raw: der, Chain: chain})
-				if len(out) >= maxCertFindings {
-					return fs.SkipAll
-				}
+			if limited {
+				coverage.Limited++
 			}
+			remaining := maxCertFindings - len(out)
+			if len(rows) >= remaining {
+				out = append(out, rows[:remaining]...)
+				coverage.Limited++
+				return fs.SkipAll
+			}
+			out = append(out, rows...)
 			return nil
 		})
 		if err != nil {
-			return out, err
+			return out, coverage, err
+		}
+		if len(out) >= maxCertFindings {
+			break
 		}
 	}
-	return out, nil
+	if err := ctx.Err(); err != nil {
+		return out, coverage, err
+	}
+	if len(roots) > 0 {
+		coverage.Scope = crypto.SHA256Hex([]byte(strings.Join(roots, "\x00")))
+	}
+	return out, coverage, nil
+}
+
+// A directory can contain private keys, CSRs and unrelated files. Only
+// diagnose certificate-shaped input. pem.Decode can silently move past a
+// malformed block and return a later valid sibling, so check the markers too.
+func inspectCertificateFile(path string, data []byte) ([]Found, bool, bool) {
+	var out []Found
+	blocks := certBlocks(data)
+	limited := len(blocks) > maxCertsPerFile
+	if limited {
+		blocks = blocks[:maxCertsPerFile]
+	}
+	begins := bytes.Count(data, []byte("-----BEGIN CERTIFICATE-----"))
+	ends := bytes.Count(data, []byte("-----END CERTIFICATE-----"))
+	bad := begins != ends || begins > len(blocks) && !limited
+	for _, der := range blocks {
+		info, err := certinfo.Inspect(der)
+		if err != nil {
+			if begins > 0 || ends > 0 {
+				bad = true
+			}
+			continue
+		}
+		out = append(out, Found{Source: SourceFilesystem, Location: path, Cert: info, Raw: der})
+	}
+	if len(out) == 0 {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".crt", ".cer", ".der":
+			bad = true
+		case ".pem":
+			block, _ := pem.Decode(data)
+			if block == nil {
+				bad = true
+			}
+		}
+	}
+	for i := range out {
+		for j := range out {
+			if i != j {
+				out[i].Chain = append(out[i].Chain, out[j].Raw)
+			}
+		}
+	}
+	return out, bad, limited
 }
 
 // certBlocks returns the DER bytes of each PEM CERTIFICATE block in data, or the

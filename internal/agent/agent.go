@@ -253,8 +253,10 @@ type (
 	}
 	// InventoryRequest carries one local discovery batch to the control plane.
 	InventoryRequest struct {
-		SourceKind string
-		Findings   []InventoryFinding
+		FilesystemScope      string
+		FilesystemIncomplete bool
+		SourceKind           string
+		Findings             []InventoryFinding
 	}
 	// InventoryResponse summarizes the evented discovery run created by the server.
 	InventoryResponse struct {

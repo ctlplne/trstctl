@@ -134,7 +134,10 @@ export function RunTable({
               <ul className="list-none space-y-0.5 pl-0 font-mono" aria-label={translateNow("discovery.run.targetOutcomes")}>
                 {unresolved.map((result) => (
                   <li key={`${run.id}:${result.target}`} className="wrap-break-word">
-                    <span className="text-foreground">{result.target}</span> <StatusBadge vocabulary="lifecycle" value={result.status} />
+                    <span className="text-foreground">
+                      {result.kind === "filesystem" ? translateNow("discovery.findings.certificateDirectories") : result.target}
+                    </span>{" "}
+                    <StatusBadge vocabulary="lifecycle" value={result.status} />
                     {/* A reason the run summary already states is not repeated under every target. */}
                     {result.error && !run.error?.includes(result.error) ? <span className="text-muted-foreground"> {result.error}</span> : null}
                   </li>

@@ -507,6 +507,16 @@
       "fields": [
         {
           "go_type": "string",
+          "name": "filesystem_scope",
+          "presence": "optional"
+        },
+        {
+          "go_type": "bool",
+          "name": "filesystem_incomplete",
+          "presence": "optional"
+        },
+        {
+          "go_type": "string",
           "name": "source_kind",
           "presence": "required"
         },

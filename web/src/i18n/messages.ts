@@ -17912,6 +17912,22 @@ export const messages = {
     defaultMessage: "Known decoy: {name} (planted on purpose, not a leak)",
     description: "Q6-L4: a scan finding that holds a live decoy secret's value.",
   },
+  "discovery.findings.historical": {
+    defaultMessage: "No longer observed",
+    description: "Filter for historical records absent from a verified complete report.",
+  },
+  "discovery.findings.previousTriage": {
+    defaultMessage: "Previous triage",
+    description: "Last triage decision preserved for a historical finding.",
+  },
+  "discovery.findings.missingCertificate": {
+    defaultMessage: "Absent from the same directories on {date}. This does not establish revocation.",
+    description: "Show the limit of the evidence when a local certificate is no longer present.",
+  },
+  "discovery.findings.certificateDirectories": {
+    defaultMessage: "Certificate directories",
+    description: "Operator label for a filesystem scan instead of the opaque scope digest.",
+  },
   "discovery.findings.removedFromSource": {
     defaultMessage: "Removed from the host: not in its report of {date}",
     description: "P7-L2: an MCP server the host's newest report no longer lists.",

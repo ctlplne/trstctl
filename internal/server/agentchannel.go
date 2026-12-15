@@ -1342,7 +1342,9 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	}
 	// P7-L2: an MCP client configuration report is the host's whole
 	// inventory, so an empty one says every configured server is gone.
-	if len(req.Findings) == 0 && strings.TrimSpace(req.SourceKind) != agentdiscovery.SourceMCPClientConfig {
+	// An explicit scope lets an agent report an empty filesystem after
+	// removing its last certificate. Never infer absence from a legacy batch.
+	if len(req.Findings) == 0 && strings.TrimSpace(req.SourceKind) != agentdiscovery.SourceMCPClientConfig && req.FilesystemScope == "" {
 		return nil, status.Error(codes.InvalidArgument, "inventory report requires at least one finding")
 	}
 	if len(req.Findings) > agentMaxInventoryFindings {
@@ -1492,8 +1494,10 @@ findingLoop:
 	if len(findings) == 0 && firstRefusal != nil {
 		return nil, firstRefusal
 	}
-	run, recorded, rejected, err := a.orch.RecordAgentInventory(ctx, info.TenantID, info.CommonName,
-		agentRowID(info.TenantID, info.CommonName), sourceKind, findings)
+	run, recorded, rejected, err := a.orch.RecordAgentInventoryWithCoverage(ctx, info.TenantID, info.CommonName,
+		agentRowID(info.TenantID, info.CommonName), sourceKind, findings, orchestrator.InventoryCoverage{
+			FilesystemScope: req.FilesystemScope, FilesystemIncomplete: req.FilesystemIncomplete, Refused: refused,
+		})
 	if err != nil {
 		if errors.Is(err, orchestrator.ErrDiscoveryFindingInvalid) {
 			return nil, status.Error(codes.InvalidArgument, "inventory contains an oversized, invalid, or repeated finding")
@@ -1506,7 +1510,7 @@ findingLoop:
 	if err := a.recordAgentCBOM(ctx, info.TenantID, info.CommonName, sourceKind, findings); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "record agent inventory in the CBOM: %v", err)
 	}
-	return &transport.InventoryResponse{TenantID: info.TenantID, RunID: run.ID, Recorded: recorded, Rejected: rejected + refused}, nil
+	return &transport.InventoryResponse{TenantID: info.TenantID, RunID: run.ID, Recorded: recorded, Rejected: rejected}, nil
 }
 
 func validateAgentServiceDependencyFinding(sourceKind string, finding transport.InventoryFinding) error {

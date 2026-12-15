@@ -256,8 +256,12 @@ type InventoryFinding struct {
 // InventoryRequest carries a bounded batch of local host inventory findings. The
 // tenant is still derived from the verified mTLS peer certificate, not this request.
 type InventoryRequest struct {
-	SourceKind string             `json:"source_kind"`
-	Findings   []InventoryFinding `json:"findings"`
+	// Only the filesystem certificate scanner asserts coverage. Older agents
+	// omit both fields and their reports remain positive observations only.
+	FilesystemScope      string             `json:"filesystem_scope,omitempty"`
+	FilesystemIncomplete bool               `json:"filesystem_incomplete,omitempty"`
+	SourceKind           string             `json:"source_kind"`
+	Findings             []InventoryFinding `json:"findings"`
 }
 
 // InventoryResponse summarizes the evented discovery run the server created from an
