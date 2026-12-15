@@ -25,7 +25,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { graphNodeIdForIdentity, revocationReasons } from "@/lib/revocation";
 import { LifecycleApprovalRecovery } from "@/components/LifecycleApprovalRecovery";
-import { lifecycleApproval, lifecycleCommandKey, type LifecycleApproval } from "@/lib/lifecycleCommand";
+import { lifecycleApproval, lifecycleCommandKey, reviewedCommandKey, type LifecycleApproval } from "@/lib/lifecycleCommand";
 import { useApiQuery } from "@/lib/query";
 import { KeyCompromiseEffects } from "./KeyCompromiseEffects";
 import { KeyCompromiseRecovery } from "./KeyCompromiseRecovery";
@@ -309,7 +309,7 @@ export function RevocationCenter({
       if (selected.kind === "identity" && review.kind === "compromise") {
         const plan = review.plan;
         const closedRequestId = approvalRestart?.fingerprint === plan.preview_fingerprint ? approvalRestart.requestId : undefined;
-        const key = `identity-compromise:${plan.preview_fingerprint}${closedRequestId ? `:${closedRequestId}` : ""}`;
+        const key = reviewedCommandKey("identity-compromise", plan.preview_fingerprint, closedRequestId);
         const result = await api.executeKeyCompromise(
           selected.identity.id,
           {

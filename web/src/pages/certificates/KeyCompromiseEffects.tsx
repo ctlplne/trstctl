@@ -7,6 +7,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type KeyCompromiseResult } from "@/lib/api";
 import { apiProblemContext } from "@/lib/apiProblem";
 import { isAccessDenied } from "@/lib/apiTransport";
+import { compromiseRetryKey } from "@/lib/lifecycleCommand";
 import { liveRefetchInterval } from "@/lib/query";
 
 const retryableHostStatuses = new Set(["containment_failed", "containment_unverified"]);
@@ -48,11 +49,11 @@ export function KeyCompromiseEffects({ identityID, requestKey, initial }: { iden
     },
   });
   const read = result.isError ? null : result.data;
-  const retryEffect = async (effect: "host" | "ca", bindingID: string | number) => {
+  const retryEffect = async (effect: "host" | "ca", jobID: number | undefined, attempts: number) => {
     setRetry({ effect, busy: true, notice: null, error: null });
     try {
       // One key per exact failed attempt: a double click replays the same retry.
-      await api.retryKeyCompromise(identityID, { request_key: requestKey, effect }, `identity-compromise-retry:${effect}:${requestKey}:${bindingID}`);
+      await api.retryKeyCompromise(identityID, { request_key: requestKey, effect }, compromiseRetryKey(effect, requestKey, jobID, attempts));
       setRetry({ effect: null, busy: false, notice: t("certificates.revocation.compromiseRetryQueued"), error: null });
       await result.refetch({ cancelRefetch: false });
     } catch (cause) {
@@ -93,7 +94,7 @@ export function KeyCompromiseEffects({ identityID, requestKey, initial }: { iden
                 className="mt-2"
                 loading={retry.busy && retry.effect === "ca"}
                 disabled={retry.busy}
-                onClick={() => void retryEffect("ca", `${read.revocation.id}:${read.revocation.attempts}`)}
+                onClick={() => void retryEffect("ca", read.revocation.id, read.revocation.attempts)}
               >
                 {t("certificates.revocation.compromiseRetryCA")}
               </Button>
@@ -128,7 +129,7 @@ export function KeyCompromiseEffects({ identityID, requestKey, initial }: { iden
                 className="mt-2"
                 loading={retry.busy && retry.effect === "host"}
                 disabled={retry.busy}
-                onClick={() => void retryEffect("host", `${read.containment.outbox_id ?? "none"}:${read.containment.attempts}`)}
+                onClick={() => void retryEffect("host", read.containment.outbox_id, read.containment.attempts)}
               >
                 {t("certificates.revocation.compromiseRetryHost")}
               </Button>

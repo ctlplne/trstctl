@@ -8,7 +8,20 @@ export type LifecycleApproval = { requestId: string; status: string };
 // therefore recovers the same command without storing authority in the browser.
 // A deliberate successor to a terminal request uses that request's immutable ID.
 export function lifecycleCommandKey(plan: IdentityTransitionPreview, closedRequestId?: string): string {
-  return `identity-transition:${plan.request_fingerprint}${closedRequestId ? `:${closedRequestId}` : ""}`;
+  return reviewedCommandKey("identity-transition", plan.request_fingerprint, closedRequestId);
+}
+
+// The API reserves colon-delimited keys for internal commands. Public
+// command keys must still be stable across retries and distinct when an
+// operator starts a new review after a terminal decision.
+export function reviewedCommandKey(command: "identity-transition" | "identity-compromise", fingerprint: string, closedRequestId?: string): string {
+  return `${command}-${encodeURIComponent(fingerprint)}${closedRequestId ? `-${encodeURIComponent(closedRequestId)}` : ""}`;
+}
+
+// Escape the original request only in the new header. The lookup and
+// retry body must retain the original key, including pre-upgrade keys.
+export function compromiseRetryKey(effect: "ca" | "host", requestKey: string, jobID: number | undefined, attempts: number): string {
+  return `identity-compromise-retry-${effect}-${encodeURIComponent(requestKey)}-${jobID ?? "none"}-${attempts}`;
 }
 
 export function lifecycleApproval(error: unknown): LifecycleApproval | null {

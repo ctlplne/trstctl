@@ -1165,7 +1165,9 @@ describe("lifecycle actions from the UI", () => {
     expect(apiMock.transitionIdentity).toHaveBeenCalledTimes(2);
     await user.click(within(dialog).getByRole("button", { name: /yes, revoke/i }));
     await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledTimes(3));
-    expect(apiMock.transitionIdentity.mock.calls[2]?.[4]).toBe(`${apiMock.transitionIdentity.mock.calls[0]?.[4]}:${requestId}`);
+    const reviewedKey = "identity-transition-sha256%3Aclosed-command%3Arevoked";
+    expect(apiMock.transitionIdentity.mock.calls[0]?.[4]).toBe(reviewedKey);
+    expect(apiMock.transitionIdentity.mock.calls[2]?.[4]).toBe(`${reviewedKey}-${requestId}`);
   });
 
   it("keeps an uncertain network retry bound and gives a changed reviewed reason a new command", async () => {

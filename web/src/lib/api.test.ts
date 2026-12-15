@@ -798,7 +798,7 @@ describe("exported API surface census", () => {
     );
     expect(selectedCalls.map(([url]) => url).sort()).toEqual(["/api/v1/identities/item%2Fid/transitions", "/api/v1/identities/item%2Fid/transitions/preview"]);
     const submission = selectedCalls.find(([url]) => String(url).endsWith("/transitions"))?.[1];
-    expect(new Headers(submission?.headers).get("Idempotency-Key")).toBe("identity-transition:reviewed");
+    expect(new Headers(submission?.headers).get("Idempotency-Key")).toBe("identity-transition-reviewed");
     expect(JSON.parse(String(submission?.body))).toMatchObject({
       expected_version: 4,
       preview_fingerprint: "reviewed",

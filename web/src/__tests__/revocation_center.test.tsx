@@ -156,6 +156,56 @@ describe("RevocationCenter", () => {
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
   });
 
+  it("retries only a failed CA job while keeping a legacy request key unchanged in the body", async () => {
+    const original = "incident:original%3A";
+    const failed = {
+      identity: { ...identities[0], status: "revoked" },
+      revocation: { id: 41, destination: "revocation.publish", status: "failed", attempts: 10, last_error: "CA unreachable" },
+      containment: {
+        id: "completed",
+        tenant_id: "tenant-a",
+        identity_id: identities[0].id,
+        outbox_id: 92,
+        destination: "endpoint.contain",
+        connector: "apache",
+        target: "payments-apache",
+        fingerprint: "b".repeat(64),
+        status: "contained",
+        attempts: 1,
+        created_at: "2026-10-06T00:00:00Z",
+        updated_at: "2026-10-06T00:01:00Z",
+      },
+    };
+    let current = failed;
+    apiMock.readKeyCompromise.mockReset().mockImplementation(async () => current);
+    apiMock.retryKeyCompromise.mockReset().mockImplementation(async () => {
+      current = { ...failed, revocation: { ...failed.revocation, status: "pending" } };
+      return current;
+    });
+    apiMock.executeKeyCompromise.mockReset();
+    const user = userEvent.setup();
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter identities={[]} distributions={[]} health={null} />
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByText("Resume a key-compromise response"));
+    await user.type(screen.getByLabelText("Compromised identity ID"), identities[0].id);
+    await user.type(screen.getByLabelText("Original incident request key"), original);
+    await user.click(screen.getByRole("button", { name: "Read both incident results" }));
+    await user.click(await screen.findByRole("button", { name: "Retry CA publication" }));
+    await waitFor(() =>
+      expect(apiMock.retryKeyCompromise).toHaveBeenCalledWith(
+        identities[0].id,
+        { request_key: original, effect: "ca" },
+        "identity-compromise-retry-ca-incident%3Aoriginal%253A-41-10",
+      ),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Retry queued on the same command.");
+    expect(apiMock.retryKeyCompromise).toHaveBeenCalledTimes(1);
+    expect(apiMock.executeKeyCompromise).not.toHaveBeenCalled();
+  });
+
   it("retries a failed host containment on the same retained command exactly once per attempt", async () => {
     const failed = {
       identity: { ...identities[0], status: "retired" },
@@ -206,7 +256,7 @@ describe("RevocationCenter", () => {
       expect(apiMock.retryKeyCompromise).toHaveBeenCalledWith(
         identities[0].id,
         { request_key: "incident-93", effect: "host" },
-        "identity-compromise-retry:host:incident-93:92:1",
+        "identity-compromise-retry-host-incident-93-92-1",
       ),
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Retry queued on the same command.");
@@ -351,7 +401,7 @@ describe("RevocationCenter", () => {
           expected_version: 7,
           preview_fingerprint: "reviewed-compromise-7",
         }),
-        "identity-compromise:reviewed-compromise-7",
+        "identity-compromise-reviewed-compromise-7",
       ),
     );
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
@@ -360,7 +410,7 @@ describe("RevocationCenter", () => {
       screen.getByText("Verify each serial in signed CRL or OCSP and use a fresh client to prove the host stopped serving the compromised leaf."),
     ).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Issuing CA revocation job" })).toHaveTextContent("CA job pending; trust may be unchanged.");
-    await waitFor(() => expect(apiMock.readKeyCompromise).toHaveBeenCalledWith(identities[0].id, "identity-compromise:reviewed-compromise-7"));
+    await waitFor(() => expect(apiMock.readKeyCompromise).toHaveBeenCalledWith(identities[0].id, "identity-compromise-reviewed-compromise-7"));
     expect(screen.getAllByText("Host stop queued — listener may still be serving").length).toBeGreaterThan(0);
   });
 
