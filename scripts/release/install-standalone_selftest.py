@@ -276,4 +276,46 @@ esac
         assert (files / "standalone-starts").read_text().splitlines() == ["started"]
         assert settings.read_bytes() == saved_settings
         (files / blocker).unlink()
+
+    # Docker can lose the public registry connection before the first image
+    # arrives. Retry the exact signed stack without creating new settings.
+    (files / "no-plugin").unlink()
+    docker.write_text("""#!/usr/bin/env bash
+set -eu
+case "$*" in
+  info|'compose version') exit 0 ;;
+  'compose up --help') echo '  --wait-timeout int' ;;
+  'compose --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300')
+    cmp .env "$ASSETS/saved-settings"
+    cmp compose.yaml "$ASSETS/trstctl-compose.yaml"
+    echo attempt >> "$ASSETS/attempts"
+    if [[ "$CASE" == recovered && $(wc -l < "$ASSETS/attempts") -eq 3 ]]; then exit 0; fi
+    echo "$MESSAGE" >&2
+    exit 1 ;;
+  *) exit 1 ;;
+esac
+""")
+    sleeper = tools / "sleep"
+    sleeper.write_text('#!/bin/sh\necho "$1" >> "$ASSETS/delays"\n')
+    sleeper.chmod(0o700)
+    (files / "saved-settings").write_bytes(saved_settings)
+    eof = ('Error response from daemon: Get "https://ghcr.io/v2/ctlplne/trstctl/manifests/sha256:abc": '
+           'Get "https://ghcr.io/token?scope=repository%3Actlplne%2Ftrstctl%3Apull": EOF')
+    for case, message, count in (
+        ("recovered", eof, 3), ("persistent", eof, 3),
+        ("denied", eof.replace("EOF", "denied"), 1),
+        ("tls", eof.replace("EOF", "x509: certificate signed by unknown authority"), 1),
+        ("other-host", eof.replace("ghcr.io", "ghcr.io.example.org"), 1),
+        ("health", "container trstctl is unhealthy", 1),
+        ("unrelated", "Error response from daemon: EOF", 1),
+    ):
+        for name in ("attempts", "delays"):
+            (files / name).write_text("")
+        env.update(CASE=case, MESSAGE=message)
+        result = subprocess.run(["bash", installer, "--compose", new], env=env, capture_output=True, text=True)
+        assert (result.returncode == 0) == (case == "recovered"), (case, result.stderr)
+        assert (files / "attempts").read_text().splitlines() == ["attempt"] * count, case
+        assert (files / "delays").read_text().splitlines() == ["2", "5"][:count-1], case
+        assert ("trstctl setup-link" in result.stdout) == (case == "recovered")
+        assert settings.read_bytes() == saved_settings and not list(interrupted.glob(".install.*"))
 print("Verified argument binding, repeat installs, interrupted upgrades, activation and Compose recovery")

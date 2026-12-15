@@ -67,3 +67,36 @@ def trial(failure):
 
 for scenario in (None, "corrupt", "stale", "missing", "denied"):
     trial(scenario)
+
+
+def registry_trial(message, recover, attempts):
+    pulls = []
+
+    def run(argv, **kwargs):
+        if argv[0] == "curl":
+            Path(argv[argv.index("--output") + 1]).write_bytes(data[argv[-1].rsplit("/", 1)[1]])
+            return
+        assert argv[:3] == ["docker", "pull", "--quiet"]
+        assert set(kwargs["env"]) <= {"HOME", "PATH", "DOCKER_CONFIG"}
+        pulls.append(argv[-1])
+        if not recover or len(pulls) < attempts:
+            raise subprocess.CalledProcessError(1, argv, stderr=message)
+
+    with patch("subprocess.run", side_effect=run), patch("time.sleep") as sleep, tempfile.TemporaryDirectory() as tmp:
+        try:
+            check(repo, tag, assets, Path(tmp))
+        except RuntimeError:
+            if recover:
+                raise
+        else:
+            assert recover, "persistent registry failure must fail publication"
+    assert pulls == [images[0]] * attempts + (images[1:] if recover else [])
+    assert [call.args[0] for call in sleep.call_args_list] == [2, 5][:attempts-1]
+
+
+eof = b'Error response from daemon: Get "https://ghcr.io/token?service=ghcr.io": EOF\n'
+registry_trial(eof, True, 3)
+registry_trial(eof, False, 3)
+for invalid in (b"denied", b"EOF", eof.replace(b"ghcr.io", b"unrelated.example"),
+                eof.replace(b"EOF", b"x509: unknown authority"), b"invalid checksum"):
+    registry_trial(invalid, False, 1)

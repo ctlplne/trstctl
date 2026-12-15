@@ -88,10 +88,19 @@ def verify(repo, tag, assets, work):
     ):
         raise ValueError("expected three distinct images pinned to this project's registry")
     for image in sorted(images):
-        try:
-            subprocess.run(["docker", "pull", "--quiet", image], env=env, check=True)
-        except subprocess.CalledProcessError as err:
-            raise RuntimeError(f"anonymous image pull failed for {image}") from err
+        for delay in (2, 5, 0):
+            try:
+                subprocess.run(["docker", "pull", "--quiet", image], env=env, check=True, stderr=subprocess.PIPE)
+                break
+            except subprocess.CalledProcessError as err:
+                # Retry only an interrupted GHCR read, never a denial or failed integrity check.
+                if not delay or not re.search(
+                    rb'(Get|Head) "https://ghcr[.]io/(token[?]|v2/)[^"]*": (unexpected )?EOF$',
+                    (err.stderr or b"").rstrip(),
+                ):
+                    raise RuntimeError(f"anonymous image pull failed for {image}") from err
+                print(f"Registry connection closed during pull. Retrying in {delay} seconds.", flush=True)
+                time.sleep(delay)
     print(f"{tag}: verified {len(assets)} public assets, four README archive links and three anonymous image pulls")
 
 

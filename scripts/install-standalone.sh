@@ -234,7 +234,22 @@ if [[ "$mode" == compose ]]; then
   (
     cd "$stack"
     unset COMPOSE_PROJECT_NAME TRSTCTL_EVAL_DB_PASSWORD
-    "${compose[@]}" --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300
+    # Docker may lose the connection while fetching an anonymous pull
+    # token or manifest. Keep the same verified project and settings.
+    # Only retry a registry read that ended early. Authentication, TLS,
+    # digest and service health failures must remain visible immediately.
+    for delay in 2 5 0; do
+      if "${compose[@]}" --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300 \
+        2>&1 | tee "$work/compose.log" >&2; then
+        break
+      fi
+      if [[ "$delay" == 0 ]] || ! tail -n 1 "$work/compose.log" |
+        grep -Eq '(Get|Head) "https://ghcr[.]io/(token[?]|v2/)[^"]*": (unexpected )?EOF$'; then
+        exit 1
+      fi
+      printf 'The registry connection closed during the download. Retrying in %s seconds.\n' "$delay" >&2
+      sleep "$delay"
+    done
   )
   # Existing settings survive an interrupted pull as well as a completed
   # installation. Only the operator knows whether setup finished.
