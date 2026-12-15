@@ -59,6 +59,7 @@ const (
 )
 
 type dodManagedKeyArtifacts struct {
+	signerNetwork    string
 	platform         string
 	licenseFile      string
 	licensePublicKey []byte
@@ -327,11 +328,27 @@ func dodBuildManagedKeyArtifacts(t *testing.T, platform string) dodManagedKeyArt
 		_ = exec.Command("docker", "network", "rm", network).Run()
 	})
 	t.Setenv("TRSTCTL_HSM_PROOF_NETWORK", network)
+	// Give the control plane and signer their own bridge, separate from
+	// both the emulator and the database. A port in the runner's network
+	// namespace says nothing about which ports Docker can bind on the host.
+	signerNetwork := ""
+	host, err := dodRuntimeDockerHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host == "host.docker.internal" {
+		runner := dodManagedKeyRuntimeContainer(t)
+		signerNetwork = network + "-signers"
+		dodRunCommand(t, "create private signer network", "docker", "network", "create", "--driver", "bridge", "--internal", signerNetwork)
+		t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", signerNetwork).Run() })
+		dodRunCommand(t, "attach proof runner to private signer network", "docker", "network", "connect", signerNetwork, runner)
+		t.Cleanup(func() { _ = exec.Command("docker", "network", "disconnect", "-f", signerNetwork, runner).Run() })
+	}
 	t.Setenv("TRSTCTL_HSM_PROOF_IMAGE", runtimeImage)
 	return dodManagedKeyArtifacts{
 		platform:    platform,
 		licenseFile: licenseFile, licensePublicKey: append([]byte(nil), publicKey...),
-		postgresDSN: dodManagedKeyPostgresDSN(t), eventStoreDir: dodManagedKeyEventStoreDir(t), repo: repo, network: network, runtimeImage: runtimeImage,
+		postgresDSN: dodManagedKeyPostgresDSN(t), eventStoreDir: dodManagedKeyEventStoreDir(t), repo: repo, network: network, signerNetwork: signerNetwork, runtimeImage: runtimeImage,
 	}
 }
 
@@ -838,13 +855,16 @@ func dodRunManagedKeyProvider(t *testing.T, artifacts dodManagedKeyArtifacts, en
 	control := proof.BuildShippedProcess(t, entryID, artifacts.licensePublicKey)
 	runtime := &dodManagedKeyRuntime{
 		t: t, entryID: entryID, provider: provider, external: external,
-		artifacts: artifacts, dir: t.TempDir(), signerPort: dodFreePort(t), serverPort: dodFreePort(t), control: control,
+		artifacts: artifacts, dir: t.TempDir(), serverPort: dodFreePort(t), control: control,
 	}
 	runtime.containerName = "trstctl-dod-hsm-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if artifacts.signerNetwork == "" {
+		runtime.signerPort = dodFreePort(t)
+	}
 	runtime.configure(endpoint)
-	runtime.startSigner()
 	t.Cleanup(runtime.close)
 	defer runtime.close()
+	runtime.startSigner()
 	if provider == config.ManagedKeyProviderTPM2 {
 		runtime.installTPMForeignOperationCollision()
 	}
@@ -1078,7 +1098,7 @@ func (r *dodManagedKeyRuntime) configure(endpoint string) {
 }
 
 func dodManagedKeyControlEnv(r *dodManagedKeyRuntime, providerEnv map[string]string) []string {
-	signerAddress := dodManagedKeySignerAddress(r.t, r.signerPort)
+	signerAddress, _ := r.signerRoute()
 	values := map[string]string{
 		"TRSTCTL_SERVER_ADDR":     "127.0.0.1:" + strconv.Itoa(r.serverPort),
 		"TRSTCTL_SERVER_TLS_MODE": "disabled", "TRSTCTL_DEV_ALLOW_PLAINTEXT": "true",
@@ -1446,6 +1466,17 @@ func TestDODManagedKeyTPMRestartRequiresSamePublicObject(t *testing.T) {
 	}
 }
 
+// signerRoute keeps the mTLS destination stable while Docker stops and
+// starts the same signer. Only a native process needs a published port.
+func (r *dodManagedKeyRuntime) signerRoute() (string, []string) {
+	r.t.Helper()
+	if r.artifacts.signerNetwork != "" {
+		return net.JoinHostPort(r.containerName, "9443"), nil
+	}
+	signerAddress := dodManagedKeySignerAddress(r.t, r.signerPort)
+	return signerAddress, []string{"-p", fmt.Sprintf("127.0.0.1:%d:9443", r.signerPort)}
+}
+
 func (r *dodManagedKeyRuntime) startSigner() {
 	r.t.Helper()
 	uid, gid := os.Getuid(), os.Getgid()
@@ -1462,8 +1493,9 @@ func (r *dodManagedKeyRuntime) startSigner() {
 		"--user", strconv.Itoa(uid) + ":" + strconv.Itoa(gid),
 		"--security-opt", "no-new-privileges", "--cap-drop", "ALL",
 		"--network", r.artifacts.network,
-		"-p", fmt.Sprintf("127.0.0.1:%d:9443", r.signerPort),
 	}
+	_, publish := r.signerRoute()
+	args = append(args, publish...)
 	// Docker Desktop supplies a special host.docker.internal proxy. Overriding it
 	// with Linux's host-gateway address points at the VM gateway instead of the
 	// macOS host and makes the signer unable to reach the proof substrate.
@@ -1485,6 +1517,9 @@ func (r *dodManagedKeyRuntime) startSigner() {
 		"--managed-keys-config", "/runtime/provider.json",
 	)
 	dodRunCommand(r.t, "start separate managed-key signer", "docker", args...)
+	if network := r.artifacts.signerNetwork; network != "" {
+		dodRunCommand(r.t, "attach signer to private control network", "docker", "network", "connect", network, r.containerName)
+	}
 	r.waitSigner()
 }
 
@@ -1640,7 +1675,7 @@ func (r *dodManagedKeyRuntime) restartSigner(key dodManagedKeyWire, before *dodT
 
 func (r *dodManagedKeyRuntime) waitSigner() {
 	r.t.Helper()
-	address := dodManagedKeySignerAddress(r.t, r.signerPort)
+	address, _ := r.signerRoute()
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		connection, err := net.DialTimeout("tcp", address, 250*time.Millisecond)
@@ -2718,5 +2753,25 @@ func TestDODManagedKeyControlEnvSharesEventHistoryWithProjectionStore(t *testing
 	}
 	if got := second["TRSTCTL_NATS_STORE_DIR"]; got != want {
 		t.Fatalf("second event history = %q, want shared projection spine %q", got, want)
+	}
+}
+
+func TestDODManagedKeySignerRouteOwnsEndpointAcrossRestart(t *testing.T) {
+	t.Setenv(dodRuntimeDockerHostEnv, "127.0.0.1")
+	r := &dodManagedKeyRuntime{t: t, containerName: "trstctl-dod-hsm-example", signerPort: 19443}
+	address, publish := r.signerRoute()
+	if address != "127.0.0.1:19443" || len(publish) != 2 || publish[0] != "-p" || publish[1] != "127.0.0.1:19443:9443" {
+		t.Fatalf("native signer route = %q %q", address, publish)
+	}
+
+	t.Setenv(dodRuntimeDockerHostEnv, "host.docker.internal")
+	r.artifacts.signerNetwork = "trstctl-dod-hsm-example-signers"
+	// The bridge runner cannot reserve a port on Docker's host. It must
+	// contact the same container name before and after the signer restarts.
+	for _, port := range []int{0, 41413, 65535} {
+		r.signerPort = port
+		if address, publish = r.signerRoute(); address != "trstctl-dod-hsm-example:9443" || len(publish) != 0 {
+			t.Fatalf("bridge signer route with host port %d = %q %q", port, address, publish)
+		}
 	}
 }

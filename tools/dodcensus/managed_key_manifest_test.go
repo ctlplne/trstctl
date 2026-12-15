@@ -477,6 +477,21 @@ func TestManagedKeyClosureRejectsRehashedControlEndpointBypasses(t *testing.T) {
 			replacement: `false`,
 		},
 		{
+			name:        "signer bridge loses isolation",
+			old:         `"create", "--driver", "bridge", "--internal", signerNetwork`,
+			replacement: `"create", "--driver", "bridge", signerNetwork`,
+		},
+		{
+			name:        "signer bridge publishes a host port",
+			old:         `return net.JoinHostPort(r.containerName, "9443"), nil`,
+			replacement: `return net.JoinHostPort(r.containerName, "9443"), []string{"-p", "9443:9443"}`,
+		},
+		{
+			name:        "native signer publishes on all interfaces",
+			old:         `fmt.Sprintf("127.0.0.1:%d:9443", r.signerPort)`,
+			replacement: `fmt.Sprintf("0.0.0.0:%d:9443", r.signerPort)`,
+		},
+		{
 			name:        "signer endpoint loses Docker routing seam",
 			old:         `signerAddress := dodManagedKeySignerAddress(r.t, r.signerPort)`,
 			replacement: `signerAddress := net.JoinHostPort("127.0.0.1", strconv.Itoa(r.signerPort))`,
