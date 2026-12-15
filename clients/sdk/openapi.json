@@ -26827,6 +26827,23 @@
         ],
         "type": "object"
       },
+      "DynamicLeaseHistory": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DynamicLeaseReceipt"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "DynamicLeasePreview": {
         "properties": {
           "blockers": {
@@ -26953,6 +26970,43 @@
           "verification_steps",
           "cli_argv",
           "secret_data_handling"
+        ],
+        "type": "object"
+      },
+      "DynamicLeaseReceipt": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revocation_status": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "role",
+          "state",
+          "requested_at",
+          "expires_at",
+          "revocation_status"
         ],
         "type": "object"
       },
@@ -115771,6 +115825,69 @@
       }
     },
     "/api/v1/secrets/leases": {
+      "get": {
+        "operationId": "listMyDynamicSecretLeases",
+        "parameters": [
+          {
+            "description": "maximum items per page (1-100, default 20)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "opaque pagination cursor from a prior page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DynamicLeaseHistory"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List my dynamic lease requests for currently visible providers, newest first, without credentials",
+        "x-trstctl-permission": "secrets:read"
+      },
       "post": {
         "operationId": "issueDynamicSecretLease",
         "parameters": [

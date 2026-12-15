@@ -5008,6 +5008,11 @@ export interface DynamicLease {
   state: string;
 }
 
+export interface DynamicLeaseHistory {
+  items: DynamicLeaseReceipt[];
+  next_cursor?: string;
+}
+
 export interface DynamicLeasePreview {
   blockers: string[];
   capability: "F65";
@@ -5032,6 +5037,16 @@ export interface DynamicLeasePreview {
   role: string;
   secret_data_handling: string;
   verification_steps: string[];
+}
+
+export interface DynamicLeaseReceipt {
+  expires_at: string;
+  id: string;
+  provider: string;
+  requested_at: string;
+  revocation_status: string;
+  role: string;
+  state: string;
 }
 
 export interface DynamicLeaseRenewRequest {

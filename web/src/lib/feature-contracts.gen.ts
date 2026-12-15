@@ -5905,6 +5905,7 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: listDynamicSecretProviders",
             "OpenAPI operationId: previewDynamicSecretLease",
             "OpenAPI operationId: issueDynamicSecretLease",
+            "OpenAPI operationId: listMyDynamicSecretLeases",
             "OpenAPI operationId: getDynamicSecretLease",
             "OpenAPI operationId: renewDynamicSecretLease",
             "OpenAPI operationId: revokeDynamicSecretLease",

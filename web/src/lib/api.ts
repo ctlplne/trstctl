@@ -332,6 +332,8 @@ import type {
   DriftRemediationDecisionRequest,
   DriftRemediationFinding,
   DynamicLease,
+  DynamicLeaseHistory,
+  DynamicLeaseReceipt,
   DynamicLeasePreview,
   DynamicLeaseRenewRequest,
   DynamicLeaseRequest,
@@ -1573,6 +1575,8 @@ export type {
   DriftRemediationDecisionRequest,
   DriftRemediationFinding,
   DynamicLease,
+  DynamicLeaseHistory,
+  DynamicLeaseReceipt,
   DynamicLeasePreview,
   DynamicLeaseRenewRequest,
   DynamicLeaseRequest,
@@ -3231,6 +3235,7 @@ export interface Api {
   dynamicSecretProviders(): Promise<DynamicSecretProviderCatalog>;
   previewDynamicLease(input: DynamicLeaseRequest): Promise<DynamicLeasePreview>;
   issueDynamicLease(input: DynamicLeaseRequest, idempotencyKey?: string): Promise<DynamicLease>;
+  myDynamicLeases(cursor?: string, signal?: AbortSignal): Promise<DynamicLeaseHistory>;
   getDynamicLease(leaseId: string, signal?: AbortSignal): Promise<DynamicLease>;
   renewDynamicLease(leaseId: string, input: DynamicLeaseRenewRequest): Promise<DynamicLease>;
   revokeDynamicLease(leaseId: string): Promise<DynamicLease>;
@@ -4590,6 +4595,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   dynamicSecretProviders: () => req<DynamicSecretProviderCatalog>("/api/v1/secrets/leases/providers"),
   previewDynamicLease: (input) => postRead<DynamicLeasePreview>("/api/v1/secrets/leases/preview", input),
   issueDynamicLease: (input, idempotencyKey) => mutate<DynamicLease>("POST", "/api/v1/secrets/leases", input, idempotencyKey),
+  myDynamicLeases: (cursor, signal) =>
+    req<DynamicLeaseHistory>(`/api/v1/secrets/leases?limit=10${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { signal }),
   getDynamicLease: (leaseId, signal) => req<DynamicLease>(`/api/v1/secrets/leases/${encodeURIComponent(leaseId)}`, { signal }),
   renewDynamicLease: (leaseId, input) => mutate<DynamicLease>("POST", `/api/v1/secrets/leases/${encodeURIComponent(leaseId)}/renew`, input),
   revokeDynamicLease: (leaseId) => mutate<DynamicLease>("POST", `/api/v1/secrets/leases/${encodeURIComponent(leaseId)}/revoke`),

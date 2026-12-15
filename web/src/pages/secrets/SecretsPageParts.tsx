@@ -696,7 +696,9 @@ export function DynamicLeaseMetadata({ lease }: { lease: DynamicLease }) {
         <dd>{lease.role}</dd>
       </div>
       <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.issued.0221e48751")}</dt>
+        <dt className="font-medium text-muted-foreground">
+          {lease.state === "pending" || lease.state === "failed" ? translateNow("secrets.history.requestTime") : translateNow("source.issued.0221e48751")}
+        </dt>
         <dd>{formatDate(lease.issued_at)}</dd>
       </div>
       {lease.requested_by ? (

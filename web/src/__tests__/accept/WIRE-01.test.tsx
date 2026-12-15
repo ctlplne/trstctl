@@ -78,7 +78,11 @@ describe("WIRE-01 Workloads dynamic lease wiring", () => {
     await user.type(screen.getByLabelText("TTL seconds"), "1200");
     await user.click(screen.getByRole("button", { name: "Issue lease" }));
 
-    expect(apiMock.issueDynamicLease).toHaveBeenCalledWith({ provider: "postgresql", role: "readonly-reporting", ttl_seconds: 1200 });
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(1);
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledWith(
+      { provider: "postgresql", role: "readonly-reporting", ttl_seconds: 1200 },
+      expect.stringMatching(/^([0-9a-f-]{36}|idem-[0-9]+-[0-9a-f]+)$/i),
+    );
 
     const row = await screen.findByRole("row", { name: /lease-1 postgresql readonly-reporting active/i });
     expect(within(row).getByRole("button", { name: "Revoke lease lease-1" })).toBeInTheDocument();

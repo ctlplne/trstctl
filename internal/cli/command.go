@@ -948,6 +948,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"secrets", "leases", "totp-seed"}, Method: "POST", Path: "/api/v1/secrets/leases/providers/{provider}/totp-seed", Body: bodyFile, Summary: "Replace a TOTP provider's seed with a newly enrolled one, proven by a current code from it"},
 	{Name: []string{"secrets", "leases", "preview"}, Method: "POST", Path: "/api/v1/secrets/leases/preview", Body: bodyFile, ReadOnly: true, Summary: "Review an exact effect-free dynamic-secret lease plan"},
 	{Name: []string{"secrets", "leases", "issue"}, Method: "POST", Path: "/api/v1/secrets/leases", Body: bodyFile, Summary: "Issue a dynamic secret lease"},
+	{Name: []string{"secrets", "leases", "list"}, Method: "GET", Path: "/api/v1/secrets/leases", Query: []string{"limit", "cursor"}, Summary: "Find my dynamic lease requests and revocation progress without revealing credentials"},
 	{Name: []string{"secrets", "leases", "get"}, Method: "GET", Path: "/api/v1/secrets/leases/{lease_id}", Summary: "Get dynamic secret lease metadata"},
 	{Name: []string{"secrets", "leases", "renew"}, Method: "POST", Path: "/api/v1/secrets/leases/{lease_id}/renew", Body: bodyFile, Summary: "Renew a dynamic secret lease"},
 	{Name: []string{"secrets", "leases", "revoke"}, Method: "POST", Path: "/api/v1/secrets/leases/{lease_id}/revoke", Summary: "Revoke a dynamic secret lease"},

@@ -17120,6 +17120,7 @@
                 "listDynamicSecretProviders",
                 "previewDynamicSecretLease",
                 "issueDynamicSecretLease",
+                "listMyDynamicSecretLeases",
                 "getDynamicSecretLease",
                 "renewDynamicSecretLease",
                 "revokeDynamicSecretLease",
@@ -17129,6 +17130,7 @@
                 "secrets leases providers",
                 "secrets leases preview",
                 "secrets leases issue",
+                "secrets leases list",
                 "secrets leases get",
                 "secrets leases renew",
                 "secrets leases revoke",
@@ -17185,7 +17187,7 @@
                 },
                 "api": {
                     "evidence": [
-                        "OpenAPI exposes listDynamicSecretProviders, previewDynamicSecretLease, issueDynamicSecretLease, getDynamicSecretLease, renewDynamicSecretLease, and revokeDynamicSecretLease with exact read/write permissions.",
+                        "OpenAPI exposes listDynamicSecretProviders, previewDynamicSecretLease, issueDynamicSecretLease, listMyDynamicSecretLeases, getDynamicSecretLease, renewDynamicSecretLease, and revokeDynamicSecretLease with exact read/write permissions.",
                         "The generated web and published TypeScript/Python/Java SDK contracts include the provider catalog, preview, request fingerprint, and lease types."
                     ],
                     "refs": [
@@ -17377,6 +17379,7 @@
                             "OpenAPI operationId: listDynamicSecretProviders",
                             "OpenAPI operationId: previewDynamicSecretLease",
                             "OpenAPI operationId: issueDynamicSecretLease",
+                            "OpenAPI operationId: listMyDynamicSecretLeases",
                             "OpenAPI operationId: getDynamicSecretLease",
                             "OpenAPI operationId: renewDynamicSecretLease",
                             "OpenAPI operationId: revokeDynamicSecretLease",

@@ -11122,6 +11122,52 @@ export const messages = {
     defaultMessage: "Retry provider removal",
     description: "Retry an exact failed dynamic-secret cleanup with a new audited command.",
   },
+  "secrets.history.requestTime": { defaultMessage: "Requested", description: "Original request time before any credential was issued." },
+  "secrets.history.unissued": { defaultMessage: "Awaiting confirmed issuance", description: "The provider has not confirmed creating this credential." },
+  "secrets.history.finished": {
+    defaultMessage: "Removal recorded. Load the lease to verify when and how access ended.",
+    description: "Direct the operator to detailed provider evidence.",
+  },
+  "secrets.history.title": { defaultMessage: "My lease requests", description: "Temporary credential request history and recovery." },
+  "secrets.history.help": {
+    defaultMessage:
+      "Find requests from this and earlier visits to providers you can still see. Inspect a request to check its status or revoke access. Passwords are shown only on the original request.",
+    description: "Temporary credential request history and recovery.",
+  },
+  "secrets.history.timeout": {
+    defaultMessage: "The reply was interrupted. Access might still be granted. Check your requests before starting another one.",
+    description: "Temporary credential request history and recovery.",
+  },
+  "secrets.history.saved": {
+    defaultMessage:
+      "Saved request {id} can still finish. Retry the exact request to receive its result, or inspect it to check status and revoke unwanted access.",
+    description: "Temporary credential request history and recovery.",
+  },
+  "secrets.history.inspect": { defaultMessage: "Inspect {id}", description: "Temporary credential request history and recovery." },
+  "secrets.history.empty": {
+    defaultMessage: "No requests found for this account on the providers you can currently see.",
+    description: "Temporary credential request history and recovery.",
+  },
+  "secrets.history.requested": { defaultMessage: "Requested {date}", description: "Temporary credential request history and recovery." },
+  "secrets.history.expires": { defaultMessage: "Expires {date}", description: "Temporary credential request history and recovery." },
+  "secrets.history.older": { defaultMessage: "Older requests", description: "Temporary credential request history and recovery." },
+  "secrets.history.latest": { defaultMessage: "Newest requests", description: "Temporary credential request history and recovery." },
+  "secrets.history.refresh": { defaultMessage: "Refresh requests", description: "Temporary credential request history and recovery." },
+  "secrets.history.forget": { defaultMessage: "Leave this request and start another", description: "Temporary credential request history and recovery." },
+  "secrets.history.pending": {
+    defaultMessage: "The provider is still processing this request",
+    description: "Temporary credential request history and recovery.",
+  },
+  "secrets.history.failed": {
+    defaultMessage: "The provider could not confirm this request",
+    description: "Temporary credential request history and recovery.",
+  },
+  "secrets.history.expired": { defaultMessage: "Lease time ended. Check provider removal.", description: "Temporary credential request history and recovery." },
+  "secrets.history.loadFailed": { defaultMessage: "Could not load your lease requests", description: "Temporary credential request history and recovery." },
+  "secrets.history.recovered": {
+    defaultMessage: "You opened a saved request. This view cannot show its password. Revoke unwanted access and check that removal finishes.",
+    description: "Temporary credential request history and recovery.",
+  },
   "secrets.dynamic.recoverExistingLease": {
     defaultMessage: "Need to inspect a lease from an earlier session?",
     description: "Points operators to durable lease lookup after browser restart.",

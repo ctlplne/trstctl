@@ -232,6 +232,19 @@ const (
 	LeaseRevoked LeaseState = "revoked"
 )
 
+// PendingLeaseError carries the lookup ID of a durable request whose
+// outcome was still unknown when the caller stopped waiting. It holds no
+// provider material and never represents a successful grant.
+type PendingLeaseError struct {
+	LeaseID string
+	Cause   error
+}
+
+func (*PendingLeaseError) Error() string {
+	return "dynsecret: lease request retained while awaiting provider"
+}
+func (e *PendingLeaseError) Unwrap() error { return e.Cause }
+
 var (
 	ErrUnknownProvider    = errors.New("dynsecret: unknown provider")
 	ErrLeaseNotFound      = errors.New("dynsecret: lease not found")

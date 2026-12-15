@@ -70,3 +70,18 @@ func TestDynamicLeaseContractDistinguishesRevocationFromProviderCompletion(t *te
 		}
 	}
 }
+
+func TestDynamicLeaseHistoryContract(t *testing.T) {
+	doc := fetchSpec(t)
+	op := doc["paths"].(map[string]any)["/api/v1/secrets/leases"].(map[string]any)["get"].(map[string]any)
+	if op["operationId"] != "listMyDynamicSecretLeases" || op["x-trstctl-permission"] != "secrets:read" {
+		t.Fatal("history must be a scoped read")
+	}
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	fields := schemas["DynamicLeaseReceipt"].(map[string]any)["properties"].(map[string]any)
+	for _, k := range []string{"id", "provider", "role", "state", "requested_at", "expires_at", "revocation_status"} {
+		if len(fields) != 7 || fields[k] == nil {
+			t.Fatal("history must contain only the seven receipt fields")
+		}
+	}
+}

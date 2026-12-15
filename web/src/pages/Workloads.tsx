@@ -22,6 +22,7 @@ import { KubernetesControllerState, kubernetesControllerBadgeValue } from "@/pag
 const KubernetesTrustRolloutsPanel = lazy(() => import("@/pages/workloads/KubernetesTrustRolloutsPanel"));
 import {
   api,
+  ApiError,
   type Agent,
   type Attestation,
   type AttestedSVID,
@@ -37,6 +38,9 @@ import {
   type WorkloadAttesterTrustSourceRotateRequest,
 } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { LeaseRequestHistory, pendingLeaseID } from "@/pages/secrets/LeaseRequestHistory";
+import { useLeaseDeadlines } from "@/pages/secrets/useLeaseDeadlines";
+import { newIdempotencyKey } from "@/lib/apiTransport";
 import { RevealPanel } from "@/pages/secrets/SecretsPageParts";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
@@ -153,8 +157,10 @@ export function Workloads() {
   const [provider, setProvider] = useState("postgresql");
   const [role, setRole] = useState("readonly-reporting");
   const [ttlSeconds, setTtlSeconds] = useState(1200);
+  const [interruptedLease, setInterruptedLease] = useState<{ key: string; id: string } | null>(null);
   const [leaseLookupID, setLeaseLookupID] = useState("");
   const [leases, setLeases] = useState<DynamicLease[]>([]);
+  const leaseNow = useLeaseDeadlines(leases);
   const [leaseCredential, setLeaseCredential] = useState<{ id: string; value: string; expiresAt: string } | null>(null);
   useEffect(() => {
     if (!leaseCredential) return;
@@ -294,14 +300,18 @@ export function Workloads() {
 
   async function issueLease(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy === "issue") return;
+    const key = interruptedLease?.key ?? newIdempotencyKey();
     setBusy("issue");
     setLeaseError(null);
     try {
-      const issued = await api.issueDynamicLease({ provider: provider.trim(), role: role.trim(), ttl_seconds: ttlSeconds });
+      const issued = await api.issueDynamicLease({ provider: provider.trim(), role: role.trim(), ttl_seconds: ttlSeconds }, key);
+      setInterruptedLease(null);
       upsertLease(issued);
       setLeaseCredential(issued.credential ? { id: issued.id, value: issued.credential, expiresAt: issued.expires_at } : null);
     } catch (err) {
-      setLeaseError(apiProblemMessage(err, "Could not issue lease"));
+      if (!(err instanceof ApiError) || err.status >= 500) setInterruptedLease({ key, id: pendingLeaseID(err) || interruptedLease?.id || "" });
+      setLeaseError(apiProblemMessage(err, t("secrets.dynamic.issueFailed")));
     } finally {
       setBusy(null);
     }
@@ -976,6 +986,18 @@ export function Workloads() {
               </li>
             </ol>
 
+            <LeaseRequestHistory
+              key={interruptedLease ? "interrupted" : "normal"}
+              interrupted={!!interruptedLease}
+              requestID={interruptedLease?.id}
+              disabled={busy !== null}
+              onInspect={(result) => {
+                upsertLease(result);
+                setLeaseLookupID(result.id);
+                setLeaseError(null);
+                if (interruptedLease?.id === result.id) setInterruptedLease(null);
+              }}
+            />
             <form aria-labelledby="lease-issue-heading" className="ui-panel grid gap-3 p-comfortable" onSubmit={issueLease}>
               <div>
                 <h3 id="lease-issue-heading" className="text-title font-semibold">
@@ -986,11 +1008,23 @@ export function Workloads() {
               <div className="grid gap-3 md:grid-cols-[1fr_1fr_10rem_auto]">
                 <label className="grid gap-1 text-sm font-medium">
                   {t("workloads.leases.provider")}
-                  <input className="ui-input" value={provider} onChange={(event) => setProvider(event.target.value)} required />
+                  <input
+                    className="ui-input"
+                    disabled={!!interruptedLease || busy === "issue"}
+                    value={provider}
+                    onChange={(event) => setProvider(event.target.value)}
+                    required
+                  />
                 </label>
                 <label className="grid gap-1 text-sm font-medium">
                   {t("workloads.leases.role")}
-                  <input className="ui-input" value={role} onChange={(event) => setRole(event.target.value)} required />
+                  <input
+                    className="ui-input"
+                    disabled={!!interruptedLease || busy === "issue"}
+                    value={role}
+                    onChange={(event) => setRole(event.target.value)}
+                    required
+                  />
                 </label>
                 <label className="grid gap-1 text-sm font-medium">
                   {t("workloads.leases.ttlSeconds")}
@@ -999,6 +1033,7 @@ export function Workloads() {
                     type="number"
                     min={60}
                     max={86400}
+                    disabled={!!interruptedLease || busy === "issue"}
                     value={ttlSeconds}
                     onChange={(event) => setTtlSeconds(Number(event.target.value))}
                     required
@@ -1006,9 +1041,22 @@ export function Workloads() {
                 </label>
                 <Button type="submit" className="self-end" disabled={busy === "issue"}>
                   {busy === "issue" ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
-                  {t("workloads.leases.issueButton")}
+                  {interruptedLease ? t("secrets.dynamic.retry") : t("workloads.leases.issueButton")}
                 </Button>
               </div>
+              {interruptedLease ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy === "issue"}
+                  onClick={() => {
+                    setInterruptedLease(null);
+                    setLeaseError(null);
+                  }}
+                >
+                  {t("secrets.history.forget")}
+                </Button>
+              ) : null}
             </form>
 
             <Card>
@@ -1079,7 +1127,7 @@ export function Workloads() {
                             </p>
                           ) : null}
                         </td>
-                        <td>{formatDate(lease.issued_at)}</td>
+                        <td>{lease.state === "pending" || lease.state === "failed" ? t("secrets.history.unissued") : formatDate(lease.issued_at)}</td>
                         <td>{formatDate(lease.expires_at)}</td>
                         <td>
                           <div className="flex flex-wrap gap-2">
@@ -1098,7 +1146,7 @@ export function Workloads() {
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={busy === `renew:${lease.id}` || lease.state === "revoked"}
+                              disabled={busy === `renew:${lease.id}` || lease.state !== "active" || !(Date.parse(lease.expires_at) > leaseNow)}
                               onClick={() => void renewLease(lease.id)}
                             >
                               <RefreshCw className={busy === `renew:${lease.id}` ? "h-4 w-4 animate-spin" : "h-4 w-4"} aria-hidden="true" />
@@ -1108,7 +1156,10 @@ export function Workloads() {
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={busy === `revoke:${lease.id}` || (lease.state === "revoked" && lease.revocation_status !== "failed")}
+                              disabled={
+                                busy === `revoke:${lease.id}` ||
+                                (lease.state !== "active" && !(lease.state === "revoked" && lease.revocation_status === "failed"))
+                              }
                               aria-label={
                                 lease.state === "revoked"
                                   ? t("workloads.leases.retryRemovalAria", { id: lease.id })

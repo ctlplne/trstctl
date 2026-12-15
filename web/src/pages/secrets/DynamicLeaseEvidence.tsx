@@ -63,29 +63,35 @@ export function DynamicLeaseEvidence({
       : "secrets.dynamic.providerRevokePending";
   const status = error
     ? t("secrets.dynamic.statusUnavailable")
-    : complete
-      ? t(completed())
-      : lease.revocation_status === "failed"
-        ? t("secrets.dynamic.providerRevokeFailed")
-        : lease.revocation_status === "pending"
-          ? t(pending)
-          : active
-            ? t("secrets.dynamic.issuedTitle")
-            : t("secrets.dynamic.providerRemovalUnconfirmed");
+    : lease.state === "pending"
+      ? t("secrets.history.pending")
+      : lease.state === "failed"
+        ? t("secrets.history.failed")
+        : complete
+          ? t(completed())
+          : lease.revocation_status === "failed"
+            ? t("secrets.dynamic.providerRevokeFailed")
+            : lease.revocation_status === "pending"
+              ? t(pending)
+              : active
+                ? t("secrets.dynamic.issuedTitle")
+                : t("secrets.dynamic.providerRemovalUnconfirmed");
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="status">
           <h3 className="font-semibold">{status}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t(
-              awsSession
-                ? lease.role_chaining
-                  ? "secrets.dynamic.awsChainingRevocationTiming"
-                  : "secrets.dynamic.awsRevocationTiming"
-                : "secrets.dynamic.revocationTiming",
-            )}
-          </p>
+          {lease.state !== "pending" && lease.state !== "failed" ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t(
+                awsSession
+                  ? lease.role_chaining
+                    ? "secrets.dynamic.awsChainingRevocationTiming"
+                    : "secrets.dynamic.awsRevocationTiming"
+                  : "secrets.dynamic.revocationTiming",
+              )}
+            </p>
+          ) : null}
         </div>
         <Button type="button" variant="outline" onClick={refresh}>
           {t("secrets.dynamic.refreshStatus")}

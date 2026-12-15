@@ -25,6 +25,7 @@ const { apiMock } = vi.hoisted(() => ({
     workloadAttesterTrustSources: vi.fn(),
     revokeWorkloadAttesterTrustSource: vi.fn(),
     updateWorkloadAttesterTrustSource: vi.fn(),
+    myDynamicLeases: vi.fn(),
     issueDynamicLease: vi.fn(),
     renewDynamicLease: vi.fn(),
     revokeDynamicLease: vi.fn(),
@@ -339,7 +340,7 @@ describe("workload identity disclosure surface", () => {
     await user.type(screen.getByLabelText("Role"), "reader");
     await user.click(screen.getByRole("button", { name: "Issue lease" }));
     expect(await screen.findByText("first-token")).toBeInTheDocument();
-    expect(apiMock.issueDynamicLease).toHaveBeenCalledWith({ provider: "kubernetes", role: "reader", ttl_seconds: 1200 });
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledWith({ provider: "kubernetes", role: "reader", ttl_seconds: 1200 }, expect.stringMatching(/.+/));
 
     await user.click(screen.getByRole("button", { name: "Renew 5m" }));
     expect(await screen.findByText("replacement-token")).toBeInTheDocument();
@@ -348,6 +349,33 @@ describe("workload identity disclosure surface", () => {
     expect(screen.getByText("Reveal-once credential for lease-new")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("replacement-token")).not.toBeInTheDocument();
+  });
+
+  it("reuses one issue key after a lost reply and can find the original lease without a local ID", async () => {
+    const user = userEvent.setup();
+    const item = {
+      id: "lease-recovered",
+      provider: "postgresql",
+      role: "readonly-reporting",
+      requested_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 60000).toISOString(),
+      revocation_status: "none",
+      state: "active",
+    };
+    apiMock.myDynamicLeases.mockResolvedValue({ items: [item] });
+    apiMock.getDynamicLease.mockResolvedValue({ ...item, issued_at: item.requested_at });
+    apiMock.issueDynamicLease.mockRejectedValue(new TypeError("Failed to fetch"));
+    renderWorkloads();
+    await user.click(screen.getByText("Dynamic secret leases"));
+    await user.click(screen.getByRole("button", { name: "Issue lease" }));
+    await user.click(await screen.findByRole("button", { name: "Retry the exact request" }));
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(2);
+    expect(apiMock.issueDynamicLease.mock.calls[0][1]).toMatch(/.+/);
+    expect(apiMock.issueDynamicLease.mock.calls[1]).toEqual(apiMock.issueDynamicLease.mock.calls[0]);
+    await user.click(await screen.findByRole("button", { name: "Inspect lease-recovered" }));
+    expect(await screen.findByRole("button", { name: "Refresh lease lease-recovered" })).toBeInTheDocument();
+    expect(apiMock.getDynamicLease).toHaveBeenCalledWith("lease-recovered");
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(2);
   });
 
   it("loads a failed lease after restart and retries only its provider removal", async () => {

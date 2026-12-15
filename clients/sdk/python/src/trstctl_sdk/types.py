@@ -6958,6 +6958,15 @@ DynamicLease = TypedDict(
     total=False,
 )
 
+DynamicLeaseHistory = TypedDict(
+    'DynamicLeaseHistory',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
 DynamicLeasePreview = TypedDict(
     'DynamicLeasePreview',
     {
@@ -6984,6 +6993,20 @@ DynamicLeasePreview = TypedDict(
         'role': str,
         'secret_data_handling': str,
         'verification_steps': list[str],
+    },
+    total=False,
+)
+
+DynamicLeaseReceipt = TypedDict(
+    'DynamicLeaseReceipt',
+    {
+        'expires_at': str,
+        'id': str,
+        'provider': str,
+        'requested_at': str,
+        'revocation_status': str,
+        'role': str,
+        'state': str,
     },
     total=False,
 )

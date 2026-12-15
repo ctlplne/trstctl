@@ -468,7 +468,12 @@ func toDynamicLeaseResponse(l dynsecret.Lease, credential []byte) dynamicLeaseRe
 }
 
 func dynamicLeaseError(err error) error {
+	var pending *dynsecret.PendingLeaseError
 	switch {
+	case errors.As(err, &pending) && pending.LeaseID != "":
+		problem := errStatus(http.StatusGatewayTimeout, "The lease request is saved and can still complete. Check the lease ID for status or retry with the same Idempotency-Key. Revoke the lease if it becomes active and is no longer needed.")
+		problem.ext = map[string]any{"code": "lease_request_pending", "lease_id": pending.LeaseID}
+		return problem
 	case errors.Is(err, dynsecret.ErrUnknownProvider):
 		return errStatusFrom(http.StatusUnprocessableEntity, err)
 	case errors.Is(err, dynsecret.ErrLeaseNotFound):
@@ -492,7 +497,7 @@ func dynamicLeaseError(err error) error {
 	case errors.Is(err, store.ErrIdempotencyConflict):
 		return errStatus(http.StatusConflict, "Idempotency-Key was already used for a different dynamic secret request")
 	case errors.Is(err, context.DeadlineExceeded):
-		return errStatus(http.StatusGatewayTimeout, "dynamic secret issuance is still pending; retry with the same Idempotency-Key")
+		return errStatus(http.StatusGatewayTimeout, "The lease operation timed out. Check its status and retry with the same Idempotency-Key.")
 	default:
 		return err
 	}

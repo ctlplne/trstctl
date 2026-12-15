@@ -851,6 +851,26 @@ SCRAM-SHA-256 verifier for both create and rotate; a target configured with
 `log_statement=all` can record that verifier but not the lease password or its
 bytea encoding. Workload PostgreSQL clients must support SCRAM-SHA-256.
 
+If the page closes or a request times out, the database may still grant access.
+Open **My lease requests** under Temporary backend credentials or Dynamic secret
+leases. Find the provider, role and request time, then load the lease. A pending
+request can still finish. If you no longer need the access, revoke it once active
+and check that provider removal finishes. Leaving the form does not cancel the
+request. The history never displays a password.
+
+The original form can retry the exact request with the same `Idempotency-Key`.
+After leaving the form, use the history to inspect the result. Starting a
+different request may create a second grant. If the server accepted your request
+but timed out waiting for delivery, HTTP 504 includes `code=lease_request_pending`
+and `lease_id`. A proxy may discard the entire reply. A missing ID or an empty
+page does not prove cancellation. Refresh before deciding what to do next.
+
+- `trstctl secrets leases list --limit 10` calls `GET /api/v1/secrets/leases`
+  with `secrets:read`. It lists your own requests for currently visible providers
+  in this tenant, newest first. The page size defaults to 20 and accepts 1 to 100.
+  Pass `next_cursor` as `--cursor` to continue. Requests with no recorded requester
+  or with a disconnected provider cannot be found here. Ask an administrator to
+  check them. Use `trstctl secrets leases get LEASE_ID` to inspect a result.
 - `GET /api/v1/secrets/leases/providers` returns fifty-six safe setup recipes (including the
   `aws-iam` compatibility name for `aws-sts`, and `auth0`, `unix`, `windows`, `iosxe`,
   `junos`, `eos`, `fortigate`, `bigip`, `redfish`, `esxi`, `vcenter-sso`, `okta-user`,

@@ -499,8 +499,8 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["cbom sync-ticket"] || !out["cbom ticket-sync"] {
 		t.Fatal("missing ticket synchronization or receipt command")
 	}
-	if len(out) != 954 {
-		t.Fatalf("CLI commands = %d, want 954", len(out))
+	if len(out) != 955 {
+		t.Fatalf("CLI commands = %d, want 955", len(out))
 	}
 	return out
 }

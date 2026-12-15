@@ -205,7 +205,12 @@ func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, r
 	// the terminal issue outcome, including when the validity window elapsed.
 	// The request never calls Dispatch or a provider itself (AN-6/AN-7).
 	l.wake()
-	return l.waitForIssued(ctx, leaseID)
+	lease, material, waitErr := l.waitForIssued(ctx, leaseID)
+	if errors.Is(waitErr, context.DeadlineExceeded) {
+		// Only this path knows the request has been durably accepted.
+		return dynsecret.Lease{}, nil, &dynsecret.PendingLeaseError{LeaseID: leaseID, Cause: waitErr}
+	}
+	return lease, material, waitErr
 }
 
 func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, leaseID string) (result dynsecret.Lease, material []byte, resultErr error) {

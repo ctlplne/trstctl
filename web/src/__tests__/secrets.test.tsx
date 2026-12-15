@@ -40,6 +40,7 @@ const { apiMock } = vi.hoisted(() => ({
     verifyEphemeralAPIKey: vi.fn(),
     dynamicSecretProviders: vi.fn(),
     previewDynamicLease: vi.fn(),
+    myDynamicLeases: vi.fn(),
     issueDynamicLease: vi.fn(),
     getDynamicLease: vi.fn(),
     renewDynamicLease: vi.fn(),
@@ -2387,6 +2388,47 @@ describe("secrets surface", () => {
     expect(storageSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("finds a late grant after a new login without replaying the password and revokes that exact grant", async () => {
+    const user = userEvent.setup();
+    apiMock.myDynamicLeases.mockResolvedValue({
+      items: [
+        {
+          id: "lease-postgres-1",
+          provider: "payments-db",
+          role: "readonly-reporting",
+          requested_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 1200000).toISOString(),
+          state: "active",
+          revocation_status: "none",
+        },
+      ],
+    });
+    apiMock.issueDynamicLease.mockRejectedValueOnce(
+      new ApiError(504, JSON.stringify({ code: "lease_request_pending", lease_id: "lease-postgres-1", detail: "Request saved" })),
+    );
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
+    await user.selectOptions(await screen.findByLabelText("Connected provider"), "payments-db");
+    await user.clear(screen.getByLabelText("Lifetime in seconds"));
+    await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
+    await user.click(screen.getByRole("button", { name: "Review without creating" }));
+    await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
+    expect(await screen.findByText(/Saved request lease-postgres-1/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry the exact request" })).toBeEnabled();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+    cleanup();
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
+    await user.click(await screen.findByRole("button", { name: "My lease requests" }));
+    await user.click(await screen.findByRole("button", { name: "Inspect lease-postgres-1" }));
+    await user.click(await screen.findByRole("button", { name: "Revoke lease" }));
+    expect(await screen.findByText("Revocation queued; provider removal pending")).toBeInTheDocument();
+    expect(apiMock.revokeDynamicLease).toHaveBeenCalledWith("lease-postgres-1");
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("postgres://lease-secret")).not.toBeInTheDocument();
   });
 
   it("reopens a third-party scan by URL after a fresh mount and shows only redacted finding fields", async () => {

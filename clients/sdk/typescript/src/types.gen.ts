@@ -10534,7 +10534,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List my dynamic lease requests for currently visible providers, newest first, without credentials */
+        get: operations["listMyDynamicSecretLeases"];
         put?: never;
         /** Issue a dynamic secret lease */
         post: operations["issueDynamicSecretLease"];
@@ -20285,6 +20286,10 @@ export interface components {
             role_chaining?: boolean;
             state: string;
         };
+        DynamicLeaseHistory: {
+            items: components["schemas"]["DynamicLeaseReceipt"][];
+            next_cursor?: string;
+        };
         DynamicLeasePreview: {
             blockers: string[];
             /** @enum {string} */
@@ -20311,6 +20316,17 @@ export interface components {
             role: string;
             secret_data_handling: string;
             verification_steps: string[];
+        };
+        DynamicLeaseReceipt: {
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            provider: string;
+            /** Format: date-time */
+            requested_at: string;
+            revocation_status: string;
+            role: string;
+            state: string;
         };
         DynamicLeaseRenewRequest: {
             extend_seconds: number;
@@ -62972,6 +62988,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KubernetesSecretOperator"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMyDynamicSecretLeases: {
+        parameters: {
+            query?: {
+                /** @description maximum items per page (1-100, default 20) */
+                limit?: number;
+                /** @description opaque pagination cursor from a prior page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DynamicLeaseHistory"];
                 };
             };
             /** @description client error */

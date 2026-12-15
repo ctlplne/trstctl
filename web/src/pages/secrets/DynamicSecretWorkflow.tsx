@@ -17,6 +17,7 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 import { useCapabilities, useCapabilityAction } from "@/lib/capabilities";
 import { useApiQuery } from "@/lib/query";
 import { formatCommandArgv, leaseMetadataOnly } from "./SecretsPageParts";
+import { LeaseRequestHistory, pendingLeaseID } from "./LeaseRequestHistory";
 import { DynamicLeaseEvidence } from "./DynamicLeaseEvidence";
 import { TOTPSeedReplacePanel } from "./TOTPSeedReplacePanel";
 import { useDynamicLeaseMetadata } from "./useDynamicLeaseMetadata";
@@ -72,6 +73,7 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
   const [issueBusy, setIssueBusy] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState<"renew" | "revoke" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingID, setPendingID] = useState("");
   const [retryable, setRetryable] = useState(false);
   const [issueKey, setIssueKey] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<DynamicLease | null>(null);
@@ -203,6 +205,7 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
         setStep(0);
         setError(t("secrets.dynamic.reviewStale"));
       } else {
+        setPendingID(pendingLeaseID(failure) || (retryable ? pendingID : ""));
         setRetryable(!(failure instanceof ApiError) || failure.status >= 500);
         setError(apiProblemMessage(failure, t("secrets.dynamic.issueFailed")));
       }
@@ -302,7 +305,7 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
       id: "verify",
       label: t("secrets.dynamic.verifyStep"),
       description: t("secrets.dynamic.verifyStepHelp"),
-      progressState: lease?.state === "revoked" ? ("done" as const) : ("pending" as const),
+      progressState: lease?.revocation_status === "completed" && lease.revocation_completed_at && !metadata.error ? ("done" as const) : ("pending" as const),
     },
   ];
 
@@ -315,6 +318,17 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("secrets.dynamic.answer")}</p>
       </div>
 
+      <LeaseRequestHistory
+        key={retryable ? "interrupted" : "normal"}
+        interrupted={retryable}
+        requestID={pendingID}
+        disabled={reviewBusy || issueBusy || lifecycleBusy !== null}
+        onInspect={(result) => {
+          invalidateReview();
+          setReceipt(result);
+          setStep(2);
+        }}
+      />
       {configured.length === 0 ? (
         <UnavailableState title={t("secrets.dynamic.setupNeeded")}>
           <ul className="list-disc space-y-1 ps-5">
@@ -337,7 +351,7 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
         nextDisabled={!configureReady || reviewBusy || configured.length === 0}
         nextLabel={reviewBusy ? t("secrets.dynamic.reviewing") : t("secrets.dynamic.reviewAction")}
         onNext={step === 0 ? () => void handleSubmit(reviewPlan)() : undefined}
-        onPrevious={step > 0 ? () => setStep(step - 1) : undefined}
+        onPrevious={step > 0 && !issueBusy && !retryable && review ? () => setStep(step - 1) : undefined}
         progressLabel={t("secrets.dynamic.progress")}
       >
         {step === 0 ? (
@@ -503,6 +517,7 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
 
         {step === 2 && lease ? (
           <div className="grid gap-4">
+            {!review ? <p role="status">{t("secrets.history.recovered")}</p> : null}
             <DynamicLeaseEvidence
               lease={lease}
               active={metadata.active}
@@ -573,7 +588,7 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
       {error ? <ErrorState title={t("secrets.dynamic.needsAttention")}>{error}</ErrorState> : null}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" onClick={startAgain} disabled={reviewBusy || issueBusy || lifecycleBusy !== null}>
-          {step === 2 ? t("secrets.dynamic.startAgain") : t("secrets.dynamic.cancel")}
+          {retryable ? t("secrets.history.forget") : step === 2 ? t("secrets.dynamic.startAgain") : t("secrets.dynamic.cancel")}
         </Button>
         {step === 1 && currentReview ? (
           <Button
