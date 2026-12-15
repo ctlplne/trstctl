@@ -39,7 +39,7 @@ import (
 // PackFormat names the evidence pack's schema.
 const PackFormat = "trstctl.evaluation-pack/v1"
 
-// maxOwnerPages bounds the owner search before the journey creates its own.
+// maxOwnerPages bounds the search for a unique owner name.
 const maxOwnerPages = 50
 
 // Status is one step's outcome.
@@ -439,45 +439,61 @@ func (j *journey) discover(ctx context.Context, s *Step) error {
 	return fmt.Errorf("the scan of %s recorded no served certificate", endpoint)
 }
 
-// own finds or creates the owner the issued identity will have.
+// own selects a current, reviewed record. Creating or attesting an owner is
+// a separate human decision. Check every page to avoid silently choosing a
+// different team when two records share a name.
 func (j *journey) own(ctx context.Context, s *Step) error {
+	type owner struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Complete bool   `json:"ownership_complete"`
+		Current  bool   `json:"ownership_current"`
+	}
+	var match owner
 	cursor := ""
-	for page := 0; page < maxOwnerPages && j.ownerID == ""; page++ {
+	for page := 0; page < maxOwnerPages; page++ {
 		var owners struct {
-			Items []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"items"`
-			NextCursor string `json:"next_cursor"`
+			Items      []owner `json:"items"`
+			NextCursor string  `json:"next_cursor"`
 		}
 		if err := j.api.get(ctx, "/api/v1/owners?limit=100&cursor="+url.QueryEscape(cursor), &owners); err != nil {
 			return err
 		}
 		for _, o := range owners.Items {
-			if o.Name == j.opts.Owner {
-				j.ownerID = o.ID
+			if o.Name != j.opts.Owner {
+				continue
 			}
+			if o.ID == "" {
+				return fmt.Errorf("owner %q has no ID", o.Name)
+			}
+			if match.ID != "" {
+				return fmt.Errorf("there are multiple records for owner %q. Select a unique name with --owner", o.Name)
+			}
+			match = o
 		}
 		if cursor = owners.NextCursor; cursor == "" {
 			break
 		}
 	}
-	created := false
-	if j.ownerID == "" {
-		var owner struct {
-			ID string `json:"id"`
-		}
-		if err := j.api.post(ctx, "/api/v1/owners", map[string]any{"kind": "team", "name": j.opts.Owner}, j.key("owner"), &owner); err != nil {
-			return err
-		}
-		j.ownerID, created = owner.ID, true
+	if cursor != "" {
+		return fmt.Errorf("could not confirm a unique owner within %d pages", maxOwnerPages)
 	}
+	if match.ID == "" {
+		return fmt.Errorf("owner %q was not found. Use --owner with a reviewed name or run trstctl-cli owners create with application_id and environment, then review and attest the owner", j.opts.Owner)
+	}
+	s.Evidence["owner_id"] = match.ID
+	if j.ownerID != "" && j.ownerID != match.ID {
+		return fmt.Errorf("owner %q changed during the evaluation. Review the new owner before starting a new run", match.Name)
+	}
+	if !match.Complete {
+		return fmt.Errorf("owner %q (%s) is incomplete. Review application_id and environment in Ownership, then attest the corrected record", match.Name, match.ID)
+	}
+	if !match.Current {
+		return fmt.Errorf("owner %q needs current attestation. Review trstctl-cli owners get %s and, if correct, run trstctl-cli owners attest %s", match.Name, match.ID, match.ID)
+	}
+	j.ownerID = match.ID
 	s.Basis = BasisRecorded
-	s.Evidence["owner_id"] = j.ownerID
-	s.Detail = fmt.Sprintf("Owner %s (%s) owns the identity issued for %s.", j.opts.Owner, j.ownerID, j.pack.Target.Name)
-	if created {
-		s.Detail = fmt.Sprintf("Owner %s was created (%s) to own the identity issued for %s.", j.opts.Owner, j.ownerID, j.pack.Target.Name)
-	}
+	s.Detail = fmt.Sprintf("Selected owner %q (%s) for %s. The control plane reports a complete record and current attestation.", match.Name, match.ID, j.pack.Target.Name)
 	return nil
 }
 

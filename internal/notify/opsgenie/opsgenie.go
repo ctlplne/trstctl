@@ -148,6 +148,7 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 		return fmt.Errorf("opsgenie: derive alert alias: %w", err)
 	}
 	body, err := json.Marshal(createAlertRequest{
+		Details:     alert.ContainmentReferences(),
 		Message:     truncateUTF8(notify.FormatMessage(alert), 130),
 		Alias:       alias,
 		Description: truncateUTF8(alert.Detail, 15000),
@@ -281,12 +282,13 @@ var errRedacted = errors.New("request to opsgenie endpoint failed (details withh
 // createAlertRequest is the OpsGenie Alert API create-alert body. The API key is not part
 // of the body — it rides the Authorization header — so it never appears here (AN-8).
 type createAlertRequest struct {
-	Message     string `json:"message"`
-	Alias       string `json:"alias"`
-	Description string `json:"description,omitempty"`
-	Source      string `json:"source"`
-	Entity      string `json:"entity,omitempty"`
-	Priority    string `json:"priority"`
+	Details     *notify.ContainmentReferences `json:"details,omitempty"`
+	Message     string                        `json:"message"`
+	Alias       string                        `json:"alias"`
+	Description string                        `json:"description,omitempty"`
+	Source      string                        `json:"source"`
+	Entity      string                        `json:"entity,omitempty"`
+	Priority    string                        `json:"priority"`
 }
 
 // apiError is a redacted non-2xx OpsGenie response.

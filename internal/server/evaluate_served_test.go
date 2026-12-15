@@ -38,6 +38,7 @@ func TestServedEvaluationJourneyA188(t *testing.T) {
 	auditKey := testAuditSigningKey(t)
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{"connector.deploy", agentJobKindEndpointRenew},
 		func(d *Deps) {
+			d.OwnershipAttestationCadence = store.DefaultOwnershipAttestationCadence
 			d.AuditSigningKey = auditKey
 			d.CBOMPrivateEgressCIDRs = []string{"127.0.0.1/32"} // the lab listener is loopback
 		})
@@ -141,6 +142,7 @@ func TestServedEvaluationJourneyA188(t *testing.T) {
 	t.Cleanup(func() { stopPump(); pumping.Wait() })
 
 	token := seedScopedTokenSubject(t, h.store, h.tenant, "design-partner", "*")
+	prepareEvaluationOwner(t, h, token)
 	options := evaluate.Options{Server: h.ts.URL, Token: token, HTTPClient: h.ts.Client(), DeploymentTarget: target.ID,
 		Timeout: 45 * time.Second, PollInterval: 100 * time.Millisecond,
 		PrivateEgressCIDRs: []string{"127.0.0.1/32"}}
@@ -227,5 +229,26 @@ func TestServedEvaluationJourneyA188(t *testing.T) {
 		outcome[evaluate.StepAuditExport] != evaluate.StatusSkipped || failed.AuditExport != nil ||
 		failed.Summary.Failed != 1 || failed.Summary.Skipped != 7 {
 		t.Fatalf("unreachable endpoint = %+v", failed)
+	}
+}
+
+// Use the same policy and operator endpoints as a fresh installation. The
+// evaluation itself has no authority to attest on the operator's behalf.
+func prepareEvaluationOwner(t *testing.T, h *roleHarness, token string) {
+	t.Helper()
+	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/owners", token, "evaluation-team", map[string]string{
+		"name": "design-partner-evaluation", "kind": "team", "application_id": "evaluation", "environment": "lab",
+	})
+	var owner struct {
+		ID      string `json:"id"`
+		Current bool   `json:"ownership_current"`
+	}
+	if code != http.StatusCreated || json.Unmarshal(body, &owner) != nil || owner.ID == "" || owner.Current {
+		t.Fatalf("expected a new team awaiting attestation, status %d", code)
+	}
+	id := owner.ID
+	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/owners/"+id+"/attest", token, "evaluation-team-attest", map[string]string{})
+	if code != http.StatusOK || json.Unmarshal(body, &owner) != nil || owner.ID != id || !owner.Current {
+		t.Fatalf("expected the selected team to be attested, status %d", code)
 	}
 }

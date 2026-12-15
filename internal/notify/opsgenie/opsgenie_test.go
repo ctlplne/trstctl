@@ -268,6 +268,7 @@ type fakeOG struct {
 
 	mu          sync.Mutex
 	calls       int
+	lastDetails map[string]string
 	lastMessage string
 	lastDesc    string
 }
@@ -316,11 +317,12 @@ func (s *fakeOG) handle(w http.ResponseWriter, r *http.Request) {
 
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	var req struct {
-		Message     string `json:"message"`
-		Alias       string `json:"alias"`
-		Description string `json:"description"`
-		Source      string `json:"source"`
-		Priority    string `json:"priority"`
+		Message     string            `json:"message"`
+		Details     map[string]string `json:"details"`
+		Alias       string            `json:"alias"`
+		Description string            `json:"description"`
+		Source      string            `json:"source"`
+		Priority    string            `json:"priority"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		s.fail(w, http.StatusBadRequest, "malformed alert")
@@ -335,6 +337,7 @@ func (s *fakeOG) handle(w http.ResponseWriter, r *http.Request) {
 	s.calls++
 	s.lastMessage = req.Message
 	s.lastDesc = req.Description
+	s.lastDetails = req.Details
 	s.mu.Unlock()
 
 	// OpsGenie returns 202 Accepted with a request-status envelope.
@@ -355,4 +358,40 @@ func (s *fakeOG) fail(w http.ResponseWriter, status int, msg string) {
 		"message": msg,
 		"took":    0.0,
 	})
+}
+
+func TestContainmentAlertReferencesAtReceiver(t *testing.T) {
+	srv := newFakeOG(testKey)
+	defer srv.Close()
+	c := newChannel(t, srv, testKey)
+	alert := notify.Alert{
+		Kind: notify.KindEndpointContainmentFailed, Severity: notify.AlertSeverityCritical,
+		Subject: "edge.example", IdentityID: "identity-100", DeploymentReceiptID: "receipt-402",
+		CertificateFingerprint: strings.Repeat("abcd", 16), RequestBinding: "private-binding",
+	}
+	for _, kind := range []string{notify.KindEndpointContainmentFailed, notify.KindRenewalFailed} {
+		alert.Kind = kind
+		if err := c.Notify(context.Background(), alert); err != nil {
+			t.Fatal(err)
+		}
+		srv.mu.Lock()
+		got := srv.lastDetails
+		srv.mu.Unlock()
+		if _, ok := got["request_binding"]; ok {
+			t.Error("forwarded internal request binding")
+		}
+		for key, want := range map[string]string{
+			"identity_id": alert.IdentityID, "deployment_receipt_id": alert.DeploymentReceiptID,
+			"certificate_fingerprint": alert.CertificateFingerprint,
+		} {
+			v, ok := got[key]
+			if kind == notify.KindEndpointContainmentFailed {
+				if v != want {
+					t.Errorf("missing or incorrect %s for failed containment", key)
+				}
+			} else if ok {
+				t.Errorf("unexpected %s in %s", key, kind)
+			}
+		}
+	}
 }

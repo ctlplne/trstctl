@@ -573,3 +573,16 @@ func TestComplianceReportNoticeReachesOnlyItsNamedChannel(t *testing.T) {
 		t.Fatalf("a notice for an unconfigured channel fanned out: webhook=%d slack=%d", len(webhook.got), len(slack.got))
 	}
 }
+
+func TestContainmentAlertReferencesInText(t *testing.T) {
+	a := notify.Alert{Kind: notify.KindEndpointContainmentFailed, Subject: "site.example", IdentityID: "identity-22",
+		CertificateFingerprint: strings.Repeat("0123", 16), DeploymentReceiptID: "receipt-9"}
+	message := notify.FormatMessage(a)
+	a.Kind = notify.KindRenewalFailed
+	unrelated := notify.FormatMessage(a)
+	for _, ref := range []string{a.IdentityID, a.CertificateFingerprint, a.DeploymentReceiptID} {
+		if !strings.Contains(message, ref) || strings.Contains(unrelated, ref) {
+			t.Errorf("expected %s only in the containment message", ref)
+		}
+	}
+}

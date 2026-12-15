@@ -1202,8 +1202,8 @@ not this file.
 | `internal/server/closed_loop_served_test.go:73` | loopback fixture closed below (CWE-400) |
 | `internal/server/dod_parent_substrate_bridge_runtime_test.go:183` | local test listener owned and torn down by the test (CWE-400) |
 | `internal/server/endpoint_traffic_served_test.go:74` | loopback fixture closed below (CWE-400) |
-| `internal/server/evaluate_incident_served_test.go:62` | loopback fixture is closed below (CWE-400) |
-| `internal/server/evaluate_served_test.go:69` | loopback fixture is closed below (CWE-400) |
+| `internal/server/evaluate_incident_served_test.go:63` | loopback fixture is closed below (CWE-400) |
+| `internal/server/evaluate_served_test.go:70` | loopback fixture is closed below (CWE-400) |
 | `internal/server/host_agent_remote_served_test.go:310` | loopback fixture is closed below (CWE-400) |
 | `internal/server/host_agent_remote_served_test.go:548` | loopback fixture closed below (CWE-400) |
 | `internal/server/host_renewal_heal_served_test.go:107` | loopback fixture is closed below (CWE-400) |

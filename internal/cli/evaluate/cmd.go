@@ -30,7 +30,7 @@ func (e ExitError) Error() string { return fmt.Sprintf("evaluate: exit %d", e.Co
 
 func usage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: trstctl evaluate --server <url> --deployment-target <id> [--endpoint host:port] [--name dns-name]")
-	_, _ = fmt.Fprintln(w, "                        [--owner name] [--profile name] [--timeout 10m] [--out evaluation-pack.json]")
+	_, _ = fmt.Fprintln(w, "                        [--owner attested-name] [--profile name] [--timeout 10m] [--out evaluation-pack.json]")
 	_, _ = fmt.Fprintln(w, "                        [--journeys certificate,secrets,ssh,workload,incident] [--force-failure journey]")
 	_, _ = fmt.Fprintln(w, "                        [--ssh-principal name]")
 	_, _ = fmt.Fprintln(w, "                        [--workload-socket path] [--cycles n --interval 5m --recovery-timeout 10m]")
@@ -68,7 +68,7 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	target := fs.String("deployment-target", "", "the connector target configured for the endpoint (required)")
 	endpoint := fs.String("endpoint", "", "host:port to evaluate (default the target's verify_address)")
 	name := fs.String("name", "", "DNS name clients use (default the target's verify_server_name)")
-	owner := fs.String("owner", "design-partner-evaluation", "owner of the issued identity, created when missing")
+	owner := fs.String("owner", "design-partner-evaluation", "existing owner with a complete record and current attestation")
 	profile := fs.String("profile", "", "certificate profile to issue under")
 	timeout := fs.Duration("timeout", 10*time.Minute, "longest wait for any one step")
 	out := fs.String("out", "evaluation-pack.json", "where to write the evidence pack")

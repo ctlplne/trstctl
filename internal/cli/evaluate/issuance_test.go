@@ -3,6 +3,7 @@
 package evaluate
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -67,6 +68,53 @@ func TestEvaluatorFollowsOnlyTheExactSigningResult(t *testing.T) {
 			}
 			if err != nil || cert.KeyOrigin != "host_agent" || cert.Fingerprint != info.SHA256Fingerprint || cert.ID != "cert" {
 				t.Fatalf("wrong signing result id=%q error=%v", cert.ID, err)
+			}
+		})
+	}
+}
+
+func TestEvaluationRequiresExplicitCurrentOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name, match, want string
+	}{
+		{"missing", `[]`, "owners create"},
+		{"no metadata", `[{"id":"a","name":"ops"}]`, "application_id"},
+		{"expired", `[{"id":"a","name":"ops","ownership_complete":true,"ownership_current":false}]`, "owners attest"},
+		{"ambiguous", `[{"id":"a","name":"ops","ownership_complete":true,"ownership_current":true},{"id":"b","name":"ops","ownership_complete":true,"ownership_current":true}]`, "multiple"},
+		{"current", `[{"id":"a","name":"ops","ownership_complete":true,"ownership_current":true}]`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/owners" {
+					t.Errorf("evaluation must never create, edit or attest an owner implicitly: %s %s", r.Method, r.URL.Path)
+					http.Error(w, "unexpected mutation", http.StatusBadRequest)
+					return
+				}
+				if r.URL.Query().Get("cursor") == "" {
+					_, _ = w.Write([]byte(`{"items":[{"id":"other","name":"Ops"}],"next_cursor":"page two"}`))
+					return
+				}
+				if r.URL.Query().Get("cursor") != "page two" {
+					t.Error("wrong owner cursor")
+				}
+				_, _ = w.Write([]byte(`{"items":` + tc.match + `}`))
+			}))
+			defer srv.Close()
+			j := journey{pack: &Pack{}, api: &apiClient{base: srv.URL, http: srv.Client()}, opts: Options{Owner: "ops", Now: time.Now}}
+			j.step(t.Context(), StepOwnership, j.own)
+			j.step(t.Context(), StepIssuance, func(_ context.Context, _ *Step) error {
+				if tc.want != "" {
+					t.Error("attempted issuance before ownership was ready")
+				}
+				return nil
+			})
+			step := j.pack.Steps[0]
+			if tc.want != "" {
+				if step.Status != StatusFail || !strings.Contains(step.Detail, tc.want) || j.ownerID != "" || j.pack.Steps[1].Status != StatusSkipped {
+					t.Fatalf("unexpected evidence: %+v", j.pack.Steps)
+				}
+			} else if step.Status != StatusPass || j.ownerID != "a" || step.Evidence["owner_id"] != "a" || strings.Contains(step.Detail, "owns the identity") {
+				t.Fatalf("wrong owner evidence: %+v", step)
 			}
 		})
 	}

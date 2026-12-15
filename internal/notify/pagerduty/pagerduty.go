@@ -134,10 +134,11 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 			Source:   "trstctl",
 			Severity: pagerDutySeverity(alert.Severity),
 			CustomDetails: eventCustomDetails{
-				Kind:          alert.Kind,
-				TenantID:      alert.TenantID,
-				CertificateID: alert.CertificateID,
-				Detail:        alert.Detail,
+				ContainmentReferences: alert.ContainmentReferences(),
+				Kind:                  alert.Kind,
+				TenantID:              alert.TenantID,
+				CertificateID:         alert.CertificateID,
+				Detail:                alert.Detail,
 			},
 		},
 	})
@@ -271,6 +272,7 @@ type eventPayload struct {
 }
 
 type eventCustomDetails struct {
+	*notify.ContainmentReferences
 	Kind          string `json:"kind,omitempty"`
 	TenantID      string `json:"tenant_id,omitempty"`
 	CertificateID string `json:"certificate_id,omitempty"`

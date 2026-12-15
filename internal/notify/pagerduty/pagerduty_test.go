@@ -240,6 +240,7 @@ type fakePD struct {
 
 	mu          sync.Mutex
 	calls       int
+	lastDetails map[string]string
 	lastSummary string
 }
 
@@ -280,9 +281,10 @@ func (s *fakePD) handle(w http.ResponseWriter, r *http.Request) {
 		EventAction string `json:"event_action"`
 		DedupKey    string `json:"dedup_key"`
 		Payload     struct {
-			Summary  string `json:"summary"`
-			Source   string `json:"source"`
-			Severity string `json:"severity"`
+			Summary  string            `json:"summary"`
+			Details  map[string]string `json:"custom_details"`
+			Source   string            `json:"source"`
+			Severity string            `json:"severity"`
 		} `json:"payload"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -305,6 +307,7 @@ func (s *fakePD) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.calls++
 	s.lastSummary = req.Payload.Summary
+	s.lastDetails = req.Payload.Details
 	s.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -326,4 +329,40 @@ func (s *fakePD) fail(w http.ResponseWriter, status int, msg string) {
 		"message": msg,
 		"errors":  []string{msg},
 	})
+}
+
+func TestContainmentAlertReferencesAtReceiver(t *testing.T) {
+	srv := newFakePD(testRoutingKey)
+	defer srv.Close()
+	c := newChannel(t, srv, testRoutingKey)
+	alert := notify.Alert{
+		Kind: notify.KindEndpointContainmentFailed, Severity: notify.AlertSeverityCritical,
+		Subject: "edge.example", IdentityID: "identity-100", DeploymentReceiptID: "receipt-402",
+		CertificateFingerprint: strings.Repeat("abcd", 16), RequestBinding: "private-binding",
+	}
+	for _, kind := range []string{notify.KindEndpointContainmentFailed, notify.KindRenewalFailed} {
+		alert.Kind = kind
+		if err := c.Notify(context.Background(), alert); err != nil {
+			t.Fatal(err)
+		}
+		srv.mu.Lock()
+		got := srv.lastDetails
+		srv.mu.Unlock()
+		if _, ok := got["request_binding"]; ok {
+			t.Error("forwarded internal request binding")
+		}
+		for key, want := range map[string]string{
+			"identity_id": alert.IdentityID, "deployment_receipt_id": alert.DeploymentReceiptID,
+			"certificate_fingerprint": alert.CertificateFingerprint,
+		} {
+			v, ok := got[key]
+			if kind == notify.KindEndpointContainmentFailed {
+				if v != want {
+					t.Errorf("missing or incorrect %s for failed containment", key)
+				}
+			} else if ok {
+				t.Errorf("unexpected %s in %s", key, kind)
+			}
+		}
+	}
 }

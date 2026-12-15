@@ -35,6 +35,7 @@ func newIncidentLab(t *testing.T, name string) evaluate.Options {
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost},
 		[]string{"connector.deploy", agentJobKindEndpointRenew, agentrelay.KindEndpointContain},
 		func(d *Deps) {
+			d.OwnershipAttestationCadence = store.DefaultOwnershipAttestationCadence
 			d.AuditSigningKey = testAuditSigningKey(t)
 			// The lab listener is on loopback, so the discovery scan needs the
 			// operator's private egress ceiling.
@@ -143,6 +144,7 @@ func newIncidentLab(t *testing.T, name string) evaluate.Options {
 	t.Cleanup(func() { stopPump(); pumping.Wait() })
 
 	token := seedScopedTokenSubject(t, h.store, h.tenant, "design-partner", "*", "egress:private")
+	prepareEvaluationOwner(t, h, token)
 	return evaluate.Options{PrivateEgressCIDRs: []string{"127.0.0.1/32"}, Server: h.ts.URL, Token: token, HTTPClient: h.ts.Client(), DeploymentTarget: target.ID,
 		Journeys: []string{evaluate.JourneyCertificate, evaluate.JourneyIncident},
 		Timeout:  45 * time.Second, PollInterval: 100 * time.Millisecond}

@@ -22,13 +22,45 @@ has no side door into the datastore.
    endpoint and the name unless you pass `--endpoint` and `--name`.
 4. An operator API token in `$TRSTCTL_TOKEN` (or a file named by `--token-file`).
    It is never accepted on the command line.
+5. For the certificate journey, a named owner with an application, environment
+   and current attestation. The command checks this record before asking for a
+   certificate. A person who knows the service must confirm who is responsible.
+
+## Choose the owner
+
+If the team is already listed under **Ownership**, check its application,
+environment and attestation date. Pass its exact, unique name to `--owner`.
+If a previous run created an incomplete team, correct that record and review it
+before attesting. Creating a second team with the same name makes the choice
+ambiguous.
+
+For a fresh lab, set `TRSTCTL_SERVER`, `TRSTCTL_TOKEN` and, for a private CA,
+`TRSTCTL_CA_FILE` for both programs. The following example uses `jq`. Choose
+the actual team, application and environment. Reuse the idempotency key only
+when retrying that exact request.
+
+```bash
+owner=$(printf '%s' '{"kind":"team","name":"design-partner-evaluation","application_id":"recovery","environment":"evaluation"}' \
+  | trstctl-cli --idempotency-key evaluation-owner-create owners create -f - | jq -er .id)
+trstctl-cli owners get "$owner"
+```
+
+Read the returned record. Only if it is correct and you are authorized to
+confirm it, attest the owner. Check that `ownership_current` is true.
+
+```bash
+trstctl-cli --idempotency-key evaluation-owner-review owners attest "$owner"
+```
 
 ## Running it
 
+Set `TARGET_ID` to the deployment target above. The command uses the same
+server and trust settings. Add `--sign --signer-socket PATH` on a machine
+authorized to use the audit signer if you need a signed pack.
+
 ```bash
-export TRSTCTL_TOKEN=...   # an operator token for the tenant
-trstctl evaluate --server https://trstctl.example.internal \
-  --deployment-target 6f0c...e21 --out evaluation-pack.json --sign
+trstctl evaluate --deployment-target "$TARGET_ID" \
+  --owner design-partner-evaluation --out evaluation-pack.json
 ```
 
 | Flag | Default | What it does |
@@ -37,7 +69,7 @@ trstctl evaluate --server https://trstctl.example.internal \
 | `--deployment-target ID` | none | The connector target for the endpoint. Required. |
 | `--endpoint host:port` | the target's `verify_address` | The endpoint to evaluate. |
 | `--name NAME` | the target's `verify_server_name` | The DNS name clients use; the certificate is issued for it. |
-| `--owner NAME` | `design-partner-evaluation` | The owner of the issued identity, created when missing. |
+| `--owner NAME` | `design-partner-evaluation` | An existing owner with a complete record and current attestation. |
 | `--profile NAME` | none | A certificate profile to issue under. |
 | `--timeout D` | `10m` | The longest wait for any one step. |
 | `--out PATH` | `evaluation-pack.json` | Where the pack is written (mode `0600`). |
@@ -62,7 +94,7 @@ product's own record of what it did) or **recorded** (the product's record).
 | Step | What happens | Basis |
 |---|---|---|
 | `discovery` | The control plane completes a TLS handshake with the endpoint and records the certificate it served. | observed |
-| `ownership` | The owner is found or created; the issued identity belongs to it. | recorded |
+| `ownership` | The selected owner has current attestation. Issuance comes next. | recorded |
 | `issuance` | The endpoint is bound to a new identity on the platform CA after the reviewed preview, and the certificate is issued. With an agent-executed target the key is generated on the host. | recorded |
 | `deployment` | The connector's receipt for the issued certificate says delivered or verified. | recorded |
 | `verification` | This command completes its own TLS handshake with the endpoint, from where it runs, and is served the issued certificate. | observed |
@@ -161,7 +193,7 @@ trstctl evaluate --server https://trstctl.example.internal --deployment-target "
   separately, as above.
 - **Once.** The journey runs once against one endpoint. It is not a load,
   failover or long-running test.
-- **It changes things.** The run creates an owner (when missing) and an identity,
+- **It changes things.** The run creates an identity for the selected owner,
   issues and deploys two certificates to the endpoint, and revokes the first.
   Run it against an endpoint you are evaluating, not one in production use.
 - **The secrets journey covers the native store.** It writes, reads, rotates,

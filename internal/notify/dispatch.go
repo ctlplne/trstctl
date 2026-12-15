@@ -764,6 +764,27 @@ func normalizeChannelName(name string) string {
 	}
 }
 
+// ContainmentReferences lets the responder find the affected identity, the
+// exact leaf and the failed host action. Never forward the full outbox alert
+// to a paging service. It also carries internal dispatch and caller metadata.
+type ContainmentReferences struct {
+	IdentityID             string `json:"identity_id,omitempty"`
+	CertificateFingerprint string `json:"certificate_fingerprint,omitempty"`
+	DeploymentReceiptID    string `json:"deployment_receipt_id,omitempty"`
+}
+
+// ContainmentReferences limits the additional fields to failed host stops.
+// Other alerts can carry historical receipt data with a different meaning.
+func (a Alert) ContainmentReferences() *ContainmentReferences {
+	if a.Kind != KindEndpointContainmentFailed {
+		return nil
+	}
+	return &ContainmentReferences{
+		IdentityID: a.IdentityID, CertificateFingerprint: a.CertificateFingerprint,
+		DeploymentReceiptID: a.DeploymentReceiptID,
+	}
+}
+
 // FormatMessage renders an alert as a short human-readable line for chat/email
 // channels. It is deliberately plain text so every channel can reuse it.
 func FormatMessage(a Alert) string {
@@ -838,6 +859,17 @@ func FormatMessage(a Alert) string {
 	}
 	if owner := ownerLabel(a); owner != "" {
 		b.WriteString(" — owner " + owner)
+	}
+	if refs := a.ContainmentReferences(); refs != nil {
+		if refs.IdentityID != "" {
+			b.WriteString(" [identity " + refs.IdentityID + "]")
+		}
+		if refs.CertificateFingerprint != "" {
+			b.WriteString(" [certificate SHA-256 " + refs.CertificateFingerprint + "]")
+		}
+		if refs.DeploymentReceiptID != "" {
+			b.WriteString(" [receipt " + refs.DeploymentReceiptID + "]")
+		}
 	}
 	if a.Detail != "" {
 		b.WriteString(" — " + a.Detail)
