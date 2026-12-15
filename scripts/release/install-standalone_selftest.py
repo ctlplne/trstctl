@@ -84,6 +84,11 @@ set -eu
 while [[ "$1" != --output ]]; do shift; done
 output="$2"
 url="${!#}"
+printf '%s\\n' "$url" >> "$ASSETS/requests"
+if [[ -n "${DENY_URL:-}" && "$url" == "$DENY_URL" ]]; then
+  echo 'curl: (22) 403' >&2
+  exit 22
+fi
 case "$url" in
   https://github.com/ctlplne/trstctl/releases/latest) printf 'https://github.com/ctlplne/trstctl/releases/tag/v0.7.3' ;;
   https://github.com/ctlplne/trstctl/releases/download/v0.7.*/*|https://github.com/slsa-framework/verifier/releases/download/v0.1.2/slsa-verifier-*|https://raw.githubusercontent.com/ctlplne/trstctl/95fbd9ddb849ea4f61e190260d7bb5792bcbda8b/scripts/verify-release-artifact.sh)
@@ -99,6 +104,32 @@ esac
         return run.stdout
 
     tag = "v0.7.2"
+    # The public commands use bash -c. The first -- is the script's name.
+    requests = files / "requests"
+    docker = tools / "docker"
+    docker.write_text("#!/bin/sh\ntouch \"$ASSETS/docker-called\"\nexit 1\n")
+    docker.chmod(0o700)
+    for flag in ("--help", "-h"):
+        result = subprocess.run(["bash", "-c", installer.read_text(), "--", flag],
+                                env=env, capture_output=True, text=True, check=True)
+        assert not result.stderr
+        for hint in ("--start", "--compose", "vX.Y.Z", "latest", "without starting"):
+            assert hint in result.stdout, (hint, result.stdout)
+    for args in (("--start", "--compose"), ("--compose", "--start"),
+                 ("--compose", "--compose"), ("--start", tag, "--start"),
+                 (tag, tag), (tag, "v0.7.3"), ("--compose", "0.7"), ("--unknown",),
+                 ("",), ("--start", "../v0.7.2"), (tag, "--help")):
+        result = subprocess.run(["bash", installer, *args], env=env, capture_output=True, text=True)
+        assert result.returncode != 0 and "--help" in result.stderr, args
+    assert not root.exists() and not requests.exists() and not (files / "docker-called").exists()
+    project = "https://github.com/ctlplne/trstctl/releases"
+    for args, url in [((), f"{project}/latest"),
+                      ((tag,), f"{project}/download/{tag}/trstctl_{tag[1:]}_{target}.tar.gz")]:
+        result = subprocess.run(["bash", installer, *args], env=dict(env, DENY_URL=url),
+                                capture_output=True, text=True)
+        assert result.returncode != 0 and "403" in result.stderr and url in result.stderr
+        assert requests.read_text().splitlines() == [url] and not (root / "bin").exists()
+        requests.unlink()
     release(files, tag)
     provenance = files / "trstctl-standalone.intoto.jsonl"
     provenance.write_text(f"fixture {tag}\n")
@@ -141,12 +172,13 @@ esac
         output = subprocess.check_output([root / "bin" / program, "--version"], text=True)
         assert output.startswith(f"{program} {new} ")
     assert not list(root.glob(".install.*"))
+    install(new, "--start")
+    assert (files / "server-starts").read_text().splitlines() == [str(root / "evaluation")] * 3
     env["TRSTCTL_RELEASE_DIR"] = str(files)
     install(new)
     provenance.write_text("fixture wrong-tag\n")
     install(new, ok=False)
 
-    docker = tools / "docker"
     docker.write_text("""#!/usr/bin/env bash
 set -eu
 case "$*" in
@@ -204,4 +236,7 @@ esac
     assert "TRSTCTL_EVAL_DB_PASSWORD=" not in resumed and "trstctl-eval-" not in resumed
     assert settings.read_bytes() == saved_settings
     assert (files / "starts").read_text().splitlines() == ["started"] * 3
+    install(new, "--compose")
+    assert settings.read_bytes() == saved_settings
+    assert (files / "starts").read_text().splitlines() == ["started"] * 4
 print("Verified argument binding, repeat installs, interrupted upgrades, activation and Compose recovery")

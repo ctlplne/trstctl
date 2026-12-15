@@ -20,19 +20,57 @@ if [[ "${1:-}" == --verifier-sha256 && $# == 2 ]]; then
   verifier_digest "$2"
   exit 0
 fi
+usage() {
+  cat <<'HELP'
+Usage: install-standalone.sh [--start | --compose] [vX.Y.Z]
+       install-standalone.sh --help
+
+With no mode, verify and install the standalone programs without starting them.
+  --start     Install and start a local evaluation in this terminal.
+  --compose   Verify the Compose file and start the stack using Docker.
+  -h, --help  Show this help without downloading anything.
+
+Omit the tag for the latest published release, or put it before or after the mode.
+  bash install-standalone.sh
+  bash install-standalone.sh --start
+  bash install-standalone.sh v0.7.4 --start
+  bash install-standalone.sh --compose v0.7.4
+HELP
+}
+
+valid_tag() {
+  [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$ ]]
+}
+
 mode=standalone
 start=false
-if [[ "${1:-}" == --start ]]; then
-  start=true
-  shift
-elif [[ "${1:-}" == --compose ]]; then
-  mode=compose
-  shift
+tag=""
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      [[ $# == 1 ]] || fail "Use --help on its own."
+      usage
+      exit 0
+      ;;
+    --start|--compose)
+      [[ "$mode" == standalone && "$start" == false ]] || fail "Choose --start or --compose once. See --help."
+      if [[ "$arg" == --start ]]; then start=true; else mode=compose; fi
+      ;;
+    -*)
+      fail "Unknown option. See --help for supported options."
+      ;;
+    *)
+      [[ -z "$tag" ]] || fail "Choose one version tag. See --help."
+      valid_tag "$arg" || fail "Expected a version tag such as v0.7.4. See --help."
+      tag="$arg"
+      ;;
+  esac
+done
+if [[ "$mode" == compose ]]; then
   command -v docker >/dev/null && docker compose version >/dev/null && docker info >/dev/null ||
     fail "Start Docker Engine or Docker Desktop with the Compose plugin, then run the installer again."
   command -v openssl >/dev/null || fail "Install OpenSSL to generate the evaluation database password."
 fi
-[[ $# -le 1 ]] || fail "Usage: install-standalone.sh [--start | --compose] [vX.Y.Z]"
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64)                platform=linux_amd64 ;;
   Linux/aarch64|Linux/arm64)   platform=linux_arm64 ;;
@@ -55,18 +93,18 @@ else
 fi
 project=https://github.com/ctlplne/trstctl
 curl_args=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 300)
-tag="${1:-}"
 release_files="${TRSTCTL_RELEASE_DIR:-}"
 if [[ -n "$release_files" ]]; then
   [[ -n "$tag" && -d "$release_files" ]] || fail "A staged release needs a version tag and an existing TRSTCTL_RELEASE_DIR."
   release_files="$(cd "$release_files" && pwd -P)"
 fi
 if [[ -z "$tag" ]]; then
-  latest="$(curl "${curl_args[@]}" --head --output /dev/null --write-out '%{url_effective}' "$project/releases/latest")"
-  [[ "$latest" == "$project/releases/tag/"* ]] || fail "Could not resolve the latest published trstctl release."
-  tag="${latest##*/}"
+  latest="$(curl "${curl_args[@]}" --head --output /dev/null --write-out '%{url_effective}' "$project/releases/latest")" ||
+    fail "Could not reach $project/releases/latest. Check network and proxy access or specify a published tag. See --help."
+  tag="${latest#"$project/releases/tag/"}"
+  [[ "$tag" != "$latest" ]] && valid_tag "$tag" ||
+    fail "No published tag found at $project/releases/latest. Specify a published tag or see --help."
 fi
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$ ]] || fail "Expected a version tag such as v0.7.2."
 assets="$project/releases/download/$tag"
 root="${TRSTCTL_INSTALL_DIR:-$HOME/.local/share/trstctl}"
 [[ "$root" == /* && "$root" != / ]] || fail "TRSTCTL_INSTALL_DIR must be an absolute application directory."
@@ -104,7 +142,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 cd "$work"
 fetch() {
-  curl "${curl_args[@]}" --output "$2" "$1" || fail "Could not download $2. Check $project/releases/tag/$tag for published files."
+  curl "${curl_args[@]}" --output "$2" "$1" || fail "Could not download $2 from $1. Check network and proxy access, then check $project/releases/tag/$tag for published files."
 }
 release_asset() {
   if [[ -z "$release_files" ]]; then
