@@ -10,10 +10,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"trstctl.com/trstctl/internal/agent"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 )
@@ -163,5 +165,77 @@ func TestAgentHeartbeatsWhileJobChannelIsBlocked(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("agent did not resume its pending identity rotation")
+	}
+}
+
+func TestFirstHeartbeatRebuildsStaleCensusOnce(t *testing.T) {
+	// Use the actual wire status. A new process cannot remember the second
+	// that the previous process signed just before it shut down.
+	stale := status.Error(codes.FailedPrecondition, "relay plugin census is not newer than the accepted census")
+	for _, tc := range []struct {
+		name          string
+		first, second error
+		calls         int
+		cancel        bool
+	}{
+		{"fresh", nil, nil, 1, false},
+		{"rapid restart", stale, nil, 2, false},
+		{"still stale", stale, stale, 2, false},
+		{"other precondition", status.Error(codes.FailedPrecondition, "agent CA is not provisioned"), nil, 1, false},
+		{"wrong status", status.Error(codes.PermissionDenied, status.Convert(stale).Message()), nil, 1, false},
+		{"disconnected", status.Error(codes.Unavailable, "disconnected"), nil, 1, false},
+		{"shutdown", stale, nil, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				time.Sleep(270 * time.Millisecond)
+				before := time.Now()
+				calls := 0
+				reply := &agent.HeartbeatResponse{NextHeartbeatSeconds: 13, RenewCertificate: true}
+				got, err := firstHeartbeat(ctx, func() (*agent.HeartbeatResponse, error) {
+					calls++
+					if calls == 1 {
+						if tc.cancel {
+							time.AfterFunc(20*time.Millisecond, cancel)
+						}
+						if tc.first != nil {
+							return nil, tc.first
+						}
+					} else {
+						if calls > 2 || time.Now().Unix() != before.Unix()+1 {
+							t.Fatalf("unexpected attempt %d at %v", calls, time.Since(before))
+						}
+						if tc.second != nil {
+							return nil, tc.second
+						}
+					}
+					return reply, nil
+				})
+				wantErr, wait := tc.first, time.Duration(0)
+				if tc.calls == 2 {
+					wantErr, wait = tc.second, before.Truncate(time.Second).Add(time.Second).Sub(before)
+				}
+				if tc.cancel {
+					wantErr, wait = context.Canceled, 20*time.Millisecond
+				}
+				if calls != tc.calls || err != wantErr || time.Since(before) != wait || (err == nil && got != reply) || (err != nil && got != nil) {
+					t.Fatalf("got %d calls after %v, response %v, error %v, want %d calls after %v, error %v", calls, time.Since(before), got, err, tc.calls, wait, wantErr)
+				}
+			})
+		})
+	}
+}
+
+func TestHeartbeatRecoveryNotice(t *testing.T) {
+	if got := heartbeatRecoveryNotice(0); got != "" {
+		t.Fatalf("steady state logged %q", got)
+	}
+	if got := heartbeatRecoveryNotice(1); got != "trstctl-agent: heartbeat ok (recovered after 1 failed attempt)" {
+		t.Fatalf("initial recovery logged %q", got)
+	}
+	if got := heartbeatRecoveryNotice(3); got != "trstctl-agent: heartbeat ok (recovered after 3 failed attempts)" {
+		t.Fatalf("repeat recovery logged %q", got)
 	}
 }

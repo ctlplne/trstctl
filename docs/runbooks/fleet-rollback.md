@@ -110,7 +110,10 @@ one-time token.
 - `/readyz` returns `200`.
 - `trstctl_signer_up` remains `1`; if it is `0`, rollback the agent package only
   after signer recovery starts.
-- Bad-version heartbeat failures stop, and logs return to `heartbeat ok`.
+- A fresh agent logs `heartbeat ok`. If the running agent lost contact, its
+  first successful heartbeat logs `heartbeat ok (recovered after …)` once.
+  Later healthy heartbeats are quiet. Check that the agent's last heartbeat
+  keeps advancing in the console.
 - `trstctl-cli agents list` shows the expected pre-rollback host count.
 - Inventory counts return to the pre-rollout baseline, plus any hosts that
   legitimately re-enrolled.

@@ -1033,7 +1033,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	var clock clockSkewNotice
 	journalUploader := &edgeJournalUploader{path: o.edgeJournalUpload}
 	renewer := newEdgeRenewer(o.edgeRenewal.edge, o.edgeRenewal.enabled, o.edgeRenewal.before)
-	if resp, herr := a.Heartbeat(ctx, ch, nil); herr != nil {
+	if resp, herr := firstHeartbeat(ctx, func() (*agent.HeartbeatResponse, error) {
+		return a.Heartbeat(ctx, ch, nil)
+	}); herr != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: initial heartbeat failed:", herr)
 		nextHeartbeat = rotateBackoff(heartbeatFailures, rng)
 		heartbeatFailures++
@@ -1213,6 +1215,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 				heartbeatFailures++
 			} else {
 				reconnected := heartbeatFailures > 0
+				if notice := heartbeatRecoveryNotice(heartbeatFailures); notice != "" {
+					fmt.Println(notice)
+				}
 				heartbeatFailures = 0
 				journalUploader.afterHeartbeat(ctx, ch.c, reconnected)
 				renewer.afterHeartbeat(ctx, ch.c)
@@ -2005,6 +2010,35 @@ const (
 )
 
 const defaultHeartbeatInterval = 30 * time.Second
+
+// The relay signs its plugin census in whole Unix seconds. During a rapid
+// restart the previous process may already have used this second. Rebuild
+// the entire heartbeat once after the clock ticks, before starting inventory.
+// The server still rejects replays. All other errors use normal backoff.
+func firstHeartbeat(ctx context.Context, send func() (*agent.HeartbeatResponse, error)) (*agent.HeartbeatResponse, error) {
+	resp, err := send()
+	if !errors.Is(err, transport.ErrStalePluginCensus) {
+		return resp, err
+	}
+	now := time.Now()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(time.Second - time.Duration(now.Nanosecond())):
+		return send()
+	}
+}
+
+func heartbeatRecoveryNotice(failures int) string {
+	if failures == 0 {
+		return ""
+	}
+	noun := "attempts"
+	if failures == 1 {
+		noun = "attempt"
+	}
+	return fmt.Sprintf("trstctl-agent: heartbeat ok (recovered after %d failed %s)", failures, noun)
+}
 
 // inventoryScanTimeout bounds each start-up inventory scan: the agent does not
 // heartbeat, renew or claim jobs until its start-up scans return, so one that

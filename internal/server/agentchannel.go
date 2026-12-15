@@ -1084,7 +1084,7 @@ func (a *agentService) validatedRelayPluginCensus(ctx context.Context, info mtls
 		prior, err := a.store.GetAgent(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName))
 		switch {
 		case err == nil && prior.RelayPluginsReportedAt != nil && !issued.After(*prior.RelayPluginsReportedAt):
-			return nil, status.Error(codes.FailedPrecondition, "relay plugin census is not newer than the accepted census")
+			return nil, transport.ErrStalePluginCensus
 		case err != nil && !errors.Is(err, pgx.ErrNoRows):
 			return nil, status.Errorf(codes.Internal, "read prior relay plugin census: %v", err)
 		}

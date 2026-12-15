@@ -2,7 +2,15 @@
 
 package transport
 
-import "trstctl.com/trstctl/internal/plugincensus"
+import (
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"trstctl.com/trstctl/internal/plugincensus"
+)
+
+// ErrStalePluginCensus identifies the existing wire rejection. A newly
+// launched agent may have signed in the same second as its predecessor.
+var ErrStalePluginCensus = status.Error(codes.FailedPrecondition, "relay plugin census is not newer than the accepted census")
 
 // SignedPluginCensus normalizes and signs one current relay-runtime view. The
 // tenant and common name come from the agent's own identity; the server rebuilds

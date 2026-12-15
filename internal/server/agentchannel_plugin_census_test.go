@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -113,7 +114,7 @@ func TestSignedRelayPluginCensusIsTenantAgentBoundFreshAndReplayable(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{Status: "active", RelayPlugins: stale}); status.Code(err) != codes.FailedPrecondition {
+	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{Status: "active", RelayPlugins: stale}); status.Code(err) != codes.FailedPrecondition || !errors.Is(err, transport.ErrStalePluginCensus) {
 		t.Fatalf("stale census error = %v, want FailedPrecondition", err)
 	}
 
