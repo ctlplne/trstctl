@@ -26,8 +26,12 @@ and keeps it across restarts. The default directory is
 To select the latest published release automatically, run this command.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/e516ab4fbd204dbc18a0bbcdde644d31e564de3b/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/161406da033408759a1d9699b97d946ccef3f050/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
+
+To start a specific published release, replace the final `--compose` with
+`--compose v0.7.4` or `v0.7.4 --compose`. Use the tag you want to install.
+Replace the final `--compose` with `--help` to see the options before installing.
 
 If you already claimed the administrator account, sign in at https://localhost:8443.
 If an earlier run stopped during startup, repeat the same command. It reuses your
@@ -82,10 +86,34 @@ The release workflow packages four executables together so the control plane can
 **Install and start the latest published bundle** under your own account. The installer uses Bash, curl, tar and the system SHA-256 utility. It obtains the pinned verifier automatically.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/b6a029a3c2b3b4e9ff16ff5f7fb150cb1a0911e5/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/161406da033408759a1d9699b97d946ccef3f050/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
+To choose a published version, replace the final `--start` with `--start v0.7.4`
+or `v0.7.4 --start`. Replace it with `--help` to see all modes. Keep the
+separate `--` after `bash -c "$installer"` so Bash passes the first option
+through to the installer.
+
+If the installer cannot resolve the latest release, check access to the URL
+in the error and try an explicit published tag. If an individual file fails,
+check the named URL and your proxy settings. An explicit tag still requires
+access to the release files and their signed build record.
+
 Keep the terminal open for the private setup link. The local evaluation uses the `evaluation` directory under the installation root. To install the programs without starting the server, omit `-- --start`. On macOS the installer asks whether to run the signer with its local evaluation settings.
+
+The bundled database uses your operating system account name to verify
+local connections. Use a non-root account for which `id -un` prints a name.
+A numeric user ID alone in a minimal container may have no matching account.
+
+If the installer starts in a container or without an interactive terminal, the
+server keeps the one-time link out of the logs. From a private terminal in
+the same environment, run the following as the same user before claiming the
+installation. This example uses the default installation directory.
+
+```sh
+cd "$HOME/.local/share/trstctl/evaluation" &&
+../bin/trstctl setup-link
+```
 
 The installer verifies the archive, software inventory and checksum file against the signed build record for the requested trstctl tag. It then runs each executable's version check and switches the `bin` link to the complete release. If verification fails, the previous installation stays active. The binaries live in `$HOME/.local/share/trstctl/bin`. Set `BIN="$HOME/.local/share/trstctl/bin"` and continue to [bare-binary first boot](getting-started.md#bare-binary-first-boot).
 
