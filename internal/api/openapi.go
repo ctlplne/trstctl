@@ -6166,15 +6166,16 @@ func componentSchemas() map[string]*Schema {
 		"target_id":      str(),
 		"role":           str(),
 		"reason":         str(),
-		"method":         str(),
-		"payload_base64": str(),
+		"method":         {Type: "string", Description: "Use browser_session only on targets that allow personal sessions. Supply a reason and a recent signed-in browser session at review and activation. Workloads use their configured attestor."},
+		"payload_base64": {Type: "string", Description: "For browser_session send an empty string. For a workload supply its non-empty base64 proof."},
 		"ttl_seconds":    {Type: "integer"},
 		"ssh_public_key": str(),
 		"ssh_principal":  str(),
 		"template_id":    {Type: "string", Format: "uuid", Description: "an access template (A258): its reason is recorded, its approvals raise the quorum and its maximum length bounds the session"},
 	}, "request_id", "target_type", "target_id", "role", "method", "payload_base64")
 	pamTargetReq := object(map[string]*Schema{
-		"id": str(), "target_type": {Type: "string", Enum: []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "kubernetes", "mongodb", "mysql", "postgres", "rdp", "redis", "snowflake", "ssh", "windows_local", "netdevice", "account", "breakglass", "webconsole"}},
+		"allow_personal_sessions": {Type: "boolean", Description: "Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence."},
+		"id":                      str(), "target_type": {Type: "string", Enum: []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "kubernetes", "mongodb", "mysql", "postgres", "rdp", "redis", "snowflake", "ssh", "windows_local", "netdevice", "account", "breakglass", "webconsole"}},
 		"provider_id": str(), "allowed_roles": {Type: "array", Items: str()},
 		"host": str(), "port": {Type: "integer"},
 		"principals":            {Type: "array", Items: str()},
@@ -6186,7 +6187,8 @@ func componentSchemas() map[string]*Schema {
 		"web":                   ref("PAMWebConsoleRoute"),
 	}, "id", "target_type")
 	pamTarget := object(map[string]*Schema{
-		"id": str(), "target_type": {Type: "string", Enum: []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "kubernetes", "mongodb", "mysql", "postgres", "rdp", "redis", "snowflake", "ssh", "windows_local", "netdevice", "account", "breakglass", "webconsole"}},
+		"allow_personal_sessions": {Type: "boolean", Description: "Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence."},
+		"id":                      str(), "target_type": {Type: "string", Enum: []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "kubernetes", "mongodb", "mysql", "postgres", "rdp", "redis", "snowflake", "ssh", "windows_local", "netdevice", "account", "breakglass", "webconsole"}},
 		"provider_id": str(), "allowed_roles": {Type: "array", Items: str()},
 		"host": str(), "port": {Type: "integer"}, "principals": {Type: "array", Items: str()},
 		"enabled": {Type: "boolean"}, "source": {Type: "string", Enum: []string{"operator", "tenant"}},
@@ -6209,8 +6211,8 @@ func componentSchemas() map[string]*Schema {
 	pamActivationReq := object(map[string]*Schema{
 		"request_id": uuid(), "approval_request_id": uuid(), "intent_digest": str(),
 		"target_type": {Type: "string", Enum: []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "kubernetes", "mongodb", "mysql", "postgres", "rdp", "redis", "snowflake", "ssh", "netdevice", "webconsole"}},
-		"target_id":   str(), "role": str(), "reason": str(), "method": str(),
-		"payload_base64": str(), "ttl_seconds": {Type: "integer"},
+		"target_id":   str(), "role": str(), "reason": str(), "method": {Type: "string", Description: "Use browser_session only on targets that allow personal sessions. Supply a reason and a recent signed-in browser session at review and activation. Workloads use their configured attestor."},
+		"payload_base64": {Type: "string", Description: "For browser_session send an empty string. For a workload supply its non-empty base64 proof."}, "ttl_seconds": {Type: "integer"},
 		"ssh_public_key": str(), "ssh_principal": str(),
 		"template_id": {Type: "string", Format: "uuid", Description: "the access template the request named (A258)"},
 		"browser":     {Type: "boolean", Description: "open the session for the browser (A259): the control plane keeps its ticket and the reply carries none"},

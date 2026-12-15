@@ -10270,6 +10270,7 @@ export interface PAMSignInList {
 
 export interface PAMTarget {
   account_secret?: string;
+  allow_personal_sessions?: boolean;
   allowed_roles?: string[];
   disabled_at?: string;
   disabled_by?: string;
@@ -10309,6 +10310,7 @@ export interface PAMTargetList {
 
 export interface PAMTargetRequest {
   account_secret?: string;
+  allow_personal_sessions?: boolean;
   allowed_roles?: string[];
   folder?: string;
   gateway_address?: string;

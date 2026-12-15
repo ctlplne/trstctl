@@ -181,13 +181,14 @@ type PAMConfig struct {
 // access gateway. ProviderID names a dynamic-secret provider of the type's
 // kind; its administrator credential stays a protected reference there.
 type PAMDatabaseTarget struct {
-	TargetType     string
-	TenantID       string
-	ID             string
-	ProviderID     string
-	AllowedRoles   []string
-	GatewayAgentID string
-	GatewayAddress string
+	AllowPersonalSessions bool `json:"allow_personal_sessions,omitempty"`
+	TargetType            string
+	TenantID              string
+	ID                    string
+	ProviderID            string
+	AllowedRoles          []string
+	GatewayAgentID        string
+	GatewayAddress        string
 	// AccountSecret (A261) names the application secret holding the vaulted
 	// account the target's sessions sign in as through its gateway.
 	AccountSecret string
@@ -196,8 +197,9 @@ type PAMDatabaseTarget struct {
 }
 
 type PAMPostgresTarget struct {
-	TenantID string
-	ID       string
+	AllowPersonalSessions bool `json:"allow_personal_sessions,omitempty"`
+	TenantID              string
+	ID                    string
 	// ProviderID references a tenant-bound PostgreSQL dynamic-secret provider.
 	// Its admin DSN remains a protected file:/secret:// reference in that provider.
 	ProviderID   string
@@ -208,11 +210,12 @@ type PAMPostgresTarget struct {
 }
 
 type PAMSSHTarget struct {
-	TenantID   string
-	ID         string
-	Host       string
-	Port       int
-	Principals []string
+	AllowPersonalSessions bool `json:"allow_personal_sessions,omitempty"`
+	TenantID              string
+	ID                    string
+	Host                  string
+	Port                  int
+	Principals            []string
 	// GatewayAgentID and GatewayAddress (A254), as for PostgreSQL targets;
 	// HostKeyFingerprints pin the host keys the gateway accepts from it.
 	GatewayAgentID, GatewayAddress string
@@ -337,7 +340,7 @@ func (t *pamDatabaseTarget) digestConfig() any {
 	cfg.AllowedRoles = append([]string(nil), cfg.AllowedRoles...)
 	sort.Strings(cfg.AllowedRoles)
 	if cfg.TargetType == pamTargetPostgres {
-		return PAMPostgresTarget{TenantID: cfg.TenantID, ID: cfg.ID, ProviderID: cfg.ProviderID, AllowedRoles: cfg.AllowedRoles,
+		return PAMPostgresTarget{AllowPersonalSessions: cfg.AllowPersonalSessions, TenantID: cfg.TenantID, ID: cfg.ID, ProviderID: cfg.ProviderID, AllowedRoles: cfg.AllowedRoles,
 			GatewayAgentID: cfg.GatewayAgentID, GatewayAddress: cfg.GatewayAddress}
 	}
 	return cfg
@@ -435,6 +438,9 @@ func newPAMService(d pamDeps) (*pamService, error) {
 		audit = auditsink.Nop{}
 	}
 	for _, a := range cfg.Attestors {
+		if a != nil && strings.TrimSpace(a.Method()) == api.PAMPersonalMethod {
+			return nil, errors.New("server: browser_session is reserved for personal PAM sign-ins")
+		}
 		if a == nil || strings.TrimSpace(a.Method()) == "" {
 			return nil, errors.New("server: PAM attestor has empty method")
 		}
@@ -483,7 +489,7 @@ func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, e
 	cfg := d.Config
 	all := make([]PAMDatabaseTarget, 0, len(cfg.PostgresTargets)+len(cfg.DatabaseTargets))
 	for _, t := range cfg.PostgresTargets {
-		all = append(all, PAMDatabaseTarget{TargetType: pamTargetPostgres, TenantID: t.TenantID, ID: t.ID, ProviderID: t.ProviderID,
+		all = append(all, PAMDatabaseTarget{AllowPersonalSessions: t.AllowPersonalSessions, TargetType: pamTargetPostgres, TenantID: t.TenantID, ID: t.ID, ProviderID: t.ProviderID,
 			AllowedRoles: t.AllowedRoles, GatewayAgentID: t.GatewayAgentID, GatewayAddress: t.GatewayAddress})
 	}
 	all = append(all, cfg.DatabaseTargets...)
@@ -1219,6 +1225,11 @@ func (s *pamService) activatePAMSession(ctx context.Context, tenantID, idempoten
 		if err := s.requireFreshSignIn(req.ResolvedReauthenticateWithin, req.SignedInAt); err != nil {
 			return err
 		}
+		if req.Method == api.PAMPersonalMethod {
+			if err := s.validate(ctx, tenantID, idempotencyKey, requester, req); err != nil {
+				return err
+			}
+		}
 		now, err = s.authorizeActivation(ctx, tenantID, idempotencyKey, requester, id, req, att)
 		return err
 	})
@@ -1334,6 +1345,9 @@ func containsExactString(items []string, want string) bool {
 // instance document) opens sessions only for the first requester who used it
 // on this route (C0093).
 func (s *pamService) verifyAttestation(ctx context.Context, tenantID, requester string, req api.PAMSessionRequest) (*attest.Verifier, attest.Attestation, error) {
+	if req.Method == api.PAMPersonalMethod {
+		return s.verifyPersonalSignIn(ctx, tenantID, requester, req)
+	}
 	attestors, err := resolveWorkloadAttestors(ctx, s.store, s.attestors, tenantID, req.Method)
 	if err != nil {
 		return nil, attest.Attestation{}, fmt.Errorf("server: resolve PAM tenant attester trust: %w", err)
@@ -1916,7 +1930,14 @@ func (s *pamService) validate(ctx context.Context, tenantID, idempotencyKey, req
 	if req.Method == "" {
 		return fmt.Errorf("%w: method is required", api.ErrPAMInvalid)
 	}
-	if len(req.Payload) == 0 {
+	if req.Method == api.PAMPersonalMethod {
+		if len(req.Payload) != 0 || req.RunID != "" || strings.TrimSpace(req.OriginalTemplateReason) == "" {
+			return fmt.Errorf("%w: personal access needs your own sign-in, a reason and no workload proof", api.ErrPAMInvalid)
+		}
+		if err := s.requireFreshSignIn(personalWindow(req), api.PAMPersonalSignIn(ctx, tenantID, requester)); err != nil {
+			return err
+		}
+	} else if len(req.Payload) == 0 {
 		return fmt.Errorf("%w: attestation payload is required", api.ErrPAMInvalid)
 	}
 	switch {
@@ -1925,6 +1946,9 @@ func (s *pamService) validate(ctx context.Context, tenantID, idempotencyKey, req
 		if err != nil {
 			return err
 		}
+		if req.Method == api.PAMPersonalMethod && !target.cfg.AllowPersonalSessions {
+			return personalAccessOff()
+		}
 		if _, allowed := target.roles[req.Role]; !allowed {
 			return fmt.Errorf("%w: role %q is not allowed on %s target %q", api.ErrPAMInvalid, req.Role, req.TargetType, req.TargetID)
 		}
@@ -1932,6 +1956,9 @@ func (s *pamService) validate(ctx context.Context, tenantID, idempotencyKey, req
 		target, err := s.sshTarget(ctx, tenantID, req.TargetID)
 		if err != nil {
 			return err
+		}
+		if req.Method == api.PAMPersonalMethod && !target.AllowPersonalSessions {
+			return personalAccessOff()
 		}
 		switch {
 		case target.GatewayAgentID != "" && len(req.SSHPublicKey) != 0:
@@ -2081,7 +2108,8 @@ func pamFromConfig(c config.PAM) PAMConfig {
 	}
 	for _, target := range c.PostgresTargets {
 		out.PostgresTargets = append(out.PostgresTargets, PAMPostgresTarget{
-			TenantID: target.TenantID, ID: target.ID, ProviderID: target.ProviderID,
+			AllowPersonalSessions: target.AllowPersonalSessions,
+			TenantID:              target.TenantID, ID: target.ID, ProviderID: target.ProviderID,
 			AllowedRoles:   append([]string(nil), target.AllowedRoles...),
 			GatewayAgentID: target.GatewayAgentID, GatewayAddress: target.GatewayAddress,
 		})
@@ -2089,21 +2117,24 @@ func pamFromConfig(c config.PAM) PAMConfig {
 	out.WebConsoleAllowLoopback = c.WebConsoleAllowLoopback
 	for _, target := range c.DatabaseTargets {
 		out.DatabaseTargets = append(out.DatabaseTargets, PAMDatabaseTarget{
-			TargetType: target.TargetType, TenantID: target.TenantID, ID: target.ID, ProviderID: target.ProviderID,
+			AllowPersonalSessions: target.AllowPersonalSessions,
+			TargetType:            target.TargetType, TenantID: target.TenantID, ID: target.ID, ProviderID: target.ProviderID,
 			AllowedRoles:   append([]string(nil), target.AllowedRoles...),
 			GatewayAgentID: target.GatewayAgentID, GatewayAddress: target.GatewayAddress,
 		})
 	}
 	for _, target := range c.KubernetesTargets {
 		out.DatabaseTargets = append(out.DatabaseTargets, PAMDatabaseTarget{
-			TargetType: pamTargetK8s, TenantID: target.TenantID, ID: target.ID, ProviderID: target.ProviderID,
+			AllowPersonalSessions: target.AllowPersonalSessions,
+			TargetType:            pamTargetK8s, TenantID: target.TenantID, ID: target.ID, ProviderID: target.ProviderID,
 			AllowedRoles:   append([]string(nil), target.AllowedRoles...),
 			GatewayAgentID: target.GatewayAgentID, GatewayAddress: target.GatewayAddress,
 		})
 	}
 	for _, target := range c.SSHTargets {
 		out.SSHTargets = append(out.SSHTargets, PAMSSHTarget{
-			TenantID: target.TenantID, ID: target.ID, Host: target.Host, Port: target.Port,
+			AllowPersonalSessions: target.AllowPersonalSessions,
+			TenantID:              target.TenantID, ID: target.ID, Host: target.Host, Port: target.Port,
 			Principals:     append([]string(nil), target.Principals...),
 			GatewayAgentID: target.GatewayAgentID, GatewayAddress: target.GatewayAddress,
 			HostKeyFingerprints: append([]string(nil), target.HostKeyFingerprints...),

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -109,7 +110,7 @@ type PAMBrowserBridge interface {
 func (a *API) pamBrowserRoutes() []route {
 	session := []param{pathUUID("id")}
 	terminal := []param{pathUUID("id"), pathUUID("terminal_id")}
-	return []route{
+	routes := []route{
 		{method: "POST", path: "/api/v1/access/sessions/{id}/terminals", opID: "openPAMTerminal", summary: "Open a terminal on your SSH or Kubernetes session opened for the browser (a shell, or an exec in a pod); the control plane holds its ticket and the gateway signs in", handler: a.openPAMTerminal, pathParams: session, reqSchema: "PAMTerminalRequest", resSchema: "PAMTerminal", successCode: "201", mutation: true, perm: authz.AccessSessionsOpen},
 		{method: "GET", path: "/api/v1/access/sessions/{id}/terminals/{terminal_id}/output", opID: "readPAMTerminalOutput", summary: "Read a terminal's output from an offset; wait long-polls for output still to come", handler: a.readPAMTerminal, pathParams: terminal, query: []param{{name: "from", typ: "integer", desc: "offset to read from (the previous read's next)"}, {name: "wait", typ: "integer", desc: "seconds to wait for output, at most 25"}}, resSchema: "PAMTerminalOutput", successCode: "200", sensitiveResponse: true, perm: authz.AccessSessionsOpen},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/terminals/{terminal_id}/input", opID: "writePAMTerminalInput", summary: "Type into a terminal; a retried request with the same Idempotency-Key types nothing twice", handler: a.writePAMTerminal, pathParams: terminal, reqSchema: "PAMTerminalInput", resSchema: "PAMTerminal", successCode: "200", mutation: true, perm: authz.AccessSessionsOpen},
@@ -117,6 +118,43 @@ func (a *API) pamBrowserRoutes() []route {
 		{method: "GET", path: "/api/v1/access/sessions/{id}/pods", opID: "listPAMSessionPods", summary: "List the pods your Kubernetes session opened for the browser can see in a namespace, with their containers; the gateway reads them as the session's own account", handler: a.listPAMSessionPods, pathParams: session, query: []param{{name: "namespace", typ: "string", desc: "the namespace to list (default: the session provider's)"}}, resSchema: "PAMSessionPods", successCode: "200", perm: authz.AccessSessionsOpen},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/queries", opID: "runPAMQuery", summary: "Run SQL on your PostgreSQL or MySQL session opened for the browser, or a command on your MongoDB or Redis one; the gateway signs in, records and masks, and the reply holds the last result's rows", handler: a.runPAMQuery, pathParams: session, reqSchema: "PAMQueryRequest", resSchema: "PAMQueryResult", successCode: "200", mutation: true, sensitiveResponse: true, perm: authz.AccessSessionsOpen},
 		{method: "DELETE", path: "/api/v1/access/sessions/{id}/terminals/{terminal_id}", opID: "closePAMTerminal", summary: "End a terminal; the session stays open", handler: a.closePAMTerminal, pathParams: terminal, resSchema: "PAMTerminal", successCode: "200", mutation: true, perm: authz.AccessSessionsOpen},
+	}
+	for i := range routes {
+		routes[i].handler = a.requirePAMBrowserIdentity(routes[i].handler)
+	}
+	return routes
+}
+
+// A held gateway ticket belongs to the opener. A token with the same
+// subject as a person is not that person's browser sign-in. Check before
+// dispatch, including before a retry can return a saved console result.
+// Interactive requests still go through the bridge's normal opener checks.
+// Workload sessions keep their existing token-based gateway support.
+func (a *API) requirePAMBrowserIdentity(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		tenantID, ok := a.tenant(r)
+		if !ok {
+			a.writeProblem(w, problemUnauthorized())
+			return
+		}
+		if a.pam == nil {
+			a.writePAMError(w, ErrPAMUnavailable)
+			return
+		}
+		actor := principalSubject(ctx)
+		if PAMPersonalSignIn(ctx, tenantID, actor).IsZero() {
+			session, err := a.pam.GetPAMSession(ctx, tenantID, r.PathValue("id"))
+			if err != nil {
+				a.writeError(w, err)
+				return
+			}
+			if session.Attestation == nil || session.Attestation.Method == PAMPersonalMethod {
+				a.writePAMError(w, fmt.Errorf("%w: use your signed-in browser to continue this session", ErrPAMRejected))
+				return
+			}
+		}
+		next(w, r)
 	}
 }
 

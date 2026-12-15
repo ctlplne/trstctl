@@ -5345,14 +5345,15 @@ func PAMDatabaseTargetType(targetType string) bool {
 // PAM targets contain only references and public routing metadata. Their
 // immutable registration event prevents an approved target digest changing.
 type PAMTargetRegistered struct {
-	TargetType   string   `json:"target_type"`
-	ID           string   `json:"id"`
-	ProviderID   string   `json:"provider_id,omitempty"`
-	AllowedRoles []string `json:"allowed_roles,omitempty"`
-	Host         string   `json:"host,omitempty"`
-	Port         int      `json:"port,omitempty"`
-	Principals   []string `json:"principals,omitempty"`
-	RegisteredBy string   `json:"registered_by"`
+	AllowPersonalSessions bool     `json:"allow_personal_sessions,omitempty"`
+	TargetType            string   `json:"target_type"`
+	ID                    string   `json:"id"`
+	ProviderID            string   `json:"provider_id,omitempty"`
+	AllowedRoles          []string `json:"allowed_roles,omitempty"`
+	Host                  string   `json:"host,omitempty"`
+	Port                  int      `json:"port,omitempty"`
+	Principals            []string `json:"principals,omitempty"`
+	RegisteredBy          string   `json:"registered_by"`
 	// GatewayAgentID and GatewayAddress bind the target to the gateway that
 	// serves it (A254); targets registered before carry none.
 	GatewayAgentID string `json:"gateway_agent_id,omitempty"`
@@ -10531,7 +10532,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return p.store.ApplyPAMTargetRegisteredTx(ctx, tx, store.PAMTarget{
-			TenantID: e.TenantID, TargetType: pl.TargetType, ID: pl.ID,
+			AllowPersonalSessions: pl.AllowPersonalSessions,
+			TenantID:              e.TenantID, TargetType: pl.TargetType, ID: pl.ID,
 			ProviderID: pl.ProviderID, AllowedRoles: pl.AllowedRoles, Host: pl.Host,
 			Port: pl.Port, Principals: pl.Principals, RegisteredBy: pl.RegisteredBy,
 			RegisteredAt: e.Time, GatewayAgentID: pl.GatewayAgentID, GatewayAddress: pl.GatewayAddress,

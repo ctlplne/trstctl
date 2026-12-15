@@ -1090,6 +1090,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventPAMSessionStarted, PAMCommandRulesEventSchemaVersion}:    pamCommandSessionPrivacy(pamSessionStarted),
 		{EventPAMSessionStarted, PAMDatabaseGatewayStartSchemaVersion}: pamDatabaseGatewayPrivacy(pamSessionStarted),
 		{EventPAMTargetRegistered, 1}: privacyRules(
+			privacyRule("/allow_personal_sessions", opaque),
 			privacyRule("/target_type", opaque), privacyRule("/id", opaque),
 			privacyRule("/provider_id", opaque), privacyRule("/allowed_roles", opaque),
 			privacyRule("/host", opaque), privacyRule("/port", opaque),

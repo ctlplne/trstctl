@@ -577,3 +577,24 @@ it("offers no credential check to a reader", async () => {
   expect(await screen.findByText(/Credential signs in/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /credential now/ })).not.toBeInTheDocument();
 });
+
+it("lets a registrar explicitly enable reviewed requests by signed-in people", async () => {
+  const user = userEvent.setup();
+  apiMock.pamTargets.mockResolvedValue({ items: [] });
+  apiMock.registerPAMTarget.mockImplementation(async (input) => ({ ...input, enabled: true, source: "tenant" }));
+  mount(true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  const personal = form.getByLabelText("Allow personal sessions");
+  expect(personal).not.toBeChecked();
+  await user.click(personal);
+  await user.type(form.getByRole("textbox", { name: "Target ID" }), "reports");
+  await user.type(form.getByRole("combobox", { name: "PostgreSQL provider ID" }), "reports-pg");
+  await user.click(form.getByRole("button", { name: "Register target" }));
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      { id: "reports", target_type: "postgres", provider_id: "reports-pg", allowed_roles: ["readonly"], allow_personal_sessions: true },
+      expect.any(String),
+    ),
+  );
+});

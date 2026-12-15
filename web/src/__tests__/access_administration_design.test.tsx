@@ -16,6 +16,7 @@ const { apiMock } = vi.hoisted(() => ({
     members: vi.fn(),
     apiTokens: vi.fn(),
     pamSessions: vi.fn(),
+    pamTargets: vi.fn(),
     upsertMember: vi.fn(),
     offboardMember: vi.fn(),
     createAPIToken: vi.fn(),
@@ -88,6 +89,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       ],
     });
     apiMock.members.mockResolvedValue({ items: [member] });
+    apiMock.pamTargets.mockResolvedValue({ items: [] });
     apiMock.oidcMappingStatus.mockResolvedValue({
       enabled: true,
       tenant_claim: "tenant",
@@ -195,6 +197,72 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("offers a personal request only for enabled targets and discards any earlier workload proof", async () => {
+    const user = userEvent.setup();
+    apiMock.pamTargets.mockResolvedValue({
+      items: [
+        { id: "reporting", target_type: "postgres", enabled: true, allow_personal_sessions: true, allowed_roles: ["readonly"] },
+        { id: "old", target_type: "postgres", enabled: false, allow_personal_sessions: true },
+        { id: "other", target_type: "postgres", enabled: true },
+      ],
+    });
+    apiMock.requestPAMSession.mockResolvedValue({
+      status: "pending",
+      target_id: "reporting",
+      target_type: "postgres",
+      role: "readonly",
+      required_approvals: 2,
+      approval_request_id: "pending",
+      intent_digest: "digest",
+      request_id: "receipt",
+    });
+    apiMock.pamRequestProgress.mockResolvedValue({
+      status: "pending",
+      approval_request_id: "pending",
+      intent_digest: "digest",
+      approval_count: 0,
+      required_approvals: 2,
+    });
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Request privileged session" }));
+    await user.type(dialog.getByLabelText("Payload (base64)"), "YWJj");
+    expect(dialog.getByRole("button", { name: "Use workload proof", pressed: true })).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Use my sign-in", pressed: false }));
+    expect(dialog.getByRole("button", { name: "Use my sign-in", pressed: true })).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Use workload proof", pressed: false }));
+    expect(dialog.getByLabelText("Payload (base64)")).toHaveValue("");
+    await user.click(dialog.getByRole("button", { name: "Use my sign-in", pressed: false }));
+    expect(dialog.queryByLabelText("Method")).not.toBeInTheDocument();
+    expect(dialog.queryByLabelText("Payload (base64)")).not.toBeInTheDocument();
+    await dialog.findByRole("option", { name: "reporting" });
+    expect(dialog.queryByRole("option", { name: "other" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("option", { name: "old" })).not.toBeInTheDocument();
+    await user.selectOptions(dialog.getByLabelText("Target ID"), "reporting");
+    await user.selectOptions(dialog.getByLabelText("Role"), "readonly");
+    await user.click(dialog.getByRole("button", { name: "Request review" }));
+    expect(apiMock.requestPAMSession).not.toHaveBeenCalled();
+    await user.type(dialog.getByLabelText("Reason"), "Read weekly totals");
+    await user.click(dialog.getByRole("button", { name: "Request review" }));
+    await waitFor(() =>
+      expect(apiMock.requestPAMSession).toHaveBeenCalledWith(
+        {
+          request_id: expect.any(String),
+          target_type: "postgres",
+          target_id: "reporting",
+          role: "readonly",
+          reason: "Read weekly totals",
+          method: "browser_session",
+          payload_base64: "",
+        },
+        expect.any(String),
+      ),
+    );
+    expect(apiMock.openPAMSession).not.toHaveBeenCalled();
+  });
+
   it("requests review before creating access and clears the one-time database credential on close", async () => {
     const user = userEvent.setup();
     let reviewCount = 0;
@@ -266,6 +334,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(activation.approval_request_id).toBe("33333333-3333-4333-8333-333333333333");
     expect(activation.intent_digest).toBe("reviewed-command");
     expect(activation.request_id).toBe(apiMock.requestPAMSession.mock.calls[0][0].request_id);
+    expect(apiMock.requestPAMSession.mock.calls[0][1]).toBe(`pam-request-${activation.request_id}`);
+    expect(apiMock.openPAMSession.mock.calls[0][1]).toBe(`pam-activate-${activation.request_id}`);
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByText(/one-time-secret/)).not.toBeInTheDocument();
   });

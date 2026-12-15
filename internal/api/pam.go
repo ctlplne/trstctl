@@ -147,20 +147,21 @@ func PAMAccountInventoryID(targetType, id string) string {
 }
 
 type PAMTarget struct {
-	ID             string     `json:"id"`
-	TargetType     string     `json:"target_type"`
-	ProviderID     string     `json:"provider_id,omitempty"`
-	AllowedRoles   []string   `json:"allowed_roles,omitempty"`
-	Host           string     `json:"host,omitempty"`
-	Port           int        `json:"port,omitempty"`
-	Principals     []string   `json:"principals,omitempty"`
-	Enabled        bool       `json:"enabled"`
-	Source         string     `json:"source"`
-	RegisteredBy   string     `json:"registered_by,omitempty"`
-	RegisteredAt   *time.Time `json:"registered_at,omitempty"`
-	DisabledBy     string     `json:"disabled_by,omitempty"`
-	DisabledReason string     `json:"disabled_reason,omitempty"`
-	DisabledAt     *time.Time `json:"disabled_at,omitempty"`
+	AllowPersonalSessions bool       `json:"allow_personal_sessions,omitempty"`
+	ID                    string     `json:"id"`
+	TargetType            string     `json:"target_type"`
+	ProviderID            string     `json:"provider_id,omitempty"`
+	AllowedRoles          []string   `json:"allowed_roles,omitempty"`
+	Host                  string     `json:"host,omitempty"`
+	Port                  int        `json:"port,omitempty"`
+	Principals            []string   `json:"principals,omitempty"`
+	Enabled               bool       `json:"enabled"`
+	Source                string     `json:"source"`
+	RegisteredBy          string     `json:"registered_by,omitempty"`
+	RegisteredAt          *time.Time `json:"registered_at,omitempty"`
+	DisabledBy            string     `json:"disabled_by,omitempty"`
+	DisabledReason        string     `json:"disabled_reason,omitempty"`
+	DisabledAt            *time.Time `json:"disabled_at,omitempty"`
 	// GatewayAgentID and GatewayAddress (A254): the gateway-role agent that
 	// serves this target and where clients reach it. A session to a bound
 	// target is delivered through that gateway; the requester never receives
@@ -212,6 +213,41 @@ type PAMAccountHealthChecker interface {
 // WithPAM wires the served PAM broker. When unset, routes fail closed with 503.
 func WithPAM(svc PAMService) Option {
 	return func(c *config) { c.pam = svc }
+}
+
+// PAMPersonalMethod is reserved for an interactive sign-in, never an
+// attestor selected by a tenant or a client-supplied identity assertion.
+const PAMPersonalMethod = store.PAMPersonalMethod
+
+// PAMPersonalSignIn returns a time only for the authenticated browser
+// principal on this tenant's request. No request field can provide it.
+func PAMPersonalSignIn(ctx context.Context, tenantID, subject string) time.Time {
+	p, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok || tenantID == "" || subject == "" || p.TenantID != tenantID || p.Subject != subject ||
+		p.TokenID != "" || p.RunID != "" || p.HostOrigin || p.Delegated {
+		return time.Time{}
+	}
+	return p.AuthTime
+}
+
+// Only the server can revalidate a previously recorded grant. A cached
+// response belongs to a subject, but the same subject may now be using
+// another browser session or a bearer token.
+type personalPAMReplay interface {
+	CheckPAMPersonalReplay(ctx context.Context, tenantID, requester, key, sessionID string, req PAMSessionRequest) error
+}
+
+func (a *API) checkPAMPersonalReplay(ctx context.Context, tenantID, key, sessionID string, req PAMSessionRequest) error {
+	if req.Method != PAMPersonalMethod {
+		return nil
+	}
+	checker, ok := a.pam.(personalPAMReplay)
+	if !ok {
+		return ErrPAMUnavailable
+	}
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	req.SignedInAt, req.RunID = principal.AuthTime, principal.RunID
+	return checker.CheckPAMPersonalReplay(ctx, tenantID, principal.Subject, key, sessionID, req)
 }
 
 type PAMSessionRequest struct {
@@ -421,7 +457,9 @@ func (r *PAMSession) wipeSecrets() {
 
 //trstctl:mutation
 func (a *API) requestPAMSession(w http.ResponseWriter, r *http.Request) {
-	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+	key := r.Header.Get("Idempotency-Key")
+	submitted := false
+	submit := func(ctx context.Context, tenantID string) (int, any, error) {
 		if a.pam == nil {
 			return 0, nil, ErrPAMUnavailable
 		}
@@ -429,6 +467,7 @@ func (a *API) requestPAMSession(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		defer secret.Wipe(req.Payload)
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 		if principal.Subject == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated requester is required")
@@ -436,13 +475,29 @@ func (a *API) requestPAMSession(w http.ResponseWriter, r *http.Request) {
 		if err := a.requireDelegatedAccount(ctx, tenantID, principal, req); err != nil {
 			return 0, nil, err
 		}
-		req.RunID = principal.RunID
+		req.SignedInAt, req.RunID = principal.AuthTime, principal.RunID
+		submitted = true
 		pending, err := a.pam.RequestPAMSession(ctx, tenantID, principal.Subject, req)
 		if err != nil {
 			return 0, nil, err
 		}
 		return http.StatusAccepted, pending, nil
-	})
+	}
+	present := func(ctx context.Context, tenantID string, body []byte, _ bool) ([]byte, error) {
+		if submitted {
+			return body, nil
+		}
+		req, err := decodePAMSessionRequest(r)
+		if err != nil {
+			return nil, err
+		}
+		defer secret.Wipe(req.Payload)
+		if err := a.checkPAMPersonalReplay(ctx, tenantID, key, "", req); err != nil {
+			return nil, err
+		}
+		return body, nil
+	}
+	a.mutateWithReferenceView(w, r, key, "", submit, false, present)
 }
 
 func (a *API) getPAMRequestProgress(w http.ResponseWriter, r *http.Request) {
@@ -477,9 +532,18 @@ func decodePAMSessionRequest(r *http.Request) (PAMSessionRequest, error) {
 	if err := decodeJSON(r, &body); err != nil {
 		return PAMSessionRequest{}, errWithStatus(http.StatusBadRequest, err)
 	}
-	payload, err := base64.StdEncoding.DecodeString(body.PayloadBase64)
-	if err != nil || len(payload) == 0 {
-		return PAMSessionRequest{}, errStatus(http.StatusBadRequest, "payload_base64 must be non-empty standard base64")
+	var payload []byte
+	if strings.TrimSpace(body.Method) == PAMPersonalMethod {
+		if body.PayloadBase64 != "" {
+			return PAMSessionRequest{}, errStatus(http.StatusBadRequest, "browser_session uses your sign-in and accepts no payload")
+		}
+	} else {
+		var err error
+		payload, err = base64.StdEncoding.DecodeString(body.PayloadBase64)
+		if err != nil || len(payload) == 0 {
+			secret.Wipe(payload)
+			return PAMSessionRequest{}, errStatus(http.StatusBadRequest, "payload_base64 must be non-empty standard base64")
+		}
 	}
 	return PAMSessionRequest{
 		RequestID:         strings.TrimSpace(body.RequestID),
@@ -571,6 +635,23 @@ func (a *API) openPAMSession(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		if cached.SessionID == "" {
+			if !decodedRequest {
+				req, _, err := readRequest(ctx, tenantID)
+				if err != nil {
+					return nil, err
+				}
+				if req.Method == PAMPersonalMethod {
+					var grant struct {
+						ID string `json:"id"`
+					}
+					if json.Unmarshal(body, &grant) != nil || grant.ID == "" {
+						return nil, ErrPAMTerminal
+					}
+					if err := a.checkPAMPersonalReplay(ctx, tenantID, idempotencyKey, grant.ID, req); err != nil {
+						return nil, err
+					}
+				}
+			}
 			return body, nil
 		}
 		replay, ok := a.pam.(pamDatabaseGatewayReplay)
@@ -833,7 +914,7 @@ func (a *API) writePAMError(w http.ResponseWriter, err error) bool {
 		maxAge := int64(reauth.MaxAge / time.Second)
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error="insufficient_user_authentication", error_description="A fresh sign-in is required", max_age="%d"`, maxAge))
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, fmt.Sprintf(
-			"this access template requires a fresh sign-in: sign in again in the console (within %d seconds) and retry; an API token cannot start it", maxAge)).
+			"Sign in again in the console within %d seconds and retry. An API token cannot prove a fresh sign-in.", maxAge)).
 			WithExtension("error", "insufficient_user_authentication").WithExtension("max_age", maxAge))
 	case errors.Is(err, ErrPAMUnavailable):
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))

@@ -56,6 +56,11 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 	if actor.Subject != intent.Requester {
 		return result, fmt.Errorf("%w: the access requester differs from the authenticated actor", api.ErrPAMRejected)
 	}
+	// Personal requests always need independent review, even when the
+	// target has an automatic rule for an existing workload.
+	if store.PersonalPAMApproval(intent.ResourceKind, intent.Action, intent.EvidenceRefs) {
+		return s.orch.EnsureOperationApprovalRequest(ctx, tenantID, intent)
+	}
 	facts.Roles = slices.Clone(actor.Roles)
 	identity := strings.Join([]string{"trstctl:pam-auto-evaluation:v1", tenantID, facts.Kind, intent.Requester, requestID}, "\x00")
 	evaluationID := crypto.UUIDv5OID([]byte(identity))

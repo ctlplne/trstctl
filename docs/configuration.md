@@ -4077,7 +4077,15 @@ Operator targets remain managed by deployment configuration.
 Targets carry references and allowlists, not administrator credentials. Create
 the PostgreSQL dynamic-secret provider first; that provider loads its administrator
 DSN from a mode-`0600` `file:` or tenant `secret://` reference. Enable the
-tenant's attester trust source before requesting a session.
+tenant's attester trust source before requesting a workload session.
+
+An operator can add `"allow_personal_sessions": true` to a specific PostgreSQL,
+other database, Kubernetes or SSH target and restart the control plane.
+The default is false. The flag permits a [reviewed personal request](features/incident-and-jit.md#request-access-with-your-own-sign-in)
+using a recent browser sign-in. Target role restrictions, approval counts,
+recording rules and session deadlines still apply. Each personal request needs
+independent approval. Workloads continue to provide their own proof. Only
+enable the flag on destinations intended for interactive human access.
 
 ```json
 {

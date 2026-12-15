@@ -26825,7 +26825,9 @@ export interface components {
             /** @description open the session for the browser (A259): the control plane keeps its ticket and the reply carries none */
             browser?: boolean;
             intent_digest: string;
+            /** @description Use browser_session only on targets that allow personal sessions. Supply a reason and a recent signed-in browser session at review and activation. Workloads use their configured attestor. */
             method: string;
+            /** @description For browser_session send an empty string. For a workload supply its non-empty base64 proof. */
             payload_base64: string;
             reason?: string;
             /** Format: uuid */
@@ -26861,7 +26863,9 @@ export interface components {
             truncated?: boolean;
         };
         PAMSessionRequest: {
+            /** @description Use browser_session only on targets that allow personal sessions. Supply a reason and a recent signed-in browser session at review and activation. Workloads use their configured attestor. */
             method: string;
+            /** @description For browser_session send an empty string. For a workload supply its non-empty base64 proof. */
             payload_base64: string;
             reason?: string;
             /** Format: uuid */
@@ -26916,6 +26920,8 @@ export interface components {
         };
         PAMTarget: {
             account_secret?: string;
+            /** @description Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence. */
+            allow_personal_sessions?: boolean;
             allowed_roles?: string[];
             /** Format: date-time */
             disabled_at?: string;
@@ -26976,6 +26982,8 @@ export interface components {
         PAMTargetRequest: {
             /** @description A vaulted database target (A261): the application secret holding the account its sessions sign in as through the gateway; its provider must allow static rotation of that secret's role, which must be the target's only allowed role. */
             account_secret?: string;
+            /** @description Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence. */
+            allow_personal_sessions?: boolean;
             allowed_roles?: string[];
             /** @description A folder (A261 part 3) whose access template the target's session requests and check-outs take. */
             folder?: string;

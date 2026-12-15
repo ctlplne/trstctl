@@ -9,6 +9,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime, type FormatPolicy } from "@/i18n/format";
 import type { MessageKey } from "@/i18n/messages";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
@@ -18,6 +19,7 @@ import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePr
 
 const targetSchema = z
   .object({
+    allow_personal_sessions: z.boolean(),
     folder: z.string().trim(),
     id: z
       .string()
@@ -97,6 +99,7 @@ const targetSchema = z
   });
 type TargetForm = z.infer<typeof targetSchema>;
 const emptyTarget: TargetForm = {
+  allow_personal_sessions: false,
   folder: "",
   id: "",
   target_type: "postgres",
@@ -209,6 +212,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
           : { id: form.id, target_type: "ssh", host: form.host, port: Number(form.port), principals: splitList(form.principals) };
     if (form.target_type === "rdp" || form.target_type === "netdevice" || form.target_type === "webconsole" || isCheckoutAccount(form.target_type))
       input.account_secret = splitList(form.allowed_roles)[0];
+    if (form.allow_personal_sessions && !isCheckoutAccount(form.target_type)) input.allow_personal_sessions = true;
     if (form.folder) input.folder = form.folder;
     if (form.gateway_agent_id && !isCheckoutAccount(form.target_type)) input.gateway_agent_id = form.gateway_agent_id;
     if (form.gateway_address && !isCheckoutAccount(form.target_type)) input.gateway_address = form.gateway_address;
@@ -343,6 +347,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                 <tr key={`${target.target_type}:${target.id}`}>
                   <td className="font-mono text-xs">
                     {target.target_type}/{target.id}
+                    {target.allow_personal_sessions ? <p className="font-sans text-xs text-muted-foreground">{t("admin.access.personal.enabled")}</p> : null}
                   </td>
                   <td className="font-mono text-xs">
                     {target.target_type === "ssh" ? t("admin.access.hostPort", { host: target.host ?? "", port: target.port ?? 0 }) : target.provider_id}
@@ -461,6 +466,17 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
               <option value="azure">{t("admin.access.azureAPI")}</option>
             </Select>
           </label>
+          {!isCheckoutAccount(targetType) ? (
+            <div className="grid gap-1 text-sm">
+              <label className="flex items-center gap-2">
+                <Checkbox {...register("allow_personal_sessions")} aria-describedby="personal-target-note" />
+                {t("admin.access.personal.allow")}
+              </label>
+              <p id="personal-target-note" className="text-xs text-muted-foreground">
+                {t("admin.access.personal.allowHelp")}
+              </p>
+            </div>
+          ) : null}
           <label className="grid gap-1 text-sm">
             {t("admin.access.folders.name")}
             <Select {...register("folder")} disabled={!!folders.error}>
@@ -486,7 +502,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
               </label>
               <label className="grid gap-1 text-sm">
                 {t("admin.access.webconsole.caPEM")}
-                <textarea className="min-h-20 rounded-md border border-border bg-background p-2 font-mono text-caption" {...register("web_ca_pem")} />
+                <Textarea className="min-h-20 font-mono text-caption" {...register("web_ca_pem")} />
               </label>
               <label className="grid gap-1 text-sm">
                 {t("admin.access.webconsole.serverName")}

@@ -2375,23 +2375,25 @@ type PAM struct {
 
 // PAMKubernetesTarget is one gateway-delivered Kubernetes target (A256).
 type PAMKubernetesTarget struct {
-	TenantID       string   `json:"tenant_id"`
-	ID             string   `json:"id"`
-	ProviderID     string   `json:"provider_id"`
-	AllowedRoles   []string `json:"allowed_roles"`
-	GatewayAgentID string   `json:"gateway_agent_id"`
-	GatewayAddress string   `json:"gateway_address"`
+	AllowPersonalSessions bool     `json:"allow_personal_sessions,omitempty"`
+	TenantID              string   `json:"tenant_id"`
+	ID                    string   `json:"id"`
+	ProviderID            string   `json:"provider_id"`
+	AllowedRoles          []string `json:"allowed_roles"`
+	GatewayAgentID        string   `json:"gateway_agent_id"`
+	GatewayAddress        string   `json:"gateway_address"`
 }
 
 // PAMDatabaseTarget is one gateway-delivered database target (A256).
 type PAMDatabaseTarget struct {
-	TenantID       string   `json:"tenant_id"`
-	ID             string   `json:"id"`
-	TargetType     string   `json:"target_type"`
-	ProviderID     string   `json:"provider_id"`
-	AllowedRoles   []string `json:"allowed_roles"`
-	GatewayAgentID string   `json:"gateway_agent_id"`
-	GatewayAddress string   `json:"gateway_address"`
+	AllowPersonalSessions bool     `json:"allow_personal_sessions,omitempty"`
+	TenantID              string   `json:"tenant_id"`
+	ID                    string   `json:"id"`
+	TargetType            string   `json:"target_type"`
+	ProviderID            string   `json:"provider_id"`
+	AllowedRoles          []string `json:"allowed_roles"`
+	GatewayAgentID        string   `json:"gateway_agent_id"`
+	GatewayAddress        string   `json:"gateway_address"`
 }
 
 // PAMDatabaseTargetTypes are the database kinds a PAM database target may
@@ -2399,10 +2401,11 @@ type PAMDatabaseTarget struct {
 var PAMDatabaseTargetTypes = []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "mongodb", "mysql", "redis", "snowflake"}
 
 type PAMPostgresTarget struct {
-	TenantID     string   `json:"tenant_id"`
-	ID           string   `json:"id"`
-	ProviderID   string   `json:"provider_id"`
-	AllowedRoles []string `json:"allowed_roles"`
+	AllowPersonalSessions bool     `json:"allow_personal_sessions,omitempty"`
+	TenantID              string   `json:"tenant_id"`
+	ID                    string   `json:"id"`
+	ProviderID            string   `json:"provider_id"`
+	AllowedRoles          []string `json:"allowed_roles"`
 	// GatewayAgentID and GatewayAddress (A254) bind the target to the
 	// gateway-role agent that serves it and where clients reach it: sessions to
 	// it are delivered through that gateway, never as a credential.
@@ -2411,11 +2414,12 @@ type PAMPostgresTarget struct {
 }
 
 type PAMSSHTarget struct {
-	TenantID   string   `json:"tenant_id"`
-	ID         string   `json:"id"`
-	Host       string   `json:"host"`
-	Port       int      `json:"port"`
-	Principals []string `json:"principals"`
+	AllowPersonalSessions bool     `json:"allow_personal_sessions,omitempty"`
+	TenantID              string   `json:"tenant_id"`
+	ID                    string   `json:"id"`
+	Host                  string   `json:"host"`
+	Port                  int      `json:"port"`
+	Principals            []string `json:"principals"`
 	// GatewayAgentID and GatewayAddress (A254) bind the target to the
 	// gateway-role agent that serves it, as for PostgreSQL targets.
 	// HostKeyFingerprints pin the host keys that gateway accepts from the

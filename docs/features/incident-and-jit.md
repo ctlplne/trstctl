@@ -301,8 +301,50 @@ request's exact kind, action, resource, and intent digest while the request row 
 locked. A denial closes only the immutable request; it does not mutate the requested
 resource.
 
+#### Request access with your own sign-in
+
+A person can request temporary access without supplying a machine identity when
+a registrar has explicitly allowed personal sessions on the destination.
+
+1. In **People and roles**, open **Sessions and access keys**. A registrar with
+   `access:targets.write` selects **Register target**, chooses a configured provider
+   or host, sets the allowed roles or SSH principals and selects **Allow personal
+   sessions**. This option starts off. To change an existing tenant registration,
+   disable it and register a new target with a distinct ID. For operator-managed
+   targets, use [the server configuration](../configuration.md).
+2. Sign in with an account allowed to read targets and request access. Select
+   **Request privileged session**, then **Use my sign-in**. Select the target
+   type, target ID and role. Explain what you need to do and set the duration.
+   For direct SSH, supply your public key and an allowed principal. Use
+   **Open in the browser** for a supported gateway session.
+3. Select **Request review**. Keep the dialog open. The service records a
+   request without creating a login. Independent reviewers inspect the exact
+   target, role, purpose and duration under **Approvals**. A personal session
+   cannot use a sole-operator exception, automatic approval or emergency opening.
+4. Select **Refresh approval status**, then **Activate approved session** after
+   the required reviews. The original applicant must activate the same request.
+   If prompted, sign in again as that person and retry. For a direct PostgreSQL
+   connection, reveal the one-time credential only when ready to connect. A
+   gateway session keeps the upstream credential at the gateway. Continue
+   personal sessions in your signed-in browser. An API token for the same
+   account cannot operate the terminal or fetch a saved query result.
+5. Check the session in **Sessions and access keys** and confirm its deadline.
+   Check the destination independently. After expiry, check that a new login
+   fails and that the session history records cleanup.
+
+Both submission and activation require authentication within five minutes.
+A shorter template limit still applies. The browser must have a verified sign-in
+time. An API token or delegated run cannot substitute for it. The server takes
+the applicant from that authenticated session. The wire method is
+`browser_session` with an empty `payload_base64`. The person must supply a
+reason. A retry checks the sign-in again before returning a cached grant.
+Existing targets keep their workload proof requirement. Checkout-only accounts
+and emergency access keep their separate procedures.
+
+#### Request access for a workload
+
 For privileged-access management, the same JIT model opens short-lived sessions instead
-of standing database or shell access. A requester sends the exact target, role, reason,
+of standing database or shell access. A workload requester sends the exact target, role, reason,
 attestation proof, TTL, and SSH public key when applicable to
 `POST /api/v1/access/session-requests`, with a UUID `request_id` and an
 `Idempotency-Key`. The response returns the immutable `approval_request_id` and

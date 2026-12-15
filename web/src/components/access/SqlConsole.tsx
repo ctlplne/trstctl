@@ -60,7 +60,7 @@ export function SqlConsole({
     active.current = controller;
     try {
       const query = engine === "postgres" || engine === "mysql" ? { sql: text } : { command: text };
-      setResult(await api.runPAMQuery(sessionID, query, `pam-query:${sessionID}:${crypto.randomUUID()}`, controller.signal));
+      setResult(await api.runPAMQuery(sessionID, query, `pam-query-${sessionID}-${crypto.randomUUID()}`, controller.signal));
     } catch (err) {
       setResult(null);
       setFailure(controller.signal.aborted ? t("admin.access.rules.queryCanceled") : err instanceof Error ? err.message : String(err));

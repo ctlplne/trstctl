@@ -74,12 +74,17 @@ describe("browser terminal", () => {
 
     const view = render(<BrowserTerminal sessionID="s-1" onClose={() => undefined} />);
     await waitFor(() => expect(decoded()).toContain("alice@host:~$ "));
-    expect(apiMock.openPAMTerminal).toHaveBeenCalledWith("s-1", { cols: 100, rows: 30 }, expect.stringMatching(/^pam-terminal:s-1:/), expect.any(AbortSignal));
+    expect(apiMock.openPAMTerminal).toHaveBeenCalledWith(
+      "s-1",
+      { cols: 100, rows: 30 },
+      expect.stringMatching(/^pam-terminal-s-1-[a-f0-9-]{36}$/),
+      expect.any(AbortSignal),
+    );
     expect(screen.getByRole("status")).toHaveTextContent("Connected. The gateway signs in for you and records the session.");
 
     fake.typed?.("echo browser-$((40+2))\r");
     await waitFor(() => expect(apiMock.writePAMTerminal).toHaveBeenCalledTimes(1));
-    expect(apiMock.writePAMTerminal).toHaveBeenCalledWith("s-1", "t-1", btoa("echo browser-$((40+2))\r"), "pam-terminal-input:t-1:1");
+    expect(apiMock.writePAMTerminal).toHaveBeenCalledWith("s-1", "t-1", btoa("echo browser-$((40+2))\r"), "pam-terminal-input-t-1-1");
 
     releaseEnd();
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("The shell exited with status 0."));
@@ -118,7 +123,7 @@ describe("browser terminal", () => {
       expect(apiMock.openPAMTerminal).toHaveBeenCalledWith(
         "s-3",
         { cols: 100, rows: 30, namespace: "team-a", pod: "web-0", container: "app" },
-        expect.stringMatching(/^pam-terminal:s-3:/),
+        expect.stringMatching(/^pam-terminal-s-3-[a-f0-9-]{36}$/),
         expect.any(AbortSignal),
       ),
     );
@@ -171,7 +176,7 @@ it("lists the pods the session's account can see and opens the chosen container 
     expect(apiMock.openPAMTerminal).toHaveBeenCalledWith(
       "s-4",
       { cols: 100, rows: 30, namespace: "team-a", pod: "web-2", container: "proxy" },
-      expect.stringMatching(/^pam-terminal:s-4:/),
+      expect.stringMatching(/^pam-terminal-s-4-[a-f0-9-]{36}$/),
       expect.any(AbortSignal),
     ),
   );

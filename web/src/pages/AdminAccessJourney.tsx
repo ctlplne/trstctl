@@ -83,8 +83,9 @@ const pamFormSchema = z
     target_type: z.enum(PAM_SESSION_TYPES),
     target_id: z.string().trim().min(1, translateNow("admin.access.fieldRequired")),
     role: z.string().trim().min(1, translateNow("admin.access.fieldRequired")),
-    method: z.string().trim().min(1, translateNow("admin.access.fieldRequired")),
-    payload_base64: z.string().trim().min(1, translateNow("admin.access.fieldRequired")),
+    personal: z.boolean(),
+    method: z.string().trim(),
+    payload_base64: z.string().trim(),
     reason: z.string().trim(),
     ttl_seconds: z
       .string()
@@ -98,6 +99,13 @@ const pamFormSchema = z
     browser: z.boolean(),
   })
   .superRefine((value, ctx) => {
+    if (value.personal) {
+      if (!value.reason) ctx.addIssue({ code: "custom", path: ["reason"], message: translateNow("admin.access.fieldRequired") });
+    } else {
+      if (!value.method || value.method === "browser_session")
+        ctx.addIssue({ code: "custom", path: ["method"], message: translateNow("admin.access.personal.methodHelp") });
+      if (!value.payload_base64) ctx.addIssue({ code: "custom", path: ["payload_base64"], message: translateNow("admin.access.fieldRequired") });
+    }
     if (value.target_type === "ssh" && !value.browser && !value.ssh_public_key) {
       ctx.addIssue({ code: "custom", path: ["ssh_public_key"], message: translateNow("admin.access.sshKeyRequired") });
     }
@@ -109,6 +117,7 @@ const defaultPAMSessionForm: PAMSessionFormState = {
   target_type: "postgres",
   target_id: "",
   role: "",
+  personal: false,
   method: "",
   payload_base64: "",
   reason: "",
@@ -524,13 +533,14 @@ export function AdminAccess() {
     setPAMBusy(true);
     setPAMFormError(null);
     try {
+      setPAMReauth(null);
       const ttl = Number(form.ttl_seconds);
       const requestID = pamRequestID || crypto.randomUUID();
       setPAMRequestID(requestID);
       const input: PAMSessionRequest = pamExact ?? {
         request_id: requestID,
-        method: form.method,
-        payload_base64: form.payload_base64,
+        method: form.personal ? "browser_session" : form.method,
+        payload_base64: form.personal ? "" : form.payload_base64,
         role: form.role,
         target_id: form.target_id,
         target_type: form.target_type,
@@ -539,11 +549,15 @@ export function AdminAccess() {
         ...(form.target_type === "ssh" && form.ssh_principal ? { ssh_principal: form.ssh_principal } : {}),
         ...(form.target_type === "ssh" && !form.browser ? { ssh_public_key: form.ssh_public_key } : {}),
       };
-      setPAMBrowser(form.browser && PAM_BROWSER_TYPES.has(form.target_type));
+      if (!pamExact) setPAMBrowser(form.browser && PAM_BROWSER_TYPES.has(form.target_type));
       setPAMExact(input);
-      setPAMPending(await api.requestPAMSession(input, `pam-request:${requestID}`));
+      setPAMPending(await api.requestPAMSession(input, `pam-request-${requestID}`));
     } catch (err) {
-      setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
+      if (err instanceof ReauthenticationRequiredError) {
+        setPAMReauth(err.maxAgeSeconds);
+      } else {
+        setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
+      }
     } finally {
       setPAMBusy(false);
     }
@@ -603,7 +617,7 @@ export function AdminAccess() {
           intent_digest: pamPending.intent_digest,
           ...(pamBrowser ? { browser: true } : {}),
         },
-        `pam-activate:${pamExact.request_id}`,
+        `pam-activate-${pamExact.request_id}`,
       );
       setPAMCreated(created);
       setPAMRows((current) => [created, ...(current ?? []).filter((item) => item.id !== created.id)]);
@@ -1479,7 +1493,7 @@ function PAMDetailDialog({
     setRevokeError(null);
     try {
       const key =
-        current.status === "revocation_failed" ? (retryKeyRef.current ??= `pam-revoke:${current.id}:${crypto.randomUUID()}`) : `pam-revoke:${current.id}`;
+        current.status === "revocation_failed" ? (retryKeyRef.current ??= `pam-revoke-${current.id}-${crypto.randomUUID()}`) : `pam-revoke-${current.id}`;
       const next = await api.revokePAMSession(current.id, reason, key);
       retryKeyRef.current = null;
       setMutated(next);
@@ -1661,6 +1675,7 @@ function PAMFormDialog({
     control,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors },
   } = useForm<PAMSessionFormState>({
     resolver: zodResolver(pamFormSchema),
@@ -1668,6 +1683,27 @@ function PAMFormDialog({
   });
   const targetType = useWatch({ control, name: "target_type" });
   const browserChosen = useWatch({ control, name: "browser" });
+  const personal = useWatch({ control, name: "personal" });
+  const targetID = useWatch({ control, name: "target_id" });
+  const catalog = useApiQuery(["pam-targets"], api.pamTargets, { enabled: personal && !locked && !created, retry: false });
+  const personalTargets = (catalog.data?.items ?? []).filter((target) => target.enabled && target.allow_personal_sessions && target.target_type === targetType);
+  const selected = personalTargets.find((target) => target.id === targetID);
+  const roles = selected ? (targetType === "ssh" ? ["user"] : (selected.allowed_roles ?? [])) : [];
+  function resetDestination() {
+    setValue("target_id", "");
+    setValue("role", "");
+    setValue("ssh_public_key", "");
+    setValue("ssh_principal", "");
+    setValue("browser", false);
+  }
+  function switchIdentity(useSignIn: boolean) {
+    if (personal === useSignIn) return;
+    setValue("personal", useSignIn);
+    resetDestination();
+    setValue("payload_base64", "");
+    setValue("method", "");
+    setEmergencyConfirm(false);
+  }
   useEffect(() => {
     if (created) reset(defaultPAMSessionForm);
   }, [created, reset]);
@@ -1820,7 +1856,7 @@ function PAMFormDialog({
               <ProblemDetail message={error} fallback={t("admin.access.sessionOpenFailed")} />
             </ErrorState>
           ) : null}
-          <p>{t("admin.access.requestOutcomeUnknown")}</p>
+          {reauth === null ? <p>{t("admin.access.requestOutcomeUnknown")}</p> : null}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               {translateNow("source.close.7d9eb7acb1")}
@@ -1838,8 +1874,38 @@ function PAMFormDialog({
             </ErrorState>
           ) : null}
           <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid gap-1 rounded-control border border-border p-3 text-sm md:col-span-2">
+              <div role="group" aria-label={t("admin.access.personal.identity")} className="flex flex-wrap gap-2">
+                {[true, false].map((useSignIn) => (
+                  <Button
+                    key={String(useSignIn)}
+                    type="button"
+                    variant={personal === useSignIn ? "default" : "outline"}
+                    aria-pressed={personal === useSignIn}
+                    aria-describedby="pam-personal-help"
+                    onClick={() => switchIdentity(useSignIn)}
+                  >
+                    {useSignIn ? t("admin.access.personal.use") : t("admin.access.personal.workload")}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground" id="pam-personal-help">
+                {personal ? t("admin.access.personal.help") : t("admin.access.personal.choose")}
+              </p>
+              {personal && catalog.error ? (
+                <p role="alert">{t("admin.access.personal.loadError")}</p>
+              ) : personal && catalog.data && !personalTargets.length ? (
+                <p role="status">{t("admin.access.personal.none")}</p>
+              ) : null}
+            </div>
             <FormField label={t("admin.access.targetType")}>
-              <Select {...register("target_type")}>
+              <Select
+                {...register("target_type", {
+                  onChange: () => {
+                    if (personal) resetDestination();
+                  },
+                })}
+              >
                 <option value="postgres">{t("admin.access.postgresql")}</option>
                 <option value="ssh">{t("admin.access.ssh")}</option>
                 <option value="kubernetes">{t("admin.access.kubernetes")}</option>
@@ -1858,27 +1924,62 @@ function PAMFormDialog({
               </Select>
             </FormField>
             <FormField label={t("admin.access.targetId")} hint={errors.target_id?.message}>
-              <Input {...register("target_id")} aria-invalid={Boolean(errors.target_id)} required />
+              {personal ? (
+                <Select
+                  key="personal-target"
+                  {...register("target_id", {
+                    onChange: () => {
+                      setValue("role", "");
+                      setValue("browser", false);
+                      setValue("ssh_principal", "");
+                      setValue("ssh_public_key", "");
+                    },
+                  })}
+                  required
+                >
+                  <option value="">{t("admin.access.personal.selectTarget")}</option>
+                  {personalTargets.map((target) => (
+                    <option key={target.id} value={target.id}>
+                      {target.id}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <Input key="workload-target" {...register("target_id")} aria-invalid={Boolean(errors.target_id)} required />
+              )}
             </FormField>
             <FormField label={translateNow("source.role.14736a2eb9")} hint={errors.role?.message}>
-              <Input {...register("role")} aria-invalid={Boolean(errors.role)} required />
+              {personal ? (
+                <Select key="personal-role" {...register("role")} required>
+                  <option value="">{t("admin.access.personal.selectRole")}</option>
+                  {roles.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <Input key="workload-role" {...register("role")} aria-invalid={Boolean(errors.role)} required />
+              )}
             </FormField>
-            <FormField label={translateNow("source.method.52a0f9b65b")} hint={errors.method?.message}>
-              <Input {...register("method")} aria-invalid={Boolean(errors.method)} required />
-            </FormField>
-            <FormField label={translateNow("source.reason.f81ab834de")}>
-              <Input {...register("reason")} />
+            {!personal ? (
+              <FormField label={translateNow("source.method.52a0f9b65b")} hint={errors.method?.message}>
+                <Input {...register("method")} aria-invalid={Boolean(errors.method)} required />
+              </FormField>
+            ) : null}
+            <FormField label={translateNow("source.reason.f81ab834de")} hint={errors.reason?.message}>
+              <Input {...register("reason")} required={personal} aria-invalid={!!errors.reason} />
             </FormField>
             <FormField label={translateNow("source.ttl.seconds.862d08de5a")} hint={errors.ttl_seconds?.message}>
               <Input type="number" min={1} {...register("ttl_seconds")} aria-invalid={Boolean(errors.ttl_seconds)} />
             </FormField>
           </div>
-          {PAM_BROWSER_TYPES.has(targetType) ? (
+          {PAM_BROWSER_TYPES.has(targetType) && (!personal || selected?.gateway_agent_id) ? (
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" {...register("browser")} />
+              <Checkbox {...register("browser")} />
               {t("admin.access.openInBrowser")}
             </label>
-          ) : (
+          ) : personal && !selected?.gateway_agent_id ? null : (
             <p className="text-xs text-muted-foreground">{t("admin.access.gatewayClientHint")}</p>
           )}
           {targetType === "ssh" ? (
@@ -1893,19 +1994,21 @@ function PAMFormDialog({
               )}
             </>
           ) : null}
-          <FormField label={t("admin.access.payloadBase64")} hint={errors.payload_base64?.message}>
-            <Textarea className="min-h-24 font-mono text-xs" {...register("payload_base64")} aria-invalid={Boolean(errors.payload_base64)} required />
-          </FormField>
+          {!personal ? (
+            <FormField label={t("admin.access.payloadBase64")} hint={errors.payload_base64?.message}>
+              <Textarea className="min-h-24 font-mono text-xs" {...register("payload_base64")} aria-invalid={Boolean(errors.payload_base64)} required />
+            </FormField>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || (personal && (!selected || !!catalog.error))}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
               {t("admin.access.openSessionSubmit")}
             </Button>
           </div>
-          {onEmergency ? (
+          {onEmergency && !personal ? (
             emergencyConfirm ? (
               <div role="alert" className="grid gap-2 rounded-panel border border-destructive/50 p-3 text-sm">
                 <p>{t("admin.access.emergency.confirm")}</p>

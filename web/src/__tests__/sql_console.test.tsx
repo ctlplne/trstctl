@@ -33,7 +33,7 @@ describe("database console", () => {
     expect(apiMock.runPAMQuery).toHaveBeenCalledWith(
       "s-1",
       { sql: "SELECT id, note FROM pam_smoke" },
-      expect.stringMatching(/^pam-query:s-1:/),
+      expect.stringMatching(/^pam-query-s-1-[a-f0-9-]{36}$/),
       expect.any(AbortSignal),
     );
     const table = screen.getByRole("table", { name: "Result of the last statement" });

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,9 @@ const (
 	// Independent tenant administrator review for a consequential MCP operation.
 	MCPApprovalKind   = "mcp_tool"
 	MCPApprovalAction = "execute"
+
+	// PAMPersonalMethod is the interactive proof reserved for a human request.
+	PAMPersonalMethod = "browser_session"
 
 	ApprovalStatusPending    = "pending"
 	ApprovalStatusApproved   = "approved"
@@ -134,6 +138,18 @@ type OperationApprovalRequest struct {
 	UpdatedAt         time.Time
 	ConsumedAt        *time.Time
 	ConsumedEventID   string
+}
+
+// PersonalPAMApproval identifies the exact evidence set by the PAM service.
+// Compare the whole reference so user-supplied notes and names never match.
+func PersonalPAMApproval(kind, action string, evidence []string) bool {
+	return kind == "pam" && action == "activate" && slices.Contains(evidence, "pam-attestor:"+PAMPersonalMethod)
+}
+
+// RequiresIndependentDecision also applies when replaying an event into
+// the read model. A sole-operator vote cannot replace these reviews.
+func (r OperationApprovalRequest) RequiresIndependentDecision() bool {
+	return r.ResourceKind == MCPApprovalKind || PersonalPAMApproval(r.ResourceKind, r.Action, r.EvidenceRefs)
 }
 
 // OperationApprovalDomainVisibility keeps the shared queue from flattening
@@ -448,7 +464,7 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 	if d.Approver == "" {
 		return ErrAnonymousIssuanceApproval
 	}
-	if r.ResourceKind == MCPApprovalKind && d.SoleOperator {
+	if r.RequiresIndependentDecision() && d.SoleOperator {
 		return ErrApprovalSelfDecision
 	}
 	if d.SoleOperator {

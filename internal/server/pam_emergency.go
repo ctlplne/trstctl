@@ -373,6 +373,9 @@ func (s *pamService) ListPAMEmergencyResponders(ctx context.Context, tenantID st
 // recorded with its notice to the approval channels before anything is
 // granted at the target.
 func (s *pamService) OpenPAMEmergencySession(ctx context.Context, tenantID, idempotencyKey, responder string, req api.PAMSessionRequest) (api.PAMSession, error) {
+	if req.Method == api.PAMPersonalMethod {
+		return api.PAMSession{}, fmt.Errorf("%w: personal sessions require independent review", api.ErrPAMRejected)
+	}
 	if req.TemplateID != "" {
 		return api.PAMSession{}, fmt.Errorf("%w: emergency access takes no template", api.ErrPAMInvalid)
 	}

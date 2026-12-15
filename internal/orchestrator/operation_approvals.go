@@ -550,7 +550,7 @@ func validateOperationApprovalDecisionTarget(request store.OperationApprovalRequ
 	if request.IntentDigest != decision.IntentDigest {
 		return store.ErrApprovalDigestMismatch
 	}
-	if request.ResourceKind == store.MCPApprovalKind && decision.SoleOperator {
+	if request.RequiresIndependentDecision() && decision.SoleOperator {
 		return store.ErrApprovalSelfDecision
 	}
 	if same := authz.SameApprovalPrincipal(request.Requester, decision.Approver); same && !decision.SoleOperator {

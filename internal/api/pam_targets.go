@@ -14,13 +14,14 @@ import (
 )
 
 type pamTargetRequest struct {
-	ID           string   `json:"id"`
-	TargetType   string   `json:"target_type"`
-	ProviderID   string   `json:"provider_id,omitempty"`
-	AllowedRoles []string `json:"allowed_roles,omitempty"`
-	Host         string   `json:"host,omitempty"`
-	Port         int      `json:"port,omitempty"`
-	Principals   []string `json:"principals,omitempty"`
+	AllowPersonalSessions bool     `json:"allow_personal_sessions,omitempty"`
+	ID                    string   `json:"id"`
+	TargetType            string   `json:"target_type"`
+	ProviderID            string   `json:"provider_id,omitempty"`
+	AllowedRoles          []string `json:"allowed_roles,omitempty"`
+	Host                  string   `json:"host,omitempty"`
+	Port                  int      `json:"port,omitempty"`
+	Principals            []string `json:"principals,omitempty"`
 	// GatewayAgentID and GatewayAddress bind the target to a gateway (A254).
 	GatewayAgentID string `json:"gateway_agent_id,omitempty"`
 	GatewayAddress string `json:"gateway_address,omitempty"`
@@ -52,7 +53,8 @@ func (a *API) registerPAMTarget(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		created, err := a.pam.RegisterPAMTarget(ctx, tenantID, principal.Subject, PAMTarget{
-			ID: strings.TrimSpace(body.ID), TargetType: strings.TrimSpace(body.TargetType),
+			AllowPersonalSessions: body.AllowPersonalSessions,
+			ID:                    strings.TrimSpace(body.ID), TargetType: strings.TrimSpace(body.TargetType),
 			ProviderID: strings.TrimSpace(body.ProviderID), AllowedRoles: body.AllowedRoles,
 			Host: strings.TrimSpace(body.Host), Port: body.Port, Principals: body.Principals,
 			GatewayAgentID: strings.TrimSpace(body.GatewayAgentID), GatewayAddress: strings.TrimSpace(body.GatewayAddress),

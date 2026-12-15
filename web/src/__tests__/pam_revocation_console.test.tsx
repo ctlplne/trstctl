@@ -72,7 +72,7 @@ it("requests a reasoned PAM revocation and distinguishes pending from confirmed 
   expect(button).toBeDisabled();
   await user.type(within(dialog).getByRole("textbox", { name: "Revocation reason" }), "incident containment");
   await user.click(button);
-  await waitFor(() => expect(apiMock.revokePAMSession).toHaveBeenCalledWith(session.id, "incident containment", `pam-revoke:${session.id}`));
+  await waitFor(() => expect(apiMock.revokePAMSession).toHaveBeenCalledWith(session.id, "incident containment", `pam-revoke-${session.id}`));
   expect(await within(dialog).findByText(/Waiting for target confirmation/)).toBeInTheDocument();
   expect(within(dialog).queryByText(/Target removal confirmed/)).not.toBeInTheDocument();
   apiMock.pamSession.mockResolvedValue({
@@ -130,6 +130,6 @@ it("shows a failed provider removal and submits a new audited retry", async () =
   const [id, reason, key] = apiMock.revokePAMSession.mock.calls[0];
   expect(id).toBe(session.id);
   expect(reason).toBe("provider repaired");
-  expect(key).toMatch(new RegExp(`^pam-revoke:${session.id}:[a-f0-9-]{36}$`));
+  expect(key).toMatch(new RegExp(`^pam-revoke-${session.id}-[a-f0-9-]{36}$`));
   expect(await within(dialog).findByText(/Waiting for target confirmation/)).toBeInTheDocument();
 });

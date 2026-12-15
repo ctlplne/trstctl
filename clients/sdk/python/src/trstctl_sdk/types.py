@@ -14290,6 +14290,7 @@ PAMTarget = TypedDict(
     'PAMTarget',
     {
         'account_secret': str,
+        'allow_personal_sessions': bool,
         'allowed_roles': list[str],
         'disabled_at': str,
         'disabled_by': str,
@@ -14345,6 +14346,7 @@ PAMTargetRequest = TypedDict(
     'PAMTargetRequest',
     {
         'account_secret': str,
+        'allow_personal_sessions': bool,
         'allowed_roles': list[str],
         'folder': str,
         'gateway_address': str,

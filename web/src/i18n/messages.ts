@@ -10101,8 +10101,42 @@ export const messages = {
   "admin.access.noSessions": { defaultMessage: "No privileged sessions are recorded.", description: "Empty privileged session state." },
   "admin.access.details": { defaultMessage: "Details", description: "Row action for opening a privileged session record." },
   "admin.access.openSession": { defaultMessage: "Request privileged session", description: "Action and dialog title for a reviewed JIT privileged session." },
+  "admin.access.personal.allow": { defaultMessage: "Allow personal sessions", description: "Reviewed personal access, allow." },
+  "admin.access.personal.allowHelp": {
+    defaultMessage:
+      "People with permission to request access can use a fresh sign-in and independent approval on this target. Leave this off to require workload evidence. To change this choice later, disable the target and register a new one.",
+    description: "Reviewed personal access, allowHelp.",
+  },
+  "admin.access.personal.enabled": { defaultMessage: "Personal sessions allowed", description: "Reviewed personal access, enabled." },
+  "admin.access.personal.identity": { defaultMessage: "Identity for this request", description: "Choose the identity proof for a privileged session." },
+  "admin.access.personal.workload": { defaultMessage: "Use workload proof", description: "Request privileged access for a workload." },
+  "admin.access.personal.use": { defaultMessage: "Use my sign-in", description: "Reviewed personal access, use." },
+  "admin.access.personal.choose": {
+    defaultMessage: "For a workload, provide its method and proof below. To request access for yourself, choose Use my sign-in.",
+    description: "Reviewed personal access, choose.",
+  },
+  "admin.access.personal.help": {
+    defaultMessage:
+      "Choose a target that allows personal access and explain why you need it. Independent reviewers must approve. Sign in within five minutes of requesting and starting access. A stricter target policy may require a more recent sign-in.",
+    description: "Reviewed personal access, help.",
+  },
+  "admin.access.personal.loadError": {
+    defaultMessage: "Could not load the personal access targets. Reopen this request after checking your access to the target list.",
+    description: "Reviewed personal access, loadError.",
+  },
+  "admin.access.personal.none": {
+    defaultMessage:
+      "No enabled target of this type allows personal sessions. Choose another type or ask an administrator to register a target with personal sessions enabled.",
+    description: "Reviewed personal access, none.",
+  },
+  "admin.access.personal.selectTarget": { defaultMessage: "Select a target", description: "Reviewed personal access, selectTarget." },
+  "admin.access.personal.selectRole": { defaultMessage: "Select a role", description: "Reviewed personal access, selectRole." },
+  "admin.access.personal.methodHelp": {
+    defaultMessage: "Enter the workload verification method. For personal access, choose Use my sign-in.",
+    description: "Reviewed personal access, methodHelp.",
+  },
   "admin.access.sessionDescription": {
-    defaultMessage: "Request short-lived PostgreSQL or SSH access. Distinct reviewers must approve before the credential is created.",
+    defaultMessage: "Request short-lived access to a registered target. Review the destination, permissions and duration before submitting.",
     description: "ELI5 privileged-session dialog explanation.",
   },
   "admin.access.sessionEvidence": {

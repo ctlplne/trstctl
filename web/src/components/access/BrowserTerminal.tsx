@@ -76,7 +76,7 @@ export function BrowserTerminal({
       const data = encodeBase64(pending);
       pending = "";
       typed += 1;
-      void api.writePAMTerminal(sessionID, terminalID, data, `pam-terminal-input:${terminalID}:${typed}`).catch(() => undefined);
+      void api.writePAMTerminal(sessionID, terminalID, data, `pam-terminal-input-${terminalID}-${typed}`).catch(() => undefined);
     };
     (async () => {
       try {
@@ -92,7 +92,7 @@ export function BrowserTerminal({
             ...(sshCommand ? { ssh_command: sshCommand } : {}),
             ...(namespace && pod ? { namespace, pod, ...(container ? { container } : {}) } : {}),
           },
-          `pam-terminal:${sessionID}:${crypto.randomUUID()}`,
+          `pam-terminal-${sessionID}-${crypto.randomUUID()}`,
           opening.signal,
         );
         if (stopped) {

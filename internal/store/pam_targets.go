@@ -14,6 +14,7 @@ import (
 var ErrPAMTargetNotFound = errors.New("store: PAM target not found")
 
 type PAMTarget struct {
+	AllowPersonalSessions                bool
 	TenantID, TargetType, ID, ProviderID string
 	AllowedRoles                         []string
 	Host                                 string
@@ -44,7 +45,7 @@ type PAMTarget struct {
 
 const pamTargetColumns = `tenant_id::text, target_type, id, provider_id, allowed_roles,
     host, port, principals, enabled, registered_by, registered_at,
-    disabled_by, disabled_reason, disabled_at, COALESCE(gateway_agent_id::text, ''), gateway_address, host_key_fingerprints, account_secret, folder, web_route`
+    disabled_by, disabled_reason, disabled_at, COALESCE(gateway_agent_id::text, ''), gateway_address, host_key_fingerprints, account_secret, folder, web_route, COALESCE(allow_personal_sessions, false)`
 
 func scanPAMTarget(row pgx.Row) (PAMTarget, error) {
 	var rec PAMTarget
@@ -52,7 +53,7 @@ func scanPAMTarget(row pgx.Row) (PAMTarget, error) {
 	err := row.Scan(&rec.TenantID, &rec.TargetType, &rec.ID, &rec.ProviderID,
 		&rec.AllowedRoles, &rec.Host, &rec.Port, &rec.Principals, &rec.Enabled,
 		&rec.RegisteredBy, &rec.RegisteredAt, &rec.DisabledBy, &rec.DisabledReason, &rec.DisabledAt,
-		&rec.GatewayAgentID, &rec.GatewayAddress, &rec.HostKeyFingerprints, &rec.AccountSecret, &rec.Folder, &web)
+		&rec.GatewayAgentID, &rec.GatewayAddress, &rec.HostKeyFingerprints, &rec.AccountSecret, &rec.Folder, &web, &rec.AllowPersonalSessions)
 	if err != nil {
 		return rec, err
 	}
@@ -67,13 +68,13 @@ func (s *Store) ApplyPAMTargetRegisteredTx(ctx context.Context, tx pgx.Tx, rec P
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO pam_targets
         (tenant_id, target_type, id, provider_id, allowed_roles, host, port,
-         principals, enabled, registered_by, registered_at, gateway_agent_id, gateway_address, host_key_fingerprints, account_secret, folder, web_route)
+         principals, enabled, registered_by, registered_at, gateway_agent_id, gateway_address, host_key_fingerprints, account_secret, folder, web_route, allow_personal_sessions)
 		 VALUES ($1::uuid,$2,$3,$4,COALESCE($5::text[], '{}'::text[]),$6,$7,
-		         COALESCE($8::text[], '{}'::text[]),true,$9,$10,NULLIF($11,'')::uuid,$12,COALESCE($13::text[], '{}'::text[]),$14,$15,$16::jsonb)
+		         COALESCE($8::text[], '{}'::text[]),true,$9,$10,NULLIF($11,'')::uuid,$12,COALESCE($13::text[], '{}'::text[]),$14,$15,$16::jsonb,$17)
         ON CONFLICT (tenant_id,target_type,id) DO NOTHING`,
 		rec.TenantID, rec.TargetType, rec.ID, rec.ProviderID, rec.AllowedRoles,
 		rec.Host, rec.Port, rec.Principals, rec.RegisteredBy, rec.RegisteredAt, rec.GatewayAgentID, rec.GatewayAddress, rec.HostKeyFingerprints,
-		rec.AccountSecret, rec.Folder, web)
+		rec.AccountSecret, rec.Folder, web, rec.AllowPersonalSessions)
 	return err
 }
 

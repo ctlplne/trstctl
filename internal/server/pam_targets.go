@@ -189,7 +189,10 @@ func (s *pamService) registerPAMTarget(ctx context.Context, tenantID, actor stri
 	principals := append([]string(nil), target.Principals...)
 	sort.Strings(roles)
 	sort.Strings(principals)
-	payload := projections.PAMTargetRegistered{TargetType: target.TargetType, ID: target.ID,
+	if target.AllowPersonalSessions && !isPAMDatabaseType(target.TargetType) && target.TargetType != pamTargetSSH {
+		return api.PAMTarget{}, fmt.Errorf("%w: personal sessions require a session-capable target", api.ErrPAMInvalid)
+	}
+	payload := projections.PAMTargetRegistered{AllowPersonalSessions: target.AllowPersonalSessions, TargetType: target.TargetType, ID: target.ID,
 		ProviderID: target.ProviderID, AllowedRoles: roles, Host: target.Host, Port: target.Port,
 		Principals: principals, RegisteredBy: actor, GatewayAgentID: target.GatewayAgentID, GatewayAddress: target.GatewayAddress,
 		HostKeyFingerprints: append([]string(nil), target.HostKeyFingerprints...), AccountSecret: target.AccountSecret, Folder: target.Folder, Web: target.Web}
@@ -220,7 +223,7 @@ func (s *pamService) appendCanonicalPAMTarget(ctx context.Context, tenantID, id,
 }
 
 func targetFromStore(rec store.PAMTarget) api.PAMTarget {
-	return api.PAMTarget{ID: rec.ID, TargetType: rec.TargetType, ProviderID: rec.ProviderID,
+	return api.PAMTarget{AllowPersonalSessions: rec.AllowPersonalSessions, ID: rec.ID, TargetType: rec.TargetType, ProviderID: rec.ProviderID,
 		AllowedRoles: rec.AllowedRoles, Host: rec.Host, Port: rec.Port, Principals: rec.Principals,
 		Enabled: rec.Enabled, Source: "tenant", RegisteredBy: rec.RegisteredBy,
 		RegisteredAt: &rec.RegisteredAt, DisabledBy: rec.DisabledBy,
@@ -232,12 +235,12 @@ func targetFromStore(rec store.PAMTarget) api.PAMTarget {
 // operatorDatabaseTarget and operatorSSHTarget are the reads of
 // operator-configured targets, with their gateway bindings.
 func operatorDatabaseTarget(id string, t *pamDatabaseTarget) api.PAMTarget {
-	return api.PAMTarget{ID: id, TargetType: t.cfg.TargetType, ProviderID: t.cfg.ProviderID, AllowedRoles: t.cfg.AllowedRoles, Enabled: true, Source: "operator",
+	return api.PAMTarget{AllowPersonalSessions: t.cfg.AllowPersonalSessions, ID: id, TargetType: t.cfg.TargetType, ProviderID: t.cfg.ProviderID, AllowedRoles: t.cfg.AllowedRoles, Enabled: true, Source: "operator",
 		GatewayAgentID: t.cfg.GatewayAgentID, GatewayAddress: t.cfg.GatewayAddress, Web: t.cfg.Web}
 }
 
 func operatorSSHTarget(id string, t PAMSSHTarget) api.PAMTarget {
-	return api.PAMTarget{ID: id, TargetType: pamTargetSSH, Host: t.Host, Port: t.Port, Principals: t.Principals, Enabled: true, Source: "operator",
+	return api.PAMTarget{AllowPersonalSessions: t.AllowPersonalSessions, ID: id, TargetType: pamTargetSSH, Host: t.Host, Port: t.Port, Principals: t.Principals, Enabled: true, Source: "operator",
 		GatewayAgentID: t.GatewayAgentID, GatewayAddress: t.GatewayAddress, HostKeyFingerprints: t.HostKeyFingerprints}
 }
 
@@ -386,7 +389,7 @@ func (s *pamService) databaseTarget(ctx context.Context, tenantID, targetType, i
 	if !rec.Enabled {
 		return nil, fmt.Errorf("%w: %s target %q is disabled", api.ErrPAMRejected, targetType, id)
 	}
-	target, err := s.buildDatabaseTarget(PAMDatabaseTarget{TargetType: targetType, TenantID: tenantID, ID: id, ProviderID: rec.ProviderID,
+	target, err := s.buildDatabaseTarget(PAMDatabaseTarget{AllowPersonalSessions: rec.AllowPersonalSessions, TargetType: targetType, TenantID: tenantID, ID: id, ProviderID: rec.ProviderID,
 		AllowedRoles: rec.AllowedRoles, GatewayAgentID: rec.GatewayAgentID, GatewayAddress: rec.GatewayAddress, AccountSecret: rec.AccountSecret, Web: rec.Web})
 	if err != nil {
 		return nil, fmt.Errorf("%w: registered %s target %q is no longer valid: %v", api.ErrPAMRejected, targetType, id, err)
@@ -434,7 +437,7 @@ func (s *pamService) sshTarget(ctx context.Context, tenantID, id string) (PAMSSH
 		return PAMSSHTarget{}, fmt.Errorf("%w: ssh target %q is disabled", api.ErrPAMRejected, id)
 	}
 	d := s.targetDeps
-	d.Config.SSHTargets = []PAMSSHTarget{{TenantID: tenantID, ID: id, Host: rec.Host, Port: rec.Port, Principals: rec.Principals,
+	d.Config.SSHTargets = []PAMSSHTarget{{AllowPersonalSessions: rec.AllowPersonalSessions, TenantID: tenantID, ID: id, Host: rec.Host, Port: rec.Port, Principals: rec.Principals,
 		GatewayAgentID: rec.GatewayAgentID, GatewayAddress: rec.GatewayAddress, HostKeyFingerprints: rec.HostKeyFingerprints}}
 	targets, err := buildPAMSSHTargets(d)
 	if err != nil {

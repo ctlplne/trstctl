@@ -72,6 +72,8 @@ type gatewayFixture struct {
 }
 
 type gatewayFixtureOptions struct {
+	// personalOIDC opts only the PostgreSQL fixture into interactive requests.
+	personalOIDC *config.OIDC
 	// unrecorded selects the real unrecorded gateway path before expiry starts.
 	// Changing pam.recordings after that worker starts races its idle-seal sweep.
 	unrecorded bool
@@ -273,6 +275,10 @@ func startGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixtu
 			PostgresTargets: []PAMPostgresTarget{{TenantID: servedTestTenant, ID: "pg-gw", ProviderID: "pam-pg-provider",
 				AllowedRoles: []string{"readonly"}, GatewayAgentID: gatewayID, GatewayAddress: f.gatewayAddr}},
 			DatabaseTargets: databaseTargets}
+		if opts.personalOIDC != nil {
+			d.OIDC = *opts.personalOIDC
+			d.PAM.PostgresTargets[0].AllowPersonalSessions = true
+		}
 		d.ArchiveObjectStore = f.objects.Open(t)
 		if opts.versionedObjects {
 			f.versioned = s3test.NewVersionedStore(f.objects.Open(t))

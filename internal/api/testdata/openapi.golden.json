@@ -50763,9 +50763,11 @@
             "type": "string"
           },
           "method": {
+            "description": "Use browser_session only on targets that allow personal sessions. Supply a reason and a recent signed-in browser session at review and activation. Workloads use their configured attestor.",
             "type": "string"
           },
           "payload_base64": {
+            "description": "For browser_session send an empty string. For a workload supply its non-empty base64 proof.",
             "type": "string"
           },
           "reason": {
@@ -50891,9 +50893,11 @@
       "PAMSessionRequest": {
         "properties": {
           "method": {
+            "description": "Use browser_session only on targets that allow personal sessions. Supply a reason and a recent signed-in browser session at review and activation. Workloads use their configured attestor.",
             "type": "string"
           },
           "payload_base64": {
+            "description": "For browser_session send an empty string. For a workload supply its non-empty base64 proof.",
             "type": "string"
           },
           "reason": {
@@ -51058,6 +51062,10 @@
         "properties": {
           "account_secret": {
             "type": "string"
+          },
+          "allow_personal_sessions": {
+            "description": "Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence.",
+            "type": "boolean"
           },
           "allowed_roles": {
             "items": {
@@ -51258,6 +51266,10 @@
           "account_secret": {
             "description": "A vaulted database target (A261): the application secret holding the account its sessions sign in as through the gateway; its provider must allow static rotation of that secret's role, which must be the target's only allowed role.",
             "type": "string"
+          },
+          "allow_personal_sessions": {
+            "description": "Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence.",
+            "type": "boolean"
           },
           "allowed_roles": {
             "items": {
