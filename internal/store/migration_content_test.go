@@ -1179,6 +1179,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	624: true, // TestMigrationDataContentBackfills/0624_pam_personal_sessions_require_opt_in
 	617: true, // TestMigrationDataContentBackfills/0617_application_backends_start_unreviewed
 	609: true, // TestMigrationDataContentBackfills/0609_switching_wave_authority
 	593: true, // TestMigrationDataContentBackfills/0593_local_credential_sources
@@ -2647,10 +2648,9 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 	}
 }
 
-// TestMigrationDataContentBackfills is the SCHEMA-002 acceptance: migrations that
-// write values, not just shapes, must prove their before/after transform over
-// populated multi-tenant data at the exact N-1 -> N boundary.
+// TestMigrationDataContentBackfills checks each SCHEMA-002 value change on populated tenants at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0624_pam_personal_sessions_require_opt_in", testMigration0624PAMPersonalSessionsRequireOptIn)
 	t.Run("0617_application_backends_start_unreviewed", testMigration0617ApplicationBackendsStartUnreviewed)
 	t.Run("0609_switching_wave_authority", TestMigration0609PreservesHistoricalWaveAuthority)
 	t.Run("0593_local_credential_sources", testMigration0593LocalCredentialSources)
@@ -7731,4 +7731,60 @@ func testMigration0599AdministratorInvitations(t *testing.T) {
 			t.Fatal("accepted an unbound invitation credential")
 		}
 	}
+}
+
+func testMigration0624PAMPersonalSessionsRequireOptIn(t *testing.T) {
+	stable := fmt.Sprintf(`SELECT (to_jsonb(p) - 'allow_personal_sessions')::text
+        FROM pam_targets p WHERE tenant_id IN ('%s','%s') ORDER BY tenant_id, target_type, id`, tenantA, tenantB)
+	runPopulatedDefaultMigrationHarness(t, 624, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			// The same target name may be active in one tenant and disabled in another.
+			for _, tenant := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO pam_targets
+                    (tenant_id, target_type, id, provider_id, allowed_roles, enabled, registered_by, registered_at,
+                     disabled_by, disabled_reason, disabled_at, folder)
+                    VALUES ($1, 'postgres', 'reports', 'database', ARRAY['readonly'], $2, 'operator', now(),
+                        CASE WHEN $2 THEN '' ELSE 'owner' END, CASE WHEN $2 THEN '' ELSE 'retired' END,
+                        CASE WHEN $2 THEN NULL ELSE now() END, 'finance')`, tenant, tenant == tenantA); err != nil {
+					t.Fatalf("seed pre-0624 target: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var optedOut int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM pam_targets
+                WHERE tenant_id IN ($1,$2) AND allow_personal_sessions IS FALSE`, tenantA, tenantB).Scan(&optedOut); err != nil || optedOut != want {
+				t.Fatalf("0624 stored false for %d of %d existing targets: %v", optedOut, want, err)
+			}
+
+			// A legacy snapshot supplies NULL for the missing field. Only explicit
+			// opt-in may enable personal access, including for new registrations.
+			if _, err := pool.Exec(ctx, `INSERT INTO pam_targets
+                (tenant_id, target_type, id, registered_by, registered_at, allow_personal_sessions)
+                VALUES ($1, 'postgres', 'restored', 'operator', now(), NULL),
+                       ($1, 'postgres', 'new', 'operator', now(), DEFAULT),
+                       ($2, 'postgres', 'new', 'operator', now(), true)`, tenantA, tenantB); err != nil {
+				t.Fatalf("insert restored and new PAM targets: %v", err)
+			}
+			st, err := corestore.Open(ctx, pool.Config().ConnString())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			for _, tc := range []struct {
+				tenant, id        string
+				enabled, personal bool
+			}{
+				{tenantA, "reports", true, false},
+				{tenantB, "reports", false, false},
+				{tenantA, "restored", true, false},
+				{tenantA, "new", true, false},
+				{tenantB, "new", true, true},
+			} {
+				got, err := st.GetPAMTarget(ctx, tc.tenant, "postgres", tc.id)
+				if err != nil || got.TenantID != tc.tenant || got.Enabled != tc.enabled || got.AllowPersonalSessions != tc.personal {
+					t.Fatalf("0624 target %+v: tenant=%s enabled=%t personal=%t err=%v", tc, got.TenantID, got.Enabled, got.AllowPersonalSessions, err)
+				}
+			}
+		})
 }
