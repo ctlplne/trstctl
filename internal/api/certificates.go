@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	googleuuid "github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/custody"
@@ -556,23 +558,34 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
-	// The cursor is keyset state. For the expiring query it carries (not_after, id)
-	// so the page rides the (tenant_id, not_after, id) expiry index (SPINE-006); for
-	// the plain query it carries id alone. They are distinct cursor shapes, so a
-	// cursor from one mode is not valid in the other.
+	params := r.URL.Query()
+	order := store.CertificateOrder(params.Get("order"))
+	if len(params["order"]) > 1 || !order.Valid() {
+		a.writeError(w, errStatus(http.StatusBadRequest, "supply one order: subject_asc, subject_desc, expires_asc or expires_desc"))
+		return
+	}
+	// Preserve legacy ID and expiry cursors. Explicit ordering uses a distinct
+	// cursor bound to the requested inventory, so a stale page cannot jump
+	// over matches in a new order, search, date window or tenant.
+	prefix := ""
+	if order != "" {
+		prefix = certificateOrderPrefix(tenantID, order, query, expiringFrom, expiringBefore)
+	}
 	afterID := store.ZeroUUID
 	var afterNotAfter *time.Time
-	if c := r.URL.Query().Get("cursor"); c != "" {
-		na, id, perr := decodeCertCursor(c, expiringBefore != nil)
-		if perr != nil {
-			a.writeError(w, errStatus(http.StatusBadRequest, "invalid cursor"))
+	if len(params["cursor"]) > 1 {
+		a.writeError(w, errStatus(http.StatusBadRequest, "supply only one cursor"))
+		return
+	}
+	if c := params.Get("cursor"); c != "" {
+		afterNotAfter, afterID, err = certificatePageStart(c, prefix, expiringBefore != nil)
+		if err != nil {
+			a.writeError(w, errStatus(http.StatusBadRequest, "invalid cursor for this certificate list"))
 			return
 		}
-		afterID = id
-		afterNotAfter = na
 	}
 
-	certs, err := a.store.SearchCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query)
+	certs, err := a.store.SearchOrderedCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -619,7 +632,11 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 	next := ""
 	if len(certs) == limit {
 		last := certs[len(certs)-1]
-		next = encodeCertCursor(last, expiringBefore != nil)
+		if prefix != "" {
+			next = encodeCursor(prefix + last.ID)
+		} else {
+			next = encodeCertCursor(last, expiringBefore != nil)
+		}
 	}
 	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
 }
@@ -636,6 +653,47 @@ func (a *API) getCertificateHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeJSON(w, http.StatusOK, toCertificateHealthDashboard(snapshot))
+}
+
+// The prefix distinguishes queries. It is not an authorization token. The
+// store still scopes both the anchor and the page to the caller's tenant.
+func certificateOrderPrefix(tenantID string, order store.CertificateOrder, q string, from, before *time.Time) string {
+	stamp := func(t *time.Time) string {
+		if t == nil {
+			return ""
+		}
+		return t.UTC().Format(time.RFC3339Nano)
+	}
+	scope := strings.Join([]string{tenantID, string(order), stamp(from), stamp(before), q}, "\x00")
+	return "cert:" + crypto.SHA256Base64URL([]byte(scope)) + ":"
+}
+
+func certificatePageStart(cursor, prefix string, expiry bool) (*time.Time, string, error) {
+	bad := errors.New("invalid certificate cursor")
+	if len(cursor) > 128 {
+		return nil, "", bad
+	}
+	var id string
+	var stamp *time.Time
+	if prefix == "" {
+		var err error
+		stamp, id, err = decodeCertCursor(cursor, expiry)
+		if err != nil {
+			return nil, "", bad
+		}
+	} else {
+		data, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
+		var ok bool
+		id, ok = strings.CutPrefix(string(data), prefix)
+		if err != nil || !ok {
+			return nil, "", bad
+		}
+	}
+	parsed, err := googleuuid.Parse(id)
+	if err != nil || parsed == googleuuid.Nil || parsed.String() != id {
+		return nil, "", bad
+	}
+	return stamp, id, nil
 }
 
 // certCursorSep separates not_after from id in the composite expiry cursor. A

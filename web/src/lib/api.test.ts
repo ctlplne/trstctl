@@ -2283,6 +2283,13 @@ describe("certificate inventory contract", () => {
     expect(page.next_cursor).toBe("cursor-2");
   });
 
+  it("keeps the sort and search when loading the next page of certificates", async () => {
+    mockFetch(200, JSON.stringify({ items: [] }));
+    await api.certificatePage({ cursor: "after", order: "expires_desc", query: "node", limit: 5 });
+    const url = new URL(String(vi.mocked(fetch).mock.calls[0][0]), "https://example.test");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ cursor: "after", order: "expires_desc", q: "node", limit: "5" });
+  });
+
   it("sends the inclusive expiry start with the cursor and the deadline", async () => {
     mockFetch(200, JSON.stringify({ items: [] }));
     await api.certificatePage({

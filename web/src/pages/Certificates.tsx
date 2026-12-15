@@ -23,7 +23,7 @@ import {
 import { CredentialChip } from "@/components/CredentialChip";
 import { PageTabs, tabPanelProps } from "@/components/PageTabs";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
-import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
+import { DataGrid, type DataGridColumn, type DataGridSort } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
@@ -557,6 +557,12 @@ function CertificateWorkspace() {
   const teamFilter = searchParams.get("team") ?? "all";
   const environmentFilter = searchParams.get("environment") ?? "all";
   const [limit, setLimit] = useState(20);
+  const [sort, setSort] = useState<DataGridSort>();
+  function applyOrder(next?: DataGridSort) {
+    const valid = next && (next.columnId === "subject" || next.columnId === "expires") && (next.direction === "asc" || next.direction === "desc");
+    setSort(valid ? next : undefined);
+  }
+  const order = sort && (sort.columnId === "subject" || sort.columnId === "expires") ? (`${sort.columnId}_${sort.direction}` as const) : undefined;
   const expiryBounds = useMemo(() => expiryWindow(expiry), [expiry]);
   // The revocation picker must not silently inherit an inventory search or date
   // range. A detail link always starts with its explicitly addressed record.
@@ -567,7 +573,7 @@ function CertificateWorkspace() {
     [user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
     activeQuery,
     limit,
-    tab === "crlct" ? {} : expiryBounds,
+    tab === "crlct" ? {} : { ...expiryBounds, order },
   );
   const { certificates, loading, loadingMore, hasNextPage, loadNextPage } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
@@ -650,7 +656,7 @@ function CertificateWorkspace() {
     setAssignmentIDs([]);
     setRenewalSelection([]);
     setReviewedDetail(null);
-  }, [grantScope, query, expiry, limit, issuerFilter, profileFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
+  }, [grantScope, query, expiry, limit, order, issuerFilter, profileFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
   const [bulkRevokeOpen, setBulkRevokeOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -742,7 +748,8 @@ function CertificateWorkspace() {
     );
   }
 
-  function restoreCertificateGridView(metadata: Record<string, GridViewPrimitive>) {
+  function restoreCertificateGridView(metadata: Record<string, GridViewPrimitive>, savedSort?: DataGridSort) {
+    applyOrder(savedSort);
     const nextExpiry = expiryFromGridMetadata(metadata);
     const nextIssuer = stringFromGridMetadata(metadata, "issuer");
     const nextProfile = stringFromGridMetadata(metadata, "profile");
@@ -1279,6 +1286,8 @@ function CertificateWorkspace() {
                 stateTitle="No certificates match your search."
                 stateMessage={loading ? t("source.loading.certificates.3ed54a94d8") : undefined}
                 showColumnChooser
+                sort={sort}
+                onSort={applyOrder}
                 viewStorageKey="certificates-inventory"
                 viewMetadata={{
                   query,

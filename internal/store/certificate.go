@@ -624,6 +624,12 @@ func (s *Store) ListCertificatesPage(ctx context.Context, tenantID, afterID stri
 // preserves the existing unfiltered and expiry-index query plans. Public
 // certificate material, custody receipts and issuance responses are not searched.
 func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string) ([]Certificate, error) {
+	return s.SearchOrderedCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, "")
+}
+
+// SearchOrderedCertificatesPage applies the same literal search and expiry
+// bounds to each order. Only the legacy expiry cursor carries a timestamp.
+func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder) ([]Certificate, error) {
 	query = strings.TrimSpace(query)
 	searchClause := func(position int) string {
 		if query == "" {
@@ -652,6 +658,22 @@ func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID st
 		var rows pgx.Rows
 		var qerr error
 		switch {
+		case order != "":
+			seek, by, err := order.pageSQL(afterID == ZeroUUID)
+			if err != nil {
+				return err
+			}
+			args := []any{tenantID, afterID, limit}
+			bounds := ""
+			if expiringBefore != nil {
+				bounds = ` AND status = 'active' AND not_after < $4
+             AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+             AND not_after >= COALESCE($5::timestamptz, '-infinity'::timestamptz)`
+				args = append(args, *expiringBefore, expiringFrom)
+			}
+			rows, qerr = tx.Query(ctx, `SELECT `+certificateColumns+`
+     FROM certificates WHERE tenant_id = $1 AND `+seek+bounds+searchClause(len(args)+1)+`
+     ORDER BY `+by+` LIMIT $3`, searchArgs(args...)...)
 		case expiringBefore != nil && afterNotAfter != nil:
 			// Expiry-ordered keyset (subsequent pages): walk (not_after, id) in order so
 			// the composite expiry index (tenant_id, not_after, id) serves both the

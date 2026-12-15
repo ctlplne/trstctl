@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { api, type Certificate, type CertificatePage } from "@/lib/api";
+import { api, type Certificate, type CertificateOrder, type CertificatePage } from "@/lib/api";
 
 /** Search and keyset pages share one tenant/actor/filter cache identity. Aborted
  * or late responses stay on their original key, including post-mutation reads. */
@@ -8,7 +8,7 @@ export function useCertificateInventory(
   scope: readonly unknown[],
   query: string,
   limit: number,
-  expiry: { expiringFrom?: string; expiringBefore?: string } = {},
+  filters: { expiringFrom?: string; expiringBefore?: string; order?: CertificateOrder } = {},
 ) {
   const client = useQueryClient();
   const normalized = query.trim();
@@ -19,11 +19,11 @@ export function useCertificateInventory(
   }, [normalized]);
   const waiting = normalized !== settledQuery;
   const queryPrefix = ["certificate-inventory", ...scope];
-  const queryKey = [...queryPrefix, { query: settledQuery, limit, ...expiry }];
+  const queryKey = [...queryPrefix, { query: settledQuery, limit, ...filters }];
   const result = useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => api.certificatePage({ limit, cursor: pageParam, query: settledQuery || undefined, ...expiry, signal }),
+    queryFn: ({ pageParam, signal }) => api.certificatePage({ limit, cursor: pageParam, query: settledQuery || undefined, ...filters, signal }),
     getNextPageParam: (lastPage) => lastPage.next_cursor || undefined,
     enabled: !waiting,
     retry: false,

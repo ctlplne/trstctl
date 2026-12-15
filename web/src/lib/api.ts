@@ -854,6 +854,7 @@ import type {
 export type Certificate = GenCertificate;
 export type CertificateHealthDashboard = GenCertificateHealthDashboard;
 export type CertificatePage = CertificateList;
+export type CertificateOrder = "subject_asc" | "subject_desc" | "expires_asc" | "expires_desc";
 export type CertificateIngestRequest = CertificateIngest;
 export type CTSubmission = CTLogSubmission;
 export type CTSubmissionRequest = CTLogSubmissionRequest;
@@ -2398,6 +2399,7 @@ export interface Api {
   ): Promise<ManagedTenant>;
   certificates(): Promise<Certificate[]>;
   certificatePage(options?: {
+    order?: CertificateOrder;
     limit?: number;
     cursor?: string;
     expiringFrom?: string;
@@ -3535,6 +3537,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (options?.cursor) qs.set("cursor", options.cursor);
     if (options?.expiringBefore) qs.set("expiring_before", options.expiringBefore);
     if (options?.expiringFrom) qs.set("expiring_from", options.expiringFrom);
+    if (options?.order) qs.set("order", options.order);
     if (options?.query) qs.set("q", options.query);
     const suffix = qs.toString();
     return req<CertificatePage>(`/api/v1/certificates${suffix ? `?${suffix}` : ""}`, {

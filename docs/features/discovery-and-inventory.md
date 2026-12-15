@@ -137,6 +137,25 @@ tenant's metadata; this endpoint does not establish a large-estate latency guara
 When `expiring_before` is set, the result contains active certificates only. Omit it
 to search historical revoked and superseded rows as well.
 
+### Find the earliest expiry or a certificate by name
+
+In **Certificates**, select Subject or Expires to sort the matching inventory.
+Select the same heading again to reverse the order. This works across pages.
+A missing deadline stays at the end in either direction.
+
+The server applies the order before limiting the page. Subject uses the displayed
+name, ignoring case. A blank subject falls back to a SPIFFE name, then the first
+usable alternative name, then the certificate ID. Ties use the ID in the same
+direction. Changing order clears the bulk selection and starts a new page
+sequence. The separate revocation picker keeps its own search.
+
+For example, use `GET /api/v1/certificates?order=expires_asc&limit=20`.
+The optional `order` accepts `subject_asc`, `subject_desc`, `expires_asc` and
+`expires_desc`. Keep the same order, search and date bounds when sending the
+next cursor. A different scope or an unsupported order returns HTTP 400.
+Omitting the order retains the existing ID order, or earliest expiry first
+when using the expiry queue.
+
 ### Download an approved or renewed certificate later
 
 Open **Certificates**, search for the serial or SHA-256 fingerprint and

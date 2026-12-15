@@ -106,6 +106,46 @@ describe("certificate inventory server search", () => {
     fireEvent.change(search(), { target: { value: "" } });
     expect(await screen.findByText("CN=first-page-only")).toBeInTheDocument();
   });
+  it("sorts the whole server result, discards stale continuations and keeps the picker independent", async () => {
+    const stale = deferred<CertificatePage>();
+    apiMock.certificatePage.mockImplementation(({ cursor, order }: { cursor?: string; order?: string }) => {
+      if (cursor === "default-next") return stale.promise;
+      if (cursor === "expires-next" && order === "expires_asc") return Promise.resolve(page("last"));
+      if (order === "expires_asc") return Promise.resolve(page("soon", "expires-next"));
+      return Promise.resolve(order ? page(order) : page("initial", "default-next"));
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select CN=initial" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load next page" }));
+    await waitFor(() => expect(apiMock.certificatePage).toHaveBeenCalledWith(expect.objectContaining({ cursor: "default-next" })));
+    fireEvent.click(screen.getByRole("button", { name: "Expires" }));
+    await screen.findByText("CN=soon");
+    expect(screen.getByRole("columnheader", { name: "Expires" })).toHaveAttribute("aria-sort", "ascending");
+    await act(async () => stale.resolve(page("obsolete")));
+    expect(screen.queryByText("CN=obsolete")).not.toBeInTheDocument();
+    expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: undefined, order: "expires_asc" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load next page" }));
+    await screen.findByText("CN=last");
+    expect(screen.getByText("CN=soon")).toBeVisible();
+    for (const [header, direction, order] of [
+      ["Expires", "descending", "expires_desc"],
+      ["Subject", "ascending", "subject_asc"],
+      ["Subject", "descending", "subject_desc"],
+    ]) {
+      fireEvent.click(screen.getByRole("button", { name: header }));
+      await screen.findByText("CN=" + order);
+      expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: undefined, order }));
+      expect(screen.getByRole("columnheader", { name: header })).toHaveAttribute("aria-sort", direction);
+      expect(screen.queryByText("CN=last")).not.toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
+    const picker = await screen.findByRole("combobox", { name: "Managed certificate" });
+    expect(await within(picker).findByRole("option", { name: /CN=initial/ })).toHaveValue("certificate:initial");
+    fireEvent.click(screen.getByRole("tab", { name: "Inventory" }));
+    expect(await screen.findByText("CN=subject_desc")).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Subject" })).toHaveAttribute("aria-sort", "descending");
+  });
+
   it("does not append an old page into a newer query and resets the cursor", async () => {
     const oldPage = deferred<CertificatePage>();
     apiMock.certificatePage.mockImplementation(({ query, cursor }: { query?: string; cursor?: string }) =>
