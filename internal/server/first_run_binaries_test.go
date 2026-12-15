@@ -50,14 +50,14 @@ func TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt(t *testing.T) 
 	}
 	prefix := "https://" + lab.addr + "/setup#code="
 	if !strings.HasPrefix(link1, prefix) {
-		t.Fatalf("setup-link output = %q, want it to start with %q", link1, prefix)
+		t.Fatalf("setup-link output must start with %q", prefix)
 	}
 	code1, _, _ := strings.Cut(strings.TrimPrefix(link1, prefix), "\n")
 	if strings.Contains(first.out.String(), code1) || strings.Contains(first.out.String(), "#code=") {
-		t.Fatalf("the service output carries the setup secret:\n%s", first.out.String())
+		t.Fatal("the service output carries the setup secret")
 	}
 	if !strings.Contains(first.out.String(), linkPath) && !strings.Contains(first.out.String(), "first-admin-link.txt") {
-		t.Fatalf("the log does not name the link file:\n%s", first.out.String())
+		t.Fatal("the log does not name the link file")
 	}
 	if info, err := os.Stat(linkPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("link file: %v %v", info, err)
@@ -124,7 +124,7 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 	}
 	prefix := "https://" + lab.addr + "/setup#code="
 	if !strings.HasPrefix(link, prefix) {
-		t.Fatalf("setup-link output = %q", link)
+		t.Fatalf("setup-link output must start with %q", prefix)
 	}
 	code, _, _ := strings.Cut(strings.TrimPrefix(link, prefix), "\n")
 
@@ -229,7 +229,7 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 		}
 	}
 	if device == nil || strings.Contains(device.Value, pass) {
-		t.Fatalf("no usable __Host-trstctl_device cookie after the claim: %+v", device)
+		t.Fatal("no usable __Host-trstctl_device cookie after the claim")
 	}
 	if st, body := post("/auth/logout", map[string]string{}, map[string]string{"X-CSRF-Token": csrf}); st >= 300 {
 		t.Fatalf("logout = %d %s", st, body)
@@ -251,7 +251,7 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 	}
 	// The link is spent and the service never printed the code or passphrase.
 	if out := svc.out.String(); strings.Contains(out, code) || strings.Contains(out, pass) {
-		t.Fatalf("the service output carries a secret:\n%s", out)
+		t.Fatal("the service output carries a secret")
 	}
 	if status, err := exec.Command("curl", "-fsS", "--cacert", filepath.Join(lab.workdir, "data", "tls", "internal-server.crt"), // #nosec G204 -- fixed curl arguments against the lab's own loopback server (CWE-78)
 		base+"/setup/status").Output(); err != nil || strings.TrimSpace(string(status)) != `{"state":"claimed"}` {

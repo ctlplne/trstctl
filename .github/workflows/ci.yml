@@ -2262,7 +2262,9 @@ jobs:
     name: ClusterFuzzLite / build and validate (address)
     if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The checked archive cannot start uploading until validation succeeds.
+    # Reserve 45 minutes for the build, 10 for transfer and 5 for setup and packing.
+    timeout-minutes: 60
     outputs:
       artifact-id: ${{ steps.checked-transfer.outputs.artifact-id }}
       tree-sha256: ${{ steps.checked-tree.outputs.sha256 }}
@@ -2275,6 +2277,7 @@ jobs:
 
       - name: Build ClusterFuzzLite fuzzers (address)
         id: cflite-build
+        timeout-minutes: 45
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
           # A PR uses the image's original entrypoint. On a publishing run the
@@ -2306,6 +2309,7 @@ jobs:
 
       - name: Transfer the validated file set
         id: checked-transfer
+        timeout-minutes: 10
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: checked-address-${{ github.run_id }}-${{ github.run_attempt }}

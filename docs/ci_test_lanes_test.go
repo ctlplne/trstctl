@@ -792,3 +792,36 @@ func TestCIRunsTheKubernetesSecretDryRunKindProof(t *testing.T) {
 		}
 	}
 }
+
+// Run 49455911175 validated every binary, then lost the checked archive
+// when its upload ran into the build deadline. Keep validation bounded
+// while reserving time for the separate transfer and setup.
+func TestClusterFuzzCheckedTransferHasItsOwnTime(t *testing.T) {
+	var wf struct {
+		Jobs struct {
+			Build struct {
+				Minutes int `yaml:"timeout-minutes"`
+				Steps   []struct {
+					ID      string `yaml:"id"`
+					Minutes int    `yaml:"timeout-minutes"`
+				} `yaml:"steps"`
+			} `yaml:"clusterfuzzlite-build"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/ci.yml")), &wf); err != nil {
+		t.Fatalf("parse CI time limits: %v", err)
+	}
+	job := wf.Jobs.Build
+	var build, transfer int
+	for _, step := range job.Steps {
+		switch step.ID {
+		case "cflite-build":
+			build = step.Minutes
+		case "checked-transfer":
+			transfer = step.Minutes
+		}
+	}
+	if build != 45 || transfer < 10 || job.Minutes < build+transfer+5 {
+		t.Fatalf("ClusterFuzzLite has %d minutes for the job, %d for validation and %d for transfer. Keep 45 for validation, at least 10 for upload and 5 for setup and packing", job.Minutes, build, transfer)
+	}
+}

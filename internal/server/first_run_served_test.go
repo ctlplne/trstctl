@@ -84,7 +84,7 @@ func (l *firstRunLab) readLinkSecret(t *testing.T) []byte {
 	}
 	_, code, ok := strings.Cut(string(link.URL), "/setup#code=")
 	if !ok {
-		t.Fatalf("link has no fragment code: %s", link.URL)
+		t.Fatal("link has no fragment code")
 	}
 	return []byte(code)
 }
@@ -324,17 +324,23 @@ func TestFirstRunDeliveryTerminalFileAlwaysNever(t *testing.T) {
 		print    string
 		wantOut  bool
 		wantFile bool
+		wildcard bool
 	}{
-		{"terminal prints only", true, config.SetupPrintLinkAuto, true, false},
-		{"no terminal writes the file", false, config.SetupPrintLinkAuto, false, true},
-		{"always prints and writes", false, config.SetupPrintLinkAlways, true, true},
-		{"never writes the file even on a terminal", true, config.SetupPrintLinkNever, false, true},
+		{"terminal prints only", true, config.SetupPrintLinkAuto, true, false, false},
+		{"no terminal writes the file", false, config.SetupPrintLinkAuto, false, true, false},
+		{"always prints and writes", false, config.SetupPrintLinkAlways, true, true, false},
+		{"never writes the file even on a terminal", true, config.SetupPrintLinkNever, false, true, false},
+		{"wildcard terminal prints only", true, config.SetupPrintLinkAuto, true, false, true},
+		{"wildcard always prints and writes", false, config.SetupPrintLinkAlways, true, true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			lab := newFirstRunLab(t, func(s *FirstRunSettings) {
 				s.IsTerminal = func() bool { return tc.terminal }
 				s.Setup.PrintLink = tc.print
+				if tc.wildcard {
+					s.BindAddr = ":8443"
+				}
 			})
 			// A link left by an earlier start must not outlive a terminal print.
 			if err := firstrun.WriteLinkFile(lab.link, firstrun.Link{URL: []byte("https://stale/setup#code=OLD"), ExpiresAt: lab.clock().Add(time.Hour)}); err != nil {
@@ -343,15 +349,24 @@ func TestFirstRunDeliveryTerminalFileAlwaysNever(t *testing.T) {
 			if err := lab.runner().Run(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			// A bare install binds to IPv4 loopback. An explicit wildcard
+			// needs a usable host in the link and advice for remote clients.
+			prefix := "https://127.0.0.1:8443/setup#code="
+			if tc.wildcard {
+				prefix = "https://localhost:8443/setup#code="
+			}
 			out := lab.stderr.String()
 			if tc.wantOut {
-				for _, want := range []string{"https://localhost:8443/setup#code=", strings.Repeat("ab", 32), "self-signed"} {
+				if strings.Contains(out, `replace "localhost"`) != tc.wildcard {
+					t.Fatal("remote setup instructions do not match the listener")
+				}
+				for _, want := range []string{prefix, strings.Repeat("ab", 32), "self-signed"} {
 					if !strings.Contains(out, want) {
-						t.Fatalf("printed text lacks %q:\n%s", want, out)
+						t.Fatalf("printed setup instructions lack %q", want)
 					}
 				}
 			} else if out != "" {
-				t.Fatalf("printed without a terminal: %q", out)
+				t.Fatal("unexpected setup output")
 			}
 			info, err := os.Stat(lab.link)
 			if tc.wantFile {
@@ -364,6 +379,17 @@ func TestFirstRunDeliveryTerminalFileAlwaysNever(t *testing.T) {
 				dir, _ := os.Stat(filepath.Dir(lab.link))
 				if dir.Mode().Perm() != 0o700 {
 					t.Fatalf("link directory mode %v", dir.Mode().Perm())
+				}
+				link, err := firstrun.ReadLinkFile(lab.link)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer link.Wipe()
+				if !bytes.HasPrefix(link.URL, []byte(prefix)) || len(link.URL) == len(prefix) {
+					t.Fatalf("saved setup link must contain a code at %q", prefix)
+				}
+				if tc.wantOut && !bytes.Contains(lab.stderr.Bytes(), link.URL) {
+					t.Fatal("printed and saved setup links differ")
 				}
 				if strings.Contains(string(lab.readLinkSecret(t)), "OLD") {
 					t.Fatal("the stale link was not replaced")
@@ -402,12 +428,12 @@ func TestFirstRunSecretNeverReachesLogsEventsOrBundle(t *testing.T) {
 			}
 			plain := strings.ReplaceAll(canonical, "-", "")
 			if len(plain) != firstrun.SecretSymbols {
-				t.Fatalf("secret %q is not %d symbols", canonical, firstrun.SecretSymbols)
+				t.Fatalf("secret has %d symbols, want %d", len(plain), firstrun.SecretSymbols)
 			}
 			hash := firstrun.Hash([]byte(plain))
 			// Logs.
 			if s := lab.logs.String(); strings.Contains(s, canonical) || strings.Contains(s, plain) || strings.Contains(s, "#code=") {
-				t.Fatalf("a log line carries the secret:\n%s", s)
+				t.Fatal("a log line carries the secret")
 			}
 			// Every event payload: the hash may appear, the secret never.
 			sawIssued := false
@@ -420,7 +446,7 @@ func TestFirstRunSecretNeverReachesLogsEventsOrBundle(t *testing.T) {
 					sawIssued = true
 					var pl projections.SetupSecretIssued
 					if err := json.Unmarshal(e.Data, &pl); err != nil || len(pl.Hash) != 64 {
-						t.Errorf("issued payload = %s", e.Data)
+						t.Error("issued event lacks a valid setup hash")
 					}
 				}
 				return nil
@@ -457,7 +483,7 @@ func TestFirstRunPreseededSecretIsNeverPrinted(t *testing.T) {
 		t.Fatalf("pre-seeded secret does not verify: %v %v", ok, err)
 	}
 	if lab.stderr.Len() != 0 || strings.Contains(lab.logs.String(), string(seed)) {
-		t.Fatalf("pre-seeded secret was shown: stderr=%q", lab.stderr.String())
+		t.Fatal("pre-seeded secret was shown")
 	}
 	if _, err := os.Stat(lab.link); err == nil {
 		t.Fatal("a link file was written for a pre-seeded secret")

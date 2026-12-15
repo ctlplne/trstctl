@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4002 annotated sites across 35 rules. Each row is
+4005 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2733,7 +2733,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (948 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (951 sites)
 
 | Location | Reason |
 |---|---|
@@ -3419,7 +3419,7 @@ not this file.
 | `internal/server/external_poller_boundary_test.go:16` | name comes only from the closed literal source-file list above (CWE-22) |
 | `internal/server/first_run.go:467` | operator-configured setup.secret_file path (CWE-22) |
 | `internal/server/first_run_binaries_test.go:131` | the lab's own certificate file (CWE-22) |
-| `internal/server/first_run_served_test.go:557` | the test opens the archive it just created (CWE-22) |
+| `internal/server/first_run_served_test.go:583` | the test opens the archive it just created (CWE-22) |
 | `internal/server/host_agent_remote_served_test.go:168` | parent-created test fixture path (CWE-22) |
 | `internal/server/host_agent_remote_served_test.go:225` | parent-created public fixture (CWE-22) |
 | `internal/server/host_agent_remote_served_test.go:434` | test reads its own remote-host fixture (CWE-22) |
@@ -3493,9 +3493,12 @@ not this file.
 | `internal/server/sdk_registry_install_served_test.go:352` | the test reads what it installed under its own temp dir (CWE-22) |
 | `internal/server/secret_csi_restart_served_test.go:145` | the test's own temp file (CWE-22) |
 | `internal/server/secret_csi_restart_served_test.go:155` | the test's own temp file (CWE-22) |
-| `internal/server/secret_render_lease_renew_served_test.go:82` | the test's own temp file (CWE-22) |
-| `internal/server/secret_render_lease_renew_served_test.go:105` | the test's own temp file (CWE-22) |
-| `internal/server/secret_render_lease_renew_served_test.go:135` | the test's own temp file (CWE-22) |
+| `internal/server/secret_render_lease_renew_served_test.go:88` | the test's own temp file (CWE-22) |
+| `internal/server/secret_render_lease_renew_served_test.go:111` | the test's own temp file (CWE-22) |
+| `internal/server/secret_render_lease_renew_served_test.go:141` | the test's own temp file (CWE-22) |
+| `internal/server/secret_render_lease_renew_served_test.go:157` | fixture CA from the test-owned database (CWE-22) |
+| `internal/server/secret_render_lease_renew_served_test.go:200` | the renderer's private temporary file (CWE-22) |
+| `internal/server/secret_render_lease_renew_served_test.go:208` | the renderer's private state (CWE-22) |
 | `internal/server/secret_render_lease_reuse_served_test.go:68` | the test's own temp file (CWE-22) |
 | `internal/server/secret_render_lease_reuse_served_test.go:87` | the test's own temp file (CWE-22) |
 | `internal/server/secret_render_login_served_test.go:70` | the test's own temp file (CWE-22) |
