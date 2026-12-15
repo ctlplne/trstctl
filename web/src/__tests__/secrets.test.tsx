@@ -547,6 +547,7 @@ function primeSecretsMocks() {
     required_permission: "secrets:write",
     request_fingerprint: "sha256:reviewed-share",
     sensitive_change_approval_configured: true,
+    secret_change_approval_required: true,
     blockers: [],
     preview_writes: [],
     preview_external_effects: [],
@@ -1266,6 +1267,24 @@ describe("atomic secret import", () => {
 
 describe("secrets surface", () => {
   beforeEach(() => primeSecretsMocks());
+
+  it.each([
+    [true, "Stored secret changes require approval."],
+    [false, "Stored secret changes can take effect without approval."],
+    [undefined, "The server did not report its secret approval policy."],
+  ] as const)("shows the effective policy (%s) even with an empty inventory", async (required, text) => {
+    apiMock.secretPage.mockResolvedValue({ items: [], secret_change_approval_required: required });
+    renderSecrets();
+    const user = userEvent.setup();
+    const inventory = within(await screen.findByRole("region", { name: "Native secret store" }));
+    expect(await inventory.findByText(text)).toBeVisible();
+    await user.click(inventory.getByText("How to check or change the approval policy"));
+    expect(inventory.getByText(/ca\.policy\.require_approval/)).toBeVisible();
+    await user.click(screen.getByText("Rotate, schedule, or delete"));
+    expect(within(screen.getByRole("region", { name: "Manual rotation and delete" })).getByText(text)).toBeVisible();
+    expect(apiMock.rotateSecret).not.toHaveBeenCalled();
+    expect(apiMock.deleteSecret).not.toHaveBeenCalled();
+  });
 
   it("gives every secrets workspace one plain-language answer and one honest next action", async () => {
     const routes = [
@@ -3107,6 +3126,20 @@ describe("secrets surface", () => {
     expect(storageSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("separates an installed recorder from mandatory approval in the share preview", async () => {
+    const user = userEvent.setup();
+    const plan = await apiMock.previewShare();
+    apiMock.previewShare.mockClear().mockResolvedValue({ ...plan, secret_change_approval_required: false });
+    renderSecrets("/secrets/sharing");
+    await user.click(await screen.findByRole("button", { name: "Open one-time sharing" }));
+    const form = within(await screen.findByRole("form", { name: "Create one-time share" }));
+    await user.type(form.getByLabelText("Value to share"), "disposable");
+    await user.click(form.getByRole("button", { name: "Review without creating" }));
+    expect(await form.findByText("Stored secret changes can take effect without approval.")).toBeInTheDocument();
+    expect(form.queryByText("Sensitive secret changes use the configured dual-control approval queue.")).not.toBeInTheDocument();
+    expect(apiMock.createShare).not.toHaveBeenCalled();
   });
 
   it("reviews sharing without sending the value and reuses one recovery key after an ambiguous create", async () => {

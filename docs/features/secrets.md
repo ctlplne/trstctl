@@ -3358,18 +3358,60 @@ redeem/verify path, keeps the value out of the preview, and preserves each recov
 only in memory while an ambiguous request is retried. Neither value nor token is
 written to browser storage or product evidence.
 
-**Change approvals** appear beside sharing and reuse the same dual-control
-[approval](incident-and-jit.md) store
-as privileged issuance: with `ca.policy.require_approval` enabled, `rotate`/`recover`/
-`delete` mutations open a tenant-scoped approval request and fail with `403` until
-enough distinct approvers approve it, and a requester can't approve their own change.
-Approvers call `POST /api/v1/secrets/store/approvals/{name}` with `{"action":"rotate"}`,
-`{"action":"recover"}`, or `{"action":"delete"}`; the response holds only `resource`,
-`action`, `approver`, and the approval count.
-The approval target is the exact stored secret name. Percent-encode spaces in the
-path and use the returned request ID and digest; trailing spaces remain part of
-the name. If a tenant is suspended, its pending secret command stays fenced and
-the recovery sweep resumes that tenant's approval work when service returns.
+### Check who must approve a secret change
+
+**Who approves requests?** in setup controls who may review an existing request.
+With **Me and others**, the requester needs someone else to approve. **Just me**
+allows an eligible sole operator to explicitly approve their own requests where
+governance permits it. Selecting either option leaves the server policy intact.
+
+Before changing a secret, open **Secrets & Access** and read the policy under
+**Native secret store**. Check it again alongside **Manual rotation and delete**.
+If the server reports that changes can take effect without approval, a permitted
+operator may replace a secret immediately. If it requires approval, rotation,
+recovery, deletion and restoring a deleted secret must pass review. Initial
+creation and one-time sharing have separate permission checks. An available
+approval recorder alone says nothing about whether these changes require a vote.
+
+A host administrator can enable mandatory review by setting
+`ca.policy.require_approval` to `true`. Set `ca.policy.required_approvals` to the
+number of distinct votes needed. The default is two. These settings also affect
+other privileged actions, including certificate operations. Arrange enough
+eligible reviewers first, then restart the control plane. Refresh the inventory
+and check the reported policy before relying on it. A missing policy on an older
+server or unavailable store leaves enforcement unknown.
+
+`GET /api/v1/secrets/store` returns `secret_change_approval_required` with each
+page, including an empty page. The setup response includes the same field when
+the store is enabled. On the one-time share preview the existing
+`sensitive_change_approval_configured` field reports recorder availability.
+The separate `secret_change_approval_required` field applies to **stored changes**.
+Creating a one-time share is permission-gated and audited independently.
+
+When mandatory review applies, a `403` containing `approval_required` identifies
+the pending change. Keep its `request_id`, `intent_digest` and original
+`Idempotency-Key`. A permission denial without a pending request needs a
+permission check. A reviewer with access to the correct environment can inspect
+`GET /api/v1/approval-requests?status=pending` with review permission and match
+the action, name, target version and digest. Approve the exact request through
+`POST /api/v1/secrets/store/approvals/{name}` with a fresh `Idempotency-Key` and
+a body like the following. Substitute the reviewed ID and digest.
+
+```json
+{
+  "action": "rotate",
+  "request_id": "<reviewed request ID>",
+  "intent_digest": "<reviewed SHA-256 digest including the sha256 prefix>"
+}
+```
+
+Use the exact requested action (`rotate`, `recover`, `delete` or `undelete`).
+Percent-encode spaces in the path, including trailing spaces in the stored name.
+After enough votes, retry the original command with its unchanged payload and
+original key. Verify the resulting version at the intended receiver. A vote
+alone does not prove delivery. If a tenant is suspended, its pending command
+stays fenced and the recovery sweep resumes approval work when service returns.
+See [operation approvals](incident-and-jit.md).
 
 ### In the console
 

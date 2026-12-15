@@ -6,6 +6,7 @@ import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { singleOperatorQueryKey } from "@/components/SingleOperatorApproval";
+import { SecretChangePolicy } from "@/components/SecretChangePolicy";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -107,8 +108,9 @@ export function OrganizationStep({ checklist, readError, canConfigure, preview, 
           </Select>
         </label>
         <p id="setup-approval-help" className="text-muted-foreground">
-          {policy.available ? t("wizard.organization.approvalHelp") : t("singleOperator.unavailable")}
+          {t("wizard.organization.reviewScope")} {policy.available ? t("wizard.organization.approvalHelp") : t("singleOperator.unavailable")}
         </p>
+        <SecretChangePolicy required={policy.secret_change_approval_required} />
       </div>
       {canConfigure ? (
         <Button type="submit" className="justify-self-start" disabled={busy || !name.trim()}>

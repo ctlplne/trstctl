@@ -16,7 +16,7 @@ import (
 const singleOperatorGuidance = "Single-operator mode lets the only operator of this tenant approve their own " +
 	"requests. It applies only while no other member of this tenant can operate it (members with only the viewer " +
 	"or auditor role do not count). Each such approval is recorded as a single-operator approval in this tenant's " +
-	"history. It is not available under regulated governance."
+	"history. It is not available under regulated governance. This setting governs who may review a request. Each operation has its own approval policy."
 
 // singleOperatorRoutes serves the tenant's single-operator setting. Reading
 // needs access:read, like the other tenant settings; changing it needs the
@@ -41,14 +41,19 @@ type singleOperatorResponse struct {
 	// ZeroTrustApproval is true while this tenant runs zero-trust approval
 	// mode (its own approver key is pinned in the signer). The setting then
 	// cannot be turned on and gives no standing.
-	ZeroTrustApproval bool   `json:"zero_trust_approval"`
-	Guidance          string `json:"guidance"`
+	ZeroTrustApproval            bool   `json:"zero_trust_approval"`
+	Guidance                     string `json:"guidance"`
+	SecretChangeApprovalRequired *bool  `json:"secret_change_approval_required,omitempty"`
 }
 
 func (a *API) singleOperatorFrom(p store.SingleOperatorPolicy, found bool) singleOperatorResponse {
 	zeroTrust := a.store != nil && a.store.TenantApprovalPinned(p.TenantID)
 	out := singleOperatorResponse{Configured: found, Enabled: p.Enabled, SetBy: p.SetBy,
 		Available: !a.regulatedGovernance && !zeroTrust, ZeroTrustApproval: zeroTrust, Guidance: singleOperatorGuidance}
+	if a.secrets != nil {
+		required := a.gate.RequireApproval
+		out.SecretChangeApprovalRequired = &required
+	}
 	if !p.SetAt.IsZero() {
 		out.SetAt = p.SetAt.UTC().Format(time.RFC3339)
 	}

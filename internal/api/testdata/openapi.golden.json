@@ -60974,6 +60974,10 @@
           },
           "next_cursor": {
             "type": "string"
+          },
+          "secret_change_approval_required": {
+            "description": "Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -64596,10 +64600,15 @@
           "required_permission": {
             "type": "string"
           },
+          "secret_change_approval_required": {
+            "description": "Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable.",
+            "type": "boolean"
+          },
           "secret_data_handling": {
             "type": "string"
           },
           "sensitive_change_approval_configured": {
+            "description": "An approval recorder is configured. Use secret_change_approval_required for enforcement on changes to stored secrets.",
             "type": "boolean"
           },
           "verification_steps": {
@@ -64711,6 +64720,10 @@
           },
           "guidance": {
             "type": "string"
+          },
+          "secret_change_approval_required": {
+            "description": "Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable.",
+            "type": "boolean"
           },
           "set_at": {
             "format": "date-time",

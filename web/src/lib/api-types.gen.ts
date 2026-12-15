@@ -12437,6 +12437,7 @@ export interface SecretMeta {
 export interface SecretMetaList {
   items: SecretMeta[];
   next_cursor?: string;
+  secret_change_approval_required?: boolean;
 }
 
 export interface SecretMigration {
@@ -13190,6 +13191,7 @@ export interface SharePreview {
   request_fingerprint: string;
   requested_ttl_seconds: number;
   required_permission: string;
+  secret_change_approval_required?: boolean;
   secret_data_handling: string;
   sensitive_change_approval_configured: boolean;
   verification_steps: string[];
@@ -13223,6 +13225,7 @@ export interface SingleOperator {
   configured: boolean;
   enabled: boolean;
   guidance: string;
+  secret_change_approval_required?: boolean;
   set_at: string;
   set_by: string;
   zero_trust_approval?: boolean;

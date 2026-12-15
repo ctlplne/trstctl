@@ -29617,6 +29617,8 @@ export interface components {
         SecretMetaList: {
             items: components["schemas"]["SecretMeta"][];
             next_cursor?: string;
+            /** @description Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable. */
+            secret_change_approval_required?: boolean;
         };
         SecretMigration: {
             accepted_open: string[];
@@ -30606,7 +30608,10 @@ export interface components {
             request_fingerprint: string;
             requested_ttl_seconds: number;
             required_permission: string;
+            /** @description Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable. */
+            secret_change_approval_required?: boolean;
             secret_data_handling: string;
+            /** @description An approval recorder is configured. Use secret_change_approval_required for enforcement on changes to stored secrets. */
             sensitive_change_approval_configured: boolean;
             verification_steps: string[];
         };
@@ -30639,6 +30644,8 @@ export interface components {
             /** @description True when the only operator of this tenant may approve their own requests. */
             enabled: boolean;
             guidance: string;
+            /** @description Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable. */
+            secret_change_approval_required?: boolean;
             /** Format: date-time */
             set_at: string;
             set_by: string;

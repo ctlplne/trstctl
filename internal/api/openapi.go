@@ -7017,10 +7017,16 @@ func componentSchemas() map[string]*Schema {
 	acmeCAAPolicyInput := object(map[string]*Schema{
 		"issuer_domain": {Type: "string", Description: "The CA identifier CAA records must name; an empty string turns the tenant-wide check off."},
 	}, "issuer_domain")
+	// A registered approval store can record reviews even when new changes
+	// do not require one. Absence of this field is not an enforcement verdict.
+	secretChangePolicy := &Schema{Type: "boolean", Description: "Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable."}
+	secretMetaList := list("SecretMeta")
+	secretMetaList.Properties["secret_change_approval_required"] = secretChangePolicy
 	singleOperator := object(map[string]*Schema{
-		"configured": {Type: "boolean", Description: "True once an administrator has made the setting; false means it was never made and reads as off."},
-		"enabled":    {Type: "boolean", Description: "True when the only operator of this tenant may approve their own requests."},
-		"set_by":     str(), "set_at": timestamp(),
+		"secret_change_approval_required": secretChangePolicy,
+		"configured":                      {Type: "boolean", Description: "True once an administrator has made the setting; false means it was never made and reads as off."},
+		"enabled":                         {Type: "boolean", Description: "True when the only operator of this tenant may approve their own requests."},
+		"set_by":                          str(), "set_at": timestamp(),
 		"available":           {Type: "boolean", Description: "False when the deployment runs ca.governance_mode regulated, or while this tenant runs zero-trust approval mode; the setting cannot be turned on there."},
 		"zero_trust_approval": {Type: "boolean", Description: "True while this tenant's own approver key is pinned in the signer. The setting then cannot be turned on and gives no standing."},
 		"guidance":            str(),
@@ -8707,8 +8713,9 @@ func componentSchemas() map[string]*Schema {
 	sharePreview := object(map[string]*Schema{
 		"capability": str(), "operation": str(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"requested_ttl_seconds": {Type: "integer"}, "effective_ttl_seconds": {Type: "integer"},
-		"required_permission": str(), "request_fingerprint": str(), "sensitive_change_approval_configured": {Type: "boolean"},
-		"blockers": {Type: "array", Items: str()}, "preview_writes": {Type: "array", Items: str()},
+		"required_permission": str(), "request_fingerprint": str(), "sensitive_change_approval_configured": {Type: "boolean", Description: "An approval recorder is configured. Use secret_change_approval_required for enforcement on changes to stored secrets."},
+		"secret_change_approval_required": secretChangePolicy,
+		"blockers":                        {Type: "array", Items: str()}, "preview_writes": {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()}, "execute_writes": {Type: "array", Items: str()},
 		"execute_external_effects": {Type: "array", Items: str()}, "recovery_steps": {Type: "array", Items: str()},
 		"verification_steps": {Type: "array", Items: str()}, "cli_argv": {Type: "array", Items: str()},
@@ -10238,7 +10245,7 @@ func componentSchemas() map[string]*Schema {
 		"MachineLoginPreviewRequest":        machineLoginPreviewReq,
 		"MachineLoginPrerequisite":          machineLoginPrerequisite,
 		"MachineLoginPreview":               machineLoginPreview,
-		"SecretMetaList":                    list("SecretMeta"),
+		"SecretMetaList":                    secretMetaList,
 		"SecretValue":                       secretValue,
 		"SecretRotationRequest":             secretRotationReq,
 		"SecretRotation":                    secretRotation,

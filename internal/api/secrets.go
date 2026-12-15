@@ -1841,7 +1841,12 @@ func (a *API) listSecrets(w http.ResponseWriter, r *http.Request) {
 	for _, rec := range recs {
 		items = append(items, toSecretMeta(rec))
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+	// Writers may have secrets:read without access:read. Report the
+	// effective host policy alongside the inventory they can already see.
+	a.writeJSON(w, http.StatusOK, struct {
+		listResponse
+		SecretChangeApprovalRequired bool `json:"secret_change_approval_required"`
+	}{listResponse{Items: items, NextCursor: next}, a.gate.RequireApproval})
 }
 
 // A position contains just the visible name, including significant spaces.

@@ -17293,6 +17293,7 @@ SecretMetaList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'secret_change_approval_required': bool,
     },
     total=False,
 )
@@ -18322,6 +18323,7 @@ SharePreview = TypedDict(
         'request_fingerprint': str,
         'requested_ttl_seconds': int,
         'required_permission': str,
+        'secret_change_approval_required': bool,
         'secret_data_handling': str,
         'sensitive_change_approval_configured': bool,
         'verification_steps': list[str],
@@ -18379,6 +18381,7 @@ SingleOperator = TypedDict(
         'configured': bool,
         'enabled': bool,
         'guidance': str,
+        'secret_change_approval_required': bool,
         'set_at': str,
         'set_by': str,
         'zero_trust_approval': bool,

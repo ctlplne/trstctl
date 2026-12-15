@@ -224,8 +224,15 @@ export default function SecretSharingWorkflow({
                 </div>
               </dl>
               <p className="text-sm">{sharePreview.secret_data_handling}</p>
-              <p className="text-sm text-muted-foreground">
-                {sharePreview.sensitive_change_approval_configured ? t("secrets.share.approvalConfigured") : t("secrets.share.approvalUnavailable")}
+              <p className="text-sm text-muted-foreground">{t("secrets.share.independent")}</p>
+              <p className="text-sm">
+                {sharePreview.secret_change_approval_required === false
+                  ? t("secrets.policy.immediate")
+                  : sharePreview.secret_change_approval_required !== true
+                    ? t("secrets.policy.unknown")
+                    : sharePreview.sensitive_change_approval_configured
+                      ? t("secrets.share.approvalConfigured")
+                      : t("secrets.share.approvalUnavailable")}
               </p>
               <Button type="button" onClick={() => void executeReviewedShare()} disabled={shareBusy || blocked}>
                 {shareBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Share2 className="h-4 w-4" aria-hidden="true" />}

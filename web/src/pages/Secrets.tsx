@@ -1,5 +1,6 @@
 import { useSecretChangeDraft } from "./secrets/useSecretChangeDraft";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { SecretChangePolicy } from "@/components/SecretChangePolicy";
 import { Eyebrow } from "@/components/typography";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Clock3, Copy, Eye, KeyRound, Loader2, MoreHorizontal, RefreshCw, RotateCw, Send, Trash2, UserRoundX } from "lucide-react";
@@ -205,6 +206,7 @@ export function Secrets() {
   const routeUX = secretsRouteUX[tab];
   const legacyTab = location.pathname === "/secrets" ? secretsTabFromSearchParam(searchParams.get("tab")) : "store";
   const [items, setItems] = useState<SecretMeta[]>([]);
+  const [reviewRequired, setReviewRequired] = useState<boolean>();
   // A236-L4: bumped after a deletion so the deleted secrets panel lists it.
   const [deletedRefresh, setDeletedRefresh] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
@@ -407,6 +409,7 @@ export function Secrets() {
         unvaultedPosturePromise,
         ownersPromise,
       ]);
+      setReviewRequired(page?.secret_change_approval_required);
       if (page) {
         setItems((current) => (cursor ? mergeMeta(current, page.items) : page.items));
         setNextCursor(page.next_cursor);
@@ -442,6 +445,7 @@ export function Secrets() {
       }
       setOwnersAvailable(ownerRows !== null);
     } catch (err) {
+      setReviewRequired(undefined);
       setLoadError(apiProblemMessage(err, "Secrets API unavailable or disabled"));
       setOwnersAvailable(false);
     } finally {
@@ -1479,6 +1483,7 @@ export function Secrets() {
               </div>
             </div>
 
+            {!loading && !loadError && <SecretChangePolicy required={reviewRequired} />}
             <Suspense fallback={<SecretsWorkflowFallback />}>
               <SecretImport onImported={() => void load()} />
             </Suspense>
@@ -1936,6 +1941,7 @@ export function Secrets() {
                   <option key={item.name} value={item.name} />
                 ))}
               </datalist>
+              {!loading && !loadError && <SecretChangePolicy required={reviewRequired} />}
               <form
                 aria-label={translateNow("source.rotate.secret.4405518d27")}
                 onSubmit={(event) => void submitRotate(event)}

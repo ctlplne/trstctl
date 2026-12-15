@@ -33,6 +33,7 @@ type secretSharePreviewResponse struct {
 	RequiredPermission                string   `json:"required_permission"`
 	RequestFingerprint                string   `json:"request_fingerprint"`
 	SensitiveChangeApprovalConfigured bool     `json:"sensitive_change_approval_configured"`
+	SecretChangeApprovalRequired      bool     `json:"secret_change_approval_required"`
 	Blockers                          []string `json:"blockers"`
 	PreviewWrites                     []string `json:"preview_writes"`
 	PreviewExternalEffects            []string `json:"preview_external_effects"`
@@ -123,6 +124,7 @@ func (a *API) previewShare(w http.ResponseWriter, r *http.Request) {
 		RequestedTTLSeconds: req.TTLSeconds, EffectiveTTLSeconds: int(ttl.Seconds()),
 		RequiredPermission: "secrets:write", RequestFingerprint: fingerprint,
 		SensitiveChangeApprovalConfigured: a.approvals != nil,
+		SecretChangeApprovalRequired:      a.gate.RequireApproval,
 		Blockers:                          []string{}, PreviewWrites: []string{}, PreviewExternalEffects: []string{},
 		ExecuteWrites: []string{
 			"store one tenant-scoped sealed value with only the bearer-token hash",

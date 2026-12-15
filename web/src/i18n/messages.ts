@@ -3771,9 +3771,43 @@ export const messages = {
   "wizard.organization.choose": { defaultMessage: "Choose an approval setting", description: "Empty choice for the first-run approval question." },
   "wizard.organization.justMe": { defaultMessage: "Just me", description: "First-run organization settings." },
   "wizard.organization.others": { defaultMessage: "Me and others", description: "First-run organization settings." },
+  "wizard.organization.reviewScope": {
+    defaultMessage: "This choice controls who may review requests. Server policies determine which actions require approval.",
+    description: "Separates the reviewer choice from the approval policy.",
+  },
+  "secrets.policy.required": {
+    defaultMessage: "Stored secret changes require approval.",
+    description: "The current server requires review of sensitive changes in the built-in store.",
+  },
+  "secrets.policy.immediate": {
+    defaultMessage: "Stored secret changes can take effect without approval.",
+    description: "Review is optional under the current server configuration.",
+  },
+  "secrets.policy.unknown": {
+    defaultMessage: "The server did not report its secret approval policy.",
+    description: "The store is unavailable or the server predates policy reporting.",
+  },
+  "secrets.policy.detail": {
+    defaultMessage:
+      "This policy covers rotation, recovery, deletion and restoring deleted secrets. Creating a new secret and sharing a value once follow separate permission checks.",
+    description: "Scope of the secret change approval requirement.",
+  },
+  "secrets.policy.configureLabel": {
+    defaultMessage: "How to check or change the approval policy",
+    description: "Opens host configuration guidance for the secret store.",
+  },
+  "secrets.policy.configure": {
+    defaultMessage:
+      "Ask the host administrator to check ca.policy.require_approval and ca.policy.required_approvals. Changing them affects other privileged actions too. Restart the control plane after a change and confirm the policy here.",
+    description: "Host settings and the way to confirm an approval policy change.",
+  },
+  "secrets.share.independent": {
+    defaultMessage: "Creating this share requires write permission. The policy for stored secret changes does not require a vote on this share.",
+    description: "Distinguishes creating a one-time share from changing a stored secret.",
+  },
   "wizard.organization.approvalHelp": {
     defaultMessage:
-      "With “Just me”, the sole operator can explicitly approve their own requests. Each approval is audited. Once another operator joins, a different person must approve.",
+      "“Me and others” requires another reviewer when approval is needed. With “Just me”, the sole operator may explicitly approve eligible requests. Each approval is audited. Once another operator joins, a different person must approve.",
     description: "First-run organization settings.",
   },
   "wizard.organization.save": { defaultMessage: "Save and continue", description: "First-run organization settings." },

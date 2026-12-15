@@ -126,6 +126,22 @@ describe("first-run wizard", () => {
     apiMock.externalCAs.mockReset().mockResolvedValue([]);
   });
 
+  it.each([
+    [false, "Stored secret changes can take effect without approval."],
+    [true, "Stored secret changes require approval."],
+  ] as const)("keeps the host requirement (%s) independent of the reviewer choice", async (required, text) => {
+    const user = userEvent.setup();
+    apiMock.singleOperator.mockResolvedValue({ available: true, configured: true, enabled: false, secret_change_approval_required: required });
+    renderWizard();
+    const choice = await screen.findByRole("combobox", { name: "Who approves requests?" });
+    expect(choice).toHaveValue("others");
+    expect(screen.getByText(text)).toBeVisible();
+    expect(choice).toHaveAccessibleDescription(/which actions require approval/i);
+    await user.selectOptions(choice, "self");
+    expect(screen.getByText(text)).toBeVisible();
+    expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+  });
+
   it("saves the tenant name and changes approvals only after an explicit choice", async () => {
     const user = userEvent.setup();
     renderWizard();
