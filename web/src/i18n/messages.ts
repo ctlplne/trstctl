@@ -17920,6 +17920,18 @@ export const messages = {
     defaultMessage: "Fingerprint",
     description: "Detail label for a discovery finding fingerprint.",
   },
+  "discovery.findings.loadError": {
+    defaultMessage: "Could not load discovery findings. Retry the page or refresh Discovery.",
+    description: "Shown when a discovery findings request fails.",
+  },
+  "discovery.findings.more": {
+    defaultMessage: "Load more findings",
+    description: "Continue through the current ordering of discovery findings.",
+  },
+  "discovery.findings.partial": {
+    defaultMessage: "More findings are available. Counts and filters cover the {count} loaded so far. Sorting includes all matching findings.",
+    description: "Explain the scope of client-side findings summaries and facets.",
+  },
   "discovery.findings.noMatches": {
     defaultMessage: "No findings match these filters.",
     description: "Empty row text when discovery finding filters hide every row.",

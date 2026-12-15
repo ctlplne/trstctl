@@ -363,7 +363,12 @@ export function DataGrid<Row>({
                   </th>
                 )}
                 {visibleColumns.map((column) => (
-                  <th key={column.id} scope="col" className={cn("px-3 py-2 font-medium", column.className)}>
+                  <th
+                    key={column.id}
+                    scope="col"
+                    aria-sort={column.sortable && onSort && sort?.columnId === column.id ? (sort.direction === "asc" ? "ascending" : "descending") : undefined}
+                    className={cn("px-3 py-2 font-medium", column.className)}
+                  >
                     {column.sortable && onSort ? (
                       <button
                         type="button"

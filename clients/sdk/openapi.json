@@ -91632,6 +91632,14 @@
             }
           },
           {
+            "description": "id (default), ref_asc, ref_desc, risk_asc or risk_desc. Sort all matching findings by credential or numeric risk before paging. Restart without a cursor when changing order.",
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "return only this finding",
             "in": "query",
             "name": "id",

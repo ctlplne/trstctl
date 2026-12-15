@@ -1309,6 +1309,7 @@ func (a *API) routes() []route {
 	discoveryFindingQuery := []param{
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
+		{name: "order", typ: "string", desc: "id (default), ref_asc, ref_desc, risk_asc or risk_desc. Sort all matching findings by credential or numeric risk before paging. Restart without a cursor when changing order."},
 		{name: "id", typ: "string", format: "uuid", desc: "return only this finding"},
 		{name: "run_id", typ: "string", format: "uuid", desc: "return only findings from this discovery run"},
 		{name: "source_kind", typ: "string", desc: "return only findings recorded under sources of this kind (for example ct_log or drift)"},

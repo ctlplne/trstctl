@@ -32,7 +32,8 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/PageHeader";
-import { DataGrid, type DataGridColumn, type DataGridToolbarControls } from "@/components/DataGrid";
+import { useDiscoveryFindings } from "./discovery/useDiscoveryFindings";
+import { DataGrid, type DataGridColumn, type DataGridSort, type DataGridToolbarControls } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DiscoveryHero, CTMonitoringPanel, DriftPanel } from "@/components/discovery";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
@@ -668,7 +669,9 @@ function DiscoveryWorkspace() {
   const [runs, setRuns] = useState<DiscoveryRun[]>([]);
   const [runCursor, setRunCursor] = useState("");
   const [runsLoadingMore, setRunsLoadingMore] = useState(false);
-  const [findings, setFindings] = useState<DiscoveryFinding[]>([]);
+  const { user } = useAuth();
+  const inventory = useDiscoveryFindings([user?.tenant_id, user?.subject, user?.permissions], requestedRunID, requestedFingerprint);
+  const { findings, refresh: refreshFindings } = inventory;
   const [monitoring, setMonitoring] = useState<DiscoveryMonitoring | null>(null);
   const [monitoringLoadingMore, setMonitoringLoadingMore] = useState(false);
   const [coverageReport, setCoverageReport] = useState<DiscoveryCoverage | null>(null);
@@ -728,20 +731,15 @@ function DiscoveryWorkspace() {
     apiKeyPlan.preview.side_effects === false &&
     apiKeyPlan.preview.blocked_reasons.length === 0;
 
-  const load = useCallback(async () => {
+  const loadWorkspace = useCallback(async () => {
     setLoading(true);
     setNotice(null);
-    const [sourceResult, scheduleResult, runResult, monitoringResult, shadowPostureResult, findingResult, coverageResult] = await Promise.allSettled([
+    const [sourceResult, scheduleResult, runResult, monitoringResult, shadowPostureResult, coverageResult] = await Promise.allSettled([
       api.discoverySources({ limit: 50 }),
       api.discoverySchedules({ limit: 50 }),
       api.discoveryRuns({ limit: 50, order: "recent" }),
       api.discoveryMonitoring({ limit: 100 }),
       api.nhiShadowPosture(),
-      api.discoveryFindings({
-        limit: 50,
-        ...(requestedRunID ? { runId: requestedRunID } : {}),
-        ...(requestedFingerprint ? { fingerprint: requestedFingerprint } : {}),
-      }),
       api.discoveryCoverage(),
     ]);
     if (sourceResult.status === "fulfilled") setSources(sourceResult.value.items ?? []);
@@ -759,22 +757,20 @@ function DiscoveryWorkspace() {
     else setMonitoring(null);
     if (shadowPostureResult.status === "fulfilled") setShadowPosture(shadowPostureResult.value);
     else setShadowPosture(null);
-    if (findingResult.status === "fulfilled") {
-      const items = findingResult.value.items ?? [];
-      setFindings(requestedRunID ? items.filter((finding) => finding.run_id === requestedRunID) : items);
-    } else setFindings([]);
     if (coverageResult.status === "fulfilled") setCoverageReport(coverageResult.value);
     else setCoverageReport(null);
-    const rejected = [sourceResult, scheduleResult, runResult, monitoringResult, shadowPostureResult, findingResult].find(
-      (result) => result.status === "rejected",
-    );
+    const rejected = [sourceResult, scheduleResult, runResult, monitoringResult, shadowPostureResult].find((result) => result.status === "rejected");
     if (rejected?.status === "rejected") setNotice(noticeForError(rejected.reason, "Could not load discovery records"));
     setLoading(false);
-  }, [requestedRunID, requestedFingerprint]);
+  }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  const load = useCallback(async () => {
+    await Promise.all([loadWorkspace(), refreshFindings()]);
+  }, [loadWorkspace, refreshFindings]);
 
   const refreshAll = useCallback(async () => {
     await load();
@@ -883,7 +879,7 @@ function DiscoveryWorkspace() {
   }
 
   async function replaceFinding(updated: DiscoveryFinding) {
-    setFindings((current) => current.map((finding) => (finding.id === updated.id ? updated : finding)));
+    await inventory.update(updated);
     // Claim/dismiss changes the cross-domain posture that Home, Risk, NHI, and
     // Ownership cache independently. Refresh them immediately so navigating
     // away cannot show the pre-triage count for another 30 seconds.
@@ -1126,10 +1122,16 @@ function DiscoveryWorkspace() {
         }
       />
 
-      <DiscoveryHero findings={findings} />
+      {!inventory.loading && (!inventory.error || findings.length > 0) && <DiscoveryHero findings={findings} />}
+      {inventory.error && renderNotice(noticeForError(inventory.error, t("discovery.findings.loadError")))}
+      {inventory.more && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("discovery.findings.partial", { count: findings.length })}
+        </p>
+      )}
 
       {notice && renderNotice(notice)}
-      {loading && <LoadingState>{translateNow("source.loading.discovery.records.da1c8fab87")}</LoadingState>}
+      {(loading || inventory.loading) && <LoadingState>{translateNow("source.loading.discovery.records.da1c8fab87")}</LoadingState>}
 
       <PageTabs
         idPrefix="discovery"
@@ -1181,7 +1183,7 @@ function DiscoveryWorkspace() {
                 }}
               />
             ) : null}
-            {!loading && findings.length === 0 ? (
+            {inventory.error && findings.length === 0 ? null : !loading && !inventory.loading && findings.length === 0 ? (
               <EmptyState
                 icon={<Search className="h-5 w-5" aria-hidden="true" />}
                 title={translateNow("source.no.discovery.findings.7c8b4f0e23")}
@@ -1192,6 +1194,9 @@ function DiscoveryWorkspace() {
               </EmptyState>
             ) : (
               <FindingTable
+                sort={inventory.sort}
+                onSort={inventory.setSort}
+                pending={inventory.loading}
                 findings={filteredFindings}
                 allFindings={findings}
                 sourceByID={sourceByID}
@@ -1202,6 +1207,11 @@ function DiscoveryWorkspace() {
                 onFindingUpdated={replaceFinding}
                 onNotice={setNotice}
               />
+            )}
+            {inventory.more && (
+              <Button type="button" variant="outline" disabled={inventory.busy} onClick={inventory.loadMore}>
+                {t("discovery.findings.more")}
+              </Button>
             )}
           </section>
 
@@ -2234,6 +2244,9 @@ function SourceTable({
 }
 
 function FindingTable({
+  sort,
+  onSort,
+  pending,
   findings,
   allFindings,
   sourceByID,
@@ -2244,6 +2257,9 @@ function FindingTable({
   onFindingUpdated,
   onNotice,
 }: {
+  sort?: DataGridSort;
+  onSort: (sort: DataGridSort) => void;
+  pending: boolean;
   findings: DiscoveryFinding[];
   allFindings: DiscoveryFinding[];
   sourceByID: Map<string, DiscoverySource>;
@@ -2613,6 +2629,7 @@ function FindingTable({
   const columns: Array<DataGridColumn<DiscoveryFinding>> = [
     {
       id: "reference",
+      sortable: true,
       header: translateNow("source.credential.b1c42b3ce1"),
       cell: (finding) => (
         <span className="grid gap-1">
@@ -2666,6 +2683,7 @@ function FindingTable({
     },
     {
       id: "risk",
+      sortable: true,
       header: t("discovery.findings.columnRisk"),
       cell: (finding) => finding.risk_score ?? 0,
     },
@@ -2711,10 +2729,12 @@ function FindingTable({
           )
         }
         rows={findings}
+        sort={sort}
+        onSort={onSort}
         columns={columns}
         getRowId={(finding) => finding.id}
-        state={findings.length === 0 ? "empty" : "ready"}
-        stateTitle={t("discovery.findings.noMatches")}
+        state={pending ? "loading" : findings.length === 0 ? "empty" : "ready"}
+        stateTitle={pending ? t("source.loading.discovery.records.da1c8fab87") : t("discovery.findings.noMatches")}
         showColumnChooser
         viewStorageKey="discovery-findings"
         viewMetadata={{ triage: filters.triage, owner: filters.owner, team: filters.team, tag: filters.tag }}

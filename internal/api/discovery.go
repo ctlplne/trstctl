@@ -1504,12 +1504,7 @@ func (a *API) listDiscoveryFindings(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	limit, after, err := a.pageParams(r)
-	if err != nil {
-		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
-		return
-	}
-	filter, err := discoveryFindingFilterFromQuery(r)
+	limit, after, filter, err := discoveryFindingPage(r)
 	if err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
@@ -1533,7 +1528,7 @@ func (a *API) listDiscoveryFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	next := ""
 	if len(rows) == limit {
-		next = encodeCursor(rows[len(rows)-1].ID)
+		next = encodeFindingCursor(filter.Order, rows[len(rows)-1].ID)
 	}
 	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
 }

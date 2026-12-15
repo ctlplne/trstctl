@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Discovery } from "@/pages/Discovery";
+import { AppQueryProvider } from "@/lib/query";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -31,9 +32,11 @@ vi.mock("@/lib/api", async (orig) => {
 
 function renderDiscovery() {
   return render(
-    <MemoryRouter initialEntries={["/discovery"]}>
-      <Discovery />
-    </MemoryRouter>,
+    <AppQueryProvider>
+      <MemoryRouter initialEntries={["/discovery"]}>
+        <Discovery />
+      </MemoryRouter>
+    </AppQueryProvider>,
   );
 }
 

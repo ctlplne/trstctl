@@ -21,6 +21,8 @@ import (
 // SourceKind matches the kind of the source a finding was recorded under;
 // TriageStatus "unmanaged" also matches a finding never triaged.
 type DiscoveryFindingFilter struct {
+	// Order is applied to the full filtered set before selecting a page.
+	Order string
 	// ID selects one finding (P6: the CLI reads the finding it moves).
 	ID           string
 	RunID        string
@@ -98,11 +100,42 @@ func (f DiscoveryFindingFilter) where(args []any) (string, []any) {
 	return b.String(), args
 }
 
-// ListDiscoveryFindingsFiltered pages the findings a filter matches by id
-// keyset.
+// findingPageSQL accepts only fixed SQL fragments. No request bytes become SQL.
+// The same tenant-scoped statement reads the anchor and the next rows. A tie
+// on a credential or score is broken by ID in the same direction.
+func (f DiscoveryFindingFilter) findingPageSQL(first bool) (string, string, error) {
+	var column string
+	switch f.Order {
+	case "", "id":
+		return "f.id > $2", "f.id", nil
+	case "ref_asc", "ref_desc":
+		column = "ref"
+	case "risk_asc", "risk_desc":
+		column = "risk_score"
+	default:
+		return "", "", errors.New("order must be id, ref_asc, ref_desc, risk_asc or risk_desc")
+	}
+	direction, cmp := " ASC", ">"
+	if strings.HasSuffix(f.Order, "_desc") {
+		direction, cmp = " DESC", "<"
+	}
+	by := "f." + column + direction + ", f.id" + direction
+	if first {
+		return "f.id > $2", by, nil
+	}
+	seek := "(f." + column + ", f.id) " + cmp + " (SELECT anchor." + column + ", anchor.id FROM discovery_findings anchor WHERE anchor.tenant_id = $1 AND anchor.id = $2)"
+	return seek, by, nil
+}
+
+// ListDiscoveryFindingsFiltered pages the findings a filter matches by ID
+// unless the caller requests a credential or risk ordering.
 func (s *Store) ListDiscoveryFindingsFiltered(ctx context.Context, tenantID string, filter DiscoveryFindingFilter, afterID string, limit int) ([]DiscoveryFinding, error) {
+	seek, by, err := filter.findingPageSQL(afterID == ZeroUUID)
+	if err != nil {
+		return nil, err
+	}
 	var out []DiscoveryFinding
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		where, args := filter.where([]any{tenantID, afterID, limit})
 		rows, err := tx.Query(ctx, `SELECT f.id::text, f.tenant_id::text, f.run_id::text, f.source_id::text, f.kind, f.ref,
 		              f.provenance, f.fingerprint, f.risk_score, f.metadata, f.discovered_at,
@@ -110,8 +143,8 @@ func (s *Store) ListDiscoveryFindingsFiltered(ctx context.Context, tenantID stri
 		              f.first_seen_at, f.last_seen_at, f.seen_count,
 		              f.triage_assignee, f.triage_due_at, f.triage_evidence_ref, f.risk_accepted_until, f.attack_path_refused_origin
 		         FROM discovery_findings f
-		        WHERE f.tenant_id = $1 AND f.id > $2`+where+`
-		        ORDER BY f.id LIMIT $3`, args...)
+		        WHERE f.tenant_id = $1 AND `+seek+where+`
+		        ORDER BY `+by+` LIMIT $3`, args...)
 		if err != nil {
 			return err
 		}

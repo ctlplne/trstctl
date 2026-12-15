@@ -587,6 +587,71 @@ describe("discovery control-plane surface", () => {
     expect((await screen.findAllByRole("button", { name: "Run" }))[0]).toHaveFocus();
   });
 
+  it("sorts the whole discovery run, exposes hidden pages, and retries without losing the first page", async () => {
+    const {
+      items: [low, high],
+    } = await apiMock.discoveryFindings();
+    const tail = { ...low, id: "another", ref: "end-of-run.test", risk_score: 99 };
+    let failed = false;
+    apiMock.discoveryFindings.mockReset().mockImplementation(async ({ cursor, order }: { cursor?: string; order?: string }) => {
+      if (cursor === "next" && !failed) {
+        failed = true;
+        throw new Error("lost page");
+      }
+      if (cursor) return { items: [high, tail, { ...low, id: "excluded", ref: "different-run", run_id: "another-run" }] };
+      if (order === "risk_desc") return { items: [tail, high, low] };
+      return { items: [low, high], next_cursor: "next" };
+    });
+    const user = userEvent.setup();
+    renderDiscovery(["/discovery?run_id=run-1"]);
+    const more = await screen.findByRole("button", { name: "Load more findings" });
+    expect(await screen.findByText(low.ref)).toBeInTheDocument();
+    await user.click(more);
+    expect(await screen.findByText("lost page")).toBeInTheDocument();
+    expect(screen.getByText(low.ref)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Load more findings" }));
+    expect(await screen.findByText(tail.ref)).toBeInTheDocument();
+    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, cursor: "next", runId: "run-1" });
+    expect(screen.queryByText("different-run")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Discovery findings" })).getAllByText(high.ref)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Load more findings" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Risk" }));
+    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "risk_asc", runId: "run-1" }));
+    await user.click(await screen.findByRole("button", { name: "Risk" }));
+    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "risk_desc", runId: "run-1" }));
+    const grid = await screen.findByRole("table", { name: "Discovery findings" });
+    await waitFor(() => expect(within(grid).getAllByRole("row")[1]).toHaveTextContent(tail.ref));
+    expect(within(grid).getByRole("columnheader", { name: "Risk" })).toHaveAttribute("aria-sort", "descending");
+    await user.click(within(grid).getByRole("button", { name: "Credential" }));
+    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "ref_asc", runId: "run-1" }));
+  });
+
+  it("keeps a slow continuation out of a new ordering and retains the fingerprint scope", async () => {
+    const {
+      items: [first, second],
+    } = await apiMock.discoveryFindings();
+    let finish!: (page: unknown) => void;
+    const slow = new Promise((resolve) => {
+      finish = resolve;
+    });
+    apiMock.discoveryFindings.mockReset().mockImplementation(async ({ cursor, order }: { cursor?: string; order?: string }) => {
+      if (cursor) return slow;
+      if (order) return { items: [second] };
+      return { items: [first], next_cursor: "before" };
+    });
+    const user = userEvent.setup();
+    renderDiscovery(["/discovery?fingerprint=abc"]);
+    await user.click(await screen.findByRole("button", { name: "Load more findings" }));
+    await user.click(screen.getByRole("button", { name: "Credential" }));
+    const sorted = within(await screen.findByRole("table", { name: "Discovery findings" }));
+    expect(await sorted.findByText(second.ref)).toBeInTheDocument();
+    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, fingerprint: "abc", order: "ref_asc" });
+    finish({ items: [first] });
+    await slow;
+    await waitFor(() => expect(sorted.queryByText(first.ref)).not.toBeInTheDocument());
+    expect(sorted.getByText(second.ref)).toBeInTheDocument();
+  });
+
   it("keeps a secret-scan discovery handoff scoped to the exact run until the operator clears it", async () => {
     const seeded = await apiMock.discoveryFindings();
     apiMock.discoveryFindings.mockReset().mockImplementation(async (options?: { runId?: string }) => ({

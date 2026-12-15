@@ -998,6 +998,7 @@ export interface DiscoveryDashboardPageOptions {
 
 /** A105: server-side filters on the discovery findings list. */
 export interface DiscoveryFindingListOptions {
+  order?: "ref_asc" | "ref_desc" | "risk_asc" | "risk_desc";
   limit?: number;
   cursor?: string;
   runId?: string;
@@ -3798,6 +3799,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<DriftRemediationDecision>("POST", `/api/v1/discovery/drift-remediation/${encodeURIComponent(id)}/decision`, input),
   discoveryFindings: (options) => {
     const qs = new URLSearchParams();
+    if (options?.order) qs.set("order", options.order);
     if (options?.limit != null) qs.set("limit", String(options.limit));
     if (options?.cursor) qs.set("cursor", options.cursor);
     if (options?.runId) qs.set("run_id", options.runId);

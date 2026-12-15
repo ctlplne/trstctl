@@ -46465,6 +46465,8 @@ export interface operations {
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */
                 cursor?: string;
+                /** @description id (default), ref_asc, ref_desc, risk_asc or risk_desc. Sort all matching findings by credential or numeric risk before paging. Restart without a cursor when changing order. */
+                order?: string;
                 /** @description return only this finding */
                 id?: string;
                 /** @description return only findings from this discovery run */

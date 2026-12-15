@@ -15,6 +15,20 @@ In the console, open **Discover**. The page starts with the credentials that nee
 decision. Choose **Run scan** to use an
 existing discovery source or add your first one.
 
+Under **What was found**, select **Risk** twice to see the highest scores
+first or select **Credential** to sort by reference. Sorting covers every
+finding in the selected run or fingerprint scope. **Load more findings**
+continues that order in groups of 50. While more pages remain, the counts
+and the status, owner, team and tag filters cover only the loaded rows.
+If loading a page fails, retry it without losing earlier rows.
+
+For scripts, use `GET /api/v1/discovery/findings?order=risk_desc&limit=50`.
+The accepted orders are `id` (default), `ref_asc`, `ref_desc`, `risk_asc`
+and `risk_desc`. Keep the same filters and order and pass `next_cursor` as
+`cursor` until there is no next page. Start over without a cursor when
+changing the sort. A rescan can change findings during a long review.
+Refresh before making decisions on a changing inventory.
+
 trstctl discovers credentials five ways, and each suits a different corner of your
 estate: scanning the network from outside, asking a
 [trstctl Edge runtime](../glossary.md#agent-trstctl-edge-runtime) what a host can see from

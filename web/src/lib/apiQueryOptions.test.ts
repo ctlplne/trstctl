@@ -46,6 +46,12 @@ describe("optional query arguments", () => {
     expect(Object.fromEntries(last().searchParams)).toEqual({ class: "tls", source_kind: "network" });
   });
 
+  it("sends the finding order together with the scoped cursor", async () => {
+    const last = stubOK();
+    await api.discoveryFindings({ order: "risk_desc", cursor: "opaque", runId: "r", fingerprint: "f" });
+    expect(Object.fromEntries(last().searchParams)).toEqual({ order: "risk_desc", cursor: "opaque", run_id: "r", fingerprint: "f" });
+  });
+
   it("discoveryFindings sends only the filters given", async () => {
     const last = stubOK();
     await api.discoveryFindings();
