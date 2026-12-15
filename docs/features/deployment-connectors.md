@@ -1873,6 +1873,27 @@ document after installing the files to notify the watcher, preserving its conten
 The document must be inside the agent's allowed roots and readable and writable
 there. Preview refuses a missing `config_path` before any certificate is installed.
 
+Enable the [file provider watcher](https://doc.traefik.io/traefik/providers/file/).
+For containers, mount the parent directory so file replacements remain visible.
+Prefer the directory provider with a dedicated configuration directory. Ensure
+the certificate and key paths are also visible inside the container. Test a
+renewal through the same mounts the service uses.
+
+Set `verify_address` and `verify_server_name` to check the live listener. The
+host agent allows up to eight seconds for a watched update within the existing
+ten-second verification deadline. This applies to deployment and rollback.
+Each successful check needs a fresh TLS connection serving the expected
+certificate. Other instances can switch later. Check every reviewed address in
+Application coverage before closing the change.
+
+If verification fails, compare the public certificate fingerprint on the host,
+inside the container and on a fresh TLS connection. Never copy or display the
+private key. If the container sees an older file, repair the mount. If the file
+matches but the service is stale, check the file provider logs and restore
+watch notifications or reload the service using its approved procedure. A
+network recheck observes the service without reloading it. Keep the failed
+receipt and confirm the intended version on every listener after recovery.
+
 Every `*_ref` is a same-tenant `secret://name` or `secret://name?version=N`
 reference. Use the lowercase scheme and a slash-separated name without empty
 segments. Escape spaces as `%20` and keep path separators as literal slashes.

@@ -208,3 +208,74 @@ func TestTPMPostDeployVerificationWaitsForBoundedHandshake(t *testing.T) {
 		t.Fatalf("TPM listener did not serve the expected certificate: %+v", transcript)
 	}
 }
+
+// Check the actual certificate at the end of the watcher delay. A successful
+// file replacement or a matching hostname alone cannot close the host job.
+func TestTraefikWatchedCertificateVerification(t *testing.T) {
+	const name = "orders.example.test"
+	old, err := tlsprobe.NewServingTestServer(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(old.Close)
+	fresh, err := tlsprobe.NewServingTestServer(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fresh.Close)
+	for _, tc := range []struct {
+		name           string
+		before, after  string
+		want, observed []byte
+		delay          time.Duration
+		outcome        string
+	}{
+		{"deploy", old.Addr, fresh.Addr, fresh.LeafPEM, fresh.LeafPEM, 4 * time.Second, transport.OutcomeVerified},
+		{"rollback", fresh.Addr, old.Addr, old.LeafPEM, old.LeafPEM, 4 * time.Second, transport.OutcomeVerified},
+		{"watcher_ignored", old.Addr, fresh.Addr, fresh.LeafPEM, old.LeafPEM, time.Hour, transport.OutcomeVerifyFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expected, err := certinfo.ExpectationFromChain(tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			observed, err := certinfo.ExpectationFromChain(tc.observed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			intent := DeployIntent{Connector: "traefik", TargetID: "orders",
+				VerifyAddress: watchedTLSListener(t, tc.before, tc.after, tc.delay, 0), VerifyServerName: name}
+			start := time.Now()
+			outcome, detail, evidence := postDeployVerification(t.Context(), intent, Material{"credential.cert_pem": tc.want})
+			if elapsed := time.Since(start); outcome != tc.outcome || elapsed > 10*time.Second {
+				t.Fatalf("outcome=%s want %s within original 10s budget, elapsed=%s", outcome, tc.outcome, elapsed)
+			}
+			var report EndpointVerifyReport
+			if err := json.Unmarshal([]byte(detail), &report); err != nil || len(report.Results) != 1 {
+				t.Fatalf("expected one listener report, err=%v", err)
+			}
+			r := report.Results[0]
+			tr := r.Transcript
+			if r.EndpointID != intent.TargetID || tr.Validate() != nil || evidence == "" || evidence != tr.Digest() || !tr.Reached || tr.Vantage != transport.VantageLocal ||
+				tr.ExpectedFingerprint != expected.SHA256Fingerprint || tr.ObservedFingerprint != observed.SHA256Fingerprint || tr.ServerName != name {
+				t.Fatalf("missing exact Traefik handshake evidence: %+v", r)
+			}
+			if tc.outcome == transport.OutcomeVerified && (tr.Mismatch != certinfo.MismatchNone || !tr.CheckedSANs) {
+				t.Fatalf("unexpected approval: %+v", tr)
+			}
+			if tc.outcome == transport.OutcomeVerifyFailed && tr.Mismatch != certinfo.MismatchFingerprint {
+				t.Fatalf("missing stale certificate mismatch: %+v", tr)
+			}
+		})
+	}
+	t.Run("cancel_while_unchanged", func(t *testing.T) {
+		intent := DeployIntent{Connector: "traefik", TargetID: "orders", VerifyAddress: old.Addr, VerifyServerName: name}
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		outcome, _, _ := postDeployVerification(ctx, intent, Material{"credential.cert_pem": fresh.LeafPEM})
+		if elapsed := time.Since(start); outcome != transport.OutcomeVerifyFailed || elapsed > time.Second || ctx.Err() != context.DeadlineExceeded {
+			t.Fatalf("canceled Traefik verification returned %s after %s (context %v)", outcome, elapsed, ctx.Err())
+		}
+	})
+}

@@ -109,11 +109,11 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 	// signal. Retry only inside this small, fixed window; a killed or ignored
 	// reload still fails closed with the final signed observation.
 	convergenceWindow := postDeployConvergenceWindow
-	if intent.Connector == "elasticsearch" {
-		// Elasticsearch polls changed TLS files every five seconds by default.
-		// Use the existing eight-second probe budget for watched activation,
-		// still inside the unchanged ten-second overall verification context.
-		// Other connectors keep their three-second graceful reload window.
+	if intent.Connector == "elasticsearch" || intent.Connector == "traefik" {
+		// Elasticsearch polls certificate files. Traefik can throttle file
+		// provider events across successive updates. Allow both watchers
+		// the existing eight-second probe budget, still inside the ten-second
+		// overall bound. Every success requires a matching live handshake.
 		convergenceWindow = verify.DefaultTimeout
 	}
 	deadline := time.Now().Add(convergenceWindow)
