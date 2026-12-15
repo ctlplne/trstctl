@@ -4378,7 +4378,7 @@ export const messages = {
     description: "Login card heading when browser SSO is available.",
   },
   "auth.login.body": {
-    defaultMessage: "Continue with your configured sign-in provider. You will manage machine identities and the credentials they use.",
+    defaultMessage: "Sign in to manage machine identities and their credentials.",
     description: "Plain-language explanation of what follows browser sign-in.",
   },
   "auth.login.tenantAccessTitle": {
@@ -12853,8 +12853,17 @@ export const messages = {
     description: "Journey title: first certificate.",
   },
   "journeys.fc.description": {
-    defaultMessage: "From an empty control plane to a minted, inventoried certificate.",
+    defaultMessage: "Complete setup, then follow a separate request through approval and into the inventory.",
     description: "Journey description: first certificate.",
+  },
+  "journeys.fc.firstIssued": {
+    defaultMessage:
+      "This workspace has issued its first workload certificate. The next three checks track a request, its independent approval and the resulting certificate.",
+    description: "Separate a setup certificate from the reviewed request workflow.",
+  },
+  "journeys.fc.guideComplete": {
+    defaultMessage: "The server confirms that the setup guide is complete for this workspace.",
+    description: "Evidence for a completed first-use guide, including after signing back in.",
   },
   "journeys.fc.wizard.title": {
     defaultMessage: "Complete the first-use guide",
@@ -15158,6 +15167,14 @@ export const messages = {
     description: "Trust Operations alert route action.",
   },
   "certificateCockpit.title": { defaultMessage: "Certificate Lifecycle cockpit", description: "Certificate Lifecycle first-view cockpit title." },
+  "certificateCockpit.answer.single": {
+    defaultMessage: "1 certificate needs action. Check the reason and next step below.",
+    description: "Action summary for a single certificate.",
+  },
+  "certificateCockpit.answer.renewalWindow": {
+    defaultMessage: "The reminder appears when fewer than 30 days remain. A 30-day certificate can appear here just after issuance.",
+    description: "Explain why a new short-lived certificate can already be in the expiry queue.",
+  },
   "certificateCockpit.answer.attention": {
     defaultMessage: "{count} certificates need action. Start with the first row; the evidence below explains why.",
     description: "Answer-first certificate attention summary.",

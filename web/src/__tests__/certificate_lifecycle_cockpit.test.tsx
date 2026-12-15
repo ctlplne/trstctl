@@ -376,6 +376,26 @@ describe("Certificate Lifecycle cockpit", () => {
     }
   });
 
+  it("explains why a fresh thirty-day certificate is already in the renewal window", async () => {
+    const fresh = {
+      id: "new-short-lived",
+      tenant_id: "tenant-1",
+      subject: "CN=short.example",
+      owner_id: "team-platform",
+      fingerprint: "short-leaf",
+      status: "active",
+      not_before: "2026-08-24T11:59:58Z",
+      not_after: "2026-09-23T11:59:58Z",
+    };
+    apiMock.certificatePage.mockResolvedValue({ items: [fresh] });
+    renderPage();
+    const queue = await screen.findByRole("table", { name: "Certificate action queue" });
+    expect(await within(queue).findByText(/short.example/)).toBeVisible();
+    expect(within(queue).getByText(/Expires within 30 days/)).toBeVisible();
+    expect(screen.getByText(/^1 certificate needs action[.]/)).toBeVisible();
+    expect(screen.getByText(/The reminder appears when fewer than 30 days remain/)).toBeVisible();
+  });
+
   it("routes a newly issued certificate to its exact identity and exposes revocation without offering renewal", async () => {
     const certificate = {
       id: "fresh-leaf",

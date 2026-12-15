@@ -14,6 +14,7 @@ import { messages } from "@/i18n/messages";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     issuers: vi.fn(),
+    tenantSetupChecklist: vi.fn(),
     identities: vi.fn(),
     certificatePage: vi.fn(),
     discoverySources: vi.fn(),
@@ -40,6 +41,12 @@ vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
+
+const operator = vi.hoisted(() => ({ tenant_id: "qa", permissions: [] as string[] }));
+vi.mock("@/auth/AuthProvider", async (orig) => ({
+  ...(await orig<typeof import("@/auth/AuthProvider")>()),
+  useAuth: () => ({ user: operator, preview: false }),
+}));
 
 import { Journeys } from "@/pages/Journeys";
 
@@ -148,6 +155,7 @@ describe("journeys hub", () => {
   beforeEach(() => {
     localStorage.clear();
     for (const mock of Object.values(apiMock)) mock.mockReset();
+    operator.permissions = [];
     apiMock.issuers.mockResolvedValue([{ id: "iss-1", name: "Internal CA" }]);
     apiMock.identities.mockResolvedValue([]);
     apiMock.certificatePage.mockResolvedValue({ items: [] });
@@ -186,6 +194,44 @@ describe("journeys hub", () => {
       </AppQueryProvider>,
     );
   }
+
+  it("counts completed setup separately from an independently approved certificate", async () => {
+    const user = userEvent.setup();
+    operator.permissions = ["access:read"];
+    apiMock.tenantSetupChecklist.mockResolvedValue({ guide_complete: true, first_workload_certificate: true });
+    renderJourneys();
+    const card = screen.getByRole("button", { name: /First certificate/ });
+    expect(await within(card).findByText("1 of 4 steps checked")).toBeInTheDocument();
+    expect(await screen.findByText(/This workspace has issued its first workload certificate/)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Request the credential" })).toBeVisible();
+    expect(apiMock.issuanceRequest).not.toHaveBeenCalled();
+    expect(apiMock.getCertificate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Previous" }));
+    expect(screen.getByText(/The server confirms that the setup guide is complete/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Undo/ })).not.toBeInTheDocument();
+    apiMock.tenantSetupChecklist.mockRejectedValue(new Error("Unavailable"));
+    await user.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await within(card).findByText("0 of 4 steps checked")).toBeInTheDocument();
+    expect(screen.queryByText(/This workspace has issued its first workload certificate/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The server confirms that the setup guide is complete/)).not.toBeInTheDocument();
+  });
+
+  it("distinguishes an issued workload certificate from completing the setup guide", async () => {
+    operator.permissions = ["*"];
+    apiMock.tenantSetupChecklist.mockResolvedValue({ guide_complete: false, first_workload_certificate: true });
+    renderJourneys();
+    expect(await screen.findByText(/This workspace has issued its first workload certificate/)).toBeVisible();
+    expect(within(screen.getByRole("button", { name: /First certificate/ })).getByText("0 of 4 steps checked")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Complete the first-use guide" })).toBeVisible();
+  });
+
+  it("keeps workspace setup private when the viewer lacks permission", async () => {
+    apiMock.tenantSetupChecklist.mockResolvedValue({ guide_complete: true, first_workload_certificate: true });
+    renderJourneys();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh status" })).toBeEnabled());
+    expect(apiMock.tenantSetupChecklist).not.toHaveBeenCalled();
+    expect(screen.queryByText(/This workspace has issued its first workload certificate/)).not.toBeInTheDocument();
+  });
 
   it("refreshes evidence without resetting the operator's selected step", async () => {
     const user = userEvent.setup();

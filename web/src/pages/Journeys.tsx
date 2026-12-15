@@ -9,6 +9,9 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { api } from "@/lib/api";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { tenantSetupQueryKey } from "@/lib/onboardingState";
 import type { Certificate, IdentityIssuanceResult, IssuanceRequest } from "@/lib/api-types.gen";
 import { useApiQuery } from "@/lib/query";
 import { hasJourneyMark, readJourneyMarks, toggleJourneyMark } from "@/lib/journeyProgress";
@@ -71,6 +74,7 @@ const detectorDefinitions: Record<JourneyDetector, DetectorDefinition> = {
 type DetectorResult = { state: "done" | "pending" | "blocked" | "error"; reason?: string };
 type DetectorState = Partial<Record<JourneyDetector, DetectorResult>>;
 type ExactProof = { request: IssuanceRequest | null; result: IdentityIssuanceResult | null; certificate: Certificate | null; inventoryError: boolean };
+type JourneyEvidence = ExactProof & { guideComplete: boolean };
 const emptyExactProof: ExactProof = { request: null, result: null, certificate: null, inventoryError: false };
 const requestIDPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -106,13 +110,16 @@ function exactStepDone(step: JourneyStep, proof: ExactProof): boolean {
 /** The checklist separates exact first-certificate evidence, broad tenant
  * signals, and browser-local review marks. None of those is a substitute for
  * external endpoint verification. */
-function stepDone(journey: Journey, step: JourneyStep, detected: DetectorState, marks: Set<string>, proof: ExactProof): boolean {
-  if (journey.id === "first-certificate" && step.id !== "wizard") return exactStepDone(step, proof);
+function stepDone(journey: Journey, step: JourneyStep, detected: DetectorState, marks: Set<string>, proof: JourneyEvidence): boolean {
+  if (journey.id === "first-certificate") {
+    if (step.id !== "wizard") return exactStepDone(step, proof);
+    if (proof.guideComplete) return true;
+  }
   if (step.detect) return detected[step.detect]?.state === "done";
   return hasJourneyMark(marks, journey.id, step.id);
 }
 
-function journeyProgress(journey: Journey, detected: DetectorState, marks: Set<string>, proof: ExactProof): { done: number; total: number } {
+function journeyProgress(journey: Journey, detected: DetectorState, marks: Set<string>, proof: JourneyEvidence): { done: number; total: number } {
   const done = journey.steps.filter((step) => stepDone(journey, step, detected, marks, proof)).length;
   return { done, total: journey.steps.length };
 }
@@ -139,7 +146,14 @@ export function Journeys() {
     },
     { enabled: requestIDPattern.test(requestID) },
   );
-  const exactProof = exactQuery.data ?? emptyExactProof;
+  const { user, preview } = useAuth();
+  const readSetup = !preview && Boolean(user?.tenant_id) && hasPermission(user, "access:read");
+  const setup = useApiQuery(tenantSetupQueryKey(user?.tenant_id), () => api.tenantSetupChecklist(), { enabled: readSetup, retry: false });
+  // A completed guide is tenant evidence for step one only. A setup certificate
+  // cannot stand in for the selected request or its independent review.
+  const checklist = readSetup && !setup.error ? setup.data : null;
+  const guideComplete = checklist?.guide_complete === true;
+  const exactProof = useMemo<JourneyEvidence>(() => ({ ...(exactQuery.data ?? emptyExactProof), guideComplete }), [exactQuery.data, guideComplete]);
   const [detected, setDetected] = useState<DetectorState>({});
   const [marks, setMarks] = useState<Set<string>>(() => readJourneyMarks());
   const [checking, setChecking] = useState(false);
@@ -289,6 +303,7 @@ export function Journeys() {
               onClick={() => {
                 selectStep(step);
                 void refreshStatus();
+                if (readSetup) setup.refetch();
                 if (requestIDPattern.test(requestID)) exactQuery.refetch();
               }}
             >
@@ -329,6 +344,7 @@ export function Journeys() {
                 });
               }}
             >
+              {checklist?.first_workload_certificate && <p className="text-body text-foreground">{t("journeys.fc.firstIssued")}</p>}
               <label htmlFor="journey-request-id" className="text-body font-medium">
                 {t("journeys.fc.exactRequest.label")}
               </label>
@@ -377,11 +393,13 @@ export function Journeys() {
                 </div>
                 {currentDone && (
                   <p className="text-caption text-muted-foreground">
-                    {active.id === "first-certificate" && current.id !== "wizard"
-                      ? t("journeys.evidence.exact")
-                      : current.detect
-                        ? t("journeys.evidence.tenantSignal")
-                        : t("journeys.evidence.local")}
+                    {active.id === "first-certificate" && current.id === "wizard" && guideComplete
+                      ? t("journeys.fc.guideComplete")
+                      : active.id === "first-certificate" && current.id !== "wizard"
+                        ? t("journeys.evidence.exact")
+                        : current.detect
+                          ? t("journeys.evidence.tenantSignal")
+                          : t("journeys.evidence.local")}
                   </p>
                 )}
                 {currentDetector?.state === "blocked" ? (
@@ -407,7 +425,7 @@ export function Journeys() {
                       <span className="font-mono text-caption text-muted-foreground">{current.to}</span>
                     </>
                   )}
-                  {!current.detect && (active.id !== "first-certificate" || current.id === "wizard") && (
+                  {!current.detect && (active.id !== "first-certificate" || (current.id === "wizard" && !guideComplete)) && (
                     <Button
                       type="button"
                       variant={currentDone ? "outline" : "secondary"}

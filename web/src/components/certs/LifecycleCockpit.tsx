@@ -440,10 +440,15 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
             {t("certificateCockpit.title")}
           </h2>
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-            {allActionRows.length > 0
-              ? t("certificateCockpit.answer.attention", { count: String(allActionRows.length) })
-              : t("certificateCockpit.answer.clear")}
+            {allActionRows.length === 1
+              ? t("certificateCockpit.answer.single")
+              : allActionRows.length > 1
+                ? t("certificateCockpit.answer.attention", { count: String(allActionRows.length) })
+                : t("certificateCockpit.answer.clear")}
           </p>
+          {actionRows.some(({ certificate }) => expiresWithinDays(certificate.not_after, now, 30) && !expiresWithinDays(certificate.not_after, now, 7)) && (
+            <p className="mt-1 max-w-3xl text-caption text-muted-foreground">{t("certificateCockpit.answer.renewalWindow")}</p>
+          )}
         </div>
         <Link to={actionRows[0]?.actionTo ?? "/certificates"} className="text-sm font-semibold text-brand-accent hover:underline">
           {actionRows[0]?.actionLabel ?? t("certificateCockpit.action.reviewInventory")}

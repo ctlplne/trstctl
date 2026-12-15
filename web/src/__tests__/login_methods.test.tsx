@@ -49,6 +49,14 @@ afterEach(() => {
 });
 
 describe("configured browser login methods", () => {
+  it("gives local sign-in instructions without promising an external provider", async () => {
+    bootstrapMock.authMethods.mockResolvedValue({ oidc: false, saml: false, ldap: false, local: true });
+    renderLogin();
+    expect(await screen.findByRole("button", { name: "Sign in with passphrase" })).toBeVisible();
+    expect(screen.getByText(/Sign in to manage machine identities and their credentials/)).toBeVisible();
+    expect(screen.queryByText(/configured sign-in provider/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue with SSO" })).not.toBeInTheDocument();
+  });
   it("starts SAML at the configured endpoint with the requested return target", async () => {
     bootstrapMock.authMethods.mockResolvedValue({ oidc: false, saml: true, ldap: false });
     const query = new URLSearchParams({ return_to: "/certificates?expiry=30d#inventory" }).toString();
