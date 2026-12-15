@@ -501,10 +501,21 @@ Treat them as private key material. The agent refuses to overwrite a file it
 sees another process has replaced. An interrupted process or power loss can
 also leave a partial update because each rename covers only one file.
 
-After any reload, compare the certificate the listener serves with the
-intended fingerprint. A service manager can accept a reload request before
-the new worker loads its certificate. Correct a failed check, retry deployment
-and verify the listener again.
+**When the reload command succeeds but the listener check fails.** The
+service may still be running the old worker while the new certificate is
+already on disk. Restarting the service can activate that certificate.
+Before restarting, check the service log and compare the public certificate
+on disk with the leaf served on a fresh TLS connection using the configured
+server name. If the replacement is intended, correct the worker startup
+failure and retry. Otherwise roll back to the previous certificate if it is
+still safe to use. Verify the live listener again after either action.
+
+Configure `verify_address` and `verify_server_name` on the target. For
+NGINX, Apache and HAProxy, the agent requires three consecutive matching
+connections during deployment and rollback. It waits 200 milliseconds
+between checks. A mismatch resets the count. The receipt describes the
+final connection. This sample covers the configured address. Check each
+backend separately when a load balancer can route traffic to several hosts.
 
 The containment and combined key-compromise previews return 503 with the exact
 missing job kind when the channel is absent or `endpoint.contain` is disabled.

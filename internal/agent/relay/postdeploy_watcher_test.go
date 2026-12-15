@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,16 @@ import (
 // a watched-file service's delayed activation without replacing verification
 // with a fake success result. The live journey separately uses stock Elasticsearch.
 func watchedTLSListener(t *testing.T, oldAddress, newAddress string, activateAfter, connectDelay time.Duration) string {
+	t.Helper()
+	return routeTLSConnections(t, connectDelay, func(elapsed time.Duration) string {
+		if elapsed >= activateAfter {
+			return newAddress
+		}
+		return oldAddress
+	})
+}
+
+func routeTLSConnections(t *testing.T, connectDelay time.Duration, choose func(time.Duration) string) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -38,10 +49,7 @@ func watchedTLSListener(t *testing.T, oldAddress, newAddress string, activateAft
 			if firstConnection.IsZero() {
 				firstConnection = time.Now()
 			}
-			address := oldAddress
-			if time.Since(firstConnection) >= activateAfter {
-				address = newAddress
-			}
+			address := choose(time.Since(firstConnection))
 			active.Add(1)
 			go func() {
 				defer active.Done()
@@ -278,4 +286,76 @@ func TestTraefikWatchedCertificateVerification(t *testing.T) {
 			t.Fatalf("canceled Traefik verification returned %s after %s (context %v)", outcome, elapsed, ctx.Err())
 		}
 	})
+}
+
+// A graceful reload can leave both generations accepting new connections.
+// Seeing the intended leaf once does not mean the superseded worker has drained.
+func TestGracefulReloadRequiresConsecutiveMatches(t *testing.T) {
+	const name = "reload.example.test"
+	old, err := tlsprobe.NewServingTestServer(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(old.Close)
+	fresh, err := tlsprobe.NewServingTestServer(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fresh.Close)
+	want, err := certinfo.ExpectationFromChain(fresh.LeafPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := certinfo.ExpectationFromChain(old.LeafPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range []string{"nginx", "apache", "haproxy"} {
+		t.Run(family, func(t *testing.T) {
+			for _, tc := range []struct {
+				name       string
+				persistent bool
+			}{
+				{"mixed_workers", true},
+				{"old_worker_drains", false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					var connections atomic.Int32
+					address := routeTLSConnections(t, 0, func(time.Duration) string {
+						n := connections.Add(1)
+						// Two good handshakes followed by the old worker. Once
+						// it drains, start the confirmation count from zero.
+						if n == 3 || (tc.persistent && n%3 == 0) {
+							return old.Addr
+						}
+						return fresh.Addr
+					})
+					intent := DeployIntent{Connector: family, TargetID: "reload", VerifyAddress: address, VerifyServerName: name}
+					start := time.Now()
+					outcome, detail, evidence := postDeployVerification(t.Context(), intent, Material{"credential.cert_pem": fresh.LeafPEM})
+					if elapsed := time.Since(start); elapsed > 10*time.Second {
+						t.Fatalf("verification exceeded 10s budget: %s", elapsed)
+					}
+					if n := connections.Load(); n < 6 {
+						t.Fatalf("reported %s after %d connection(s), before the previous worker could be ruled out", outcome, n)
+					}
+					expectedOutcome, expectedLeaf := transport.OutcomeVerified, want.SHA256Fingerprint
+					if tc.persistent {
+						expectedOutcome, expectedLeaf = transport.OutcomeVerifyFailed, previous.SHA256Fingerprint
+					}
+					if outcome != expectedOutcome {
+						t.Fatalf("got %s, want %s", outcome, expectedOutcome)
+					}
+					var report EndpointVerifyReport
+					if err := json.Unmarshal([]byte(detail), &report); err != nil || len(report.Results) != 1 || report.Results[0].EndpointID != intent.TargetID {
+						t.Fatalf("invalid result: %s", detail)
+					}
+					tr := report.Results[0].Transcript
+					if err := tr.Validate(); err != nil || !tr.Reached || tr.ExpectedFingerprint != want.SHA256Fingerprint || tr.ObservedFingerprint != expectedLeaf || tr.Digest() != evidence || evidence == "" {
+						t.Fatalf("wrong live evidence: %+v (%v)", tr, err)
+					}
+				})
+			}
+		})
+	}
 }

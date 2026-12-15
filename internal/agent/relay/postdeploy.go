@@ -118,12 +118,32 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 	}
 	deadline := time.Now().Add(convergenceWindow)
 	strictChain := StrictChainVerification(intent.TargetConfig)
+	// During a graceful reload both generations can accept fresh connections.
+	// Require a run of matching handshakes for these worker-based services.
+	// A mismatch resets the run, never the deadline for retrying a mismatch.
+	requiredMatches := 1
+	switch intent.Connector {
+	case "nginx", "apache", "haproxy":
+		requiredMatches = 3
+	}
+	matches := 0
 	var res verify.Result
 verifyLoop:
 	for {
 		res, err = verify.Endpoint(probeCtx, request)
-		if err != nil || VerificationPasses(res.Transcript, strictChain) || time.Now().After(deadline) {
+		if err != nil {
 			break
+		}
+		if VerificationPasses(res.Transcript, strictChain) {
+			matches++
+			if matches == requiredMatches {
+				break
+			}
+		} else {
+			matches = 0
+			if !time.Now().Before(deadline) {
+				break
+			}
 		}
 		select {
 		case <-probeCtx.Done():
