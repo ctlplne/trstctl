@@ -1473,7 +1473,7 @@ jobs:
           export TRSTCTL_RELEASE_DIR="$PWD/compose-download" TRSTCTL_INSTALL_DIR="$RUNNER_TEMP/compose-eval"
           bash scripts/install-standalone.sh --compose "$GITHUB_REF_NAME"
           cd "$TRSTCTL_INSTALL_DIR/compose"
-          docker compose exec -T trstctl /usr/local/bin/trstctl setup-link | grep -q '^https://'
+          docker compose exec -T trstctl /usr/local/bin/trstctl setup-link | grep -E '^https://(127\.0\.0\.1|localhost):8443/setup#code=[^[:space:]]+$' >/dev/null
           docker compose cp trstctl:/public-trust/control-plane.crt public.crt
           curl --fail --silent --cacert public.crt https://localhost:8443/healthz | jq -e '.status == "ok"'
       - name: Remove the evaluation created by this job
@@ -2331,3 +2331,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release/check-public-downloads.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-assets.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify public installers through first issuance and returning sign-in
+        run: |
+          set -euo pipefail
+          python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" | tee -a "$GITHUB_STEP_SUMMARY"

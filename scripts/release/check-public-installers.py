@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BUSL-1.1
+"""Run the two public install commands on a disposable Linux release runner."""
+from contextlib import contextmanager
+import argparse
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[2]
+# Playwright 1.61.1, matching the browser driver in web/package-lock.json.
+BROWSER = "mcr.microsoft.com/playwright@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48"
+
+
+def run(args, env, cwd, *, data=None, timeout=90):
+    # Capture both streams. A setup link, password or browser diagnostic may be private.
+    result = subprocess.run(args, cwd=cwd, env=env, input=data, capture_output=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f"{args[0]} failed during {cwd.name} verification (exit {result.returncode})")
+    return result.stdout
+
+
+def first_certificate(env, home, link, trust, issuer, modules):
+    if not re.fullmatch(rb"https://(?:localhost|127\.0\.0\.1):8443/setup#code=[^\s]+", link):
+        raise ValueError("expected a fresh local setup link")
+    if any(not pem.startswith(b"-----BEGIN CERTIFICATE-----") or b"PRIVATE KEY" in pem for pem in (trust, issuer)):
+        raise ValueError("expected public certificates only")
+
+    # No credentials in argv, bind mounts or Docker logs. Limit trust to this
+    # installation inside the browser container, leaving the runner untouched.
+    bundle = io.BytesIO()
+    with tarfile.open(fileobj=bundle, mode="w") as tar:
+        for name, body in (("setup", link), ("service.crt", trust), ("issuer.crt", issuer)):
+            entry = tarfile.TarInfo(name)
+            entry.mode, entry.size = 0o600, len(body)
+            tar.addfile(entry, io.BytesIO(body))
+        for name in ("first-run.config.ts", "first-admin.journey.ts", "local-install.ts"):
+            tar.add(ROOT / "web/e2e" / name, arcname="e2e/" + name)
+        for package in ("@playwright/test", "playwright", "playwright-core"):
+            tar.add(modules / package, arcname="node_modules/" + package)
+
+    output = run([
+        "docker", "run", "--rm", "--init", "-i", "--log-driver=none", "--network=host",
+        "--user=pwuser", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
+        "--tmpfs=/tmp:rw,nosuid,nodev,exec,mode=1777,size=768m",
+        "--tmpfs=/home/pwuser:uid=1001,gid=1001,mode=700",
+        "--tmpfs=/etc/ssl/certs:uid=1001,gid=1001,mode=700",
+        "--shm-size=384m", "--entrypoint=/bin/sh", BROWSER, "-ec", """
+            umask 077
+            mkdir /tmp/journey
+            cd /tmp/journey
+            tar xf - --no-same-owner
+            cp service.crt /etc/ssl/certs/ca-certificates.crt
+            export NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+            export TRSTCTL_E2E_SETUP_LINK_FILE="$PWD/setup" TRSTCTL_E2E_ISSUER_CA_FILE="$PWD/issuer.crt"
+            exec node node_modules/playwright/cli.js test -c e2e/first-run.config.ts --browser webkit
+        """,
+    ], env, home, data=bundle.getvalue(), timeout=240)
+    if (not re.search(rb"(?m)^\s*1 passed\b", output) or b"skipped" in output
+            or b"Verified first certificate " not in output or b"Verified imported certificate " not in output):
+        raise RuntimeError("missing first-certificate or import evidence from the browser")
+
+
+@contextmanager
+def standalone(command, env, home, tag, commit):
+    root = home / ".local/share/trstctl"
+    evaluation = root / "evaluation"
+    binary = root / "bin/trstctl"
+    service = evaluation / "data/tls/internal-server.crt"
+    with subprocess.Popen(command, env=env, cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+        try:
+            deadline = time.monotonic() + 300
+            while process.poll() is None and time.monotonic() < deadline:
+                if service.exists():
+                    health = subprocess.run([
+                        "curl", "-qfsS", "--ipv4", "--max-time", "2", "--cacert", service,
+                        "https://localhost:8443/healthz",
+                    ], env=env, cwd=home, capture_output=True)
+                    if health.returncode == 0 and json.loads(health.stdout).get("status") == "ok":
+                        break
+                time.sleep(1)
+            else:
+                raise RuntimeError("public standalone installation did not reach trusted HTTPS")
+            version = run([binary, "--version"], env, evaluation)
+            if not version.startswith(f"trstctl {tag} (commit {commit},".encode()):
+                raise ValueError("installed binary does not identify the tagged commit")
+            setup = run([binary, "setup-link"], env, evaluation)
+            yield setup.splitlines()[0], service.read_bytes(), (evaluation / "data/ca/issuing-ca.crt").read_bytes()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=45)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    raise
+        if process.returncode != 0:
+            raise RuntimeError("standalone server did not shut down cleanly")
+
+
+@contextmanager
+def compose(command, env, home, tag, commit):
+    stack = home / ".local/share/trstctl/compose"
+    client = ["docker", "compose", "--env-file", ".env", "-f", "compose.yaml"]
+    try:
+        run(command, env, home, timeout=600)
+        control = [*client, "exec", "-T", "trstctl", "/usr/local/bin/trstctl"]
+        version = run([*control, "--version"], env, stack)
+        if not version.startswith(f"trstctl {tag} (commit {commit[:12]},".encode()):
+            raise ValueError("running service does not identify the tagged commit")
+        setup = run([*control, "setup-link"], env, stack)
+        for src, dst in (("/public-trust/control-plane.crt", "service.crt"), ("/data/ca/issuing-ca.crt", "issuer.crt")):
+            run([*client, "cp", "trstctl:" + src, home / dst], env, stack)
+        yield setup.splitlines()[0], (home / "service.crt").read_bytes(), (home / "issuer.crt").read_bytes()
+    finally:
+        # Only clean the random project created inside this fresh home.
+        settings = stack / ".env"
+        if settings.is_file() and (stack / "compose.yaml").is_file():
+            if not re.fullmatch(rb"COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}", settings.read_bytes().splitlines()[0]):
+                raise ValueError("refusing cleanup outside the isolated installer project")
+            run([*client, "down", "--volumes"], env, stack, timeout=120)
+
+
+def verify(repository, tag, commit, work):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("expected a repository and exact commit")
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?", tag):
+        raise ValueError("expected a release tag")
+    config = work / "docker"
+    config.mkdir(mode=0o700)
+    (config / "config.json").write_text('{"auths":{"ghcr.io":{}}}')
+    env = {"PATH": os.environ["PATH"], "HOME": str(work), "DOCKER_CONFIG": str(config)}
+    url = f"https://raw.githubusercontent.com/{repository}/{commit}/scripts/install-standalone.sh"
+    installer = run(["curl", "-qfsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20",
+                     "--retry", "3", "--retry-all-errors", url], env, work, timeout=110)
+    if installer != (ROOT / "scripts/install-standalone.sh").read_bytes():
+        raise ValueError("the public installer differs from the tagged checkout")
+
+    # Only the test driver needs Node. Neither installation sees a checkout,
+    # staged assets, a registry login or a GitHub token.
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(ROOT / "web" / name, work / name)
+    run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], env, work, timeout=240)
+    run(["docker", "pull", "--quiet", BROWSER], env, work, timeout=240)
+    for option, launch in (("--start", standalone), ("--compose", compose)):
+        home = work / option[2:]
+        home.mkdir(mode=0o700)
+        fresh = dict(env, HOME=str(home))
+        command = ["bash", "-c", installer.decode().rstrip("\n"), "--", option, tag]
+        print(f"Testing public {option} on {tag}", flush=True)
+        with launch(command, fresh, home, tag, commit) as materials:
+            first_certificate(fresh, home, *materials, work / "node_modules")
+        print(f"{option} passed first issuance, independent chain verification, import and returning sign-in")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repository")
+    parser.add_argument("tag")
+    args = parser.parse_args()
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory() as directory:
+        verify(args.repository, args.tag, revision, Path(directory))

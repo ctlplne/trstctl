@@ -209,6 +209,20 @@ for line, valid in [
                             input=line + "\n" + ("Expires: fixture\n" * 8192), timeout=10)
     assert not result.stdout and not result.stderr
     assert (result.returncode == 0) == valid
+# Compose also prints more lines after the setup link. Require the same
+# private, complete check and exercise the producer under pipefail.
+compose_check = jobs["compose-install"].split("bin/trstctl setup-link |", 1)[1].splitlines()[0].strip()
+for line, valid in [
+    ("https://localhost:8443/setup#code=fixture", True),
+    ("https://localhost:8443/setup#code=", False),
+    ("https://outside.invalid/setup#code=fixture", False),
+]:
+    for suffix in ("", "Expires: fixture\n" * 64000):
+        result = subprocess.run(["bash", "-o", "pipefail", "-c", "cat | " + compose_check],
+                                text=True, capture_output=True, input=line + "\n" + suffix, timeout=10)
+        assert not result.stdout and not result.stderr
+        assert result.returncode == (0 if valid else 1), result.returncode
+assert compose_check == link_check
 assert "standalone-provenance" in jobs["publish-release"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["standalone-provenance"]
 assert "trstctl-standalone.intoto.jsonl" in jobs["publish-release"]
@@ -372,6 +386,16 @@ assert 'python3 scripts/release/check-public-downloads.py "$GITHUB_REPOSITORY" "
 assert 'set -euo pipefail' in public
 assert 'manifest="$RUNNER_TEMP/release-assets.json"' in jobs["publish-release"]
 subprocess.run(["python3", str(repo / "scripts/release/check-public-downloads_selftest.py")], check=True)
+
+# Both public installers must issue a first certificate and support a
+# second login on a native Linux runner. Retry the
+# checks against the same published tag even if only this last step failed.
+browser_step = '      - name: Verify public installers through first issuance and returning sign-in'
+assert publication.index(browser_step) > publication.index('python3 scripts/release/check-public-downloads.py')
+installer_check = publication.split(browser_step, 1)[1].split('      - name:', 1)[0]
+assert 'python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"' in installer_check
+assert all(term not in installer_check for term in ('continue-on-error', 'TRSTCTL_RELEASE_DIR', 'GH_TOKEN', 'if:'))
+subprocess.run(["python3", "-I", str(repo / "scripts/release/check-public-installers_selftest.py")], check=True)
 command = dedent(publish.split("        run: |\n", 1)[1])
 with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)

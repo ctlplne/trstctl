@@ -208,8 +208,19 @@ that version.
 4. After publication the same job downloads every file without signing in,
    compares each download with that inventory, checks all four README archive
    links and pulls the three images named by the public Compose file using
-   an empty registry profile. A failure here means the release is already
-   public. Hold invitations until the public check passes.
+   an empty registry profile.
+5. The same Linux runner fetches the installer at the commit shown in the
+   release notes and compares it with the tagged source. It runs the public
+   `--start` and `--compose` commands in separate empty home directories.
+   For each installation, WebKit claims the first administrator, issues a
+   certificate for a new key, verifies its chain, imports another certificate
+   and signs back in to retrieve the inventory. The browser trusts the
+   installation's own HTTPS certificate. The setup link stays private.
+   Each test removes its own installation.
+
+A failure in step 4 or 5 means the release is already public. Hold invitations
+until these checks pass. The browser result verifies the documented actions.
+Record a first-time operator's unaided experience separately.
 
 Images are signed before they are tagged. The `image` and `hsm-signer-image`
 jobs push a per-commit `candidate-<commit>` tag, sign the digest and attest its
