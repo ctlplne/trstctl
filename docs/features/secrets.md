@@ -3373,6 +3373,12 @@ the recovery sweep resumes that tenant's approval work when service returns.
 
 ### In the console
 
+The native store lists visible names in database name order. Use **Load next metadata page**
+to continue beyond the first 20. API clients can pass the `next_cursor` from
+`GET /api/v1/secrets/store` as `cursor` until the response returns an empty
+cursor. Visibility is checked again on every page. Start from the first page to
+see a newly added name that sorts before your current position.
+
 The console renders the native store at `/secrets` and separate task-focused workspaces
 for machine access, one-time sharing, engines, scanning, and delivery. Transit lives in
 the **Encryption and signing** task at `/secrets/engines`; the exact console/API

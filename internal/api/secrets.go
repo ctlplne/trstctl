@@ -5,6 +5,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/auditsink"
@@ -1816,16 +1818,44 @@ func (a *API) listSecrets(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	recs, err := a.secrets.be.Store.ListSecretNamesUnder(r.Context(), tenantID, nil, hidden, limit)
+	var after string
+	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		var valid bool
+		after, valid = secretInventoryPosition(cursor)
+		if !valid {
+			a.writeError(w, errStatus(http.StatusBadRequest, "invalid secret inventory cursor"))
+			return
+		}
+	}
+	recs, err := a.secrets.be.Store.ListSecretNamesAfter(r.Context(), tenantID, after, hidden, limit+1)
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	var next string
+	if len(recs) > limit {
+		recs = recs[:limit]
+		next = encodeCursor("inventory:" + recs[limit-1].Name)
 	}
 	items := make([]secretMetaResponse, 0, len(recs))
 	for _, rec := range recs {
 		items = append(items, toSecretMeta(rec))
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
+	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+}
+
+// A position contains just the visible name, including significant spaces.
+// Tenant and workspace membership are always read from the current request.
+func secretInventoryPosition(cursor string) (string, bool) {
+	if len(cursor) > 8192 {
+		return "", false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
+	if err != nil || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 || base64.RawURLEncoding.EncodeToString(raw) != cursor {
+		return "", false
+	}
+	name, ok := strings.CutPrefix(string(raw), "inventory:")
+	return name, ok && name != ""
 }
 
 func toSecretRotationResponse(rep rotation.Report) secretRotationResponse {
