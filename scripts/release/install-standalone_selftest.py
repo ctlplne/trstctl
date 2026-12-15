@@ -182,7 +182,9 @@ esac
     docker.write_text("""#!/usr/bin/env bash
 set -eu
 case "$*" in
-  'compose version'|'info') exit 0 ;;
+  'info') [[ ! -f "$ASSETS/engine-off" ]] ;;
+  'compose version') [[ ! -f "$ASSETS/no-plugin" ]] ;;
+  'compose up --help') [[ ! -f "$ASSETS/no-plugin" ]] && echo '  --wait-timeout int' ;;
   'compose --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300')
     [[ "$(cat compose.yaml)" == "fixture manifest" && -s .env && -z "${TRSTCTL_EVAL_DB_PASSWORD:-}" ]]
     [[ ! -f "$ASSETS/interrupt" ]] || exit 1
@@ -191,6 +193,23 @@ case "$*" in
 esac
 """)
     docker.chmod(0o700)
+    # A fresh Docker configuration can find the engine while the Compose
+    # command is only available as a separate executable on PATH.
+    standalone = tools / "docker-compose"
+    standalone.write_text("""#!/usr/bin/env bash
+set -eu
+echo called >> "$ASSETS/standalone-calls"
+case "$*" in
+  'version') exit 0 ;;
+  'up --help')
+    if [[ -f "$ASSETS/old-compose" ]]; then echo '--detach'; else echo '--wait-timeout int'; fi ;;
+  '--env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300')
+    [[ "$(cat compose.yaml)" == "fixture manifest" && -s .env && -z "${TRSTCTL_EVAL_DB_PASSWORD:-}" ]]
+    echo started >> "$ASSETS/standalone-starts" ;;
+  *) exit 1 ;;
+esac
+""")
+    standalone.chmod(0o700)
     stack = root / "compose"
     manifest = files / "trstctl-compose.yaml"
     proof = files / "trstctl-container-and-manifest.intoto.jsonl"
@@ -239,4 +258,22 @@ esac
     install(new, "--compose")
     assert settings.read_bytes() == saved_settings
     assert (files / "starts").read_text().splitlines() == ["started"] * 4
+    assert not (files / "standalone-calls").exists()
+    assert "docker compose exec -T" in resumed
+
+    (files / "no-plugin").touch()
+    direct = install("--compose", new)
+    assert "docker-compose exec -T trstctl /usr/local/bin/trstctl setup-link" in direct
+    assert "Only if setup is unfinished" in direct
+    assert settings.read_bytes() == saved_settings
+    assert (files / "standalone-starts").read_text().splitlines() == ["started"]
+    assert (files / "starts").read_text().splitlines() == ["started"] * 4
+
+    for blocker, hint in (("old-compose", "--wait-timeout"), ("engine-off", "Docker Engine")):
+        (files / blocker).touch()
+        result = subprocess.run(["bash", installer, new, "--compose"], env=env, capture_output=True, text=True)
+        assert result.returncode != 0 and hint in result.stderr, (blocker, result.stderr)
+        assert (files / "standalone-starts").read_text().splitlines() == ["started"]
+        assert settings.read_bytes() == saved_settings
+        (files / blocker).unlink()
 print("Verified argument binding, repeat installs, interrupted upgrades, activation and Compose recovery")

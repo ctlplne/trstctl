@@ -66,9 +66,26 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+compose_supported() {
+  local help
+  "$@" version >/dev/null 2>&1 || return 1
+  help="$("$@" up --help 2>/dev/null)" || return 1
+  [[ "$help" == *--wait-timeout* ]]
+}
+
 if [[ "$mode" == compose ]]; then
-  command -v docker >/dev/null && docker compose version >/dev/null && docker info >/dev/null ||
-    fail "Start Docker Engine or Docker Desktop with the Compose plugin, then run the installer again."
+  command -v docker >/dev/null || fail "Install the Docker CLI and Docker Compose."
+  docker info >/dev/null 2>&1 || fail "Check access to Docker Engine or start Docker Desktop, then run the installer again."
+  # Docker Desktop may expose its CLI on PATH without registering the
+  # plugin in a new user profile. Both forms must support the same wait.
+  if compose_supported docker compose; then
+    compose=(docker compose)
+  elif command -v docker-compose >/dev/null && compose_supported docker-compose; then
+    compose=(docker-compose)
+  else
+    fail "Install or update Docker Compose. The installer needs docker compose or docker-compose with the --wait-timeout option."
+  fi
   command -v openssl >/dev/null || fail "Install OpenSSL to generate the evaluation database password."
 fi
 case "$(uname -s)/$(uname -m)" in
@@ -217,7 +234,7 @@ if [[ "$mode" == compose ]]; then
   (
     cd "$stack"
     unset COMPOSE_PROJECT_NAME TRSTCTL_EVAL_DB_PASSWORD
-    docker compose --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300
+    "${compose[@]}" --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300
   )
   # Existing settings survive an interrupted pull as well as a completed
   # installation. Only the operator knows whether setup finished.
@@ -228,7 +245,7 @@ if [[ "$mode" == compose ]]; then
     printf 'Open https://localhost:8443 and sign in with your existing account.\n'
     printf 'Only if setup is unfinished, run this command in a private terminal and open the one-time link it prints.\n'
   fi
-  printf '  cd %q && docker compose exec -T trstctl /usr/local/bin/trstctl setup-link\n' "$stack"
+  printf '  cd %q && %s exec -T trstctl /usr/local/bin/trstctl setup-link\n' "$stack" "${compose[*]}"
   exit 0
 fi
 printf 'Verifying the signed build record, release tag and file checksums\n'
