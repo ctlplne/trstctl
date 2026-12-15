@@ -31,12 +31,17 @@ forms must support `up --wait-timeout`. If the installer prints a command with
 To select the latest published release automatically, run this command.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/8c09d703e16a059158cd3e5fb274a17728705a17/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/3fcef860d2be855f644c0624f5418414c86e0989/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
 
 To start a specific published release, replace the final `--compose` with
 `--compose v0.7.4` or `v0.7.4 --compose`. Use the tag you want to install.
 Replace the final `--compose` with `--help` to see the options before installing.
+
+If Docker reports `EOF` while reading a registry token or image manifest, the
+installer in the command above retries after two seconds, then five seconds.
+It reuses the same signed file and database settings. If access is denied or
+a certificate check fails, resolve the registry or TLS error before retrying.
 
 If you already claimed the administrator account, sign in at https://localhost:8443.
 If an earlier run stopped during startup, repeat the same command. It reuses your
@@ -91,7 +96,7 @@ The release workflow packages four executables together so the control plane can
 **Install and start the latest published bundle** under your own account. The installer uses Bash, curl, tar and the system SHA-256 utility. It obtains the pinned verifier automatically.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/8c09d703e16a059158cd3e5fb274a17728705a17/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/3fcef860d2be855f644c0624f5418414c86e0989/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
 To choose a published version, replace the final `--start` with `--start v0.7.4`
