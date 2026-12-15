@@ -1,1 +1,0 @@
-import{E as n,k as r}from"./index-DCDIZ79h.js";function a(a){const{error:e}=n(),o=r(a);return e||o.checking?{...o,state:"unknown",runnable:!1,unavailable:null,operation:null}:o}export{a as t};

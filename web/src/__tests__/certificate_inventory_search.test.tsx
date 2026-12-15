@@ -138,6 +138,72 @@ describe("certificate inventory server search", () => {
     expect(screen.queryByText("CN=slow-search")).not.toBeInTheDocument();
     expect(within(screen.getByLabelText("Inventoried certificates")).getByRole("searchbox", { name: /Search/ })).toHaveValue("fast-search");
   });
+  it("keeps inventory filters out of revocation and restores the operator's search on return", async () => {
+    apiMock.certificatePage.mockImplementation(({ query }: { query?: string }) => Promise.resolve(page(query || "issued")));
+    mount();
+    await screen.findByText("CN=issued");
+    fireEvent.change(search(), { target: { value: "imported" } });
+    await screen.findByText("CN=imported");
+    fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
+    const select = await screen.findByRole("combobox", { name: "Managed certificate" });
+    expect(await within(select).findByRole("option", { name: /CN=issued/ })).toHaveValue("certificate:issued");
+    expect(select).toHaveValue("");
+    fireEvent.click(screen.getByRole("tab", { name: "Inventory" }));
+    expect(search()).toHaveValue("imported");
+    expect(await screen.findByText("CN=imported")).toBeVisible();
+    expect(screen.queryByText("CN=issued")).not.toBeInTheDocument();
+  });
+
+  it("searches exact certificate records across pages and clears the prior selection before the new read", async () => {
+    apiMock.certificatePage.mockImplementation(({ query, cursor }: { query?: string; cursor?: string }) =>
+      Promise.resolve(cursor ? page("later") : query ? page("first", "more") : page("issued")),
+    );
+    mount();
+    await screen.findByText("CN=issued");
+    fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
+    const center = within(await screen.findByRole("region", { name: "Revocation center" }));
+    const select = center.getByRole("combobox", { name: "Managed certificate" });
+    fireEvent.change(select, { target: { value: "certificate:issued" } });
+    expect(select).toHaveValue("certificate:issued");
+    fireEvent.change(center.getByRole("searchbox", { name: "Search certificates" }), { target: { value: "payments" } });
+    expect(select).toHaveValue("");
+    expect(within(select).queryByRole("option", { name: /CN=issued/ })).not.toBeInTheDocument();
+    expect(center.getByRole("button", { name: "Review exact plan" })).toBeDisabled();
+    fireEvent.click(await center.findByRole("button", { name: "Load next page" }));
+    expect(await within(select).findByRole("option", { name: /CN=later/ })).toHaveValue("certificate:later");
+    expect(within(select).getByRole("option", { name: /CN=first/ })).toHaveValue("certificate:first");
+    expect(apiMock.certificatePage).toHaveBeenCalledWith(expect.objectContaining({ query: "payments", cursor: "more" }));
+    expect(select).toHaveValue("");
+  });
+
+  it("never substitutes a lifecycle identity for an empty or failed exact record search", async () => {
+    apiMock.identities.mockResolvedValue([{ id: "existing", kind: "x509_certificate", name: "payments", status: "issued" }]);
+    apiMock.certificatePage.mockImplementation(async ({ query }: { query?: string }) => {
+      if (query === "broken") throw new Error("Inventory unavailable");
+      return query ? { items: [] } : page("issued");
+    });
+    mount();
+    await screen.findByText("CN=issued");
+    fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
+    const center = within(await screen.findByRole("region", { name: "Revocation center" }));
+    const select = center.getByRole("combobox", { name: "Managed certificate" });
+    const input = center.getByRole("searchbox", { name: "Search certificates" });
+    expect(await within(select).findByRole("option", { name: /payments/ })).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "existing" } });
+    fireEvent.change(input, { target: { value: "payments" } });
+    expect(await center.findByText("No certificate records match this search.")).toBeVisible();
+    expect(within(select).queryByRole("option", { name: /payments/ })).not.toBeInTheDocument();
+    expect(select).toHaveValue("");
+    fireEvent.change(input, { target: { value: "broken" } });
+    await screen.findByText("Could not load certificates");
+    expect(center.queryByText("No certificate records match this search.")).not.toBeInTheDocument();
+    expect(center.getByRole("button", { name: "Review exact plan" })).toBeDisabled();
+    fireEvent.change(input, { target: { value: "" } });
+    expect(await within(select).findByRole("option", { name: /payments/ })).toBeInTheDocument();
+    expect(await within(select).findByRole("option", { name: /CN=issued/ })).toBeInTheDocument();
+    expect(select).toHaveValue("");
+  });
+
   it("clears hidden bulk selections when the search changes", async () => {
     apiMock.certificatePage.mockImplementation(({ query }: { query?: string }) => Promise.resolve(page(query || "initial")));
     mount();

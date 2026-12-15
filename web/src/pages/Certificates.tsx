@@ -558,7 +558,17 @@ function CertificateWorkspace() {
   const environmentFilter = searchParams.get("environment") ?? "all";
   const [limit, setLimit] = useState(20);
   const expiryBounds = useMemo(() => expiryWindow(expiry), [expiry]);
-  const inventory = useCertificateInventory([user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")], query, limit, expiryBounds);
+  // The revocation picker must not silently inherit an inventory search or date
+  // range. A detail link always starts with its explicitly addressed record.
+  const [recordQuery, setRecordQuery] = useState("");
+  const pickingRecord = tab === "crlct" && !searchParams.get("certificate_id") && !searchParams.get("identity_id");
+  const activeQuery = tab === "crlct" ? (pickingRecord ? recordQuery : "") : query;
+  const inventory = useCertificateInventory(
+    [user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
+    activeQuery,
+    limit,
+    tab === "crlct" ? {} : expiryBounds,
+  );
   const { certificates, loading, loadingMore, hasNextPage, loadNextPage } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
   const [detailID, setDetailID] = useState<string | null>(null);
@@ -1093,7 +1103,7 @@ function CertificateWorkspace() {
       {error?.kind === "permission" && <PermissionDeniedState>{error.message}</PermissionDeniedState>}
       {error?.kind === "error" && <ErrorState title={translateNow("source.could.not.load.certificates.21ae8e6e19")}>{error.message}</ErrorState>}
 
-      {!loading && certificates.length === 0 && !query.trim() && !error && (
+      {!loading && certificates.length === 0 && !activeQuery.trim() && !error && (
         <EmptyState
           icon={<FilePlus2 className="h-5 w-5" aria-hidden="true" />}
           title={translateNow("source.no.certificates.yet.f1e2ab559a")}
@@ -1128,6 +1138,18 @@ function CertificateWorkspace() {
             <div {...tabPanelProps("certs", "crlct")} className="grid gap-4">
               <RevocationCenter
                 certificates={certificates}
+                recordSearch={
+                  pickingRecord
+                    ? {
+                        query: recordQuery,
+                        onChange: setRecordQuery,
+                        loading,
+                        failed: Boolean(error),
+                        loadingMore,
+                        loadMore: hasNextPage ? loadNextPage : undefined,
+                      }
+                    : undefined
+                }
                 targetCertificateID={searchParams.get("certificate_id") ?? undefined}
                 targetIdentityID={searchParams.get("identity_id") ?? undefined}
                 identities={identities}

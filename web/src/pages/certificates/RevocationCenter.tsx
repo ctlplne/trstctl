@@ -64,6 +64,14 @@ type RevocationTarget =
 
 export interface RevocationCenterProps {
   certificates?: Certificate[];
+  recordSearch?: {
+    query: string;
+    onChange: (value: string) => void;
+    loading: boolean;
+    failed: boolean;
+    loadingMore: boolean;
+    loadMore?: () => void;
+  };
   distributions: CRLDistribution[];
   health: RevocationHealth | null;
   identities: Identity[];
@@ -105,6 +113,7 @@ async function readImpact(nodeID: string, t: (key: MessageKey, values?: Record<s
 
 export function RevocationCenter({
   certificates = [],
+  recordSearch,
   distributions,
   health,
   identities,
@@ -171,12 +180,15 @@ export function RevocationCenter({
     };
   }, [linkedFailedCopy, linkedMismatchCopy, targetCertificateID]);
 
+  const searchingRecords = Boolean(recordSearch?.query.trim());
   const eligibleIdentities = useMemo(
     () =>
-      identities
-        .filter((identity) => identity.kind === "x509_certificate" && revocableIdentityStates.has(identity.status))
-        .sort((left, right) => left.name.localeCompare(right.name)),
-    [identities],
+      searchingRecords
+        ? []
+        : identities
+            .filter((identity) => identity.kind === "x509_certificate" && revocableIdentityStates.has(identity.status))
+            .sort((left, right) => left.name.localeCompare(right.name)),
+    [identities, searchingRecords],
   );
   const certificateRecords = useMemo(() => {
     const records = new Map(certificates.map((certificate) => [certificate.id, certificate]));
@@ -433,6 +445,24 @@ export function RevocationCenter({
       >
         {step === 0 && (
           <div className="grid max-w-2xl gap-4">
+            {recordSearch && (
+              <Field label={t("certificates.inventory.search")} description={t("certificates.revocation.searchHelp")} controlId="revocation-center-search">
+                {(control) => (
+                  <Input
+                    {...control}
+                    type="search"
+                    value={recordSearch.query}
+                    disabled={reviewLoading}
+                    onChange={(event) => {
+                      setTargetKey("");
+                      setHostTargetID("");
+                      invalidateReview();
+                      recordSearch.onChange(event.target.value);
+                    }}
+                  />
+                )}
+              </Field>
+            )}
             <Field label={t("certificates.revocation.identityLabel")} controlId="revocation-center-identity">
               {(control) => (
                 <Select
@@ -470,6 +500,11 @@ export function RevocationCenter({
                 </Select>
               )}
             </Field>
+            {recordSearch?.loadMore && (
+              <Button type="button" variant="outline" loading={recordSearch.loadingMore} disabled={reviewLoading} onClick={recordSearch.loadMore}>
+                {t("source.load.next.page.d31b4bf690")}
+              </Button>
+            )}
             {selected?.kind === "identity" && reason === "keyCompromise" ? (
               <Field
                 label={t("certificates.revocation.compromiseTarget")}
@@ -517,8 +552,11 @@ export function RevocationCenter({
                 </Select>
               )}
             </Field>
-            {!linkedLoading && targets.length === 0 && !linkedError ? (
-              <p className="rounded-control border border-border bg-muted/30 p-3 text-sm text-muted-foreground">{t("certificates.revocation.empty")}</p>
+            {recordSearch?.loading && <p role="status">{t("source.loading.certificates.3ed54a94d8")}</p>}
+            {!linkedLoading && !recordSearch?.loading && !recordSearch?.failed && targets.length === 0 && !linkedError ? (
+              <p role={searchingRecords ? "status" : undefined} className="rounded-control border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+                {t(searchingRecords ? "certificates.revocation.noMatches" : "certificates.revocation.empty")}
+              </p>
             ) : null}
             {selected?.kind === "certificate" && selected.certificate.status === "revoked" ? (
               <p className="rounded-control border border-border bg-muted/30 p-3 text-sm text-muted-foreground">

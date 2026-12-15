@@ -1155,6 +1155,17 @@ list and detail responses expose `terminal_pending` and the accepted
 `terminal_target_state`. The console labels these pending states so an operator
 can distinguish accepted authority removal from completed projection.
 
+To revoke a specific serial, open its inventory row and choose **Review revocation**.
+You can also open **Revocation & CT** directly. Its **Search certificates** box
+searches certificate records separately from the inventory filters. Use the
+fingerprint to distinguish renewals with the same name. **Load next page**
+shows more matches. Changing the search clears the selection. Check the
+record ID and fingerprint in the preview before confirming.
+
+Clear the search to see lifecycle identities. Choose the managed identity for
+a key-compromise response that must also contain a host. Revoking a single
+certificate record alone does not stop a listener.
+
 For one managed certificate, **Certificates → Revocation & CT → Revocation center** is the
 safe operator path. It is a three-step journey: choose the X.509 identity and factual
 RFC 5280 reason; fetch an effect-free server preview; then type the exact credential

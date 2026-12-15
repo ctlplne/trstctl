@@ -14152,6 +14152,14 @@ export const messages = {
     defaultMessage: "Type the exact credential label shown below, submit once, then follow the immutable audit and propagation evidence.",
     description: "Third revocation-center step description.",
   },
+  "certificates.revocation.searchHelp": {
+    defaultMessage: "Search by subject, issuer, serial number or fingerprint to choose one certificate. Clear the search to include lifecycle identities.",
+    description: "How to find one certificate for revocation and return to the identity list.",
+  },
+  "certificates.revocation.noMatches": {
+    defaultMessage: "No certificate records match this search.",
+    description: "An exact record search succeeded with no results in the revocation picker.",
+  },
   "certificates.revocation.identityLabel": { defaultMessage: "Managed certificate", description: "Managed X.509 identity selector label." },
   "certificates.revocation.identityPlaceholder": {
     defaultMessage: "Choose a revocable certificate…",
