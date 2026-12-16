@@ -41964,9 +41964,27 @@ export const messages = {
   "identities.application.next.noneScheduled": { defaultMessage: "Nothing scheduled", description: "Application view of one certificate in identity detail." },
   "identities.application.latestRun": { defaultMessage: "Latest run: {status}", description: "Application view of one certificate in identity detail." },
   "identities.application.blockers": { defaultMessage: "Failed prerequisites", description: "Application view of one certificate in identity detail." },
-  "identities.application.approvals": { defaultMessage: "Approvals", description: "Application view of one certificate in identity detail." },
+  "identities.application.requestDecision": {
+    defaultMessage: "Original certificate request",
+    description: "Approval of the request that created this identity.",
+  },
+  "identities.application.decisionRestricted": {
+    defaultMessage: "Certificate read access is required to see the original approval.",
+    description: "The reader lacks certs:read.",
+  },
+  "identities.application.decisionUnverified": {
+    defaultMessage: "The original approval could not be verified.",
+    description: "The linked request is unavailable or its evidence does not match.",
+  },
+  "identities.application.approvedBy": { defaultMessage: "Approved by {actor} on {at}", description: "Who approved this certificate request and when." },
+  "identities.application.soloApproval": {
+    defaultMessage: "Single-operator approval by {actor} on {at}",
+    description: "The requester approved their own request under single-operator policy.",
+  },
+  "identities.application.requestedBy": { defaultMessage: "Requested by {requester}", description: "The original certificate applicant." },
+  "identities.application.approvals": { defaultMessage: "Operation approvals", description: "Application view of one certificate in identity detail." },
   "identities.application.noApprovals": {
-    defaultMessage: "No approvals were asked for.",
+    defaultMessage: "No operation approvals are visible here.",
     description: "Application view of one certificate in identity detail.",
   },
   "identities.application.approval": { defaultMessage: "{action}, asked {at}", description: "Application view of one certificate in identity detail." },
@@ -42102,6 +42120,15 @@ export const messages = {
   "identities.application.action.recover": { defaultMessage: "Recover", description: "Application view of one certificate in identity detail." },
   "identities.application.action.revoke": { defaultMessage: "Revoke", description: "Application view of one certificate in identity detail." },
   "identities.application.action.retire": { defaultMessage: "Retire", description: "Application view of one certificate in identity detail." },
+  "identities.application.revokeUnconfirmed": {
+    defaultMessage:
+      "Revoking this identity stops future local issuance and cannot be undone. A signing request may already have reached the issuer. Confirm revocation of any signed certificate with its issuer and check that clients reject it.",
+    description: "Distinguish canceling queued work from confirmed revocation at the CA.",
+  },
+  "identities.application.recoverUnconfirmed": {
+    defaultMessage: "Check the original signing result before attempting recovery. Renewal recovery applies only after issuance.",
+    description: "An accepted signing command has no confirmed certificate yet.",
+  },
   "identities.application.actionAvailable": { defaultMessage: "Available now", description: "Application view of one certificate in identity detail." },
   "identities.application.reuse": {
     defaultMessage: "Use these defaults for another certificate",

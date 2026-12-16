@@ -212,6 +212,20 @@ describe("lifecycle actions from the UI", () => {
     expect(within(drawer).queryByText("No issuer bound")).not.toBeInTheDocument();
   });
 
+  it("distinguishes revoking the identity from confirming a missing issuer result", async () => {
+    const identity = { id: "missing-signature", name: "pending.example", kind: "x509_certificate", owner_id: "own-1", status: "issuance_failed" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    const user = userEvent.setup();
+    renderIdentities("/identities?identity=missing-signature");
+    const drawer = await screen.findByRole("dialog", { name: "Identity detail" });
+    await user.click(await within(drawer).findByRole("button", { name: "Revoke" }));
+    const review = await screen.findByRole("alertdialog", { name: /^Review Revoke for pending.example$/ });
+    expect(within(review).getByText(/Confirm revocation of any signed certificate with its issuer/)).toBeVisible();
+    expect(within(review).getByText(/cannot be undone/)).toBeVisible();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
   it("explains that retirement preserves history and does not revoke a certificate", async () => {
     const identity = { id: "retire-exact", name: "retirement.example", kind: "x509_certificate", owner_id: "own-1", status: "revoked" };
     apiMock.identities.mockResolvedValue([identity]);

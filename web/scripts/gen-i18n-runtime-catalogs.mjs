@@ -80,13 +80,17 @@ const messages = literalEntries(messagesFile, "messages", (initializer, key) => 
 const orderedKeys = [...messages.keys()];
 
 function generateEnglishRuntime() {
+  // Keep the one-byte prefix lengths together. Interleaving them with
+  // suffixes breaks up repeated terms before the browser transfer is compressed.
+  let prefixLengths = "";
   let previous = "";
-  const keys = orderedKeys.map((key) => {
+  const suffixes = orderedKeys.map((key) => {
     let shared = 0;
     while (shared < previous.length && shared < key.length && previous[shared] === key[shared]) shared++;
     if (shared >= 64) throw new Error(`runtime catalog key prefix exceeds one-byte encoding: ${key}`);
     previous = key;
-    return `${String.fromCharCode(35 + shared)}${key.slice(shared)}`;
+    prefixLengths += String.fromCharCode(35 + shared);
+    return key.slice(shared);
   });
   const values = orderedKeys.map((key) => messages.get(key));
   // A single string avoids thousands of quoted array-entry wrappers in the
@@ -103,12 +107,14 @@ function generateEnglishRuntime() {
     "",
     "// Production needs message IDs and values, but not translator descriptions.",
     "// prettier-ignore",
-    `const compressedMessageKeys = ${packed(keys, ["|", "¤", "§", "¶", "⌁", "◊"])};`,
+    `const prefixLengths = ${JSON.stringify(prefixLengths)};`,
+    "// prettier-ignore",
+    `const messageSuffixes = ${packed(suffixes, ["|", "¤", "§", "¶", "⌁", "◊"])};`,
     "export const orderedMessageKeys: string[] = [];",
-    "for (const encoded of compressedMessageKeys) {",
-    "  const shared = encoded.charCodeAt(0) - 35;",
+    "for (let index = 0; index < messageSuffixes.length; index++) {",
+    "  const shared = prefixLengths.charCodeAt(index) - 35;",
     '  const previous = orderedMessageKeys[orderedMessageKeys.length - 1] ?? "";',
-    "  orderedMessageKeys.push(previous.slice(0, shared) + encoded.slice(1));",
+    "  orderedMessageKeys.push(previous.slice(0, shared) + messageSuffixes[index]);",
     "}",
     "",
     "// One value for each ID above. The generator enforces exact ordering.",

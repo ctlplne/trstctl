@@ -902,6 +902,21 @@ carry `issuance_failure_code` while the job is still pending. The identity and
 its exact issuance result expose the same safe category. A recorded public
 certificate takes precedence. See the [Vault checks](../configuration.md#when-vault-signing-stalls).
 
+Open **Machine identities**, select the identity and look under
+**Application view**. For an identity prepared from a certificate request,
+**Original certificate request** shows who asked, who approved, when they
+approved and the request ID. A single-operator approval is labelled. The
+console reads that exact request with `certs:read` and checks the tenant,
+identity and request IDs before displaying the decision. **Operation approvals**
+covers separate lifecycle reviews. An empty list there cannot tell you whether
+the original request was approved.
+
+If a signing reply is missing, first check the selected issuer for a matching
+certificate. Revoking an identity can stop queued work. Verify any signed
+certificate's revocation at the issuing authority and check client enforcement
+before retiring the identity. A local state change alone cannot prove that a
+certificate has stopped working.
+
 For `issuance_failed` or `issuance_unconfirmed`, inspect the original request
 and check the selected issuer before retrying. A missing local result alone
 cannot establish whether the issuer signed a certificate. Follow the matching

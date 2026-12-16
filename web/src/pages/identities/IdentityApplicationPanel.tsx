@@ -1,11 +1,14 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
 import { CredentialChip } from "@/components/CredentialChip";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ErrorState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { vaultSigningGuidance } from "@/lib/vaultSigning";
 import { api, type IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
@@ -78,6 +81,63 @@ const actionCopy = {
   revoke: "identities.application.action.revoke",
   retire: "identities.application.action.retire",
 } as const;
+
+// The issuance request and later lifecycle operations have different readers
+// and different approval histories. Only use the attribute as a lookup key.
+// The exact request endpoint enforces certs:read and its own access policy.
+function OriginalDecision({ identity }: { identity: IdentityApplicationView["identity"] }) {
+  const { t, formatDateTime } = useTranslation();
+  const { user } = useAuth();
+  const requestID = identity.attributes?.issuance_request_id;
+  const allowed = hasPermission(user, "certs:read");
+  const valid = typeof requestID === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(requestID);
+  const decision = useApiQuery(
+    ["identity-issuance-decision", identity.tenant_id, identity.id, valid ? requestID : null, user?.subject],
+    async () => {
+      if (!allowed || !valid) return null;
+      const request = await api.issuanceRequest(requestID);
+      if (
+        request.id !== requestID ||
+        !identity.tenant_id ||
+        request.tenant_id !== identity.tenant_id ||
+        request.identity_id !== identity.id ||
+        (request.status !== "approved" && request.status !== "issued") ||
+        !request.requester?.trim() ||
+        !request.decided_by?.trim() ||
+        !request.decided_at ||
+        !Number.isFinite(Date.parse(request.decided_at))
+      )
+        return null;
+      return { requester: request.requester, actor: request.decided_by, at: request.decided_at, solo: request.sole_operator };
+    },
+    { enabled: allowed && valid, retry: false, gcTime: 0, live: { intervalMs: 30_000 } },
+  );
+  if (requestID == null) return null;
+  const record = decision.data;
+  return (
+    <div className="grid min-w-0 gap-1 wrap-anywhere">
+      <h4 className="font-medium">{t("identities.application.requestDecision")}</h4>
+      {!allowed ? (
+        <p>{t("identities.application.decisionRestricted")}</p>
+      ) : valid && decision.loading ? (
+        <Skeleton className="h-8 w-full" />
+      ) : decision.error || !record || !valid ? (
+        <p>{t("identities.application.decisionUnverified")}</p>
+      ) : (
+        <>
+          <p>
+            {t(record.solo ? "identities.application.soloApproval" : "identities.application.approvedBy", {
+              actor: record.actor,
+              at: formatDateTime(record.at),
+            })}
+          </p>
+          <p>{t("identities.application.requestedBy", { requester: record.requester })}</p>
+          <code className="text-xs">{requestID}</code>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** One certificate's application view (A244): owner, profile, exact CA,
  * destination, what was seen at the endpoint and from where, approvals, the
@@ -163,6 +223,7 @@ function useMore<T extends { id: string }>(
 function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicationView; formatDateTime: (value?: string) => string }) {
   const { t } = useTranslation();
   const { owner, profile, issuer, certificate, destination, served, renewal } = view;
+  const unresolved = unresolvedIssuance(view.identity.status);
   const approvals = useMore(view.approvals, view.approvals_next_cursor, (cursor) => api.identityApplicationApprovals(view.identity.id, cursor));
   const alerts = useMore(view.alerts, view.alerts_next_cursor, (cursor) => api.identityApplicationAlerts(view.identity.id, cursor));
   const reuse = endpointBindingDefaultsHref(view.defaults);
@@ -279,12 +340,13 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
             {view.review_plan.map((step) => (
               <li key={step.action}>
                 {planStep(step, t)}
-                <PlanStepPreview preview={step.preview} t={t} />
+                <PlanStepPreview preview={step.preview} t={t} pendingIdentity={unresolved ? view.identity.name : undefined} />
               </li>
             ))}
           </ol>
         )}
       </div>
+      <OriginalDecision identity={view.identity} />
       <div>
         <h4 className="font-medium">{t("identities.application.approvals")}</h4>
         {approvals.items.length === 0 ? (
@@ -328,7 +390,15 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           {view.actions.map((action) => (
             <li key={action.action}>
               <span className="font-medium">{t(actionCopy[action.action])}</span>:{" "}
-              <span className="text-muted-foreground">{action.available ? t("identities.application.actionAvailable") : action.reason}</span>
+              <span className="text-muted-foreground">
+                {unresolved && action.action === "revoke" && action.available
+                  ? t("identities.application.revokeUnconfirmed")
+                  : unresolved && action.action === "recover" && !action.available
+                    ? t("identities.application.recoverUnconfirmed")
+                    : action.available
+                      ? t("identities.application.actionAvailable")
+                      : action.reason}
+              </span>
             </li>
           ))}
         </ul>
@@ -361,13 +431,23 @@ function planStep(step: IdentityApplicationView["review_plan"][number], t: Retur
 /** What the effect-free transition preview says about one plan step (A244-L2):
  * whether it was previewed now, what refuses it or which earlier step it waits
  * on, and what execution checks and how to confirm it. */
-function PlanStepPreview({ preview, t }: { preview: IdentityApplicationView["review_plan"][number]["preview"]; t: ReturnType<typeof useTranslation>["t"] }) {
+function PlanStepPreview({
+  preview,
+  t,
+  pendingIdentity,
+}: {
+  pendingIdentity?: string;
+  preview: IdentityApplicationView["review_plan"][number]["preview"];
+  t: ReturnType<typeof useTranslation>["t"];
+}) {
   return (
     <>
       <span className="block text-xs text-muted-foreground">
-        {preview.from && preview.to
-          ? t(previewStateCopy[preview.state], { from: preview.from, to: preview.to })
-          : t("identities.application.plan.state.reading")}
+        {pendingIdentity && preview.state === "accepted" && preview.to === "issued"
+          ? t("identities.issuance.accepted", { name: pendingIdentity })
+          : preview.from && preview.to
+            ? t(previewStateCopy[preview.state], { from: preview.from, to: preview.to })
+            : t("identities.application.plan.state.reading")}
       </span>
       {!preview.ready && (
         <span className="block text-xs text-destructive">

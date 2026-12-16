@@ -10,10 +10,21 @@ import { ApplicationBackends } from "@/pages/identities/ApplicationBackends";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
 import { api } from "@/lib/api";
 
+const { requestRead, auth } = vi.hoisted(() => ({ requestRead: vi.fn(), auth: { user: { subject: "operator", permissions: ["certs:read"] } } }));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => auth }));
 const { read, approvalsPage, alertsPage } = vi.hoisted(() => ({ read: vi.fn(), approvalsPage: vi.fn(), alertsPage: vi.fn() }));
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
-  return { ...actual, api: { ...actual.api, identityApplication: read, identityApplicationApprovals: approvalsPage, identityApplicationAlerts: alertsPage } };
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      identityApplication: read,
+      issuanceRequest: requestRead,
+      identityApplicationApprovals: approvalsPage,
+      identityApplicationAlerts: alertsPage,
+    },
+  };
 });
 
 type StepPreview = IdentityApplicationView["review_plan"][number]["preview"];
@@ -89,6 +100,8 @@ describe("certificate application view (A244)", () => {
   beforeEach(() => {
     cleanup();
     read.mockReset();
+    requestRead.mockReset();
+    auth.user.permissions = ["certs:read"];
     approvalsPage.mockReset();
     alertsPage.mockReset();
   });
@@ -110,6 +123,110 @@ describe("certificate application view (A244)", () => {
     expect(screen.getByText(detail, { exact: false })).toBeVisible();
     if (status === "issuance_failed") expect(screen.getByText("issuance_attempts_exhausted")).toBeVisible();
     expect(screen.queryByText("Issued")).toBeNull();
+  });
+
+  it.each(["issuing", "issuance_failed", "issuance_unconfirmed"] as const)("separates request acceptance from a certificate in %s", async (status) => {
+    const view = fixture();
+    view.identity.status = status;
+    view.inventory_state = status;
+    view.certificate = undefined;
+    view.served = undefined;
+    view.review_plan = [{ action: "issue", subject: "external:orders", preview: stepPreview({ state: "accepted", from: "requested", to: "issued" }) }];
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText(/Request accepted for orders.example.test/)).toBeVisible();
+    expect(screen.queryByText(/the identity is issued/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Confirm revocation of any signed certificate with its issuer/)).toBeVisible();
+    expect(screen.getByText(/Check the original signing result before attempting recovery/)).toBeVisible();
+    expect(screen.queryByText(/nothing to recover/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps the normal action state after the certificate has been verified", async () => {
+    read.mockResolvedValue(fixture());
+    show();
+    expect(await screen.findByText(/nothing to recover: renewal has not failed/)).toBeVisible();
+    expect(screen.getByText("Available now")).toBeVisible();
+    expect(screen.queryByText(/Confirm revocation of any signed certificate/)).not.toBeInTheDocument();
+  });
+
+  describe("linked decision", () => {
+    const id = "885c7e69-597d-4b94-99b6-6b121ecb85c2";
+    const approved = {
+      id,
+      tenant_id: "t1",
+      identity_id: "app-1",
+      requester: "applicant@example.test",
+      decided_by: "reviewer@example.test",
+      decided_at: "2030-01-01T10:00:00Z",
+      status: "approved",
+      justification: "sensitive intake details",
+    };
+    beforeEach(() => {
+      const view = fixture();
+      view.identity.attributes = { issuance_request_id: id, decided_by: "untrusted@example.test" };
+      view.identity.status = "issuance_failed";
+      view.inventory_state = "issuance_failed";
+      view.identity.issuance_failure_code = "external_ca_vault_access_denied";
+      view.certificate = undefined;
+      view.served = undefined;
+      read.mockResolvedValue(view);
+    });
+
+    it("shows the approving person next to a failed signature, independently of operation reviews", async () => {
+      requestRead.mockResolvedValue(approved);
+      show();
+      expect(await screen.findByText(/Approved by reviewer@example.test/)).toBeVisible();
+      expect(requestRead).toHaveBeenCalledWith(id);
+      expect(screen.getByText(id)).toBeVisible();
+      expect(screen.getByText(/applicant@example.test/)).toBeVisible();
+      expect(screen.getByText(/Vault denied access/)).toBeVisible();
+      expect(screen.getByText("No operation approvals are visible here.")).toBeVisible();
+      expect(screen.queryByText(/untrusted@example.test|sensitive intake details|No approvals were asked for/)).not.toBeInTheDocument();
+    });
+
+    it("keeps a sole operator decision distinct on an issued request", async () => {
+      const view = fixture();
+      view.identity.attributes = { issuance_request_id: id };
+      read.mockResolvedValue(view);
+      requestRead.mockResolvedValue({ ...approved, status: "issued", sole_operator: true, decided_by: approved.requester });
+      show();
+      expect(await screen.findByText(/Single-operator approval by applicant@example.test/)).toBeVisible();
+    });
+
+    it.each([{ id: "other" }, { tenant_id: "t2" }, { identity_id: "app-2" }, { decided_at: undefined }, { status: "cancelled" }])(
+      "does not borrow a different or incomplete decision %j",
+      async (patch) => {
+        requestRead.mockResolvedValue({ ...approved, ...patch });
+        show();
+        expect(await screen.findByText("The original approval could not be verified.")).toBeVisible();
+        expect(screen.queryByText(/reviewer@example.test|untrusted@example.test/)).not.toBeInTheDocument();
+      },
+    );
+
+    it("keeps the failure visible without requesting restricted evidence", async () => {
+      auth.user.permissions = ["identities:read", "approvals:review"];
+      show();
+      expect(await screen.findByText(/Certificate read access is required/)).toBeVisible();
+      expect(screen.getByText(/Vault denied access/)).toBeVisible();
+      expect(requestRead).not.toHaveBeenCalled();
+    });
+
+    it("keeps the identity visible if access policy refuses the separate request read", async () => {
+      requestRead.mockRejectedValue(new Error("private policy reason"));
+      show();
+      expect(await screen.findByText("The original approval could not be verified.")).toBeVisible();
+      expect(screen.getByText(/Vault denied access/)).toBeVisible();
+      expect(screen.queryByText(/private policy reason|reviewer@example.test/)).not.toBeInTheDocument();
+    });
+
+    it("does not turn a path fragment into an API request", async () => {
+      const view = fixture();
+      view.identity.attributes = { issuance_request_id: ".." };
+      read.mockResolvedValue(view);
+      show();
+      expect(await screen.findByText("The original approval could not be verified.")).toBeVisible();
+      expect(requestRead).not.toHaveBeenCalled();
+    });
   });
 
   it("shows an actionable Vault check without claiming the signing attempt is safe to repeat", async () => {

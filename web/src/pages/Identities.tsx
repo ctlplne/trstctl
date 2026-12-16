@@ -30,6 +30,7 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { IdentityActivityEvidence } from "@/pages/identities/IdentityActivityEvidence";
 import { IdentityCertificateEvidence } from "@/pages/identities/IdentityCertificateEvidence";
+import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
 import { IdentityRevocationReport } from "@/pages/identities/IdentityRevocationReport";
 import { IdentityIssuerEvidence } from "@/pages/identities/IdentityIssuerEvidence";
@@ -77,6 +78,7 @@ type BlastRadiusState = {
 };
 
 type PendingTransition = {
+  status: string;
   id: string;
   name: string;
   to: TransitionTo;
@@ -667,7 +669,7 @@ export function Identities() {
             ? requestedReason
             : "unspecified"
           : requestedReason || (to === "retired" ? "operator requested retirement" : `${to} via UI`);
-      const transition: PendingTransition = { id: identity.id, name: identity.name, to, label, reason: reviewedReason, destructive };
+      const transition: PendingTransition = { status: identity.status, id: identity.id, name: identity.name, to, label, reason: reviewedReason, destructive };
       // LifecycleAutomationPanel can start this review without the identity
       // drawer already being open. The reviewed-action dialog is intentionally
       // owned by that drawer, so bind the exact row before setting `pending`;
@@ -1260,7 +1262,9 @@ export function Identities() {
             </h2>
             <p id="confirm-desc" className={`mt-1 text-sm ${pending.destructive ? "text-destructive" : "text-muted-foreground"}`}>
               {pending.to === "revoked"
-                ? translateNow("identities.lifecycle.revokeReview", { identity: pending.name })
+                ? unresolvedIssuance(pending.status)
+                  ? translateNow("identities.application.revokeUnconfirmed")
+                  : translateNow("identities.lifecycle.revokeReview", { identity: pending.name })
                 : pending.to === "retired"
                   ? translateNow("source.retiring.value1.discards.the.credential.re.7f368527a3", { value1: pending.name })
                   : translateNow("identities.lifecycle.reviewIntro")}
