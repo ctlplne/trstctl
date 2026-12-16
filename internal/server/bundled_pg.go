@@ -213,7 +213,7 @@ func bundledPGSocketDirectory() (string, error) {
 			return "", errors.New("bundled postgres: OS username cannot be represented in the peer map")
 		}
 	}
-	dir, err := os.MkdirTemp("", "trstctl-pg-socket-")
+	dir, err := privateSocketDirectory("trstctl-pg-socket-", ".s.PGSQL.65535")
 	if err != nil {
 		return "", err
 	}
@@ -301,4 +301,36 @@ func bundledPGArchiveIdentity() (embeddedpostgres.ArchiveIdentity, error) {
 		return embeddedpostgres.ArchiveIdentity{}, fmt.Errorf("bundled postgres: no committed provenance pin for %s/%s", runtime.GOOS, arch)
 	}
 	return embeddedpostgres.ArchiveIdentity{OS: runtime.GOOS, Arch: arch, Version: embeddedpostgres.PostgresVersion(bundledPGVersion), SHA256: digest}, nil
+}
+
+// privateSocketDirectory keeps TMPDIR when the complete socket name fits.
+// Leave room for the trailing NUL in sockaddr_un.sun_path on macOS (104
+// bytes) and Linux (108). The caller supplies the longest possible filename.
+// Only transient sockets and their peer configuration use the short parent.
+func privateSocketDirectory(prefix, name string) (string, error) {
+	dir, err := os.MkdirTemp("", prefix)
+	if err != nil {
+		return "", err
+	}
+	limit := 103
+	if runtime.GOOS == "linux" {
+		limit = 107
+	}
+	if runtime.GOOS == "windows" || len(filepath.Join(dir, name)) <= limit {
+		return dir, nil
+	}
+	if err := os.Remove(dir); err != nil {
+		return "", fmt.Errorf("remove unused socket directory: %w", err)
+	}
+	// The random 0700 child must be protected from replacement by other
+	// accounts. Do not use a shared writable parent without the sticky bit.
+	info, err := os.Stat("/tmp")
+	if err != nil || !info.IsDir() || (info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0) {
+		return "", errors.New("temporary path exceeds the Unix socket limit and /tmp is unavailable or unsafe: set TMPDIR to a shorter private directory")
+	}
+	dir, err = os.MkdirTemp("/tmp", prefix)
+	if err != nil {
+		return "", fmt.Errorf("temporary path exceeds the Unix socket limit: set TMPDIR to a shorter private directory: %w", err)
+	}
+	return dir, nil
 }

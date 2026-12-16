@@ -303,6 +303,12 @@ mkdir -m 700 trstctl-eval && cd trstctl-eval && {
 }
 ```
 
+On Linux and macOS, the local signer and bundled database use private
+Unix sockets. If the temporary path is too long for a socket, the server
+creates a random owner-only directory under `/tmp` for that socket. If
+`/tmp` is unavailable, set `TMPDIR` to a short private directory before
+starting. The database files stay in the configured data directory.
+
 **Before you keep important data here**, check the storage modes printed at
 startup. The bundled PostgreSQL and embedded NATS evaluation keeps local state
 across restarts. The production upgrade check, backup and restore commands do

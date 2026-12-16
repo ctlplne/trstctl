@@ -738,7 +738,7 @@ func childSignerSocket(configured string) (string, func(), error) {
 	if configured != "" {
 		return configured, func() {}, nil
 	}
-	dir, err := os.MkdirTemp("", "trstctl-sg-")
+	dir, err := privateSocketDirectory("trstctl-sg-", "signer.sock")
 	if err != nil {
 		return "", nil, fmt.Errorf("create private signer socket directory: %w", err)
 	}
