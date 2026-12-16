@@ -3,6 +3,9 @@ import type { EnrollmentToken } from "@/lib/api";
 export interface AgentInstallPlan {
   command: string;
   blockedReason?: string;
+  /** Available only for a server-issued host grant. The operator must explicitly select it. */
+  hostCommand?: string;
+  enrollmentTLS?: boolean;
 }
 
 interface AgentInstallPlanInput {
@@ -58,13 +61,19 @@ export function buildAgentInstallPlan({
     `--server ${shellArg(server)}`,
     `--server-name ${shellArg(serverName)}`,
     `--name ${shellArg(agentName.trim() || "edge-agent-1")}`,
-    "--ca-bundle ./trstctl-ca.pem",
+    ...(!loopbackHTTP ? ["--enroll-ca-bundle ./trstctl-https-ca.pem"] : []),
+    "--ca-bundle ./trstctl-agent-ca.pem",
     "--inventory-cert-roots /etc/ssl,/etc/pki/tls/certs",
     "--inventory-os-trust-roots /etc/ssl/certs",
     "--inventory-private-key-roots /etc/ssl/private,/etc/ssh",
     ...(roles.includes("network") ? ["--relay-claim"] : []),
   ];
-  return { command: args.join(multiline ? " \\\n  " : " ") };
+  const separator = multiline ? " \\\n  " : " ";
+  const command = args.join(separator);
+  if (!roles.includes("host")) return { command, enrollmentTLS: !loopbackHTTP };
+  if (!roles.includes("network")) args.push("--relay-claim");
+  args.push("--host-exec-profile ./trstctl-host.json");
+  return { command, enrollmentTLS: !loopbackHTTP, hostCommand: args.join(separator) };
 }
 
 function isLoopbackHostname(hostname: string): boolean {

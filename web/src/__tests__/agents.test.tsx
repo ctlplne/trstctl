@@ -768,6 +768,23 @@ describe("agent fleet surface", () => {
     expect(await navigator.clipboard.readText()).toBe(command);
     expect(clipboard).toHaveBeenLastCalledWith(command);
     expect(command).not.toContain("BOOT-TOKEN-XYZ");
+    expect(command).not.toContain("--host-exec-profile");
+    const deploy = screen.getByRole("checkbox", { name: "Deploy certificates on this host" });
+    expect(deploy).not.toBeChecked();
+    await user.click(deploy);
+    expect(screen.queryByText(/copied once/i)).not.toBeInTheDocument();
+    const deployCommand = screen.getByLabelText("Runnable Linux agent command").textContent;
+    expect(deployCommand).toBe(command + " --relay-claim --host-exec-profile ./trstctl-host.json");
+    expect(screen.getByText(/connector.deploy/)).toHaveTextContent("endpoint.renew");
+    const profile = JSON.parse(screen.getByLabelText("NGINX host profile").textContent ?? "");
+    expect(profile.allowed_roots).toEqual(["/etc/nginx/tls"]);
+    expect(profile.actions).toEqual([{ logical_name: "nginx", command: "/usr/sbin/nginx", pass_args: true, timeout_seconds: 15 }]);
+    await user.click(screen.getByRole("button", { name: "Copy command" }));
+    expect(clipboard).toHaveBeenLastCalledWith(deployCommand);
+    await user.click(deploy);
+    expect(screen.getByLabelText("Runnable Linux agent command")).toHaveTextContent(command);
+    expect(screen.queryByLabelText("NGINX host profile")).not.toBeInTheDocument();
+    expect(apiMock.createEnrollmentToken).toHaveBeenCalledTimes(1);
     expect(storageSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
@@ -803,6 +820,7 @@ describe("agent fleet surface", () => {
     await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ roles: ["host", "network"] }));
     expect(screen.getByText(/trstctl-agent --enroll-url/i)).toHaveTextContent("--server localhost:61943");
     expect(screen.getByText(/trstctl-agent --enroll-url/i)).toHaveTextContent("--relay-claim");
+    expect(screen.queryByRole("checkbox", { name: "Deploy certificates on this host" })).not.toBeInTheDocument();
   });
 
   it("opens an agent detail panel with served endpoint discovery coverage", async () => {

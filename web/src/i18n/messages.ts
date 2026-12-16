@@ -11924,9 +11924,67 @@ export const messages = {
       "An agent lets trstctl discover and deploy credentials inside a network. Certificate operations work without one, so you can finish setup now and connect an agent later. Its one-time enrollment token can register that agent only; it cannot issue certificates.",
     description: "Explains the value and optional nature of an agent in plain language.",
   },
-  "wizard.agent.commandIntro": {
+  "agents.install.deploy": { defaultMessage: "Deploy certificates on this host", description: "Linux agent setup in the wizard and agent enrollment dialog." },
+  "agents.install.scope": {
+    defaultMessage: "Leave this off for host inventory only. Network relay work follows the roles you selected.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.files": {
+    defaultMessage: "Prepare the agent’s private working directory",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.https": {
+    defaultMessage: "Save the trusted issuer of the enrollment website as ./trstctl-https-ca.pem.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.channel": {
+    defaultMessage: "Save the agent channel CA certificate as ./trstctl-agent-ca.pem.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.sources": {
+    defaultMessage: "Where do I get these certificates?",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.copyPublic": {
     defaultMessage:
-      "On the Linux host, save the one-time token in ./trstctl-bootstrap-token with file mode 0600. Put the trusted HTTPS and agent-channel CA certificates in ./trstctl-ca.pem. Run the command in that directory.",
+      "Copy public certificates from the trusted installation. Never copy a private key. For a remote host, use addresses it can reach. A loopback address points back to that host.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.httpsSources": {
+    defaultMessage:
+      "For ./trstctl-https-ca.pem, copy data/tls/internal-server.crt from the standalone installation or trstctl:/public-trust/control-plane.crt in Compose. Behind a proxy, use its trusted HTTPS issuer instead.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.channelSources": {
+    defaultMessage:
+      "For ./trstctl-agent-ca.pem, copy data/ca/agent-ca.crt from the standalone installation or trstctl:/data/ca/agent-ca.crt in Compose. For a custom channel, ask the administrator for its CA.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.hostProfile": {
+    defaultMessage:
+      "Save the host’s approved directories and commands in ./trstctl-host.json. Protect this file against changes by other users. The agent can now claim work and run these commands.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.nginx": { defaultMessage: "Review an example for NGINX", description: "Linux agent setup in the wizard and agent enrollment dialog." },
+  "agents.install.nginxReview": {
+    defaultMessage:
+      "Check that /etc/nginx/tls is a dedicated directory and /usr/sbin/nginx is the trusted executable. Adjust both paths for this host before running. This allows the NGINX connector to test and reload the service.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.nginxLabel": { defaultMessage: "NGINX host profile", description: "Linux agent setup in the wizard and agent enrollment dialog." },
+  "agents.install.download": { defaultMessage: "Download trstctl-host.json", description: "Linux agent setup in the wizard and agent enrollment dialog." },
+  "agents.install.jobs": {
+    defaultMessage:
+      "Assign the target to this agent. In Operations, check which jobs the server allows. Host-generated keys need endpoint.renew and centrally prepared certificates need connector.deploy. Test and restore use connector.test and connector.rollback.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.heartbeat": {
+    defaultMessage:
+      "Run the command in this directory. After the first authenticated heartbeat, remove the one-time token file. Keep the agent identity and rollback files for restarts.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "wizard.agent.commandIntro": {
+    defaultMessage: "On the Linux host, save the one-time token in ./trstctl-bootstrap-token with file mode 0600. Keep this directory private to the agent.",
     description: "Context immediately before the runnable first-run agent command.",
   },
   "wizard.agent.commandPending": {

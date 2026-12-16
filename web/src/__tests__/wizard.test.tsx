@@ -414,6 +414,11 @@ describe("first-run wizard", () => {
     expect(command).not.toContain("BOOT-TOKEN-XYZ");
     await user.click(screen.getByRole("button", { name: "Copy command" }));
     expect(await navigator.clipboard.readText()).toBe(command);
+    expect(command).not.toContain("--relay-claim");
+    await user.click(screen.getByRole("checkbox", { name: "Deploy certificates on this host" }));
+    expect(screen.getByLabelText("Runnable Linux agent command")).toHaveTextContent("--relay-claim --host-exec-profile ./trstctl-host.json");
+    expect(screen.getByText(/data\/ca\/agent-ca\.crt/)).toHaveTextContent("trstctl-agent-ca.pem");
+    expect(screen.queryByText(/trstctl-https-ca\.pem/)).not.toBeInTheDocument();
     apiMock.agents.mockResolvedValue([
       { id: "ag-other", name: "edge-other", status: "active", first_heartbeat_at: "2026-12-01T00:00:00Z" },
       { id: "ag-1", name: "edge-01", status: "active", last_seen_at: "2026-12-02T00:00:00Z" },

@@ -17,6 +17,9 @@ describe("agent install command contract", () => {
     expect(plan.command).toContain("--server localhost:61943");
     expect(plan.command).toContain("--server-name localhost");
     expect(plan.command).toContain("--name 'qa relay'");
+    expect(plan.command).toContain("--ca-bundle ./trstctl-agent-ca.pem");
+    expect(plan.command).not.toContain("--enroll-ca-bundle");
+    expect(plan.hostCommand).toBeUndefined();
     expect(plan.command).toContain("--relay-claim");
     expect(plan.command).not.toContain("/enroll/bootstrap");
     expect(plan.command).not.toContain("<control-plane");
@@ -37,6 +40,20 @@ describe("agent install command contract", () => {
     expect(plan.command).toContain("--server-name agents.trstctl.example");
     expect(plan.command).not.toContain("--allow-insecure-loopback-enrollment");
     expect(plan.command).not.toContain("--relay-claim");
+    expect(plan.command).not.toContain("--host-exec-profile");
+    expect(plan.command).toContain("--enroll-ca-bundle ./trstctl-https-ca.pem");
+    expect(plan.command).toContain("--ca-bundle ./trstctl-agent-ca.pem");
+    expect(plan.hostCommand).toBe(plan.command + " --relay-claim --host-exec-profile ./trstctl-host.json");
+  });
+
+  it("can add a host profile to a network relay only for a host grant, without duplicating claims", () => {
+    const endpoint = { origin: "https://console.example", agentName: "east", agentServer: "channel.example:9443", agentServerName: "channel.example" };
+    const plan = buildAgentInstallPlan({ ...endpoint, roles: ["network", "host"] });
+    expect(plan.hostCommand).toBe(plan.command + " --host-exec-profile ./trstctl-host.json");
+    expect(plan.hostCommand?.match(/--relay-claim/g)).toHaveLength(1);
+    expect(buildAgentInstallPlan(endpoint).hostCommand).toBeUndefined();
+    expect(buildAgentInstallPlan({ ...endpoint, roles: ["host"], origin: "http://console.example" }).hostCommand).toBeUndefined();
+    expect(buildAgentInstallPlan({ ...endpoint, roles: ["host"], agentServerName: "" }).hostCommand).toBeUndefined();
   });
 
   it("refuses to print a token-bearing enrollment command on non-loopback HTTP", () => {

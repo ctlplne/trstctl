@@ -6,7 +6,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import type { WizardRecordedCertificate } from "@/lib/wizardFirstCertificate";
 import { PageHeader } from "@/components/PageHeader";
-import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
+import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
 import { Button } from "@/components/ui/button";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { forgetIssuedIdentity, tenantSetupQueryKey } from "@/lib/onboardingState";
@@ -958,12 +958,7 @@ function AgentStep({
           {installPlan.blockedReason}
         </p>
       ) : (
-        <div className="grid gap-2">
-          <pre className="overflow-x-auto rounded-control border border-border bg-muted p-3 text-caption" aria-label={t("wizard.agent.commandLabel")}>
-            <code>{installPlan.command}</code>
-          </pre>
-          <CopyAgentInstallCommand key={installPlan.command} command={installPlan.command} />
-        </div>
+        <AgentInstallInstructions key={enrollment?.lookupKey} plan={installPlan} />
       )}
       {agent ? (
         <p className="flex items-center gap-2 text-sm font-medium text-status-success">

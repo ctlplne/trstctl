@@ -783,6 +783,24 @@ for now** if this evaluation should not inspect or deploy to a host; the review
 screen records that the optional step was deferred rather than claiming an
 agent exists.
 
+Choose **Add agent** in Agents or continue here in the wizard. A host agent
+starts with inventory only. To let it deploy certificates, select **Deploy
+certificates on this host** after minting the token. The server must grant
+the host role for this option to appear. Network relay is a separate grant.
+
+Use a private working directory on the Linux host. The console keeps the two
+public certificates separate. For the default standalone evaluation copy
+`data/tls/internal-server.crt` to `./trstctl-https-ca.pem` and
+`data/ca/agent-ca.crt` to `./trstctl-agent-ca.pem`. For Compose, use the two
+copy commands below. Transfer only public certificates from a trusted source.
+If a proxy terminates HTTPS, use its trusted issuer for the first file.
+Make sure both addresses are reachable from the agent. A loopback address
+works only when the agent can reach that service on its own machine.
+
+The following example runs inventory on the Compose host. It combines the same
+two public certificates for the single `--ca-bundle` option. When using **Copy
+command**, keep both separate files for `--enroll-ca-bundle` and `--ca-bundle`.
+
 To add discovery and deployment now, enter an unused agent name and mint a
 one-time bootstrap token. If the name already has an enrolled certificate, the
 wizard asks you to choose another. Save the token to a file readable only by
@@ -817,6 +835,22 @@ The wizard advances after the first authenticated heartbeat. If the certificate
 is present and the wizard is still waiting, keep the existing token and identity
 files, check that the agent process can reach the address after `--server`, and
 select **Check for agent**.
+
+After the first authenticated heartbeat, remove the bootstrap token file.
+Keep the identity files and the encrypted rollback directory for restarts.
+
+For a deployment, review **Deploy certificates on this host** before copying
+the command. This adds `--relay-claim --host-exec-profile ./trstctl-host.json`.
+Download the NGINX example, verify the dedicated directory and executable on
+the host, and protect the profile from edits by other users. For other services
+use the [connector instructions](features/deployment-connectors.md). Assign
+the target to this agent. Check **Operations** for the allowed jobs. In the
+control plane's `agent_channel.claimable_job_kinds`, include `connector.test`
+for tests, `endpoint.renew` for keys created on the host, `connector.deploy`
+for centrally prepared certificates and `connector.rollback` for restores.
+Enable only the jobs authorized for your installation. A heartbeat proves the
+agent connected. Verify deployment by reading the certificate on the live
+listener and comparing its fingerprint with the expected certificate.
 
 When you intentionally replace the control-plane container, use the Compose
 project and explicitly include the login bridge. Both containers must be

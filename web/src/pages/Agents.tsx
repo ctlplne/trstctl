@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CredentialChip } from "@/components/CredentialChip";
-import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
+import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
 import { Dialog } from "@/components/Dialog";
 import { useToast } from "@/components/ToastProvider";
 import { EmptyState } from "@/components/EmptyState";
@@ -252,7 +252,6 @@ export function Agents() {
         agentServerName: token.agent_server_name,
       })
     : { command: "" };
-  const command = installPlan.command;
   const activeAgents = useMemo(() => agents.filter((agent) => !isOffboarded(agent)), [agents]);
   const onlineAgents = useMemo(() => activeAgents.filter((agent) => agentPresence(agent).online), [activeAgents]);
   const trustedAgents = useMemo(() => activeAgents.filter((agent) => agent.role_source === "certificate" && (agent.roles ?? []).length > 0), [activeAgents]);
@@ -701,12 +700,11 @@ export function Agents() {
                         {installPlan.blockedReason}
                       </p>
                     ) : (
-                      <code className="block overflow-x-auto rounded-sm bg-muted px-3 py-2 text-xs">{command}</code>
+                      <AgentInstallInstructions plan={installPlan} />
                     )}
                   </dd>
                 </div>
               </dl>
-              <CopyAgentInstallCommand key={command} command={command} />
             </div>
           )}
           <div className="flex flex-wrap justify-end gap-2">
