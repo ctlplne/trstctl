@@ -244,8 +244,8 @@ func scrubEndpoint(err error, endpoint string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, netsec.ErrSSRFBlocked) {
-		return netsec.ErrSSRFBlocked
+	if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+		return refusal
 	}
 	if endpoint != "" && strings.Contains(err.Error(), endpoint) {
 		return errRedacted

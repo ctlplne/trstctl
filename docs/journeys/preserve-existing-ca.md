@@ -70,8 +70,10 @@ below. The control-plane operator must:
    `notification_receiver_not_configured` means a required receiver is missing.
    Check every channel in the route, then preview the route for this owner.
    `notification_destination_blocked` means outbound policy refused a destination.
+   Check the deployment's outbound allowlist as well as the receiver address.
    Use a permitted HTTPS receiver and keep network protections enabled. Send a
-   channel test and verify it at the receiver. Pending alerts retry automatically
+   channel test and verify it at the receiver. The test has its own receipt.
+   Check the original warning separately. Pending alerts retry automatically
    with the original key. For an exhausted alert, select **Requeue** on that row
    in **Alerts and delivery**. Review the resulting channel receipts and confirm
    that a person is handling the incident. A read time alone cannot prove that.

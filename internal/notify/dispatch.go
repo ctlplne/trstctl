@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/branding"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/netsec"
 )
 
@@ -22,6 +23,20 @@ import (
 // notification.* outbox entry to the registered channels (AN-6), and a conformance
 // harness each channel self-validates against — the notification analog of the
 // connector SDK (S5.5).
+
+// RedactedPolicyRefusal returns only the safe reason for an HTTP policy
+// rejection. Run this before dropping URL-bearing errors in each channel.
+// A timeout, connection error or receiver response is a different outcome.
+func RedactedPolicyRefusal(err error) error {
+	switch {
+	case errors.Is(err, netsec.ErrSSRFBlocked):
+		return netsec.ErrSSRFBlocked
+	case errors.Is(err, egress.ErrBlocked), errors.Is(err, netsec.ErrHTTPPolicyBlocked):
+		return netsec.ErrHTTPPolicyBlocked
+	default:
+		return nil
+	}
+}
 
 // Notifier delivers an Alert to one channel (Slack, Teams, PagerDuty, OpsGenie, a
 // generic webhook, email, ...).
@@ -482,7 +497,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	for index, attempt := range ready {
 		ch := attempt.notifier
 		if err := byIndex[index]; err != nil {
-			if errors.Is(err, netsec.ErrSSRFBlocked) {
+			if RedactedPolicyRefusal(err) != nil {
 				blocked++
 				failed = append(failed, ch.Name()+": destination blocked by outbound policy")
 				continue

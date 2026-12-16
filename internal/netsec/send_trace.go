@@ -9,6 +9,11 @@ import (
 	"sync/atomic"
 )
 
+// ErrHTTPPolicyBlocked marks a local HTTP destination refusal. Callers can
+// discard a transport error containing a sensitive URL while preserving the
+// refusal. Only the trace can rule out an earlier write, e.g. on a redirect.
+var ErrHTTPPolicyBlocked = errors.New("outbound HTTP policy refused the destination")
+
 // SendTrace records, for every net/http request issued under its context,
 // whether any request byte could have reached the remote side. It is the one
 // central proof behind "this failure happened before the receiver was asked to
@@ -54,5 +59,5 @@ func (t *SendTrace) BeforeSend(err error) bool {
 	if t == nil || err == nil || t.written.Load() != 0 {
 		return false
 	}
-	return t.attempts.Load() > 0 || errors.Is(err, ErrSSRFBlocked)
+	return t.attempts.Load() > 0 || errors.Is(err, ErrSSRFBlocked) || errors.Is(err, ErrHTTPPolicyBlocked)
 }

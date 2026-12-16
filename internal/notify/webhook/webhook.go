@@ -37,7 +37,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -144,8 +143,8 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 	if err != nil {
 		// A transport error from net/http can embed the request URL in its text, so it
 		// is not surfaced here; only a fixed, URL-free message is returned (AN-8).
-		if errors.Is(err, netsec.ErrSSRFBlocked) {
-			return fmt.Errorf("webhook: post alert: %w", netsec.ErrSSRFBlocked)
+		if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+			return fmt.Errorf("webhook: post alert: %w", refusal)
 		}
 		return fmt.Errorf("webhook: post alert: transport error")
 	}

@@ -144,8 +144,8 @@ func scrubURL(err error, secret string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, netsec.ErrSSRFBlocked) {
-		return netsec.ErrSSRFBlocked
+	if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+		return refusal
 	}
 	if secret != "" && strings.Contains(err.Error(), secret) {
 		return errRedacted
