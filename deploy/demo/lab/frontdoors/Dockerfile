@@ -28,8 +28,10 @@ COPY --from=trstctl /usr/local/bin/trstctl-agent /usr/local/bin/trstctl-agent
 # per-root files apk may have added are removed so the bundle is the only store.
 RUN rm -rf /etc/ssl/certs/* /usr/share/ca-certificates /usr/local/share/ca-certificates
 COPY --from=trstctl /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY deploy/demo/lab/frontdoors/httpd-lab.conf /usr/local/apache2/conf/extra/httpd-lab.conf
-COPY deploy/demo/lab/frontdoors/nginx.conf /etc/nginx/nginx.conf
+# These public configs stay root-owned. A checkout made with umask 077
+# must still allow the unprivileged listeners to read them.
+COPY --chmod=0444 deploy/demo/lab/frontdoors/httpd-lab.conf /usr/local/apache2/conf/extra/httpd-lab.conf
+COPY --chmod=0444 deploy/demo/lab/frontdoors/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/demo/lab/frontdoors/haproxy.cfg /lab/haproxy.cfg
 COPY deploy/demo/lab/frontdoors/Caddyfile /lab/Caddyfile
 COPY deploy/demo/lab/frontdoors/traefik-dynamic.yml /lab/traefik-dynamic.template.yml
@@ -54,6 +56,9 @@ RUN set -eu; \
     chmod 0500 /lab/entrypoint.sh /lab/reload-haproxy
 
 USER 65532:65532
+RUN --network=none for config in /usr/local/apache2/conf/extra/httpd-lab.conf /etc/nginx/nginx.conf; do \
+        test -r "$config" && test ! -w "$config" || exit 1; \
+    done
 WORKDIR /lab
 EXPOSE 10443 10444 10445 10446 10447 10448 10449
 ENTRYPOINT ["/lab/entrypoint.sh"]

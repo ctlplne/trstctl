@@ -2072,3 +2072,19 @@ func assertDemoEnvCredentialBindings(t *testing.T, cp composeService) {
 		}
 	}
 }
+
+func TestPartnerLabNonrootConfigAccess(t *testing.T) {
+	dockerfile := read(t, "lab", "frontdoors", "Dockerfile")
+	for _, config := range []string{
+		"httpd-lab.conf /usr/local/apache2/conf/extra/httpd-lab.conf",
+		"nginx.conf /etc/nginx/nginx.conf",
+	} {
+		if !strings.Contains(dockerfile, "COPY --chmod=0444 deploy/demo/lab/frontdoors/"+config+"\n") {
+			t.Errorf("a private checkout must still install read-only server configuration: %s", config)
+		}
+	}
+	_, afterUser, ok := strings.Cut(dockerfile, "USER 65532:65532\n")
+	if !ok || !strings.Contains(afterUser, "test -r \"$config\" && test ! -w \"$config\"") {
+		t.Error("the image must check that the runtime user can read but cannot change both server configurations")
+	}
+}
