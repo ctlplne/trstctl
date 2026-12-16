@@ -285,15 +285,19 @@ export function Connectors() {
   const selectedTargetRecord = useMemo(() => (targets ?? []).find((target) => target.id === selectedTarget), [selectedTarget, targets]);
   useEffect(() => {
     let cancelled = false;
-    setTargetReadiness(null);
+    setTargetReadiness(undefined);
     setTargetRenewalPaused([]);
     if (!selectedTarget) return;
     void (async () => {
       try {
         const detail = await api.connectorTarget(selectedTarget);
-        if (detail?.id !== selectedTarget || detail.tenant_id !== selectedTargetRecord?.tenant_id) return;
-        if (!cancelled) setTargetReadiness(detail?.rollback_readiness ?? null);
-        if (!cancelled) setTargetRenewalPaused(detail?.renewal_paused_identities ?? []);
+        if (cancelled) return;
+        if (detail?.id !== selectedTarget || detail.tenant_id !== selectedTargetRecord?.tenant_id) {
+          setTargetReadiness(null);
+          return;
+        }
+        setTargetRenewalPaused(detail.renewal_paused_identities ?? []);
+        setTargetReadiness(detail.enabled && detail.revision_id === selectedTargetRecord?.revision_id ? (detail.rollback_readiness ?? null) : null);
       } catch {
         if (!cancelled) setTargetReadiness(null);
         if (!cancelled) setTargetRenewalPaused([]);
@@ -302,7 +306,16 @@ export function Connectors() {
     return () => {
       cancelled = true;
     };
-  }, [selectedTarget, selectedTargetRecord?.tenant_id, targetRevision]);
+  }, [selectedTarget, selectedTargetRecord?.tenant_id, selectedTargetRecord?.revision_id, targetRevision]);
+  const reviewRollback = () => {
+    // A deploy can complete while the operator is choosing an identity.
+    // Do not reuse the destination's original read to approve a restore.
+    setTargetReadiness(undefined);
+    refreshTarget();
+    setRollbackReviewOpen(true);
+  };
+  const restoreIdentityMismatch = Boolean(targetReadiness?.identity_id && targetReadiness.identity_id !== selectedIdentity);
+  const restoreReady = Boolean(targetReadiness?.ready && targetReadiness.identity_id === selectedIdentity && targetReadiness.predecessor_fingerprint?.trim());
   const selectedConnectorRecord = useMemo(
     () => (catalog ?? []).find((connector) => connector.name === selectedTargetRecord?.connector),
     [catalog, selectedTargetRecord],
@@ -373,7 +386,7 @@ export function Connectors() {
     if (!selectedTarget || targetActionBlocked || targetActionBusy) return;
     if (action !== "test" && identityActionBlocked) return;
     if ((action === "deploy" || action === "rollback" || action === "cancel") && !reason.trim()) return;
-    if (action === "rollback" && !selectedConnectorRecord?.executes_rollback) return;
+    if (action === "rollback" && (!selectedConnectorRecord?.executes_rollback || !restoreReady)) return;
     setTargetActionBusy(action);
     setError(null);
     try {
@@ -799,7 +812,7 @@ export function Connectors() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setRollbackReviewOpen(true)}
+                    onClick={reviewRollback}
                     disabled={reasonActionBlocked || !selectedConnectorRecord?.executes_rollback || Boolean(targetActionBusy)}
                   >
                     {t("connectors.recovery.review")}
@@ -1834,24 +1847,33 @@ export function Connectors() {
           <p className="mx-5 rounded-control border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm">
             {t("connectors.recovery.dialogBoundary")}
           </p>
-          {targetReadiness ? (
-            <p
-              role="status"
-              className={`mx-5 mt-2 rounded-control border px-3 py-2 text-sm ${targetReadiness.ready ? "border-status-success/40 bg-status-success/10" : "border-destructive/40 bg-destructive/10 text-destructive"}`}
-            >
-              {targetReadiness.ready
-                ? t("connectors.rollbackReadiness.ready", { fingerprint: targetReadiness.predecessor_fingerprint ?? "" })
-                : t("connectors.rollbackReadiness.blocked", { reason: targetReadiness.reason ?? "" })}
-            </p>
-          ) : null}
+          <p
+            role="status"
+            className={`mx-5 mt-2 min-w-0 rounded-control border px-3 py-2 text-sm wrap-anywhere ${restoreReady ? "border-status-success/40 bg-status-success/10" : "border-status-warning/40 bg-status-warning/10"}`}
+          >
+            {targetReadiness === undefined
+              ? t("connectors.rollbackReadiness.checking")
+              : restoreIdentityMismatch
+                ? t("connectors.rollbackReadiness.differentIdentity")
+                : restoreReady
+                  ? t("connectors.rollbackReadiness.ready", { fingerprint: targetReadiness?.predecessor_fingerprint ?? "" })
+                  : targetReadiness?.reason
+                    ? t("connectors.rollbackReadiness.blocked", { reason: targetReadiness.reason })
+                    : t("connectors.rollbackReadiness.unavailable")}
+          </p>
           <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-4">
+            {!restoreReady && targetReadiness !== undefined && (
+              <Button type="button" variant="outline" onClick={reviewRollback} disabled={Boolean(targetActionBusy)}>
+                {t("connectors.rollbackReadiness.recheck")}
+              </Button>
+            )}
             <Button type="button" variant="ghost" onClick={() => setRollbackReviewOpen(false)}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
             <Button
               type="button"
               onClick={() => void runTargetAction("rollback")}
-              disabled={Boolean(targetActionBusy) || (targetReadiness ? !targetReadiness.ready : false)}
+              disabled={Boolean(targetActionBusy) || reasonActionBlocked || !restoreReady}
               loading={targetActionBusy === "rollback"}
             >
               {t("connectors.recovery.confirm")}

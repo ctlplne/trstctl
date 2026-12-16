@@ -1105,6 +1105,13 @@ The console keeps recovery separate from deployment. **Review restore** opens a
 confirmation that names the exact destination, identity, and operator reason; no
 restore is queued by opening it. Identity choices and the review show the lifecycle
 state and full identity ID so same-name replacements remain distinguishable.
+The console reads the destination again when the review opens. Check the
+full certificate fingerprint before submitting. If the previous certificate
+belongs to another identity, cancel and select the identity deployed to
+this destination. **Recheck destination** reads the latest evidence without
+starting a restore. If someone changed the destination configuration,
+reload the page and review that change first.
+
 **Queue restore** uses the served rollback route.
 
 ### Resume renewal after restoring a certificate

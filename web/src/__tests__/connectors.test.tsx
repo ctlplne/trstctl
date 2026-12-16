@@ -55,6 +55,18 @@ function renderConnectors() {
   );
 }
 
+const predecessorFingerprint = "ab01".repeat(16);
+function readyHostTarget(identityId: string) {
+  return {
+    id: "target-1",
+    tenant_id: "tenant-1",
+    enabled: true,
+    revision_id: "target-revision",
+    rollback_readiness: { model: "host", identity_id: identityId, ready: true, predecessor_fingerprint: predecessorFingerprint },
+    renewal_paused_identities: [],
+  };
+}
+
 describe("connector deployment disclosure surface", () => {
   beforeEach(() => {
     apiMock.agentPage.mockReset().mockResolvedValue({ agents: [] });
@@ -184,6 +196,7 @@ describe("connector deployment disclosure surface", () => {
         },
       ],
     });
+    apiMock.connectorTarget.mockReset().mockResolvedValue(readyHostTarget("identity-1"));
     apiMock.connectorTargets.mockReset().mockResolvedValue({
       items: [
         {
@@ -191,6 +204,7 @@ describe("connector deployment disclosure surface", () => {
           tenant_id: "tenant-1",
           name: "edge/prod/payments",
           connector: "nginx",
+          revision_id: "target-revision",
           config: { credential_ref: "secret://connectors/nginx", verify_server_name: "payments.example.test" },
           enabled: true,
           created_at: "2026-06-20T00:00:00Z",
@@ -1175,6 +1189,7 @@ describe("connector deployment disclosure surface", () => {
       .mockResolvedValueOnce({ items: [first, late], next_cursor: "" })
       .mockResolvedValue({ items: [first], next_cursor: "later-page" });
     apiMock.getIdentity.mockResolvedValue(late);
+    apiMock.connectorTarget.mockResolvedValue(readyHostTarget(late.id));
     const user = userEvent.setup();
     renderConnectors();
     await screen.findByRole("heading", { name: "Where credentials are installed" });
@@ -1208,6 +1223,7 @@ describe("connector deployment disclosure surface", () => {
     const retired = { ...identity, id: "954f89b3-7a8c-516e-8502-000000000001", status: "retired" };
     const active = { ...identity, id: "954f89b3-7a8c-516e-8502-000000000002", status: "deployed" };
     apiMock.identities.mockResolvedValue([retired, active]);
+    apiMock.connectorTarget.mockResolvedValue(readyHostTarget(active.id));
     const user = userEvent.setup();
     renderConnectors();
     await screen.findByRole("heading", { name: "Where credentials are installed" });
@@ -1236,10 +1252,47 @@ describe("connector deployment disclosure surface", () => {
     );
   });
 
+  it.each([
+    ["a different identity", readyHostTarget("other-identity")],
+    ["a different tenant", { ...readyHostTarget("identity-1"), tenant_id: "tenant-2" }],
+    ["a different destination", { ...readyHostTarget("identity-1"), id: "target-2" }],
+    ["a disabled destination", { ...readyHostTarget("identity-1"), enabled: false }],
+    ["a different revision", { ...readyHostTarget("identity-1"), revision_id: "new-revision" }],
+    [
+      "an unbound identity",
+      { ...readyHostTarget("identity-1"), rollback_readiness: { ready: true, model: "host", predecessor_fingerprint: predecessorFingerprint } },
+    ],
+    ["missing readiness", { ...readyHostTarget("identity-1"), rollback_readiness: undefined }],
+    ["missing fingerprint", { ...readyHostTarget("identity-1"), rollback_readiness: { ready: true, model: "host", identity_id: "identity-1" } }],
+  ])("refuses a restore review with %s and lets the operator recheck without writing", async (_, changed) => {
+    // The target was ready at selection time. Review must read it again.
+    apiMock.connectorTarget.mockResolvedValueOnce(readyHostTarget("identity-1")).mockResolvedValueOnce(changed);
+    const user = userEvent.setup();
+    renderConnectors();
+    await screen.findByRole("heading", { name: "Where credentials are installed" });
+    await user.click(screen.getByText("Destinations and safe actions", { exact: true }));
+    await screen.findByRole("heading", { name: "Configured destinations" });
+    await user.selectOptions(screen.getByLabelText("Target"), "target-1");
+    await user.selectOptions(screen.getByLabelText("Identity"), "identity-1");
+    await user.type(screen.getByLabelText("Reason"), "Verify the earlier certificate");
+    await user.click(screen.getByRole("button", { name: "Review restore" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const submit = dialog.getByRole("button", { name: "Queue restore" });
+    expect(submit).toBeDisabled();
+    expect(dialog.queryByText(new RegExp(predecessorFingerprint))).not.toBeInTheDocument();
+    await user.click(submit);
+    expect(apiMock.rollbackConnectorTarget).not.toHaveBeenCalled();
+    await user.click(await dialog.findByRole("button", { name: "Recheck destination" }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(dialog.getByRole("status")).toHaveTextContent(predecessorFingerprint);
+    expect(apiMock.rollbackConnectorTarget).not.toHaveBeenCalled();
+  });
+
   it("reads the exact completed restore without submitting another mutation", async () => {
-    const target = { id: "target-1", tenant_id: "tenant-1" };
+    const target = readyHostTarget("identity-1");
     apiMock.connectorTarget
-      .mockResolvedValueOnce({ ...target, renewal_paused_identities: [] })
+      .mockResolvedValueOnce(target)
+      .mockResolvedValueOnce(target)
       .mockResolvedValueOnce({ ...target, renewal_paused_identities: ["identity-1"] });
     const queued = {
       id: "rollback-exact",
@@ -1270,7 +1323,9 @@ describe("connector deployment disclosure surface", () => {
     await user.selectOptions(screen.getByLabelText("Identity"), "identity-1");
     await user.type(screen.getByLabelText("Reason"), "Restore the proven predecessor");
     await user.click(screen.getByRole("button", { name: "Review restore" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Queue restore" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await waitFor(() => expect(dialog.getByRole("status")).toHaveTextContent(predecessorFingerprint));
+    await user.click(dialog.getByRole("button", { name: "Queue restore" }));
     expect(await screen.findByRole("heading", { name: "Previous version restored" })).toBeInTheDocument();
     expect(apiMock.connectorDelivery).toHaveBeenCalledWith("rollback-exact");
     expect(apiMock.rollbackConnectorTarget).toHaveBeenCalledTimes(1);

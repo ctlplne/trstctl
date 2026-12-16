@@ -26824,6 +26824,23 @@ export const messages = {
     defaultMessage: "Store credential references, never secret values. The server validates the selected connector's schema before saving.",
     description: "Security guidance for connector configuration JSON.",
   },
+  "connectors.rollbackReadiness.checking": {
+    defaultMessage: "Checking the previous certificate for this destination…",
+    description: "Reading the current recovery record before the operator can submit.",
+  },
+  "connectors.rollbackReadiness.differentIdentity": {
+    defaultMessage: "The previous certificate belongs to another identity. Cancel and choose the identity deployed to this destination.",
+    description: "The selected identity does not match the destination's recovery record.",
+  },
+  "connectors.rollbackReadiness.unavailable": {
+    defaultMessage:
+      "The previous certificate could not be confirmed. Recheck the destination. If its configuration changed, reload the page before trying again.",
+    description: "A missing or stale destination record prevents a restore.",
+  },
+  "connectors.rollbackReadiness.recheck": {
+    defaultMessage: "Recheck destination",
+    description: "Check the current restore record again without submitting a change.",
+  },
   "connectors.rollbackReadiness.ready": {
     defaultMessage: "A rollback would restore the predecessor certificate (fingerprint {fingerprint}).",
     description: "Shown in the rollback review when the target reports a restorable predecessor.",
