@@ -359,3 +359,48 @@ func TestGracefulReloadRequiresConsecutiveMatches(t *testing.T) {
 		})
 	}
 }
+
+// A successful reload command can return while old workers still accept
+// connections. A late handoff must still supply three consecutive matching
+// handshakes and the signed observation of the exact replacement leaf.
+func TestWorkerReloadVerifiesLateHandoff(t *testing.T) {
+	const name = "graceful.example.test"
+	old, err := tlsprobe.NewServingTestServer(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(old.Close)
+	next, err := tlsprobe.NewServingTestServer(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(next.Close)
+	want, err := certinfo.ExpectationFromChain(next.LeafPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oldConnections, newConnections atomic.Int32
+	address := routeTLSConnections(t, 0, func(elapsed time.Duration) string {
+		if elapsed < 4*time.Second {
+			oldConnections.Add(1)
+			return old.Addr
+		}
+		newConnections.Add(1)
+		return next.Addr
+	})
+	intent := DeployIntent{Connector: "nginx", TargetID: "worker-handoff", VerifyAddress: address, VerifyServerName: name}
+	start := time.Now()
+	outcome, detail, evidence := postDeployVerification(t.Context(), intent, Material{"credential.cert_pem": next.LeafPEM})
+	elapsed := time.Since(start)
+	if outcome != transport.OutcomeVerified || elapsed > 10*time.Second || oldConnections.Load() == 0 || newConnections.Load() < 3 {
+		t.Fatalf("handoff verdict=%s after %s, previous=%d new=%d", outcome, elapsed, oldConnections.Load(), newConnections.Load())
+	}
+	var report EndpointVerifyReport
+	if err := json.Unmarshal([]byte(detail), &report); err != nil || len(report.Results) != 1 || report.Results[0].EndpointID != intent.TargetID {
+		t.Fatal("missing handoff report")
+	}
+	tr := report.Results[0].Transcript
+	if err := tr.Validate(); err != nil || !tr.Reached || tr.ExpectedFingerprint != want.SHA256Fingerprint || tr.ObservedFingerprint != want.SHA256Fingerprint || tr.Digest() != evidence || evidence == "" {
+		t.Fatalf("handoff proof does not match new leaf: %+v (%v)", tr, err)
+	}
+}

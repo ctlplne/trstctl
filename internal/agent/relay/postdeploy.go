@@ -116,7 +116,6 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 		// overall bound. Every success requires a matching live handshake.
 		convergenceWindow = verify.DefaultTimeout
 	}
-	deadline := time.Now().Add(convergenceWindow)
 	strictChain := StrictChainVerification(intent.TargetConfig)
 	// During a graceful reload both generations can accept fresh connections.
 	// Require a run of matching handshakes for these worker-based services.
@@ -124,8 +123,13 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 	requiredMatches := 1
 	switch intent.Connector {
 	case "nginx", "apache", "haproxy":
+		// The reload command only requests a worker change. The old
+		// generation may keep accepting TLS connections beyond three
+		// seconds. Allow handoff within the existing probe budget.
+		convergenceWindow = verify.DefaultTimeout
 		requiredMatches = 3
 	}
+	deadline := time.Now().Add(convergenceWindow)
 	matches := 0
 	var res verify.Result
 verifyLoop:

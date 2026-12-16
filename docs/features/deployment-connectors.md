@@ -513,9 +513,12 @@ still safe to use. Verify the live listener again after either action.
 Configure `verify_address` and `verify_server_name` on the target. For
 NGINX, Apache and HAProxy, the agent requires three consecutive matching
 connections during deployment and rollback. It waits 200 milliseconds
-between checks. A mismatch resets the count. The receipt describes the
-final connection. This sample covers the configured address. Check each
-backend separately when a load balancer can route traffic to several hosts.
+between checks. A mismatch resets the count. An old worker may still
+answer after the reload command returns. The agent retries mismatches
+for up to eight seconds within a ten-second limit for the whole check.
+The receipt describes the final connection. This sample covers the
+configured address. Check each backend separately when a load balancer
+can route traffic to several hosts.
 
 For a host that supports restoring its previous files, set
 `auto_rollback_on_verify_failure` to `true` in the target configuration
