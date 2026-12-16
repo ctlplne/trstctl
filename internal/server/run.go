@@ -967,6 +967,13 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 	if err != nil {
 		return Deps{}, err
 	}
+	var responseWindow time.Duration
+	if raw := cfg.Notifications.Email.CertificateResponseWindow; raw != "" {
+		responseWindow, err = time.ParseDuration(raw)
+		if err != nil || responseWindow < time.Minute || responseWindow > 7*24*time.Hour {
+			return Deps{}, errors.New("invalid certificate response window")
+		}
+	}
 	ownershipAttestationCadence, err := ownershipAttestationCadenceFromConfig(cfg.Lifecycle)
 	if err != nil {
 		return Deps{}, err
@@ -1104,6 +1111,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		OwnershipAttestationCadence:  ownershipAttestationCadence,
 		NotificationChannels:         notificationChannels,
 		CertificateOwnerNotices:      cfg.Notifications.Email.CertificateOwnerNotices,
+		CertificateResponseWindow:    responseWindow,
 		NotificationTenantEgress:     cfg.Notifications.TenantPrivateEgress,
 		notificationChannelOwner:     notificationOwner,
 		CodeSigning:                  codeSigning,

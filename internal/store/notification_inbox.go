@@ -34,6 +34,13 @@ type NotificationOutboxRecord struct {
 	CreatedAt      time.Time
 	DeliveredAt    *time.Time
 	ReadAt         *time.Time
+	ExpiryDue      *time.Time
+	ResponderRef   string
+	Responder      string
+	Decision       string
+	DecidedAt      *time.Time
+	DecidedBy      string
+	NextNoticeID   *int64
 }
 
 // NotificationReadReceipt is the payload projected from notification.read.
@@ -181,7 +188,7 @@ type notificationOutboxScanner interface {
 func scanNotificationOutbox(row notificationOutboxScanner) (NotificationOutboxRecord, error) {
 	var r NotificationOutboxRecord
 	err := row.Scan(&r.ID, &r.TenantID, &r.Destination, &r.Payload, &r.IdempotencyKey,
-		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt)
+		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID)
 	return r, err
 }
 
@@ -197,17 +204,30 @@ func notificationOutboxSelectSQL(where string) string {
 	              COALESCE(o.last_error, ''),
 	              o.created_at,
 	              o.delivered_at,
-	              nr.read_at
-	         FROM outbox o
+	              nr.read_at, o.expiry_due_at, coalesce(o.expiry_responder_ref,''),
+                  CASE WHEN responder.display_name LIKE '%@%' THEN '' ELSE coalesce(responder.display_name,'') END, coalesce(decision.state,''),decision.decided_at,CASE WHEN actor.display_name LIKE '%@%' THEN '' ELSE coalesce(actor.display_name,'') END,following.id
+             FROM outbox o
+        LEFT JOIN notification_responses decision
+               ON decision.tenant_id=o.tenant_id AND decision.notice_key=o.idempotency_key
+              AND o.destination='notification.expiry_owner'
+        LEFT JOIN tenant_members responder
+               ON responder.tenant_id=o.tenant_id AND responder.subject_ref=o.expiry_responder_ref
+        LEFT JOIN tenant_members actor
+               ON actor.tenant_id=o.tenant_id AND actor.subject_ref=nullif(decision.actor_ref,'')
+        LEFT JOIN outbox following
+               ON following.tenant_id=o.tenant_id AND following.idempotency_key=nullif(decision.next_key,'')
+              AND following.destination IN ('notification.expiry_owner','notification.expiry')
 	    LEFT JOIN notification_reads nr
 	           ON nr.tenant_id = o.tenant_id
 	          AND nr.outbox_id = o.id` + where
 }
 
+// Always expose exhausted deliveries in the retry queue, even if an
+// operator read the alert before the last attempt. Keep read_at as evidence.
 func notificationStatusExpr() string {
 	return `CASE
-	           WHEN nr.read_at IS NOT NULL THEN 'read'
 	           WHEN o.status = 'failed' THEN 'dead'
+	           WHEN nr.read_at IS NOT NULL THEN 'read'
 	           WHEN o.status = 'delivered' THEN 'sent'
 	           WHEN o.status = 'processing' THEN 'pending'
 	           ELSE o.status

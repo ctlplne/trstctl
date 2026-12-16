@@ -6917,6 +6917,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applyFactoryTx(ctx, tx, e); handled {
 		return err
 	}
+	if e.Type == EventExpiryResponse {
+		return p.applyExpiryResponseTx(ctx, tx, e)
+	}
 	if handled, err := p.applyIncidentClosedTx(ctx, tx, e); handled {
 		return err
 	}

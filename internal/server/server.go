@@ -519,8 +519,9 @@ type Deps struct {
 	// NotificationChannels are the operator-configured served notification sinks
 	// (NOTIF-01/F29). They are driven only by notification.* outbox rows; the
 	// scheduler never calls a channel directly, preserving AN-6 at-least-once delivery.
-	NotificationChannels    []notify.Notifier
-	CertificateOwnerNotices bool
+	NotificationChannels      []notify.Notifier
+	CertificateOwnerNotices   bool
+	CertificateResponseWindow time.Duration
 	// NotificationTenantEgress is operator-owned configuration, never tenant input.
 	NotificationTenantEgress []config.TenantPrivateEgress
 	// notificationChannelOwner follows production-created channel credentials from
@@ -2247,6 +2248,12 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithNotificationChannels(notificationChannelNames(d.NotificationChannels)...),
 		api.WithNotificationEndpointValidator(s.tenantNotificationEgress.validate),
 		api.WithNotificationOutbox(s.outbox),
+		api.WithExpiryOwners(func() *notify.ExpiryOwners {
+			if s.notifications == nil {
+				return nil
+			}
+			return s.notifications.ExpiryOwners()
+		}),
 		api.WithServiceNowBindings(d.ServiceNowBindings...),
 		api.WithOutboundEnvCredentialBindings(s.outboundCredentials),
 		api.WithACMEDNS01CAAResolver(acme.DefaultCAAResolver()),
@@ -2670,7 +2677,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		if d.Store != nil {
 			s.notifications.SetPolicyResolver(notify.NewStorePolicyResolver(d.Store))
 			if d.CertificateOwnerNotices {
-				s.notifications.EnableExpiryOwners(d.Store, d.OwnershipAttestationCadence)
+				s.notifications.EnableExpiryOwners(d.Store, d.OwnershipAttestationCadence, d.CertificateResponseWindow)
 			}
 			tenantChannels := notify.NewStoreChannelResolver(d.Store)
 			tenantChannelSeal := integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}
@@ -5040,10 +5047,13 @@ func (s *Server) runCAHorizonAlertsOnce(ctx context.Context) (int, error) {
 }
 
 func (s *Server) runLifecycleAlertsOnce(ctx context.Context) (int, error) {
+	return s.runLifecycleAlertsAt(ctx, time.Now().UTC())
+}
+
+func (s *Server) runLifecycleAlertsAt(ctx context.Context, now time.Time) (int, error) {
 	if s.lifecycleAlertBefore <= 0 || s.notifications == nil || s.store == nil || s.outbox == nil || s.log == nil {
 		return 0, nil
 	}
-	now := time.Now().UTC()
 	tenants, err := s.store.TenantsWithAlertableCertificates(ctx, now, now.Add(s.lifecycleAlertBefore))
 	if err != nil {
 		return 0, err
@@ -5059,6 +5069,13 @@ func (s *Server) runLifecycleAlertsOnce(ctx context.Context) (int, error) {
 		}
 		if !ready {
 			continue
+		}
+		if owners := s.notifications.ExpiryOwners(); owners != nil {
+			if err := s.orch.EscalateExpiryResponses(ctx, tenant, owners, now); err != nil {
+				if tenantErr := s.lifecycleTenantError("expiry responses", tenant, err); tenantErr != nil {
+					errs = append(errs, tenantErr)
+				}
+			}
 		}
 		n, err := m.AlertExpiring(ctx, tenant)
 		if err != nil {

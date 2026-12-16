@@ -25633,6 +25633,82 @@ export const messages = {
     defaultMessage: "Direct email to one person",
     description: "The mail relay accepted a message addressed to an individual.",
   },
+  "notifications.response.title": {
+    defaultMessage: "Responder",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.waiting": {
+    defaultMessage: "Waiting for",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.accepted": {
+    defaultMessage: "Accepted by",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.escalated": {
+    defaultMessage: "No reply. Escalated from",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.handed_off": {
+    defaultMessage: "Passed to a backup by",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.changed": {
+    defaultMessage: "Assignment or certificate changed. Check the current owner. Previous responder",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.exhausted": {
+    defaultMessage: "No backup left. Contact the owner now. Last responder",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.unavailable": {
+    defaultMessage: "Account unavailable",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.deadline": {
+    defaultMessage: "Reply deadline {time}",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.record": {
+    defaultMessage: "Recorded {time}",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.silence": {
+    defaultMessage: "Reading does not stop escalation. Without acceptance the next eligible backup is notified, or the team if none remain.",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.open": {
+    defaultMessage: "Responsibility accepted. Verify the live certificate before treating the issue as resolved.",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.accept": {
+    defaultMessage: "Accept responsibility",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.pass": {
+    defaultMessage: "Hand off",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.send": {
+    defaultMessage: "Notify backup",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.confirm": {
+    defaultMessage: "Pass responsibility to the next eligible backup? They must accept separately.",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.cancel": {
+    defaultMessage: "Cancel",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.next": {
+    defaultMessage: "View follow-up",
+    description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.failure": {
+    defaultMessage: "Could not update this warning. Check your access and refresh.",
+    description: "Personal certificate expiry response in the alert center.",
+  },
   "notifications.expiry.message": {
     defaultMessage: "Personal email text · “{text}”",
     description: "Quote the recipient's message so a console viewer is not mistaken for its owner.",

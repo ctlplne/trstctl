@@ -349,14 +349,7 @@ func (s *Store) ListOwnersByNames(ctx context.Context, tenantID string, names []
 	return out, err
 }
 
-// GetOwner loads an owner in its tenant context.
-func (s *Store) GetOwner(ctx context.Context, tenantID, id string) (Owner, error) {
-	var (
-		o    Owner
-		kind string
-	)
-	err := s.tenantQueryRow(ctx, tenantID,
-		`SELECT id::text, tenant_id::text, kind, name, email, created_at,
+const ownerByIDQuery = `SELECT id::text, tenant_id::text, kind, name, email, created_at,
 		        coalesce(application_id, ''), coalesce(service, ''),
 		        coalesce(business_unit, ''), coalesce(environment, ''),
 		        escalation_chain, ownership_verified_at,
@@ -364,15 +357,23 @@ func (s *Store) GetOwner(ctx context.Context, tenantID, id string) (Owner, error
 		        ownership_reattestation_requested_at, ownership_reattestation_requested_for,
 		        coalesce(ownership_source, ''), coalesce(ownership_source_ref, ''),
 		        ownership_source_observed_at
-		   FROM owners WHERE tenant_id = $1 AND id = $2`, []any{tenantID, id},
-		func(row pgx.Row) error {
-			return row.Scan(&o.ID, &o.TenantID, &kind, &o.Name, &o.Email, &o.CreatedAt,
-				&o.ApplicationID, &o.Service, &o.BusinessUnit, &o.Environment,
-				&o.EscalationChain, &o.OwnershipVerifiedAt, &o.OwnershipVerifiedBy, &o.OwnershipModelDigest,
-				&o.OwnershipReattestationRequestedAt, &o.OwnershipReattestationRequestedFor,
-				&o.OwnershipSource, &o.OwnershipSourceRef, &o.OwnershipSourceObservedAt)
-		})
+		   FROM owners WHERE tenant_id = $1 AND id = $2`
+
+func scanOwnerRecord(row pgx.Row, o *Owner) error {
+	var kind string
+	err := row.Scan(&o.ID, &o.TenantID, &kind, &o.Name, &o.Email, &o.CreatedAt,
+		&o.ApplicationID, &o.Service, &o.BusinessUnit, &o.Environment,
+		&o.EscalationChain, &o.OwnershipVerifiedAt, &o.OwnershipVerifiedBy, &o.OwnershipModelDigest,
+		&o.OwnershipReattestationRequestedAt, &o.OwnershipReattestationRequestedFor,
+		&o.OwnershipSource, &o.OwnershipSourceRef, &o.OwnershipSourceObservedAt)
 	o.Kind = OwnerKind(kind)
+	return err
+}
+
+// GetOwner loads an owner in its tenant context.
+func (s *Store) GetOwner(ctx context.Context, tenantID, id string) (Owner, error) {
+	var o Owner
+	err := s.tenantQueryRow(ctx, tenantID, ownerByIDQuery, []any{tenantID, id}, func(row pgx.Row) error { return scanOwnerRecord(row, &o) })
 	return o, err
 }
 

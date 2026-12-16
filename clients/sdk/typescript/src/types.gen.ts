@@ -8290,6 +8290,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept responsibility for your personal certificate expiry warning */
+        post: operations["acceptExpiryNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/{id}/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pass your certificate warning to the next eligible backup */
+        post: operations["handOffExpiryNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications/{id}/read": {
         parameters: {
             query?: never;
@@ -21224,6 +21258,18 @@ export interface components {
             /** Format: date-time */
             window_through: string;
         };
+        ExpiryResponse: {
+            actor?: string;
+            assigned_to_you?: boolean;
+            /** Format: date-time */
+            decided_at?: string;
+            /** Format: date-time */
+            due_at: string;
+            next_id?: string;
+            responder?: string;
+            /** @enum {string} */
+            state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
+        };
         ExternalCA: {
             id: string;
             name: string;
@@ -24759,6 +24805,7 @@ export interface components {
             renewal_attempt?: number;
             /** Format: int64 */
             renewal_job_id?: number;
+            response?: components["schemas"]["ExpiryResponse"];
             /** Format: uuid */
             rotation_run_id?: string;
             routing_policy_id?: string;
@@ -56355,6 +56402,94 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
+            path: {
+                /** @description notification outbox id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notification"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acceptExpiryNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description notification outbox id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notification"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    handOffExpiryNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
             path: {
                 /** @description notification outbox id */
                 id: number;

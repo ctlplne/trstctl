@@ -5790,6 +5790,16 @@ export interface EvidenceReport {
   window_through: string;
 }
 
+export interface ExpiryResponse {
+  actor?: string;
+  assigned_to_you?: boolean;
+  decided_at?: string;
+  due_at: string;
+  next_id?: string;
+  responder?: string;
+  state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
+}
+
 export interface ExternalCA {
   id: string;
   name: string;
@@ -8584,6 +8594,7 @@ export interface Notification {
   read_at?: string;
   renewal_attempt?: number;
   renewal_job_id?: number;
+  response?: ExpiryResponse;
   rotation_run_id?: string;
   routing_policy_id?: string;
   serial?: string;

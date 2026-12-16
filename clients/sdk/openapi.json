@@ -30334,6 +30334,46 @@
         ],
         "type": "object"
       },
+      "ExpiryResponse": {
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "assigned_to_you": {
+            "type": "boolean"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "next_id": {
+            "type": "string"
+          },
+          "responder": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "accepted",
+              "escalated",
+              "handed_off",
+              "exhausted",
+              "changed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "due_at"
+        ],
+        "type": "object"
+      },
       "ExternalCA": {
         "properties": {
           "id": {
@@ -43106,6 +43146,9 @@
           "renewal_job_id": {
             "format": "int64",
             "type": "integer"
+          },
+          "response": {
+            "$ref": "#/components/schemas/ExpiryResponse"
           },
           "rotation_run_id": {
             "format": "uuid",
@@ -106317,6 +106360,140 @@
         ],
         "summary": "Get a notification inbox row",
         "x-trstctl-permission": "notifications:read"
+      }
+    },
+    "/api/v1/notifications/{id}/accept": {
+      "post": {
+        "operationId": "acceptExpiryNotice",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "notification outbox id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notification"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Accept responsibility for your personal certificate expiry warning",
+        "x-trstctl-permission": "notifications:write"
+      }
+    },
+    "/api/v1/notifications/{id}/handoff": {
+      "post": {
+        "operationId": "handOffExpiryNotice",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "notification outbox id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notification"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Pass your certificate warning to the next eligible backup",
+        "x-trstctl-permission": "notifications:write"
       }
     },
     "/api/v1/notifications/{id}/read": {

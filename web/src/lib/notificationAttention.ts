@@ -29,6 +29,7 @@ export function meaningfulAttention(notifications: Notification[]): Notification
   const byRisk = new Map<string, Notification>();
   for (const notification of notifications) {
     const meaningful =
+      Boolean(notification.response) ||
       deliveryProblem(notification) ||
       ((notification.severity === "critical" || notification.severity === "warning") && notification.status !== "read" && !notification.read_at);
     if (!meaningful) continue;
@@ -38,16 +39,18 @@ export function meaningfulAttention(notifications: Notification[]): Notification
     // Personal and team sends require independent delivery proof. Collapse
     // repetitions within each route, never across those two destinations.
     // Without that stable identity, preserve the individual notification.
-    const key = notification.operation_id
-      ? JSON.stringify([notification.tenant_id, "operation", notification.operation_id])
-      : notification.certificate_id
-        ? JSON.stringify([
-            notification.tenant_id,
-            notification.certificate_id,
-            notification.kind || notification.destination,
-            notification.destination === "notification.expiry_owner",
-          ])
-        : `notification:${notification.id}`;
+    const key = notification.response
+      ? `expiry:${notification.id}`
+      : notification.operation_id
+        ? JSON.stringify([notification.tenant_id, "operation", notification.operation_id])
+        : notification.certificate_id
+          ? JSON.stringify([
+              notification.tenant_id,
+              notification.certificate_id,
+              notification.kind || notification.destination,
+              notification.destination === "notification.expiry_owner",
+            ])
+          : `notification:${notification.id}`;
     const current = byRisk.get(key);
     if (!current || priority(notification) > priority(current)) byRisk.set(key, notification);
   }

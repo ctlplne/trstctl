@@ -17,17 +17,16 @@ type ExpiryContact struct {
 	Sequence       int64
 }
 
-// ExpiryContacts matches the owner's mailbox followed by at most 32 explicit
+// ExpiryContactsTx matches the owner's mailbox followed by at most 32 explicit
 // backups. A backup can be a subject or an email. Neither a shared mailbox
 // nor a subject that also names somebody else's mailbox identifies one person.
 // An offboard command denies delivery even before its event is projected.
-func (s *Store) ExpiryContacts(ctx context.Context, tenantID, primary string, backups []string) ([]ExpiryContact, error) {
+func (s *Store) ExpiryContactsTx(ctx context.Context, tx pgx.Tx, tenantID, primary string, backups []string) ([]ExpiryContact, error) {
 	if len(backups) > 32 {
 		return nil, errors.New("store: too many expiry contacts")
 	}
 	var out []ExpiryContact
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `WITH active AS (
+	rows, err := tx.Query(ctx, `WITH active AS (
  SELECT m.subject,m.email,m.last_event_sequence,
         count(*) OVER (PARTITION BY lower(trim(m.email))) AS mailbox_users,
         NOT EXISTS (SELECT 1 FROM tenant_member_offboard_commands c
@@ -44,18 +43,50 @@ func (s *Store) ExpiryContacts(ctx context.Context, tenantID, primary string, ba
  SELECT ord-1,subject,email,last_event_sequence FROM matches
  WHERE choices=1 AND mailbox_users=1 AND eligible AND email<>''
  ORDER BY ord LIMIT 33`, tenantID, append([]string{primary}, backups...))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item ExpiryContact
+		if err := rows.Scan(&item.Position, &item.Subject, &item.Email, &item.Sequence); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// ExpirySubjectTx rechecks the live certificate and its binding before a
+// response or dispatch. Lock the certificate, assignment and owner until
+// the decision has been recorded. Discovery claims follow the same ordering
+// as CertificateOwnerIDViaClaim.
+func (s *Store) ExpirySubjectTx(ctx context.Context, tx pgx.Tx, tenant, certificate string) (Certificate, Owner, error) {
+	var c Certificate
+	var o Owner
+	err := scanCertificate(tx.QueryRow(ctx, `SELECT `+certificateColumns+` FROM certificates WHERE tenant_id=$1 AND id=$2 FOR SHARE`, tenant, certificate), &c)
+	if err != nil {
+		return c, o, err
+	}
+	id := ""
+	if c.OwnerID != nil {
+		id = *c.OwnerID
+	}
+	if id == "" {
+		if c.Fingerprint == "" {
+			return c, o, pgx.ErrNoRows
+		}
+		err = tx.QueryRow(ctx, `SELECT coalesce(i.owner_id::text,'') FROM discovery_findings f
+ JOIN identities i ON i.tenant_id=f.tenant_id AND i.id=f.managed_identity_id
+ WHERE f.tenant_id=$1 AND f.fingerprint=$2 AND f.managed_identity_id IS NOT NULL
+ ORDER BY f.discovered_at DESC LIMIT 1 FOR SHARE OF f,i`, tenant, c.Fingerprint).Scan(&id)
 		if err != nil {
-			return err
+			return c, o, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var item ExpiryContact
-			if err := rows.Scan(&item.Position, &item.Subject, &item.Email, &item.Sequence); err != nil {
-				return err
-			}
-			out = append(out, item)
+		if id == "" {
+			return c, o, pgx.ErrNoRows
 		}
-		return rows.Err()
-	})
-	return out, err
+	}
+	err = scanOwnerRecord(tx.QueryRow(ctx, ownerByIDQuery+" FOR SHARE", tenant, id), &o)
+	return c, o, err
 }

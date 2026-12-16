@@ -4022,8 +4022,13 @@ func componentSchemas() map[string]*Schema {
 		"routing_source":    {Type: "string", Enum: []string{"explicit_policy", "inherited_policy", "default_policy", "all_channels", "channel_test", "report_schedule", "named_recipient"}, Description: "Selection used by this successful channel. Absent on historical receipts that did not retain routing evidence."},
 		"routing_policy_id": str(), "routing_policy_scope": str(), "routing_policy_digest": str(),
 	}, "id", "channel", "attempts", "delivered_at")
+	expiryResponse := object(map[string]*Schema{
+		"state":  {Type: "string", Enum: []string{"waiting", "accepted", "escalated", "handed_off", "exhausted", "changed"}},
+		"due_at": timestamp(), "decided_at": timestamp(), "actor": str(), "responder": str(), "assigned_to_you": {Type: "boolean"}, "next_id": str(),
+	}, "state", "due_at")
 	notification := object(map[string]*Schema{
-		"id": str(), "tenant_id": uuid(), "destination": str(), "kind": str(),
+		"response": ref("ExpiryResponse"),
+		"id":       str(), "tenant_id": uuid(), "destination": str(), "kind": str(),
 		"identity_id": uuid(), "operation_id": str(),
 		"rotation_run_id": uuid(), "renewal_job_id": {Type: "integer", Format: "int64"}, "renewal_attempt": {Type: "integer", Description: "Historical failed host-job attempt; separate from notification delivery attempts."},
 		"certificate_fingerprint": str(), "deployment_receipt_id": uuid(),
@@ -9255,6 +9260,7 @@ func componentSchemas() map[string]*Schema {
 		"NotificationRoutingPolicyPreview":         notificationRoutingPolicyPreview,
 		"NotificationRoutingPreview":               notificationRoutingPreview,
 		"Notification":                             notification,
+		"ExpiryResponse":                           expiryResponse,
 		"NotificationDelivery":                     notificationDelivery,
 		"NotificationList":                         list("Notification"),
 		"PolicyDryRunRequest":                      policyDryRunReq,

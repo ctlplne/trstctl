@@ -448,8 +448,8 @@ decision.
 
 #### Personal expiry email
 
-The usual expiry route still warns the team. To send **one additional email**
-to a person, configure the deployment's SMTP relay, team recipients and
+The usual expiry route still warns the team. To ask a named person to take
+responsibility, configure the deployment's SMTP relay, team recipients and
 [notification settings](../configuration.md). For example, replace the sample
 domain with the exact mail domain you operate and set these values on the server.
 
@@ -458,6 +458,7 @@ TRSTCTL_NOTIFICATIONS_EMAIL_ENABLED=true
 TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS=true
 TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS=ops.example
 TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_OWNER_NOTICES=true
+TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW=24h
 ```
 
 Enabling named recipients also enables individual emergency access notices.
@@ -474,14 +475,45 @@ per-tenant rate limit. The additional expiry setting defaults to off.
    An expired attestation blocks all personal delivery for that owner.
 3. In the alert center, open **Review details**. Look for separate team and
    **Direct email to one person** receipts. The latter confirms that the relay
-   accepted the message. Contact the responder to confirm they took the incident.
+   accepted the message. Check **Responder** for the human decision.
+4. Sign in as the named person with `notifications:read` and
+   `notifications:write`. Select **Accept responsibility** to stop the timer.
+   The certificate still needs attention until you verify the replacement on
+   each live endpoint. To pass the work to the next eligible person, choose
+   **Hand off**, confirm **Notify backup** and follow **View follow-up**.
+   The backup gets a fresh deadline and must accept separately. A read-only
+   owner can receive email but cannot take the decision. Check permissions
+   when assigning people. A different administrator cannot accept for them.
 
 The worker checks the certificate and recipient again before sending. If you
 see **Personal expiry notice held**, confirm that the certificate is still
 active and call the current responder. A retry cannot redirect an old notice to
 a new contact. Changing an assignment does not replay an earlier expiry scan.
-Immediate backup selection covers an unavailable primary at scan time. There
-is no automatic handoff on silence.
+The deadline starts when each personal warning is queued. It is the earlier
+of the configured window and half the remaining time to certificate expiry.
+The default is 24 hours. Set a duration between `1m` and `168h`. The
+leader checks deadlines on its lifecycle sweep, normally once per minute.
+Existing notices keep their original deadline after restart. Earlier releases’
+messages without a timer remain historical. Keep the email route and lifecycle
+scheduler running. A broken channel can delay or prevent an escalation email.
+
+Reading a pending notice preserves its read time. If delivery later fails,
+find it in **Delivery failures**. The API reports `dead` with the original
+`read_at`. Repair the receiver before retrying. Check the delivery receipt.
+
+Reading the alert does not stop escalation. If nobody accepts by the deadline,
+the next eligible backup gets a separate warning. If the list is exhausted,
+the system queues a final team warning. Contact a responder directly. A changed
+assignment or inactive certificate stops automatic forwarding for that chain.
+Review the new owner and served certificate before taking further action.
+
+The alert list and detail include `response` on personal warnings. The fields
+include `state`, `due_at` and, where available, a responder, decision time,
+actor and `next_id` for the follow-up delivery. Submit an empty POST to
+`/api/v1/notifications/{id}/accept` or `/api/v1/notifications/{id}/handoff`
+with an `Idempotency-Key`. Use the ID of the personal delivery. A successful
+response records a decision. A transfer can still be waiting for email
+delivery. If the decision conflicts with a later state, refresh the alert.
 
 ### NHI policy compliance
 

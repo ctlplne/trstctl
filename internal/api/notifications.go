@@ -33,6 +33,7 @@ import (
 )
 
 type notificationResponse struct {
+	Response               *expiryResponse                `json:"response,omitempty"`
 	ID                     string                         `json:"id"`
 	TenantID               string                         `json:"tenant_id"`
 	Destination            string                         `json:"destination"`
@@ -1060,7 +1061,7 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]notificationResponse, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, toNotificationResponse(row))
+		items = append(items, responseForCaller(r.Context(), row))
 	}
 	next := ""
 	if len(rows) == limit {
@@ -1095,7 +1096,7 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := toNotificationResponse(row)
+	response := responseForCaller(r.Context(), row)
 	for _, receipt := range receipts {
 		response.Deliveries = append(response.Deliveries, notificationDeliveryResponse{
 			ID: receipt.ID, Channel: receipt.Channel, Attempts: receipt.Attempts, DeliveredAt: receipt.DeliveredAt,
@@ -1143,7 +1144,7 @@ func (a *API) markNotificationRead(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, toNotificationResponse(row), nil
+		return http.StatusOK, responseForCaller(ctx, row), nil
 	})
 }
 
@@ -1167,7 +1168,7 @@ func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 			}
 			return 0, nil, err
 		}
-		return http.StatusOK, toNotificationResponse(row), nil
+		return http.StatusOK, responseForCaller(ctx, row), nil
 	})
 }
 
@@ -1602,6 +1603,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		notAfter = &t
 	}
 	return notificationResponse{
+		Response:               responseForExpiry(row, alert),
 		ID:                     strconv.FormatInt(tenantview.MaskID(row.TenantID, tenantview.OutboxID, row.ID), 10),
 		TenantID:               row.TenantID,
 		Destination:            row.Destination,

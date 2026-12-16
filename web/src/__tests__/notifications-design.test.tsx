@@ -23,6 +23,8 @@ const { apiMock } = vi.hoisted(() => ({
     updateNotificationRoutingPolicy: vi.fn(),
     deleteNotificationRoutingPolicy: vi.fn(),
     testNotificationChannel: vi.fn(),
+    acceptExpiryNotice: vi.fn(),
+    handOffExpiryNotice: vi.fn(),
     markNotificationRead: vi.fn(),
     requeueNotification: vi.fn(),
   },
@@ -63,6 +65,75 @@ function renderNotifications(initialTimeZone?: string) {
 }
 
 describe("Global Alert Center", () => {
+  it("keeps a read personal warning visible and distinguishes accepting from handing off", async () => {
+    const user = userEvent.setup();
+    const notice = {
+      id: "310",
+      tenant_id: "tenant",
+      certificate_id: "sample",
+      subject: "billing",
+      destination: "notification.expiry_owner",
+      severity: "critical",
+      status: "read",
+      attempts: 1,
+      created_at: "2026-12-16T01:00:00Z",
+      read_at: "2026-12-16T01:01:00Z",
+      delivered_at: "2026-12-16T01:01:00Z",
+      response: { due_at: "2099-01-01T00:00:00Z", assigned_to_you: true, state: "waiting", responder: "Alex" },
+    };
+    let current = { ...notice };
+    apiMock.notifications.mockImplementation(async () => ({ items: [current] }));
+    apiMock.notification.mockImplementation(async () => current);
+    apiMock.acceptExpiryNotice.mockImplementation(async () => (current = { ...notice, response: { ...notice.response, state: "accepted" } }));
+    apiMock.handOffExpiryNotice.mockImplementation(async () => (current = { ...notice, response: { ...notice.response, state: "handed_off" } }));
+    renderNotifications();
+    await user.click(await screen.findByRole("button", { name: "Review details" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Notification 310" }));
+    expect(await dialog.findByText("Waiting for Alex")).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Accept responsibility" }));
+    expect(apiMock.acceptExpiryNotice).toHaveBeenCalledWith("310");
+    expect(await dialog.findByText("Accepted by Alex")).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Hand off" }));
+    expect(apiMock.handOffExpiryNotice).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: "Notify backup" }));
+    expect(await dialog.findByText("Passed to a backup by Alex")).toBeInTheDocument();
+    expect(apiMock.handOffExpiryNotice).toHaveBeenCalledTimes(1);
+    expect(apiMock.markNotificationRead).not.toHaveBeenCalled();
+  });
+
+  it("shows the separate backup and primary even to a reader without response authority", async () => {
+    const user = userEvent.setup();
+    const row = {
+      id: "311",
+      tenant_id: "tenant",
+      subject: "billing",
+      certificate_id: "one",
+      destination: "notification.expiry_owner",
+      severity: "critical",
+      status: "sent",
+      attempts: 1,
+      created_at: "2026-12-16T01:00:00Z",
+      delivered_at: "2026-12-16T01:01:00Z",
+      response: { due_at: "2099-01-01T00:00:00Z", state: "waiting", responder: "Robin" },
+    };
+    const first = { ...row, id: "310", response: { ...row.response, state: "escalated", responder: "Alex", next_id: "311" } };
+    apiMock.notifications.mockResolvedValue({ items: [first, row] });
+    apiMock.notification.mockImplementation(async (id: string) => (id === "310" ? first : row));
+    renderNotifications();
+    expect(await screen.findByText("Waiting for Robin")).toBeInTheDocument();
+    expect(screen.queryByText(/human receipt is unknown/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Direct email to one person/)).toHaveLength(2);
+    expect(screen.getByText("No reply. Escalated from Alex")).toBeInTheDocument();
+    const cards = await screen.findAllByRole("button", { name: "Review details" });
+    expect(cards).toHaveLength(2);
+    await user.click(cards[0]);
+    const follow = await screen.findByRole("button", { name: "View follow-up" });
+    await user.click(follow);
+    const dialog = within(await screen.findByRole("dialog", { name: "Notification 311" }));
+    expect(await dialog.findByText("Waiting for Robin")).toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     vi.restoreAllMocks();
     for (const mock of Object.values(apiMock)) mock.mockReset();

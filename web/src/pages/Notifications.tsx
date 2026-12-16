@@ -37,6 +37,7 @@ import {
   ViewIntroduction,
   type AlertCenterView,
 } from "@/pages/notifications/AlertCenterTabs";
+import { ExpiryResponsePanel } from "@/pages/notifications/ExpiryResponsePanel";
 import { DeliveryReceipts } from "@/pages/notifications/DeliveryReceipts";
 
 type NotificationStatus = Notification["status"];
@@ -792,6 +793,17 @@ export function Notifications() {
                   {t("notifications.receipts.retry")}
                 </Button>
               </ErrorState>
+            ) : null}
+            {detail.response ? (
+              <ExpiryResponsePanel
+                key={detail.id}
+                notification={detail}
+                onFollow={async (id) => {
+                  const row = await api.notification(id);
+                  queryClient.setQueryData(["alert-center", "detail", id], row);
+                  openDetails(row);
+                }}
+              />
             ) : null}
             {detail.identity_id ? (
               <Link

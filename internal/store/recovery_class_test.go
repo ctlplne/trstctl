@@ -614,3 +614,10 @@ func TestPAMAccountHealthChecksUseEventRecoveryAndSnapshotsA274L1L1(t *testing.T
 		t.Fatalf("snapshot format %d could restore accounts without their recent health checks", SnapshotFormatVersion)
 	}
 }
+
+func TestExpiryResponsesUseEventRecoveryAndSnapshots(t *testing.T) {
+	const table = "notification_responses"
+	if !containsRecoveryTable(ReadModelTables, table) || !containsRecoveryTable(snapshotTables, table) || SnapshotFormatVersion < 165 {
+		t.Fatal("restoring old snapshots would lose expiry decisions")
+	}
+}

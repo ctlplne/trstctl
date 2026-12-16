@@ -8008,6 +8008,20 @@ EvidenceReport = TypedDict(
     total=False,
 )
 
+ExpiryResponse = TypedDict(
+    'ExpiryResponse',
+    {
+        'actor': str,
+        'assigned_to_you': bool,
+        'decided_at': str,
+        'due_at': str,
+        'next_id': str,
+        'responder': str,
+        'state': str,
+    },
+    total=False,
+)
+
 ExternalCA = TypedDict(
     'ExternalCA',
     {
@@ -11872,6 +11886,7 @@ Notification = TypedDict(
         'read_at': str,
         'renewal_attempt': int,
         'renewal_job_id': int,
+        'response': dict[str, Any],
         'rotation_run_id': str,
         'routing_policy_id': str,
         'serial': str,

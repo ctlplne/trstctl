@@ -28,3 +28,21 @@ func TestExpiryOwnerNoticesRequireExplicitPermission(t *testing.T) {
 		}
 	}
 }
+
+func TestExpiryResponseWindow(t *testing.T) {
+	for _, v := range []struct {
+		input string
+		valid bool
+	}{{"", true}, {"1m", true}, {"24h", true}, {"168h", true}, {"59s", false}, {"-30m", false}, {"0", false}, {"169h", false}, {"ten", false}} {
+		var cfg Notifications
+		setNotificationEnv(func(key string) string {
+			if key == "TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW" {
+				return v.input
+			}
+			return ""
+		}, &cfg)
+		if cfg.Email.CertificateResponseWindow != v.input || (len(validateNotifications(cfg)) == 0) != v.valid {
+			t.Fatalf("unexpected response interval validation for %q", v.input)
+		}
+	}
+}

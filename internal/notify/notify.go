@@ -236,6 +236,7 @@ type Alert struct {
 	// (RecipientChannel) delivers it, to that person alone; routing policy
 	// does not widen it.
 	Recipient *AlertRecipient `json:"recipient,omitempty"`
+	Response  *ExpiryRequest  `json:"expiry_response,omitempty"`
 
 	// CA calendar fields (H5), set only on KindCAHorizon and
 	// KindCAValidityCompression. AuthorityID names the CA rather than a

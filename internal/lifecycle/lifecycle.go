@@ -258,6 +258,7 @@ func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, erro
 			alert.OwnerEmail = alertContext.Owner.Email
 		}
 		var personal []byte
+		var request *notify.ExpiryRequest
 		if m.cfg.ExpiryOwners != nil {
 			notice, err := m.cfg.ExpiryOwners.Notice(ctx, alert, now)
 			if err != nil {
@@ -266,6 +267,7 @@ func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, erro
 			if notice == nil {
 				alert.Detail += ". No eligible personal contact. Check owner attestation, active members, permitted domains and backups."
 			} else {
+				request = notice.Response
 				personal, err = json.Marshal(notice)
 				if err != nil {
 					return alerted, err
@@ -286,9 +288,11 @@ func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, erro
 				return enqueueErr
 			}
 			if inserted && personal != nil {
-				if _, err := m.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
-					TenantID: tenantID, Destination: notify.DestinationExpiryOwner, IdempotencyKey: "expiry-person:" + c.ID, Payload: personal,
-				}); err != nil {
+				key := "expiry-person:" + c.ID
+				if _, err := m.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: tenantID, Destination: notify.DestinationExpiryOwner, IdempotencyKey: key, Payload: personal}); err != nil {
+					return err
+				}
+				if err := m.store.ScheduleExpiryResponseTx(ctx, tx, tenantID, key, request.ResponderRef, request.DueAt); err != nil {
 					return err
 				}
 			}

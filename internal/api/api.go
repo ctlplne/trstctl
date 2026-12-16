@@ -30,6 +30,7 @@ import (
 	"trstctl.com/trstctl/internal/graph"
 	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/privacy"
@@ -229,6 +230,7 @@ type API struct {
 	applicationTickets                 ApplicationTickets
 	cmdbExports                        CMDBCertificateExports
 	notificationOutbox                 *orchestrator.Outbox
+	expiryOwners                       func() *notify.ExpiryOwners
 	outboxCircuits                     func() []orchestrator.CircuitSnapshot
 	bulkheadStats                      func() []bulkhead.Stats
 	upgradePreflight                   func(context.Context) (any, error)
@@ -425,6 +427,7 @@ type config struct {
 	applicationTickets         ApplicationTickets
 	cmdbExports                CMDBCertificateExports
 	notificationOutbox         *orchestrator.Outbox
+	expiryOwners               func() *notify.ExpiryOwners
 	outboxCircuits             func() []orchestrator.CircuitSnapshot
 	bulkheadStats              func() []bulkhead.Stats
 	upgradePreflight           func(context.Context) (any, error)
@@ -778,6 +781,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		applicationTickets:          cfg.applicationTickets,
 		cmdbExports:                 cfg.cmdbExports,
 		notificationOutbox:          cfg.notificationOutbox,
+		expiryOwners:                cfg.expiryOwners,
 		outboxCircuits:              cfg.outboxCircuits,
 		bulkheadStats:               cfg.bulkheadStats,
 		upgradePreflight:            cfg.upgradePreflight,

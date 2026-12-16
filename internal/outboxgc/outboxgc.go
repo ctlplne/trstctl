@@ -85,6 +85,7 @@ func (w *Sweeper) Sweep(ctx context.Context) (int64, error) {
 		  WHERE queued.status = 'delivered'
 		    AND queued.delivered_at IS NOT NULL
 		    AND queued.delivered_at < $1
+		    AND queued.expiry_due_at IS NULL
 		    AND cardinality(queued.receiver_pending_ids) = 0
 		    AND `+store.AgentAttemptsResolvedSQL("queued")+`
 		    AND (

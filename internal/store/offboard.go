@@ -120,6 +120,7 @@ var TenantScopedTables = []string{
 	"ca_account_order_observations",
 	"discovery_findings",
 	"notification_reads",
+	"notification_responses",
 	"notification_threshold_deliveries",
 	"notification_delivery_receipts",
 	"notification_test_operations",

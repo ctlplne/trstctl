@@ -134,8 +134,23 @@ export function NeedsAttention({
                 />
                 <Fact
                   label={t("notifications.center.automation")}
-                  value={heldExpiry(notification) ? t("notifications.failure.heldAutomation") : automationLabel(notification, t)}
+                  value={
+                    heldExpiry(notification)
+                      ? t("notifications.failure.heldAutomation")
+                      : notification.response && notification.delivered_at
+                        ? `${t("notifications.receipts.named_recipient")} · ${formatDateTime(notification.delivered_at)}`
+                        : automationLabel(notification, t)
+                  }
                 />
+                {notification.response ? (
+                  <Fact
+                    label={t("notifications.response.title")}
+                    value={`${t(`notifications.response.${notification.response.state}`)} ${notification.response.actor || notification.response.responder || t("notifications.response.unavailable")}`}
+                  />
+                ) : null}
+                {notification.response?.state === "waiting" ? (
+                  <p className="text-sm font-medium">{t("notifications.response.deadline", { time: formatDateTime(notification.response.due_at) })}</p>
+                ) : null}
                 <DeliveryFailureFact notification={notification} />
               </div>
               <div className="flex flex-wrap gap-2">

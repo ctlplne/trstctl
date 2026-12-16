@@ -3355,6 +3355,8 @@ export interface Api {
   updateNotificationRoutingPolicy(id: string, input: NotificationRoutingPolicyRequest): Promise<NotificationRoutingPolicy>;
   deleteNotificationRoutingPolicy(id: string): Promise<void>;
   testNotificationChannel(id: string, input: NotificationChannelTestRequest): Promise<NotificationChannelTest>;
+  acceptExpiryNotice(id: string): Promise<Notification>;
+  handOffExpiryNotice(id: string): Promise<Notification>;
   markNotificationRead(id: string): Promise<Notification>;
   requeueNotification(id: string): Promise<Notification>;
 }
@@ -4725,6 +4727,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<NotificationRoutingPolicy>("PUT", `/api/v1/notification-routing-policies/${encodeURIComponent(id)}`, input),
   deleteNotificationRoutingPolicy: (id) => mutate<void>("DELETE", `/api/v1/notification-routing-policies/${encodeURIComponent(id)}`),
   testNotificationChannel: (id, input) => mutate<NotificationChannelTest>("POST", `/api/v1/notification-channels/${encodeURIComponent(id)}/test`, input),
+  acceptExpiryNotice: (id) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/accept`),
+  handOffExpiryNotice: (id) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/handoff`),
   markNotificationRead: (id) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/read`),
   requeueNotification: (id) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/requeue`),
 };

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -871,6 +872,15 @@ func TestServedExpiryEscalatesToOwnerAndApproversCAPLIFE04(t *testing.T) {
 }
 
 func TestServedNotificationAPIDeadLetterRequeueAndRead(t *testing.T) {
+	checkNotificationRetry(t, false)
+}
+
+func TestServedReadCannotHideFailedDelivery(t *testing.T) {
+	checkNotificationRetry(t, true)
+}
+
+func checkNotificationRetry(t *testing.T, readBeforeFailure bool) {
+	t.Helper()
 	ch := &flakyNotificationChannel{err: errors.New("smtp unavailable")}
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.NotificationChannels = []notify.Notifier{ch}
@@ -901,6 +911,15 @@ func TestServedNotificationAPIDeadLetterRequeueAndRead(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatalf("enqueue notification outbox: %v", err)
+	}
+	if readBeforeFailure {
+		// The reader can open a notice before the last delivery attempt.
+		// A read timestamp must not remove a subsequent failure or the retry.
+		noticed := "/api/v1/notifications/" + strconv.FormatInt(shownOutboxID(h.tenant, outboxID), 10)
+		readStatus, readBody := secretsReqKey(t, h, http.MethodPost, noticed+"/read", tok, "read-before-attempt", nil)
+		if readStatus != http.StatusOK || !bytes.Contains(readBody, []byte("\"read_at\"")) {
+			t.Fatalf("mark pending notice read: HTTP %d", readStatus)
+		}
 	}
 	if _, err := h.store.SystemPool().Exec(context.Background(),
 		`UPDATE outbox
@@ -937,6 +956,16 @@ func TestServedNotificationAPIDeadLetterRequeueAndRead(t *testing.T) {
 		t.Fatalf("bad dead notification: %+v", listed.Items[0])
 	}
 
+	if readBeforeFailure {
+		code, detail := secretsReq(t, h, http.MethodGet, "/api/v1/notifications/"+notificationID, tok, nil)
+		var failed struct {
+			Status string    `json:"status"`
+			ReadAt time.Time `json:"read_at"`
+		}
+		if code != http.StatusOK || json.Unmarshal(detail, &failed) != nil || failed.Status != "dead" || failed.ReadAt.IsZero() {
+			t.Fatalf("failure and original read receipt must both be visible: %d %+v", code, failed)
+		}
+	}
 	ch.err = nil
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/notifications/"+notificationID+"/requeue", tok, "notif-c8-3-requeue", nil)
 	if status != http.StatusOK {
