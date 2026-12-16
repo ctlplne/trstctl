@@ -201,7 +201,7 @@ var mcpToolInputSchema = map[string]any{
 	"properties": map[string]any{
 		"subject":     map[string]any{"type": "string", "description": "identity, certificate, owner or resource the tool should answer about"},
 		"path_params": map[string]any{"type": "object", "description": "path parameters for REST-backed tools", "additionalProperties": map[string]any{"type": "string"}},
-		"query":       map[string]any{"type": "object", "description": "query parameters for REST-backed tools", "additionalProperties": map[string]any{"type": "string"}},
+		"query":       map[string]any{"type": "object", "description": "filters and paging for inventory and REST tools", "additionalProperties": map[string]any{"type": "string"}},
 		"body":        map[string]any{"type": "object", "description": "request body for REST-backed tools"},
 		"reason":      map[string]any{"type": "string", "description": "operator reason recorded with guarded write tools"},
 		"identity_id": map[string]any{"type": "string", "description": "lifecycle identity a certificate write tool acts on"},

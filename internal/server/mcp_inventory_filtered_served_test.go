@@ -3,15 +3,20 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/mcpserver"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -123,6 +128,49 @@ func TestServedMCPInventoryReturnsFilteredPagesWithoutSecretMaterial(t *testing.
 	if !h.hasEvent(t, "mcp.tool.rest") {
 		t.Fatal("inventory tools returned rows without a durable MCP audit record")
 	}
+	var mcpIn, mcpOut bytes.Buffer
+	mcpIn.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"qa","version":"1"}}}` + "\n")
+	mcpIn.WriteString(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n")
+	mcpIn.WriteString(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rest_list_certificates","arguments":{"query":{"q":"mcp-target","limit":"1"}}}}` + "\n")
+	mcpIn.WriteString(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"query_credentials","arguments":{"query":{"kind":"secret","filter":"mcp-target-secret"}}}}` + "\n")
+	if code := cli.Run(t.Context(), []string{"mcp", "serve"}, cli.Env{Server: h.ts.URL, Token: token, Tenant: h.tenant, HTTPClient: h.ts.Client()}, &mcpIn, &mcpOut, io.Discard); code != 0 {
+		t.Fatalf("scoped stdio MCP client exit %d", code)
+	}
+	dec := json.NewDecoder(&mcpOut)
+	for id := 1; id <= 4; id++ {
+		var message struct {
+			ID     int `json:"id"`
+			Result struct {
+				IsError bool `json:"isError"`
+				Tools   []struct {
+					Name         string          `json:"name"`
+					OutputSchema json.RawMessage `json:"outputSchema"`
+				} `json:"tools"`
+				StructuredContent json.RawMessage `json:"structuredContent"`
+			} `json:"result"`
+		}
+		if err := dec.Decode(&message); err != nil || message.ID != id {
+			t.Fatalf("stdio MCP message %d: %+v, err %v", id, message, err)
+		}
+		if id == 2 {
+			for _, tool := range message.Result.Tools {
+				if tool.Name == "query_credentials" && !bytes.Contains(tool.OutputSchema, []byte(`"next_cursor"`)) {
+					t.Fatal("stdio client did not receive the paging schema")
+				}
+			}
+		}
+		if id >= 3 {
+			if message.Result.IsError || len(message.Result.StructuredContent) == 0 || len(mcpSchemaProblems(t, mcpserver.ResultSchema(), message.Result.StructuredContent)) != 0 {
+				t.Fatalf("stdio MCP tool %d did not return schema-valid structured content: %s", id, message.Result.StructuredContent)
+			}
+			if id == 3 && !bytes.Contains(message.Result.StructuredContent, []byte(`"next_cursor"`)) {
+				t.Fatal("stdio certificate page lost its cursor")
+			}
+			if id == 4 && (!bytes.Contains(message.Result.StructuredContent, []byte("mcp-target-secret")) || bytes.Contains(message.Result.StructuredContent, []byte("PRIVATE KEY"))) {
+				t.Fatalf("stdio secret identity result is incomplete or leaked an attribute: %s", message.Result.StructuredContent)
+			}
+		}
+	}
 	status, body := aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/query_credentials", token, map[string]any{"query": map[string]string{"kind": "secret", "filter": "mcp-target-secret"}})
 	if status != http.StatusOK || !strings.Contains(string(body), "mcp-target-secret") || strings.Contains(string(body), "PRIVATE KEY") {
 		t.Fatalf("secret identity inventory exposed a value or lost the filtered record: %d %s", status, body)
@@ -144,6 +192,25 @@ func TestServedMCPInventoryReturnsFilteredPagesWithoutSecretMaterial(t *testing.
 		if status != http.StatusForbidden {
 			t.Fatalf("%s missing inventory permission: %d %s", tool, status, body)
 		}
+	}
+	denied := map[string]bool{}
+	if err := h.log.Replay(t.Context(), 0, func(ev events.Event) error {
+		if ev.TenantID != h.tenant || ev.Type != orchestrator.EventAuthzDecision {
+			return nil
+		}
+		var decision orchestrator.AuthzDecision
+		if err := json.Unmarshal(ev.Data, &decision); err != nil {
+			return err
+		}
+		if decision.Decision == "deny" && decision.Resource == "api_route" {
+			denied[decision.Permission] = true
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !denied["certs:read"] || !denied["identities:read"] {
+		t.Fatalf("inventory permission refusals lacked durable audit decisions: %v", denied)
 	}
 	if err := h.log.Close(); err != nil {
 		t.Fatal(err)
