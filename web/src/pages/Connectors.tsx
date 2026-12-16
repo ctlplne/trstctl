@@ -28,6 +28,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
+import { HostDeliveryRecovery, failedHostCheck } from "@/pages/connectors/HostDeliveryRecovery";
 import { RecoveryResult } from "@/pages/connectors/RecoveryResult";
 import { EndpointContainment } from "@/pages/connectors/EndpointContainment";
 import { EndpointPurge } from "@/pages/connectors/EndpointPurge";
@@ -780,7 +781,7 @@ export function Connectors() {
                     role="status"
                     className="rounded-control border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm text-foreground md:col-span-3"
                   >
-                    {deployStateMessage}
+                    {deployStateMessage} {t("connectors.retry.guide")}
                   </p>
                 ) : null}
                 <div className="flex flex-wrap gap-2 md:col-span-3">
@@ -1775,12 +1776,22 @@ export function Connectors() {
               {t("parity.fullConnectorDeliveryReceiptEvidenceIncluding_080df5")}
             </p>
           </header>
+          {failedHostCheck(deliveryDetail) && (
+            <HostDeliveryRecovery
+              key={deliveryDetail.id + ":" + deliveryDetail.attempts}
+              initial={deliveryDetail}
+              onResult={(row) => {
+                setDeliveryDetail((selected) => (selected?.id === row.id && selected.attempts < row.attempts ? row : selected));
+                void refresh();
+              }}
+            />
+          )}
           <dl className="grid gap-2 p-5 text-sm">
             <ConnectorDetailRow term="ID" mono>
               {deliveryDetail.id}
             </ConnectorDetailRow>
             <ConnectorDetailRow term="Status">
-              <StatusBadge value={deliveryDetail.status} vocabulary="delivery" tone={deliveryStatusTone(deliveryDetail.status)} />
+              <DeliveryBadge receipt={deliveryDetail} />
             </ConnectorDetailRow>
             <ConnectorDetailRow term="Connector">{deliveryDetail.connector}</ConnectorDetailRow>
             <ConnectorDetailRow term="Target">{deliveryDetail.target}</ConnectorDetailRow>
@@ -1921,6 +1932,11 @@ function ConnectorDetailRow({ children, mono = false, term }: { term: string; ch
   );
 }
 
+function DeliveryBadge({ receipt }: { receipt: ConnectorDelivery }) {
+  const status = failedHostCheck(receipt) ? "verify_failed" : receipt.status;
+  return <StatusBadge value={status} vocabulary="delivery" tone={deliveryStatusTone(status)} />;
+}
+
 function ConnectorDeliveryReceiptTable({ receipts, onDetails }: { receipts: ConnectorDelivery[]; onDetails: (receipt: ConnectorDelivery) => void }) {
   const { t } = useTranslation();
   const columns = useMemo<DataGridColumn<ConnectorDelivery>[]>(
@@ -1928,7 +1944,7 @@ function ConnectorDeliveryReceiptTable({ receipts, onDetails }: { receipts: Conn
       {
         id: "status",
         header: t("source.status.920e413c7d"),
-        cell: (receipt) => <StatusBadge value={receipt.status} vocabulary="delivery" tone={deliveryStatusTone(receipt.status)} />,
+        cell: (receipt) => <DeliveryBadge receipt={receipt} />,
       },
       {
         id: "updated",

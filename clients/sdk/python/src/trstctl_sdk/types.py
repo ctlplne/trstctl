@@ -5624,6 +5624,8 @@ ConnectorDelivery = TypedDict(
         'identity_id': str,
         'outbox_id': int,
         'reason': str,
+        'retry': dict[str, Any],
+        'retry_pending': bool,
         'rollback_ref': str,
         'status': str,
         'target': str,
@@ -8651,6 +8653,28 @@ HoneyTokenList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+    },
+    total=False,
+)
+
+HostDeliveryRetry = TypedDict(
+    'HostDeliveryRetry',
+    {
+        'attempt': int,
+        'fingerprint': str,
+        'identity_id': str,
+        'target_id': str,
+        'target_revision': str,
+    },
+    total=False,
+)
+
+HostDeliveryRetryAccepted = TypedDict(
+    'HostDeliveryRetryAccepted',
+    {
+        'receipt_id': str,
+        'retry': dict[str, Any],
+        'status': str,
     },
     total=False,
 )

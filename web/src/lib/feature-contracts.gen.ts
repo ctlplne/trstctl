@@ -4440,6 +4440,7 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: bindIdentityConnectorTarget",
             "OpenAPI operationId: listConnectorDeliveries",
             "OpenAPI operationId: getConnectorDelivery",
+            "OpenAPI operationId: retryHostDelivery",
             "OpenAPI operationId: listOutboxCircuits",
             "OpenAPI operationId: listEndpointVerifications",
             "OpenAPI operationId: getEndpointVerification",
@@ -4461,6 +4462,7 @@ export const canonicalCapabilities = [
             "CLI command: connector target rollback",
             "CLI command: connectors deliveries list",
             "CLI command: connectors deliveries get",
+            "CLI command: connectors deliveries retry",
             "CLI command: connectors outbox-circuits",
             "CLI command: endpoints verifications",
             "CLI command: endpoints verifications get",
@@ -6728,6 +6730,8 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: listNotifications",
             "OpenAPI operationId: getNotification",
             "OpenAPI operationId: markNotificationRead",
+            "OpenAPI operationId: acceptExpiryNotice",
+            "OpenAPI operationId: handOffExpiryNotice",
             "OpenAPI operationId: requeueNotification",
             "OpenAPI operationId: previewNotificationRouting",
             "CLI command: notifications channels",
@@ -6745,6 +6749,8 @@ export const canonicalCapabilities = [
             "CLI command: notifications list",
             "CLI command: notifications get",
             "CLI command: notifications read",
+            "CLI command: notifications accept",
+            "CLI command: notifications handoff",
             "CLI command: notifications requeue",
             "CLI command: notifications routing-preview"
           ]

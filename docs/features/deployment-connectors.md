@@ -317,6 +317,35 @@ Receipt details open at the heading so the receipt identity remains visible on
 small screens. Tab and Shift+Tab stay within the dialog; Escape closes it and
 returns focus to the Details button that opened it.
 
+If the host installed a certificate but the listener still serves the old one,
+repair the local reload or listener first. Open **Health, retries, and rollback**,
+select **Details** for the affected host and compare its target and fingerprint.
+Choose **Retry delivery** with `connectors:write`. Only that host receives the
+original job. It reuses its retained key and certificate without asking the CA to
+sign again. Keep the failure open while the job is queued. Use **Check result**
+and compare the new attempt with the certificate served by that listener.
+
+To use the CLI, set `receipt` to that delivery ID and `retry_key` to a new, unique
+request key. Inspect the returned `retry` object before sending it unchanged.
+
+```sh
+trstctl-cli connectors deliveries get "$receipt" | jq -e '.retry // error("No eligible retry")' > review.json
+cat review.json
+```
+
+After checking the identity, target, revision, fingerprint and attempt, run
+
+```sh
+trstctl-cli --idempotency-key "$retry_key" connectors deliveries retry "$receipt" -f review.json
+trstctl-cli connectors deliveries get "$receipt"
+```
+
+Reuse the same request key and file if that response is lost. A queued response
+or `retry_pending` means the agent still needs to verify the live service.
+If the target changed, a rollback intervened or another certificate took over,
+refresh the receipt and review the current deployment. A missing host key needs
+separate recovery. This action cannot retry an unsigned order.
+
 Enrollment, replacement, and recovery share paged identity choices. The console
 shows how many identities are loaded and offers **Load more identities** whenever
 the server returns another page. A failed page can be retried without discarding

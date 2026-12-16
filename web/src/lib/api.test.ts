@@ -3163,6 +3163,13 @@ describe("CLI-parity client methods (S3.3)", () => {
       method: "GET",
       path: "/api/v1/connectors/deliveries?limit=20&identity_id=i1",
     },
+    {
+      name: "retryHostDelivery",
+      call: () => api.retryHostDelivery("d1", { identity_id: "i1", target_id: "t1", target_revision: "r1", attempt: 1, fingerprint: "f1" }),
+      method: "POST",
+      path: "/api/v1/connectors/deliveries/d1/retry",
+      status: 202,
+    },
     { name: "connectorDelivery", call: () => api.connectorDelivery("d1"), method: "GET", path: "/api/v1/connectors/deliveries/d1" },
     {
       name: "requestEphemeralCredential",

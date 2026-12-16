@@ -339,6 +339,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "connector.plugin_deployed", "connector.plugin_failed", "connector.plugin_denied":
 		return shape(`{"connector":"","target":"","fingerprint":"","detail":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/fingerprint", "/detail"}}), true
+	case "connector.host_retry.requested":
+		return shape(`{"receipt_id":"","identity_id":"","target_id":"","target_revision":"","fingerprint":"","attempt":1}`), true
 	case "connector.rollback.requested":
 		return shape(`{"connector":"","target":"","target_id":"","identity_id":"","target_config":{"key":""},"predecessor_fingerprint":"","allow_legacy_object":true,"predecessor_serial":"","successor_fingerprint":"","reason":"","requested_by":"","required_agent_id":"","required_agent_role":""}`,
 			catalogPrivacyShapeOptions{

@@ -4515,6 +4515,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/connectors/deliveries/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry an unverified deployment with the original host key and certificate */
+        post: operations["retryHostDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/connectors/outbox-circuits": {
         parameters: {
             query?: never;
@@ -18959,6 +18976,8 @@ export interface components {
             identity_id?: string;
             outbox_id?: number;
             reason?: string;
+            retry?: components["schemas"]["HostDeliveryRetry"];
+            retry_pending?: boolean;
             rollback_ref?: string;
             /** @enum {string} */
             status: "containment_queued" | "containment_stopped" | "containment_different_leaf" | "containment_unverified" | "containment_failed" | "cancelled" | "purge_queued" | "purged" | "purge_different_leaf" | "purge_absent" | "purge_failed" | "takedown_queued" | "taken_down" | "takedown_bound" | "takedown_absent" | "takedown_failed" | "trust_anchor_removal_queued" | "trust_anchor_removed" | "trust_anchor_absent" | "trust_anchor_removal_refused" | "trust_anchor_removal_failed" | "takedown_refused" | "queued" | "delivered" | "failed" | "verified" | "verify_failed" | "config_validated" | "rollback_recorded" | "rollback_queued" | "rolled_back" | "rollback_refused" | "rollback_failed" | "dry_run_queued" | "dry_run_planned" | "dry_run_blocked" | "test_succeeded";
@@ -21768,6 +21787,23 @@ export interface components {
         HoneyTokenList: {
             items: components["schemas"]["HoneyToken"][];
             next_cursor?: string;
+        };
+        /** @description Submit the unmodified retry object from the failed receipt. The enrolled host must still hold this exact certificate and key. A fresh signed listener check determines the outcome. */
+        HostDeliveryRetry: {
+            attempt: number;
+            fingerprint: string;
+            /** Format: uuid */
+            identity_id: string;
+            /** Format: uuid */
+            target_id: string;
+            target_revision: string;
+        };
+        HostDeliveryRetryAccepted: {
+            /** Format: uuid */
+            receipt_id: string;
+            retry: components["schemas"]["HostDeliveryRetry"];
+            /** @enum {string} */
+            status: "queued";
         };
         HostKeyAttestationPolicy: {
             /** @description Operator roots the TPM attestation key's certificate chains to (PEM) */
@@ -45370,6 +45406,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorDelivery"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retryHostDelivery: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostDeliveryRetry"];
+            };
+        };
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostDeliveryRetryAccepted"];
                 };
             };
             /** @description client error */

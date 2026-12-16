@@ -616,6 +616,8 @@ public final class OpenApiSchemas {
       "HoneyTokenCreateRequest",
       "HoneyTokenCreateResponse",
       "HoneyTokenList",
+      "HostDeliveryRetry",
+      "HostDeliveryRetryAccepted",
       "HostKeyAttestationPolicy",
       "ITSMTicket",
       "IdempotencyResultProtectionReadout",

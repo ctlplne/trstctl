@@ -306,22 +306,24 @@ type connectorTargetActionRequest struct {
 }
 
 type connectorDeliveryResponse struct {
-	ID             string    `json:"id"`
-	TenantID       string    `json:"tenant_id"`
-	OutboxID       *int64    `json:"outbox_id,omitempty"`
-	IdentityID     *string   `json:"identity_id,omitempty"`
-	Destination    string    `json:"destination"`
-	Connector      string    `json:"connector"`
-	Target         string    `json:"target"`
-	Fingerprint    string    `json:"fingerprint"`
-	Status         string    `json:"status"`
-	Attempts       int       `json:"attempts"`
-	Reason         string    `json:"reason"`
-	Detail         string    `json:"detail"`
-	RollbackRef    string    `json:"rollback_ref"`
-	IdempotencyKey string    `json:"idempotency_key"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	Retry          *store.HostDeliveryRetry `json:"retry,omitempty"`
+	RetryPending   bool                     `json:"retry_pending,omitempty"`
+	ID             string                   `json:"id"`
+	TenantID       string                   `json:"tenant_id"`
+	OutboxID       *int64                   `json:"outbox_id,omitempty"`
+	IdentityID     *string                  `json:"identity_id,omitempty"`
+	Destination    string                   `json:"destination"`
+	Connector      string                   `json:"connector"`
+	Target         string                   `json:"target"`
+	Fingerprint    string                   `json:"fingerprint"`
+	Status         string                   `json:"status"`
+	Attempts       int                      `json:"attempts"`
+	Reason         string                   `json:"reason"`
+	Detail         string                   `json:"detail"`
+	RollbackRef    string                   `json:"rollback_ref"`
+	IdempotencyKey string                   `json:"idempotency_key"`
+	CreatedAt      time.Time                `json:"created_at"`
+	UpdatedAt      time.Time                `json:"updated_at"`
 }
 
 type outboxCircuitResponse struct {
@@ -1965,7 +1967,15 @@ func (a *API) getConnectorDelivery(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, toConnectorDeliveryResponse(row))
+	response := toConnectorDeliveryResponse(row)
+	if row.Status == "verify_failed" || row.Reason == "agent_delivered_verification_failed" {
+		response.Retry, response.RetryPending, err = a.store.HostDeliveryRetryReview(r.Context(), tenantID, row.ID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
+	a.writeJSON(w, http.StatusOK, response)
 }
 
 func (a *API) listRotationRuns(w http.ResponseWriter, r *http.Request) {

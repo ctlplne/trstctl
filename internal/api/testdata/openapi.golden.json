@@ -22042,6 +22042,12 @@
           "reason": {
             "type": "string"
           },
+          "retry": {
+            "$ref": "#/components/schemas/HostDeliveryRetry"
+          },
+          "retry_pending": {
+            "type": "boolean"
+          },
           "rollback_ref": {
             "type": "string"
           },
@@ -32297,6 +32303,59 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "HostDeliveryRetry": {
+        "description": "Submit the unmodified retry object from the failed receipt. The enrolled host must still hold this exact certificate and key. A fresh signed listener check determines the outcome.",
+        "properties": {
+          "attempt": {
+            "type": "integer"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "target_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "target_revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity_id",
+          "target_id",
+          "target_revision",
+          "fingerprint",
+          "attempt"
+        ],
+        "type": "object"
+      },
+      "HostDeliveryRetryAccepted": {
+        "properties": {
+          "receipt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "retry": {
+            "$ref": "#/components/schemas/HostDeliveryRetry"
+          },
+          "status": {
+            "enum": [
+              "queued"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "receipt_id",
+          "status",
+          "retry"
         ],
         "type": "object"
       },
@@ -89987,6 +90046,83 @@
         ],
         "summary": "Get a connector delivery receipt",
         "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/connectors/deliveries/{id}/retry": {
+      "post": {
+        "operationId": "retryHostDelivery",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostDeliveryRetry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostDeliveryRetryAccepted"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Retry an unverified deployment with the original host key and certificate",
+        "x-trstctl-permission": "connectors:write"
       }
     },
     "/api/v1/connectors/outbox-circuits": {

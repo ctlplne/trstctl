@@ -3966,7 +3966,12 @@ func componentSchemas() map[string]*Schema {
 		"executing_job_ids": {Type: "array", Items: &Schema{Type: "integer"}},
 		"receipts":          {Type: "array", Items: ref("ConnectorDelivery")},
 	}, "target_id", "withdrawn_job_ids", "recalled_job_ids", "executing_job_ids", "receipts")
+	hostDeliveryRetry := object(map[string]*Schema{
+		"identity_id": uuid(), "target_id": uuid(), "target_revision": str(), "fingerprint": str(), "attempt": {Type: "integer"},
+	}, "identity_id", "target_id", "target_revision", "fingerprint", "attempt")
+	hostDeliveryRetry.Description = "Submit the unmodified retry object from the failed receipt. The enrolled host must still hold this exact certificate and key. A fresh signed listener check determines the outcome."
 	connectorDelivery := object(map[string]*Schema{
+		"retry": ref("HostDeliveryRetry"), "retry_pending": {Type: "boolean"},
 		"id": uuid(), "tenant_id": uuid(), "outbox_id": {Type: "integer"}, "identity_id": uuid(),
 		"destination": str(), "connector": str(), "target": str(), "fingerprint": str(),
 		// Generated from the served status vocabulary so the published contract
@@ -9239,6 +9244,8 @@ func componentSchemas() map[string]*Schema {
 		"EndpointRecoveryCheck":                    endpointRecoveryCheck,
 		"EndpointRecoveryReadiness":                endpointRecoveryReadiness,
 		"ConnectorDelivery":                        connectorDelivery,
+		"HostDeliveryRetry":                        hostDeliveryRetry,
+		"HostDeliveryRetryAccepted":                object(map[string]*Schema{"receipt_id": uuid(), "status": {Type: "string", Enum: []string{"queued"}}, "retry": ref("HostDeliveryRetry")}, "receipt_id", "status", "retry"),
 		"ConnectorDeliveryList":                    list("ConnectorDelivery"),
 		"ConnectorWorkCancellation":                connectorWorkCancellation,
 		"RogueInstalledTarget":                     rogueInstalledTarget,

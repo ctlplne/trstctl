@@ -26517,6 +26517,44 @@ export const messages = {
       "Deploy can issue and deliver only a requested identity. For an issued or renewing identity, wait for its bound delivery or start a fresh renewal or replacement; no new work was queued here.",
     description: "Explain why a non-requested identity cannot be sent as a new credential-bearing deployment.",
   },
+  "connectors.retry.title": {
+    defaultMessage: "Listener verification failed",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
+  "connectors.retry.action": {
+    defaultMessage: "Retry delivery",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
+  "connectors.retry.check": {
+    defaultMessage: "Check result",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
+  "connectors.retry.help": {
+    defaultMessage:
+      "Repair {target} first. Retry reinstalls the certificate below using the key retained on that host, then checks what the listener serves. The certificate authority receives no new order.",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
+  "connectors.retry.waiting": {
+    defaultMessage: "Waiting for a new listener check. The previous failure stays open until the host verifies this certificate.",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
+  "connectors.retry.unconfirmed": {
+    defaultMessage: "Could not confirm the retry. Check the result before trying again.",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
+  "connectors.retry.unavailable": {
+    defaultMessage:
+      "This attempt cannot be repeated on the original host. Check the destination, certificate validity and any rollback before planning a replacement.",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
+  "connectors.retry.readOnly": {
+    defaultMessage: "Ask an operator with connectors:write to retry this delivery after the host is repaired.",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
+  "connectors.retry.guide": {
+    defaultMessage: "For a failed listener check, open the delivery receipt under Health, retries, and rollback to review retry options.",
+    description: "Host certificate delivery recovery in the connector receipt dialog.",
+  },
   "connectors.deploy.accepted": {
     defaultMessage: "Issuance and delivery requested. Check the exact delivery receipt and live listener before treating this as deployed.",
     description: "The deploy response acknowledges a request rather than proving an external effect.",

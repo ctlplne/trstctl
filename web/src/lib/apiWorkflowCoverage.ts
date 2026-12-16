@@ -261,6 +261,14 @@ export const apiWorkflowCoverage = [
       "Delivery receipt rows on the Connectors page open a detail dialog rendering the full receipt including rollback reference, reason, and idempotency key.",
   },
   {
+    path: "/api/v1/connectors/deliveries/{id}/retry",
+    route: "/connectors",
+    owner: "SURFACE/connectors",
+    kind: "console-flow",
+    workflow: "Retry an unverified host delivery",
+    rationale: "Review the signed failure, queue the same host job and wait for a fresh listener check on the original receipt.",
+  },
+  {
     path: "/api/v1/connectors/outbox-circuits",
     route: "/connectors",
     owner: "SURFACE/runops",
@@ -357,6 +365,22 @@ export const apiWorkflowCoverage = [
     kind: "console-flow",
     workflow: "Rotation run detail lookup",
     rationale: "Rotation run rows on the Operations page open a detail dialog with fingerprints, trigger, rollback reference, and failure detail.",
+  },
+  {
+    path: "/api/v1/notifications/{id}/accept",
+    route: "/notifications",
+    owner: "SURFACE/notifications",
+    kind: "console-flow",
+    workflow: "Accept an expiry warning",
+    rationale: "An assigned responder can accept the warning independently of reading the message.",
+  },
+  {
+    path: "/api/v1/notifications/{id}/handoff",
+    route: "/notifications",
+    owner: "SURFACE/notifications",
+    kind: "console-flow",
+    workflow: "Hand off an expiry warning",
+    rationale: "The current responder can pass an unresolved warning to the next eligible backup.",
   },
   {
     path: "/api/v1/notifications/{id}",

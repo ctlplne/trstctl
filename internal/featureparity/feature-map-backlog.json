@@ -12655,6 +12655,7 @@
                 "bindIdentityConnectorTarget",
                 "listConnectorDeliveries",
                 "getConnectorDelivery",
+                "retryHostDelivery",
                 "listOutboxCircuits",
                 "listEndpointVerifications",
                 "getEndpointVerification",
@@ -12699,6 +12700,7 @@
                 "identities compromise-retry",
                 "connectors deliveries list",
                 "connectors deliveries get",
+                "connectors deliveries retry",
                 "connectors outbox-circuits",
                 "endpoints verifications",
                 "endpoints verifications get",
@@ -12955,6 +12957,7 @@
                             "OpenAPI operationId: bindIdentityConnectorTarget",
                             "OpenAPI operationId: listConnectorDeliveries",
                             "OpenAPI operationId: getConnectorDelivery",
+                            "OpenAPI operationId: retryHostDelivery",
                             "OpenAPI operationId: listOutboxCircuits",
                             "OpenAPI operationId: listEndpointVerifications",
                             "OpenAPI operationId: getEndpointVerification",
@@ -12976,6 +12979,7 @@
                             "CLI command: connector target rollback",
                             "CLI command: connectors deliveries list",
                             "CLI command: connectors deliveries get",
+                            "CLI command: connectors deliveries retry",
                             "CLI command: connectors outbox-circuits",
                             "CLI command: endpoints verifications",
                             "CLI command: endpoints verifications get",
@@ -19528,6 +19532,8 @@
                 "listNotifications",
                 "getNotification",
                 "markNotificationRead",
+                "acceptExpiryNotice",
+                "handOffExpiryNotice",
                 "requeueNotification",
                 "previewNotificationRouting"
             ],
@@ -19548,6 +19554,8 @@
                 "notifications list",
                 "notifications get",
                 "notifications read",
+                "notifications accept",
+                "notifications handoff",
                 "notifications requeue",
                 "notifications routing-preview"
             ],
@@ -19660,7 +19668,7 @@
                 },
                 "rbac": {
                     "evidence": [
-                        "feature authz manifest maps api_surface operations to route permissions: listNotificationChannels/getNotificationChannel/listNotificationRoutingPolicies/getNotificationRoutingPolicy/listNotifications/getNotification require notifications:read; createNotificationChannel/updateNotificationChannel/deleteNotificationChannel/testNotificationChannel/createNotificationRoutingPolicy/updateNotificationRoutingPolicy/deleteNotificationRoutingPolicy/markNotificationRead/requeueNotification require notifications:write.",
+                        "feature authz manifest maps api_surface operations to route permissions: listNotificationChannels/getNotificationChannel/listNotificationRoutingPolicies/getNotificationRoutingPolicy/listNotifications/getNotification require notifications:read; createNotificationChannel/updateNotificationChannel/deleteNotificationChannel/testNotificationChannel/createNotificationRoutingPolicy/updateNotificationRoutingPolicy/deleteNotificationRoutingPolicy/markNotificationRead/acceptExpiryNotice/handOffExpiryNotice/requeueNotification require notifications:write.",
                         "notification channel, inbox, and policy read routes require notifications:read; channel lifecycle mutations, channel tests, policy mutations, mark-read, and requeue require notifications:write and Idempotency-Key.",
                         "built-in viewer/mcp/cli/operator roles include the notification read/write split according to their role shape."
                     ],
@@ -19816,6 +19824,8 @@
                             "OpenAPI operationId: listNotifications",
                             "OpenAPI operationId: getNotification",
                             "OpenAPI operationId: markNotificationRead",
+                            "OpenAPI operationId: acceptExpiryNotice",
+                            "OpenAPI operationId: handOffExpiryNotice",
                             "OpenAPI operationId: requeueNotification",
                             "OpenAPI operationId: previewNotificationRouting",
                             "CLI command: notifications channels",
@@ -19833,6 +19843,8 @@
                             "CLI command: notifications list",
                             "CLI command: notifications get",
                             "CLI command: notifications read",
+                            "CLI command: notifications accept",
+                            "CLI command: notifications handoff",
                             "CLI command: notifications requeue",
                             "CLI command: notifications routing-preview"
                         ]

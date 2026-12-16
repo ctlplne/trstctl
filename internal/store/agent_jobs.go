@@ -434,6 +434,13 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			if !current {
 				continue
 			}
+			current, err = admitHostDeliveryRetryTx(ctx, tx, job)
+			if err != nil {
+				return err
+			}
+			if !current {
+				continue
+			}
 			admitted = append(admitted, job)
 			if _, err := tx.Exec(ctx, `INSERT INTO agent_job_attempt_bindings
 			 (tenant_id, job_id, attempt, agent_id, destination) VALUES ($1,$2,$3,$4,$5)`,

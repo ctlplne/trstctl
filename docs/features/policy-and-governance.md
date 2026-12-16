@@ -515,6 +515,13 @@ with an `Idempotency-Key`. Use the ID of the personal delivery. A successful
 response records a decision. A transfer can still be waiting for email
 delivery. If the decision conflicts with a later state, refresh the alert.
 
+From the CLI, use the personal delivery ID as `notice`. Choose one action.
+Run `trstctl-cli --idempotency-key "$decision_key" notifications accept "$notice"`
+to take responsibility or
+`trstctl-cli --idempotency-key "$decision_key" notifications handoff "$notice"`
+to notify the next eligible backup. Set `decision_key` to a unique value for
+each decision and reuse it only when retrying that same decision.
+
 ### NHI policy compliance
 
 `GET /api/v1/nhi/policy/compliance` (`nhi:read`) evaluates governed non-human

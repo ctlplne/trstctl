@@ -262,6 +262,8 @@ import type {
   ConnectorCatalog,
   ConnectorCatalogItem,
   ConnectorDelivery,
+  HostDeliveryRetry,
+  HostDeliveryRetryAccepted,
   ConnectorWorkCancellation,
   ConnectorDeliveryList,
   ConnectorTargetActionRequest,
@@ -1520,6 +1522,8 @@ export type {
   ConnectorCatalog,
   ConnectorCatalogItem,
   ConnectorDelivery,
+  HostDeliveryRetry,
+  HostDeliveryRetryAccepted,
   ConnectorDeliveryList,
   ConnectorTargetActionRequest,
   CoverageCandidate,
@@ -3078,6 +3082,7 @@ export interface Api {
   operationLedgerItem(id: string): Promise<OperationLedgerDetail>;
   operationsDashboard(): Promise<OperationsDashboard>;
   connectorDelivery(id: string): Promise<ConnectorDelivery>;
+  retryHostDelivery(id: string, input: HostDeliveryRetry, idempotencyKey?: string): Promise<HostDeliveryRetryAccepted>;
   previewEphemeralCredential(input: EphemeralCredentialRequest): Promise<EphemeralCredentialPreview>;
   requestEphemeralCredential(input: EphemeralCredentialRequest): Promise<EphemeralCredential>;
   approveEphemeralCredential(id: string, input: EphemeralApprovalRequest): Promise<EphemeralApproval>;
@@ -4392,6 +4397,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     const suffix = query.toString();
     return req<OperationLedgerPage>(`/api/v1/operations/ledger${suffix ? `?${suffix}` : ""}`);
   },
+  retryHostDelivery: (id, input, key) => mutate<HostDeliveryRetryAccepted>("POST", `/api/v1/connectors/deliveries/${encodeURIComponent(id)}/retry`, input, key),
   connectorDelivery: (id) => req<ConnectorDelivery>(`/api/v1/connectors/deliveries/${encodeURIComponent(id)}`),
   previewEphemeralCredential: (input) => postRead<EphemeralCredentialPreview>("/api/v1/ephemeral/preview", input),
   requestEphemeralCredential: (input) => mutate<EphemeralCredential>("POST", "/api/v1/ephemeral", input),
