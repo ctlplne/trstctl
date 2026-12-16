@@ -32,16 +32,17 @@ import (
 
 // Inventory states (A244).
 const (
-	inventoryRequested = "requested"
-	inventoryIssued    = "issued"
-	inventoryDelivered = "delivered"
-	inventoryServed    = "served"
-	inventoryRevoked   = "revoked"
-	inventoryRetired   = "retired"
+	inventoryRequested    = "requested"
+	inventoryIssued       = "issued"
+	inventoryDelivered    = "delivered"
+	inventoryVerifyFailed = "verify_failed"
+	inventoryServed       = "served"
+	inventoryRevoked      = "revoked"
+	inventoryRetired      = "retired"
 )
 
 func inventoryStates() []string {
-	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDelivered, inventoryServed, inventoryRevoked, inventoryRetired}
+	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDelivered, inventoryVerifyFailed, inventoryServed, inventoryRevoked, inventoryRetired}
 }
 
 // inventoryState is what the inventory says an identity's certificate is:
@@ -53,14 +54,16 @@ func inventoryState(status string, e store.InventoryEvidence, found bool) string
 	switch status {
 	case store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed:
 		return status
-	case "requested":
-		return inventoryRequested
 	case "revoked":
 		return inventoryRevoked
 	case "retired":
 		return inventoryRetired
 	}
 	switch {
+	case found && e.VerificationFailed():
+		return inventoryVerifyFailed
+	case status == "requested":
+		return inventoryRequested
 	case !found || !e.Active:
 		return inventoryIssued
 	case e.ConnectorVerified() || e.ObservedVantage != "":
@@ -426,10 +429,12 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 	if found {
 		if view.Destination != nil {
 			at := e.DeliveredAt
-			view.Destination.LastDeliveryStatus, view.Destination.LastDeliveryFingerprint, view.Destination.LastDeliveryAt = e.ReceiptStatus, e.Fingerprint, &at
+			view.Destination.LastDeliveryStatus, view.Destination.LastDeliveryFingerprint, view.Destination.LastDeliveryAt = e.DeliveryStatus(), e.Fingerprint, &at
 		}
 		current := view.Certificate != nil && view.Certificate.Fingerprint == e.Fingerprint
 		switch {
+		case e.VerificationFailed():
+			// Earlier successes remain in receipt history only.
 		case e.ObservedVantage != "":
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: e.ObservedVantage, At: e.ObservedAt, MatchesCurrent: current}
 		case e.ConnectorVerified():

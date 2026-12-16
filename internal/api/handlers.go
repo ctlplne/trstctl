@@ -609,6 +609,15 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if it.Kind == store.KindX509Certificate || string(it.Kind) == "x509" {
+		evidence, err := a.store.IdentityInventoryEvidence(r.Context(), tenantID, []string{it.ID})
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		e, found := evidence[it.ID]
+		response.InventoryState = inventoryState(response.Status, e, found)
+	}
 	response.TerminalTargetState = pending[it.ID]
 	response.TerminalPending = response.TerminalTargetState != ""
 	if it.Status == "renewal_failed" {

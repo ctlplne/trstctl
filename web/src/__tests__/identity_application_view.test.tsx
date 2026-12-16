@@ -112,6 +112,20 @@ describe("certificate application view (A244)", () => {
     expect(screen.queryByText("Issued")).toBeNull();
   });
 
+  it("explains the failed endpoint check in both inventory and destination", async () => {
+    const view = fixture();
+    view.inventory_state = "verify_failed";
+    view.destination!.last_delivery_status = "verify_failed";
+    view.served = undefined;
+    read.mockResolvedValue(view);
+    show();
+    const section = within(await screen.findByRole("region", { name: "Application view" }));
+    expect(await section.findByText(/Check the certificate the endpoint serves/)).toBeVisible();
+    expect(section.getAllByText("Verification failed")).toHaveLength(2);
+    expect(section.queryByText("Seen in use")).not.toBeInTheDocument();
+    expect(section.queryByText("Delivered")).not.toBeInTheDocument();
+  });
+
   it("keeps an unverified backend visible even when the inventory says served", async () => {
     const view = fixture();
     const old = "b".repeat(64);

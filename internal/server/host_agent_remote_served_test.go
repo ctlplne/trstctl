@@ -720,6 +720,16 @@ func TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32(t *testi
 	enqueueDeploy("aud32-bad-manual", badCert, badKey, bad.Fingerprint, target.Config)
 	runColdAgent(transport.JobOutcomeVerifyFailed)
 	tok := seedScopedToken(t, h.store, h.tenant, "connectors:read", "connectors:write", "certs:read", "identities:read")
+	// The files were delivered, but the host rejected the listener. The
+	// older successful delivery must not survive as the current verdict.
+	failedCode, failedBody := secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/identities/"+identity.ID+"/application", tok, nil)
+	var failedView struct {
+		State  string `json:"inventory_state"`
+		Served any    `json:"served"`
+	}
+	if failedCode != http.StatusOK || json.Unmarshal(failedBody, &failedView) != nil || failedView.State != "verify_failed" || failedView.Served != nil {
+		t.Fatalf("after host rejected the certificate, application HTTP %d, state=%q, served present=%t", failedCode, failedView.State, failedView.Served != nil)
+	}
 	statusCode, body := secretsReqKey(t, h.servedHarness, http.MethodPost,
 		"/api/v1/connectors/targets/"+target.ID+"/rollback", tok, "aud32-manual-rollback",
 		map[string]any{"identity_id": identity.ID, "reason": "AUD32 manual console restore"})

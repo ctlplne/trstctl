@@ -1211,7 +1211,7 @@ func componentSchemas() map[string]*Schema {
 		"not_before":            timestamp(), "not_after": timestamp(), "attributes": {Type: "object"}, "created_at": timestamp(),
 		// A244: what the inventory says the certificate is.
 		"inventory_state": {Type: "string", Enum: inventoryStates(),
-			Description: "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification)."},
+			Description: "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery."},
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
 			s := object(map[string]*Schema{

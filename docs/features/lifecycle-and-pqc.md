@@ -1605,7 +1605,8 @@ everything one certificate's application depends on in one answer:
 - **reusable defaults**: the owner, profile and CA, which the console carries into
   the destination form for the next certificate.
 
-`GET /api/v1/identities` returns an `inventory_state` on each item. For an X.509
+The identity list, `GET /api/v1/identities/{id}` and the application view
+report the same `inventory_state` for an X.509 certificate. For an X.509
 identity, use that field to decide what to check next.
 
 | State | What the operator knows |
@@ -1616,6 +1617,7 @@ identity, use that field to decide what to check next.
 | `issuance_unconfirmed` | The retained evidence cannot establish the outcome. Check the original job and issuer before starting another request. |
 | `issued` | The identity has an issued certificate. Check its validity and deployment separately. |
 | `delivered` | A destination accepted the active certificate. Confirm what the listener serves. |
+| `verify_failed` | The destination failed verification. Open connector health and check the endpoint and the delivery receipt before renewing. |
 | `served` | A readback or endpoint check observed the active certificate. The console shows *Seen in use*. |
 | `revoked` or `retired` | The identity reached a terminal state. Review the revocation and target receipts. |
 
@@ -1629,6 +1631,14 @@ the delivery separately before resuming work. A renewal starts over at
 For a registered destination, the endpoint check must see the certificate's
 fingerprint on the destination that received the delivery. Two listeners can
 serve the same certificate. Observing one verifies only that listener.
+A host and a network relay can see different certificates. A failing check
+for this delivery stays visible even if the other check succeeds. Check the
+address, server name, fingerprint and time for each. A failed connection
+means the certificate could not be checked. A fingerprint mismatch means
+the listener presented a different certificate. Repeat the affected check
+after correcting the listener. A failed deployment receipt remains in the
+history even after a later successful deployment.
+
 The delivery history keeps its destination when completed jobs are cleaned up
 or inventory is rebuilt. Changing the identity's destination preserves its
 earlier delivery history. The new destination needs its own delivery and check.

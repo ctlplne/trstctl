@@ -6266,7 +6266,7 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
-  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "served" | "revoked" | "retired";
+  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
   issuance_failure_code?: string;
   issuer_id?: string;
   kind: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
@@ -6306,7 +6306,7 @@ export interface IdentityApplicationView {
   destination?: { connector: string; enabled: boolean; last_delivery_at?: string; last_delivery_fingerprint?: string; last_delivery_status?: string; name: string; revision: string; target_id: string; verify_address?: string };
   enrollment?: { current_method?: string; first_certificate_id?: string; first_method?: string };
   identity: Identity;
-  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "served" | "revoked" | "retired";
+  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
   issuer: { certificate_issuer?: string; id?: string; name?: string; source: "platform" | "private" | "external" };
   owner?: { application?: string; environment?: string; id: string; kind: string; name: string; service?: string };
   profile?: { enrollment_methods: string[]; name: string; requires_approval: boolean; spec_digest: string; version: number };

@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/acm"
 	"trstctl.com/trstctl/internal/connector/acm/acmtest"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
 
 // A244 Done-when: an unfamiliar operator imports a certificate, assigns an
@@ -181,6 +182,46 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 		served["matches_current"] != true || served["fingerprint"] != active[0].Fingerprint {
 		t.Fatalf("after a relay saw the certificate the view reads %v / %v", seen["inventory_state"], seen["served"])
 	}
+
+	// A working relay cannot vouch for a different vantage. A subsequent
+	// local check served the wrong leaf. The list, GET and application
+	// must agree, even when another vantage still has a clean result.
+	mismatch := observed
+	mismatch.Vantage = transport.VantageLocal
+	mismatch.ObservedFingerprint = strings.Repeat("a", 64)
+	mismatch.Mismatch = certinfo.MismatchFingerprint
+	probe := func(tr transport.ProbeTranscript) {
+		t.Helper()
+		if err := h.srv.appendEndpointVerification(t.Context(), h.tenant, "a244-host", target["id"].(string), tr, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertInventory := func(want string) {
+		t.Helper()
+		detail := view("after endpoint check")
+		if detail["inventory_state"] != want || detail["identity"].(map[string]any)["inventory_state"] != want || (want == "verify_failed" && detail["served"] != nil) {
+			t.Fatalf("application state=%v, served present=%t, want %s", detail["inventory_state"], detail["served"] != nil, want)
+		}
+		for _, suffix := range []string{"/" + identityID, "?q=" + hostname} {
+			status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/identities"+suffix, tok, nil)
+			var doc map[string]any
+			if status != http.StatusOK || json.Unmarshal(raw, &doc) != nil {
+				t.Fatalf("inventory %s HTTP %d", suffix, status)
+			}
+			if rows, ok := doc["items"].([]any); ok && len(rows) == 1 {
+				doc = rows[0].(map[string]any)
+			}
+			if doc["id"] != identityID || doc["inventory_state"] != want {
+				t.Fatalf("inventory %s reads %v, want %s for the same identity", suffix, doc["inventory_state"], want)
+			}
+		}
+	}
+	probe(mismatch)
+	assertInventory("verify_failed")
+	localOK := observed
+	localOK.Vantage = transport.VantageLocal
+	probe(localOK)
+	assertInventory("served")
 
 	// Two renewals, each inside the certificate's signed renewal window. Each
 	// renewal's new certificate reads delivered again: the relay saw the old one.

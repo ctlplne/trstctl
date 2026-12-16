@@ -41592,6 +41592,10 @@ export const messages = {
     defaultMessage: "Issued, but no completed delivery carries the active certificate yet.",
     description: "Application view of one certificate in identity detail.",
   },
+  "identities.application.state.verifyFailed": {
+    defaultMessage: "Check the certificate the endpoint serves. Open connector health to see what failed.",
+    description: "A delivery receipt could not be confirmed at the listener.",
+  },
   "identities.application.state.delivered": {
     defaultMessage: "The destination accepted the active certificate. Nothing has seen an endpoint present it yet.",
     description: "Application view of one certificate in identity detail.",
@@ -42273,6 +42277,14 @@ export const messages = {
   "identities.automation.identityMismatch": {
     defaultMessage: "Identity readback did not match the requested identity",
     description: "Identity mismatch before renewal preview.",
+  },
+  "identities.automation.failedCheck": {
+    defaultMessage: "The endpoint check failed for {name}. Review the delivery before renewing.",
+    description: "Name one identity with an unresolved verification failure.",
+  },
+  "identities.automation.failedJob": {
+    defaultMessage: "A lifecycle job failed. Review the job history before retrying.",
+    description: "A failed job needs attention even when no certificate is due for renewal.",
   },
   "identities.automation.noneDue": {
     defaultMessage: "Nothing needs a manual nudge right now. trstctl will keep checking.",

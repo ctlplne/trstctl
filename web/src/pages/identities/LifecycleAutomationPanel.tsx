@@ -9,6 +9,7 @@ import { apiProblemContext } from "@/lib/apiProblem";
 import { useApiQuery } from "@/lib/query";
 
 type Props = {
+  failedCheck?: Identity;
   onReviewRenewal: (identity: Identity, label: string, reason: string) => void;
 };
 
@@ -36,7 +37,7 @@ function isLifecycleAutomationPlan(value: unknown): value is LifecycleAutomation
   );
 }
 
-export function LifecycleAutomationPanel({ onReviewRenewal }: Props) {
+export function LifecycleAutomationPanel({ failedCheck, onReviewRenewal }: Props) {
   const { t, formatDateTime } = useTranslation();
   const [loadingID, setLoadingID] = useState<string | null>(null);
   const [identityError, setIdentityError] = useState<{ id: string; message: string } | null>(null);
@@ -134,6 +135,23 @@ export function LifecycleAutomationPanel({ onReviewRenewal }: Props) {
             <p>{t("identities.automation.cancelLimit")}</p>
           </div>
 
+          {failedCheck && (
+            <p role="status" className="wrap-break-word text-sm text-risk-critical">
+              {t("identities.automation.failedCheck", { name: failedCheck.name })}{" "}
+              <Link className="font-medium underline" to={"?identity=" + encodeURIComponent(failedCheck.id)}>
+                {t("source.view.details.d1bf045bb5")}
+              </Link>
+            </p>
+          )}
+          {plan.summary.outbox_failed > 0 && (
+            <p role="status" className="text-sm text-risk-critical">
+              {t("identities.automation.failedJob")}{" "}
+              <Link className="font-medium underline" to="/operations">
+                {t("identities.automation.openRuns")}
+              </Link>
+            </p>
+          )}
+
           {plan.items.some((item) => item.due || item.identity_status === "renewal_failed" || item.blockers.length > 0) ? (
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
               <h3 className="text-sm font-semibold">{t("identities.automation.pendingHeading")}</h3>
@@ -176,9 +194,13 @@ export function LifecycleAutomationPanel({ onReviewRenewal }: Props) {
                   );
                 })}
             </div>
-          ) : (
+          ) : plan.summary.renewal_failed > 0 || plan.summary.due_now > 0 ? (
+            <Link className="text-sm font-medium text-brand-accent underline" to="/operations">
+              {t("identities.automation.openRuns")}
+            </Link>
+          ) : !failedCheck && plan.summary.outbox_failed === 0 ? (
             <p className="text-sm text-muted-foreground">{t("identities.automation.noneDue")}</p>
-          )}
+          ) : null}
 
           <details className="min-w-0 border-t border-border pt-3 text-sm">
             <summary className="cursor-pointer wrap-break-word font-medium">{t("identities.automation.details")}</summary>

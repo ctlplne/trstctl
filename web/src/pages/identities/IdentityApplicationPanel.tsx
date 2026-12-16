@@ -18,6 +18,7 @@ const stateCopy = {
   issuance_unconfirmed: "identities.application.state.unconfirmed",
   requested: "identities.application.state.requested",
   issued: "identities.application.state.issued",
+  verify_failed: "identities.application.state.verifyFailed",
   delivered: "identities.application.state.delivered",
   served: "identities.application.state.served",
   revoked: "identities.application.state.revoked",

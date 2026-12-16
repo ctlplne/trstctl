@@ -21765,10 +21765,10 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
-             * @description issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification).
+             * @description issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.
              * @enum {string}
              */
-            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "served" | "revoked" | "retired";
+            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
             /** @description Safe local failure category for issuance_failed. Check the selected issuer and the original issuance result before recovery. */
             issuance_failure_code?: string;
             /** Format: uuid */
@@ -21932,7 +21932,7 @@ export interface components {
             };
             identity: components["schemas"]["Identity"];
             /** @enum {string} */
-            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "served" | "revoked" | "retired";
+            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
             issuer: {
                 certificate_issuer?: string;
                 id?: string;

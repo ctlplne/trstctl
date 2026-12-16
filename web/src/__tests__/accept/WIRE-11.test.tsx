@@ -123,6 +123,22 @@ describe("WIRE-11 identity delivery and rotation evidence", () => {
     });
   });
 
+  it("keeps a failed endpoint check visible even with a delivery receipt and no renewals due", async () => {
+    const identity = await apiMock.getIdentity();
+    apiMock.identities.mockResolvedValue([{ ...identity, inventory_state: "verify_failed" }]);
+    const plan = await apiMock.lifecycleAutomationPlan();
+    apiMock.lifecycleAutomationPlan.mockResolvedValue({ ...plan, summary: { ...plan.summary, outbox_failed: 1 } });
+    renderIdentities();
+    const grid = await screen.findByRole("table", { name: /credential identities/i });
+    const row = (await within(grid).findByText("payments-tls")).closest("tr")!;
+    expect(row).toHaveTextContent("Verification failed");
+    expect(within(row).getByText("Verification failed")).toHaveAttribute("data-status-value", "verify_failed");
+    expect(row).not.toHaveTextContent("Delivered successfully.");
+    expect(await screen.findByText(/A lifecycle job failed/i)).toBeInTheDocument();
+    expect(screen.getByText(/The endpoint check failed for payments-tls/i).querySelector("a")).toHaveAttribute("href", "/?identity=id-deployed-1");
+    expect(screen.queryByText(/Nothing needs a manual nudge/i)).not.toBeInTheDocument();
+  });
+
   it("renders served delivery and rotation evidence while removing unserved preview panels", async () => {
     const user = userEvent.setup();
     renderIdentities();

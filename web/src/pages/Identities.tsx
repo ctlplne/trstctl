@@ -260,6 +260,7 @@ function deliverySummary(identity: Identity, delivery?: ConnectorDelivery, rotat
   // that evidence available, but never describe a terminal identity as active.
   if (state === "revoked") return translateNow("identities.delivery.revoked");
   if (state === "retired") return translateNow("identities.delivery.retired");
+  if (identity.inventory_state === "verify_failed") return translateNow("identities.application.state.verifyFailed");
   if (rotation?.status === "running") return translateNow("identities.delivery.rotating");
   if (rotation?.status === "failed") return translateNow("identities.delivery.rotationFailed");
   if (rotation?.status === "succeeded" && !delivery) return translateNow("identities.delivery.rotationSucceeded");
@@ -849,7 +850,10 @@ export function Identities() {
         <LoadingState>{t("identities.health.loading")}</LoadingState>
       )}
 
-      <LifecycleAutomationPanel onReviewRenewal={(identity, label, reason) => request(identity, "renewing", label, reason)} />
+      <LifecycleAutomationPanel
+        failedCheck={items?.find((item) => item.inventory_state === "verify_failed") ?? filteredItems.find((item) => item.inventory_state === "verify_failed")}
+        onReviewRenewal={(identity, label, reason) => request(identity, "renewing", label, reason)}
+      />
 
       {showForm && canIssue && (
         <NewIdentityForm

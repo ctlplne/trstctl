@@ -119,9 +119,18 @@ export const lifecycleStatus: Record<string, StatusDescriptor> = {
   },
 };
 
+const failedCheck: StatusDescriptor = {
+  get label() {
+    return translateNow("operations.status.verificationFailed");
+  },
+  tone: "critical",
+  order: 3,
+};
+
 /** What the certificate inventory says a certificate is: issued is not
  * delivered, and delivered is not seen in use at an endpoint. */
 export const inventoryStatus: Record<string, StatusDescriptor> = {
+  verify_failed: failedCheck,
   ...issuanceStatus,
   requested: {
     get label() {
@@ -521,6 +530,7 @@ export const discoveryStatus: Record<string, StatusDescriptor> = {
 };
 
 export const deliveryStatus: Record<string, StatusDescriptor> = {
+  verify_failed: failedCheck,
   evidence_unavailable: {
     get label() {
       return translateNow("certificates.revocation.compromiseCAEvidenceBadge");

@@ -32397,7 +32397,7 @@
             "type": "string"
           },
           "inventory_state": {
-            "description": "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification).",
+            "description": "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.",
             "enum": [
               "requested",
               "issuing",
@@ -32405,6 +32405,7 @@
               "issuance_unconfirmed",
               "issued",
               "delivered",
+              "verify_failed",
               "served",
               "revoked",
               "retired"
@@ -32943,6 +32944,7 @@
               "issuance_unconfirmed",
               "issued",
               "delivered",
+              "verify_failed",
               "served",
               "revoked",
               "retired"
