@@ -26,13 +26,16 @@ import (
 // RBAC and rate limits apply exactly as they do over REST: a token that may not
 // read discovery findings gets no discovery findings here either. Each answers
 // with a narrative and structured findings under the published result schema.
-var mcpEvidenceTools = map[string]string{
-	"posture_findings":  "NHI posture findings (shadow, stale, static credentials, over-privileged, exposed) with their evidence; subject narrows by name, kind or inventory ID",
-	"weak_key_exposure": "certificates and trust anchors whose keys are weak, with the reader that rated each; subject narrows by subject, issuer or host",
-	"distrust_exposure": "the certificates and host trust stores a distrust-list entry affects; subject is the entry's name or SPKI SHA-256",
-	"assurance_record":  "a certificate's signed lifecycle assurance record as findings, one per stage, with what was independently observed; subject is the certificate ID",
-	"revocation_status": "a certificate's recorded revocation state and the relay's CRL and OCSP observations of it; subject is the certificate ID",
-	"crypto_inventory":  "crypto inventory (CBOM) assets with strength, quantum exposure and migration target; subject narrows by algorithm, location or library",
+func mcpEvidenceTools() map[string]string {
+	return map[string]string{
+		"query_credentials": "List filtered identity metadata; use next_cursor to continue.",
+		"posture_findings":  "NHI posture findings (shadow, stale, static credentials, over-privileged, exposed) with their evidence; subject narrows by name, kind or inventory ID",
+		"weak_key_exposure": "certificates and trust anchors whose keys are weak, with the reader that rated each; subject narrows by subject, issuer or host",
+		"distrust_exposure": "the certificates and host trust stores a distrust-list entry affects; subject is the entry's name or SPKI SHA-256",
+		"assurance_record":  "a certificate's signed lifecycle assurance record as findings, one per stage, with what was independently observed; subject is the certificate ID",
+		"revocation_status": "a certificate's recorded revocation state and the relay's CRL and OCSP observations of it; subject is the certificate ID",
+		"crypto_inventory":  "crypto inventory (CBOM) assets with strength, quantum exposure and migration target; subject narrows by algorithm, location or library",
+	}
 }
 
 // mcpEvidenceFindingLimit bounds one result. A caller narrows the subject for

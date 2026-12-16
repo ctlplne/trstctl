@@ -159,7 +159,7 @@ func TestMCPRateLimitTripsUnderEnumeration(t *testing.T) {
 	ok := 0
 	var lastErr error
 	for i := 0; i < 5; i++ {
-		if _, err := s.Call(ctx, "scraper", "t1", "query_credentials", "c"); err == nil {
+		if _, err := s.Call(ctx, "scraper", "t1", "get_blast_radius", "c"); err == nil {
 			ok++
 		} else {
 			lastErr = err

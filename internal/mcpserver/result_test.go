@@ -80,10 +80,10 @@ func TestInvestigationToolsAnswerWithAFindingPerCitedRecord(t *testing.T) {
 func TestEvidenceToolsAreListedAndDescribedButNotCalledHere(t *testing.T) {
 	s := New("t1", rca.NewPipeline(stubQuery{}, nil), rca.NewSynthesizer(aimodel.New(nil, nil)), nil, nil, "id",
 		WithEvidenceTools(map[string]string{"distrust_exposure": "which certificates and stores an entry affects"}))
-	if !slices.Contains(s.Tools(), "distrust_exposure") || !s.IsEvidenceTool("distrust_exposure") || s.IsEvidenceTool("query_credentials") {
+	if !slices.Contains(s.Tools(), "distrust_exposure") || !s.IsEvidenceTool("distrust_exposure") || slices.Contains(s.Tools(), "query_credentials") {
 		t.Fatalf("tools = %v", s.Tools())
 	}
-	if s.Describe("distrust_exposure") != "which certificates and stores an entry affects" || s.Describe("query_credentials") == "" {
+	if s.Describe("distrust_exposure") != "which certificates and stores an entry affects" || s.Describe("query_credentials") != "" {
 		t.Fatalf("descriptions: %q / %q", s.Describe("distrust_exposure"), s.Describe("query_credentials"))
 	}
 	if _, err := s.Call(context.Background(), "agent", "t1", "distrust_exposure", "x"); err == nil {

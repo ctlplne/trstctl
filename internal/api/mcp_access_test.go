@@ -43,10 +43,13 @@ func TestMCPRESTCatalogHonorsGraphPolicyAndRechecksAtCall(t *testing.T) {
 	if !slices.Contains(catalog.Tools, "rest_list_owners") {
 		t.Error("unrelated owner reader lost its operation")
 	}
-	for _, name := range []string{"rest_get_graph", "get_blast_radius", "explain_incident", "query_credentials", "compliance_status"} {
+	for _, name := range []string{"rest_get_graph", "get_blast_radius", "explain_incident", "compliance_status"} {
 		if slices.Contains(catalog.Tools, name) || catalog.Descriptions[name] != "" {
 			t.Errorf("denied graph tool %q was advertised", name)
 		}
+	}
+	if !slices.Contains(catalog.Tools, "query_credentials") {
+		t.Error("identity inventory tool was incorrectly tied to graph access")
 	}
 	calls := 0
 	for _, p := range rule.calls {
@@ -57,9 +60,16 @@ func TestMCPRESTCatalogHonorsGraphPolicyAndRechecksAtCall(t *testing.T) {
 	if calls != 1 {
 		t.Errorf("checked the same catalog permission %d times, want one", calls)
 	}
-	for _, name := range []string{"rest_get_graph", "get_blast_radius", "explain_incident", "query_credentials", "compliance_status"} {
+	for _, name := range []string{"rest_get_graph", "get_blast_radius", "explain_incident", "compliance_status"} {
 		if w := req(http.MethodPost, "/"+name); w.Code != http.StatusForbidden {
 			t.Errorf("denied graph call %s = %d", name, w.Code)
 		}
+	}
+	rule.denyReasons[string(authz.IdentitiesRead)] = "identity inventory disabled"
+	if slices.Contains(list().Tools, "query_credentials") {
+		t.Error("identity query remained advertised after identities:read denial")
+	}
+	if w := req(http.MethodPost, "/query_credentials"); w.Code != http.StatusForbidden {
+		t.Errorf("denied identity query = %d", w.Code)
 	}
 }

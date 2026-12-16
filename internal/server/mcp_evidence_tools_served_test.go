@@ -169,7 +169,7 @@ func TestServedMCPToolsAnswerWithSchemaValidFindingsA184(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"query_credentials", map[string]any{"subject": "mcp-evidence"}},
+		{"query_credentials", map[string]any{"subject": requested.Name}},
 		{"get_blast_radius", map[string]any{"subject": "mcp-evidence"}},
 		{"explain_incident", map[string]any{"subject": "mcp-evidence"}},
 		{"compliance_status", map[string]any{"subject": "mcp-evidence"}},

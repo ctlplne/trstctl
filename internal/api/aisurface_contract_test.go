@@ -48,11 +48,14 @@ func TestAISurfaceRoutesStayGraphScopedWithGuardedMCPWrites(t *testing.T) {
 			t.Errorf("%s permission = %q, want %q", key, r.perm, wantPermission)
 		}
 	}
-	for _, name := range []string{"query_credentials", "get_blast_radius", "explain_incident", "compliance_status"} {
+	for _, name := range []string{"get_blast_radius", "explain_incident", "compliance_status"} {
 		perms := mcpNativePermissions(name)
 		if len(perms) != 1 || perms[0] != authz.GraphRead {
 			t.Errorf("%s must require graph:read, got %v", name, perms)
 		}
+	}
+	if perms := mcpNativePermissions("query_credentials"); len(perms) != 1 || perms[0] != authz.IdentitiesRead {
+		t.Errorf("query_credentials must require identities:read, got %v", perms)
 	}
 	for key := range want {
 		if !seen[key] {

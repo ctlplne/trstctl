@@ -15,7 +15,9 @@ import (
 // permissions and report partial coverage when unavailable.
 func mcpNativePermissions(name string) []authz.Permission {
 	switch name {
-	case "query_credentials", "get_blast_radius", "explain_incident", "compliance_status":
+	case "query_credentials":
+		return []authz.Permission{authz.IdentitiesRead}
+	case "get_blast_radius", "explain_incident", "compliance_status":
 		return []authz.Permission{authz.GraphRead}
 	case "posture_findings":
 		return []authz.Permission{authz.NHIRead}
@@ -130,7 +132,7 @@ func (a *API) requireMCPNativeAccess(w http.ResponseWriter, r *http.Request, p a
 }
 
 func (a *API) mcpToolOptions(routes []route) []mcpserver.Option {
-	opts := []mcpserver.Option{mcpserver.WithRESTTools(mcpRESTTools(routes), a.ai.be.MCPWriteTools), mcpserver.WithEvidenceTools(mcpEvidenceTools)}
+	opts := []mcpserver.Option{mcpserver.WithRESTTools(mcpRESTTools(routes), a.ai.be.MCPWriteTools), mcpserver.WithEvidenceTools(mcpEvidenceTools())}
 	if a.ai.be.MCPWriteTools {
 		opts = append(opts, mcpserver.WithWriteTools())
 	}

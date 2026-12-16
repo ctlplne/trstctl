@@ -274,9 +274,16 @@ account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes
 the same list over MCP. By default the tools only read data.
 
 For example, an account with only `owners:read` can list owners. It can do so
-without access to the credential graph. Graph investigations still require
-`graph:read` for `query_credentials`, `get_blast_radius`, `explain_incident`
-and `compliance_status`. Those answers use the cited, redacted RCA pipeline.
+without access to the credential graph. `query_credentials` reads the identity
+inventory and requires `identities:read`; it accepts `query.q` or `subject` as a
+name search, plus `query.kind`, `query.limit` and `query.cursor`. Its findings
+contain identity metadata and never identity attributes or secret values.
+`rest_list_certificates` requires `certs:read` and accepts `query.q`,
+`query.order`, `query.limit`, `query.cursor` and an expiry window. Both inventory
+tools also accept `query.filter` as a search alias, return bounded findings and
+`next_cursor`, and reject unknown filters. Graph investigations still require
+`graph:read` for `get_blast_radius`, `explain_incident` and
+`compliance_status`. Those answers use the cited, redacted RCA pipeline.
 
 The catalog reflects the account's permissions and the enabled routes. A
 project role can make an action visible for a subset of records. Each call

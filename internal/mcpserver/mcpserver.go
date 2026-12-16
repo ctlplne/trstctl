@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package mcpserver exposes trstctl as grounded MCP tools (F78, S19b.4) an external
-// AI agent can call within strict bounds. Read tools are always investigation-only:
-// query_credentials, get_blast_radius, explain_incident, compliance_status. Write
+// AI agent can call within strict bounds. The native investigation tools are
+// get_blast_radius, explain_incident and compliance_status. The served API adds
+// the structured query_credentials inventory tool. Write
 // tools are fail-closed by default and appear only when the served API explicitly
 // enables them; the API layer then enforces RBAC/policy, idempotency, and audit before
 // any mutation. Every call is tenant-scoped via SF.7, rate-limited and
@@ -237,7 +238,6 @@ func New(tenantID string, p *rca.Pipeline, s *rca.Synthesizer, rate *RateLimiter
 	srv := &Server{
 		tenantID: tenantID, pipeline: p, synth: s, rate: rate, audit: audit, identity: identity,
 		tools: map[string]string{
-			"query_credentials": "summarize the credentials for",
 			"get_blast_radius":  "what is the blast radius of",
 			"explain_incident":  "reconstruct what happened to",
 			"compliance_status": "what is the compliance gap for",
@@ -278,7 +278,6 @@ func (s *Server) Tools() []string {
 
 // readToolDescriptions says what each investigation tool answers.
 var readToolDescriptions = map[string]string{
-	"query_credentials": "summarize what the records say about a subject (an identity, certificate, owner or workload), cited",
 	"get_blast_radius":  "what depends on a subject in the credential graph, cited",
 	"explain_incident":  "reconstruct what happened to a subject from the event log, cited",
 	"compliance_status": "compliance gaps for a subject from the crypto inventory, cited",

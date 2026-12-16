@@ -153,6 +153,7 @@ type mcpCallResponse struct {
 	// answer, the token could not read part of it, or the findings were truncated.
 	GeneratedAt time.Time           `json:"generated_at"`
 	Findings    []mcpserver.Finding `json:"findings"`
+	NextCursor  string              `json:"next_cursor,omitempty"`
 	Sufficient  *bool               `json:"sufficient,omitempty"`
 	Truncated   bool                `json:"truncated,omitempty"`
 	// Outcome, IdentityID and ApprovalRequestID report a certificate write: queued
@@ -573,6 +574,13 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 	if !a.requireMCPNativeAccess(w, r, principal, tool) {
 		return
 	}
+	if tool == "query_credentials" {
+		a.mcpCallREST(w, r, principal, tool, mcpserver.RESTTool{
+			Method: http.MethodGet, Path: "/api/v1/identities", OperationID: "listIdentities",
+			Summary: "Query credential identities", Permission: "identities:read",
+		}, req)
+		return
+	}
 	if srv.IsWriteTool(tool) {
 		a.mcpCallWrite(w, r, principal, tool, req)
 		return
@@ -598,6 +606,14 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 // ABAC, CSRF, idempotency, per-tenant rate limiting, and handler validation in the
 // normal route path; the MCP layer only translates tool arguments to an HTTP request.
 func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, rt mcpserver.RESTTool, req mcpCallRequest) {
+	if tool == "rest_list_certificates" || tool == "query_credentials" {
+		query, err := mcpInventoryQuery(tool, req)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		req.Query = query
+	}
 	if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
 			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool})); err != nil {
@@ -633,12 +649,24 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		a.writeMCPReviewProposal(w, r, principal, tool, review.proposalID)
 		return
 	}
-	_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest", principal.TenantID,
-		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "method": rt.Method, "path": rt.Path, "status": status}))
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest", principal.TenantID,
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "method": rt.Method, "path": rt.Path, "status": status})); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return
+	}
 	if status < 200 || status >= 300 {
 		copyMCPRESTResponseHeaders(w.Header(), rec.Header())
 		w.WriteHeader(status)
 		_, _ = w.Write(rec.body.Bytes())
+		return
+	}
+	if tool == "rest_list_certificates" || tool == "query_credentials" {
+		result, err := mcpInventoryResult(tool, rec.body.Bytes())
+		if err != nil {
+			a.writeError(w, errStatus(http.StatusServiceUnavailable, "inventory tool result is unavailable; retry"))
+			return
+		}
+		a.writeJSON(w, http.StatusOK, result)
 		return
 	}
 	text := mcpRESTResponseSummary(rt, status)
@@ -727,8 +755,11 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 	status := rec.status()
 	citations := []string{"POST /api/v1/identities/{id}/transitions", "identity:" + identityID}
 	if approvalID, ok := mcpApprovalProposal(status, rec.body.Bytes()); ok {
-		_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.proposed", principal.TenantID,
-			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "approval_request_id": approvalID}))
+		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.proposed", principal.TenantID,
+			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "approval_request_id": approvalID})); err != nil {
+			a.writeError(w, mcpserver.ErrAuditUnavailable)
+			return
+		}
 		res := mcpResult(tool, "dual control applies: the write waits for a distinct approver on approval request "+approvalID+
 			"; nothing was executed. After it is approved, make the same call again with the same arguments and Idempotency-Key.",
 			append(citations, "approval_request:"+approvalID), []mcpserver.Finding{{
@@ -747,8 +778,11 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 		_, _ = w.Write(rec.body.Bytes())
 		return
 	}
-	_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.write", principal.TenantID,
-		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "transition": transition["to"], "reason": req.Reason}))
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.write", principal.TenantID,
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "transition": transition["to"], "reason": req.Reason})); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return
+	}
 	text := "issuance of identity " + identityID + " is recorded and its CA call queued; the certificate is recorded when the call completes"
 	if tool == "rotate_certificate" {
 		text = "renewal of identity " + identityID + " is recorded and its CA call queued; the new certificate is deployed when the call completes"
