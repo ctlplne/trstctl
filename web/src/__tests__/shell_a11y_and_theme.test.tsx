@@ -1032,6 +1032,27 @@ describe("app shell accessibility and theme", () => {
     expect(document.getElementById("desktop-primary-nav")).not.toBeNull();
   });
 
+  it("counts only unsuccessful channel tests alongside actual incidents in the header", async () => {
+    const test = {
+      destination: "notification.test",
+      kind: "notification.channel_test",
+      tenant_id: "t1",
+      created_at: "2026-12-16T10:00:00Z",
+      attempts: 1,
+      severity: "critical",
+    };
+    apiMock.notifications.mockResolvedValue({
+      items: [
+        { ...test, id: "1", status: "sent", delivered_at: "2026-12-16T10:00:01Z" },
+        { ...test, id: "2", status: "pending", attempts: 0 },
+        { ...test, id: "3", status: "dead", severity: "low", last_error: "notification_destination_blocked" },
+        { ...test, id: "4", destination: "notification.expiry", kind: "certificate.expiring", status: "sent", subject: "orders.example" },
+      ],
+    });
+    renderShell();
+    expect(await screen.findByRole("link", { name: "Alerts and delivery: 2 need attention" })).toBeInTheDocument();
+  });
+
   it("badges only meaningful unresolved alert chains in the global header", async () => {
     apiMock.notifications.mockResolvedValue({
       items: [

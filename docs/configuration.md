@@ -1046,6 +1046,31 @@ When editing a routing policy, the console carries through existing severity map
 that its form does not display and the saved digest timezone in both the preview and
 replacement request.
 
+### Recover a blocked alert
+
+In **Alerts and delivery**, open **Review details** on the failed warning.
+A missing receiver means the route needs a channel. **Destination blocked**
+means the server refused a connection under local outbound policy. Check the
+receiver address, the deployment allowlist and the private network grant for
+that channel. Use a trusted HTTPS endpoint in production.
+
+An operator testing a Slack emulator at `http://127.0.0.1` on the control
+plane host needs two settings in addition to the enabled channel and webhook
+URL. `TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_INSECURE_HTTP=true` permits the
+development HTTP scheme. `TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_PRIVATE_CIDRS=127.0.0.1/32`
+permits that exact address. The first setting alone leaves the request blocked.
+Restart the control plane after changing these settings. Tenant-authored
+channels still require HTTPS and cannot target loopback.
+
+Under **Channels & test**, queue a test and confirm its arrival at the receiver.
+**History** keeps every test. A queued or successful test does not count as a
+critical incident. A failed attempt still needs attention. For an exhausted
+warning, select **Retry delivery** on the original alert and verify its own
+receipt. Check the affected certificate on the live endpoint before declaring
+the incident resolved.
+
+### Renewal and email delivery
+
 Renewal-failure alerts link to the exact identity and retain its owner name and
 contact at the failure. When a completed deployment or rollback receipt exists,
 the alert also captures that certificate's fingerprint, serial, expiry, receipt

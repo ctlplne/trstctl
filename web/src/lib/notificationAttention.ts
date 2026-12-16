@@ -25,14 +25,20 @@ export function withExpiryOwner(notice: Notification, page: Notification[]): Not
   return team?.owner_name ? { ...notice, owner_name: team.owner_name } : notice;
 }
 
+function needsAttention(notification: Notification): boolean {
+  if (notification.response || deliveryProblem(notification)) return true;
+  // A test borrows a severity to exercise routing. Its delivery problem is
+  // actionable, but a queued or successful test is only evidence in History.
+  if (notification.destination === "notification.test") {
+    return Boolean(notification.last_error && !notification.delivered_at && notification.status !== "sent");
+  }
+  return (notification.severity === "critical" || notification.severity === "warning") && notification.status !== "read" && !notification.read_at;
+}
+
 export function meaningfulAttention(notifications: Notification[]): Notification[] {
   const byRisk = new Map<string, Notification>();
   for (const notification of notifications) {
-    const meaningful =
-      Boolean(notification.response) ||
-      deliveryProblem(notification) ||
-      ((notification.severity === "critical" || notification.severity === "warning") && notification.status !== "read" && !notification.read_at);
-    if (!meaningful) continue;
+    if (!needsAttention(notification)) continue;
     // A display name cannot identify a risk: a replacement identity can reuse
     // the same hostname, and one certificate can have different kinds of alert.
     // Distinct operations remain distinct even when they refer to one leaf.

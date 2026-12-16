@@ -416,6 +416,45 @@ describe("Global Alert Center", () => {
     expect(within(dialog).queryByText("Captured when the renewal failed. This does not verify what the listener serves now.")).not.toBeInTheDocument();
   });
 
+  it("keeps channel tests in History and draws attention to failed probes and real alerts", async () => {
+    const probe = {
+      tenant_id: "t1",
+      destination: "notification.test",
+      kind: "notification.channel_test",
+      severity: "critical",
+      created_at: "2026-12-16T10:00:00Z",
+      attempts: 1,
+    };
+    const sent = { ...probe, id: "801", subject: "Successful route check", status: "sent", delivered_at: "2026-12-16T10:00:03Z" };
+    const queued = { ...probe, id: "802", subject: "Queued route check", status: "pending", attempts: 0 };
+    const dead = {
+      ...probe,
+      id: "803",
+      subject: "Exhausted route check",
+      status: "dead",
+      last_error: "notification_destination_blocked",
+      severity: "low",
+      attempts: 10,
+      read_at: "2026-12-16T10:10:00Z",
+    };
+    const waiting = { ...probe, id: "804", subject: "Blocked route check", status: "pending", severity: "low", last_error: "notification_destination_blocked" };
+    const incident = { ...sent, id: "805", destination: "notification.verification", kind: "endpoint.verification_failed", subject: "Orders listener" };
+    apiMock.notifications.mockResolvedValue({ items: [sent, queued, dead, waiting, incident] });
+    const user = userEvent.setup();
+    renderNotifications();
+
+    expect(await screen.findByText(incident.subject)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Needs attention (3)" })).toBeInTheDocument();
+    expect(screen.queryByText(sent.subject)).not.toBeInTheDocument();
+    expect(screen.queryByText(queued.subject)).not.toBeInTheDocument();
+    expect(screen.getByText(waiting.subject)).toBeInTheDocument();
+    expect(screen.getByText(dead.subject)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Retry delivery" })).toHaveLength(1);
+    await user.click(screen.getByRole("tab", { name: "History" }));
+    for (const row of [sent, queued, dead, waiting, incident]) expect(await screen.findByText(row.subject)).toBeInTheDocument();
+    expect(apiMock.markNotificationRead).not.toHaveBeenCalled();
+  });
+
   it("makes the five operator jobs first-class and keeps a blank tenant honest", async () => {
     const user = userEvent.setup();
     renderNotifications();
