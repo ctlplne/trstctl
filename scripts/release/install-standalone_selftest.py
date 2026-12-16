@@ -318,4 +318,49 @@ esac
         assert (files / "delays").read_text().splitlines() == ["2", "5"][:count-1], case
         assert ("trstctl setup-link" in result.stdout) == (case == "recovered")
         assert settings.read_bytes() == saved_settings and not list(interrupted.glob(".install.*"))
+    # A different application can already own the evaluation agent port.
+    # Keep the signed bytes, credentials and original Compose project on retry.
+    env.update(CASE="collision", MESSAGE="bind 127.0.0.1:19443: address already in use")
+    result = subprocess.run(["bash", installer, "--compose", new], env=env, capture_output=True, text=True)
+    assert result.returncode != 0 and "--agent-port=39443" in result.stderr, result.stderr
+    docker.write_text("""#!/usr/bin/env bash
+set -eu
+case "$*" in
+  info|'compose version') exit 0 ;;
+  'compose up --help') echo '  --wait-timeout int' ;;
+  'compose --env-file .env -f compose.yaml -f compose.override.yaml up --no-build --detach --wait --wait-timeout 300')
+    cmp .env "$ASSETS/saved-settings"
+    cmp compose.yaml "$ASSETS/trstctl-compose.yaml"
+    grep -Fxq '      TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: "localhost:39443"' compose.override.yaml
+    grep -Fxq '      - "127.0.0.1:39443:9443"' compose.override.yaml
+    grep -Fxq '      - "127.0.0.1:8443:8443"' compose.override.yaml
+    grep -Fxq '      - "127.0.0.1:19444:9444"' compose.override.yaml
+    echo override >> "$ASSETS/port-starts" ;;
+  *) exit 1 ;;
+esac
+""")
+    for bad in ("", "0", "80", "8443", "19443", "19444", "65536", "01111", "192.168.1.2:11000", "10000\nother: true", "$(false)"):
+        install("--compose", "--agent-port=" + bad, new, ok=False)
+    install("--agent-port=39443", new, ok=False)
+    install("--compose", "--agent-port=39443", "--agent-port=40443", new, ok=False)
+    override = settings.parent / "compose.override.yaml"
+    assert not override.exists() and not (files / "port-starts").exists()
+    info = install("--compose", "--agent-port=39443", new)
+    assert "localhost:39443" in info and "setup-link" in info
+    assert override.is_file() and not override.is_symlink()
+    original = override.read_bytes()
+    assert override.stat().st_mode & 0o077 == 0
+    assert "localhost:39443" in install("--compose", new)
+    assert override.read_bytes() == original and settings.read_bytes() == saved_settings
+    install("--compose", new, "--agent-port=40443", ok=False)
+    assert override.read_bytes() == original
+    override.write_bytes(original + b"\nextra: unexpected\n")
+    install("--compose", new, ok=False)
+    assert override.read_bytes() == original + b"\nextra: unexpected\n"
+    override.unlink()
+    override.symlink_to(settings)
+    install("--compose", "--agent-port=39443", new, ok=False)
+    assert settings.read_bytes() == saved_settings
+    assert (files / "port-starts").read_text().splitlines() == ["override", "override"]
+
 print("Verified argument binding, repeat installs, interrupted upgrades, activation and Compose recovery")

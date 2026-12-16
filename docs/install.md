@@ -43,6 +43,22 @@ installer in the command above retries after two seconds, then five seconds.
 It reuses the same signed file and database settings. If access is denied or
 a certificate check fails, resolve the registry or TLS error before retrying.
 
+The public v0.7.5 command needs three free loopback ports, 8443, 19443 and
+19444. If another service uses the agent port 19443, leave that service running.
+With the **installer in this checkout** and Docker Compose supporting
+`!override`, choose a free port such as 39443. Run this from the repository root.
+
+```bash
+bash scripts/install-standalone.sh --compose --agent-port=39443 v0.7.5
+```
+
+This maps `127.0.0.1:39443` to container port 9443 and tells local agents to
+connect to `localhost:39443`. The installer saves the mapping in
+`compose.override.yaml` alongside the signed file. It keeps the same project
+and database settings, even after an interrupted install. Use this checkout's
+installer for retries. It checks and reuses the saved mapping without the flag.
+The public command above predates this option.
+
 If you already claimed the administrator account, sign in at https://localhost:8443.
 If an earlier run stopped during startup, repeat the same command. It reuses your
 private settings. Complete the steps below only if setup is unfinished.

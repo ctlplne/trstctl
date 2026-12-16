@@ -28,6 +28,8 @@ Usage: install-standalone.sh [--start | --compose] [vX.Y.Z]
 With no mode, verify and install the standalone programs without starting them.
   --start     Install and start a local evaluation in this terminal.
   --compose   Verify the Compose file and start the stack using Docker.
+  --agent-port=PORT  With --compose, move the local agent listener off 19443.
+                     Use a free port from 1024 to 65535 except 8443, 19443 and 19444.
   -h, --help  Show this help without downloading anything.
 
 Omit the tag for the latest published release, or put it before or after the mode.
@@ -42,7 +44,12 @@ valid_tag() {
   [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$ ]]
 }
 
+valid_agent_port() {
+  [[ "$1" =~ ^[1-9][0-9]{3,4}$ ]] && (( $1 >= 1024 && $1 <= 65535 && $1 != 8443 && $1 != 19443 && $1 != 19444 ))
+}
+
 mode=standalone
+agent_port=""
 start=false
 tag=""
 for arg in "$@"; do
@@ -51,6 +58,11 @@ for arg in "$@"; do
       [[ $# == 1 ]] || fail "Use --help on its own."
       usage
       exit 0
+      ;;
+    --agent-port=*)
+      [[ -z "$agent_port" ]] || fail "Choose the agent port once."
+      agent_port="${arg#--agent-port=}"
+      valid_agent_port "$agent_port" || fail "Use --agent-port with a free port from 1024 to 65535 except 8443, 19443 and 19444."
       ;;
     --start|--compose)
       [[ "$mode" == standalone && "$start" == false ]] || fail "Choose --start or --compose once. See --help."
@@ -66,6 +78,7 @@ for arg in "$@"; do
       ;;
   esac
 done
+[[ -z "$agent_port" || "$mode" == compose ]] || fail "Use --agent-port only with --compose."
 
 compose_supported() {
   local help
@@ -231,6 +244,38 @@ if [[ "$mode" == compose ]]; then
   (( (8#$mode_bits & 077) == 0 )) || fail "Restrict $stack/.env to its owner with chmod 600 before retrying."
   [[ "$(wc -l < "$stack/.env")" -eq 2 ]] && grep -Eq '^COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}$' "$stack/.env" &&
     grep -Eq '^TRSTCTL_EVAL_DB_PASSWORD=[a-f0-9]{64}$' "$stack/.env" || fail "The existing private Compose settings differ from this installation."
+  # Leave the signed file intact. Compose also reads this companion on a
+  # manual restart. Only accept the exact loopback mapping we generate.
+  compose_files=(-f compose.yaml)
+  override="$stack/compose.override.yaml"
+  if [[ -e "$override" || -L "$override" ]]; then
+    [[ -f "$override" && -O "$override" && ! -L "$override" ]] || fail "Expected an installer-owned regular Compose override."
+    IFS= read -r label < "$override" || fail "Could not read the saved agent port."
+    saved_port="${label##* }"
+    valid_agent_port "$saved_port" || fail "Unrecognized Compose override at $override. Keep the existing stack intact."
+    [[ -z "$agent_port" || "$agent_port" == "$saved_port" ]] || fail "This stack already uses agent port $saved_port. Use the saved port or a separate TRSTCTL_INSTALL_DIR."
+    agent_port="$saved_port"
+  fi
+  if [[ -n "$agent_port" ]]; then
+    cat > agent-port.yaml <<PORT
+# trstctl evaluation agent port $agent_port
+services:
+  trstctl:
+    environment:
+      TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: "localhost:$agent_port"
+    ports: !override
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:$agent_port:9443"
+      - "127.0.0.1:19444:9444"
+PORT
+    if [[ ! -e "$override" ]]; then
+      ln agent-port.yaml "$override" || fail "Could not save the local agent port."
+    fi
+    [[ -f "$override" && ! -L "$override" ]] && cmp -s agent-port.yaml "$override" ||
+      fail "The Compose override differs from the expected loopback port mapping. Check $override."
+    compose_files+=(-f compose.override.yaml)
+    printf 'Evaluation agents connect to localhost:%s. The signed Compose file is unchanged.\n' "$agent_port"
+  fi
   (
     cd "$stack"
     unset COMPOSE_PROJECT_NAME TRSTCTL_EVAL_DB_PASSWORD
@@ -239,9 +284,12 @@ if [[ "$mode" == compose ]]; then
     # Only retry a registry read that ended early. Authentication, TLS,
     # digest and service health failures must remain visible immediately.
     for delay in 2 5 0; do
-      if "${compose[@]}" --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300 \
+      if "${compose[@]}" --env-file .env "${compose_files[@]}" up --no-build --detach --wait --wait-timeout 300 \
         2>&1 | tee "$work/compose.log" >&2; then
         break
+      fi
+      if [[ -z "$agent_port" ]] && grep -Eq '127[.]0[.]0[.]1:19443([^0-9].*)?(address already in use|port is already allocated)' "$work/compose.log"; then
+        fail "Agent port 19443 is busy. Keep the other service running. Retry the same command with --agent-port=39443 after --compose if 39443 is free. This requires Docker Compose with !override support."
       fi
       if [[ "$delay" == 0 ]] || ! tail -n 1 "$work/compose.log" |
         grep -Eq '(Get|Head) "https://ghcr[.]io/(token[?]|v2/)[^"]*": (unexpected )?EOF$'; then
