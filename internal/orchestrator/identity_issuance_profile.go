@@ -57,6 +57,12 @@ func (o *Orchestrator) readRetainedIdentityProfile(ctx context.Context, tenantID
 		binding = payload.Issuance
 	case projections.LifecycleApprovalEventSchemaVersion:
 		binding = payload.Approval.Issuance
+	case projections.LifecycleCompletedSideEffectEventSchemaVersion:
+		// ValidateLifecycleApprovalEvent checked the completed ca.issue
+		// receipt and rejected any embedded approval or policy binding.
+		// The host proved completion only. Let the caller apply the
+		// configured policy for the next operation.
+		return "", nil
 	default:
 		// Historical transitions predate reviewed profile bindings. They cannot
 		// gain policy authority by carrying a field their schema did not define.

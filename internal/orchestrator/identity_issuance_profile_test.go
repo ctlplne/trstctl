@@ -143,6 +143,13 @@ func TestRetainedIdentityProfileRejectsUntrustedHistoryIndex(t *testing.T) {
 		{"wrong command", func(_ *events.Event, p *lifecycleSecurityPayload) { p.IdempotencyKey = "other-command" }},
 		{"wrong edge", func(_ *events.Event, p *lifecycleSecurityPayload) { p.From = "renewing" }},
 		{"unknown schema", func(e *events.Event, _ *lifecycleSecurityPayload) { e.SchemaVersion = 99 }},
+		{"completed host receipt cannot carry a policy", func(e *events.Event, _ *lifecycleSecurityPayload) {
+			e.SchemaVersion = projections.LifecycleCompletedSideEffectEventSchemaVersion
+		}},
+		{"host issuance without a completion marker", func(e *events.Event, p *lifecycleSecurityPayload) {
+			e.SchemaVersion = projections.LifecycleCompletedSideEffectEventSchemaVersion
+			p.Issuance = nil
+		}},
 		{"legacy schema smuggles policy", func(e *events.Event, _ *lifecycleSecurityPayload) { e.SchemaVersion = 3 }},
 		{"missing binding", func(_ *events.Event, p *lifecycleSecurityPayload) { p.Issuance = nil }},
 		{"missing policy revision", func(_ *events.Event, p *lifecycleSecurityPayload) { p.Issuance.ProfileVersion = 99 }},

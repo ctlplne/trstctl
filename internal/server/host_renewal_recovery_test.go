@@ -59,12 +59,26 @@ func TestPQCHostCSRVerifiedResultClosesBothLifecycleEdges(t *testing.T) {
 			t.Fatalf("completed %s queued %d duplicate effects", destination, queued)
 		}
 	}
+	// The application view and the revocation preview both consult the
+	// original issuance event. A completed host effect carries no reviewed
+	// profile. The configured policy still applies on the next operation.
+	checkProfile := func() {
+		t.Helper()
+		if got, err := orch.ProfileApprovalRequirement(ctx, h.tenant, identity.ID); err != nil || got.ProfileName != "" {
+			t.Fatalf("completed host issuance resolved profile %q, err=%v", got.ProfileName, err)
+		}
+		if required, err := orch.RevocationRequiresApproval(ctx, h.tenant, identity, "retired-host-profile"); err != nil || !required {
+			t.Fatalf("missing configured profile must still require review, required=%v err=%v", required, err)
+		}
+	}
+	checkProfile()
 	if err := projector.Rebuild(ctx, h.log); err != nil {
 		t.Fatalf("cold replay of completed host CSR: %v", err)
 	}
 	if state, err := orch.State(ctx, h.tenant, identity.ID); err != nil || state != orchestrator.StateDeployed {
 		t.Fatalf("cold replay host CSR state=%s, err=%v", state, err)
 	}
+	checkProfile()
 }
 
 // The real NGINX outage recovered on the host but its lifecycle report was
