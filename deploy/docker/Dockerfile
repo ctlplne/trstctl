@@ -137,17 +137,18 @@ RUN install -d -m 0750 -o 65532 -g 65532 /mnt-skel/public-trust
 # image-only target creates a throw-away signing key, bakes only that key's
 # public half into the demo control/signer binaries, signs one Provider license,
 # and deletes the signing material before the layer is committed. A license
-# names installation IDs, so the stage also mints one random ID per image
-# build, bakes it into the demo binaries and signs it as a non-production
+# names installation IDs. Mint a random ID on first use or reuse the ID
+# read from a retained demo. Bind that ID in the binaries and non-production
 # slot. The ordinary runtime/release target below never inherits this stage,
 # key, license, or baked ID: a release installation mints its own ID in its
 # database at the first start.
 FROM build AS demo-build
+ARG DEMO_INSTALL_ID
 ARG DEMO_LICENSE_EXPIRES_AT=2036-01-01T00:00:00Z
 RUN set -eu; \
     GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go build -trimpath -buildvcs=false -o /tmp/trstctl-license ./cmd/trstctl-license; \
     /tmp/trstctl-license gen-key --private-key /tmp/demo-license-private.pem --public-key /tmp/demo-license-public.pem; \
-    demo_install_id="tci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"; \
+    demo_install_id="${DEMO_INSTALL_ID:-tci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')}"; \
     demo_production_install_id="tci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"; \
     /tmp/trstctl-license sign \
       --private-key /tmp/demo-license-private.pem \

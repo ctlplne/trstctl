@@ -192,6 +192,8 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       target: demo
+      args:
+        DEMO_INSTALL_ID: ${TRSTCTL_DEMO_INSTALL_ID:-}
     image: ${TRSTCTL_DEMO_CONTROL_IMAGE:-ctlplne-demo-control:local}
     extra_hosts:
       - "localhost.localstack.cloud:10.254.234.10"
@@ -319,7 +321,7 @@ services:
       TRSTCTL_SECRETS_AUTH_TOKEN_SCOPES: "secrets:read"
       TRSTCTL_LICENSE_FILE: /etc/trstctl/demo-provider-license.json
       # The demo is one licensed non-production installation. Its image bakes
-      # a random installation ID and a license that names it, so the
+      # the installation ID and a license that names it, so the
       # click-through license works on no other control plane.
       TRSTCTL_LICENSE_ENVIRONMENT: non_production
       # The shortest seeded profile lives for one hour. A 5-minute renewal
