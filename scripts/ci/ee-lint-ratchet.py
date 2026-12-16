@@ -57,7 +57,15 @@ def run_scanner(command, timeout=1530):
         for sig in (signal.SIGTERM, signal.SIGKILL):
             process.poll()
             try:
-                os.killpg(process.pid, sig)
+                try:
+                    os.killpg(process.pid, sig)
+                except PermissionError:
+                    # On macOS the leader can exit after poll(), leaving only
+                    # an unreaped process. Collect it, then retry the same
+                    # signal once for any children. A real denial must escape.
+                    if process.poll() is None:
+                        raise
+                    os.killpg(process.pid, sig)
             except ProcessLookupError:
                 pass
             if sig == signal.SIGTERM:
