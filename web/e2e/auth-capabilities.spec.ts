@@ -4,6 +4,12 @@ type AuthMethods = {
   oidc: boolean;
   saml: boolean;
   ldap: boolean;
+  kerberos: boolean;
+  ntlm: boolean;
+  ldap_password_change: boolean;
+  local: boolean;
+  local_setup: boolean;
+  local_passkey?: true;
   provider_plane: boolean;
 };
 
@@ -18,11 +24,18 @@ async function readAuthMethods(request: APIRequestContext): Promise<AuthMethods>
   expect(response.headers()["cache-control"]).toBe("no-store");
 
   const methods = (await response.json()) as AuthMethods;
-  expect(Object.keys(methods).sort()).toEqual(["ldap", "oidc", "provider_plane", "saml"]);
-  expect(typeof methods.oidc).toBe("boolean");
-  expect(typeof methods.saml).toBe("boolean");
-  expect(typeof methods.ldap).toBe("boolean");
-  expect(typeof methods.provider_plane).toBe("boolean");
+  // Keep the anonymous contract closed. Only local_passkey is omitted
+  // when false. Unexpected fields could disclose deployment metadata.
+  const required = ["kerberos", "ldap", "ldap_password_change", "local", "local_setup", "ntlm", "oidc", "provider_plane", "saml"] as const;
+  const keys: string[] = [...required];
+  if ("local_passkey" in methods) {
+    keys.push("local_passkey");
+    expect(methods.local_passkey).toBe(true);
+    expect(methods.local).toBe(true);
+  }
+  expect(Object.keys(methods).sort()).toEqual(keys.sort());
+  for (const key of required) expect(typeof methods[key], key).toBe("boolean");
+  if (methods.ldap_password_change) expect(methods.ldap).toBe(true);
   return methods;
 }
 
@@ -37,15 +50,30 @@ async function assertLoginPage(page: Page, methods: AuthMethods, testInfo: TestI
   const sso = page.getByRole("button", {
     name: /(?:continue|sign in) with sso/i,
   });
-  if (methods.oidc) {
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await expect(sso).toBeVisible();
+  const available = methods.oidc || methods.saml || methods.ldap || methods.kerberos || methods.ntlm || methods.local;
+  if (available) {
+    await expect(page.getByRole("heading", { name: "Sign in to trstctl", exact: true })).toBeVisible();
   } else {
     await expect(page.getByRole("heading", { name: "Browser sign-in is not configured" })).toBeVisible();
-    await expect(sso).toHaveCount(0);
-    await expect(page.getByText(/control plane is running.*browser SSO is off/i)).toBeVisible();
+    await expect(page.getByText(/control plane is running.*browser sign-in is off/i)).toBeVisible();
     await expect(page.getByText(/scoped API token.*trstctl-cli/i)).toBeVisible();
   }
+
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const actions = [
+    [sso, methods.oidc],
+    [button("Continue with SAML"), methods.saml],
+    [button("Continue with Kerberos"), methods.kerberos],
+    [button("Continue with Windows sign-in (NTLM)"), methods.ntlm],
+    [button("Sign in with LDAP"), methods.ldap],
+    [button("Change directory password"), methods.ldap_password_change],
+    [button("Sign in with passphrase"), methods.local],
+    [button("Sign in with a passkey"), methods.local_passkey === true],
+    [page.getByText(/waiting for its first administrator/i), methods.local_setup && !available],
+  ] as const;
+  // Wait for configured methods, including lazy forms, before asserting absence.
+  for (const [action, enabled] of actions) if (enabled) await expect(action).toBeVisible();
+  for (const [action, enabled] of actions) if (!enabled) await expect(action).toHaveCount(0);
 
   const widths = await page.evaluate(() => ({
     client: document.documentElement.clientWidth,
