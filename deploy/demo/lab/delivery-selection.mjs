@@ -11,3 +11,14 @@ export function verifiedDeliveryMatches(item, expected) {
     (!expected.key || item.idempotency_key === `${expected.key}:verified`) &&
     current !== "" && current !== fingerprint(expected.excludedFingerprint);
 }
+
+// The shared sink also receives background alerts. Its length alone cannot
+// identify the notification just submitted by this lab's bootstrap principal.
+export function matchingAlertReceipt(records, baseline, subject) {
+  const entity = "[tenant 11111111-1111-4111-8111-111111111111 test by demo-seeder] " + subject;
+  const index = records.findIndex((item, i) => i >= baseline &&
+    item?.channel === "opsgenie" && item.priority === "P1" &&
+    item.authentication === "exact GenieKey matched; value discarded" && item.entity === entity);
+  if (index < 0) return null;
+  return { number: index + 1, channel: records[index].channel, priority: records[index].priority };
+}

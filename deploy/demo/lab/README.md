@@ -358,6 +358,10 @@ configures operator-owned OpsGenie, PagerDuty, and email receivers. The two inci
 credentials are generated once as mode `0600` files in the project runtime volume;
 the local sink checks their exact values and records only sanitized alert metadata.
 Mailpit stores email in its project volume; neither fixture forwards to the Internet.
+The automated channel test looks for its own authenticated P1 message from
+the demo tenant and sender. The receipt gives its line number in
+`alerts.ndjson`. Other arrivals do not count. This tests the destination.
+To check automatic routing, configure an expiry rule and observe a real event.
 Each listener stays on its self-signed one-day baseline. Nothing is issued or
 deployed until you do it. The definition-of-done census is skipped in this mode;
 run the default profile before calling a candidate qualified.

@@ -2112,3 +2112,17 @@ func TestPartnerLabListenerDiscovery(t *testing.T) {
 		t.Fatalf("partner lab listener discovery: %v\n%s", err, out)
 	}
 }
+
+func TestPartnerLabAlertDelivery(t *testing.T) {
+	runner := read(t, "lab", "journey-runner.mjs")
+	if !strings.Contains(runner, "matchingAlertReceipt(records, beforeAlertReceipts, subject)") ||
+		!strings.Contains(runner, "TLS expiry ${runNonce}") {
+		t.Fatal("the channel test must identify its own authenticated message among other deliveries")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "--test", "lab/delivery-selection.test.mjs")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("partner lab alert receipts: %v\n%s", err, out)
+	}
+}

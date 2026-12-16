@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import net from "node:net";
 import tls from "node:tls";
 import { validateRetainedBinding } from "./retained-binding.mjs";
-import { verifiedDeliveryMatches } from "./delivery-selection.mjs";
+import { matchingAlertReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
 
 const server = process.env.TRSTCTL_LAB_SERVER ?? "https://trstctl:8443";
 const bearer = readFileSync("/seed-state/bootstrap.token", "utf8").trim();
@@ -465,23 +465,26 @@ try {
   results.push(await runNetworkDiscovery(discovery.source, "after-deploy"));
   try {
     const alertEvidencePath = "/lab-evidence/alerts.ndjson";
-    const countAlertReceipts = () => existsSync(alertEvidencePath)
-      ? readFileSync(alertEvidencePath, "utf8").split("\n").filter(Boolean).length
-      : 0;
-    const beforeAlertReceipts = countAlertReceipts();
+    const readAlertReceipts = () => existsSync(alertEvidencePath)
+      ? readFileSync(alertEvidencePath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
+      : [];
+    const beforeAlertReceipts = readAlertReceipts().length;
+    const subject = `TLS expiry ${runNonce}`;
     const queued = await api("POST", "/api/v1/notification-channels/opsgenie/test", {
-      subject: "Partner lab expiry alert path",
+      subject,
       severity: "critical",
       detail: "Synthetic local delivery proving the same bounded incident channel used by certificate expiry automation.",
-    }, `partner-lab-alert-${Date.now()}`);
-    const afterAlertReceipts = await waitFor("local alert sink delivery", async () => {
-      const count = countAlertReceipts();
-      return count > beforeAlertReceipts ? count : false;
+    }, `partner-lab-alert-${runNonce}`);
+    const delivered = await waitFor("this run's authenticated P1 alert", async () => {
+      const records = readAlertReceipts();
+      const match = matchingAlertReceipt(records, beforeAlertReceipts, subject);
+      return match ? { match, count: records.length } : false;
     }, 60000);
     results.push({
       id: "expiry-alert-delivery", class: "real_local", status: "pass",
       outbox_id: queued.outbox_id, destination: queued.destination,
-      sink_receipts_before: beforeAlertReceipts, sink_receipts_after: afterAlertReceipts,
+      sink_receipts_before: beforeAlertReceipts, sink_receipts_after: delivered.count,
+      matched_receipt: delivered.match, subject,
     });
   } catch (error) {
     results.push({ id: "expiry-alert-delivery", class: "real_local", status: "fail", error: clean(error.message) });
