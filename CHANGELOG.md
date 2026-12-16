@@ -1,5 +1,47 @@
 ## [Unreleased]
 
+- The Compose installer retries interrupted registry reads twice. A denied
+  request or a failed integrity check still stops installation.
+- Future releases include the signed Helm chart and its checksum in the
+  release downloads.
+
+## [0.7.5] - 2026-12-16
+
+### Installation
+
+- The release workflow checks anonymous downloads and image pulls, then
+  exercises both public installers through first issuance, import and a
+  second sign-in. The installer accepts a version before or after the mode
+  and identifies the requested release when a download fails.
+- The standalone CLI selects the workspace claimed by the administrator.
+  The console reports setup progress and explains how to enable optional
+  services. Compose keeps the administrator setup link out of routine output.
+
+### Certificates and recovery
+
+- Issuance stays unconfirmed until the signed certificate is available.
+  Operators can retrieve the exact public chain for an approved or renewed
+  certificate. Enrollment and renewal respect the chosen authority.
+- Certificate requests exclude the applicant from independent approval.
+  Wildcard ACME orders require explicit permission and DNS validation.
+  Revocation publishes the original private issuer's signed list.
+- The console and signed inventory report identify services that still
+  need verification. Operators can recheck every reviewed service after
+  deployment or rollback. A failed reload can restore the previous files.
+- Discovery keeps existing findings visible after incomplete scans and
+  checks the same directories before marking a certificate absent.
+
+### Access and secrets
+
+- Personal privileged sessions require explicit enablement, independent
+  approval and a fresh sign-in. Operators can recover interrupted lease
+  requests across sessions.
+- Secret delivery retries keep the reviewed version after a restart.
+  The console shows when a change needs approval.
+- The MCP server filters tools by caller permissions and binds sensitive
+  actions to an independently approved request. Retrying a completed
+  request returns its result without applying the change again.
+
 ## [0.7.4] - 2026-12-14
 
 ### Release packaging
