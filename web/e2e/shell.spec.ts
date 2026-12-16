@@ -124,3 +124,50 @@ test("legacy /secrets?tab= deep links redirect to the workspace routes", async (
   await expect(page).toHaveURL(/\/secrets\/engines$/);
   await expect(page.getByRole("heading", { level: 1, name: "Automatic secret sources" })).toBeVisible();
 });
+
+// Layout regression only. A fresh tenant has no bundles. Supply one read-only
+// list response to exercise a long identifier without changing anyone's grants.
+test("mobile Agent access keeps a populated bundle inside the page and exposes its actions by keyboard", async ({ page }) => {
+  const name = "certificatereviewforregionaloperations";
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/v1/access/bundles", async (route) => {
+    expect(route.request().method()).toBe("GET");
+    await route.fulfill({
+      json: {
+        items: [
+          {
+            id: "layout-only",
+            name,
+            description: "",
+            permissions: ["certs:read"],
+            access_targets: [],
+            audiences: ["ci"],
+            max_run_ttl_seconds: 900,
+            revision: 1,
+            created_by: "layout",
+            created_at: "2026-12-16T00:00:00Z",
+            updated_at: "2026-12-16T00:00:00Z",
+            live_grants: 0,
+            active_runs: 0,
+          },
+        ],
+      },
+    });
+  });
+  await page.goto("/admin/agent-access");
+  const bundle = page.getByRole("button", { name, exact: true });
+  await expect(bundle).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  const group = page.getByRole("group", { name: "Bundles", exact: true });
+  await group.focus();
+  await expect(group).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => group.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await bundle.focus();
+  await page.keyboard.press("Tab");
+  const remove = group.getByRole("button", { name: "Delete", exact: true });
+  await expect(remove).toBeFocused();
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => window.scrollX)).toBe(0);
+});

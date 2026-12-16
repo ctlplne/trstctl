@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type AccessBundle, type AccessBundleStandingApproval } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
@@ -131,74 +132,76 @@ export function BundleStandingApprovals({ bundle, onChanged }: { bundle: AccessB
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("agentAccess.standing.none")}</p>
       ) : (
-        <table className="ui-table" aria-label={t("agentAccess.standing.tableLabel")}>
-          <thead>
-            <tr>
-              <th scope="col">{t("agentAccess.standing.account")}</th>
-              <th scope="col">{t("agentAccess.standing.expires")}</th>
-              <th scope="col">{t("agentAccess.standing.approvals")}</th>
-              <th scope="col">{t("agentAccess.standing.state")}</th>
-              <th scope="col">{t("agentAccess.standing.reason")}</th>
-              <th scope="col">
-                <span className="sr-only">{t("agentAccess.standing.actions")}</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr key={item.id} className="align-top">
-                <td className="font-mono">{accountLabel(item)}</td>
-                <td>{formatDateTime(item.expires_at)}</td>
-                <td>
-                  {item.last_approved_at
-                    ? t("agentAccess.standing.approvalsLast", { count: item.approvals, time: formatDateTime(item.last_approved_at) })
-                    : item.approvals}
-                </td>
-                <td>
-                  {status(item)}
-                  {item.status === "revoked" && item.revoke_reason ? <span className="block text-xs text-muted-foreground">{item.revoke_reason}</span> : null}
-                </td>
-                <td>
-                  {item.reason}
-                  <span className="block text-xs text-muted-foreground">{t("agentAccess.standing.grantedBy", { actor: item.granted_by })}</span>
-                </td>
-                <td>
-                  {item.status === "active" && canWrite ? (
-                    revoking === item.id ? (
-                      <div className="grid gap-2">
-                        <Field label={t("agentAccess.standing.revokeReason")}>
-                          {(control) => <Input {...control} value={revokeReason} maxLength={500} onChange={(e) => setRevokeReason(e.target.value)} />}
-                        </Field>
-                        <div className="flex gap-2">
-                          <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void revoke(item)}>
-                            {t("agentAccess.standing.confirmRevoke")}
-                          </Button>
-                          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setRevoking(null)}>
-                            {t("agentAccess.standing.cancelRevoke")}
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        aria-label={t("agentAccess.standing.revokeLabel", { account: accountLabel(item) })}
-                        onClick={() => {
-                          setRevoking(item.id);
-                          setRevokeReason("");
-                        }}
-                      >
-                        {t("agentAccess.standing.revoke")}
-                      </Button>
-                    )
-                  ) : null}
-                </td>
+        <ScrollableTableRegion label={t("agentAccess.standing.tableLabel")}>
+          <table className="ui-table min-w-176" aria-label={t("agentAccess.standing.tableLabel")}>
+            <thead>
+              <tr>
+                <th scope="col">{t("agentAccess.standing.account")}</th>
+                <th scope="col">{t("agentAccess.standing.expires")}</th>
+                <th scope="col">{t("agentAccess.standing.approvals")}</th>
+                <th scope="col">{t("agentAccess.standing.state")}</th>
+                <th scope="col">{t("agentAccess.standing.reason")}</th>
+                <th scope="col">
+                  <span className="sr-only">{t("agentAccess.standing.actions")}</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {items.map((item) => (
+                <tr key={item.id} className="align-top">
+                  <td className="font-mono">{accountLabel(item)}</td>
+                  <td>{formatDateTime(item.expires_at)}</td>
+                  <td>
+                    {item.last_approved_at
+                      ? t("agentAccess.standing.approvalsLast", { count: item.approvals, time: formatDateTime(item.last_approved_at) })
+                      : item.approvals}
+                  </td>
+                  <td>
+                    {status(item)}
+                    {item.status === "revoked" && item.revoke_reason ? <span className="block text-xs text-muted-foreground">{item.revoke_reason}</span> : null}
+                  </td>
+                  <td>
+                    {item.reason}
+                    <span className="block text-xs text-muted-foreground">{t("agentAccess.standing.grantedBy", { actor: item.granted_by })}</span>
+                  </td>
+                  <td>
+                    {item.status === "active" && canWrite ? (
+                      revoking === item.id ? (
+                        <div className="grid gap-2">
+                          <Field label={t("agentAccess.standing.revokeReason")}>
+                            {(control) => <Input {...control} value={revokeReason} maxLength={500} onChange={(e) => setRevokeReason(e.target.value)} />}
+                          </Field>
+                          <div className="flex gap-2">
+                            <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void revoke(item)}>
+                              {t("agentAccess.standing.confirmRevoke")}
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setRevoking(null)}>
+                              {t("agentAccess.standing.cancelRevoke")}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          aria-label={t("agentAccess.standing.revokeLabel", { account: accountLabel(item) })}
+                          onClick={() => {
+                            setRevoking(item.id);
+                            setRevokeReason("");
+                          }}
+                        >
+                          {t("agentAccess.standing.revoke")}
+                        </Button>
+                      )
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ScrollableTableRegion>
       )}
       {canWrite && canApprove ? (
         accounts.length === 0 ? (

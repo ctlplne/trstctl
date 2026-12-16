@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/StatePrimitives";
+import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { api, type AccessActivityFilter, type AccessAuthority, type AccessBundle, type AccessRun, type AccessRunIssued } from "@/lib/api";
@@ -237,7 +238,7 @@ export function AgentAccess() {
       refresh();
     });
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold">{t("agentAccess.page.title")}</h1>
         <p className="text-muted-foreground max-w-3xl">{t("agentAccess.page.intro")}</p>
@@ -251,56 +252,66 @@ export function AgentAccess() {
         </CardHeader>
         <CardContent className="space-y-4">
           {bundles.error ? <ErrorState title={bundles.error} /> : null}
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left">
-                <th>{t("agentAccess.bundles.col.name")}</th>
-                <th>{t("agentAccess.bundles.col.permissions")}</th>
-                <th>{t("agentAccess.bundles.col.targets")}</th>
-                <th>{t("agentAccess.bundles.col.ceiling")}</th>
-                <th>{t("agentAccess.bundles.col.use")}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {(bundles.data?.items ?? []).map((b) => (
-                <tr key={b.id} className="align-top">
-                  <td>
-                    <Button type="button" variant="ghost" onClick={() => setSelected(b.id)}>
-                      {b.name}
-                    </Button>
-                  </td>
-                  <td>{b.permissions.join(", ")}</td>
-                  <td>
-                    {b.access_targets.length === 0 ? (
-                      <span className="text-muted-foreground">{t("agentAccess.bundles.targetsNone")}</span>
-                    ) : (
-                      <ul>
-                        {b.access_targets.map((target) => (
-                          <li key={target.target_type + "/" + target.target_id} className="font-mono text-xs">
-                            {formatTarget(target)}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </td>
-                  <td>{t("agentAccess.bundles.ceiling", { minutes: Math.round(b.max_run_ttl_seconds / 60) })}</td>
-                  <td>{t("agentAccess.bundles.use", { grants: b.live_grants, runs: b.active_runs })}</td>
-                  <td>
-                    {confirmDelete === b.id ? (
-                      <Button type="button" variant="destructive" disabled={busy} onClick={() => void deleteBundle(b.id)}>
-                        {t("agentAccess.bundles.confirmDelete", { name: b.name })}
-                      </Button>
-                    ) : (
-                      <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmDelete(b.id)}>
-                        {t("agentAccess.bundles.delete")}
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {bundles.data?.items.length ? (
+            <ScrollableTableRegion label={t("agentAccess.bundles.title")}>
+              <table className="ui-table min-w-176" aria-label={t("agentAccess.bundles.title")}>
+                <thead>
+                  <tr className="text-left">
+                    <th scope="col">{t("agentAccess.bundles.col.name")}</th>
+                    <th scope="col">{t("agentAccess.bundles.col.permissions")}</th>
+                    <th scope="col">{t("agentAccess.bundles.col.targets")}</th>
+                    <th scope="col">{t("agentAccess.bundles.col.ceiling")}</th>
+                    <th scope="col">{t("agentAccess.bundles.col.use")}</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {(bundles.data?.items ?? []).map((b) => (
+                    <tr key={b.id} className="align-top">
+                      <td>
+                        <Button type="button" variant="ghost" className="h-auto max-w-48 whitespace-normal text-left" onClick={() => setSelected(b.id)}>
+                          {b.name}
+                        </Button>
+                      </td>
+                      <td>{b.permissions.join(", ")}</td>
+                      <td>
+                        {b.access_targets.length === 0 ? (
+                          <span className="text-muted-foreground">{t("agentAccess.bundles.targetsNone")}</span>
+                        ) : (
+                          <ul>
+                            {b.access_targets.map((target) => (
+                              <li key={target.target_type + "/" + target.target_id} className="font-mono text-xs">
+                                {formatTarget(target)}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                      <td>{t("agentAccess.bundles.ceiling", { minutes: Math.round(b.max_run_ttl_seconds / 60) })}</td>
+                      <td>{t("agentAccess.bundles.use", { grants: b.live_grants, runs: b.active_runs })}</td>
+                      <td>
+                        {confirmDelete === b.id ? (
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            className="h-auto max-w-64 whitespace-normal"
+                            disabled={busy}
+                            onClick={() => void deleteBundle(b.id)}
+                          >
+                            {t("agentAccess.bundles.confirmDelete", { name: b.name })}
+                          </Button>
+                        ) : (
+                          <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmDelete(b.id)}>
+                            {t("agentAccess.bundles.delete")}
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ScrollableTableRegion>
+          ) : null}
           {bundles.data && bundles.data.items.length === 0 ? <p className="text-muted-foreground text-sm">{t("agentAccess.bundles.empty")}</p> : null}
 
           <section className="grid gap-3 md:grid-cols-2" aria-labelledby="agent-access-new">
@@ -361,32 +372,34 @@ export function AgentAccess() {
             <CardTitle>{t("agentAccess.grants.title", { name: bundle.name })}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left">
-                  <th>{t("agentAccess.grants.col.principal")}</th>
-                  <th>{t("agentAccess.grants.col.until")}</th>
-                  <th>{t("agentAccess.grants.col.state")}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {(bundle.grants ?? []).map((g) => (
-                  <tr key={g.id}>
-                    <td>{t("agentAccess.grants.principal", { type: g.principal_type, principal: g.principal })}</td>
-                    <td>{g.expires_at ? formatDateTime(g.expires_at) : t("agentAccess.grants.noExpiry")}</td>
-                    <td>{g.removed_at ? t("agentAccess.grants.removed") : g.live ? t("agentAccess.grants.live") : t("agentAccess.grants.notLive")}</td>
-                    <td>
-                      {g.removed_at ? null : (
-                        <Button type="button" variant="outline" disabled={busy} onClick={() => void removeGrant(g.id)}>
-                          {t("agentAccess.grants.remove", { principal: g.principal })}
-                        </Button>
-                      )}
-                    </td>
+            <ScrollableTableRegion label={t("agentAccess.grants.title", { name: bundle.name })}>
+              <table className="ui-table min-w-128" aria-label={t("agentAccess.grants.title", { name: bundle.name })}>
+                <thead>
+                  <tr className="text-left">
+                    <th scope="col">{t("agentAccess.grants.col.principal")}</th>
+                    <th scope="col">{t("agentAccess.grants.col.until")}</th>
+                    <th scope="col">{t("agentAccess.grants.col.state")}</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(bundle.grants ?? []).map((g) => (
+                    <tr key={g.id}>
+                      <td>{t("agentAccess.grants.principal", { type: g.principal_type, principal: g.principal })}</td>
+                      <td>{g.expires_at ? formatDateTime(g.expires_at) : t("agentAccess.grants.noExpiry")}</td>
+                      <td>{g.removed_at ? t("agentAccess.grants.removed") : g.live ? t("agentAccess.grants.live") : t("agentAccess.grants.notLive")}</td>
+                      <td>
+                        {g.removed_at ? null : (
+                          <Button type="button" variant="outline" disabled={busy} onClick={() => void removeGrant(g.id)}>
+                            {t("agentAccess.grants.remove", { principal: g.principal })}
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ScrollableTableRegion>
             <div className="grid gap-3 md:grid-cols-4">
               <Field label={t("agentAccess.grants.type")} controlId="grant-type">
                 {(control) => (
@@ -529,34 +542,36 @@ export function AgentAccess() {
           <CardTitle>{t("agentAccess.runs.title")}</CardTitle>
         </CardHeader>
         <CardContent>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left">
-                <th>{t("agentAccess.runs.col.principal")}</th>
-                <th>{t("agentAccess.runs.col.bundles")}</th>
-                <th>{t("agentAccess.runs.col.now")}</th>
-                <th>{t("agentAccess.runs.col.status")}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {(runs.data?.items ?? []).map((r) => (
-                <tr key={r.id} className="align-top">
-                  <td>{r.label ? t("agentAccess.runs.labeled", { principal: r.principal, label: r.label }) : r.principal}</td>
-                  <td>{r.bundle_names.join(", ")}</td>
-                  <td>{r.effective.length ? r.effective.join(", ") : t("agentAccess.runs.nothing")}</td>
-                  <td>{t(runStatusKey[r.status] ?? "agentAccess.run.status.active")}</td>
-                  <td>
-                    {r.status === "active" || r.status === "no_authority" ? (
-                      <Button type="button" variant="outline" disabled={busy} onClick={() => void revoke(r)}>
-                        {t("agentAccess.runs.revoke", { principal: r.principal })}
-                      </Button>
-                    ) : null}
-                  </td>
+          <ScrollableTableRegion label={t("agentAccess.runs.title")}>
+            <table className="ui-table min-w-160" aria-label={t("agentAccess.runs.title")}>
+              <thead>
+                <tr className="text-left">
+                  <th scope="col">{t("agentAccess.runs.col.principal")}</th>
+                  <th scope="col">{t("agentAccess.runs.col.bundles")}</th>
+                  <th scope="col">{t("agentAccess.runs.col.now")}</th>
+                  <th scope="col">{t("agentAccess.runs.col.status")}</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {(runs.data?.items ?? []).map((r) => (
+                  <tr key={r.id} className="align-top">
+                    <td>{r.label ? t("agentAccess.runs.labeled", { principal: r.principal, label: r.label }) : r.principal}</td>
+                    <td>{r.bundle_names.join(", ")}</td>
+                    <td>{r.effective.length ? r.effective.join(", ") : t("agentAccess.runs.nothing")}</td>
+                    <td>{t(runStatusKey[r.status] ?? "agentAccess.run.status.active")}</td>
+                    <td>
+                      {r.status === "active" || r.status === "no_authority" ? (
+                        <Button type="button" variant="outline" disabled={busy} onClick={() => void revoke(r)}>
+                          {t("agentAccess.runs.revoke", { principal: r.principal })}
+                        </Button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollableTableRegion>
         </CardContent>
       </Card>
 
@@ -580,26 +595,28 @@ export function AgentAccess() {
               {t("agentAccess.activity.export")}
             </Button>
           </div>
-          <table className="w-full">
-            <thead>
-              <tr className="text-left">
-                <th>{t("agentAccess.activity.col.when")}</th>
-                <th>{t("agentAccess.activity.col.what")}</th>
-                <th>{t("agentAccess.activity.col.who")}</th>
-                <th>{t("agentAccess.activity.col.detail")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(activity.data?.items ?? []).map((row, i) => (
-                <tr key={`${row.at}-${row.action}-${i}`} className="align-top">
-                  <td>{formatDateTime(row.at)}</td>
-                  <td>{t(activityKey[row.action] ?? "agentAccess.activity.action.saved", { bundles: row.bundle_names.join(", ") })}</td>
-                  <td>{row.principal ? t("agentAccess.activity.who", { principal: row.principal, actor: row.actor ?? "" }) : row.actor}</td>
-                  <td>{row.detail}</td>
+          <ScrollableTableRegion label={t("agentAccess.activity.title")}>
+            <table className="ui-table min-w-160" aria-label={t("agentAccess.activity.title")}>
+              <thead>
+                <tr className="text-left">
+                  <th scope="col">{t("agentAccess.activity.col.when")}</th>
+                  <th scope="col">{t("agentAccess.activity.col.what")}</th>
+                  <th scope="col">{t("agentAccess.activity.col.who")}</th>
+                  <th scope="col">{t("agentAccess.activity.col.detail")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {(activity.data?.items ?? []).map((row, i) => (
+                  <tr key={`${row.at}-${row.action}-${i}`} className="align-top">
+                    <td>{formatDateTime(row.at)}</td>
+                    <td>{t(activityKey[row.action] ?? "agentAccess.activity.action.saved", { bundles: row.bundle_names.join(", ") })}</td>
+                    <td>{row.principal ? t("agentAccess.activity.who", { principal: row.principal, actor: row.actor ?? "" }) : row.actor}</td>
+                    <td>{row.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollableTableRegion>
           <div className="flex gap-2">
             {applied.cursor ? (
               <Button type="button" variant="outline" onClick={() => setApplied({ ...applied, cursor: undefined })}>
