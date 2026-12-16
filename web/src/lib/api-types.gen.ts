@@ -6393,6 +6393,7 @@ export interface IdentityTransitionPreview {
   identity_kind: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
   identity_name: string;
   keygen_refused?: boolean;
+  observed_status?: string;
   owner_id: string;
   owner_name?: string;
   prerequisites: string[];

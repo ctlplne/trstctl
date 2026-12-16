@@ -861,6 +861,17 @@ event, changes no projection, enqueues no outbox item, and contacts no signer or
 external system. The response says this plainly so an operator can tell the
 difference between “look” and “do.”
 
+When an X.509 request has been accepted, the preview includes
+`observed_status`. It reports the same signing evidence as inventory. The value
+`issuing` means work is pending. With `issuance_failed` the worker stopped before
+trstctl recorded a certificate. With `issuance_unconfirmed` there is insufficient
+evidence. Only `issued` confirms a recorded certificate. The separate `from`
+field identifies the lifecycle event used for approval and can already say
+`issued` when only the request has been accepted. A preview is a snapshot.
+Check the original request with the selected CA before retrying. After stopping
+local issuance, verify revocation of any signed serial with that CA and check
+that clients reject it.
+
 The same safe review is available to headless operators. Pass the intended
 transition body to `trstctl-cli identities transition-preview <id> -f -`; the CLI
 sends it to the effect-free preview route without adding an `Idempotency-Key`. After

@@ -1254,6 +1254,7 @@ func componentSchemas() map[string]*Schema {
 		"owner_id":                   uuid(),
 		"owner_name":                 str(),
 		"from":                       str(),
+		"observed_status":            {Type: "string", Description: "For an accepted X.509 issuance, the observed signing result at preview time. Use this for display. The from field remains the internal lifecycle edge used for approval and execution."},
 		"to":                         str(),
 		"expected_version":           {Type: "integer"},
 		"event_type":                 str(),

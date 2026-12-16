@@ -64,6 +64,29 @@ func (it Identity) NeedsIssuanceEvidence() bool {
 	return it.Status == "issued" && (it.Kind == KindX509Certificate || it.Kind == "x509")
 }
 
+// IdentityTransitionReview reads the event edge and signing outcome in one
+// snapshot. Approval and execution still bind the original lifecycle version.
+// A worker can finish between preview and execution without changing that edge.
+func (s *Store) IdentityTransitionReview(ctx context.Context, tenantID, id string) (Identity, uint64, IdentityIssuanceState, error) {
+	var identity Identity
+	var version uint64
+	var signing IdentityIssuanceState
+	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		identity, version, err = s.IdentityApprovalTargetTx(ctx, tx, tenantID, id, false)
+		if err != nil || !identity.NeedsIssuanceEvidence() {
+			return err
+		}
+		states := make(map[string]IdentityIssuanceState, 1)
+		if err := issuanceStatesTx(ctx, tx, tenantID, []string{identity.ID}, states); err != nil {
+			return err
+		}
+		signing = states[identity.ID]
+		return nil
+	})
+	return identity, version, signing, err
+}
+
 // IdentityIssuanceStates reads the exact requests and their certificates in
 // the same snapshot. The caller passes only X.509 identities on the issued
 // edge. No provider error, receiver payload or request key leaves this read.

@@ -8873,6 +8873,7 @@ IdentityTransitionPreview = TypedDict(
         'identity_kind': str,
         'identity_name': str,
         'keygen_refused': bool,
+        'observed_status': str,
         'owner_id': str,
         'owner_name': str,
         'prerequisites': list[str],

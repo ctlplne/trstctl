@@ -91,6 +91,7 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 				}
 			}
 		}
+		checkSigningPreview(t, h, issuer, id, phase)
 		if calls.Load() != 1 {
 			t.Fatalf("submitted %d signing requests", calls.Load())
 		}
@@ -118,4 +119,40 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 		t.Fatalf("unproven replay returned %d", status)
 	}
 	check("issuance_failed", "failed")
+}
+
+// An accepted event remains the internal approval edge. The human review
+// must match the signing evidence without contacting the issuer again.
+func checkSigningPreview(t *testing.T, h *servedHarness, token, id, observed string) {
+	t.Helper()
+	before, err := h.log.LastSequence(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/identities/"+id+"/transitions/preview", token, map[string]any{"to": "revoked", "reason": "cessationOfOperation"})
+	var preview struct {
+		From, To                string
+		Observed                string `json:"observed_status"`
+		Version                 uint64 `json:"expected_version"`
+		Prerequisites, Warnings []string
+		Writes                  []string `json:"execution_writes"`
+		Steps                   []string `json:"verification_steps"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &preview) != nil || preview.From != "issued" || preview.To != "revoked" || preview.Version == 0 {
+		t.Fatalf("invalid revocation preview for %s, status %d", observed, status)
+	}
+	if preview.Observed != observed {
+		t.Errorf("signing preview: got %q, want %q", preview.Observed, observed)
+	}
+	if observed != "issued" {
+		if strings.Contains(strings.Join(preview.Prerequisites, " "), "in issued state") || strings.Contains(strings.Join(preview.Writes, " "), "from issued") ||
+			!strings.Contains(strings.Join(preview.Warnings, " "), "original signing request") || !strings.Contains(strings.Join(preview.Steps, " "), "issuing CA") {
+			t.Errorf("preview missing verification steps or assuming signing succeeded during %s", observed)
+		}
+	} else if strings.Contains(strings.Join(preview.Warnings, " "), "original signing request") {
+		t.Error("confirmed certificate shown as unresolved")
+	}
+	if after, err := h.log.LastSequence(t.Context()); err != nil || after != before {
+		t.Errorf("preview changed event head %d -> %d, %v", before, after, err)
+	}
 }

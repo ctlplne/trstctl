@@ -27,6 +27,7 @@ type identityLifecyclePreviewResponse struct {
 	OwnerID                string                            `json:"owner_id"`
 	OwnerName              string                            `json:"owner_name,omitempty"`
 	From                   string                            `json:"from"`
+	ObservedStatus         string                            `json:"observed_status,omitempty"`
 	To                     string                            `json:"to"`
 	ExpectedVersion        uint64                            `json:"expected_version"`
 	EventType              string                            `json:"event_type"`
@@ -155,7 +156,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	if err := canonicalizeTransitionRequest(&req); err != nil {
 		return identityLifecyclePreviewResponse{}, err
 	}
-	identity, version, err := a.store.IdentityApprovalTarget(ctx, tenantID, id)
+	identity, version, signing, err := a.store.IdentityTransitionReview(ctx, tenantID, id)
 	if err != nil {
 		return identityLifecyclePreviewResponse{}, err
 	}
@@ -257,7 +258,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		SelectedRenewal: selection, Capability: "nhi_lifecycle_transition", Ready: true,
 		IdentityID: id, IdentityName: identity.Name, IdentityKind: string(identity.Kind),
 		OwnerID: identity.OwnerID, OwnerName: owner.Name,
-		From: identity.Status, To: req.To, ExpectedVersion: version, EventType: eventType,
+		From: identity.Status, ObservedStatus: signing.Status, To: req.To, ExpectedVersion: version, EventType: eventType,
 		SideEffect: sideEffect, SideEffectDestination: destination,
 		RequestFingerprint: crypto.SHA256Hex(fingerprintBody),
 		RequiredPermission: string(authz.IdentitiesWrite),
@@ -275,6 +276,16 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		VerificationSteps: transitionReadback(id, req.To, eventType, sideEffect),
 		Warnings:          []string{},
 		Guidance:          "This preview performed no write and contacted no external system. Execution rechecks the lifecycle version, policy, quota, approval, and idempotency boundaries.",
+	}
+	// Never describe an accepted command as a fulfilled signature. The
+	// state machine still uses the raw edge for event and effect selection.
+	if identity.NeedsIssuanceEvidence() && signing.Status != "issued" {
+		plan.Prerequisites[0] = "The accepted signing request is still at lifecycle version " + strconv.FormatUint(version, 10) + "."
+		plan.ExecutionWrites[1] = "Record the identity transition to " + req.To + " without asserting that a certificate was signed."
+		plan.Warnings = append(plan.Warnings, "The original signing request was accepted, but trstctl has no confirmed certificate for it. Check the original result with the selected issuer.")
+		if to == orchestrator.StateRevoked {
+			plan.VerificationSteps = append(plan.VerificationSteps, "Check the original request with the issuing CA. If it signed a certificate, verify revocation of that exact serial and confirm clients reject it. Stopping local issuance alone cannot prove revocation.")
+		}
 	}
 	if sideEffect {
 		plan.ExecutionWrites = append(plan.ExecutionWrites,

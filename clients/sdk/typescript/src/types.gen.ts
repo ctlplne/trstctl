@@ -22179,6 +22179,8 @@ export interface components {
             identity_name: string;
             /** @description The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one. */
             keygen_refused?: boolean;
+            /** @description For an accepted X.509 issuance, the observed signing result at preview time. Use this for display. The from field remains the internal lifecycle edge used for approval and execution. */
+            observed_status?: string;
             /** Format: uuid */
             owner_id: string;
             owner_name?: string;

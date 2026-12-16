@@ -30,6 +30,7 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { IdentityActivityEvidence } from "@/pages/identities/IdentityActivityEvidence";
 import { IdentityCertificateEvidence } from "@/pages/identities/IdentityCertificateEvidence";
+import { lifecycleStatus } from "@/lib/statusVocab";
 import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
 import { IdentityRevocationReport } from "@/pages/identities/IdentityRevocationReport";
@@ -423,6 +424,7 @@ export function Identities() {
   // A requester's own CSR for an issue, so the key never has to be generated
   // in the control plane (and must not be, when the tenant turned that off).
   const [pendingCSR, setPendingCSR] = useState("");
+  const previewRequestRef = useRef(0);
   const [transitionPreview, setTransitionPreview] = useState<TransitionPreviewState>({ key: "", plan: null, loading: false, error: null });
   const [approvalNotice, setApprovalNotice] = useState<LifecycleApproval | null>(null);
   const [approvalRestart, setApprovalRestart] = useState<{ fingerprint: string; requestId: string } | null>(null);
@@ -588,6 +590,7 @@ export function Identities() {
   function clearPending() {
     const returnTarget = pendingReturnFocusRef.current;
     impactRequestRef.current += 1;
+    previewRequestRef.current += 1;
     setPending(null);
     setPendingConfirmName("");
     setPendingReason("");
@@ -639,6 +642,9 @@ export function Identities() {
   }, []);
 
   const reviewTransition = useCallback(async (transition: PendingTransition, reason: string, subjectCSRPEM = "") => {
+    // Closing and reopening can reuse an identical command key. Only the
+    // latest read may describe the signing outcome in the active dialog.
+    const requestID = ++previewRequestRef.current;
     const key = transitionPreviewKey(transition.id, transition.to, reason, subjectCSRPEM);
     setTransitionPreview({ key, plan: null, loading: true, error: null });
     setApprovalNotice(null);
@@ -648,8 +654,10 @@ export function Identities() {
       const plan = csr
         ? await api.previewIdentityTransition(transition.id, transition.to, reasonText, csr)
         : await api.previewIdentityTransition(transition.id, transition.to, reasonText);
+      if (previewRequestRef.current !== requestID) return;
       setTransitionPreview({ key, plan, loading: false, error: null });
     } catch (err) {
+      if (previewRequestRef.current !== requestID) return;
       setTransitionPreview({
         key,
         plan: null,
@@ -814,6 +822,8 @@ export function Identities() {
     [evidenceNotice, latestDelivery, latestRotation, openDetail, ownerByID],
   );
 
+  const observedSigning = transitionPreview.plan?.observed_status ?? pending?.status;
+  const signingUnresolved = observedSigning && unresolvedIssuance(observedSigning);
   return (
     <section aria-labelledby="identities-heading">
       <PageHeader
@@ -1262,7 +1272,7 @@ export function Identities() {
             </h2>
             <p id="confirm-desc" className={`mt-1 text-sm ${pending.destructive ? "text-destructive" : "text-muted-foreground"}`}>
               {pending.to === "revoked"
-                ? unresolvedIssuance(pending.status)
+                ? signingUnresolved
                   ? translateNow("identities.application.revokeUnconfirmed")
                   : translateNow("identities.lifecycle.revokeReview", { identity: pending.name })
                 : pending.to === "retired"
@@ -1284,11 +1294,14 @@ export function Identities() {
               </div>
             )}
             {transitionPreview.plan && (
-              <section aria-labelledby="lifecycle-preview-heading" className="mt-4 grid gap-4 rounded-panel border border-border bg-muted/20 p-4 text-sm">
+              <section
+                aria-labelledby="lifecycle-preview-heading"
+                className="mt-4 grid min-w-0 gap-4 wrap-anywhere rounded-panel border border-border bg-muted/20 p-4 text-sm"
+              >
                 <div>
                   <p className="text-caption font-semibold text-status-success">{translateNow("identities.lifecycle.reviewNoChanges")}</p>
                   <h3 id="lifecycle-preview-heading" className="mt-1 font-semibold">
-                    {transitionPreview.plan.from} → {transitionPreview.plan.to}
+                    {signingUnresolved ? lifecycleStatus[observedSigning].label : transitionPreview.plan.from} → {transitionPreview.plan.to}
                   </h3>
                   <p className="mt-1 text-muted-foreground">{transitionPreview.plan.guidance}</p>
                 </div>
@@ -1310,7 +1323,7 @@ export function Identities() {
                     <dd className="font-medium">{transitionPreview.plan.required_permission}</dd>
                   </div>
                 </dl>
-                <div className="grid gap-4 md:grid-cols-3">
+                <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewBefore")}</h4>
                     <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
@@ -1330,7 +1343,7 @@ export function Identities() {
                       ))}
                     </ul>
                   </div>
-                  <div>
+                  <div className="sm:col-span-2">
                     <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewProof")}</h4>
                     <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
                       {transitionPreview.plan.verification_steps.map((item) => (
@@ -1789,7 +1802,7 @@ function IdentityDetailPanel({
             </div>
           </dl>
 
-          {["x509_certificate", "x509"].includes(identity.kind) && <IdentityCertificateEvidence key={identity.id} identityId={identity.id} />}
+          {["x509_certificate", "x509"].includes(identity.kind) && <IdentityCertificateEvidence key={`certificate-${identity.id}`} identityId={identity.id} />}
           {["x509_certificate", "x509"].includes(identity.kind) && <IdentityApplicationPanel key={`application-${identity.id}`} identityId={identity.id} />}
           {["x509_certificate", "x509"].includes(identity.kind) && ["revoked", "retired"].includes(identity.status) && (
             <IdentityRevocationReport key={`revocation-${identity.id}`} identityId={identity.id} />
@@ -1815,7 +1828,7 @@ function IdentityDetailPanel({
 
           <IdentityRenewalHold key={`renewal-hold-${identity.id}`} identity={identity} />
 
-          <IdentityActivityEvidence key={identity.id} identity={identity} />
+          <IdentityActivityEvidence key={`activity-${identity.id}`} identity={identity} />
 
           <section aria-labelledby="identity-lifecycle-heading" className="mt-5 border-t border-border pt-4">
             <h3 id="identity-lifecycle-heading" className="font-semibold">

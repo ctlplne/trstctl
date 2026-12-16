@@ -213,6 +213,12 @@ describe("lifecycle actions from the UI", () => {
   });
 
   it("distinguishes revoking the identity from confirming a missing issuer result", async () => {
+    apiMock.previewIdentityTransition.mockImplementation(async (id: string, to: string) => ({
+      ...transitionPlanFor(id, to),
+      from: "issued",
+      observed_status: "issuance_failed",
+      verification_steps: ["Read /api/v1/identities/ba746a4f-8c24-41c7-8eab-a9a20f697157 and check for revocation."],
+    }));
     const identity = { id: "missing-signature", name: "pending.example", kind: "x509_certificate", owner_id: "own-1", status: "issuance_failed" };
     apiMock.identities.mockResolvedValue([identity]);
     apiMock.getIdentity.mockResolvedValue(identity);
@@ -223,6 +229,60 @@ describe("lifecycle actions from the UI", () => {
     const review = await screen.findByRole("alertdialog", { name: /^Review Revoke for pending.example$/ });
     expect(within(review).getByText(/Confirm revocation of any signed certificate with its issuer/)).toBeVisible();
     expect(within(review).getByText(/cannot be undone/)).toBeVisible();
+    expect(await within(review).findByRole("heading", { name: "Issuance failed → revoked" })).toBeVisible();
+    const path = within(review).getByText(/Read .*ba746a4f-8c24-41c7-8eab-a9a20f697157/);
+    expect(path.closest("section")).toHaveClass("wrap-anywhere");
+    expect(path.closest("div")).toHaveClass("sm:col-span-2");
+    expect(within(review).queryByText("issued → revoked")).not.toBeInTheDocument();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
+  it.each(["issuing", "issuance_unconfirmed"])("uses the preview’s fresh %s observation when the inventory had said issued", async (state) => {
+    const identity = { id: "stale-row", name: "stale.example", kind: "x509_certificate", owner_id: "own-1", status: "issued" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    apiMock.previewIdentityTransition.mockImplementation(async (id: string, to: string) => ({
+      ...transitionPlanFor(id, to),
+      from: "issued",
+      observed_status: state,
+    }));
+    const user = userEvent.setup();
+    renderIdentities("/identities?identity=stale-row");
+    const drawer = await screen.findByRole("dialog", { name: "Identity detail" });
+    await user.click(await within(drawer).findByRole("button", { name: "Revoke" }));
+    const review = await screen.findByRole("alertdialog", { name: /^Review Revoke for stale.example$/ });
+    const label = state === "issuing" ? "Issuing" : "Issuance unconfirmed";
+    expect(await within(review).findByRole("heading", { name: label + " → revoked" })).toBeVisible();
+    expect(within(review).getByText(/Confirm revocation of any signed certificate with its issuer/)).toBeVisible();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late response from a closed review of the same identity", async () => {
+    const identity = { id: "reopen", name: "reopen.example", kind: "x509_certificate", owner_id: "own-1", status: "issued" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    const plan = { ...transitionPlanFor(identity.id, "revoked"), from: "issued" };
+    let reply!: () => void;
+    apiMock.previewIdentityTransition
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            reply = () => resolve({ ...plan, observed_status: "issued" });
+          }),
+      )
+      .mockResolvedValueOnce({ ...plan, observed_status: "issuance_failed" });
+    const user = userEvent.setup();
+    renderIdentities("/identities?identity=reopen");
+    const drawer = await screen.findByRole("dialog", { name: "Identity detail" });
+    const revoke = await within(drawer).findByRole("button", { name: "Revoke" });
+    await user.click(revoke);
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: /cancel/i }));
+    await user.click(revoke);
+    const review = await screen.findByRole("alertdialog");
+    expect(await within(review).findByText("Issuance failed → revoked")).toBeVisible();
+    await act(async () => reply());
+    expect(within(review).getByText("Issuance failed → revoked")).toBeVisible();
+    expect(within(review).queryByText("issued → revoked")).not.toBeInTheDocument();
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
   });
 

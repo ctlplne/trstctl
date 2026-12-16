@@ -33733,6 +33733,10 @@
             "description": "The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one.",
             "type": "boolean"
           },
+          "observed_status": {
+            "description": "For an accepted X.509 issuance, the observed signing result at preview time. Use this for display. The from field remains the internal lifecycle edge used for approval and execution.",
+            "type": "string"
+          },
           "owner_id": {
             "format": "uuid",
             "type": "string"

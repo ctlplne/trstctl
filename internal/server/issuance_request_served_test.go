@@ -455,7 +455,7 @@ func TestServedIssuanceRequestPinsExternalCAThroughCompletion(t *testing.T) {
 				digicert.WithHTTPClient(&http.Client{Timeout: 5 * time.Second})),
 		}}
 	})
-	ownerID, _, issuer, opened, _ := submitExternalSigningRequest(t, h)
+	ownerID, _, issuer, opened, identityID := submitExternalSigningRequest(t, h)
 	if err := h.srv.Drain(t.Context()); err != nil {
 		t.Fatalf("drain selected CA issuance: %v", err)
 	}
@@ -463,6 +463,7 @@ func TestServedIssuanceRequestPinsExternalCAThroughCompletion(t *testing.T) {
 	if err != nil || len(certs) != 1 || !strings.Contains(strings.ToLower(certs[0].Issuer), "digicert") {
 		t.Fatalf("selected CA did not sign the leaf: certs=%+v err=%v", certs, err)
 	}
+	checkSigningPreview(t, h, issuer, identityID, "issued")
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/issuance-requests/"+opened.ID+"/complete",
 		issuer, "issuance-request-complete-"+opened.ID, nil)
 	if status != http.StatusOK || !jsonContains(t, body, `"status":"issued"`) ||
