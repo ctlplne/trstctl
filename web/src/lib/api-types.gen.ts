@@ -6341,6 +6341,7 @@ export interface IdentityIssuanceResult {
   certificate_pem?: string;
   delivery?: { attempts: number; status: "pending" | "processing" | "delivered" | "failed" | "cancelled" };
   identity_id: string;
+  issuance_failure_code?: string;
   request_key: string;
   retry?: { allowed: boolean; reason: string };
   state: "pending" | "issued" | "failed" | "unavailable" | "cancelled";
@@ -6488,6 +6489,8 @@ export interface IssuanceRequest {
   expires_at: string;
   id: string;
   identity_id?: string;
+  issuance_failure_code?: string;
+  issuance_status?: string;
   issued_at?: string;
   issued_by?: string;
   issuer?: IssuanceRequestIssuer;

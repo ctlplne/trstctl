@@ -32453,7 +32453,7 @@
             "type": "string"
           },
           "issuance_failure_code": {
-            "description": "Safe local failure category for issuance_failed. Check the selected issuer and the original issuance result before recovery.",
+            "description": "Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery.",
             "type": "string"
           },
           "issuer_id": {
@@ -33309,6 +33309,10 @@
           },
           "identity_id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "issuance_failure_code": {
+            "description": "Last safe signing diagnosis while no certificate is recorded. A pending command can have a failed attempt. No code authorizes resubmission.",
             "type": "string"
           },
           "request_key": {
@@ -34172,6 +34176,14 @@
           },
           "identity_id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "issuance_failure_code": {
+            "description": "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry.",
+            "type": "string"
+          },
+          "issuance_status": {
+            "description": "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued.",
             "type": "string"
           },
           "issued_at": {

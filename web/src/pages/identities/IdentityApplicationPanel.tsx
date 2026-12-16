@@ -6,6 +6,7 @@ import { ErrorState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { vaultSigningGuidance } from "@/lib/vaultSigning";
 import { api, type IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
@@ -176,6 +177,7 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
         {view.identity.issuance_failure_code && (
           <Fact label={t("identities.issuance.failureCode")}>
             <code className="break-all">{view.identity.issuance_failure_code}</code>
+            <span className="block">{vaultSigningGuidance(view.identity.issuance_failure_code)}</span>
           </Fact>
         )}
         <Fact label={t("identities.application.owner")}>

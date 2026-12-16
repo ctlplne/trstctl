@@ -307,6 +307,49 @@ describe("ticket-intake relay visibility", () => {
     expect(readQueue).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["external_ca_vault_access_denied", "issuance_failed", "Vault denied access"],
+    ["external_ca_vault_request_refused", "issuance_failed", "Vault rejected the request"],
+    ["external_ca_vault_route_missing", "issuance_failed", "Vault could not find the signing route"],
+    ["external_ca_vault_result_unconfirmed", "issuing", "Vault may already have signed"],
+  ])("shows %s separately from approval and rechecks without signing", async (code, phase, detail) => {
+    const request = {
+      id: "vault-request",
+      tenant_id: "tenant-1",
+      subject: "orders.test",
+      requester: "operator",
+      status: "approved",
+      identity_id: "identity-1",
+      issuance_status: phase,
+      issuance_failure_code: code,
+      issuer: { source: "external", id: "orders", name: "Orders Vault" },
+      expires_at: "2026-08-21T00:00:00Z",
+      created_at: "2026-08-20T00:00:00Z",
+    };
+    apiMock.issuanceRequests.mockResolvedValue({ items: [request], open: 0, guidance: "" });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <IssuanceRequestsPanel currentPrincipal={{ subject: "reviewer", permissions: ["certs:issue", "identities:write", "identities:read"] }} />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(detail, { exact: false })).toBeVisible();
+    expect(screen.getByText("approved")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /issue certificate|retry issuance/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /open identity/i })).toHaveAttribute("href", "/identities?identity=identity-1");
+    const reads = apiMock.issuanceRequests.mock.calls.length;
+    const check = screen.getByRole("button", { name: "Check signing status for orders.test" });
+    expect(check).toHaveClass("max-w-full", "h-auto", "whitespace-normal", "wrap-anywhere");
+    expect(check).not.toHaveClass("whitespace-nowrap");
+    await user.click(check);
+    await waitFor(() => expect(apiMock.issuanceRequests.mock.calls.length).toBeGreaterThan(reads));
+    expect(apiMock.prepareIssuanceRequest).not.toHaveBeenCalled();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+    expect(apiMock.completeIssuanceRequest).not.toHaveBeenCalled();
+  });
+
   it("keeps a failed approved request recoverable and retries with the same issuance identity", async () => {
     const request = {
       id: "request-retry",

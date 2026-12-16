@@ -895,6 +895,13 @@ the original acceptance. To check the outcome, use **Identities** or
 An authorized reader can retrieve the signed public chain after the host
 agent signs its request. The private key stays on the host.
 
+Approval and signing are separate. On `GET /api/v1/issuance-requests` and
+`GET /api/v1/issuance-requests/{id}`, an approved row can also have an
+`issuance_status` once its exact signing command exists. A failed attempt can
+carry `issuance_failure_code` while the job is still pending. The identity and
+its exact issuance result expose the same safe category. A recorded public
+certificate takes precedence. See the [Vault checks](../configuration.md#when-vault-signing-stalls).
+
 For `issuance_failed` or `issuance_unconfirmed`, inspect the original request
 and check the selected issuer before retrying. A missing local result alone
 cannot establish whether the issuer signed a certificate. Follow the matching

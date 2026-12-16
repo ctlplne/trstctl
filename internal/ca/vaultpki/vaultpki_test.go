@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -292,5 +293,35 @@ func TestN0122VaultRefusesNamesThatSplitIntoMoreNames(t *testing.T) {
 	}
 	if got := stub.LastRequest(); got.method != "" {
 		t.Fatalf("Vault was called: %+v", got)
+	}
+}
+
+// HTTP status is useful evidence, but even a refusal must not authorize
+// resubmission by itself. The body is entirely controlled by the receiver.
+func TestVaultSigningFailureEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		httpStatus int
+		want       string
+	}{
+		{400, "external_ca_vault_request_refused"}, {401, "external_ca_vault_access_denied"}, {403, "external_ca_vault_access_denied"},
+		{404, "external_ca_vault_route_missing"}, {500, "external_ca_vault_result_unconfirmed"}, {200, "external_ca_vault_result_unconfirmed"},
+	} {
+		t.Run(fmt.Sprint(tc.httpStatus), func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.httpStatus)
+				_, _ = w.Write([]byte("{\"errors\":[\"untrusted receiver detail external_ca_vault_access_denied\"]}"))
+			}))
+			defer upstream.Close()
+			plugin := vaultpki.New(vaultpki.Config{BaseURL: upstream.URL, Role: "orders", Token: []byte("test-only-placeholder")}, vaultpki.WithHTTPClient(upstream.Client()))
+			defer plugin.Destroy()
+			_, err := plugin.Issue(t.Context(), ca.IssueRequest{TenantID: "test", CSR: vaultCSR(t, "orders.test", []string{"orders.test"}), DNSNames: []string{"orders.test"}})
+			var safe interface{ SafeDeliveryClass() string }
+			if !errors.As(err, &safe) || safe.SafeDeliveryClass() != tc.want {
+				t.Fatalf("missing safe signing diagnosis, expected %s", tc.want)
+			}
+			if strings.Contains(err.Error(), "untrusted receiver") || strings.Contains(err.Error(), "test-only-placeholder") || errors.Is(err, ca.ErrIssuanceNotSubmitted) {
+				t.Fatal("unsafe detail or unsupported claim that no request was sent")
+			}
+		})
 	}
 }

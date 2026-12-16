@@ -63,6 +63,8 @@ type issuanceRequestCSRIdentifiers struct {
 }
 
 type issuanceRequestResponse struct {
+	IssuanceStatus      string                         `json:"issuance_status,omitempty"`
+	IssuanceFailureCode string                         `json:"issuance_failure_code,omitempty"`
 	RequestedTTLSeconds int64                          `json:"requested_ttl_seconds,omitempty"`
 	CSRSupplied         bool                           `json:"csr_supplied"`
 	ID                  string                         `json:"id"`
@@ -474,7 +476,43 @@ func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Items = append(out.Items, a.toIssuanceRequestResponse(row))
 	}
+	if err := a.observeApprovedIssuance(r.Context(), tenantID, out.Items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// Approval belongs to the reviewer. Fulfillment belongs to the worker. Read
+// both without mutating, preparing a request or disclosing a signing key.
+func (a *API) observeApprovedIssuance(ctx context.Context, tenantID string, items []issuanceRequestResponse) error {
+	keys := make(map[string]string)
+	for _, row := range items {
+		if row.Status != issuancerequest.StateApproved || row.IdentityID == "" {
+			continue
+		}
+		key := orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID)
+		if prior, ok := keys[row.IdentityID]; ok && prior != key {
+			// Conflicting associations are not evidence for either request.
+			key = ""
+		}
+		keys[row.IdentityID] = key
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	states, err := a.store.ApprovedRequestIssuanceStates(ctx, tenantID, keys)
+	if err != nil {
+		return err
+	}
+	for i, row := range items {
+		if row.Status == issuancerequest.StateApproved && keys[row.IdentityID] == orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID) {
+			items[i].IssuanceStatus = states[row.IdentityID].Status
+			items[i].IssuanceFailureCode = states[row.IdentityID].FailureCode
+		}
+	}
+	return nil
 }
 
 func (a *API) getIssuanceRequest(w http.ResponseWriter, r *http.Request) {
@@ -489,7 +527,12 @@ func (a *API) getIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	a.writeJSON(w, http.StatusOK, a.toIssuanceRequestResponse(row))
+	items := []issuanceRequestResponse{a.toIssuanceRequestResponse(row)}
+	if err := a.observeApprovedIssuance(r.Context(), tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, items[0])
 }
 
 func validIssuanceState(s string) bool {

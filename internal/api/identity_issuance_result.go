@@ -11,13 +11,14 @@ import (
 )
 
 type identityIssuanceResultResponse struct {
-	IdentityID     string                            `json:"identity_id"`
-	RequestKey     string                            `json:"request_key"`
-	State          string                            `json:"state"`
-	Certificate    *certificateResponse              `json:"certificate,omitempty"`
-	CertificatePEM string                            `json:"certificate_pem,omitempty"` // Public certificates only.
-	Delivery       *identityIssuanceDeliveryResponse `json:"delivery,omitempty"`
-	Retry          *FirstIssuanceRetryReadiness      `json:"retry,omitempty"`
+	IssuanceFailureCode string                            `json:"issuance_failure_code,omitempty"`
+	IdentityID          string                            `json:"identity_id"`
+	RequestKey          string                            `json:"request_key"`
+	State               string                            `json:"state"`
+	Certificate         *certificateResponse              `json:"certificate,omitempty"`
+	CertificatePEM      string                            `json:"certificate_pem,omitempty"` // Public certificates only.
+	Delivery            *identityIssuanceDeliveryResponse `json:"delivery,omitempty"`
+	Retry               *FirstIssuanceRetryReadiness      `json:"retry,omitempty"`
 }
 
 type identityIssuanceDeliveryResponse struct {
@@ -47,6 +48,9 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 	}
 	out := identityIssuanceResultResponse{IdentityID: result.IdentityID, RequestKey: result.RequestKey, State: "unavailable"}
 	if delivery := result.Delivery; delivery != nil {
+		if result.Certificate == nil {
+			out.IssuanceFailureCode = delivery.FailureCode
+		}
 		out.Delivery = &identityIssuanceDeliveryResponse{Status: delivery.Status, Attempts: delivery.Attempts}
 		// A completed receiver without a leaf or a pending child job has
 		// nothing left to poll. Preserve its receipt and report uncertainty.

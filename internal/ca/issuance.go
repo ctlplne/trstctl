@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/dependents"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
@@ -462,10 +463,10 @@ func (s *IssuanceService) waitForExternalIssue(ctx context.Context, tenantID, id
 		// Keep its request binding and provider idempotency key while the
 		// dispatcher retries; only exhausted delivery is terminal.
 		if record.Status == "failed" {
-			return Certificate{}, fmt.Errorf("%w: worker attempt failed", ErrExternalIssueIncomplete)
+			return Certificate{}, observedIssueError(record.LastError, fmt.Errorf("%w: worker attempt failed", ErrExternalIssueIncomplete))
 		}
 		if record.Status == "pending" && record.Attempts > initialAttempts && record.LastError != "" {
-			return Certificate{}, ErrExternalIssuePending
+			return Certificate{}, observedIssueError(record.LastError, ErrExternalIssuePending)
 		}
 		select {
 		case <-waitCtx.Done():
@@ -604,6 +605,31 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 	}
 	if err := s.recordDependentOnce(ctx, req, m.IdempotencyKey, cert); err != nil {
 		return safeExternalIssueError("external_ca_observation_failed", "external CA issuance observation failed", err)
+	}
+	return nil
+}
+
+// Preserve a bounded signing diagnosis on the parent command. A stored error
+// may predate the allowlist, so its text must never be returned directly.
+func observedIssueError(lastError string, state error) error {
+	if code := enrollmentdiag.VaultSigningClass(lastError); code != "" {
+		return safeExternalIssueError(code, state.Error(), state)
+	}
+	return state
+}
+
+// ExternalIssueObservation rebuilds a safe wait result without retaining an
+// upstream error or passing its text through a public API.
+func ExternalIssueObservation(err error) error {
+	var receipt *externalIssueSafeError
+	if !errors.As(err, &receipt) || enrollmentdiag.VaultSigningClass(receipt.class) == "" {
+		return nil
+	}
+	switch {
+	case errors.Is(err, ErrExternalIssuePending):
+		return observedIssueError(receipt.class, ErrExternalIssuePending)
+	case errors.Is(err, ErrExternalIssueIncomplete):
+		return observedIssueError(receipt.class, ErrExternalIssueIncomplete)
 	}
 	return nil
 }

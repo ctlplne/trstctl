@@ -1203,7 +1203,7 @@ func componentSchemas() map[string]*Schema {
 		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: identityKinds},
 		"name": str(), "owner_id": uuid(), "issuer_id": uuid(),
 		"status":                {Type: "string", Description: "An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed."},
-		"issuance_failure_code": {Type: "string", Description: "Safe local failure category for issuance_failed. Check the selected issuer and the original issuance result before recovery."},
+		"issuance_failure_code": {Type: "string", Description: "Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery."},
 		"terminal_pending":      {Type: "boolean", Description: "A revoked or retired identity command is already authoritative but its event has not projected. Signing, deployment and host renewal are denied while recovery completes."},
 		// B4-8: targets on which an operator rollback holds automatic renewal.
 		"renewal_paused":        {Type: "array", Items: ref("IdentityRenewalPause")},
@@ -2217,7 +2217,8 @@ func componentSchemas() map[string]*Schema {
 		"first_observed": timestamp(), "last_observed": timestamp(),
 	}, "agent", "path", "encrypted", "first_observed", "last_observed")
 	identityIssuanceResult := object(map[string]*Schema{
-		"identity_id": uuid(), "request_key": str(),
+		"issuance_failure_code": {Type: "string", Description: "Last safe signing diagnosis while no certificate is recorded. A pending command can have a failed attempt. No code authorizes resubmission."},
+		"identity_id":           uuid(), "request_key": str(),
 		"state":       {Type: "string", Enum: []string{"pending", "issued", "failed", "unavailable", "cancelled"}},
 		"certificate": ref("Certificate"), "certificate_pem": str(),
 		"retry": object(map[string]*Schema{"allowed": {Type: "boolean"}, "reason": str()}, "allowed", "reason"),
@@ -6893,7 +6894,9 @@ func componentSchemas() map[string]*Schema {
 		"key_algorithm": str(), "key_bits": {Type: "integer", Description: "Public key size in bits, when known."}, "spki_sha256": str(), "csr_sha256": str(),
 	}, "common_name", "dns_names", "ip_addresses", "email_addresses", "uris", "requested_ekus", "key_algorithm", "spki_sha256", "csr_sha256")
 	issuanceRequestSchema := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
+		"issuance_status":       {Type: "string", Description: "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued."},
+		"issuance_failure_code": {Type: "string", Description: "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry."},
+		"id":                    uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
 		"requester": str(), "justification": str(), "origin": str(), "ticket_ref": str(),
 		"issuer":                ref("IssuanceRequestIssuer"),
 		"csr_identifiers":       ref("IssuanceRequestCSRIdentifiers"),

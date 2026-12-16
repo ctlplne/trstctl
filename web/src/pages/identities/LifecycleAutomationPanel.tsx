@@ -10,6 +10,8 @@ import { useApiQuery } from "@/lib/query";
 
 type Props = {
   failedCheck?: Identity;
+  failedIssuance?: Identity;
+  hasFailedIssuance: boolean;
   onReviewRenewal: (identity: Identity, label: string, reason: string) => void;
 };
 
@@ -37,7 +39,8 @@ function isLifecycleAutomationPlan(value: unknown): value is LifecycleAutomation
   );
 }
 
-export function LifecycleAutomationPanel({ failedCheck, onReviewRenewal }: Props) {
+export function LifecycleAutomationPanel({ failedCheck, failedIssuance, hasFailedIssuance, onReviewRenewal }: Props) {
+  const signingFailed = Boolean(failedIssuance || hasFailedIssuance);
   const { t, formatDateTime } = useTranslation();
   const [loadingID, setLoadingID] = useState<string | null>(null);
   const [identityError, setIdentityError] = useState<{ id: string; message: string } | null>(null);
@@ -135,6 +138,15 @@ export function LifecycleAutomationPanel({ failedCheck, onReviewRenewal }: Props
             <p>{t("identities.automation.cancelLimit")}</p>
           </div>
 
+          {signingFailed && (
+            <p role="status" className="wrap-break-word text-sm text-risk-critical">
+              {failedIssuance && <strong>{failedIssuance.name} </strong>}
+              {t("identities.application.state.failed")}{" "}
+              <Link className="font-medium underline" to={failedIssuance ? "?identity=" + encodeURIComponent(failedIssuance.id) : "/operations"}>
+                {failedIssuance ? t("source.view.details.d1bf045bb5") : t("identities.automation.openRuns")}
+              </Link>
+            </p>
+          )}
           {failedCheck && (
             <p role="status" className="wrap-break-word text-sm text-risk-critical">
               {t("identities.automation.failedCheck", { name: failedCheck.name })}{" "}
@@ -198,7 +210,7 @@ export function LifecycleAutomationPanel({ failedCheck, onReviewRenewal }: Props
             <Link className="text-sm font-medium text-brand-accent underline" to="/operations">
               {t("identities.automation.openRuns")}
             </Link>
-          ) : !failedCheck && plan.summary.outbox_failed === 0 ? (
+          ) : !failedCheck && !signingFailed && plan.summary.outbox_failed === 0 ? (
             <p className="text-sm text-muted-foreground">{t("identities.automation.noneDue")}</p>
           ) : null}
 

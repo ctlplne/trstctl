@@ -599,6 +599,28 @@ The console's **Configure Vault PKI** action explains these operator steps. It d
 not create a metadata-only issuer row as a substitute for the connection. Never
 paste the Vault token into a tenant form.
 
+#### When Vault signing stalls
+
+In **Approvals**, an approved request has permission to proceed. Vault still
+has to sign it. Use **Check signing status** to read the existing attempt.
+This does not submit a certificate signing request (CSR) or consume a retry.
+
+Check the exact role against the public CSR. For example, a role that
+requires RSA with a 2048-bit key can reject an EC P-256 request even if the
+DNS name is allowed. Use the role intended for that key and service. Keep
+the original key policy in force.
+
+| Signing diagnosis | What to check |
+| --- | --- |
+| `external_ca_vault_request_refused` | Compare the CSR key type, size, DNS names and requested lifetime with the role. A refusal alone cannot identify which field caused it. |
+| `external_ca_vault_access_denied` | Check the referenced token's validity and its permission on the exact signing path. |
+| `external_ca_vault_route_missing` | Check the configured endpoint, mount and role with the Vault operator. |
+| `external_ca_vault_result_unconfirmed` | Vault may have issued a certificate. Match the original request and public key against Vault's records before considering any new request. |
+
+Never treat a missing local certificate as proof that signing failed.
+If the reply was lost, preserve the original request and reconcile it with
+the issuer. A diagnosis never authorizes a second signature.
+
 Continue with [Keep your existing CA](journeys/preserve-existing-ca.md): use the
 configured registry ID in the lifecycle preview, and verify actual issuance,
 product deployment and the listener separately. A registry row alone proves none

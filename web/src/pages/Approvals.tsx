@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Info } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAuth } from "@/auth/AuthProvider";
-import { IssuanceRequestsPanel, issuanceRequestsQueryKey, readIssuanceRequests } from "@/components/IssuanceRequestsPanel";
+import { IssuanceRequestsPanel, issuanceRequestsQueryKey, readIssuanceRequests, signingNeedsAttention } from "@/components/IssuanceRequestsPanel";
 import { CertificateReview } from "@/components/issuance/CertificateReview";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
@@ -59,7 +59,7 @@ export function Approvals() {
   const canReadProfiles = hasPermission(user, "profiles:read");
   const canApproveProfiles = hasPermission(user, "profiles:write");
   const requests = useApiQuery(approvalRequestsQueryKey, api.approvalRequests, { enabled: canReadGeneral });
-  const issuanceRequests = useApiQuery(issuanceRequestsQueryKey, readIssuanceRequests, { enabled: canReadIssuance });
+  const issuanceRequests = useApiQuery(issuanceRequestsQueryKey, readIssuanceRequests, { enabled: canReadIssuance, live: { intervalMs: 30_000 } });
   const profileApprovals = useApiQuery(profileApprovalsQueryKey, api.profileEditApprovals, { enabled: canReadProfiles });
   const [error, setError] = useState<Notice | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -123,6 +123,7 @@ export function Approvals() {
 
   const rows = useMemo(() => approvalRows(requests.data ?? []), [requests.data]);
   const issuanceItems = issuanceRequests.data?.items ?? [];
+  const signingProblems = canReadIssuance && issuanceItems.some(signingNeedsAttention);
   const waitingIssuance = issuanceItems.filter((request) => request.status === "requested");
   const profileItems = profileApprovals.data?.items ?? [];
   const completedGeneral = generalHistory.data?.pages.flatMap((page) => page.items.filter((item) => item.status !== "pending")) ?? [];
@@ -456,7 +457,7 @@ export function Approvals() {
     : visibleError
       ? t("approvals.design.unknown")
       : waitingCount === 0
-        ? t("approvals.design.emptyTitle")
+        ? t(signingProblems ? "request.signing.attention" : "approvals.design.emptyTitle")
         : waitingCount === 1
           ? t("approvals.design.oneWaitingTitle")
           : t("approvals.design.manyWaitingTitle", { count: String(waitingCount) });
@@ -520,6 +521,7 @@ export function Approvals() {
       {visibleError?.kind === "permission" && <PermissionDeniedState>{visibleError.message}</PermissionDeniedState>}
       {visibleError?.kind === "error" && <ErrorState title={t("source.approvals.unavailable.8071a7e2c8")}>{visibleError.message}</ErrorState>}
 
+      {signingProblems && <IssuanceRequestsPanel scope="signing" currentPrincipal={user} />}
       <ApprovalDetails
         title={t("approvals.design.disclosure.queue")}
         open={open.queue}
@@ -595,7 +597,11 @@ export function Approvals() {
             </section>
           ) : null}
           {open.history && canReadIssuance ? (
-            <IssuanceRequestsPanel currentPrincipal={user} onReviewOwn={singleOperatorOn && canApproveIssuance ? openIssuanceReview : undefined} />
+            <IssuanceRequestsPanel
+              scope="history"
+              currentPrincipal={user}
+              onReviewOwn={singleOperatorOn && canApproveIssuance ? openIssuanceReview : undefined}
+            />
           ) : null}
           {open.history &&
           canReadIssuance &&

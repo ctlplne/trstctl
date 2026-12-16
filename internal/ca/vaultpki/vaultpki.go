@@ -30,6 +30,7 @@ import (
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/ca/catemplate"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/secrettext"
 )
@@ -185,12 +186,16 @@ func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error
 	var env vaultEnvelope
 	defer env.destroy()
 	if err := b.postJSON(ctx, b.signURL(), payload, &env); err != nil {
-		return nil, err
+		return nil, signingError{err}
 	}
 	if len(env.Errors) > 0 {
-		return nil, errors.New("vaultpki: provider reported an application error")
+		return nil, signingError{errors.New("vaultpki: provider reported an application error")}
 	}
-	return assembleChain(env.Data)
+	chain, err := assembleChain(env.Data)
+	if err != nil {
+		return nil, signingError{err}
+	}
+	return chain, nil
 }
 
 func (b *backend) validateEndpoint() error {
@@ -270,7 +275,7 @@ func (b *backend) postJSON(ctx context.Context, url string, body, out any) error
 	}
 	defer secret.Wipe(data)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return vaultAPIError(resp.StatusCode, data)
+		return vaultStatus(resp.StatusCode)
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -280,8 +285,30 @@ func (b *backend) postJSON(ctx context.Context, url string, body, out any) error
 	return nil
 }
 
-func vaultAPIError(status int, _ []byte) error {
-	return fmt.Errorf("vaultpki: api error %d", status)
+type vaultStatus int
+
+func (s vaultStatus) Error() string { return fmt.Sprintf("vaultpki: api error %d", int(s)) }
+
+// A refusal is distinct from losing a response. Neither proves that signing
+// never started. Keep the at-most-once claim in both cases. Revocation uses
+// the same HTTP helper but must never receive a signing diagnosis.
+type signingError struct{ cause error }
+
+func (e signingError) Error() string { return e.cause.Error() }
+func (e signingError) Unwrap() error { return e.cause }
+func (e signingError) SafeDeliveryClass() string {
+	var status vaultStatus
+	if errors.As(e.cause, &status) {
+		switch status {
+		case http.StatusBadRequest:
+			return enrollmentdiag.VaultSigningRefused
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return enrollmentdiag.VaultSigningDenied
+		case http.StatusNotFound:
+			return enrollmentdiag.VaultSigningRoute
+		}
+	}
+	return enrollmentdiag.VaultSigningUnknown
 }
 
 func assembleChain(data signData) ([]byte, error) {

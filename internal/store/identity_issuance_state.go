@@ -6,6 +6,8 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 )
 
 // These read states describe fulfillment. The immutable identity.issued
@@ -24,7 +26,24 @@ type IdentityIssuanceState struct {
 	FailureCode string
 }
 
+// signingAttemptCode describes the last worker observation, independently
+// of whether retries have run out. A host handoff is not a Vault response.
+func signingAttemptCode(status, reason string, agent bool) string {
+	if status == "failed" {
+		return issuanceFailureCode(reason, agent)
+	}
+	if !agent && (status == "pending" || status == "processing") {
+		return enrollmentdiag.VaultSigningClass(reason)
+	}
+	return ""
+}
+
 func issuanceFailureCode(reason string, agent bool) string {
+	if !agent {
+		if code := enrollmentdiag.VaultSigningClass(reason); code != "" {
+			return code
+		}
+	}
 	switch reason {
 	case "certificate_profile_validity_refused", "external_ca_dns01_unconfigured",
 		"external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed",
@@ -59,9 +78,33 @@ func (s *Store) IdentityIssuanceStates(ctx context.Context, tenantID string, ids
 	return states, err
 }
 
+// ApprovedRequestIssuanceStates restricts a page of approved requests to
+// their own initial signing keys. A prepared identity without that transition
+// has no signing observation. Never borrow another request's outcome.
+func (s *Store) ApprovedRequestIssuanceStates(ctx context.Context, tenantID string, expected map[string]string) (map[string]IdentityIssuanceState, error) {
+	states := make(map[string]IdentityIssuanceState, len(expected))
+	if len(expected) == 0 {
+		return states, nil
+	}
+	ids := make([]string, 0, len(expected))
+	for id := range expected {
+		ids = append(ids, id)
+	}
+	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return issuanceStatesBoundTx(ctx, tx, tenantID, ids, states, expected)
+	})
+	return states, err
+}
+
 func issuanceStatesTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string, states map[string]IdentityIssuanceState) error {
-	for _, id := range ids {
-		states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
+	return issuanceStatesBoundTx(ctx, tx, tenantID, ids, states, nil)
+}
+
+func issuanceStatesBoundTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string, states map[string]IdentityIssuanceState, expected map[string]string) error {
+	if expected == nil {
+		for _, id := range ids {
+			states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
+		}
 	}
 	// An agent handoff completes the CA command before the host creates its
 	// key. Follow the exact child job, including its tenant and identity.
@@ -96,6 +139,12 @@ func issuanceStatesTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []str
 			rows.Close()
 			return err
 		}
+		if expected != nil {
+			if expected[id] != key {
+				continue
+			}
+			states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
+		}
 		if seen[id] {
 			ambiguous[id] = true
 			continue
@@ -103,7 +152,7 @@ func issuanceStatesTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []str
 		seen[id] = true
 		switch status {
 		case "pending", "processing":
-			states[id] = IdentityIssuanceState{Status: IdentityIssuing}
+			states[id] = IdentityIssuanceState{Status: IdentityIssuing, FailureCode: signingAttemptCode(status, reason, job != 0)}
 		case "failed":
 			states[id] = IdentityIssuanceState{Status: IdentityIssuanceFailed, FailureCode: issuanceFailureCode(reason, job != 0)}
 		}

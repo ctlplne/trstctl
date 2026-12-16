@@ -851,6 +851,10 @@ export function Identities() {
       )}
 
       <LifecycleAutomationPanel
+        failedIssuance={
+          items?.find((item) => item.inventory_state === "issuance_failed") ?? filteredItems.find((item) => item.inventory_state === "issuance_failed")
+        }
+        hasFailedIssuance={(statusSummary.data?.by_status.issuance_failed ?? 0) > 0}
         failedCheck={items?.find((item) => item.inventory_state === "verify_failed") ?? filteredItems.find((item) => item.inventory_state === "verify_failed")}
         onReviewRenewal={(identity, label, reason) => request(identity, "renewing", label, reason)}
       />

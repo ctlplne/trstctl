@@ -13,6 +13,7 @@ import { translateNow } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
 import { TicketIntakeSchedulesPanel } from "@/components/issuance/TicketIntakeSchedulesPanel";
 import { Num } from "@/components/typography";
+import { vaultSigningGuidance } from "@/lib/vaultSigning";
 
 export function readIssuanceRequests(): Promise<IssuanceRequestList> {
   return optionalApiCall<IssuanceRequestList>("issuanceRequests", { items: [], open: 0, guidance: "" });
@@ -27,13 +28,23 @@ export function readIssuanceRequests(): Promise<IssuanceRequestList> {
 // outstanding work, because approval is a decision and issuance is an outcome —
 // a request approved but never minted would otherwise vanish from every queue.
 export interface IssuanceRequestsPanelProps {
+  scope?: "signing" | "history";
   onReviewOwn?: (request: IssuanceRequest) => void;
   currentPrincipal?: { subject?: string; email?: string; permissions?: string[] } | null;
 }
 
 export const issuanceRequestsQueryKey = ["issuance-requests"] as const;
 
-export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: IssuanceRequestsPanelProps = {}) {
+export function signingNeedsAttention(item: IssuanceRequest) {
+  return (
+    item.status === "approved" &&
+    (item.issuance_status === "issuance_failed" ||
+      item.issuance_status === "issuance_unconfirmed" ||
+      (item.issuance_status === "issuing" && Boolean(item.issuance_failure_code)))
+  );
+}
+
+export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: IssuanceRequestsPanelProps = {}) {
   const queryClient = useQueryClient();
   const requests = useApiQuery(issuanceRequestsQueryKey, readIssuanceRequests);
   const [busyRequestID, setBusyRequestID] = useState<string | null>(null);
@@ -47,7 +58,12 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
   const canRemoveIntake = hasPermission(currentPrincipal, "certs:write");
   const canConfigureIntake = canRemoveIntake && hasPermission(currentPrincipal, "secrets:read");
   const canFulfillRequests = canDecideRequests && hasPermission(currentPrincipal, "identities:write");
-  const items = requests.data?.items ?? [];
+  const signing = scope === "signing";
+  const headingId = signing ? "signing-requests-heading" : "issuance-requests-heading";
+  const rows = requests.data?.items ?? [];
+  // Filter the server page before truncating history. A more recent completed
+  // request must never push an unresolved signature out of the visible list.
+  const items = scope ? rows.filter((item) => signingNeedsAttention(item) === signing) : rows;
   function retainDecision(updated: IssuanceRequest) {
     queryClient.setQueryData<IssuanceRequestList>(issuanceRequestsQueryKey, (current) => {
       if (!current) return current;
@@ -106,6 +122,11 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
     setDecisionError(null);
     setDecisionNotice(null);
     try {
+      if (item.issuance_status === "issued") {
+        retainDecision(await api.completeIssuanceRequest(item.id));
+        setDecisionNotice(translateNow("source.issuance.requests.issued.i3req00023", { value1: item.subject }));
+        return;
+      }
       const prepared = await api.prepareIssuanceRequest(item.id);
       if (prepared.identity.status === "issuance_failed" || prepared.identity.status === "issuance_unconfirmed") {
         throw new Error(
@@ -144,6 +165,8 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
     } catch (err) {
       setRecovery((current) => ({ ...current, [`${item.tenant_id}:${item.id}`]: issuanceRequestRecovery(err) }));
       setDecisionError(apiProblemMessage(err, translateNow("source.issuance.requests.issuefailed.i3req00024")));
+      // The issuer worker can already have a receipt even when completion failed.
+      void queryClient.invalidateQueries({ queryKey: issuanceRequestsQueryKey });
     } finally {
       setBusyRequestID(null);
       // An attempt can create an approval request or consume its authority.
@@ -153,8 +176,8 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
   }
 
   return (
-    <Card aria-labelledby="issuance-requests-heading" className="space-y-3 p-comfortable">
-      <h2 id="issuance-requests-heading" className="text-title font-semibold">
+    <Card aria-labelledby={headingId} className="space-y-3 p-comfortable">
+      <h2 id={headingId} className="text-title font-semibold">
         {translateNow("source.issuance.requests.heading.i3req00001")}
       </h2>
       {decisionNotice ? (
@@ -167,26 +190,71 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
           {decisionError}
         </p>
       ) : null}
-      <TicketIntakeSchedulesPanel canConfigure={canConfigureIntake} canRemove={canRemoveIntake} />
+      {requests.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {translateNow("request.signing.refreshError")}
+        </p>
+      ) : null}
+      {!signing && <TicketIntakeSchedulesPanel canConfigure={canConfigureIntake} canRemove={canRemoveIntake} />}
       {items.length > 0 ? (
         <>
-          <p className="text-sm">
-            {translateNow("source.issuance.requests.counts.i3req00002", {
-              value1: String(requests.data?.open ?? 0),
-              value2: String(items.length),
-            })}
-          </p>
+          {!signing && (
+            <p className="text-sm">
+              {translateNow("source.issuance.requests.counts.i3req00002", {
+                value1: String(requests.data?.open ?? 0),
+                value2: String(items.length),
+              })}
+            </p>
+          )}
           <ul className="space-y-2 text-sm">
-            {items.slice(0, 25).map((item) => {
+            {(signing ? items : items.slice(0, 25)).map((item) => {
               const ownRequest = requesterMatchesCurrentPrincipal(item.requester, currentPrincipal);
               const recoveryMode = recovery[`${item.tenant_id}:${item.id}`];
+              const observed = item.status === "approved" && item.issuance_status;
+              const signingDetail = vaultSigningGuidance(item.issuance_failure_code);
+              const offerReplacement =
+                recoveryMode === "replace" &&
+                !signingDetail &&
+                (!observed || observed === "issuance_failed") &&
+                (item.status === "approved" || item.status === "cancelled");
               const canWithdraw = ownRequest && canRequestCertificates && (item.status === "requested" || item.status === "approved");
               return (
-                <li key={item.id} className="border-b border-border pb-3 last:border-0">
+                <li key={item.id} className="min-w-0 border-b border-border pb-3 wrap-anywhere last:border-0">
                   <span className="font-mono text-xs">{item.subject}</span>{" "}
                   <span className="text-caption text-muted-foreground">
                     {item.status === "expired" ? translateNow("source.issuance.requests.expired.i3req00003") : item.status}
                   </span>
+                  {observed && observed !== "issued" ? (
+                    <div className="my-2 space-y-1 border-s-2 border-border ps-3">
+                      <p className="text-sm">
+                        {translateNow(
+                          observed === "issuing"
+                            ? "identities.application.state.issuing"
+                            : observed === "issuance_failed"
+                              ? "identities.application.state.failed"
+                              : "identities.application.state.unconfirmed",
+                        )}
+                      </p>
+                      {signingDetail ? <p className="text-sm font-medium">{signingDetail}</p> : null}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere"
+                          disabled={requests.fetching}
+                          onClick={() => requests.refetch()}
+                        >
+                          {translateNow("request.signing.check", { subject: item.subject })}
+                        </Button>
+                        {item.identity_id && hasPermission(currentPrincipal, "identities:read") ? (
+                          <Link className="text-sm underline underline-offset-4" to={`/identities?identity=${encodeURIComponent(item.identity_id)}`}>
+                            {translateNow("notifications.context.openIdentity")}
+                          </Link>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
                   <CertificateReview review={item} />
                   <span className="mt-1 block text-caption text-muted-foreground">
                     {item.decided_by
@@ -250,7 +318,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
                   {item.status === "requested" && !ownRequest && currentPrincipal && !canDecideRequests ? (
                     <p className="mt-2 text-caption text-muted-foreground">{translateNow("source.issuance.requests.readonly.i3req00021")}</p>
                   ) : null}
-                  {(item.status === "approved" || item.status === "cancelled") && recoveryMode === "replace" ? (
+                  {offerReplacement ? (
                     <div className="mt-2 space-y-2">
                       <p className="text-caption text-muted-foreground">{translateNow("request.recovery.replace")}</p>
                       {ownRequest && canRequestCertificates ? (
@@ -261,23 +329,25 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn }: Issuanc
                         <p className="text-caption text-muted-foreground">{translateNow("request.recovery.askRequester")}</p>
                       )}
                     </div>
-                  ) : item.status === "approved" && canFulfillRequests ? (
+                  ) : item.status === "approved" && canFulfillRequests && (!observed || observed === "issued") ? (
                     <div className="mt-2 space-y-2">
-                      {recoveryMode ? (
+                      {!observed && recoveryMode ? (
                         <p className="text-caption text-muted-foreground">
                           {translateNow(recoveryMode === "repair" ? "request.recovery.repair" : "request.recovery.safe")}
                         </p>
                       ) : null}
                       <Button type="button" size="sm" disabled={busyRequestID === item.id} onClick={() => void fulfill(item)}>
-                        {recoveryMode === "repair"
-                          ? translateNow("request.recovery.afterRepair", { subject: item.subject })
-                          : recoveryMode === "retry"
-                            ? translateNow("request.recovery.retry", { subject: item.subject })
-                            : translateNow("source.issuance.requests.issue.i3req00022", { value1: item.subject })}
+                        {observed === "issued"
+                          ? translateNow("request.signing.confirm", { subject: item.subject })
+                          : recoveryMode === "repair"
+                            ? translateNow("request.recovery.afterRepair", { subject: item.subject })
+                            : recoveryMode === "retry"
+                              ? translateNow("request.recovery.retry", { subject: item.subject })
+                              : translateNow("source.issuance.requests.issue.i3req00022", { value1: item.subject })}
                       </Button>
                     </div>
                   ) : null}
-                  {item.status === "approved" && currentPrincipal && !canFulfillRequests ? (
+                  {!observed && item.status === "approved" && currentPrincipal && !canFulfillRequests ? (
                     <p className="mt-2 text-caption text-muted-foreground">{translateNow("source.issuance.requests.awaitingissuance.i3req00025")}</p>
                   ) : null}
                   {item.status === "issued" && item.issued_by ? (

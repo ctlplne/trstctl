@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
@@ -1206,7 +1207,8 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		       attempts = o.attempts + 1,
 		       worker_id = $5,
 		       lease_until = $6,
-		       last_error = NULL
+		       last_error = CASE WHEN o.destination IN ('external-ca.issue','ca.issue')
+		                               AND o.last_error = ANY($14::text[]) THEN o.last_error END
 		  FROM candidate
 		 WHERE o.id = candidate.id
 		 RETURNING o.id, o.tenant_id::text, o.destination, o.payload, o.idempotency_key, o.attempts,
@@ -1214,7 +1216,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations).
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.VaultSigningClasses()).
 		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
@@ -1268,6 +1270,9 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, de
 			`UPDATE outbox
 			    SET attempts = CASE WHEN $7 THEN GREATEST(attempts - 1, 0) ELSE attempts END,
 			        last_error = CASE
+			          WHEN destination IN ('external-ca.issue','ca.issue') AND last_error = ANY($8::text[])
+			           AND $4 IN ('external_delivery_failed','external_delivery_timeout','external_delivery_canceled','delivery_deferred')
+			          THEN last_error
 			          WHEN last_error LIKE 'external_ca_%'
 			           AND last_error <> 'external_ca_idempotency_failed'
 			           AND $4 = 'external_ca_idempotency_failed'
@@ -1282,7 +1287,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, de
 			    AND tenant_id = $2
 			    AND status = 'processing'
 			    AND worker_id = $3`,
-			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred},
+			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred, enrollmentdiag.VaultSigningClasses()},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
 					return fmt.Errorf("orchestrator: record failure: %w", err)
@@ -1536,7 +1541,11 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 	// cannot choose arbitrary text that would become a durable secret leak.
 	var classified interface{ SafeDeliveryClass() string }
 	if errors.As(err, &classified) {
-		switch class := classified.SafeDeliveryClass(); class {
+		class := classified.SafeDeliveryClass()
+		if safe := enrollmentdiag.VaultSigningClass(class); safe != "" {
+			return safe, true
+		}
+		switch class {
 		case "external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed", "external_ca_protocol_failed",
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",

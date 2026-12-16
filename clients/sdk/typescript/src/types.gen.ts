@@ -21815,7 +21815,7 @@ export interface components {
              * @enum {string}
              */
             inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
-            /** @description Safe local failure category for issuance_failed. Check the selected issuer and the original issuance result before recovery. */
+            /** @description Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery. */
             issuance_failure_code?: string;
             /** Format: uuid */
             issuer_id?: string;
@@ -22064,6 +22064,8 @@ export interface components {
             };
             /** Format: uuid */
             identity_id: string;
+            /** @description Last safe signing diagnosis while no certificate is recorded. A pending command can have a failed attempt. No code authorizes resubmission. */
+            issuance_failure_code?: string;
             request_key: string;
             retry?: {
                 allowed: boolean;
@@ -22307,6 +22309,10 @@ export interface components {
             id: string;
             /** Format: uuid */
             identity_id?: string;
+            /** @description Safe local category for the last observed failed attempt. Check the named issuer before considering a retry. */
+            issuance_failure_code?: string;
+            /** @description On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued. */
+            issuance_status?: string;
             issued_at?: string;
             issued_by?: string;
             issuer?: components["schemas"]["IssuanceRequestIssuer"];

@@ -112,6 +112,19 @@ describe("certificate application view (A244)", () => {
     expect(screen.queryByText("Issued")).toBeNull();
   });
 
+  it("shows an actionable Vault check without claiming the signing attempt is safe to repeat", async () => {
+    const view = fixture();
+    view.identity.status = "issuance_failed";
+    view.inventory_state = "issuance_failed";
+    view.identity.issuance_failure_code = "external_ca_vault_result_unconfirmed";
+    view.certificate = undefined;
+    view.served = undefined;
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText(/Vault may already have signed/)).toBeVisible();
+    expect(screen.getByText("external_ca_vault_result_unconfirmed")).toBeVisible();
+  });
+
   it("explains the failed endpoint check in both inventory and destination", async () => {
     const view = fixture();
     view.inventory_state = "verify_failed";

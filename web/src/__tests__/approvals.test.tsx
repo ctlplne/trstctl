@@ -277,6 +277,44 @@ describe("dedicated approvals inbox", () => {
     expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
   });
 
+  it("surfaces a failed signing attempt even when no reviewer decision is pending", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [
+        ...Array.from({ length: 25 }, (_, i) => ({
+          id: "historical-" + i,
+          status: "issued",
+          subject: "old" + i + ".test",
+          tenant_id: "t1",
+          requester: "demo-admin",
+        })),
+        {
+          id: "lost-reply",
+          tenant_id: "t1",
+          subject: "orders.test",
+          requester: "demo-admin",
+          identity_id: "vault-id",
+          status: "approved",
+          issuance_status: "issuance_failed",
+          issuance_failure_code: "external_ca_vault_result_unconfirmed",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+      open: 0,
+      guidance: "",
+    });
+    renderAt("/approvals");
+    expect(await screen.findByText(/Vault may already have signed/)).toBeVisible();
+    expect(screen.getByText("0 requests are waiting for a decision")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Check signing status for orders.test" })).toBeVisible();
+    expect(screen.getByText("Decision lifecycle and history").closest("details")).not.toHaveAttribute("open");
+    expect(screen.queryByText("Nothing needs approval right now")).toBeNull();
+    expect(screen.queryByText("old0.test")).toBeNull();
+    await userEvent.setup().click(screen.getByText("Decision lifecycle and history"));
+    expect(await screen.findByText("old0.test")).toBeVisible();
+    expect(screen.getAllByText(/Vault may already have signed/)).toHaveLength(1);
+  });
+
   it("answers what needs approval before revealing request history and specialized tools", async () => {
     apiMock.issuanceRequests.mockResolvedValue({
       items: [

@@ -123,6 +123,16 @@ describe("WIRE-11 identity delivery and rotation evidence", () => {
     });
   });
 
+  it.each([true, false])("keeps signing attention visible when the failed identity is on this page or another page (visible=%s)", async (visible) => {
+    const identity = await apiMock.getIdentity();
+    if (visible) apiMock.identities.mockResolvedValue([{ ...identity, inventory_state: "issuance_failed", status: "issuance_failed" }]);
+    else apiMock.identityStatusSummary.mockResolvedValue({ total: 2, by_status: { deployed: 1, issuance_failed: 1 } });
+    renderIdentities();
+    const warning = await screen.findByText(/The worker stopped before recording a certificate/);
+    expect(warning.querySelector("a")).toHaveAttribute("href", visible ? "/?identity=id-deployed-1" : "/operations");
+    expect(screen.queryByText(/Nothing needs a manual nudge/i)).not.toBeInTheDocument();
+  });
+
   it("keeps a failed endpoint check visible even with a delivery receipt and no renewals due", async () => {
     const identity = await apiMock.getIdentity();
     apiMock.identities.mockResolvedValue([{ ...identity, inventory_state: "verify_failed" }]);

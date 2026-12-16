@@ -25,11 +25,12 @@ type IdentityIssuanceResult struct {
 }
 
 // IdentityIssuanceDelivery exposes only safe bookkeeping from the exact
-// accepted command. Receiver payloads and diagnostics remain private.
+// accepted command. Only a closed local category may describe a failed attempt.
 type IdentityIssuanceDelivery struct {
-	Status   string
-	Attempts int
-	Agent    bool
+	Status      string
+	Attempts    int
+	Agent       bool
+	FailureCode string
 }
 
 // GetIdentityIssuanceResult never signs, drains work or replays the global log.
@@ -121,10 +122,10 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 // snapshot. Each key has a separate indexed lookup and duplicate check. A host
 // can still be waiting for a signature after the CA command reports delivery.
 func issuanceReceiptsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, requestKey string) (*IdentityIssuanceDelivery, int64, error) {
-	rows, err := tx.Query(ctx, `(SELECT false, id, status, attempts, destination, payload FROM outbox
+	rows, err := tx.Query(ctx, `(SELECT false, id, status, attempts, destination, payload, COALESCE(last_error,'') FROM outbox
         WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 2)
         UNION ALL
-        (SELECT true, id, status, attempts, destination, NULL::bytea FROM outbox
+        (SELECT true, id, status, attempts, destination, NULL::bytea, COALESCE(last_error,'') FROM outbox
         WHERE tenant_id=$1 AND idempotency_key='host-issue:issue:' || $2 AND destination='endpoint.renew'
           AND required_agent_role IN ('host','network')
           AND convert_from(payload,'UTF8')::jsonb->>'identity_id'=$3::text LIMIT 2)`,
@@ -138,9 +139,9 @@ func issuanceReceiptsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, re
 	for rows.Next() {
 		var delivery IdentityIssuanceDelivery
 		var id int64
-		var destination string
+		var destination, reason string
 		var payload []byte
-		if err := rows.Scan(&delivery.Agent, &id, &delivery.Status, &delivery.Attempts, &destination, &payload); err != nil {
+		if err := rows.Scan(&delivery.Agent, &id, &delivery.Status, &delivery.Attempts, &destination, &payload, &reason); err != nil {
 			return nil, 0, err
 		}
 		if delivery.Attempts < 0 {
@@ -151,6 +152,7 @@ func issuanceReceiptsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, re
 		default:
 			return nil, 0, fmt.Errorf("store: unknown issuance delivery state")
 		}
+		delivery.FailureCode = signingAttemptCode(delivery.Status, reason, delivery.Agent)
 		if delivery.Agent {
 			if host != nil || id <= 0 {
 				return nil, 0, ErrIdempotencyConflict

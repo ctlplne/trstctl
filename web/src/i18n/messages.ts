@@ -41806,6 +41806,35 @@ export const messages = {
     defaultMessage: "Request accepted for {name}. Check the issuance result before deploying.",
     description: "An accepted request can still fail before signing.",
   },
+  "request.signing.attention": { defaultMessage: "Certificate signing needs attention", description: "An approved request has an unresolved signing problem." },
+  "request.vault.refused": {
+    defaultMessage: "Vault rejected the request. Compare the key type, key size, names and lifetime with the signing role.",
+    description: "Vault refused the submitted signing parameters.",
+  },
+  "request.vault.denied": {
+    defaultMessage: "Vault denied access. Ask the operator to check the token and its permission to sign with this role.",
+    description: "Vault signing access was denied.",
+  },
+  "request.vault.route": {
+    defaultMessage: "Vault could not find the signing route. Check the PKI mount and role.",
+    description: "The signing endpoint returned a missing route.",
+  },
+  "request.vault.unknown": {
+    defaultMessage: "Vault may already have signed. Check its issuance records against the original request and public key before trying again.",
+    description: "An unconfirmed Vault response cannot authorize a repeat signature.",
+  },
+  "request.signing.check": {
+    defaultMessage: "Check signing status for {subject}",
+    description: "Read the existing approval and signing attempt without making another signing request.",
+  },
+  "request.signing.confirm": {
+    defaultMessage: "Confirm recorded certificate for {subject}",
+    description: "Complete an approved request with an existing certificate.",
+  },
+  "request.signing.refreshError": {
+    defaultMessage: "Could not refresh signing evidence. Check the service connection before acting.",
+    description: "A stale signing receipt may be unsafe to act on.",
+  },
   "identities.issuance.failureCode": { defaultMessage: "Reason code", description: "Safe failure category recorded by the service." },
   "identities.application.state.issuing": {
     defaultMessage: "Signing is pending. Wait for the certificate authority or agent to finish before deploying.",

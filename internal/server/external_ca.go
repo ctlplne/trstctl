@@ -366,6 +366,9 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 		if errors.Is(err, ca.ErrExternalProfileRefused) {
 			return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %s", api.ErrExternalCAInvalid, err)
 		}
+		if observed := ca.ExternalIssueObservation(err); observed != nil {
+			return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %w", api.ErrExternalCAUpstream, observed)
+		}
 		if errors.Is(err, ca.ErrExternalIssuePending) {
 			return api.ExternalCAIssuedCertificate{}, fmt.Errorf("%w: %w", api.ErrExternalCAUpstream, ca.ErrExternalIssuePending)
 		}
