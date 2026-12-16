@@ -2088,3 +2088,27 @@ func TestPartnerLabNonrootConfigAccess(t *testing.T) {
 		t.Error("the image must check that the runtime user can read but cannot change both server configurations")
 	}
 }
+
+// The live lab depends on these exact bind mounts. Exercise its offline
+// decisions here as well so a green package job has checked actual behavior.
+func TestPartnerLabListenerDiscovery(t *testing.T) {
+	runner := read(t, "lab", "journey-runner.mjs")
+	if strings.Contains(runner, "raw_tls_discovery: false") || !strings.Contains(runner, "await verifyDiscoveredListeners(") {
+		t.Error("the lab must compare findings to all six live certificates, including PostgreSQL")
+	}
+	cf := parseComposeAt(t, "lab", "docker-compose.yml")
+	for _, name := range []string{"apache", "nginx", "haproxy", "caddy", "traefik", "postgresql"} {
+		if !slices.Contains(cf.Services["trstctl"].ExtraHosts, name+".partner-lab.example.com:127.0.0.1") {
+			t.Errorf("the relay must route the %s server name to the lab listener", name)
+		}
+	}
+	if !slices.Contains(cf.Services["lab-runner"].Volumes, "./lab/listener-discovery.mjs:/lab/listener-discovery.mjs:ro") {
+		t.Error("the lab runner needs its discovery verifier")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "--test", "lab/listener-discovery.test.mjs")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("partner lab listener discovery: %v\n%s", err, out)
+	}
+}

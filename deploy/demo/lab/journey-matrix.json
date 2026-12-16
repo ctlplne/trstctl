@@ -12,7 +12,7 @@
     { "id": "haproxy", "class": "real_local", "stages": ["discover", "understand", "configure", "preview", "issue", "deploy", "observe", "recover", "verify", "automate"] },
     { "id": "caddy", "class": "real_local", "stages": ["discover", "understand", "configure", "preview", "issue", "deploy", "observe", "recover", "verify", "automate"] },
     { "id": "traefik", "class": "real_local", "stages": ["discover", "understand", "configure", "preview", "issue", "deploy", "observe", "recover", "verify", "automate"] },
-    { "id": "postgresql", "class": "real_local", "stages": ["understand", "configure", "preview", "issue", "deploy", "observe", "recover", "verify", "automate"], "protocol": "PostgreSQL SSLRequest followed by TLS", "remaining_stage": "protocol-aware discovery" },
+    { "id": "postgresql", "class": "real_local", "stages": ["discover", "understand", "configure", "preview", "issue", "deploy", "observe", "recover", "verify", "automate"], "protocol": "PostgreSQL SSLRequest followed by TLS" },
     { "id": "connector-contract-census", "class": "faithful_local", "command": "DOD_CENSUS_OUT=/private/tmp/trstctl-connector-census.json make dod-gate" },
     { "id": "iis", "class": "faithful_local", "result": "iis-windows-required for a full substrate claim; exact PowerShell, netsh, PFX, rollback, and refusal contracts still run locally" }
   ],

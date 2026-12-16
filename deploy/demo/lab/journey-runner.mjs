@@ -1,3 +1,4 @@
+import { discoveryAddresses, validateDiscoverySource, verifyDiscoveredListeners } from "./listener-discovery.mjs";
 import { ensureDNSProvider } from "./dns-provider.mjs";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
@@ -155,9 +156,6 @@ const targets = [
     connector: "postgresql", dns: "postgresql.partner-lab.example.com", port: 10448,
     config: { cert_path: "/lab/tls/postgresql.crt", key_path: "/lab/tls/postgresql.key" },
     probe: postgresTLSProbe,
-    raw_tls_discovery: false,
-    stages: ["understand", "configure", "preview", "execute", "observe", "recover", "verify", "automate"],
-    remaining_stage: "protocol-aware discovery",
   },
 ];
 
@@ -215,40 +213,41 @@ async function findRetainedIdentity(name) {
 }
 
 async function ensureNetworkDiscoverySource() {
-  const segmentName = "partner-lab-loopback";
+  const segmentName = "partner-lab-loopback-v3";
   const coverage = await api("GET", "/api/v1/discovery/coverage");
   let segment = (coverage.segments ?? []).find((item) => item.name === segmentName);
   if (!segment) {
     segment = await api("POST", "/api/v1/discovery/segments", {
       name: segmentName,
-      ranges: ["127.0.0.1"],
+      ranges: targets.map((target) => target.dns),
       staleness_hours: 1,
-    }, "partner-lab-discovery-segment-v1");
+    }, "partner-lab-discovery-segment-v3");
   }
+  // Retained v2 sources cover only five ports. Keep their evidence intact
+  // and create a distinct six-port declaration on the first updated run.
   const sources = await api("GET", "/api/v1/discovery/sources?limit=100");
-  let source = (sources.items ?? []).find((item) => item.name === "partner-lab-front-door-tls-v2");
+  let source = (sources.items ?? []).find((item) => item.name === "partner-lab-front-door-tls-v3");
   if (!source) {
     source = await api("POST", "/api/v1/discovery/sources", {
-      name: "partner-lab-front-door-tls-v2",
+      name: "partner-lab-front-door-tls-v3",
       kind: "network",
       config: {
         segment: segmentName,
-        targets: targets.filter((target) => target.raw_tls_discovery !== false).map((target) => `127.0.0.1:${target.port}`),
-        // Loopback is denied by the scanner unless the operator explicitly
-        // opts in. This lab's declared segment is the exact one-host address,
-        // so the exception cannot broaden to RFC1918 or arbitrary endpoints.
+        targets: discoveryAddresses(targets),
+        // Compose maps just these service names to the shared loopback.
+        // Leave the normal restrictions on private networks in place.
         allow_loopback: true,
       },
-    }, "partner-lab-discovery-source-v2");
+    }, "partner-lab-discovery-source-v3");
   }
+  validateDiscoverySource(source, targets);
   const preview = await api("POST", "/api/v1/discovery/plans/preview", {
     name: source.name,
     kind: source.kind,
     config: source.config,
   });
-  const rawTLSTargetCount = targets.filter((target) => target.raw_tls_discovery !== false).length;
-  if (!preview.ready || preview.side_effects || preview.normalized_target_count !== rawTLSTargetCount) {
-    throw new Error(`network discovery preview was not ready, effect-free, and bound to ${rawTLSTargetCount} raw-TLS targets`);
+  if (!preview.ready || preview.side_effects || preview.normalized_target_count !== targets.length) {
+    throw new Error(`network discovery preview was not ready, effect-free, and bound to ${targets.length} listeners`);
   }
   return { source, segment, preview };
 }
@@ -264,11 +263,10 @@ async function runNetworkDiscovery(source, phase) {
     return run.status === "succeeded" ? run : false;
   }, 90000);
   const page = await api("GET", `/api/v1/discovery/findings?run_id=${encodeURIComponent(completed.id)}&limit=100`);
-  const findings = page.items ?? [];
-  const rawTLSTargetCount = targets.filter((target) => target.raw_tls_discovery !== false).length;
-  if (completed.discovered !== rawTLSTargetCount || findings.length !== rawTLSTargetCount) {
-    throw new Error(`${phase} discovery observed ${findings.length}/${rawTLSTargetCount} expected raw-TLS listeners`);
-  }
+  // The initial listener certificates are self-signed. Once the deployment
+  // and rollback complete, require a valid chain to the lab CA as well.
+  const findings = await verifyDiscoveredListeners(targets, source, completed, page.items ?? [],
+    (target) => probeTarget(target, phase === "after-deploy"));
   return {
     id: `network-discovery-${phase}`,
     class: "real_local",
@@ -280,7 +278,7 @@ async function runNetworkDiscovery(source, phase) {
     executed_by_agent_id: completed.executed_by_agent_id,
     targets: completed.targets,
     discovered: completed.discovered,
-    findings: findings.map((item) => ({ ref: item.ref, fingerprint: item.fingerprint })),
+    findings,
   };
 }
 
@@ -294,7 +292,6 @@ async function runTargetJourney(target, owner, agentID) {
 		required_agent_id: agentID,
 		lab_class: "real_local",
 	};
-	// Discovery's raw-TLS limitation is separate from connector verification.
 	// The host agent negotiates PostgreSQL SSLRequest for this target.
 	targetConfig.verify_address = `127.0.0.1:${target.port}`;
 	targetConfig.verify_server_name = target.dns;
@@ -323,7 +320,6 @@ async function runTargetJourney(target, owner, agentID) {
       status: "pass",
       mode: "retained_binding_reverified",
       stages: ["discover", "understand", "configure", "observe", "verify", "automate"],
-      ...(target.remaining_stage ? { remaining_stage: target.remaining_stage } : {}),
       issuer: { source: attributes.issuing_authority_source, id: attributes.issuing_authority_id },
       identity_id: retained.id,
       target_id: existingTarget.id,
@@ -373,8 +369,7 @@ async function runTargetJourney(target, owner, agentID) {
     id: target.connector,
     class: "real_local",
     status: "pass",
-    stages: target.stages ?? ["discover", "understand", "configure", "preview", "execute", "observe", "verify", "automate"],
-		...(target.remaining_stage ? { remaining_stage: target.remaining_stage } : {}),
+    stages: ["discover", "understand", "configure", "preview", "execute", "observe", "verify", "automate"],
     issuer: created.issuer,
     identity_id: created.identity.id,
     target_id: created.target.id,

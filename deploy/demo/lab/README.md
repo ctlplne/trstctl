@@ -164,6 +164,17 @@ Open the console at <https://127.0.0.1:9443>. The real target listeners remain a
 
 The browser will not recognize the target DNS names when you use the IP address. The automated probes connect to the published ports with the correct SNI names and verify the resulting chains against the pinned public Pebble roots captured for this lab.
 
+The discovery source `partner-lab-front-door-tls-v3` covers all six ports.
+Compose maps the six service names to loopback inside the lab. This lets
+the relay send the application name during TLS. Connecting by IP alone
+can return Traefik’s default certificate.
+PostgreSQL first needs an SSLRequest before it can start TLS. The scanner
+handles this automatically. For each address, the lab checks the scan outcome
+and compares the reported fingerprint with a separate live TLS connection.
+After deployment and rollback that connection must also trust the lab CA.
+On an existing lab the first updated run adds the new source and preserves
+the five-port v2 source and its history.
+
 Pebble generates a new issuing root when its process restarts. The lab keeps a
 private, bounded bundle of roots fetched from Pebble's authenticated root
 endpoint, so retained listeners can still be checked against their original CA
@@ -357,11 +368,12 @@ Then:
    ([Trust the local evaluation certificate](../../../docs/local-evaluation-tls.md))
    and sign in at <https://127.0.0.1:9443> with the demo SSO user.
 2. In **Discover → Sources**, add a *TLS endpoints* source for a listener. The
-   front doors share the control plane's network namespace, so target
-   `127.0.0.1` with the listener port (for example `10443` for Apache) and turn
-   on **Allow loopback targets** under *Advanced local-test boundary*. Reuse the
-   `demo-control-plane` scope or declare a new one; the enrolled relay claims
-   the run.
+   lab maps `apache.partner-lab.example.com` to loopback for the relay.
+   Declare that exact hostname in the scope, target
+   `apache.partner-lab.example.com:10443` and turn on **Allow loopback targets**
+   under *Advanced local-test boundary*. Reuse `partner-lab-loopback-v3` if
+   the automated journeys have already created it. The enrolled relay runs
+   the scan.
 3. Claim the finding into a managed identity, create an owner with an alert
    contact, and add an enabled destination. Use the same shape the automated
    runner uses, for Apache:
