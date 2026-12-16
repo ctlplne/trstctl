@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { Notification } from "@/lib/api";
@@ -14,10 +14,24 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const r = notification.response;
+  const [now, setNow] = useState(Date.now);
+  const deadline = r?.state === "waiting" ? Date.parse(r.due_at) : NaN;
+  // An open dialog can cross its reply deadline without any server update.
+  // Refresh only the controls. The server still decides who can accept.
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || deadline <= now) return;
+    const refresh = () => setNow(Date.now());
+    const timer = window.setTimeout(refresh, Math.min(2147483647, Math.max(1, deadline - Date.now())));
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [deadline, now]);
   if (!r) return null;
   const key = ["alert-center", "detail", notification.id];
   const waiting = r.state === "waiting";
-  const available = r.assigned_to_you && !!notification.delivered_at && ((waiting && Date.parse(r.due_at) > Date.now()) || r.state === "accepted");
+  const available = r.assigned_to_you && !!notification.delivered_at && (deadline > now || r.state === "accepted");
   async function act(action: "accept" | "handoff" | "follow") {
     if (busy) return;
     setBusy(true);

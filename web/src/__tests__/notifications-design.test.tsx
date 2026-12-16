@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "@/components/ToastProvider";
 import { messages } from "@/i18n/messages";
 import { Notifications } from "@/pages/Notifications";
+import { ExpiryResponsePanel } from "@/pages/notifications/ExpiryResponsePanel";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 
@@ -65,6 +66,44 @@ function renderNotifications(initialTimeZone?: string) {
 }
 
 describe("Global Alert Center", () => {
+  it("withdraws a waiting responder’s actions at the deadline without a refresh", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-16T01:02:00Z"));
+      const panel = render(
+        <AppQueryProvider>
+          <ExpiryResponsePanel
+            notification={{
+              id: "320",
+              tenant_id: "tenant",
+              destination: "notification.expiry_owner",
+              status: "sent",
+              attempts: 1,
+              created_at: "2026-12-16T01:00:00Z",
+              delivered_at: "2026-12-16T01:01:00Z",
+              response: { state: "waiting", due_at: "2026-12-16T01:03:00Z", assigned_to_you: true, responder: "Alex" },
+            }}
+            onFollow={async () => {}}
+          />
+        </AppQueryProvider>,
+      );
+      act(() => {
+        vi.advanceTimersByTime(59999);
+      });
+      expect(screen.getByRole("button", { name: "Accept responsibility" })).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Hand off" })).not.toBeInTheDocument();
+      expect(screen.getByText("Waiting for Alex")).toBeInTheDocument();
+      expect(apiMock.acceptExpiryNotice).not.toHaveBeenCalled();
+      panel.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a read personal warning visible and distinguishes accepting from handing off", async () => {
     const user = userEvent.setup();
     const notice = {
