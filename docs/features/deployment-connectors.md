@@ -1103,6 +1103,24 @@ confirmation that names the exact destination, identity, and operator reason; no
 restore is queued by opening it. Identity choices and the review show the lifecycle
 state and full identity ID so same-name replacements remain distinguishable.
 **Queue restore** uses the served rollback route.
+
+### Resume renewal after restoring a certificate
+
+1. Open **Connectors** and expand **Destinations and safe actions**. Select
+   the destination. Check the restore result and compare its receipt with
+   the certificate that the listener serves. The newest certificate in
+   inventory may differ from the one restored on the host.
+2. Fix the cause of the failed change before lifting the hold. A queued
+   restore still needs a result. Expiry warnings continue during the hold.
+3. Follow the paused identity link for that destination, or open the same
+   identity under **Machine identities**. In **Automatic renewal paused**,
+   check the destination ID, time and reason. Choose **Resume renewal** on
+   that row. The confirmation names the destination after the view refreshes.
+4. Check the `identity.renewal_resumed` audit event and the destination ID.
+   Resuming lets the scheduler act when renewal is due. To verify the next
+   renewal, compare the new certificate fingerprint with the live listener.
+
+### Follow the restore receipt
 The first response may say only `rollback_queued`: that is waiting state, not
 success. The console reports success only from a later `rolled_back` receipt written
 after the required agent or relay restores the proven predecessor. While queued, the

@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { CredentialChip } from "@/components/CredentialChip";
@@ -24,7 +24,7 @@ import {
   type Identity,
   type OutboxCircuit,
 } from "@/lib/api";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
@@ -102,6 +102,7 @@ export function Connectors() {
   const [targetReadiness, setTargetReadiness] = useState<DeploymentTarget["rollback_readiness"] | null>(null);
   // B4-8: the same read lists identities whose automatic renewal an operator
   // rollback holds on this target.
+  const [targetRevision, refreshTarget] = useReducer((revision: number) => revision + 1, 0);
   const [targetRenewalPaused, setTargetRenewalPaused] = useState<string[]>([]);
   const [targetActionBusy, setTargetActionBusy] = useState<"bind" | "test" | "deploy" | "rollback" | "cancel" | null>(null);
   const [targetName, setTargetName] = useState("edge/prod/payments");
@@ -290,6 +291,7 @@ export function Connectors() {
     void (async () => {
       try {
         const detail = await api.connectorTarget(selectedTarget);
+        if (detail?.id !== selectedTarget || detail.tenant_id !== selectedTargetRecord?.tenant_id) return;
         if (!cancelled) setTargetReadiness(detail?.rollback_readiness ?? null);
         if (!cancelled) setTargetRenewalPaused(detail?.renewal_paused_identities ?? []);
       } catch {
@@ -300,7 +302,7 @@ export function Connectors() {
     return () => {
       cancelled = true;
     };
-  }, [selectedTarget]);
+  }, [selectedTarget, selectedTargetRecord?.tenant_id, targetRevision]);
   const selectedConnectorRecord = useMemo(
     () => (catalog ?? []).find((connector) => connector.name === selectedTargetRecord?.connector),
     [catalog, selectedTargetRecord],
@@ -821,7 +823,14 @@ export function Connectors() {
                 {targetRenewalPaused.length > 0 ? (
                   <p role="status" className="text-sm text-status-warning md:col-span-3">
                     {t("connectors.renewal.pausedOnTarget", { count: String(targetRenewalPaused.length) })}{" "}
-                    <code className="break-all text-xs">{targetRenewalPaused.join(", ")}</code>
+                    {targetRenewalPaused.map((id) => {
+                      const name = identities.find((item) => item.id === id)?.name;
+                      return (
+                        <Link className="block break-all underline" key={id} to={`/identities?identity=${encodeURIComponent(id)}`}>
+                          {name ? t("connectors.renewal.heldIdentity", { name, id }) : id}
+                        </Link>
+                      );
+                    })}
                   </p>
                 ) : null}
                 {actionResult && <output className="font-mono text-xs text-muted-foreground md:col-span-3">{actionResult}</output>}
@@ -869,7 +878,7 @@ export function Connectors() {
                   </section>
                 ) : null}
                 {recoveryReceipt && recoveryReceipt.targetId === selectedTarget && recoveryReceipt.identityId === selectedIdentity ? (
-                  <RecoveryResult key={recoveryReceipt.receipt.id} initial={recoveryReceipt.receipt} />
+                  <RecoveryResult key={recoveryReceipt.receipt.id} initial={recoveryReceipt.receipt} onRestored={refreshTarget} />
                 ) : null}
               </div>
               {selectedTargetRecord ? (

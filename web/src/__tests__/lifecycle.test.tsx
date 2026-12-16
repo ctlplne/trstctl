@@ -939,6 +939,35 @@ describe("lifecycle actions from the UI", () => {
     expect(within(releaseRow).getByText("Owner record unavailable")).toBeInTheDocument();
   });
 
+  it.each([true, false])("keeps the operator renewal controls separate from generic attributes (held=%s)", async (held) => {
+    const pause = { paused_at: "2026-10-01T12:00:00Z", reason: "Operator restored the previous certificate" };
+    const identity = {
+      id: "edge-paused",
+      name: "edge-paused.example.test",
+      kind: "x509_certificate",
+      status: "deployed",
+      attributes: { renewal_paused: held ? { "target-west": pause } : {}, dns_names: ["west.example.test"] },
+      renewal_paused: held ? [{ ...pause, target_id: "target-west" }] : [],
+    };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    const user = userEvent.setup();
+    renderIdentities();
+    const row = (await screen.findByText(identity.name)).closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: /view details/i }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Identity detail" }));
+    expect(await drawer.findByText(/west.example.test/)).toBeVisible();
+    expect(drawer.queryByText("renewal_paused")).toBeNull();
+    expect(drawer.queryByText("{}")).toBeNull();
+    if (held) {
+      expect(drawer.getByText("target-west")).toBeVisible();
+      expect(drawer.getByText(/Operator restored the previous certificate/)).toBeVisible();
+      expect(drawer.getByRole("button", { name: "Resume renewal" })).toBeEnabled();
+    } else {
+      expect(drawer.queryByRole("button", { name: "Resume renewal" })).toBeNull();
+    }
+  });
+
   it("loads kind-specific identity details and links owner plus issuer", async () => {
     const details = {
       "x509/1": {

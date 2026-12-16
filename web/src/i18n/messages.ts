@@ -42904,9 +42904,21 @@ export const messages = {
     description: "One paused target: when the pause was recorded and the rollback reason.",
   },
   "identities.renewal.resume": { defaultMessage: "Resume renewal", description: "Lifts the renewal pause on one target; the resume is audited." },
+  "identities.renewal.unconfirmed": {
+    defaultMessage: "We could not confirm that renewal resumed. Refresh the identity and check the target before retrying.",
+    description: "The resume response did not confirm that this target's pause was lifted.",
+  },
+  "identities.evidence.rollbackReceipt": {
+    defaultMessage: "Rollback recorded for {target} in receipt {id}.",
+    description: "Identifies the completed rollback separately from the endpoint verification.",
+  },
   "identities.renewal.resumed": {
     defaultMessage: "Automatic renewal resumed on this target. The resume is in the audit log.",
     description: "Confirmation after a renewal pause was lifted.",
+  },
+  "connectors.renewal.heldIdentity": {
+    defaultMessage: "Review renewal for {name} — {id}",
+    description: "Link from a restored target to the identity with automatic renewal on hold.",
   },
   "connectors.renewal.pausedOnTarget": {
     defaultMessage: "Automatic renewal is paused here for {count} identities after an operator rollback. Resume it from each identity's detail view.",

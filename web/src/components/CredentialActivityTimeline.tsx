@@ -25,6 +25,10 @@ export function CredentialActivityTimeline({
   rollbackNotice?: string;
 }) {
   const { formatDateTime } = useTranslation();
+  const restored =
+    deliveryReceipt?.destination === "connector.rollback" && deliveryReceipt.status === "rolled_back"
+      ? translateNow("identities.evidence.rollbackReceipt", { target: deliveryReceipt.target, id: deliveryReceipt.id })
+      : undefined;
   const rows = [
     { label: translateNow("source.lifecycle.accepted.436d4137b8"), value: "state is projected from the event log" },
     {
@@ -61,7 +65,9 @@ export function CredentialActivityTimeline({
     },
     {
       label: translateNow("source.rollback.evidence.bf960c995c"),
-      value: rollbackNotice ?? (rotationRun?.rollback_ref || deliveryReceipt?.rollback_ref || "no rollback reference recorded yet"),
+      value:
+        rollbackNotice ??
+        ([restored, rotationRun?.rollback_ref || deliveryReceipt?.rollback_ref].filter(Boolean).join(" ") || "no rollback reference recorded yet"),
     },
   ];
 

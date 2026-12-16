@@ -56,6 +56,20 @@ function show(items: ConnectorDelivery[], next_cursor = "", timeZone = "UTC", ce
   );
 }
 describe("delivery retries and separate endpoint verification", () => {
+  it("shows the exact rollback receipt without inventing a live verification", async () => {
+    show([{ ...delivery, destination: "connector.rollback", status: "rolled_back", rollback_ref: "", id: "restore-203" }]);
+    await screen.findByText(/rolled_back java-keystore/);
+    expect(screen.getByText(/restore-203/)).toHaveTextContent("payments");
+    expect(screen.queryByText("no rollback reference recorded yet")).toBeNull();
+    expect(screen.queryByText(/Listener served the exact leaf/)).toBeNull();
+  });
+
+  it("keeps a failed rollback out of the completed receipts", async () => {
+    show([{ ...delivery, destination: "connector.rollback", status: "failed", rollback_ref: "", id: "restore-204" }]);
+    await screen.findByText(/failed java-keystore/);
+    expect(screen.queryByText(/restore-204/)).toBeNull();
+  });
+
   it("keeps an older selected certificate's proof instead of borrowing the newest successor", async () => {
     const newer = {
       ...delivery,

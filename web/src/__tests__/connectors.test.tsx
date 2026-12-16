@@ -1237,6 +1237,10 @@ describe("connector deployment disclosure surface", () => {
   });
 
   it("reads the exact completed restore without submitting another mutation", async () => {
+    const target = { id: "target-1", tenant_id: "tenant-1" };
+    apiMock.connectorTarget
+      .mockResolvedValueOnce({ ...target, renewal_paused_identities: [] })
+      .mockResolvedValueOnce({ ...target, renewal_paused_identities: ["identity-1"] });
     const queued = {
       id: "rollback-exact",
       tenant_id: "tenant-1",
@@ -1271,6 +1275,10 @@ describe("connector deployment disclosure surface", () => {
     expect(apiMock.connectorDelivery).toHaveBeenCalledWith("rollback-exact");
     expect(apiMock.rollbackConnectorTarget).toHaveBeenCalledTimes(1);
     expect(screen.getByText("The exact host restored and verified the predecessor")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Review renewal for payments.example.test — identity-1" })).toHaveAttribute(
+      "href",
+      "/identities?identity=identity-1",
+    );
     // A new identity selection must not retain the prior identity's success.
     await user.selectOptions(screen.getByLabelText("Identity"), "");
     expect(screen.queryByRole("heading", { name: "Previous version restored" })).not.toBeInTheDocument();

@@ -341,9 +341,14 @@ function displayValue(value: unknown): string {
 }
 
 function attributeRows(identity: Identity): Array<[string, string]> {
-  return Object.entries(identity.attributes ?? {})
-    .slice(0, 8)
-    .map(([key, value]) => [key, displayValue(value)]);
+  return (
+    Object.entries(identity.attributes ?? {})
+      // The typed hold section already names the target, time and reason. Keep
+      // the raw attribute only for responses that lack the structured field.
+      .filter(([key]) => key !== "renewal_paused" || !Array.isArray(identity.renewal_paused))
+      .slice(0, 8)
+      .map(([key, value]) => [key, displayValue(value)])
+  );
 }
 
 export function Identities() {

@@ -13,17 +13,41 @@ import { Button } from "@/components/ui/button";
 export function IdentityRenewalHold({ identity }: { identity: Identity }) {
   const { t, locale, timeZone } = useTranslation();
   const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  type Pause = NonNullable<Identity["renewal_paused"]>[number];
+  const [resumed, setResumed] = useState<Pause | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const pauses = identity.renewal_paused ?? [];
-  if (pauses.length === 0) return null;
+  // The parent keys this view by identity. A refreshed list can clear the
+  // last hold before the operator reads the acknowledgement. A later hold
+  // for the same target supersedes it even if the reason hasn't changed.
+  const holds = identity.renewal_paused ?? [];
+  const current = resumed && holds.find((hold) => hold.target_id === resumed.target_id);
+  if (current && current.paused_at !== resumed?.paused_at) {
+    setResumed(null);
+  }
+  const pauses = current && current.paused_at === resumed?.paused_at ? holds.filter((hold) => hold !== current) : holds;
+  const notice = resumed && (
+    <p role="status" className="mt-2 text-sm text-status-success">
+      <code className="break-all text-xs">{resumed.target_id}</code> {t("identities.renewal.resumed")}
+    </p>
+  );
+  if (pauses.length === 0) return notice;
 
-  const resume = async (targetID: string) => {
+  const resume = async (pause: Pause) => {
+    const targetID = pause.target_id;
     setBusy(targetID);
     setError(null);
     try {
-      await api.resumeIdentityRenewal(identity.id, { target_id: targetID });
-      setNotice(t("identities.renewal.resumed"));
+      const updated = await api.resumeIdentityRenewal(identity.id, { target_id: targetID });
+      if (
+        updated.id !== identity.id ||
+        updated.tenant_id !== identity.tenant_id ||
+        !Array.isArray(updated.renewal_paused) ||
+        updated.renewal_paused.some((hold) => !hold.target_id || hold.target_id === targetID)
+      ) {
+        setError(t("identities.renewal.unconfirmed"));
+        return;
+      }
+      setResumed(pause);
       invalidateAppQueryKeys([["identity", identity.id], ["identities"]]);
     } catch (err) {
       setError(apiProblemMessage(err, t("identities.renewal.resume")));
@@ -47,24 +71,13 @@ export function IdentityRenewalHold({ identity }: { identity: Identity }) {
                 {t("identities.renewal.pausedSince", { at: formatDateTimePolicy(pause.paused_at, { locale, timeZone }), reason: pause.reason })}
               </span>
             </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void resume(pause.target_id)}
-              disabled={busy !== null}
-              loading={busy === pause.target_id}
-            >
+            <Button type="button" variant="outline" size="sm" onClick={() => void resume(pause)} disabled={busy !== null} loading={busy === pause.target_id}>
               {t("identities.renewal.resume")}
             </Button>
           </li>
         ))}
       </ul>
-      {notice && (
-        <p role="status" className="mt-2 text-sm text-status-success">
-          {notice}
-        </p>
-      )}
+      {notice}
       {error && (
         <p role="alert" className="mt-2 text-sm text-destructive">
           {error}

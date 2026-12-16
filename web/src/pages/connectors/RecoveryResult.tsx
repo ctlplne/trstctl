@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,7 @@ import { describeStatus } from "@/lib/statusVocab";
 /** Rollback updates its original receipt. Read that ID, not a page of possibly
  * unrelated deliveries. A re-armed command gets its own query cache entry;
  * its result may change the command key and the display name to a route. */
-export function RecoveryResult({ initial, onRetry }: { initial: ConnectorDelivery; onRetry?: () => void }) {
+export function RecoveryResult({ initial, onRetry, onRestored }: { initial: ConnectorDelivery; onRetry?: () => void; onRestored?: () => void }) {
   const { t } = useTranslation();
   const containment = initial.destination === "endpoint.contain";
   const readFailed = containment ? t("connectors.containment.readFailed") : t("connectors.recovery.readFailed");
@@ -40,6 +41,10 @@ export function RecoveryResult({ initial, onRetry }: { initial: ConnectorDeliver
         : liveRefetchInterval(3000),
   });
   const receipt = result.data;
+  const restored = result.isFetchedAfterMount && result.isSuccess && receipt.destination === "connector.rollback" && receipt.status === "rolled_back";
+  useEffect(() => {
+    if (restored) onRestored?.();
+  }, [restored, onRestored]);
   return (
     <section
       aria-labelledby="connector-recovery-result-heading"
