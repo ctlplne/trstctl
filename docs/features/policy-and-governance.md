@@ -349,6 +349,21 @@ unresolved as `orphaned` rather than counted as accountability. See
 kinds, and evidence-ref shape; the same data is available via
 `trstctl-cli owners attribution` and the Owners console.
 
+To find certificates without a named person, open **Ownership → Review missing
+people**. The count includes the returned certificate inventory, managed identity
+and discovery records. These sources can describe the same certificate. A team
+or service can own the record while a person still needs to accept responsibility.
+Compare the record ID with the certificate inventory before making a change,
+especially when two certificates share a DNS name. Choose **Assign owner** or
+**Change owner**, select the person and give a reason. Changing an assignment
+overrides the current owner for that record.
+
+**Missing contact details** counts incomplete contact information. Select
+**Check alert delivery** to inspect channels, routing rules and failed attempts.
+Test the intended receiver and check its receipt. A person appearing in the
+directory does not prove that the account is active, that the contact works
+or that anyone accepted the incident.
+
 Ownership attribution is also deployment authority. Owner create/update carries
 `application_id`, `service`, `business_unit`, `environment`, and an ordered
 escalation chain in `owner.*` v2 events. `POST /api/v1/owners/{id}/attest` records

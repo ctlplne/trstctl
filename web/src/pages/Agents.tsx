@@ -617,7 +617,7 @@ export function Agents() {
             >
               <div>
                 <h3 className="font-semibold">{t("agents.enrollment.planHeading")}</h3>
-                <p className="mt-1 text-muted-foreground">{t("agents.enrollment.noToken")}</p>
+                {!token && !tokenBusy && !tokenError && <p className="mt-1 text-muted-foreground">{t("agents.enrollment.noToken")}</p>}
               </div>
               <dl className="grid gap-2 sm:grid-cols-2">
                 <div>
@@ -655,8 +655,12 @@ export function Agents() {
                   <dd>{currentEnrollmentPlan.renewal_authentication}</dd>
                 </div>
               </dl>
-              <p className="text-muted-foreground">{currentEnrollmentPlan.data_handling}</p>
-              <p className="font-medium text-status-success">{t("agents.enrollment.noEffects")}</p>
+              {!token && !tokenBusy && !tokenError && (
+                <>
+                  <p className="text-muted-foreground">{currentEnrollmentPlan.data_handling}</p>
+                  <p className="font-medium text-status-success">{t("agents.enrollment.noEffects")}</p>
+                </>
+              )}
               {currentEnrollmentPlan.blocked_reasons.length > 0 && (
                 <div className="rounded-control border border-status-warning/40 bg-status-warning/10 p-3" role="alert">
                   <p className="font-medium">{t("agents.enrollment.blocked")}</p>

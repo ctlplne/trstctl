@@ -750,6 +750,10 @@ describe("agent fleet surface", () => {
     expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", roles: ["host"] });
     expect(await screen.findByText("BOOT-TOKEN-XYZ")).toBeInTheDocument();
     expect(screen.getByText(/shown once/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no one-time token exists yet/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no token minted and no agent contacted/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/a one-time token is not minted or returned/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Agent enrollment plan" })).toHaveTextContent("/enroll/renewal");
     const command = screen.getByText(/trstctl-agent --enroll-url/i).textContent ?? "";
     expect(command).toContain("--enroll-url http://localhost");
     expect(command).toContain("--allow-insecure-loopback-enrollment");

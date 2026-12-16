@@ -24509,8 +24509,34 @@ export const messages = {
   },
   "owners.cockpit.eyebrow": { defaultMessage: "Accountability now", description: "Ownership cockpit eyebrow." },
   "owners.cockpit.ariaLabel": { defaultMessage: "Ownership operations", description: "Accessible name for the ownership operations cockpit." },
+  "owners.cockpit.answer.needPerson": {
+    defaultMessage: "Some certificate records still need a named person",
+    description: "Attribution alone is insufficient for person-level accountability.",
+  },
+  "owners.cockpit.metric.person": {
+    defaultMessage: "Certificate records without a person",
+    description: "Count of returned certificate records without a user owner.",
+  },
+  "owners.cockpit.reviewPeople": {
+    defaultMessage: "Review missing people",
+    description: "Filter the assignment queue to certificate records needing a person.",
+  },
+  "owners.cockpit.checkDelivery": { defaultMessage: "Check alert delivery", description: "Open channel readiness and failed deliveries." },
+  "owners.cockpit.queue.scope.people": {
+    defaultMessage: "Certificates without a person",
+    description: "Show both unassigned and non-human-owned certificates.",
+  },
+  "owners.cockpit.queue.peopleHelp": {
+    defaultMessage:
+      "Choose a person responsible for these records. Check the source and record ID first. Changing the owner overrides the current assignment for that record.",
+    description: "Explain which record the operator is changing.",
+  },
+  "owners.cockpit.assignment.noPeople": {
+    defaultMessage: "Create a user owner for the person responsible, then return to assign these records.",
+    description: "When only teams or service owners exist.",
+  },
   "owners.cockpit.answer.complete": {
-    defaultMessage: "Every known asset has an accountable owner",
+    defaultMessage: "Every listed record has an owner entry",
     description: "Ownership cockpit answer when the served population has no gaps.",
   },
   "owners.cockpit.answer.one": { defaultMessage: "1 asset needs accountable ownership", description: "Singular ownership gap answer." },
@@ -24519,13 +24545,14 @@ export const messages = {
     description: "Ownership cockpit answer when assets have no effective owner.",
   },
   "owners.cockpit.answer.body": {
-    defaultMessage: "Start with the missing owner, stale review, or broken route. Tenant depth and raw proof stay below this work.",
+    defaultMessage:
+      "These counts cover listed records. An identity, a certificate and a discovery result can describe the same credential. A saved contact does not prove alert delivery or acknowledgement.",
     description: "ELI5 explanation of ownership cockpit priorities.",
   },
-  "owners.cockpit.metric.known": { defaultMessage: "Known assets", description: "Count of assets included by ownership coverage." },
+  "owners.cockpit.metric.known": { defaultMessage: "Listed records", description: "Records included by ownership coverage." },
   "owners.cockpit.metric.unowned": { defaultMessage: "No effective owner", description: "Count of assets with no effective owner." },
   "owners.cockpit.metric.review": { defaultMessage: "Owner reviews due", description: "Count of active owner records needing review." },
-  "owners.cockpit.metric.route": { defaultMessage: "Alert routes missing", description: "Count of active owners with no reachable alert route." },
+  "owners.cockpit.metric.route": { defaultMessage: "Missing contact details", description: "Active owner entries without email or an escalation contact." },
   "owners.cockpit.hierarchy.title": { defaultMessage: "Accountability hierarchy", description: "Title for the served business-unit and owner hierarchy." },
   "owners.cockpit.hierarchy.body": {
     defaultMessage: "Business unit → durable team or service → application and environment → contact and escalation route → affected assets.",
@@ -24538,7 +24565,7 @@ export const messages = {
   "owners.cockpit.hierarchy.businessUnit": { defaultMessage: "Business unit", description: "Business-unit label in ownership hierarchy." },
   "owners.cockpit.scope.unrecorded": { defaultMessage: "scope not recorded", description: "Truthful fallback for missing owner service or environment scope." },
   "owners.cockpit.assets": { defaultMessage: "{count} affected assets", description: "Count of assets resolved to one effective owner." },
-  "owners.cockpit.route": { defaultMessage: "Alert and escalation route", description: "Owner route label." },
+  "owners.cockpit.route": { defaultMessage: "Saved contacts", description: "Saved owner and escalation contact details." },
   "owners.cockpit.route.missing": { defaultMessage: "No reachable alert route", description: "Owner has no email or escalation destination." },
   "owners.cockpit.review": { defaultMessage: "Human review", description: "Owner attestation freshness label." },
   "owners.cockpit.review.current": { defaultMessage: "Current until {date}", description: "Current owner review with its exact due date." },
@@ -24547,7 +24574,10 @@ export const messages = {
     defaultMessage: "Assign gaps or show all assets to hand ownership to another team. Every change keeps an attributed reason in the event log.",
     description: "Ownership action queue explanation.",
   },
-  "owners.cockpit.queue.empty": { defaultMessage: "No ownership gaps are visible in the known inventory.", description: "Empty ownership action queue." },
+  "owners.cockpit.queue.empty": {
+    defaultMessage: "Every listed record has an owner entry. Check certificate records separately for a named person.",
+    description: "Empty ownership action queue.",
+  },
   "owners.cockpit.queue.noMatches": { defaultMessage: "No assets match these queue filters.", description: "Ownership queue empty filter result." },
   "owners.cockpit.queue.ariaLabel": { defaultMessage: "Ownership action queue", description: "Accessible label for the ownership action table." },
   "owners.cockpit.queue.search": { defaultMessage: "Find an asset", description: "Search the ownership action queue by asset name, ID, kind, or owner." },
@@ -25589,6 +25619,32 @@ export const messages = {
   "notifications.action.markReadAria": {
     defaultMessage: "Mark notification {id} read",
     description: "Accessible label to mark a notification read.",
+  },
+  "notifications.failure.cause": { defaultMessage: "Delivery problem", description: "Safe error category on an alert." },
+  "notifications.failure.blocked": {
+    defaultMessage: "Destination blocked",
+    description: "A local outbound policy stopped a notification channel request.",
+  },
+  "notifications.failure.blockedHelp": {
+    defaultMessage: "Outbound policy blocked a destination. Use a permitted HTTPS receiver and send a channel test. Keep network protections enabled.",
+    description: "Recovery guidance without disclosing the receiver address.",
+  },
+  "notifications.failure.missing": {
+    defaultMessage: "Receiver missing",
+    description: "A required notification channel was unavailable.",
+  },
+  "notifications.failure.missingHelp": {
+    defaultMessage: "Check that every channel in the route is enabled. Preview the route for this owner and send a channel test.",
+    description: "Repair the route before redelivery.",
+  },
+  "notifications.failure.requeue": {
+    defaultMessage:
+      "After confirming delivery of the test, choose Requeue on the failed alert. Check the resulting receipts and confirm someone has taken responsibility.",
+    description: "Manual recovery for a dead notification.",
+  },
+  "notifications.failure.pending": {
+    defaultMessage: "Automatic retries are pending. Check the next attempt and confirm someone has taken responsibility.",
+    description: "Pending notifications are retried by the existing outbox.",
   },
   "notifications.action.requeue": {
     defaultMessage: "Requeue",

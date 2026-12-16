@@ -67,8 +67,14 @@ below. The control-plane operator must:
 4. Configure a notification channel and an owner-scoped route before relying on
    expiry alerts. A row in the notification inbox is not proof that Slack, email, or
    another receiver accepted the message.
-   `notification_receiver_not_configured` means delivery has no receiver. Configure
-   the channel and route; the pending outbox retry keeps the original alert key.
+   `notification_receiver_not_configured` means a required receiver is missing.
+   Check every channel in the route, then preview the route for this owner.
+   `notification_destination_blocked` means outbound policy refused a destination.
+   Use a permitted HTTPS receiver and keep network protections enabled. Send a
+   channel test and verify it at the receiver. Pending alerts retry automatically
+   with the original key. For an exhausted alert, select **Requeue** on that row
+   in **Alerts and delivery**. Review the resulting channel receipts and confirm
+   that a person is handling the incident. A read time alone cannot prove that.
 5. For an authority that validates names through DNS (`upstream_dns01`: an ACME
    authority's DNS-01, or DigiCert's and Sectigo's own DNS TXT validation, each
    with its own `caa_issuer_domain`), make

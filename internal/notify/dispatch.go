@@ -63,12 +63,40 @@ type DeliveryNotifier interface {
 
 // noReceiverError carries a fixed public class; receiver URLs, credentials and
 // raw transport errors must never enter the outbox's operator-visible error.
-type noReceiverError struct{}
+type noReceiverError struct{ missing string }
 
-func (noReceiverError) Error() string {
+func (e noReceiverError) Error() string {
+	if e.missing != "" {
+		return e.missing
+	}
 	return "notify: no configured notification receiver; configure a channel and retry delivery"
 }
 func (noReceiverError) SafeDeliveryClass() string { return "notification_receiver_not_configured" }
+
+// NoAdditionalReceivers distinguishes a standalone approval from an
+// incomplete route. A separate Slack app posting cannot satisfy an explicitly
+// configured second channel.
+func NoAdditionalReceivers(err error) bool {
+	var problem noReceiverError
+	return errors.As(err, &problem) && problem.missing == ""
+}
+
+// A receiver refused by outbound policy is actionable, but the address and
+// original transport error must stay out of delivery records.
+type destinationBlockedError struct{ beforeSend bool }
+
+// AllDestinationsBlockedBeforeSend is true only when no receiver request
+// could have been written on this dispatch. A successful sibling delivery,
+// an uncertain write, or a receipt failure must never supply that proof.
+func AllDestinationsBlockedBeforeSend(err error) bool {
+	var blocked destinationBlockedError
+	return errors.As(err, &blocked) && blocked.beforeSend
+}
+
+func (destinationBlockedError) Error() string {
+	return "notify: outbound policy blocked a notification destination"
+}
+func (destinationBlockedError) SafeDeliveryClass() string { return "notification_destination_blocked" }
 
 // settledError marks a delivery failure after which nothing can still be
 // running on a receiver: either nothing was sent, or the receiver replied (even
@@ -388,9 +416,10 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		perChannelTimeout   = 5 * time.Second
 	)
 	type channelResult struct {
-		index   int
-		err     error
-		settled bool
+		index      int
+		err        error
+		settled    bool
+		beforeSend bool
 	}
 	results := make(chan channelResult, len(ready))
 	jobs := make(chan int)
@@ -416,7 +445,8 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 				cancel()
 				// An error status, a refusal before the request was written, or a
 				// connect-phase failure leaves nothing pending on the receiver.
-				results <- channelResult{index: index, err: err, settled: IsSettled(err) || sent.BeforeSend(err)}
+				before := sent.BeforeSend(err)
+				results <- channelResult{index: index, err: err, settled: IsSettled(err) || before, beforeSend: before}
 			}
 		}()
 	}
@@ -431,16 +461,24 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 
 	byIndex := make([]error, len(ready))
 	unsettled := false
+	allBeforeSend := len(ready) > 0
 	for result := range results {
+		allBeforeSend = allBeforeSend && result.beforeSend
 		byIndex[result.index] = result.err
 		if result.err != nil && !result.settled {
 			unsettled = true
 		}
 	}
+	blocked := 0
 	now := time.Now()
 	for index, attempt := range ready {
 		ch := attempt.notifier
 		if err := byIndex[index]; err != nil {
+			if errors.Is(err, netsec.ErrSSRFBlocked) {
+				blocked++
+				failed = append(failed, ch.Name()+": destination blocked by outbound policy")
+				continue
+			}
 			failed = append(failed, ch.Name()+": "+err.Error())
 			continue
 		}
@@ -459,6 +497,10 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		var out error
 		if receiptBindingConflict {
 			out = notificationReceiptBindingError{}
+		} else if blocked == len(failed) {
+			// A simultaneous receipt, timeout or transport failure still needs
+			// investigation. Do not label a mixed failure as a policy rejection.
+			out = destinationBlockedError{beforeSend: allBeforeSend}
 		} else {
 			out = fmt.Errorf("notify: %d channel(s) failed: %s", len(failed), strings.Join(failed, "; "))
 		}
@@ -551,9 +593,6 @@ func policyRoutingEvidence(source string, p RoutingPolicy) routingEvidence {
 
 func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Notifier, routingEvidence, error) {
 	route := routingEvidence{source: "all_channels"}
-	if len(d.channels) == 0 && d.channelSource == nil {
-		return nil, route, nil
-	}
 	// A notice addressed to one person (A258-L2) goes only to the channels
 	// that address people; routing policy does not widen it to the rest.
 	if alert.Recipient != nil {
@@ -578,7 +617,7 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 			}
 		}
 		if len(missingChannelNames(requested, channels)) != 0 {
-			return channels, route, fmt.Errorf("notify: channel %q is not configured", alert.TargetChannel)
+			return channels, route, noReceiverError{missing: fmt.Sprintf("notify: channel %q is not configured", alert.TargetChannel)}
 		}
 		if alert.Kind == KindComplianceReportReady {
 			return channels, routingEvidence{source: "report_schedule"}, nil
@@ -627,7 +666,7 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 		}
 	}
 	if missing := missingChannelNames(names, channels); len(missing) > 0 {
-		return channels, route, fmt.Errorf("notify: requested channel(s) are not configured: %s", strings.Join(missing, ", "))
+		return channels, route, noReceiverError{missing: "notify: requested channel(s) are not configured: " + strings.Join(missing, ", ")}
 	}
 	return channels, route, nil
 }

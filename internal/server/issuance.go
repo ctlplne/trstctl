@@ -519,11 +519,15 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 				OutboxID: m.ID, Attempts: m.Attempts,
 			})
 			var classed interface{ SafeDeliveryClass() string }
-			if slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
-				// The Slack app delivered it; no other channel was configured.
+			if slackPosted && notify.NoAdditionalReceivers(err) {
+				// Standalone Slack approval, with no additional channel required.
 				return nil
 			}
-			if errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
+			if !slackPosted && notify.AllDestinationsBlockedBeforeSend(err) {
+				// Local policy says nothing about the receiver's health.
+				return orchestrator.DefiniteNoEffect(err)
+			}
+			if !slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
 				// Nothing was sent and no receiver was contacted, so this says nothing
 				// about any receiver's health: it must not count toward opening the
 				// tenant's notification circuit. The notice stays undelivered and

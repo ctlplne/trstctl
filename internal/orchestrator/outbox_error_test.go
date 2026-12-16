@@ -14,6 +14,12 @@ func (e classifiedOutboxTestError) Error() string             { return "attacker
 func (e classifiedOutboxTestError) SafeDeliveryClass() string { return e.class }
 
 func TestPersistedDeliveryErrorAcceptsOnlyClosedSafeClasses(t *testing.T) {
+	if got := persistedDeliveryError(classifiedOutboxTestError{class: "notification_destination_blocked"}); got != "notification_destination_blocked" {
+		t.Fatalf("safe destination policy class = %q", got)
+	}
+	if got := persistedDeliveryError(errors.New("notification_destination_blocked")); got != "external_delivery_failed" {
+		t.Fatal("untrusted prose must not impersonate a policy rejection")
+	}
 	if got := persistedDeliveryError(classifiedOutboxTestError{class: "notification_receipt_binding_conflict"}); got != "notification_receipt_binding_conflict" {
 		t.Fatalf("retained receipt conflict class = %q", got)
 	}

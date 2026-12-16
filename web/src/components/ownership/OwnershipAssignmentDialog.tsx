@@ -15,6 +15,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 type Props = {
   inventoryIDs: string[];
   owners: Owner[];
+  peopleOnly?: boolean;
   defaultOwnerID?: string;
   onClose: () => void;
   onAssigned: () => void;
@@ -98,7 +99,7 @@ export function OwnershipAssignmentDialog(props: Props) {
         </div>
         {props.owners.length === 0 ? (
           <div className="rounded-control border border-dashed border-border p-4 text-sm">
-            <p>{t("owners.cockpit.assignment.noOwners")}</p>
+            <p>{props.peopleOnly ? t("owners.cockpit.assignment.noPeople") : t("owners.cockpit.assignment.noOwners")}</p>
             {props.onCreateOwner ? (
               <Button type="button" className="mt-3" variant="outline" onClick={props.onCreateOwner}>
                 {t("owners.readiness.create")}

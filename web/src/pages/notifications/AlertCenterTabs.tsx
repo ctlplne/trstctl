@@ -62,6 +62,18 @@ export function AlertCenterTabs({
   );
 }
 
+function DeliveryFailureFact({ notification }: { notification: Notification }) {
+  const { t } = useTranslation();
+  const key = deliveryFailureKey(notification.last_error);
+  return key ? <Fact label={t("notifications.failure.cause")} value={t(key)} /> : null;
+}
+
+export function deliveryFailureKey(reason: Notification["last_error"]) {
+  if (reason === "notification_destination_blocked") return "notifications.failure.blocked";
+  if (reason === "notification_receiver_not_configured") return "notifications.failure.missing";
+  return null;
+}
+
 export function NeedsAttention({
   notifications,
   busyId,
@@ -116,6 +128,7 @@ export function NeedsAttention({
                   value={notification.owner_name || notification.owner_email || notification.owner_id || t("notifications.center.ownerMissing")}
                 />
                 <Fact label={t("notifications.center.automation")} value={automationLabel(notification, t)} />
+                <DeliveryFailureFact notification={notification} />
               </div>
               <div className="flex flex-wrap gap-2">
                 {notification.identity_id ? (

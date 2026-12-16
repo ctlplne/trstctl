@@ -94,6 +94,41 @@ describe("Global Alert Center", () => {
     });
   });
 
+  it.each([
+    ["notification_receiver_not_configured", "Receiver missing", "Check that every channel in the route is enabled"],
+    ["notification_destination_blocked", "Destination blocked", "Use a permitted HTTPS receiver"],
+  ])("explains %s and requeues only the selected failed alert", async (last_error, label, action) => {
+    const alert = {
+      id: "10601",
+      tenant_id: "t1",
+      destination: "notification.renewal_failure",
+      kind: "identity.renewal_failed",
+      subject: "edge.example.test",
+      status: "dead",
+      severity: "critical",
+      attempts: 10,
+      last_error,
+      created_at: "2026-09-15T01:11:31Z",
+    };
+    apiMock.notifications.mockResolvedValue({ items: [alert] });
+    apiMock.notification.mockResolvedValue({ ...alert, deliveries: [] });
+    apiMock.requeueNotification.mockResolvedValue({ ...alert, status: "pending", last_error: undefined });
+    const user = userEvent.setup();
+    renderNotifications();
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review details" }));
+    const evidence = within(await screen.findByRole("dialog", { name: "Notification 10601" }));
+    expect(await evidence.findByText(last_error)).toBeInTheDocument();
+    expect(evidence.getByText(action, { exact: false })).toHaveTextContent("test");
+    expect(apiMock.requeueNotification).not.toHaveBeenCalled();
+    await user.click(evidence.getByRole("button", { name: /close/i }));
+    await user.click(screen.getByRole("tab", { name: "Delivery failures (1)" }));
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Requeue notification 10601" }));
+    await waitFor(() => expect(apiMock.requeueNotification).toHaveBeenCalledWith("10601"));
+    expect(apiMock.requeueNotification).toHaveBeenCalledTimes(1);
+  });
+
   it("opens delivery evidence at its heading and keeps keyboard focus inside the dialog", async () => {
     const alert = {
       id: "10466",

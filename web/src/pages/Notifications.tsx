@@ -30,6 +30,7 @@ import type { StatusTone } from "@/lib/statusVocab";
 import {
   AlertCenterPanel,
   AlertCenterTabs,
+  deliveryFailureKey,
   meaningfulAttention,
   NeedsAttention,
   ViewIntroduction,
@@ -802,7 +803,10 @@ export function Notifications() {
                 <NotificationDetailRow term="Read at">{detail.read_at ? formatDateTime(detail.read_at) : "-"}</NotificationDetailRow>
                 <NotificationDetailRow term="Last error">
                   {detail.last_error ? (
-                    <span className="wrap-break-word font-medium text-risk-critical">{detail.last_error}</span>
+                    <div className="grid gap-1">
+                      <span className="wrap-break-word font-medium text-risk-critical">{detail.last_error}</span>
+                      <NotificationFailureHelp alert={detail} />
+                    </div>
                   ) : (
                     <span className="text-muted-foreground">-</span>
                   )}
@@ -1624,14 +1628,15 @@ function NotificationsTable({
     {
       id: "lastError",
       header: "Last error",
-      cell: (notification) =>
-        notification.last_error ? (
+      cell: (notification) => {
+        if (!notification.last_error) return <span className="text-muted-foreground">-</span>;
+        const key = deliveryFailureKey(notification.last_error);
+        return (
           <span className="max-w-[18rem] truncate text-risk-critical" title={notification.last_error}>
-            {notification.last_error}
+            {key ? t(key) : notification.last_error}
           </span>
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        ),
+        );
+      },
     },
     { id: "created", header: "Created", cell: (notification) => formatDateTime(notification.created_at) },
     {
@@ -1684,6 +1689,19 @@ function NotificationsTable({
       getRowId={(notification) => notification.id}
       state="ready"
     />
+  );
+}
+
+function NotificationFailureHelp({ alert }: { alert: Notification }) {
+  const { t } = useTranslation();
+  const reason = alert.last_error;
+  if (reason !== "notification_receiver_not_configured" && reason !== "notification_destination_blocked") return null;
+  return (
+    <>
+      <p>{reason === "notification_destination_blocked" ? t("notifications.failure.blockedHelp") : t("notifications.failure.missingHelp")}</p>
+      {alert.status === "dead" && <p>{t("notifications.failure.requeue")}</p>}
+      {alert.status === "pending" && <p>{t("notifications.failure.pending")}</p>}
+    </>
   );
 }
 

@@ -395,10 +395,10 @@ export function Owners() {
     setEditorOpen(true);
   }
 
-  function openCreate() {
+  function openCreate(kind: Owner["kind"] = "team") {
     setEditTarget(null);
     setEditName("");
-    setEditKind("team");
+    setEditKind(kind);
     setEditEmail("");
     setEditApplicationID("");
     setEditService("");
@@ -573,7 +573,7 @@ export function Owners() {
         description={t("owners.design.answer")}
         technicalDetails={t("owners.design.technicalDetails")}
         actions={
-          <Button type="button" onClick={openCreate}>
+          <Button type="button" onClick={() => openCreate()}>
             {t("owners.readiness.add")}
           </Button>
         }

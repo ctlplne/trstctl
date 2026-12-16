@@ -196,6 +196,48 @@ describe("ownership operations cockpit", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("distinguishes an attributed certificate from a named person and from a tested alert route", async () => {
+    const user = userEvent.setup();
+    const original = await apiMock.ownershipAttribution();
+    const owners = await apiMock.owners();
+    const person = { ...owners[0], id: "owner-person", kind: "user", name: "Isha Example", email: "isha@example.test" };
+    apiMock.owners.mockResolvedValue([...owners, person]);
+    const assigned = original.items[1];
+    apiMock.ownershipAttribution.mockResolvedValue({
+      ...original,
+      summary: { total: 2, attributed: 2, team: 1, user: 1, human_owner: 1 },
+      items: [assigned, { ...assigned, id: "certificate/second", owner: person, display_name: "CN=second.prod.example" }],
+    });
+    renderOwners();
+    const panel = within(await screen.findByRole("region", { name: "Ownership operations" }));
+    expect(panel.getByText("1", { selector: "[data-metric='person-gaps']" })).toBeInTheDocument();
+    expect(panel.queryByText("Every known asset has an accountable owner")).not.toBeInTheDocument();
+    expect(panel.getByText("Missing contact details")).toBeInTheDocument();
+    expect(panel.getByRole("link", { name: "Check alert delivery" })).toHaveAttribute("href", "/notifications");
+    await user.selectOptions(panel.getByLabelText("Assets shown"), "certificate-people");
+    const queue = within(panel.getByRole("table", { name: "Ownership action queue" }));
+    expect(queue.getByText(assigned.display_name)).toBeInTheDocument();
+    expect(queue.queryByText("CN=second.prod.example")).not.toBeInTheDocument();
+    await user.click(queue.getByRole("button", { name: "Change owner" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Assign accountable owner" }));
+    expect(dialog.getByLabelText("Accountable owner")).toHaveValue("");
+    expect(dialog.getByRole("option", { name: /Isha Example/ })).toBeInTheDocument();
+    expect(dialog.queryByRole("option", { name: /Platform Trust/ })).not.toBeInTheDocument();
+  });
+
+  it("opens a person record when a certificate needs one and there are only teams", async () => {
+    const user = userEvent.setup();
+    renderOwners();
+    const panel = within(await screen.findByRole("region", { name: "Ownership operations" }));
+    expect(panel.getByText("2", { selector: "[data-metric='person-gaps']" })).toBeInTheDocument();
+    await user.selectOptions(panel.getByLabelText("Assets shown"), "certificate-people");
+    const queue = within(panel.getByRole("table", { name: "Ownership action queue" }));
+    await user.click(queue.getAllByRole("button", { name: "Change owner" })[0]);
+    const dialog = within(await screen.findByRole("dialog", { name: "Assign accountable owner" }));
+    await user.click(dialog.getByRole("button", { name: "Create owner" }));
+    expect(document.querySelector("#owner-edit-kind")).toHaveValue("user");
+  });
+
   it("bulk-assigns selected real inventory records with an audit reason", async () => {
     const user = userEvent.setup();
     renderOwners();
