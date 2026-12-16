@@ -30,11 +30,18 @@ import (
 // Keep the old leaf in memory while the host writes a new one. Repair only
 // the listener's reload behavior. The operator must never handle either key.
 func TestServedRetryStaleHostDelivery(t *testing.T) {
-	t.Run("retained key", func(t *testing.T) { exerciseStaleHostDelivery(t, false) })
-	t.Run("reconfigured before claim", func(t *testing.T) { exerciseStaleHostDelivery(t, true) })
+	t.Run("retained key", func(t *testing.T) { exerciseStaleHostDelivery(t, staleHostScenario{}) })
+	t.Run("reconfigured before claim", func(t *testing.T) { exerciseStaleHostDelivery(t, staleHostScenario{changeTarget: true}) })
+	t.Run("scheduled renewal", func(t *testing.T) { exerciseStaleHostDelivery(t, staleHostScenario{renew: true}) })
 }
 
-func exerciseStaleHostDelivery(t *testing.T, changeTarget bool) {
+type staleHostScenario struct {
+	changeTarget bool
+	renew        bool
+}
+
+func exerciseStaleHostDelivery(t *testing.T, scenario staleHostScenario) {
+	changeTarget := scenario.changeTarget
 	ctx := t.Context()
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{agentJobKindEndpointRenew}, withIsolatedTenant)
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "retry", Status: "active"}); err != nil {
@@ -123,7 +130,51 @@ func exerciseStaleHostDelivery(t *testing.T, changeTarget bool) {
 		}
 		return ch.lastCredentialFingerprint
 	}
+	// Let the host install one good leaf before breaking the reload. Move only
+	// the scheduler's due-date input. Key generation and TLS use the real clock.
+	wantCount := 1
+	var due time.Time
+	if scenario.renew {
+		wantCount++
+		server.SetReloadCheckInterval(time.Millisecond)
+		old = pass(transport.JobOutcomeVerified)
+		server.SetReloadCheckInterval(time.Hour)
+		if served() != old {
+			t.Fatal("initial deployment did not reach the listener")
+		}
+		cert, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, old)
+		if err != nil || cert.NotAfter == nil {
+			t.Fatalf("initial certificate: %v", err)
+		}
+		h.srv.lifecycleRenewBefore = 24 * time.Hour
+		due = cert.NotAfter.Add(-12 * time.Hour)
+		if n, err := h.srv.runLifecycleOnceAt(ctx, due); err != nil || n != 1 {
+			t.Fatalf("schedule the renewal: queued=%d err=%v", n, err)
+		}
+		if err := h.srv.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fingerprint := pass(transport.JobOutcomeVerifyFailed)
+	rotation := func(want string) store.RotationRun {
+		t.Helper()
+		rows, err := h.store.ListRotationRunsPage(ctx, h.tenant, ident.ID, store.ZeroUUID, 3)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("expected one scheduled renewal: runs=%d err=%v", len(rows), err)
+		}
+		row := rows[0]
+		if row.Status != want || row.CompletedAt == nil || row.PredecessorFingerprint != old || row.SuccessorFingerprint != fingerprint || (want == "succeeded") != (row.Error == "") {
+			t.Fatalf("renewal state %s, want %s with the same certificate pair and matching completion evidence", row.Status, want)
+		}
+		return row
+	}
+	var failed store.RotationRun
+	if scenario.renew {
+		failed = rotation("failed")
+		if got, err := h.store.GetIdentity(ctx, h.tenant, ident.ID); err != nil || got.Status != "renewal_failed" {
+			t.Fatalf("after failed renewal: %s %v", got.Status, err)
+		}
+	}
 	if served() != old || fingerprint == old {
 		t.Fatal("the listener must still serve its predecessor")
 	}
@@ -185,6 +236,14 @@ func exerciseStaleHostDelivery(t *testing.T, changeTarget bool) {
 		t.Fatal("repeat changed the acknowledgement")
 	}
 	retry(tok, "already-pending", body, http.StatusConflict)
+	if scenario.renew {
+		if n, err := h.srv.runLifecycleOnceAt(ctx, due.Add(time.Minute)); err != nil || n != 0 {
+			t.Fatalf("overlapping renewal: queued=%d err=%v", n, err)
+		}
+		if got := rotation("failed"); got.ID != failed.ID || got.LatestEventSequence != failed.LatestEventSequence {
+			t.Fatal("queueing retry rewrote the failed run")
+		}
+	}
 	if pending := read(); pending.Reason != r.Reason || pending.Attempts != 1 || served() != old {
 		t.Fatal("queueing lost the failed check")
 	}
@@ -245,13 +304,18 @@ func exerciseStaleHostDelivery(t *testing.T, changeTarget bool) {
 	if got, err := h.store.GetIdentity(ctx, h.tenant, ident.ID); err != nil || got.Status != "deployed" {
 		t.Fatalf("after retry: %s %v", got.Status, err)
 	}
+	if scenario.renew {
+		if got := rotation("succeeded"); got.ID != failed.ID || got.LatestEventSequence <= failed.LatestEventSequence {
+			t.Fatal("retry did not settle the original renewal with newer evidence")
+		}
+	}
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		var jobs, certs int
 		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM outbox WHERE tenant_id=$1 AND destination='endpoint.renew'),
  (SELECT count(*) FROM certificates WHERE tenant_id=$1 AND issuance_idempotency_key LIKE 'agentcsr:%')`, h.tenant).Scan(&jobs, &certs); err != nil {
 			return err
 		}
-		if jobs != 1 || certs != 1 {
+		if jobs != wantCount || certs != wantCount {
 			t.Errorf("jobs=%d certificates=%d", jobs, certs)
 		}
 		return nil

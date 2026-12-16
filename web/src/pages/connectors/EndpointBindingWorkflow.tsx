@@ -16,6 +16,7 @@ import type {
   DeploymentTarget,
   EndpointBinding,
   EndpointBindingPreview,
+  EndpointBindingPlanRequest,
   EndpointRecoveryReadiness,
   ExternalCA,
   Identity,
@@ -30,8 +31,8 @@ import type { EndpointBindingDefaults } from "@/lib/endpointBindingDefaults";
 import { decodeIssuer, encodeIssuer, endpointIssuers, sourceLabel } from "@/lib/endpointIssuers";
 
 type FormValues = {
-  mode: "enroll" | "replace";
-  replace_identity_id: string;
+  mode: "enroll" | "replace" | "pool";
+  source_id: string;
   target_id: string;
   owner_id: string;
   identity_name: string;
@@ -40,6 +41,19 @@ type FormValues = {
   profile_name: string;
   subject_key_algorithm: "" | "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
 };
+
+function bindingPlan(values: FormValues, issuer: EndpointBindingPlanRequest["issuer"]): EndpointBindingPlanRequest {
+  return {
+    ...(values.mode === "pool" ? { pool_identity_id: values.source_id } : values.mode === "replace" ? { replace_identity_id: values.source_id } : {}),
+    owner_id: values.owner_id.trim(),
+    identity_name: values.identity_name.trim(),
+    target_id: values.target_id,
+    reason: values.reason.trim(),
+    issuer,
+    ...(values.profile_name ? { profile_name: values.profile_name.trim() } : {}),
+    ...(values.subject_key_algorithm ? { subject_key_algorithm: values.subject_key_algorithm } : {}),
+  };
+}
 
 export function EndpointBindingWorkflow({
   targets,
@@ -69,13 +83,14 @@ export function EndpointBindingWorkflow({
   const [attempted, setAttempted] = useState(false);
   const [approvalPending, setApprovalPending] = useState(false);
   const [completed, setCompleted] = useState<EndpointBinding | null>(null);
+  const [latestPoolSource, setLatestPoolSource] = useState<Identity | null>(null);
 
   const schema = useMemo(
     () =>
       z
         .object({
-          mode: z.enum(["enroll", "replace"]),
-          replace_identity_id: z.string().trim(),
+          mode: z.enum(["enroll", "replace", "pool"]),
+          source_id: z.string().trim(),
           target_id: z.string().trim().min(1, t("connectors.binding.required")),
           owner_id: z.string().trim().min(1, t("connectors.binding.required")),
           identity_name: z.string().trim().min(1, t("connectors.binding.required")),
@@ -85,8 +100,12 @@ export function EndpointBindingWorkflow({
           subject_key_algorithm: z.enum(["", "ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]),
         })
         .superRefine((values, context) => {
-          if (values.mode === "replace" && !values.replace_identity_id) {
-            context.addIssue({ code: z.ZodIssueCode.custom, path: ["replace_identity_id"], message: t("connectors.binding.originalRequired") });
+          if (values.mode !== "enroll" && !values.source_id) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["source_id"],
+              message: t(values.mode === "pool" ? "connectors.binding.selectFirst" : "connectors.binding.originalRequired"),
+            });
           }
         }),
     [t],
@@ -95,6 +114,7 @@ export function EndpointBindingWorkflow({
     control,
     register,
     trigger,
+    reset,
     getValues,
     setValue,
     formState: { errors },
@@ -103,7 +123,7 @@ export function EndpointBindingWorkflow({
     mode: "onTouched",
     defaultValues: {
       mode: "enroll",
-      replace_identity_id: "",
+      source_id: "",
       target_id: "",
       owner_id: "",
       identity_name: "",
@@ -116,7 +136,7 @@ export function EndpointBindingWorkflow({
   const issuerKey = useWatch({ control, name: "issuer_key" });
   const targetID = useWatch({ control, name: "target_id" });
   const mode = useWatch({ control, name: "mode" });
-  const originalID = useWatch({ control, name: "replace_identity_id" });
+  const originalID = useWatch({ control, name: "source_id" });
 
   useEffect(() => {
     let cancelled = false;
@@ -183,19 +203,38 @@ export function EndpointBindingWorkflow({
       (!selectedTargetVerificationName || identity.name === selectedTargetVerificationName),
   );
   const replacementCandidates = destinationIdentities.filter((identity) => ["deployed", "renewal_failed", "revoked"].includes(identity.status));
+  const poolSources = identities
+    .filter((identity) => identity.id !== latestPoolSource?.id)
+    .concat(latestPoolSource ? [latestPoolSource] : [])
+    .filter(
+      ({ kind, name, status, attributes }) =>
+        ["x509_certificate", "x509"].includes(kind) &&
+        ["issued", "deployed"].includes(status) &&
+        attributes?.deployment_target_id &&
+        attributes.deployment_target_id !== targetID &&
+        !attributes.endpoint_pool_identity_id &&
+        (!selectedTargetVerificationName || name === selectedTargetVerificationName),
+    );
   const renewingIdentities = destinationIdentities.filter((identity) => identity.status === "renewing");
 
   useEffect(() => {
-    setValue("replace_identity_id", "");
+    setValue("source_id", "");
   }, [targetID, mode, setValue]);
 
   useEffect(() => {
-    if (mode !== "replace" || !originalID) return;
+    if (mode === "enroll" || !originalID) return;
     const original = identities.find((identity) => identity.id === originalID);
     if (!original) return;
     setValue("owner_id", original.owner_id, { shouldDirty: true });
     setValue("identity_name", original.name, { shouldDirty: true });
-  }, [identities, mode, originalID, setValue]);
+    if (mode === "pool") {
+      const attrs = original.attributes;
+      setValue("issuer_key", `${attrs?.issuing_authority_source}:${attrs?.issuing_authority_id}`);
+      setValue("profile_name", String(attrs?.profile_name ?? ""));
+      const algorithm = schema.shape.subject_key_algorithm.safeParse(attrs?.subject_key_algorithm ?? "");
+      setValue("subject_key_algorithm", algorithm.success ? algorithm.data : "");
+    }
+  }, [identities, mode, originalID, setValue, schema]);
 
   useEffect(() => {
     if (!selectedTargetVerificationName) return;
@@ -211,7 +250,7 @@ export function EndpointBindingWorkflow({
   async function advance() {
     setActionError(null);
     if (step === 0) {
-      if (await trigger(["target_id", "owner_id", "identity_name", "reason", "mode", "replace_identity_id"])) setStep(1);
+      if (await trigger(["target_id", "owner_id", "identity_name", "reason", "mode", "source_id"])) setStep(1);
       return;
     }
     if (!(await trigger(["issuer_key", "profile_name", "subject_key_algorithm"]))) return;
@@ -221,14 +260,7 @@ export function EndpointBindingWorkflow({
     setBusy("preview");
     try {
       const reviewed = await api.previewEndpointBinding({
-        ...(values.mode === "replace" ? { replace_identity_id: values.replace_identity_id } : {}),
-        owner_id: values.owner_id.trim(),
-        identity_name: values.identity_name.trim(),
-        target_id: values.target_id,
-        reason: values.reason.trim(),
-        issuer,
-        ...(values.profile_name ? { profile_name: values.profile_name.trim() } : {}),
-        ...(values.subject_key_algorithm ? { subject_key_algorithm: values.subject_key_algorithm } : {}),
+        ...bindingPlan(values, issuer),
       });
       const effectFree = reviewed.effect_free && reviewed.preview_writes.length === 0 && reviewed.preview_external_effects.length === 0;
       // A210: a contained listener's replacement waits for the host's recovery check.
@@ -243,8 +275,22 @@ export function EndpointBindingWorkflow({
       if (values.subject_key_algorithm && reviewed.subject_key_algorithm !== values.subject_key_algorithm) {
         throw new Error(t("connectors.binding.subjectAlgorithmNotReviewed"));
       }
-      if (values.mode === "replace" && reviewed.replaced_identity?.id !== values.replace_identity_id) {
+      if (values.mode === "replace" && reviewed.replaced_identity?.id !== values.source_id) {
         throw new Error(t("connectors.binding.replacementPreviewMissing"));
+      }
+      if (
+        values.mode === "pool" &&
+        (reviewed.pool_identity_id !== values.source_id ||
+          reviewed.existing_identity ||
+          reviewed.replaced_identity ||
+          reviewed.custody.key_origin !== "host_agent" ||
+          reviewed.custody.private_key_enters_control_plane ||
+          reviewed.owner_id !== values.owner_id ||
+          reviewed.identity_name !== values.identity_name.trim() ||
+          reviewed.target.id !== values.target_id ||
+          encodeIssuer(reviewed.issuer) !== values.issuer_key)
+      ) {
+        throw new Error(t("connectors.binding.poolPreviewMissing"));
       }
       setRequestKey(newIdempotencyKey());
       setAttempted(false);
@@ -269,14 +315,7 @@ export function EndpointBindingWorkflow({
     try {
       const binding = await api.createEndpointBinding(
         {
-          ...(values.mode === "replace" ? { replace_identity_id: values.replace_identity_id } : {}),
-          owner_id: values.owner_id.trim(),
-          identity_name: values.identity_name.trim(),
-          target_id: values.target_id,
-          reason: values.reason.trim(),
-          issuer,
-          ...(values.profile_name ? { profile_name: values.profile_name.trim() } : {}),
-          ...(values.subject_key_algorithm ? { subject_key_algorithm: values.subject_key_algorithm } : {}),
+          ...bindingPlan(values, issuer),
           preview_fingerprint: preview.request_fingerprint,
         },
         requestKey,
@@ -339,6 +378,7 @@ export function EndpointBindingWorkflow({
               {(field) => (
                 <Select {...field} {...register("mode")}>
                   <option value="enroll">{t("connectors.binding.enrollAction")}</option>
+                  <option value="pool">{t("connectors.binding.poolAction")}</option>
                   <option value="replace">{t("connectors.binding.replaceAction")}</option>
                 </Select>
               )}
@@ -357,19 +397,20 @@ export function EndpointBindingWorkflow({
                 </Select>
               )}
             </Field>
-            {mode === "replace" ? (
+            {mode !== "enroll" ? (
               <Field
-                label={t("connectors.binding.original")}
-                description={t("connectors.binding.originalHelp")}
-                error={errors.replace_identity_id?.message}
+                label={t(mode === "pool" ? "connectors.binding.firstServer" : "connectors.binding.original")}
+                description={t(mode === "pool" ? "connectors.binding.poolHelp" : "connectors.binding.originalHelp")}
+                error={errors.source_id?.message}
                 required
               >
                 {(field) => (
-                  <Select {...field} {...register("replace_identity_id")}>
-                    <option value="">{t("connectors.binding.selectOriginal")}</option>
-                    {replacementCandidates.map((identity) => (
+                  <Select {...field} {...register("source_id")}>
+                    <option value="">{t(mode === "pool" ? "connectors.binding.selectFirst" : "connectors.binding.selectOriginal")}</option>
+                    {(mode === "pool" ? poolSources : replacementCandidates).map((identity) => (
                       <option key={identity.id} value={identity.id}>
-                        {identity.name} — {identity.id}
+                        {identity.name} — {mode === "pool" && identity.attributes?.target ? String(identity.attributes.target) + " — " : ""}
+                        {identity.id}
                       </option>
                     ))}
                   </Select>
@@ -565,6 +606,7 @@ export function EndpointBindingWorkflow({
             {preview.recovery_readiness ? (
               <EndpointRecoveryReadinessPanel readiness={preview.recovery_readiness} targetId={targetID} identityId={originalID} />
             ) : null}
+            {preview.pool_identity_id ? <Fact label={t("connectors.binding.firstServer")} value={preview.pool_identity_id} /> : null}
             {preview.replaced_identity ? (
               <Fact label={t("connectors.binding.original")} value={`${preview.replaced_identity.name} — ${preview.replaced_identity.id}`} />
             ) : null}
@@ -592,6 +634,38 @@ export function EndpointBindingWorkflow({
                   <Link className="font-medium text-primary underline" to={`/identities?identity=${encodeURIComponent(completed.identity.id)}`}>
                     {t("connectors.binding.reviewNewIdentity")}
                   </Link>
+                  {preview.custody.key_origin === "host_agent" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={!!busy}
+                      onClick={() =>
+                        void (async () => {
+                          try {
+                            const source = await api.getIdentity(preview.pool_identity_id ?? completed.identity.id);
+                            if (!["issued", "deployed"].includes(source.status)) {
+                              setActionError(t("connectors.binding.firstServerPending"));
+                              return;
+                            }
+                            setLatestPoolSource(source);
+                          } catch (error) {
+                            setActionError(error instanceof Error ? error.message : String(error));
+                            return;
+                          }
+                          reset();
+                          setValue("mode", "pool");
+                          setAttempted(false);
+                          setCompleted(null);
+                          setPreview(null);
+                          setRequestKey(null);
+                          setActionError(null);
+                          setStep(0);
+                        })()
+                      }
+                    >
+                      {t("connectors.binding.addServer")}
+                    </Button>
+                  )}
                   {completed.replaced_identity_id ? (
                     <Link className="font-medium text-primary underline" to={`/identities?identity=${encodeURIComponent(completed.replaced_identity_id)}`}>
                       {t("connectors.binding.reviewOriginalIdentity")}

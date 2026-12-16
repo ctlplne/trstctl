@@ -170,11 +170,15 @@ func (o *Orchestrator) validateEndpointReplacementIssuanceTx(ctx context.Context
 	// Other identity attributes may contain objects; decode only this contract.
 	var binding struct {
 		OriginalID string `json:"endpoint_replaces_identity_id"`
+		PoolID     string `json:"endpoint_pool_identity_id"`
 		Version    string `json:"endpoint_original_version"`
 		Snapshot   string `json:"endpoint_original_sha256"`
 	}
 	if err := json.Unmarshal(identity.Attributes, &binding); err != nil {
 		return err
+	}
+	if binding.PoolID != "" {
+		return o.validatePoolIssuanceTx(ctx, tx, tenantID, identity)
 	}
 	if binding.OriginalID == "" {
 		return nil

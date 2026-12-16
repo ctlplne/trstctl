@@ -5290,6 +5290,7 @@ export interface EndpointBindingPlanRequest {
   identity_name: string;
   issuer: EndpointIssuer;
   owner_id: string;
+  pool_identity_id?: string;
   profile_name?: string;
   reason?: string;
   replace_identity_id?: string;
@@ -5310,6 +5311,7 @@ export interface EndpointBindingPreview {
   issuance: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number };
   issuer: EndpointIssuer;
   owner_id: string;
+  pool_identity_id?: string;
   preview_external_effects: string[];
   preview_writes: string[];
   queued_lifecycle_intents: string[];
@@ -5328,6 +5330,7 @@ export interface EndpointBindingRequest {
   identity_name: string;
   issuer: EndpointIssuer;
   owner_id: string;
+  pool_identity_id?: string;
   preview_fingerprint: string;
   profile_name?: string;
   reason?: string;

@@ -28116,6 +28116,11 @@
             "format": "uuid",
             "type": "string"
           },
+          "pool_identity_id": {
+            "description": "First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id.",
+            "format": "uuid",
+            "type": "string"
+          },
           "profile_name": {
             "description": "Optional active certificate profile name in this tenant. Omit to keep an existing identity's policy or use the configured default for a new identity. An explicit choice is retained on a new or replacement identity; it cannot override a reused identity's policy. Preview binds the exact revision and approval requirement.",
             "type": "string"
@@ -28216,6 +28221,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "pool_identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
           "preview_external_effects": {
             "items": {
               "type": "string"
@@ -28305,6 +28314,11 @@
             "$ref": "#/components/schemas/EndpointIssuer"
           },
           "owner_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "pool_identity_id": {
+            "description": "First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id.",
             "format": "uuid",
             "type": "string"
           },

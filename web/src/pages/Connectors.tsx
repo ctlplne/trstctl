@@ -12,7 +12,6 @@ import { useToast } from "@/components/ToastProvider";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
-import { formatDateTime } from "@/i18n/format";
 import {
   api,
   type ConnectorCatalogItem,
@@ -72,7 +71,7 @@ function executorMessageKey(executor?: string): string | null {
 
 export function Connectors() {
   const deployAttempt = useRef<{ body: string; key: string } | null>(null);
-  const { locale, timeZone, t } = useTranslation();
+  const { formatDateTime, timeZone, t } = useTranslation();
   const [catalog, setCatalog] = useState<ConnectorCatalogItem[] | null>(null);
   const [relayPlugins, setRelayPlugins] = useState<RelayPluginRuntime[] | null>(null);
   const [relayPluginsCursor, setRelayPluginsCursor] = useState<string | undefined>(undefined);
@@ -596,7 +595,7 @@ export function Connectors() {
               {verifiedTargetCount > 0 && (
                 <p>
                   {t("connectors.design.recordedCheckBoundary", {
-                    checked: oldestMatchTime === null ? t("connectors.design.unknownCheckTime") : formatDateTime(oldestMatchTime, { locale, timeZone }),
+                    checked: oldestMatchTime === null ? t("connectors.design.unknownCheckTime") : formatDateTime(oldestMatchTime),
                   })}
                 </p>
               )}
@@ -1420,28 +1419,28 @@ export function Connectors() {
                         recently", and it reads as one. */}
                             <td>
                               {row.last_good_at ? (
-                                formatDateTime(row.last_good_at, { locale, timeZone })
+                                formatDateTime(row.last_good_at)
                               ) : (
                                 <span className="font-medium text-destructive">{translateNow("source.never.verified.d2ver00017")}</span>
                               )}
                             </td>
-                            <td className="text-muted-foreground">{row.last_checked_at ? formatDateTime(row.last_checked_at, { locale, timeZone }) : "-"}</td>
+                            <td className="text-muted-foreground">{row.last_checked_at ? formatDateTime(row.last_checked_at) : "-"}</td>
                             {/* X3-L1: a replaced endpoint waits for real clients
                         on the wire, not only for the probe. */}
                             <td>
                               {row.traffic === "observed" && row.traffic_observed_at ? (
                                 <span className="text-status-success">
-                                  {translateNow("source.wire.observed.x3l100003", { value1: formatDateTime(row.traffic_observed_at, { locale, timeZone }) })}
+                                  {translateNow("source.wire.observed.x3l100003", { value1: formatDateTime(row.traffic_observed_at) })}
                                 </span>
                               ) : row.traffic === "unobserved" && row.traffic_unobserved_since ? (
                                 <span className="font-medium text-status-warning">
                                   {translateNow("source.wire.unobserved.x3l100004", {
-                                    value1: formatDateTime(row.traffic_unobserved_since, { locale, timeZone }),
+                                    value1: formatDateTime(row.traffic_unobserved_since),
                                   })}
                                 </span>
                               ) : row.traffic === "awaiting" && row.replaced_at ? (
                                 <span className="text-muted-foreground">
-                                  {translateNow("source.wire.awaiting.x3l100002", { value1: formatDateTime(row.replaced_at, { locale, timeZone }) })}
+                                  {translateNow("source.wire.awaiting.x3l100002", { value1: formatDateTime(row.replaced_at) })}
                                 </span>
                               ) : (
                                 <span className="text-muted-foreground">{translateNow("source.wire.none.x3l100005")}</span>
@@ -1459,6 +1458,7 @@ export function Connectors() {
                 <h2 id="delivery-receipts-heading" className="text-title font-semibold">
                   {translateNow("source.recent.delivery.receipts.a9cb8f42a9")}
                 </h2>
+                <p className="mt-1 text-caption text-muted-foreground">{t("connectors.receipt.zone", { zone: timeZone })}</p>
               </div>
               {deliveries.length === 0 ? (
                 <EmptyState title={translateNow("source.no.connector.delivery.receipts.b8aaf68b4d")}>
@@ -1773,7 +1773,7 @@ export function Connectors() {
               {translateNow("source.delivery.receipt.value1.0b61c0292f", { value1: deliveryDetail.id })}
             </h2>
             <p id="delivery-detail-description" className="mt-1 text-sm text-muted-foreground">
-              {t("parity.fullConnectorDeliveryReceiptEvidenceIncluding_080df5")}
+              {t("parity.fullConnectorDeliveryReceiptEvidenceIncluding_080df5")} {t("connectors.receipt.zone", { zone: timeZone })}
             </p>
           </header>
           {failedHostCheck(deliveryDetail) && (
@@ -1938,13 +1938,23 @@ function DeliveryBadge({ receipt }: { receipt: ConnectorDelivery }) {
 }
 
 function ConnectorDeliveryReceiptTable({ receipts, onDetails }: { receipts: ConnectorDelivery[]; onDetails: (receipt: ConnectorDelivery) => void }) {
-  const { t } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   const columns = useMemo<DataGridColumn<ConnectorDelivery>[]>(
     () => [
       {
         id: "status",
         header: t("source.status.920e413c7d"),
         cell: (receipt) => <DeliveryBadge receipt={receipt} />,
+      },
+      { id: "target", header: t("source.target.978354db0c"), cell: (receipt) => receipt.target },
+      {
+        id: "actions",
+        header: t("source.actions.ff8059dc67"),
+        cell: (receipt) => (
+          <Button type="button" size="sm" variant="outline" onClick={() => onDetails(receipt)}>
+            {t("parity.details_dc3dec")}
+          </Button>
+        ),
       },
       {
         id: "updated",
@@ -1961,7 +1971,6 @@ function ConnectorDeliveryReceiptTable({ receipts, onDetails }: { receipts: Conn
       },
       { id: "connector", header: t("source.connector.8f0d706fff"), cell: (receipt) => receipt.connector },
       { id: "destination", header: t("source.destination.293d404a50"), cell: (receipt) => <Num>{receipt.destination}</Num> },
-      { id: "target", header: t("source.target.978354db0c"), cell: (receipt) => receipt.target },
       { id: "attempts", header: t("source.attempts.06e70139fc"), cell: (receipt) => <Num>{receipt.attempts}</Num> },
       {
         id: "fingerprint",
@@ -1970,17 +1979,8 @@ function ConnectorDeliveryReceiptTable({ receipts, onDetails }: { receipts: Conn
       },
       { id: "reason", header: t("source.reason.f81ab834de"), cell: (receipt) => receipt.reason || receipt.detail || "-" },
       { id: "rollback", header: t("source.rollback.c591f55749"), cell: (receipt) => receipt.rollback_ref || "-" },
-      {
-        id: "actions",
-        header: t("source.actions.ff8059dc67"),
-        cell: (receipt) => (
-          <Button type="button" size="sm" variant="outline" onClick={() => onDetails(receipt)}>
-            {t("parity.details_dc3dec")}
-          </Button>
-        ),
-      },
     ],
-    [onDetails, t],
+    [formatDateTime, onDetails, t],
   );
   return (
     <DataGrid

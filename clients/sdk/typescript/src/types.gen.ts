@@ -20670,6 +20670,11 @@ export interface components {
             issuer: components["schemas"]["EndpointIssuer"];
             /** Format: uuid */
             owner_id: string;
+            /**
+             * Format: uuid
+             * @description First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id.
+             */
+            pool_identity_id?: string;
             /** @description Optional active certificate profile name in this tenant. Omit to keep an existing identity's policy or use the configured default for a new identity. An explicit choice is retained on a new or replacement identity; it cannot override a reused identity's policy. Preview binds the exact revision and approval requirement. */
             profile_name?: string;
             reason?: string;
@@ -20705,6 +20710,8 @@ export interface components {
             issuer: components["schemas"]["EndpointIssuer"];
             /** Format: uuid */
             owner_id: string;
+            /** Format: uuid */
+            pool_identity_id?: string;
             preview_external_effects: string[];
             preview_writes: string[];
             queued_lifecycle_intents: string[];
@@ -20727,6 +20734,11 @@ export interface components {
             issuer: components["schemas"]["EndpointIssuer"];
             /** Format: uuid */
             owner_id: string;
+            /**
+             * Format: uuid
+             * @description First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id.
+             */
+            pool_identity_id?: string;
             preview_fingerprint: string;
             /** @description The same optional certificate profile name used for preview. Changing the choice or active revision requires a fresh preview and request key. */
             profile_name?: string;

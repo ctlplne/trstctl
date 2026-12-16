@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { IntlProvider } from "@/i18n/I18nProvider";
 import { Connectors } from "@/pages/Connectors";
 import { AppQueryProvider } from "@/lib/query";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -43,12 +44,18 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: apiMock };
 });
 
-function renderConnectors() {
+function renderConnectors(timeZone?: string) {
   return render(
     <MemoryRouter>
       <ToastProvider>
         <AppQueryProvider>
-          <Connectors />
+          {timeZone ? (
+            <IntlProvider initialLocale="en-US" initialTimeZone={timeZone}>
+              <Connectors />
+            </IntlProvider>
+          ) : (
+            <Connectors />
+          )}
         </AppQueryProvider>
       </ToastProvider>
     </MemoryRouter>,
@@ -440,6 +447,71 @@ describe("connector deployment disclosure surface", () => {
     expect(screen.getByText("2 of 3 targets generate keys on the host or appliance that uses them (66%).")).toBeInTheDocument();
   });
 
+  it("adds a host only after reviewing the same pool, issuer and separately generated key", async () => {
+    const user = userEvent.setup();
+    const original = {
+      id: "orders-source",
+      kind: "x509_certificate",
+      name: "payments.example.test",
+      owner_id: "owner-1",
+      status: "deployed",
+      attributes: {
+        deployment_target_id: "first-destination",
+        target: "first server",
+        issuing_authority_source: "external",
+        issuing_authority_id: "corporate-digicert",
+        profile_name: "payments-tls",
+      },
+    };
+    apiMock.identities.mockResolvedValue([original]);
+    const base = await apiMock.previewEndpointBinding.getMockImplementation()?.();
+    apiMock.previewEndpointBinding
+      .mockResolvedValueOnce({ ...base, pool_identity_id: "another" })
+      .mockResolvedValueOnce({ ...base, pool_identity_id: original.id });
+    renderConnectors();
+    await user.click(await screen.findByText("Destinations and safe actions", { exact: true }));
+    await user.selectOptions(await screen.findByLabelText("Certificate action"), "pool");
+    await user.selectOptions(screen.getByLabelText("Destination"), "target-1");
+    await user.selectOptions(await screen.findByLabelText("First server"), original.id);
+    apiMock.getIdentity.mockImplementation(async (id: string) =>
+      id === original.id
+        ? original
+        : {
+            ...original,
+            id: "identity-bound",
+            attributes: { ...original.attributes, deployment_target_id: "target-1", endpoint_pool_identity_id: original.id },
+          },
+    );
+    await user.type(screen.getByLabelText("Enrollment reason"), "add the payment server");
+    await user.click(screen.getByRole("button", { name: "Choose CA" }));
+    expect(await screen.findByLabelText("Issuing CA")).toHaveValue("external:corporate-digicert");
+    expect(screen.getByLabelText("Certificate profile")).toHaveValue("payments-tls");
+    await user.click(screen.getByRole("button", { name: "Build safe preview" }));
+    await screen.findByText(/preview did not confirm the selected pool/i);
+    expect(apiMock.createEndpointBinding).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Build safe preview" }));
+    await user.click(await screen.findByRole("button", { name: "Authorize issuance and deployment" }));
+    const submitted = apiMock.createEndpointBinding.mock.calls[0][0];
+    expect(submitted).toMatchObject({
+      pool_identity_id: original.id,
+      owner_id: "owner-1",
+      profile_name: "payments-tls",
+      issuer: { source: "external", id: "corporate-digicert" },
+      target_id: "target-1",
+      identity_name: original.name,
+      preview_fingerprint: base.request_fingerprint,
+    });
+    expect(submitted).not.toHaveProperty("replace_identity_id");
+    expect(apiMock.previewEndpointBinding.mock.calls[1][0]).toEqual({ ...submitted, preview_fingerprint: undefined });
+    await user.click(await screen.findByRole("button", { name: "Add another server" }));
+    expect(await screen.findByLabelText("Certificate action")).toHaveValue("pool");
+    expect(screen.getByLabelText("Destination")).toHaveValue("");
+    expect(screen.getByLabelText("Enrollment reason")).toHaveValue("");
+    expect(screen.getByLabelText("First server")).toHaveValue("");
+    expect(within(screen.getByLabelText("First server")).queryByRole("option", { name: /identity-bound/ })).not.toBeInTheDocument();
+    expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(1);
+  });
+
   it("shows receipt activity timestamps beside each delivery", async () => {
     const user = userEvent.setup();
     renderConnectors();
@@ -451,6 +523,28 @@ describe("connector deployment disclosure surface", () => {
     expect(time).toHaveAttribute("dateTime", "2026-06-20T00:00:00Z");
     expect(time).not.toHaveTextContent(/^$/);
     expect(within(table).getByRole("button", { name: "Details" })).toBeInTheDocument();
+  });
+
+  it("keeps listener checks, delivery rows and details on the same local date across UTC midnight", async () => {
+    const user = userEvent.setup();
+    renderConnectors("America/New_York");
+    await user.click(await screen.findByText("Health, retries, and rollback", { exact: true }));
+    const table = await screen.findByRole("table", { name: "Loaded connector delivery receipts" });
+    expect(await screen.findByText("Jun 19, 2026, 8:01 PM")).toBeInTheDocument();
+    const time = table.querySelector("tbody time");
+    expect(time).toHaveAttribute("dateTime", "2026-06-20T00:00:00Z");
+    expect(time).toHaveTextContent("Jun 19, 2026, 8:00 PM");
+    const details = within(table).getByRole("button", { name: "Details" });
+    expect(
+      within(table)
+        .getAllByRole("cell")
+        .slice(0, 3)
+        .some((cell) => cell.contains(details)),
+    ).toBe(true);
+    await user.click(details);
+    const dialog = await screen.findByRole("dialog", { name: "Delivery receipt receipt-1" });
+    expect(within(dialog).getAllByText("Jun 19, 2026, 8:00 PM")).toHaveLength(2);
+    expect(within(dialog).getByText(/America\/New_York/)).toBeVisible();
   });
 
   it("opens receipt evidence at its heading and keeps keyboard focus in the dialog", async () => {

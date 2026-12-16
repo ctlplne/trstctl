@@ -532,7 +532,7 @@ func validateIdentityRequest(req identityRequest) error {
 		}
 		// C0368: replacement lineage is written only by the reviewed endpoint
 		// replacement flow, never by a caller-supplied attribute.
-		for _, reserved := range []string{"endpoint_replaces_identity_id", "endpoint_original_version", "endpoint_original_sha256", "endpoint_preview_sha256"} {
+		for _, reserved := range []string{"endpoint_replaces_identity_id", "endpoint_original_version", "endpoint_original_sha256", "endpoint_preview_sha256", "endpoint_pool_identity_id", "endpoint_pool_sha256", "endpoint_pool_target_revision"} {
 			if _, supplied := attributes[reserved]; supplied {
 				return errStatus(http.StatusUnprocessableEntity, reserved+" is reserved for the reviewed endpoint replacement flow")
 			}

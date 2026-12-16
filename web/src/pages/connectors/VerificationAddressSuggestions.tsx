@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type DeploymentTarget } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
@@ -11,7 +10,7 @@ import { useApiQuery } from "@/lib/query";
 // offered as its verification address. Nothing changes until the operator
 // confirms one; any other address is set by editing the target.
 export function VerificationAddressSuggestions({ target }: { target: DeploymentTarget }) {
-  const { t } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   const suggestions = useApiQuery(["verification-suggestions", target.id], () => api.verificationSuggestions(target.id), { retry: false });
   const [choice, setChoice] = useState<string | null>(null);
   const [serverName, setServerName] = useState("");

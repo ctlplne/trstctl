@@ -3842,6 +3842,7 @@ func componentSchemas() map[string]*Schema {
 		"availability": str(),
 	}, "source", "id")
 	endpointBindingPlanReq := object(map[string]*Schema{
+		"pool_identity_id":      {Type: "string", Format: "uuid", Description: "First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id."},
 		"subject_key_algorithm": {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
 		"profile_name":          {Type: "string", Description: "Optional active certificate profile name in this tenant. Omit to keep an existing identity's policy or use the configured default for a new identity. An explicit choice is retained on a new or replacement identity; it cannot override a reused identity's policy. Preview binds the exact revision and approval requirement."},
 		"owner_id":              uuid(),
@@ -3853,6 +3854,7 @@ func componentSchemas() map[string]*Schema {
 		"reason":                str(),
 	}, "owner_id", "identity_name", "issuer")
 	endpointBindingReq := object(map[string]*Schema{
+		"pool_identity_id":      {Type: "string", Format: "uuid", Description: "First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id."},
 		"subject_key_algorithm": {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
 		"profile_name":          {Type: "string", Description: "The same optional certificate profile name used for preview. Changing the choice or active revision requires a fresh preview and request key."},
 		"owner_id":              uuid(),
@@ -3872,6 +3874,7 @@ func componentSchemas() map[string]*Schema {
 		"key_origin": str(), "private_key_enters_control_plane": {Type: "boolean"}, "detail": str(),
 	}, "key_origin", "private_key_enters_control_plane", "detail")
 	endpointBindingPreview := object(map[string]*Schema{
+		"pool_identity_id":      uuid(),
 		"subject_key_algorithm": {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
 		"issuance": object(map[string]*Schema{
 			"profile_name": str(), "profile_id": uuid(), "profile_version": {Type: "integer"}, "profile_spec_digest": str(),

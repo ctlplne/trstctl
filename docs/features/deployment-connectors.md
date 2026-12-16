@@ -248,6 +248,16 @@ testing, deploying, and rolling back remain separate reviewed actions.
 Endpoint enrollment preview checks the DNS name, API enrollment protocol, and
 effective validity against the exact certificate-profile revision shown in the
 review. A mismatch is refused before an identity is created or issuance is queued.
+For an application served by several hosts, enroll the first host in
+**Destinations and safe actions**, then choose **Add another server**. Select a
+different enabled destination and the **First server** identity. Each additional
+server must have its own enrolled host agent, certificate and private key.
+The preview pins the first identity, DNS name, owner, CA, certificate profile,
+key algorithm and both destination revisions. It refuses a changed or occupied
+destination. After approval, watch each host's delivery receipt and read the
+certificate from each live listener. A failed host can be retried from its own
+receipt without rotating a healthy sibling. Start another server from the
+completed enrollment review, which opens a fresh plan and authorization.
 For a new or replacement identity, choose a matching **Certificate profile** in
 the CA step. Open profiles in another tab to create or review one, then refresh
 the choices without losing the endpoint inputs. A reused identity keeps its

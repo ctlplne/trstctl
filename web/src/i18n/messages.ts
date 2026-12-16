@@ -26260,6 +26260,22 @@ export const messages = {
   "connectors.binding.previewing": { defaultMessage: "Building preview…", description: "Endpoint lifecycle preview busy label." },
   "connectors.binding.action": { defaultMessage: "Certificate action", description: "Explicit certificate replacement workflow: action." },
   "connectors.binding.enrollAction": { defaultMessage: "Enroll an endpoint", description: "Explicit certificate replacement workflow: enrollAction." },
+  "connectors.binding.poolAction": { defaultMessage: "Add a server to a pool", description: "Enroll another server for the same application." },
+  "connectors.binding.firstServer": { defaultMessage: "First server", description: "Enroll another server for the same application." },
+  "connectors.binding.selectFirst": { defaultMessage: "Select the first server", description: "Enroll another server for the same application." },
+  "connectors.binding.poolHelp": {
+    defaultMessage: "Choose the server enrolled first for this DNS name. Use the same owner, CA and profile. Each server keeps its own key and certificate.",
+    description: "Enroll another server for the same application.",
+  },
+  "connectors.binding.poolPreviewMissing": {
+    defaultMessage: "The preview did not confirm the selected pool and a separate host key. Check the first server and destination again.",
+    description: "Enroll another server for the same application.",
+  },
+  "connectors.binding.addServer": { defaultMessage: "Add another server", description: "Enroll another server for the same application." },
+  "connectors.binding.firstServerPending": {
+    defaultMessage: "Wait for the first server's certificate to finish issuing, then try again.",
+    description: "A first pool member must have a certificate before another host can enroll.",
+  },
   "connectors.binding.replaceAction": {
     defaultMessage: "Replace a managed certificate",
     description: "Explicit certificate replacement workflow: replaceAction.",
@@ -26516,6 +26532,10 @@ export const messages = {
     defaultMessage:
       "Deploy can issue and deliver only a requested identity. For an issued or renewing identity, wait for its bound delivery or start a fresh renewal or replacement; no new work was queued here.",
     description: "Explain why a non-requested identity cannot be sent as a new credential-bearing deployment.",
+  },
+  "connectors.receipt.zone": {
+    defaultMessage: "Times shown in {zone}",
+    description: "Time zone shared by the listener checks, delivery history and receipt details.",
   },
   "connectors.retry.title": {
     defaultMessage: "Listener verification failed",

@@ -32,6 +32,11 @@ type endpointEnrollmentSnapshot struct {
 	IdentityID string
 	TargetID   string
 	Replaced   store.Identity
+	PoolDigest string `json:",omitempty"`
+}
+
+func (req endpointBindingRequest) poolMember(revision string) orchestrator.EndpointPoolMember {
+	return orchestrator.EndpointPoolMember{SourceID: req.PoolIdentityID, Name: req.IdentityName, TargetID: req.TargetID, Revision: revision, OwnerID: req.OwnerID, IssuerSource: req.Issuer.Source, IssuerID: req.Issuer.ID, Profile: req.ProfileName, Algorithm: req.SubjectKeyAlgorithm}
 }
 
 type endpointEnrollmentPrepared struct {
@@ -194,7 +199,7 @@ func (a *API) endpointEnrollmentSnapshot(ctx context.Context, tenantID, keyDiges
 		if err := recoveryNotReadyError(preview.RecoveryReadiness); err != nil {
 			return nil, err
 		}
-		snapshot := endpointEnrollmentSnapshot{Preview: preview, IdentityID: googleuuid.NewString(), TargetID: req.TargetID, Replaced: preview.replacementSource}
+		snapshot := endpointEnrollmentSnapshot{Preview: preview, IdentityID: googleuuid.NewString(), TargetID: req.TargetID, Replaced: preview.replacementSource, PoolDigest: preview.poolDigest}
 		if preview.ExistingIdentity != nil {
 			snapshot.IdentityID = preview.ExistingIdentity.ID
 		}
@@ -279,7 +284,12 @@ func (a *API) prepareEndpointEnrollment(ctx context.Context, tenantID, keyDigest
 		issuer := store.IdentityEndpointIssuer{OwnerID: req.OwnerID, Source: snapshot.Preview.Issuer.Source,
 			ID: snapshot.Preview.Issuer.ID, Name: snapshot.Preview.Issuer.Name, PreviewFingerprint: snapshot.Preview.RequestFingerprint, SubjectKeyAlgorithm: snapshot.Preview.SubjectKeyAlgorithm}
 		var identity store.Identity
-		if snapshot.Preview.ReplacedIdentity != nil {
+		if req.PoolIdentityID != "" {
+			if snapshot.Preview.PoolIdentityID != req.PoolIdentityID {
+				return nil, errStatus(http.StatusConflict, "the reviewed server changed. Preview again")
+			}
+			identity, err = a.orch.EnsureEndpointPoolMember(ctx, tenantID, req.poolMember(snapshot.Preview.Target.Revision), snapshot.PoolDigest, target, issuer)
+		} else if snapshot.Preview.ReplacedIdentity != nil {
 			identity, err = a.orch.EnsureEndpointReplacementWithProfile(ctx, tenantID, snapshot.Replaced, snapshot.Preview.ReplacedIdentityVersion, target, issuer, req.ProfileName)
 		} else {
 			attrs := map[string]string{"issuing_authority_source": issuer.Source,

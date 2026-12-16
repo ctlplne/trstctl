@@ -213,6 +213,7 @@ type identityConnectorTargetRequest struct {
 }
 
 type endpointBindingRequest struct {
+	PoolIdentityID      string                   `json:"pool_identity_id,omitempty"`
 	SubjectKeyAlgorithm string                   `json:"subject_key_algorithm,omitempty"`
 	OwnerID             string                   `json:"owner_id"`
 	ReplaceIdentityID   string                   `json:"replace_identity_id,omitempty"`
@@ -274,6 +275,8 @@ type endpointBindingCustody struct {
 }
 
 type endpointBindingPreviewResponse struct {
+	PoolIdentityID          string `json:"pool_identity_id,omitempty"`
+	poolDigest              string
 	SubjectKeyAlgorithm     string                                  `json:"subject_key_algorithm,omitempty"`
 	ExistingIdentityVersion uint64                                  `json:"existing_identity_version,omitempty"`
 	Issuance                *store.OperationApprovalIssuanceBinding `json:"issuance"`
@@ -1267,7 +1270,18 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	var replacedVersion uint64
 	identityChange := "Create one X.509 identity for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
 	recoveryStep := "Use the connector delivery receipt and predecessor fingerprint for supported rollback."
-	if req.ReplaceIdentityID != "" {
+	var poolDigest string
+	if req.PoolIdentityID != "" {
+		poolDigest, err = a.orch.ReviewEndpointPoolMember(ctx, tenantID, req.poolMember(target.Revision))
+		if errors.Is(err, store.ErrIdentityEnrollmentConflict) {
+			return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
+		}
+		if err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
+		identityChange = "Add " + target.Name + " as a separate server for " + req.IdentityName + " under " + strings.TrimSpace(owner.Name) + ". Keep the original server (" + req.PoolIdentityID + ") unchanged. The new host generates its own key and requests a separate certificate."
+		recoveryStep = "If verification fails, repair only this listener and retry its delivery from the failed receipt."
+	} else if req.ReplaceIdentityID != "" {
 		replaced, replacedVersion, err = a.store.IdentityApprovalTarget(ctx, tenantID, req.ReplaceIdentityID)
 		if err != nil {
 			return endpointBindingPreviewResponse{}, err
@@ -1330,7 +1344,8 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		ExistingIdentity        *identityResponse                       `json:"existing_identity,omitempty"`
 		ReplacedIdentity        *identityResponse                       `json:"replaced_identity,omitempty"`
 		ReplacedVersion         uint64                                  `json:"replaced_identity_version,omitempty"`
-	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion}
+		PoolDigest              string                                  `json:"pool_digest,omitempty"`
+	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion, poolDigest}
 	raw, err := json.Marshal(fingerprintInput)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
@@ -1396,15 +1411,16 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		ReplacedIdentity:        replacedResp,
 		ReplacedIdentityVersion: replacedVersion,
 		replacementSource:       replaced,
-		Capability:              "endpoint_binding",
-		Ready:                   true,
-		EffectFree:              true,
-		RequestFingerprint:      fingerprint,
-		OwnerID:                 req.OwnerID,
-		IdentityName:            req.IdentityName,
-		Issuer:                  issuer,
-		Target:                  target,
-		Custody:                 custodySummary,
+		PoolIdentityID:          req.PoolIdentityID, poolDigest: poolDigest,
+		Capability:         "endpoint_binding",
+		Ready:              true,
+		EffectFree:         true,
+		RequestFingerprint: fingerprint,
+		OwnerID:            req.OwnerID,
+		IdentityName:       req.IdentityName,
+		Issuer:             issuer,
+		Target:             target,
+		Custody:            custodySummary,
 		Changes: []string{
 			identityChange,
 			"Pin issuance and renewal to " + issuer.Name + " (" + issuer.Source + ":" + issuer.ID + ").",
@@ -1747,6 +1763,7 @@ func decodeEndpointBindingRequest(r *http.Request) (endpointBindingRequest, erro
 	}
 	req.OwnerID = strings.TrimSpace(req.OwnerID)
 	req.ReplaceIdentityID = strings.TrimSpace(req.ReplaceIdentityID)
+	req.PoolIdentityID = strings.TrimSpace(req.PoolIdentityID)
 	req.IdentityName = strings.TrimSpace(req.IdentityName)
 	req.ProfileName = strings.TrimSpace(req.ProfileName)
 	req.SubjectKeyAlgorithm = strings.TrimSpace(req.SubjectKeyAlgorithm)
@@ -1769,6 +1786,9 @@ func decodeEndpointBindingRequest(r *http.Request) (endpointBindingRequest, erro
 	}
 	if req.TargetID != "" && req.Target != nil {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "provide target_id or target, not both")
+	}
+	if req.PoolIdentityID != "" && (!validUUIDText(req.PoolIdentityID) || req.ReplaceIdentityID != "" || req.TargetID == "") {
+		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "adding a server requires pool_identity_id and a separate target_id. Choose either adding a server or replacing a certificate")
 	}
 	if req.ReplaceIdentityID != "" && req.TargetID == "" {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "replacement requires the original destination's target_id")
