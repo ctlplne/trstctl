@@ -23,7 +23,7 @@ func (a *API) retryHostDelivery(w http.ResponseWriter, r *http.Request) {
 		}
 		target, err := a.store.GetDeploymentTarget(ctx, tenantID, request.TargetID)
 		if store.IsNotFound(err) {
-			return 0, nil, errStatus(http.StatusConflict, store.ErrHostRetryChanged.Error())
+			return 0, nil, errStatusFrom(http.StatusConflict, store.ErrHostRetryChanged)
 		}
 		if err != nil {
 			return 0, nil, err
@@ -33,7 +33,7 @@ func (a *API) retryHostDelivery(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := a.orch.RetryHostDelivery(ctx, tenantID, id, request); err != nil {
 			if errors.Is(err, store.ErrHostRetryChanged) {
-				return 0, nil, errStatus(http.StatusConflict, err.Error())
+				return 0, nil, errStatusFrom(http.StatusConflict, err)
 			}
 			return 0, nil, err
 		}
