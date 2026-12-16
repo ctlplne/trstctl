@@ -1354,6 +1354,10 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 		return nil, status.Error(codes.InvalidArgument, "inventory source kind must be valid UTF-8 without NUL")
 	}
 	sourceKind := strings.TrimSpace(req.SourceKind)
+	managedKeys, err := a.managedPrivateKeyFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), req)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "match managed host keys: %v", err)
+	}
 	// X1: what an observer saw on the wire is accepted only from an agent whose
 	// certificate carries the observer role, and only as observation kinds.
 	if sourceKind == agentObserverSourceKind && !agentHasRole(info.Roles, mtls.AgentRoleObserver) {
@@ -1441,7 +1445,7 @@ findingLoop:
 			continue findingLoop
 		}
 		findingMetadata := f.Metadata
-		if kind == agentTrustStoreFindingKind || kind == agentServiceDependencyFindingKind || kind == store.SSHTrustFindingKind ||
+		if kind == agentTrustStoreFindingKind || kind == agentServiceDependencyFindingKind || kind == store.SSHTrustFindingKind || kind == "private_key" ||
 			kind == agentdiscovery.FindingKindMCPServer {
 			// The peer certificate, not client-provided metadata or a certificate
 			// path, names the observing machine (A115: the SSH fleet view names a
@@ -1460,6 +1464,13 @@ findingLoop:
 		}
 		if risk > 100 {
 			risk = 100
+		}
+		if managedKeys[f.Ref+"\x00"+f.Fingerprint] != "" && risk == 85 &&
+			findingMetadata["key_strength"] != "weak" && findingMetadata["file_mode_restricted"] == "true" {
+			// The agent's blanket 85 means "key file found", not "foreign
+			// key proven". Keep genuine weaknesses and unsafe file modes at
+			// their reported severity even when this key is managed.
+			risk = 0
 		}
 		if kind == agentTrustStoreFindingKind || kind == "x509_certificate" {
 			// Part 4: the control plane's distrust list decides, not the report.
@@ -1503,6 +1514,9 @@ findingLoop:
 			return nil, status.Error(codes.InvalidArgument, "inventory contains an oversized, invalid, or repeated finding")
 		}
 		return nil, status.Errorf(codes.Internal, "record agent inventory: %v", err)
+	}
+	if err := a.claimManagedPrivateKeyFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), run.ID, managedKeys); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "reconcile managed host keys: %v", err)
 	}
 	// X2-L5R: libraries and keystore keys are CBOM assets too. The report
 	// is recorded either way; a failed CBOM write asks the agent to send it
