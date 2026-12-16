@@ -211,7 +211,7 @@ func (s *Store) GetLifecycleAutomationOutboxSummary(ctx context.Context, tenantI
 			  FROM outbox
 			 WHERE tenant_id = $1
 			   AND destination = ANY($2::text[])`, tenantID,
-			[]string{"ca.renew", "endpoint.renew", "connector.deploy", "notification.expiry"}).Scan(
+			[]string{"ca.renew", "endpoint.renew", "connector.deploy", "notification.expiry", "notification.expiry_owner"}).Scan(
 			&summary.Pending, &summary.Processing, &summary.Failed)
 	})
 	return summary, err

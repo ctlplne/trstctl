@@ -268,6 +268,13 @@ func validateNotificationDeliveryRouting(rec NotificationDeliveryReceipt) error 
 	switch rec.RoutingSource {
 	// A channel test and a scheduled report notice (A103) each name their one
 	// channel themselves; no routing policy chose it.
+	case "named_recipient":
+		// A personal email is an operator channel. It never represents a
+		// successful send through a tenant routing policy or a group webhook.
+		if rec.Channel != "email" || (rec.Destination != "notification.approval" && rec.Destination != "notification.expiry_owner") {
+			break
+		}
+		fallthrough
 	case "", "all_channels", "channel_test", "report_schedule":
 		if rec.RoutingPolicyID == "" && rec.RoutingPolicyScope == "" && rec.RoutingPolicyDigest == "" {
 			return nil

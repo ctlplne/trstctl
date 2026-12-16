@@ -493,8 +493,11 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			}
 		}
 		if strings.HasPrefix(m.Destination, "notification.") {
-			if err := d.observeAlert(ctx, m); err != nil {
-				return err
+			// Only the team route fans out to general observers.
+			if m.Destination != notify.DestinationExpiryOwner {
+				if err := d.observeAlert(ctx, m); err != nil {
+					return err
+				}
 			}
 			slackPosted := false
 			if m.Destination == notify.DestinationApproval && d.slackApprovals != nil {
@@ -525,6 +528,10 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			}
 			if !slackPosted && notify.AllDestinationsBlockedBeforeSend(err) {
 				// Local policy says nothing about the receiver's health.
+				return orchestrator.DefiniteNoEffect(err)
+			}
+			if !slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_expiry_contact_changed" {
+				// No relay was contacted. Never rebind a pending notice to another person.
 				return orchestrator.DefiniteNoEffect(err)
 			}
 			if !slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {

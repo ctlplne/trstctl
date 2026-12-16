@@ -1103,6 +1103,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		LifecycleLeafValidity:        leafValidity,
 		OwnershipAttestationCadence:  ownershipAttestationCadence,
 		NotificationChannels:         notificationChannels,
+		CertificateOwnerNotices:      cfg.Notifications.Email.CertificateOwnerNotices,
 		NotificationTenantEgress:     cfg.Notifications.TenantPrivateEgress,
 		notificationChannelOwner:     notificationOwner,
 		CodeSigning:                  codeSigning,

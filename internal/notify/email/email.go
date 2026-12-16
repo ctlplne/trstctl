@@ -196,6 +196,13 @@ func (c *Channel) admitNamed(tenantID, deliveryID string) bool {
 // one person to that person (notify.RecipientChannel).
 func (c *Channel) AddressesRecipients() bool { return c.named }
 
+// AcceptsNamedAddress checks eligibility without consuming a delivery slot.
+// NotifyDelivery enforces the same rules again before contacting the relay.
+func (c *Channel) AcceptsNamedAddress(email string) bool {
+	address, err := namedAddress(&notify.AlertRecipient{Email: email})
+	return c.named && err == nil && c.allowedNamedDomain(address)
+}
+
 // namedAddress is a recipient's address as an SMTP envelope recipient: a bare
 // addr-spec of printable ASCII, no display name, at most 254 characters, so
 // nothing a member record carries can reach the SMTP exchange as a command.

@@ -162,6 +162,96 @@ describe("Global Alert Center", () => {
     expect(opener).toHaveFocus();
   });
 
+  it("explains why an old personal expiry notice cannot be redirected to a new owner", async () => {
+    const alert = {
+      id: "10603",
+      tenant_id: "t1",
+      destination: "notification.expiry_owner",
+      kind: "certificate.expiry",
+      subject: "edge.example.test",
+      status: "dead",
+      severity: "critical",
+      attempts: 10,
+      last_error: "notification_expiry_contact_changed",
+      created_at: "2026-09-15T01:11:31Z",
+    };
+    apiMock.notifications.mockResolvedValue({ items: [alert] });
+    apiMock.notification.mockResolvedValue({ ...alert, deliveries: [] });
+    const user = userEvent.setup();
+    renderNotifications();
+    expect(await screen.findByText("Personal expiry notice held")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review details" }));
+    const evidence = within(await screen.findByRole("dialog", { name: "Notification 10603" }));
+    expect(await evidence.findByText(/Confirm the current owner, backup/)).toHaveTextContent("cannot redirect it to a new person");
+    expect(evidence.queryByText(/After confirming delivery of the test/)).not.toBeInTheDocument();
+    expect(apiMock.requeueNotification).not.toHaveBeenCalled();
+  });
+
+  it("keeps a held personal notice visible beside the matching team delivery, even after a read", async () => {
+    const base = {
+      tenant_id: "t1",
+      certificate_id: "cert-a",
+      kind: "certificate.expiry",
+      subject: "edge.example.test",
+      severity: "critical",
+      attempts: 1,
+      owner_id: "owner-a",
+      created_at: "2026-09-15T01:11:31Z",
+    };
+    const team = { ...base, id: "11", destination: "notification.expiry", status: "sent", owner_name: "Alex" };
+    const held = {
+      ...base,
+      id: "12",
+      destination: "notification.expiry_owner",
+      detail: "You own this certificate.",
+      status: "pending",
+      last_error: "notification_expiry_contact_changed",
+      read_at: "2026-09-15T01:12:31Z",
+    };
+    apiMock.notifications.mockResolvedValue({
+      items: [{ ...team, id: "13", owner_id: "other", owner_name: "Wrong person", read_at: "2026-09-15T01:13:31Z" }, team, held],
+    });
+    const user = userEvent.setup();
+    renderNotifications();
+    expect(await screen.findByText("Personal expiry email needs attention")).toBeInTheDocument();
+    expect(screen.getByText("Held or failed deliveries · 1")).toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    const card = within(screen.getByText("Personal expiry notice held").closest("article")!);
+    expect(card.getByText("Alex")).toBeInTheDocument();
+    expect(card.getByText("Owner at scan time")).toBeInTheDocument();
+    expect(card.queryByText("Wrong person")).not.toBeInTheDocument();
+    expect(card.getByText("Email withheld before sending")).toBeInTheDocument();
+    expect(card.getByText(/Personal email text/)).toHaveTextContent("You own this certificate.");
+    await user.click(screen.getByRole("tab", { name: "Delivery failures (1)" }));
+    expect(await screen.findByText("Personal expiry notice held")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Requeue notification 12" })).not.toBeInTheDocument();
+  });
+
+  it("separates a named email receipt from human acceptance", async () => {
+    const alert = {
+      id: "10604",
+      tenant_id: "t1",
+      destination: "notification.expiry_owner",
+      kind: "certificate.expiry",
+      subject: "edge.example.test",
+      status: "sent",
+      severity: "warning",
+      attempts: 1,
+      created_at: "2026-09-15T01:11:31Z",
+    };
+    apiMock.notifications.mockResolvedValue({ items: [alert] });
+    apiMock.notification.mockResolvedValue({
+      ...alert,
+      deliveries: [{ id: "email-receipt", channel: "email", attempts: 1, delivered_at: "2026-09-15T01:11:32Z", routing_source: "named_recipient" }],
+    });
+    const user = userEvent.setup();
+    renderNotifications();
+    await user.click(await screen.findByRole("button", { name: "Review details" }));
+    const evidence = within(await screen.findByRole("dialog", { name: "Notification 10604" }));
+    expect(await evidence.findByText("Direct email to one person")).toBeInTheDocument();
+    expect(evidence.getByText(/does not prove that a person read it/)).toBeInTheDocument();
+  });
+
   it("renders alert and receipt times in the operator's selected time zone", async () => {
     const alert = {
       id: "728",

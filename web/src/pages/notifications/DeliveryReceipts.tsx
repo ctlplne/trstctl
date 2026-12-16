@@ -11,6 +11,7 @@ const routingLabels = {
   all_channels: "notifications.receipts.all_channels",
   channel_test: "notifications.receipts.channel_test",
   report_schedule: "notifications.receipts.report_schedule",
+  named_recipient: "notifications.receipts.named_recipient",
 } satisfies Record<string, MessageKey>;
 
 export function DeliveryReceipts({ deliveries }: { deliveries: Notification["deliveries"] }) {

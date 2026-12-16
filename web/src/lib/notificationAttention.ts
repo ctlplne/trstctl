@@ -1,21 +1,52 @@
 import type { Notification } from "@/lib/api";
 
+export function heldExpiry(notification: Notification): boolean {
+  return notification.last_error === "notification_expiry_contact_changed" && notification.status !== "sent";
+}
+
+export function deliveryProblem(notification: Notification): boolean {
+  return notification.status === "dead" || heldExpiry(notification);
+}
+
+// The personal command deliberately omits directory data. Use only the team
+// record from the same page, certificate and owner at the original scan.
+// Never infer the contact from a reused hostname or today's assignment.
+export function withExpiryOwner(notice: Notification, page: Notification[]): Notification {
+  if (notice.destination !== "notification.expiry_owner" || notice.owner_name || !notice.tenant_id || !notice.owner_id || !notice.certificate_id) return notice;
+  const team = page.find(
+    (row) =>
+      row.destination === "notification.expiry" &&
+      row.tenant_id === notice.tenant_id &&
+      row.certificate_id === notice.certificate_id &&
+      row.owner_id === notice.owner_id &&
+      row.serial === notice.serial &&
+      row.not_after === notice.not_after,
+  );
+  return team?.owner_name ? { ...notice, owner_name: team.owner_name } : notice;
+}
+
 export function meaningfulAttention(notifications: Notification[]): Notification[] {
   const byRisk = new Map<string, Notification>();
   for (const notification of notifications) {
     const meaningful =
-      notification.status === "dead" ||
+      deliveryProblem(notification) ||
       ((notification.severity === "critical" || notification.severity === "warning") && notification.status !== "read" && !notification.read_at);
     if (!meaningful) continue;
     // A display name cannot identify a risk: a replacement identity can reuse
     // the same hostname, and one certificate can have different kinds of alert.
     // Distinct operations remain distinct even when they refer to one leaf.
-    // Otherwise collapse repeated alerts for the same tenant, certificate and kind.
+    // Personal and team sends require independent delivery proof. Collapse
+    // repetitions within each route, never across those two destinations.
     // Without that stable identity, preserve the individual notification.
     const key = notification.operation_id
       ? JSON.stringify([notification.tenant_id, "operation", notification.operation_id])
       : notification.certificate_id
-        ? JSON.stringify([notification.tenant_id, notification.certificate_id, notification.kind || notification.destination])
+        ? JSON.stringify([
+            notification.tenant_id,
+            notification.certificate_id,
+            notification.kind || notification.destination,
+            notification.destination === "notification.expiry_owner",
+          ])
         : `notification:${notification.id}`;
     const current = byRisk.get(key);
     if (!current || priority(notification) > priority(current)) byRisk.set(key, notification);
@@ -26,7 +57,7 @@ export function meaningfulAttention(notifications: Notification[]): Notification
 }
 
 function priority(notification: Notification): number {
-  if (notification.status === "dead") return 4;
+  if (deliveryProblem(notification)) return 4;
   if (notification.severity === "critical") return 3;
   if (notification.severity === "warning") return 2;
   return 1;

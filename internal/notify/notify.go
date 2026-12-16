@@ -18,6 +18,8 @@ import "time"
 const (
 	// DestinationExpiry carries certificate-expiration alerts (F6).
 	DestinationExpiry = "notification.expiry"
+	// DestinationExpiryOwner carries one separately authorized personal notice.
+	DestinationExpiryOwner = "notification.expiry_owner"
 	// DestinationRenewalFailure carries a failed lifecycle renewal attempt.
 	DestinationRenewalFailure = "notification.renewal_failure"
 	// DestinationCTLog carries Certificate Transparency monitoring alerts

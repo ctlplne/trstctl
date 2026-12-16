@@ -446,6 +446,43 @@ the queue below it. The browser retains the same idempotency key with the
 selected file after an uncertain response, so retrying does not make a second
 decision.
 
+#### Personal expiry email
+
+The usual expiry route still warns the team. To send **one additional email**
+to a person, configure the deployment's SMTP relay, team recipients and
+[notification settings](../configuration.md). For example, replace the sample
+domain with the exact mail domain you operate and set these values on the server.
+
+```sh
+TRSTCTL_NOTIFICATIONS_EMAIL_ENABLED=true
+TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS=true
+TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS=ops.example
+TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_OWNER_NOTICES=true
+```
+
+Enabling named recipients also enables individual emergency access notices.
+Leaving the domain list empty allows any domain. Named mail shares the relay's
+per-tenant rate limit. The additional expiry setting defaults to off.
+
+1. In **Ownership**, assign a user whose email matches one active tenant member.
+   Confirm the application and environment, attest the assignment and list
+   backup members in order by account subject or email.
+2. On the next expiry scan for a newly eligible certificate, the server checks
+   the current attestation. If the owner is unavailable, the first eligible
+   backup receives the personal notice. Shared or ambiguous mailboxes do not
+   qualify. When no one qualifies, the team alert flags the missing contact.
+   An expired attestation blocks all personal delivery for that owner.
+3. In the alert center, open **Review details**. Look for separate team and
+   **Direct email to one person** receipts. The latter confirms that the relay
+   accepted the message. Contact the responder to confirm they took the incident.
+
+The worker checks the certificate and recipient again before sending. If you
+see **Personal expiry notice held**, confirm that the certificate is still
+active and call the current responder. A retry cannot redirect an old notice to
+a new contact. Changing an assignment does not replay an earlier expiry scan.
+Immediate backup selection covers an unavailable primary at scan time. There
+is no automatic handoff on silence.
+
 ### NHI policy compliance
 
 `GET /api/v1/nhi/policy/compliance` (`nhi:read`) evaluates governed non-human

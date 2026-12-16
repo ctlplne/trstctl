@@ -24833,7 +24833,7 @@ export interface components {
              * @description Selection used by this successful channel. Absent on historical receipts that did not retain routing evidence.
              * @enum {string}
              */
-            routing_source?: "explicit_policy" | "inherited_policy" | "default_policy" | "all_channels" | "channel_test" | "report_schedule";
+            routing_source?: "explicit_policy" | "inherited_policy" | "default_policy" | "all_channels" | "channel_test" | "report_schedule" | "named_recipient";
         };
         NotificationDigestPreview: {
             interval_seconds: number;

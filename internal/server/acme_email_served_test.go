@@ -31,18 +31,28 @@ import (
 
 // p15SMTPRelay is a loopback SMTP relay that keeps every message it accepts.
 type p15SMTPRelay struct {
-	addr  string
-	mails chan string
+	addr      string
+	mails     chan string
+	envelopes chan smtpCapture
+}
+
+type smtpCapture struct {
+	recipients []string
+	message    string
 }
 
 func startP15SMTPRelay(t *testing.T) *p15SMTPRelay {
+	t.Helper()
+	return startSMTPRelayCapture(t, nil)
+}
+func startSMTPRelayCapture(t *testing.T, envelopes chan smtpCapture) *p15SMTPRelay {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	r := &p15SMTPRelay{addr: ln.Addr().String(), mails: make(chan string, 8)}
+	r := &p15SMTPRelay{addr: ln.Addr().String(), mails: make(chan string, 8), envelopes: envelopes}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -60,10 +70,14 @@ func (r *p15SMTPRelay) serve(conn net.Conn) {
 	rd := bufio.NewReader(conn)
 	reply := func(line string) { _, _ = conn.Write([]byte(line + "\r\n")) }
 	reply("220 relay.p15.test ESMTP")
+	var envelope []string
 	for {
 		line, err := rd.ReadString('\n')
 		if err != nil {
 			return
+		}
+		if strings.HasPrefix(strings.ToUpper(line), "RCPT TO:") {
+			envelope = append(envelope, strings.TrimSpace(line[len("RCPT TO:"):]))
 		}
 		switch strings.ToUpper(strings.TrimSpace(line)) {
 		case "DATA":
@@ -79,7 +93,12 @@ func (r *p15SMTPRelay) serve(conn net.Conn) {
 				}
 				msg.WriteString(l)
 			}
-			r.mails <- msg.String()
+			if r.envelopes != nil {
+				r.envelopes <- smtpCapture{recipients: envelope, message: msg.String()}
+			} else {
+				r.mails <- msg.String()
+			}
+			envelope = nil
 			reply("250 queued")
 		case "QUIT":
 			reply("221 bye")

@@ -43349,7 +43349,8 @@
               "default_policy",
               "all_channels",
               "channel_test",
-              "report_schedule"
+              "report_schedule",
+              "named_recipient"
             ],
             "type": "string"
           }

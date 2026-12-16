@@ -163,3 +163,38 @@ func TestNotificationDeliveryReceiptAcceptsTheReportScheduleRoute(t *testing.T) 
 		t.Fatal("a report_schedule receipt carrying a routing policy was accepted")
 	}
 }
+
+func TestNotificationDeliveryReceiptBindsNamedEmailToPersonalRoutes(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	apply := func(r store.NotificationDeliveryReceipt) error {
+		return s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error { return s.ApplyNotificationDeliveryRecordedTx(ctx, tx, r) })
+	}
+	for _, destination := range []string{"notification.approval", "notification.expiry_owner"} {
+		rec := store.NotificationDeliveryReceipt{TenantID: tenantA, ID: "notification.delivery:" + destination,
+			Destination: destination, NotificationKeyDigest: "named-key", PayloadDigest: "named-payload", Channel: "email",
+			Attempts: 1, DeliveredAt: time.Now().UTC(), RoutingSource: "named_recipient"}
+		if err := apply(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(rec); err != nil {
+			t.Fatalf("receipt replay: %v", err)
+		}
+		got, err := s.GetNotificationDeliveryReceipt(ctx, tenantA, rec.ID)
+		if err != nil || got.RoutingSource != "named_recipient" {
+			t.Fatal("missing named email receipt")
+		}
+		for _, mutate := range []func(*store.NotificationDeliveryReceipt){
+			func(r *store.NotificationDeliveryReceipt) { r.Channel = "webhook" },
+			func(r *store.NotificationDeliveryReceipt) { r.Destination = "notification.expiry" },
+			func(r *store.NotificationDeliveryReceipt) { r.RoutingPolicyID = "team-policy" },
+		} {
+			bad := rec
+			bad.ID += ".invalid"
+			mutate(&bad)
+			if err := apply(bad); err == nil {
+				t.Fatal("accepted a named email receipt for another route")
+			}
+		}
+	}
+}

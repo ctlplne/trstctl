@@ -1960,6 +1960,9 @@ type NotificationEmail struct {
 	// notice addressed to an approver by name goes to that approver's own
 	// address, from the tenant's member record, instead of To.
 	NamedRecipients bool `json:"named_recipients,omitempty"`
+	// CertificateOwnerNotices opts into personal expiry email in addition
+	// to the ordinary route. NamedRecipients alone only enables approvers.
+	CertificateOwnerNotices bool `json:"certificate_owner_notices,omitempty"`
 	// RequireTLS refuses a relay that does not offer STARTTLS, unless it is on
 	// the loopback interface, so the password and mail never cross the network
 	// in the clear (N0209).
@@ -5069,6 +5072,7 @@ func setNotificationEnv(getenv func(string) string, n *Notifications) {
 	setBytes(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD", &n.Email.Password)
 	setString(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD_FILE", &n.Email.PasswordFile)
 	setBool(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS", &n.Email.NamedRecipients)
+	setBool(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_OWNER_NOTICES", &n.Email.CertificateOwnerNotices)
 	setBool(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_REQUIRE_TLS", &n.Email.RequireTLS)
 	setCSV(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS", &n.Email.NamedRecipientDomains)
 	setBool(getenv, "TRSTCTL_NOTIFICATIONS_SMS_ENABLED", &n.SMS.Enabled)
@@ -5619,6 +5623,9 @@ func validateNotifications(n Notifications) []error {
 	}
 	if n.Teams.Enabled {
 		errs = append(errs, validateNotificationEgress("notifications.teams", "webhook_url", n.Teams.WebhookURL, n.Teams.AllowPrivateCIDRs, n.Teams.AllowInsecureHTTP)...)
+	}
+	if n.Email.CertificateOwnerNotices && (!n.Email.Enabled || !n.Email.NamedRecipients) {
+		errs = append(errs, errors.New("notifications.email.certificate_owner_notices requires email.enabled and email.named_recipients"))
 	}
 	if n.Email.Enabled {
 		if strings.TrimSpace(n.Email.SMTPAddr) == "" {

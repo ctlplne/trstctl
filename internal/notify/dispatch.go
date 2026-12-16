@@ -246,6 +246,7 @@ type DeliveryReceiptLedger interface {
 // failing channel does not suppress the others; a returned error tells the outbox to
 // retry (at-least-once).
 type Dispatcher struct {
+	expiryOwners  *ExpiryOwners
 	channels      []Notifier
 	resolver      PolicyResolver
 	channelSource ChannelResolver
@@ -326,6 +327,13 @@ func (d *Dispatcher) DispatchMessage(ctx context.Context, message DeliveryMessag
 	}
 	if alert.TenantID != message.TenantID {
 		return Settled(fmt.Errorf("notify: alert tenant does not match outbox tenant"))
+	}
+	if message.Destination == DestinationExpiryOwner {
+		if err := d.expiryOwners.resolve(ctx, &alert, time.Now().UTC()); err != nil {
+			return Settled(err)
+		}
+	} else if alert.Kind == KindCertificateExpiry && alert.Recipient != nil {
+		return Settled(expiryContactChanged{})
 	}
 	return d.dispatchAlert(ctx, message, alert)
 }
@@ -573,6 +581,11 @@ func (a Alert) thresholdDedupSubject() (string, bool) {
 	if subject == "" {
 		return "", false
 	}
+	// The group and personal sends have independent receipts, including
+	// when both travel over the same email channel at the same threshold.
+	if a.Recipient != nil {
+		subject += "/recipient/" + a.Recipient.Subject
+	}
 	return subject, true
 }
 
@@ -598,6 +611,9 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 	if alert.Recipient != nil {
 		var channels []Notifier
 		for _, ch := range d.channels {
+			if alert.Kind == KindCertificateExpiry && ch.Name() != "email" {
+				continue
+			}
 			if rc, ok := ch.(RecipientChannel); ok && rc.AddressesRecipients() {
 				channels = append(channels, ch)
 			}

@@ -519,7 +519,8 @@ type Deps struct {
 	// NotificationChannels are the operator-configured served notification sinks
 	// (NOTIF-01/F29). They are driven only by notification.* outbox rows; the
 	// scheduler never calls a channel directly, preserving AN-6 at-least-once delivery.
-	NotificationChannels []notify.Notifier
+	NotificationChannels    []notify.Notifier
+	CertificateOwnerNotices bool
 	// NotificationTenantEgress is operator-owned configuration, never tenant input.
 	NotificationTenantEgress []config.TenantPrivateEgress
 	// notificationChannelOwner follows production-created channel credentials from
@@ -2668,6 +2669,9 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		s.notifications = notify.NewDispatcher(d.NotificationChannels...)
 		if d.Store != nil {
 			s.notifications.SetPolicyResolver(notify.NewStorePolicyResolver(d.Store))
+			if d.CertificateOwnerNotices {
+				s.notifications.EnableExpiryOwners(d.Store, d.OwnershipAttestationCadence)
+			}
 			tenantChannels := notify.NewStoreChannelResolver(d.Store)
 			tenantChannelSeal := integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}
 			tenantChannels.SetCredentialResolver(tenantChannelSeal)
@@ -5044,7 +5048,7 @@ func (s *Server) runLifecycleAlertsOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	m := lifecycle.NewManager(s.store, nil, s.outbox, s.idem, s.log, lifecycle.Config{AlertBefore: s.lifecycleAlertBefore})
+	m := lifecycle.NewManager(s.store, nil, s.outbox, s.idem, s.log, lifecycle.Config{AlertBefore: s.lifecycleAlertBefore, ExpiryOwners: s.notifications.ExpiryOwners()})
 	alerted := 0
 	var errs []error
 	for _, tenant := range tenants {

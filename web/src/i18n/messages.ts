@@ -25203,7 +25203,7 @@ export const messages = {
     description: "Truthful explanation when no external alert destination is configured.",
   },
   "notifications.design.noRuleBody": {
-    defaultMessage: "A destination is ready, but no rule maps alert severity to that destination yet.",
+    defaultMessage: "No routing rule selects a channel by severity. Default delivery and direct email can still work. Check each receipt.",
     description: "Truthful explanation when channels exist without routing rules.",
   },
   "notifications.design.readyBody": {
@@ -25628,6 +25628,48 @@ export const messages = {
   "notifications.failure.blockedHelp": {
     defaultMessage: "Outbound policy blocked a destination. Use a permitted HTTPS receiver and send a channel test. Keep network protections enabled.",
     description: "Recovery guidance without disclosing the receiver address.",
+  },
+  "notifications.receipts.named_recipient": {
+    defaultMessage: "Direct email to one person",
+    description: "The mail relay accepted a message addressed to an individual.",
+  },
+  "notifications.expiry.message": {
+    defaultMessage: "Personal email text · “{text}”",
+    description: "Quote the recipient's message so a console viewer is not mistaken for its owner.",
+  },
+  "notifications.expiry.ownerAtScan": {
+    defaultMessage: "Owner at scan time",
+    description: "The recorded owner may have changed after the scan.",
+  },
+  "notifications.expiry.individualRoute": {
+    defaultMessage: "Direct email uses the assigned contact and the server’s email permissions.",
+    description: "A personal delivery does not select a team policy.",
+  },
+  "notifications.failure.heldAutomation": {
+    defaultMessage: "Email withheld before sending",
+    description: "This notice has not reached the relay.",
+  },
+  "notifications.failure.heldTitle": {
+    defaultMessage: "Personal expiry email needs attention",
+    description: "At least one personal email was withheld before sending.",
+  },
+  "notifications.failure.heldBody": {
+    defaultMessage:
+      "A contact or certificate changed. Check the current owner and contact them directly. Review Delivery failures for held notices and exhausted retries.",
+    description: "Summarize held notices even while retries are pending.",
+  },
+  "notifications.failure.deliveryIssues": {
+    defaultMessage: "Held or failed deliveries · {count}",
+    description: "Count held attempts together with terminal failures without double counting.",
+  },
+  "notifications.failure.expiryContact": {
+    defaultMessage: "Personal expiry notice held",
+    description: "The certificate, assigned contact or email policy changed before delivery.",
+  },
+  "notifications.failure.expiryContactHelp": {
+    defaultMessage:
+      "Check whether this certificate is still active. Confirm the current owner, backup, membership and email permissions. Contact the responsible person directly. Retrying this notice cannot redirect it to a new person.",
+    description: "Recover safely from a stale certificate contact without implying that a retry can change recipients.",
   },
   "notifications.failure.missing": {
     defaultMessage: "Receiver missing",

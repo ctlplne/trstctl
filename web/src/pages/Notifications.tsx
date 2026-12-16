@@ -26,6 +26,7 @@ import {
   type NotificationRoutingPolicyRequest,
 } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { deliveryProblem, heldExpiry, withExpiryOwner } from "@/lib/notificationAttention";
 import type { StatusTone } from "@/lib/statusVocab";
 import {
   AlertCenterPanel,
@@ -165,8 +166,11 @@ export function Notifications() {
     live: { intervalMs: 10_000 },
     retry: false,
   });
-  const detail = selectedDetail ? (detailQuery.data ?? selectedDetail) : null;
-  const notifications = useMemo(() => notificationQuery.data?.items ?? [], [notificationQuery.data]);
+  const notifications = useMemo(() => {
+    const page = notificationQuery.data?.items ?? [];
+    return page.map((row) => withExpiryOwner(row, page));
+  }, [notificationQuery.data]);
+  const detail = selectedDetail ? withExpiryOwner(detailQuery.data ?? selectedDetail, notifications) : null;
   const channels = channelQuery.data?.items ?? [];
   const policies = policyQuery.data?.items ?? [];
   const loading = notificationQuery.loading || channelQuery.loading || policyQuery.loading;
@@ -190,7 +194,7 @@ export function Notifications() {
   const filteredNotifications = useMemo(
     () =>
       notifications.filter((notification) => {
-        if (activeView === "failures" && notification.status !== "dead") return false;
+        if (activeView === "failures" && !deliveryProblem(notification)) return false;
         if (typeFilter && notificationType(notification) !== typeFilter) return false;
         if (statusFilter && notification.status !== statusFilter) return false;
         return true;
@@ -356,35 +360,40 @@ export function Notifications() {
 
   const configuredChannels = channels.filter(channelReady);
   const routablePolicies = policies.filter((policy) => policyHasReadyChannel(policy, channels));
-  const deadDeliveries = notifications.filter((notification) => notification.status === "dead");
+  const deliveryProblems = notifications.filter(deliveryProblem);
+  const hasHeld = deliveryProblems.some(heldExpiry);
   const summaryTitle = loading
     ? t("notifications.design.checking")
     : loadFailed
       ? t("notifications.design.unavailable")
-      : deadDeliveries.length === 1
-        ? t("notifications.design.oneFailedTitle")
-        : deadDeliveries.length > 1
-          ? t("notifications.design.manyFailedTitle", { count: String(deadDeliveries.length) })
-          : configuredChannels.length === 0
-            ? t("notifications.design.noChannelTitle")
-            : policies.length === 0
-              ? t("notifications.design.noRuleTitle")
-              : routablePolicies.length === 0
-                ? t("notifications.design.unroutedTitle")
-                : t("notifications.design.readyTitle");
+      : hasHeld
+        ? t("notifications.failure.heldTitle")
+        : deliveryProblems.length === 1
+          ? t("notifications.design.oneFailedTitle")
+          : deliveryProblems.length > 1
+            ? t("notifications.design.manyFailedTitle", { count: String(deliveryProblems.length) })
+            : configuredChannels.length === 0
+              ? t("notifications.design.noChannelTitle")
+              : policies.length === 0
+                ? t("notifications.design.noRuleTitle")
+                : routablePolicies.length === 0
+                  ? t("notifications.design.unroutedTitle")
+                  : t("notifications.design.readyTitle");
   const summaryBody = loading
     ? t("notifications.design.checkingBody")
     : loadFailed
       ? t("notifications.design.unavailableBody")
-      : deadDeliveries.length > 0
-        ? t("notifications.design.failedBody")
-        : configuredChannels.length === 0
-          ? t("notifications.design.noChannelBody")
-          : policies.length === 0
-            ? t("notifications.design.noRuleBody")
-            : routablePolicies.length === 0
-              ? t("notifications.design.unroutedBody")
-              : t("notifications.design.readyBody");
+      : hasHeld
+        ? t("notifications.failure.heldBody")
+        : deliveryProblems.length > 0
+          ? t("notifications.design.failedBody")
+          : configuredChannels.length === 0
+            ? t("notifications.design.noChannelBody")
+            : policies.length === 0
+              ? t("notifications.design.noRuleBody")
+              : routablePolicies.length === 0
+                ? t("notifications.design.unroutedBody")
+                : t("notifications.design.readyBody");
   const actionHelp = loading
     ? t("notifications.design.addChecking")
     : loadFailed
@@ -468,7 +477,10 @@ export function Notifications() {
           <dl className="grid gap-3 sm:grid-cols-3">
             <DeliveryCount label={channelCountLabel(t, configuredChannels.length)} />
             <DeliveryCount label={ruleCountLabel(t, policies.length)} />
-            <DeliveryCount label={failedCountLabel(t, deadDeliveries.length)} tone={deadDeliveries.length > 0 ? "critical" : "neutral"} />
+            <DeliveryCount
+              label={hasHeld ? t("notifications.failure.deliveryIssues", { count: deliveryProblems.length }) : failedCountLabel(t, deliveryProblems.length)}
+              tone={deliveryProblems.length > 0 ? "critical" : "neutral"}
+            />
           </dl>
         ) : null}
 
@@ -481,7 +493,7 @@ export function Notifications() {
         <AlertCenterTabs
           active={activeView}
           onChange={setActiveView}
-          failureCount={deadDeliveries.length}
+          failureCount={deliveryProblems.length}
           attentionCount={meaningfulAttention(notifications).length}
         />
 
@@ -820,7 +832,11 @@ export function Notifications() {
               <h3 className="text-sm font-semibold">{translateNow("source.subject.6897128384")}</h3>
               <dl className="mt-2 grid gap-2 text-sm">
                 <NotificationDetailRow term="Subject">{detail.subject || "-"}</NotificationDetailRow>
-                <NotificationDetailRow term="Detail">{detail.detail || "-"}</NotificationDetailRow>
+                <NotificationDetailRow term="Detail">
+                  {detail.destination === "notification.expiry_owner"
+                    ? t("notifications.expiry.message", { text: detail.detail || "-" })
+                    : detail.detail || "-"}
+                </NotificationDetailRow>
                 <NotificationDetailRow term="Certificate" mono>
                   {detail.certificate_id || "-"}
                 </NotificationDetailRow>
@@ -899,7 +915,9 @@ export function Notifications() {
               <h3 className="text-sm font-semibold">{t("parity.routing_7d15dd")}</h3>
               <dl className="mt-2 grid gap-2 text-sm">
                 <NotificationDetailRow term={t("notifications.receipts.requestedPolicy")} mono>
-                  {detail.routing_policy_id || t("notifications.context.routingNotRetained")}
+                  {detail.destination === "notification.expiry_owner"
+                    ? t("notifications.expiry.individualRoute")
+                    : detail.routing_policy_id || t("notifications.context.routingNotRetained")}
                 </NotificationDetailRow>
                 <NotificationDetailRow term="Kind">{detail.kind || "-"}</NotificationDetailRow>
                 <NotificationDetailRow term="Severity">
@@ -1695,6 +1713,7 @@ function NotificationsTable({
 function NotificationFailureHelp({ alert }: { alert: Notification }) {
   const { t } = useTranslation();
   const reason = alert.last_error;
+  if (reason === "notification_expiry_contact_changed") return <p>{t("notifications.failure.expiryContactHelp")}</p>;
   if (reason !== "notification_receiver_not_configured" && reason !== "notification_destination_blocked") return null;
   return (
     <>

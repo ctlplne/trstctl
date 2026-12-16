@@ -2,7 +2,7 @@ import { BellRing, History, RadioTower, RotateCcw, Route, TriangleAlert } from "
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Notification } from "@/lib/api";
-import { meaningfulAttention } from "@/lib/notificationAttention";
+import { heldExpiry, meaningfulAttention } from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
@@ -70,6 +70,7 @@ function DeliveryFailureFact({ notification }: { notification: Notification }) {
 
 export function deliveryFailureKey(reason: Notification["last_error"]) {
   if (reason === "notification_destination_blocked") return "notifications.failure.blocked";
+  if (reason === "notification_expiry_contact_changed") return "notifications.failure.expiryContact";
   if (reason === "notification_receiver_not_configured") return "notifications.failure.missing";
   return null;
 }
@@ -116,7 +117,11 @@ export function NeedsAttention({
                     tone={notification.status === "dead" || notification.severity === "critical" ? "critical" : "warning"}
                   />
                 </div>
-                <p className="min-w-0 wrap-anywhere text-sm text-muted-foreground">{notification.detail || t("notifications.center.defaultImpact")}</p>
+                <p className="min-w-0 wrap-anywhere text-sm text-muted-foreground">
+                  {notification.destination === "notification.expiry_owner"
+                    ? t("notifications.expiry.message", { text: notification.detail || t("notifications.center.defaultImpact") })
+                    : notification.detail || t("notifications.center.defaultImpact")}
+                </p>
               </div>
               <div className="grid min-w-0 gap-4 sm:grid-cols-3">
                 <Fact
@@ -124,10 +129,13 @@ export function NeedsAttention({
                   value={notification.not_after ? formatDateTime(notification.not_after) : t("notifications.center.noDeadline")}
                 />
                 <Fact
-                  label={t("notifications.center.owner")}
+                  label={notification.destination === "notification.expiry_owner" ? t("notifications.expiry.ownerAtScan") : t("notifications.center.owner")}
                   value={notification.owner_name || notification.owner_email || notification.owner_id || t("notifications.center.ownerMissing")}
                 />
-                <Fact label={t("notifications.center.automation")} value={automationLabel(notification, t)} />
+                <Fact
+                  label={t("notifications.center.automation")}
+                  value={heldExpiry(notification) ? t("notifications.failure.heldAutomation") : automationLabel(notification, t)}
+                />
                 <DeliveryFailureFact notification={notification} />
               </div>
               <div className="flex flex-wrap gap-2">

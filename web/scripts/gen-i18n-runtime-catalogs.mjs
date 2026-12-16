@@ -113,7 +113,9 @@ function generateEnglishRuntime() {
     "",
     "// One value for each ID above. The generator enforces exact ordering.",
     "// prettier-ignore",
-    `export const defaultMessageValues = ${packed(values, ["¤", "§", "¶", "⌁", "◊", "|"])};`,
+    // Prefer a single UTF-8 byte between values. The collision check in
+    // packed() selects a different separator if translations use it.
+    `export const defaultMessageValues = ${packed(values, ["~", "^", "¤", "§", "¶", "⌁", "◊", "|"])};`,
     "",
   ].join("\n");
 }

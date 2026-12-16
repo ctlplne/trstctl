@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/quotedprintable"
+	"net/http"
+	"net/mail"
+	"strings"
+	"testing"
+	"time"
+
+	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/store"
+)
+
+const (
+	responseOwner    = "alex@drill.example"
+	responseBackup   = "robin@drill.example"
+	responseApprover = "review@drill.example"
+	responseTeam     = "platform@drill.example"
+	responseName     = "orders-expiring.drill.example"
+)
+
+type responseFixture struct {
+	h       *servedHarness
+	relay   *p15SMTPRelay
+	cert    store.Certificate
+	ownerID string
+	admin   string
+}
+
+func setupExpiryResponse(t *testing.T, enabled bool) responseFixture {
+	t.Helper()
+	relay := startSMTPRelayCapture(t, make(chan smtpCapture, 8))
+	cfg := config.Notifications{Email: config.NotificationEmail{Enabled: true, SMTPAddr: relay.addr, From: "alerts@drill.example", To: []string{responseTeam}, NamedRecipients: true, CertificateOwnerNotices: enabled, NamedRecipientDomains: []string{"drill.example"}}}
+	channels, err := notificationChannelsFromConfig(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.LifecycleAlertBefore = 7 * 24 * time.Hour
+		d.NotificationChannels = channels
+		d.CertificateOwnerNotices = cfg.Email.CertificateOwnerNotices
+	})
+	for _, person := range []struct{ subject, email, role string }{{"alex", responseOwner, "viewer"}, {"robin", responseBackup, "operator"}, {"review", responseApprover, "admin"}} {
+		if _, err := h.srv.orch.UpsertTenantMember(t.Context(), h.tenant, store.TenantMember{Subject: person.subject, DisplayName: person.subject, Email: person.email, Roles: []string{person.role}, Source: "manual"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tok := seedScopedTokenSubject(t, h.store, h.tenant, "review", "owners:read", "owners:write", "notifications:read", "notifications:write")
+	owner := servedCreateID(t, h, tok, "drill-owner", "/api/v1/owners", map[string]any{
+		"kind": "user", "name": "Alex", "email": responseOwner, "application_id": "orders", "service": "orders", "environment": "drill", "business_unit": "commerce", "escalation_chain": []string{"robin"},
+	})
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/owners/"+owner+"/attest", tok, "drill-attest", map[string]any{})
+	var decision struct {
+		Current bool `json:"ownership_current"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &decision) != nil || !decision.Current {
+		t.Fatalf("attest owner = %d current=%v", status, decision.Current)
+	}
+	cert := signedNotificationCertificate(t, h, owner, responseName, 5*24*time.Hour)
+	return responseFixture{h, relay, cert, owner, tok}
+}
+
+func (f responseFixture) run(t *testing.T) {
+	t.Helper()
+	if _, err := f.h.srv.RunLifecycleOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f responseFixture) checkMail(t *testing.T, team, owner, backup int) {
+	t.Helper()
+	f.checkDelivery(t, team, owner, backup, team+owner+backup, 0)
+}
+
+// A held personal message must keep its owner binding but have no receipt.
+// A second scan sends no new mail and must preserve all existing receipts.
+func (f responseFixture) checkDelivery(t *testing.T, team, owner, backup, wantSent, wantHeld int) {
+	t.Helper()
+	counts := map[string]int{}
+	for len(f.relay.envelopes) > 0 {
+		capture := <-f.relay.envelopes
+		msg, err := mail.ReadMessage(strings.NewReader(capture.message))
+		if err != nil {
+			t.Fatal(err)
+		}
+		to, err := msg.Header.AddressList("To")
+		if err != nil || len(to) != 1 {
+			t.Fatalf("invalid recipient count %d", len(to))
+		}
+		address := to[0].Address
+		switch address {
+		case responseTeam, responseOwner, responseBackup:
+		default:
+			t.Fatal("unexpected mailbox")
+		}
+		if len(capture.recipients) != 1 || capture.recipients[0] != "<"+address+">" {
+			t.Fatal("SMTP envelope does not match the single intended recipient")
+		}
+		body, err := io.ReadAll(quotedprintable.NewReader(msg.Body))
+		if err != nil || !strings.Contains(string(body), responseName) || !strings.Contains(string(body), f.cert.Serial) {
+			t.Fatal("notice did not identify the exact expiring certificate")
+		}
+		if address != responseTeam && (strings.Contains(string(body), responseApprover) || strings.Contains(string(body), responseTeam)) {
+			t.Fatal("personal notice copied unrelated contacts")
+		}
+		counts[address]++
+	}
+	rows, err := f.h.store.ListNotificationOutboxPage(t.Context(), f.h.tenant, 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, prior, held := 0, 0, 0
+	for _, row := range rows {
+		var alert notify.Alert
+		if err := json.Unmarshal(row.Payload, &alert); err != nil {
+			t.Fatal(err)
+		}
+		if alert.CertificateID != f.cert.ID {
+			continue
+		}
+		if row.Status == "sent" {
+			sent++
+			receipts, err := f.h.store.ListNotificationDeliveryReceipts(t.Context(), f.h.tenant, row.Destination, crypto.SHA256Hex([]byte(row.IdempotencyKey)), crypto.SHA256Hex(row.Payload))
+			if err != nil || len(receipts) != 1 || receipts[0].OutboxID == nil || *receipts[0].OutboxID != row.ID || receipts[0].Channel != "email" {
+				t.Fatal("missing distinct email receipt bound to this outbox entry")
+			}
+			switch row.Destination {
+			case notify.DestinationExpiry:
+				if row.IdempotencyKey != "expiry:"+f.cert.ID || alert.Recipient != nil {
+					t.Fatal("team expiry identity changed")
+				}
+			case notify.DestinationExpiryOwner:
+				status, body := secretsReq(t, f.h, http.MethodGet, fmt.Sprintf("/api/v1/notifications/%d", shownOutboxID(f.h.tenant, row.ID)), f.admin, nil)
+				var detail struct {
+					Deliveries []struct {
+						ID     string `json:"id"`
+						Source string `json:"routing_source"`
+					} `json:"deliveries"`
+				}
+				if status != http.StatusOK || json.Unmarshal(body, &detail) != nil || len(detail.Deliveries) != 1 || detail.Deliveries[0].Source != "named_recipient" || detail.Deliveries[0].ID != receipts[0].ID || strings.Contains(string(body), "@drill.example") {
+					t.Fatalf("notification detail failed to retain a private named receipt (HTTP %d)", status)
+				}
+				if row.IdempotencyKey != "expiry-person:"+f.cert.ID || alert.Recipient == nil || alert.Recipient.Subject == "" || strings.Contains(string(row.Payload), "@") || len(alert.EscalationRecipients) != 0 || receipts[0].RoutingSource != "named_recipient" {
+					t.Fatal("personal delivery has no binding or exposed contact data")
+				}
+			default:
+				t.Fatal("unexpected expiry route")
+			}
+		} else {
+			held++
+			receipts, err := f.h.store.ListNotificationDeliveryReceipts(t.Context(), f.h.tenant, row.Destination, crypto.SHA256Hex([]byte(row.IdempotencyKey)), crypto.SHA256Hex(row.Payload))
+			if err != nil || len(receipts) != 0 || row.Destination != notify.DestinationExpiryOwner || row.LastError != "notification_expiry_contact_changed" || row.DeliveredAt != nil {
+				t.Fatalf("invalid held delivery, status=%s reason=%s receipts=%d", row.Status, row.LastError, len(receipts))
+			}
+		}
+		if alert.OwnerID == f.ownerID {
+			prior++
+		}
+	}
+	t.Logf("expiry evidence: matching messages marked sent=%d with owner metadata=%d, SMTP team=%d primary=%d backup=%d unrelated approver=%d", sent, prior, counts[responseTeam], counts[responseOwner], counts[responseBackup], counts[responseApprover])
+	if sent != wantSent || held != wantHeld || prior != wantSent+wantHeld {
+		t.Fatalf("wrong delivery counts, sent=%d held=%d owner references=%d", sent, held, prior)
+	}
+	if counts[responseTeam] != team || counts[responseOwner] != owner || counts[responseBackup] != backup || counts[responseApprover] != 0 || len(counts) > 3 {
+		t.Fatalf("incorrect delivery, want team=%d primary=%d backup=%d approver=0", team, owner, backup)
+	}
+}
+
+func TestServedExpiryReachesVerifiedPersonOnce(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	f.run(t)
+	f.checkDelivery(t, 0, 0, 0, 2, 0)
+}
+
+func TestServedExpiryApproverSettingAloneNeverMailsOwner(t *testing.T) {
+	f := setupExpiryResponse(t, false)
+	f.run(t)
+	f.checkMail(t, 1, 0, 0)
+}
+
+func (f responseFixture) offboard(t *testing.T, subject string) {
+	t.Helper()
+	if _, _, err := f.h.srv.orch.OffboardTenantMember(t.Context(), f.h.tenant, subject, "expiry drill"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServedExpiryUsesFirstEligibleBackup(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	f.offboard(t, "alex")
+	f.run(t)
+	f.checkMail(t, 1, 0, 1)
+}
+
+func TestServedExpiryAmbiguousOwnerUsesBackup(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	if _, err := f.h.srv.orch.UpsertTenantMember(t.Context(), f.h.tenant, store.TenantMember{Subject: "second", DisplayName: "Second", Email: strings.ToUpper(responseOwner), Roles: []string{"viewer"}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	f.checkMail(t, 1, 0, 1)
+}
+
+func TestServedExpiryWarnsTeamWithoutEligibleMember(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	f.offboard(t, "alex")
+	f.offboard(t, "robin")
+	f.run(t)
+	f.checkMail(t, 1, 0, 0)
+	rows, err := f.h.store.ListNotificationOutboxPage(t.Context(), f.h.tenant, 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.IdempotencyKey == "expiry:"+f.cert.ID && strings.Contains(string(r.Payload), "No eligible personal contact") {
+			return
+		}
+	}
+	t.Fatal("missing owner gap was not visible to team")
+}
+
+func TestServedExpiryOffboardAfterQueueBlocksOldDelivery(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	if _, err := f.h.srv.RunLifecycleOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.offboard(t, "alex")
+	f.assertHeld(t)
+}
+
+func TestServedExpiryReassignmentCannotRedirectQueuedMail(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	if _, err := f.h.srv.RunLifecycleOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := servedCreateID(t, f.h, f.admin, "drill-replacement", "/api/v1/owners", map[string]any{
+		"kind": "user", "name": "Robin", "email": responseBackup, "application_id": "orders", "service": "orders", "environment": "drill", "business_unit": "commerce",
+	})
+	if _, err := f.h.srv.orch.AssignOwnership(t.Context(), f.h.tenant, id, []string{"certificate/" + f.cert.ID}, "drill handoff", "review"); err != nil {
+		t.Fatal(err)
+	}
+	f.assertHeld(t)
+}
+
+func (f responseFixture) assertHeld(t *testing.T) {
+	t.Helper()
+	if err := f.h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.checkDelivery(t, 1, 0, 0, 1, 1)
+	rows, err := f.h.store.ListNotificationOutboxPage(t.Context(), f.h.tenant, 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.IdempotencyKey != "expiry-person:"+f.cert.ID {
+			continue
+		}
+		if r.Status == "sent" || r.LastError != "notification_expiry_contact_changed" {
+			t.Fatalf("stale contact status %s last error %s", r.Status, r.LastError)
+		}
+		err := f.h.srv.notifications.DispatchMessage(t.Context(), notify.DeliveryMessage{TenantID: f.h.tenant, Destination: r.Destination, IdempotencyKey: r.IdempotencyKey, Payload: r.Payload, OutboxID: r.ID})
+		if err == nil {
+			t.Fatal("retry should fail closed")
+		}
+		f.checkDelivery(t, 0, 0, 0, 1, 1)
+		return
+	}
+	t.Fatal("missing held personal entry")
+}
+
+func TestServedExpiryRefusesOutOfPolicyBackup(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	f.offboard(t, "alex")
+	if _, err := f.h.srv.orch.UpsertTenantMember(t.Context(), f.h.tenant, store.TenantMember{Subject: "robin", DisplayName: "Robin", Email: "robin@external.drill.example", Roles: []string{"operator"}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	f.checkMail(t, 1, 0, 0)
+}

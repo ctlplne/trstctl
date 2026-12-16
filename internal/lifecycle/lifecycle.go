@@ -40,9 +40,10 @@ const destinationRevoke = "revocation.publish"
 // Config sets the renewal and alert thresholds and the lifetime of issued
 // replacements.
 type Config struct {
-	RenewBefore time.Duration // renew certificates expiring within this window
-	AlertBefore time.Duration // alert on certificates expiring within this window
-	TTL         time.Duration // lifetime requested for renewed/rotated certificates
+	ExpiryOwners *notify.ExpiryOwners // nil unless the operator opts into direct expiry email
+	RenewBefore  time.Duration        // renew certificates expiring within this window
+	AlertBefore  time.Duration        // alert on certificates expiring within this window
+	TTL          time.Duration        // lifetime requested for renewed/rotated certificates
 	// LeafValidity is the reference leaf lifetime the CA calendar measures a
 	// parent authority's remaining horizon against (H5). It is a yardstick for
 	// "can this parent still issue a full-length leaf", not a limit on issuance.
@@ -256,19 +257,47 @@ func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, erro
 			alert.OwnerName = alertContext.Owner.Name
 			alert.OwnerEmail = alertContext.Owner.Email
 		}
+		var personal []byte
+		if m.cfg.ExpiryOwners != nil {
+			notice, err := m.cfg.ExpiryOwners.Notice(ctx, alert, now)
+			if err != nil {
+				return alerted, err
+			}
+			if notice == nil {
+				alert.Detail += ". No eligible personal contact. Check owner attestation, active members, permitted domains and backups."
+			} else {
+				personal, err = json.Marshal(notice)
+				if err != nil {
+					return alerted, err
+				}
+			}
+		}
 		payload, err := json.Marshal(alert)
 		if err != nil {
 			return alerted, err
 		}
+		var inserted bool
 		if err := m.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-			if _, err := m.outbox.Enqueue(ctx, tx, orchestrator.Entry{
+			var enqueueErr error
+			inserted, enqueueErr = m.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 				TenantID: tenantID, Destination: notify.DestinationExpiry, IdempotencyKey: "expiry:" + c.ID, Payload: payload,
-			}); err != nil {
-				return err
+			})
+			if enqueueErr != nil {
+				return enqueueErr
+			}
+			if inserted && personal != nil {
+				if _, err := m.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
+					TenantID: tenantID, Destination: notify.DestinationExpiryOwner, IdempotencyKey: "expiry-person:" + c.ID, Payload: personal,
+				}); err != nil {
+					return err
+				}
 			}
 			return m.store.MarkCertificateAlertedTx(ctx, tx, tenantID, c.ID, now)
 		}); err != nil {
 			return alerted, err
+		}
+		if !inserted {
+			continue
 		}
 		if err := m.emit(ctx, tenantID, "certificate.expiring", map[string]any{
 			"certificate_id": c.ID, "serial": c.Serial, "not_after": na,

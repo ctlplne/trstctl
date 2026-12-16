@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/quotedprintable"
 	"net/http"
@@ -171,6 +172,23 @@ func TestServedEmergencyAccessNotifiesEachApproverByNameA258L2(t *testing.T) {
 	if len(mail.to("dana.a258l2@corp.example", namedNoticeMarker)) != 1 || len(mail.to("eli.a258l2@corp.example", namedNoticeMarker)) != 1 {
 		t.Fatal("the reconciler sent an approver a second notice")
 	}
+	rows, err := h.store.ListNotificationOutboxPage(t.Context(), h.tenant, 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := 0
+	for _, row := range rows {
+		if !strings.HasPrefix(row.IdempotencyKey, "emergency-access:"+opened.ID+":approver:") {
+			continue
+		}
+		if row.Status != "sent" {
+			t.Fatalf("approver mail accepted but delivery was %s", row.Status)
+		}
+		named++
+	}
+	if named != 2 {
+		t.Fatalf("want two completed named approver deliveries, got %d", named)
+	}
 	t.Logf("A258L2_OK grant=%s notified=%s", opened.ID, strings.Join(notified, ","))
 }
 
@@ -187,10 +205,13 @@ func (p *a258l2Probe) Name() string              { return p.inner.Name() }
 func (p *a258l2Probe) AddressesRecipients() bool { return p.inner.AddressesRecipients() }
 
 func (p *a258l2Probe) Notify(ctx context.Context, alert notify.Alert) error {
-	return p.record(p.inner.Notify(ctx, alert))
+	return p.record(errors.New("dispatcher lost the mail delivery receipt"))
 }
 
 func (p *a258l2Probe) NotifyDelivery(ctx context.Context, alert notify.Alert, receipt notify.NotificationDeliveryReceipt) error {
+	if !strings.HasPrefix(receipt.ID, "notification.delivery:") || receipt.Channel != "email" || receipt.PayloadDigest == "" {
+		return p.record(errors.New("missing stable outbox binding"))
+	}
 	return p.record(p.inner.NotifyDelivery(ctx, alert, receipt))
 }
 
