@@ -438,6 +438,32 @@ func TestDemoComposeIsSeparatePrepopulatedStack(t *testing.T) {
 	}
 }
 
+func TestSeedProgramIsReadableInAPrivateCheckout(t *testing.T) {
+	// A checkout created with umask 077 makes the build input 0600.
+	// The demo runs as UID 65532, so a root-owned COPY needs an explicit mode.
+	seed := parseCompose(t).Services["demo-seed"]
+	if seed.User != "65532:65532" {
+		t.Fatalf("demo seed must run as the nonroot service user, got %q", seed.User)
+	}
+	const copyProgram = "COPY --chmod=0444 deploy/demo/seed.mjs /demo/seed.mjs"
+	// A COPY with --chmod can give a new parent directory the file mode.
+	// The build must check the final path as the user who will actually read it.
+	dockerfile := read(t, "Dockerfile.seed")
+	steps := []string{
+		"install -d -m 0755 /demo",
+		copyProgram,
+		"USER 65532:65532",
+		"RUN --network=none test -r /demo/seed.mjs && test ! -w /demo/seed.mjs",
+	}
+	for _, step := range steps {
+		_, rest, found := strings.Cut(dockerfile, step)
+		if !found {
+			t.Fatalf("demo seed build missing or out of order: %s", step)
+		}
+		dockerfile = rest
+	}
+}
+
 func TestDemoOIDCProvidesPrivateOperatorRoster(t *testing.T) {
 	cf := parseCompose(t)
 	if _, ok := cf.Volumes["demoidpusers"]; !ok {
