@@ -348,16 +348,32 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		} else {
 			preview.ProfileName, preview.ProfileVersion = profileName, profileVersion
 			preview.Profile = profileName + ":" + strconv.Itoa(profileVersion)
+			record, err := a.store.GetProfileVersion(ctx, tenantID, profileName, profileVersion)
+			if err != nil {
+				return issuanceRequestPreviewResponse{}, err
+			}
+			var policy profile.CertificateProfile
+			if err := json.Unmarshal(record.Spec, &policy); err != nil {
+				return issuanceRequestPreviewResponse{}, err
+			}
+			policy.Name, policy.Version = profileName, profileVersion
+			// Intake has no user-specified lifetime. Validate the same capped
+			// duration that the identity command binds for signing. A local
+			// signer also needs room for its NotBefore clock-skew allowance.
+			maximum := time.Duration(policy.MaxValidity)
+			ttl, ttlErr := orchestrator.IdentityIssuanceTTL(profileName, maximum)
+			if err := validateProfileSigningLifetime(profileName, maximum, issuerRequest.Source); err != nil {
+				preview.Blockers = append(preview.Blockers, err.Error())
+			} else if ttlErr != nil {
+				preview.Blockers = append(preview.Blockers, ttlErr.Error())
+			} else if ttl < orchestrator.DefaultIdentityIssuanceTTL {
+				limit := ttl.String()
+				if ttl%time.Hour == 0 {
+					limit = strconv.Itoa(int(ttl/time.Hour)) + "h"
+				}
+				preview.Warnings = append(preview.Warnings, "The selected rule limits the certificate lifetime to "+limit+". Check the validity dates on the signed certificate.")
+			}
 			if csrPEM != "" {
-				record, err := a.store.GetProfileVersion(ctx, tenantID, profileName, profileVersion)
-				if err != nil {
-					return issuanceRequestPreviewResponse{}, err
-				}
-				var policy profile.CertificateProfile
-				if err := json.Unmarshal(record.Spec, &policy); err != nil {
-					return issuanceRequestPreviewResponse{}, err
-				}
-				policy.Name, policy.Version = profileName, profileVersion
 				_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csrPEM), a.inspectSubjectCSR())
 				if err != nil {
 					return issuanceRequestPreviewResponse{}, errStatusFrom(http.StatusBadRequest, err)
@@ -367,13 +383,15 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 					names = []string{info.CommonName}
 				}
 				if err := policy.Validate(profile.Request{
-					Protocol: "api", TTL: orchestrator.DefaultIdentityIssuanceTTL,
+					Protocol: "api", TTL: ttl,
 					KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits, RequestedEKUs: info.RequestedEKUs,
 					DNSNames: names, IPAddresses: info.IPAddresses, EmailAddresses: info.EmailAddresses,
 					URIs: info.URIs, PlatformCA: issuerRequest.Source == endpointIssuerPlatform,
 				}); err != nil {
 					preview.Blockers = append(preview.Blockers, err.Error())
 				}
+			} else if err := policy.ValidateRequestMetadata(profile.Request{Protocol: "api", TTL: ttl}); err != nil {
+				preview.Blockers = append(preview.Blockers, err.Error())
 			}
 		}
 	} else {

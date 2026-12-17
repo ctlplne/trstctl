@@ -705,14 +705,26 @@ func (o *Orchestrator) ProfileApprovalRequirementByName(ctx context.Context, ten
 	if err := json.Unmarshal(rec.Spec, &resolved); err != nil {
 		return ProfileApprovalRequirement{}, fmt.Errorf("orchestrator: decode profile issuance policy: %w", err)
 	}
-	if maxValidity := time.Duration(resolved.MaxValidity); maxValidity > 0 && maxValidity < DefaultIdentityIssuanceTTL {
-		effectiveSeconds := int64(maxValidity / time.Second)
-		if effectiveSeconds <= 0 {
-			return ProfileApprovalRequirement{}, fmt.Errorf("orchestrator: profile %q max_validity is below one second", profileName)
-		}
-		requirement.EffectiveTTLSeconds = effectiveSeconds
+	ttl, err := IdentityIssuanceTTL(profileName, time.Duration(resolved.MaxValidity))
+	if err != nil {
+		return ProfileApprovalRequirement{}, err
 	}
+	requirement.EffectiveTTLSeconds = int64(ttl / time.Second)
 	return requirement, nil
+}
+
+// IdentityIssuanceTTL caps the implicit identity request at the exact rule's
+// limit. The approval binding records whole seconds, so preview must round
+// down the same way. Explicit protocol TTL requests still undergo validation
+// as supplied by their callers.
+func IdentityIssuanceTTL(profileName string, maxValidity time.Duration) (time.Duration, error) {
+	if maxValidity <= 0 || maxValidity >= DefaultIdentityIssuanceTTL {
+		return DefaultIdentityIssuanceTTL, nil
+	}
+	if maxValidity < time.Second {
+		return 0, fmt.Errorf("orchestrator: profile %q max_validity is below one second", profileName)
+	}
+	return maxValidity.Truncate(time.Second), nil
 }
 
 func defaultProfileApprovalRequirement(profileName string) ProfileApprovalRequirement {

@@ -907,7 +907,13 @@ fingerprints without displaying the raw request.
 
 The request deadline is the last time to act on the request. At intake the
 certificate lifetime is the duration that the signing command will ask for,
-currently 30 days. A separate signing review shows the requested and effective
+currently 30 days. **Review and submit** shows the shorter limit when your
+selected rule caps that default. You can keep your host-generated CSR. The
+built-in and private signers count their clock-skew allowance within the
+maximum. If that leaves no usable time, choose a suitable rule before
+submitting. External authorities apply their own validity rules.
+
+A separate signing review shows the requested and effective
 lifetimes from that exact attempt. For example, a six-hour policy limit can
 reduce a 30-day request to six hours. Check the signed certificate for its
 actual validity dates.
