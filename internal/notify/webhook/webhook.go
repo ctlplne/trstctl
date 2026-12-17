@@ -107,6 +107,10 @@ func New(url string, secret []byte, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "webhook" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(c.secret, c.url), nil
+}
+
 // Notify delivers the alert as a signed JSON POST. It marshals the Alert, computes
 // sig := hex(HMAC-SHA256(secret, body)) over the exact bytes it sends (routed through
 // the crypto boundary, AN-3), attaches it as X-Trstctl-Signature: sha256=<sig>, and

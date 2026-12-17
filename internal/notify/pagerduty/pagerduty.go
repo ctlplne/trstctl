@@ -109,6 +109,10 @@ func (c *Channel) Close() {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "pagerduty" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyLockedTestDestination(c.routingKey, c.endpoint)
+}
+
 // Notify triggers a PagerDuty incident for the alert. It POSTs an Events API v2 trigger
 // event whose payload summary is notify.FormatMessage(alert). Only the vendor's exact
 // 202 response acknowledging the submitted dedup key is success; remote response bodies

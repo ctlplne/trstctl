@@ -289,6 +289,7 @@ type Dispatcher struct {
 	channels      []Notifier
 	resolver      PolicyResolver
 	channelSource ChannelResolver
+	testBindings  ChannelTestBindings
 	defaultPolicy RoutingPolicy
 	dedup         ThresholdDedupLedger
 	deliveries    DeliveryReceiptLedger
@@ -307,6 +308,8 @@ func (d *Dispatcher) SetPolicyResolver(r PolicyResolver) { d.resolver = r }
 
 // SetChannelResolver installs the tenant-scoped channel resolver.
 func (d *Dispatcher) SetChannelResolver(r ChannelResolver) { d.channelSource = r }
+
+func (d *Dispatcher) SetChannelTestBindings(b ChannelTestBindings) { d.testBindings = b }
 
 // SetDefaultRoutingPolicy installs the policy used when an alert does not name a
 // stored routing policy. This preserves old all-channel fan-out when unset.
@@ -385,6 +388,9 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	// the retained alert was written in (C0543).
 	alert = alert.ForTenant(alert.TenantID)
 	channels, route, err := d.effectiveChannels(ctx, alert)
+	// The binding authorizes delivery only. Generic webhooks serialize
+	// the alert and must never receive an internal routing identifier.
+	alert.TestChannelBinding = ""
 	// Tenant-authored channels carry credential material for this delivery
 	// only (A98); release them after any resolution or delivery outcome.
 	defer func() {
@@ -668,7 +674,7 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 			return channels, route, err
 		}
 		if alert.Kind == KindNotificationChannelTest {
-			want := ServerChannelBinding
+			want := d.testBindings.For(alert.TargetChannel)
 			if revision, exists := overrides[normalizeChannelName(alert.TargetChannel)]; exists {
 				want = revision
 			}

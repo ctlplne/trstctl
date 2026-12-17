@@ -1099,10 +1099,13 @@ replacement request.
    A matching receipt records receiver acceptance. Confirm the subject in the
    intended conversation and have the responder acknowledge the actual alert.
 4. If the destination changed, review the new settings and queue a fresh test.
-   A queued test records whether it selected the server or the workspace.
-   For a workspace destination it also records the saved revision. A change of
-   source, a changed workspace revision or an older unbound command requires
-   fresh review. The failure appears as `notification_test_destination_changed`.
+   Each queued test records its source and a revision. Workspace channels
+   use the saved revision. Built-in server channels use a keyed identifier
+   derived from the configured destination. Restarting with the same settings
+   can resume the original test. A change of source, saved workspace revision,
+   server address or routing key requires a new test. An older test without a
+   verifiable destination also stops with `notification_test_destination_changed`.
+   Custom channels without a stable identifier require a fresh test on restart.
 
 A saved workspace setting takes priority for its channel family, including
 for ordinary alerts and scheduled report notifications. Turning it off pauses

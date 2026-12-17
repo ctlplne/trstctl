@@ -129,6 +129,10 @@ func (c *Channel) Close() {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "opsgenie" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyLockedTestDestination(c.apiKey, c.endpoint)
+}
+
 // Notify creates an OpsGenie alert for the alert. It POSTs a create-alert request whose
 // message is notify.FormatMessage(alert) and whose description is alert.Detail,
 // authenticated with the Authorization: GenieKey <key> header. Only the vendor's exact

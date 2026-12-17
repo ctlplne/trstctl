@@ -72,6 +72,10 @@ func New(endpoint, from string, to []string, token []byte, opts ...Option) *Chan
 // Name identifies the channel.
 func (c *Channel) Name() string { return "sms" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(c.token, append([]string{c.endpoint, c.from}, c.to...)...), nil
+}
+
 // Notify posts one SMS alert request. Delivery is at-least-once via the notification
 // outbox, so the gateway must tolerate a retry of the same alert.
 func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {

@@ -1390,10 +1390,16 @@ func (a *API) notificationChannelForTestSource(ctx context.Context, tenantID, ra
 		if !channel.Configured {
 			return notificationChannelResponse{}, false, errStatus(http.StatusConflict, "notification channel is supported but not configured")
 		}
-		channel.testBinding = notify.ServerChannelBinding
+		channel.testBinding = a.notificationTestBindings.For(channel.ID)
 		return channel, true, nil
 	}
 	return notificationChannelResponse{}, false, errStatus(http.StatusBadRequest, "unsupported notification channel")
+}
+
+// WithNotificationTestBindings pins queued tests to the same server
+// configuration that the outbox worker will check before delivery.
+func WithNotificationTestBindings(bindings notify.ChannelTestBindings) Option {
+	return func(c *config) { c.notificationTestBindings = bindings }
 }
 
 // workspaceChannelResponse describes what deletion would uncover. Keep

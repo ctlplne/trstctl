@@ -81,6 +81,10 @@ func New(webhookURL string, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "slack" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(nil, c.webhookURL), nil
+}
+
 // Notify delivers the alert as a Slack message. It renders the alert with the shared
 // FormatMessage (so every channel produces the same line) and POSTs {"text": ...} to
 // the webhook. Any 2xx is success; a non-2xx is returned as an error whose text is the

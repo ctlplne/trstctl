@@ -83,6 +83,10 @@ func New(webhookURL string, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "msteams" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(nil, c.webhookURL), nil
+}
+
 // Notify delivers the alert as a Teams MessageCard. It POSTs the card to the webhook
 // URL; any 2xx is success. A non-2xx response yields an error carrying the Teams
 // response body — which is the service's error message and never echoes the webhook URL

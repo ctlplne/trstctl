@@ -253,6 +253,14 @@ func New(addr, from string, to []string, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "email" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	addr := ""
+	if relay, ok := c.sender.(*realSender); ok {
+		addr = relay.addr
+	}
+	return notify.IdentifyTestDestination(nil, append([]string{addr, c.from}, c.to...)...), nil
+}
+
 // Notify supports direct/compatibility callers without an outbox envelope. Its
 // Message-ID derives from the entire alert and configured sender/recipients.
 // Identical direct alerts are indistinguishable; the served dispatcher uses

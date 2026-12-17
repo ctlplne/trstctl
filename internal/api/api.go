@@ -227,6 +227,7 @@ type API struct {
 	regulatedGovernance                bool
 	remediation                        bool
 	notificationChannels               []string
+	notificationTestBindings           notify.ChannelTestBindings
 	notificationEgress                 func(string, string) error
 	applicationTickets                 ApplicationTickets
 	cmdbExports                        CMDBCertificateExports
@@ -425,6 +426,7 @@ type config struct {
 	regulatedGovernance        bool
 	remediation                bool
 	notificationChannels       []string
+	notificationTestBindings   notify.ChannelTestBindings
 	notificationEgress         func(string, string) error
 	applicationTickets         ApplicationTickets
 	cmdbExports                CMDBCertificateExports
@@ -780,6 +782,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		regulatedGovernance:         cfg.regulatedGovernance,
 		remediation:                 cfg.remediation,
 		notificationChannels:        append([]string(nil), cfg.notificationChannels...),
+		notificationTestBindings:    cfg.notificationTestBindings,
 		notificationEgress:          cfg.notificationEgress,
 		applicationTickets:          cfg.applicationTickets,
 		cmdbExports:                 cfg.cmdbExports,

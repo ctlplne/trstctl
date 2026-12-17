@@ -530,6 +530,7 @@ type Deps struct {
 	// successful Build transfers ownership to the notification Dispatcher, while
 	// every earlier failure closes through this one token.
 	notificationChannelOwner *notificationChannelOwnership
+	notificationTestBindings notify.ChannelTestBindings
 	Logger                   *slog.Logger    // structured access log sink (R2.2); nil discards
 	TraceExporter            observ.Exporter // completed-span sink (R2.2); nil is a no-op
 	OTLPExporter             *otlp.Exporter
@@ -1398,6 +1399,10 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		return nil, errors.New("server: store and log are required")
 	}
 	licensedTenantCheck := d.TenantServiceCheck
+	d.notificationTestBindings, err = notificationOwner.bindTests(d.KEK)
+	if err != nil {
+		return nil, fmt.Errorf("server: bind shared notification destinations: %w", err)
+	}
 	d.TenantServiceCheck = func(ctx context.Context, tenantID string) error {
 		if err := d.Store.RequireLiveTenantService(ctx, tenantID); err != nil {
 			return err
@@ -2253,6 +2258,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithFeatureObserver(s.featureMetrics.Hook()),
 		api.WithCBOM(s.buildCBOMService(d)),
 		api.WithNotificationChannels(notificationChannelNames(d.NotificationChannels)...),
+		api.WithNotificationTestBindings(d.notificationTestBindings),
 		api.WithNotificationEndpointValidator(s.tenantNotificationEgress.validate),
 		api.WithNotificationOutbox(s.outbox),
 		api.WithExpiryOwners(func() *notify.ExpiryOwners {
@@ -2687,6 +2693,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 	}
 	if len(d.NotificationChannels) > 0 || d.Store != nil {
 		s.notifications = notify.NewDispatcher(d.NotificationChannels...)
+		s.notifications.SetChannelTestBindings(d.notificationTestBindings)
 		if d.Store != nil {
 			s.notifications.SetPolicyResolver(notify.NewStorePolicyResolver(d.Store))
 			if d.CertificateOwnerNotices {

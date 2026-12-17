@@ -73,6 +73,10 @@ func New(endpoint string, token []byte, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "siem" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(c.token, c.endpoint, c.source), nil
+}
+
 // Notify posts one structured event. Delivery is at-least-once via the notification
 // outbox, so collectors should deduplicate using tenant_id plus alert identifiers.
 func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {

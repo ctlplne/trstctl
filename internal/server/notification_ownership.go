@@ -75,6 +75,22 @@ func newNotificationChannelOwnership() *notificationChannelOwnership {
 	return &notificationChannelOwnership{known: make(map[*ownedNotificationChannel]struct{})}
 }
 
+// Compute the revisions after edition attachment, before either producer
+// or worker can start. Inspect the very instances that will send alerts.
+func (o *notificationChannelOwnership) bindTests(kek sealKeyWrapper) (notify.ChannelTestBindings, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var mac func([]byte, []byte) ([]byte, error)
+	if key, ok := kek.(secretCommandMAC); ok {
+		mac = key.KeyedDigest
+	}
+	channels := make([]notify.Notifier, 0, len(o.channels))
+	for _, ch := range o.channels {
+		channels = append(channels, ch.notifier)
+	}
+	return notify.BindServerChannelTests(channels, mac)
+}
+
 // adopt records every channel currently present in Deps and returns the complete
 // append-only owned set behind close-once wrappers. Calling adopt again is
 // intentional: edition attachers may add channels before Build takes ownership.
