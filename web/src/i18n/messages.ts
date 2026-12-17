@@ -15783,13 +15783,16 @@ export const messages = {
   },
   "profiles.approval.hint": {
     defaultMessage:
-      "Require review to activate this rule, issue certificates and revoke them. Keep automatic enrollment in mind. Some protocols cannot pause for review.",
+      "Require review to activate the first version, issue certificates and revoke them. Changes to an active rule always require review. Some protocols cannot pause for approval.",
     description: "Explain the scope and operational impact of governing a rule.",
   },
-  "profiles.approval.column": { defaultMessage: "Approval", description: "Per-rule approval setting in the active version table and version detail." },
+  "profiles.approval.column": {
+    defaultMessage: "Issuance and revocation review",
+    description: "Per-rule approval setting in the active version table and version detail.",
+  },
   "profiles.approval.required": { defaultMessage: "Required by this rule", description: "The selected rule version requires approval." },
   "profiles.approval.standard": {
-    defaultMessage: "No additional rule approval",
+    defaultMessage: "Follow deployment policy",
     description: "The deployment policy can still independently require approval.",
   },
   "profiles.approval.unavailable": {
@@ -21285,6 +21288,10 @@ export const messages = {
   "approvals.profile.baseVersion": {
     defaultMessage: "Based on active version",
     description: "Version that must still be active when a reviewer approves the proposed profile edit.",
+  },
+  "approvals.profile.firstSuperseded": {
+    defaultMessage: "Another proposal activated {name} first. Review the active rule and submit a new change if needed.",
+    description: "History for an initial proposal displaced by the first active version of the same rule.",
   },
   "approvals.profile.superseded": {
     defaultMessage: "{name}: the rule changed since this request was opened against version {version}. Review the current rule and submit a new change.",

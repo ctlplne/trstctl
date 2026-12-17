@@ -259,6 +259,7 @@ describe("operational console surface", () => {
     const flag = screen.getByRole("checkbox", { name: "Require approval" });
     expect(flag).not.toBeChecked();
     expect(flag).toHaveAccessibleDescription(/issue.*revoke/i);
+    expect(flag).toHaveAccessibleDescription(/changes to an active rule always require review/i);
     await user.click(flag);
     expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).toMatchObject({ requires_approval: true });
     await user.click(screen.getByRole("button", { name: "Expert JSON" }));
@@ -283,10 +284,12 @@ describe("operational console surface", () => {
     const user = userEvent.setup();
     renderAt("/profiles");
     expect(await screen.findByText("Required by this rule")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /issuance and revocation review/i })).toBeVisible();
     expect(screen.getByText("Rule settings unavailable")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View payments version 1" }));
     const detail = await screen.findByRole("region", { name: /payments.*version 1/i });
-    expect(within(detail).getByText("No additional rule approval")).toBeVisible();
+    expect(within(detail).getByText("Issuance and revocation review")).toBeVisible();
+    expect(within(detail).getByText("Follow deployment policy")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "View payments version 2" }));
     expect(within(await screen.findByRole("region", { name: /payments.*version 2/i })).getByText("Required by this rule")).toBeVisible();
   });

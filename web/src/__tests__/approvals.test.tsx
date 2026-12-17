@@ -237,12 +237,28 @@ describe("dedicated approvals inbox", () => {
           created_at: "2026-06-19T17:00:00Z",
           expires_at: "2026-06-19T18:00:00Z",
         },
+        {
+          id: "profile-approval-initial",
+          kind: "profile_edit",
+          resource: "profile:shop-web",
+          profile_name: "shop-web",
+          requester: "requester@example.test",
+          spec: { max_validity: "72h" },
+          spec_sha256: "sha256:first",
+          required_approvals: 1,
+          approvals: [],
+          state: "superseded",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
       ],
     });
     const user = userEvent.setup();
     renderAt("/approvals");
     await user.click(await screen.findByText("Decision lifecycle and history"));
     expect(await screen.findByText(/qa-stale: the rule changed since this request was opened against version 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Another proposal activated shop-web first/)).toBeVisible();
+    expect(screen.queryByText(/version 0/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review request" })).toBeDisabled();
     expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
   });

@@ -620,8 +620,10 @@ export function Approvals() {
                 .map((request) => (
                   <p key={request.id} className="rounded-control border border-border p-3 text-sm">
                     {request.state === "superseded"
-                      ? t("approvals.profile.superseded", { name: request.profile_name, version: request.expected_active_version ?? 0 })
-                      : `${request.profile_name} · ${request.state}`}{" "}
+                      ? request.expected_active_version
+                        ? t("approvals.profile.superseded", { name: request.profile_name, version: request.expected_active_version })
+                        : t("approvals.profile.firstSuperseded", { name: request.profile_name })
+                      : t("source.value1.value2.7c639bc99b", { value1: request.profile_name, value2: request.state })}{" "}
                     · {request.id}
                   </p>
                 ))}

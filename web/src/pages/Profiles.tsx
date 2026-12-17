@@ -148,7 +148,7 @@ export function Profiles() {
               onClick={() => void loadVersion(p)}
             >
               <Eye className="h-3.5 w-3.5" aria-hidden="true" />v{p.version}
-              {p.active ? translateNow("source.active.9687961165") : ""}
+              {p.active ? " " + translateNow("source.active.9687961165") : ""}
             </Button>
           ))}
         </div>
