@@ -474,7 +474,13 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if cacheDir == "" {
 		cacheDir = filepath.Join(os.TempDir(), "trstctl-dodcensus-gocache")
 	}
-	report, err := evaluate(ctx, repo, manifest, osRunner{CacheDir: cacheDir, LinuxRunner: newLinuxRuntimeExecutor()}, sel)
+	runner := newLinuxRuntimeExecutor()
+	defer func() {
+		if err := runner.release(repo); err != nil {
+			_, _ = fmt.Fprintf(stderr, "dodcensus: runner cleanup: %v\n", err)
+		}
+	}()
+	report, err := evaluate(ctx, repo, manifest, osRunner{CacheDir: cacheDir, LinuxRunner: runner}, sel)
 	if err != nil {
 		if errors.Is(err, errSelectionNoMatch) {
 			_, _ = fmt.Fprintln(stderr, "dodcensus: selection matches no exact manifest entry")
