@@ -44,12 +44,15 @@ func (s *Server) appendSPIFFEQualificationOption(d Deps, options *[]api.Option) 
 }
 
 func (source spiffeQualificationSource) read(_ context.Context, tenantID string) api.SPIFFERuntimePosture {
+	// Configuration belongs to the bound tenant even before a listener starts.
+	if tenantID == "" || source.configuredFor != tenantID {
+		return api.SPIFFERuntimePosture{}
+	}
 	posture := api.SPIFFERuntimePosture{
-		Configured: source.configured, TenantBound: source.configured && source.configuredFor != "" && source.configuredFor == tenantID,
+		Configured: source.configured, TenantBound: source.configured,
 		TrustDomain: source.trustDomain, SocketURI: "unix://" + source.socketPath,
 		LocalSocketDeprecated: true,
 		HybridSVIDs:           source.hybridSVIDs,
-		SupportedOperations:   []string{"FetchX509SVID", "FetchX509Bundles", "FetchJWTSVID", "FetchJWTBundles", "ValidateJWTSVID"},
 	}
 	if source.server == nil {
 		return posture
@@ -65,7 +68,9 @@ func (source spiffeQualificationSource) read(_ context.Context, tenantID string)
 	posture.SocketURI = "unix://" + sp.socket
 	posture.RegistrationEntryCount = sp.registrationEntryCount
 	posture.LocalWorkloadsServed = sp.localWorkloadsServed
-	if !sp.localWorkloadsServed {
+	if sp.localWorkloadsServed {
+		posture.SupportedOperations = []string{"FetchX509SVID", "FetchX509Bundles", "FetchJWTSVID", "FetchJWTBundles", "ValidateJWTSVID"}
+	} else {
 		// A85: this socket answers validators, not workloads.
 		posture.SupportedOperations = []string{"FetchX509Bundles", "FetchJWTBundles", "ValidateJWTSVID"}
 	}

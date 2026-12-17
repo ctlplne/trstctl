@@ -9,14 +9,6 @@ import (
 	"time"
 )
 
-var spiffeQualificationOperations = []string{
-	"FetchX509SVID",
-	"FetchX509Bundles",
-	"FetchJWTSVID",
-	"FetchJWTBundles",
-	"ValidateJWTSVID",
-}
-
 // SPIFFERuntimePosture is the credential-free state the composition root can
 // prove about the SPIFFE Workload API for one authenticated tenant. It never
 // carries SVIDs, key material, bundle bytes, audience values, or selector values.
@@ -91,12 +83,13 @@ func (a *API) qualifySPIFFE(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	posture := SPIFFERuntimePosture{SupportedOperations: append([]string(nil), spiffeQualificationOperations...)}
+	var posture SPIFFERuntimePosture
 	if a.spiffeQualificationPosture != nil {
 		posture = a.spiffeQualificationPosture(r.Context(), tenantID)
 	}
-	if len(posture.SupportedOperations) == 0 {
-		posture.SupportedOperations = append([]string(nil), spiffeQualificationOperations...)
+	// An incomplete or unbound source may not expose another tenant's settings.
+	if !posture.TenantBound {
+		posture = SPIFFERuntimePosture{}
 	}
 	posture.TrustDomain = strings.TrimSpace(posture.TrustDomain)
 	posture.SocketURI = strings.TrimSpace(posture.SocketURI)
@@ -104,7 +97,13 @@ func (a *API) qualifySPIFFE(w http.ResponseWriter, r *http.Request) {
 }
 
 func buildSPIFFEQualification(posture SPIFFERuntimePosture, checkedAt time.Time) SPIFFEQualification {
-	clientBoundary := "Workloads fetch short-lived credentials from their local Unix socket; operators review readiness here without receiving workload key material."
+	clientBoundary := "Check the tenant binding and listener before connecting a client."
+	if posture.TenantBound && posture.Served {
+		clientBoundary = "This socket serves trust bundles and JWT validation. For workload credentials, use the host agent socket configured with --workload-api-socket."
+		if posture.LocalWorkloadsServed {
+			clientBoundary = "Local issuance is enabled on this socket. Migrate workloads to their host agent socket."
+		}
+	}
 	if posture.HybridSVIDs {
 		clientBoundary += " Hybrid X.509-SVIDs are enabled: clients must parse both the classical and ML-DSA-65 key entries; stock go-spiffe v2.8.1 rejects this response."
 	}
@@ -151,7 +150,7 @@ func buildSPIFFEQualification(posture SPIFFERuntimePosture, checkedAt time.Time)
 		RegistrationEntryCount: posture.RegistrationEntryCount, LocalSocketDeprecated: posture.LocalSocketDeprecated,
 		LocalWorkloadsServed: posture.LocalWorkloadsServed,
 		HybridSVIDs:          posture.HybridSVIDs,
-		SupportedOperations:  append([]string(nil), posture.SupportedOperations...), Checks: checks,
+		SupportedOperations:  append([]string{}, posture.SupportedOperations...), Checks: checks,
 		PreviewWrites: []string{}, PreviewExternalEffects: []string{}, PreviewSignerCalls: []string{},
 		Proof: []string{
 			"This qualification reads only in-memory served posture and Unix socket file metadata for the authenticated tenant.",

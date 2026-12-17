@@ -1551,6 +1551,126 @@ describe("protocol surface", () => {
     expect(command).not.toMatch(/BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|password=|secret=/i);
   });
 
+  it("uses the checked SPIFFE validator socket in the register and both client examples, even when public probes arrive later", async () => {
+    const uri = "unix:///srv/security/validate.sock";
+    const writeText = installClipboardSpy();
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    apiMock.spiffeQualification.mockResolvedValueOnce({
+      ...fixture,
+      socket_uri: uri,
+      local_workloads_served: false,
+      supported_operations: ["FetchX509Bundles", "FetchJWTBundles", "ValidateJWTSVID"],
+    });
+    const probes = await apiMock.protocolStatuses.getMockImplementation()!();
+    let finish!: () => void;
+    apiMock.protocolStatuses.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(probes);
+      }),
+    );
+    mountProtocols();
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    for (const button of setup.getAllByRole("button")) expect(button).toBeDisabled();
+    expect(setup.getByText(/example only/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run safe SPIFFE check" }));
+    const env = "export SPIFFE_ENDPOINT_SOCKET='unix:///srv/security/validate.sock'";
+    const go = 'bundles, err := workloadapi.FetchX509Bundles(ctx, workloadapi.WithAddr("unix:///srv/security/validate.sock"))';
+    expect(await setup.findByText(env)).toBeInTheDocument();
+    finish();
+    await screen.findByText("ACME directory responded.");
+    const row = within(screen.getByRole("row", { name: /SPIFFE.*validate.sock/ }));
+    expect(row.getByText(uri)).toBeInTheDocument();
+    expect(row.getByText("Validation only")).toBeInTheDocument();
+    expect(row.queryByText(/HTTP 0/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/run\/trstctl-spiffe\/workload.sock/)).not.toBeInTheDocument();
+    expect(setup.getByText(go)).toBeInTheDocument();
+    expect(setup.getByText(/--workload-api-socket/)).toBeInTheDocument();
+    expect(setup.queryByText(/NewX509Source|spiffe-helper/)).not.toBeInTheDocument();
+    for (const button of setup.getAllByRole("button")) fireEvent.click(button);
+    expect(writeText.mock.calls).toEqual([[env], [go]]);
+  });
+
+  it("formats the checked path for spiffe-helper and a URI for go-spiffe and reports a rejected clipboard write", async () => {
+    const writeText = installClipboardSpy().mockRejectedValueOnce(new Error("denied"));
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: "unix:///run/team one/issue.sock" });
+    await renderProtocols();
+    fireEvent.click(screen.getByRole("button", { name: "Run safe SPIFFE check" }));
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    const shell = "SPIFFE_ENDPOINT_SOCKET='/run/team one/issue.sock' spiffe-helper -config ./spiffe-helper.conf";
+    expect(await setup.findByText(shell)).toBeInTheDocument();
+    expect(setup.getByText(/workloadapi.WithAddr\("unix:\/\/\/run\/team one\/issue.sock"\)/)).toBeInTheDocument();
+    fireEvent.click(setup.getByRole("button", { name: "Copy SPIFFE spiffe-helper command" }));
+    expect(writeText).toHaveBeenCalledWith(shell);
+    expect(await setup.findByRole("alert")).toHaveTextContent(/copy.*manually/i);
+    expect(setup.queryByText(/Copied command/)).not.toBeInTheDocument();
+  });
+
+  it("withdraws old SPIFFE instructions immediately on recheck, including failure and blocked replies", async () => {
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: "unix:///run/prior.sock" });
+    await renderProtocols();
+    const panel = within(screen.getByRole("region", { name: "SPIFFE workload identity readiness" }));
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    fireEvent.click(panel.getByRole("button", { name: "Run safe SPIFFE check" }));
+    await panel.findByText("unix:///run/prior.sock");
+    let fail!: () => void;
+    apiMock.spiffeQualification.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("Socket review interrupted"));
+      }),
+    );
+    fireEvent.click(panel.getByRole("button", { name: "Run again" }));
+    expect(screen.queryByText(/prior\.sock/)).not.toBeInTheDocument();
+    expect(setup.queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    fail();
+    await panel.findByText("Socket review interrupted");
+    expect(screen.queryByText(/prior\.sock|workload\.sock/)).not.toBeInTheDocument();
+    apiMock.spiffeQualification.mockResolvedValueOnce({
+      ...fixture,
+      ready: false,
+      blockers: ["Stopped"],
+      checks: fixture.checks.map((c: { id: string }) => ({ ...c, passed: c.id !== "socket-listening" })),
+    });
+    fireEvent.click(panel.getByRole("button", { name: "Run safe SPIFFE check" }));
+    await panel.findByText("SPIFFE needs attention");
+    expect(setup.queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: /SPIFFE.*workload.sock/ })).queryByText("Enabled")).not.toBeInTheDocument();
+  });
+
+  it("rejects malformed or contradictory SPIFFE evidence before offering a client command", async () => {
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    await renderProtocols();
+    const panel = within(screen.getByRole("region", { name: "SPIFFE workload identity readiness" }));
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    for (const override of [
+      { socket_uri: "unix://remote/path" },
+      { socket_uri: "unix:///run/../private.sock" },
+      { socket_uri: "unix:///run/a.sock\nextra" },
+      { socket_uri: "unix:///run/a.sock?options=unsupported" },
+      { checks: fixture.checks.filter((c: { id: string }) => c.id !== "tenant-binding") },
+      { local_workloads_served: false },
+      { preview_signer_calls: ["unexpected"] },
+    ]) {
+      apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, ...override });
+      fireEvent.click(panel.getByRole("button", { name: "Run safe SPIFFE check" }));
+      expect(await panel.findByText("The SPIFFE check returned incomplete evidence.")).toBeInTheDocument();
+      expect(setup.queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    }
+  });
+
+  it("quotes the socket separately for a shell and Go and limits hybrid client examples to bundle reads", async () => {
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    const path = "unix:///run/O'Brien/service.sock";
+    apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: path, hybrid_svids: true });
+    await renderProtocols();
+    fireEvent.click(screen.getByRole("button", { name: "Run safe SPIFFE check" }));
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    expect(await setup.findByText("export SPIFFE_ENDPOINT_SOCKET='unix:///run/O'\\''Brien/service.sock'")).toBeInTheDocument();
+    expect(setup.getByText('bundles, err := workloadapi.FetchX509Bundles(ctx, workloadapi.WithAddr("unix:///run/O\'Brien/service.sock"))')).toBeInTheDocument();
+    expect(setup.queryByText(/NewX509Source|spiffe-helper/)).not.toBeInTheDocument();
+  });
+
   it("runs the effect-free SPIFFE UDS readiness check only when the operator asks", async () => {
     const user = userEvent.setup();
     await renderProtocols();

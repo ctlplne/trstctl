@@ -24,6 +24,7 @@ import { ACMEAdminPanel } from "@/pages/protocols/ACMEAdminPanel";
 import { ESTOperatorPanel } from "@/pages/protocols/ESTOperatorPanel";
 import { SCEPOperatorPanel } from "@/pages/protocols/SCEPOperatorPanel";
 import { CMPOperatorPanel } from "@/pages/protocols/CMPOperatorPanel";
+import { spiffeCommands } from "@/pages/protocols/spiffeClientSetup";
 import { SPIFFEOperatorPanel } from "@/pages/protocols/SPIFFEOperatorPanel";
 import { TSAOperatorPanel } from "@/pages/protocols/TSAOperatorPanel";
 import { TSACertificatesPanel } from "@/pages/protocols/TSACertificatesPanel";
@@ -243,7 +244,15 @@ const protocolSurfaces: ProtocolSurface[] = [
 
 export function Protocols() {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copyResult, setCopyResult] = useState<{ key: string; ok: boolean } | null>(null);
+  const copyAttempt = useRef(0);
+  // undefined is the initial example. Rechecking drops the previous endpoint immediately.
+  const [spiffe, setSPIFFE] = useState<SPIFFEQualification | null>();
+  const recordSPIFFEQualification = useCallback((result: SPIFFEQualification | null) => {
+    copyAttempt.current++;
+    setCopyResult(null);
+    setSPIFFE(result);
+  }, []);
   const [protocolStatuses, setProtocolStatuses] = useState<ProtocolRuntimeStatus[]>([]);
   const [relayAgents, setRelayAgents] = useState<Agent[]>([]);
   const [relayTopologyError, setRelayTopologyError] = useState<string | null>(null);
@@ -356,29 +365,48 @@ export function Protocols() {
 
   const statusByProtocol = new Map(protocolStatuses.map((status) => [status.protocol, status]));
   const relaySegments = enrollmentRelaySegments(relayAgents);
-  const readyMethodCount = protocolSurfaces.filter((protocol) => {
-    const status = statusByProtocol.get(protocol.id);
-    return status?.enabled && status.served;
-  }).length;
+  // Count the responders actually probed. The private socket check is a separate observation.
+  const readyMethodCount = protocolStatuses.filter((status) => status.enabled && status.served).length;
+  const socketLabel = !spiffe
+    ? t("protocols.spiffeCheck.unchecked")
+    : !spiffe.ready
+      ? t("protocols.spiffeCheck.blocked")
+      : spiffe.local_workloads_served
+        ? t("protocols.spiffeCheck.ready")
+        : t("protocols.spiffeCheck.validationOnly");
+  const socketGuide =
+    spiffe === undefined
+      ? t("protocols.spiffeCheck.example")
+      : !spiffe?.ready
+        ? t("protocols.spiffeCheck.noCommands")
+        : !spiffe.local_workloads_served
+          ? t("protocols.spiffeCheck.validatorGuide")
+          : spiffe.hybrid_svids
+            ? t("protocols.spiffeCheck.hybridGuide")
+            : t("protocols.spiffeCheck.helperGuide");
+  if (spiffe !== undefined) {
+    statusByProtocol.set("spiffe", {
+      protocol: "spiffe",
+      endpoint: spiffe?.socket_uri || t("protocols.spiffeCheck.unavailable"),
+      enabled: Boolean(spiffe?.ready),
+      served: Boolean(spiffe?.ready),
+      detail: spiffe ? t("protocols.spiffeCheck.checked", { time: formatDate(spiffe.checked_at) }) : undefined,
+    });
+  }
   const nextUnreadyMethod = protocolSurfaces.find((protocol) => {
     const status = statusByProtocol.get(protocol.id);
     return !status?.enabled || !status.served;
   });
-
-  const recordSPIFFEQualification = useCallback((result: SPIFFEQualification) => {
-    setProtocolStatuses((current) => [
-      ...current.filter((status) => status.protocol !== "spiffe"),
-      {
-        protocol: "spiffe",
-        endpoint: result.socket_uri,
-        enabled: result.checks.find((check) => check.id === "configured")?.passed ?? false,
-        served: result.ready,
-        status_code: 0,
-        detail: result.ready ? translateNow("protocols.spiffeCheck.ready") : translateNow("protocols.spiffeCheck.blocked"),
-      },
-    ]);
-    setStatusCheckedAt(result.checked_at);
-  }, []);
+  const surfaces = protocolSurfaces.map((protocol) => {
+    if (protocol.id !== "spiffe" || spiffe === undefined) return protocol;
+    return {
+      ...protocol,
+      capability: spiffe?.ready && !spiffe.local_workloads_served ? t("protocols.spiffeCheck.validationCapability") : t("protocols.spiffeCheck.socket"),
+      auth: t("protocols.spiffeCheck.access"),
+      profile: socketGuide,
+      snippets: spiffe ? spiffeCommands(spiffe) : [],
+    };
+  });
 
   function openProtocolOperations(protocolId: string) {
     setOperationsOpen(true);
@@ -392,11 +420,14 @@ export function Protocols() {
     }, 0);
   }
 
-  async function copySnippet(protocol: ProtocolSurface, snippet: ProtocolSnippet) {
+  async function copySnippet(key: string, command: string) {
+    const attempt = ++copyAttempt.current;
+    setCopyResult(null);
     try {
-      await navigator.clipboard?.writeText(snippet.command);
-    } finally {
-      setCopied(`${protocol.id}:${snippet.label}`);
+      await navigator.clipboard.writeText(command);
+      if (copyAttempt.current === attempt) setCopyResult({ key, ok: true });
+    } catch {
+      if (copyAttempt.current === attempt) setCopyResult({ key, ok: false });
     }
   }
 
@@ -546,7 +577,7 @@ export function Protocols() {
             ? t("protocols.readiness.checking")
             : statusError
               ? t("protocols.readiness.unavailable")
-              : t("protocols.readiness.summary", { ready: readyMethodCount, total: protocolSurfaces.length })}
+              : t("protocols.readiness.summary", { ready: readyMethodCount, total: protocolStatuses.length })}
         </h2>
         <p className="text-body text-muted-foreground">
           {statusLoading
@@ -572,16 +603,23 @@ export function Protocols() {
             const status = statusByProtocol.get(protocol.id);
             const ready = Boolean(status?.enabled && status.served);
             const needsAttention = Boolean(status?.enabled && !status.served);
-            const statusLabel = statusLoading
-              ? t("protocols.guide.status.checking")
-              : statusError
-                ? t("protocols.guide.status.unavailable")
-                : ready
-                  ? t("protocols.guide.status.ready")
-                  : needsAttention
-                    ? t("protocols.guide.status.needsAttention")
-                    : t("protocols.guide.status.notSetUp");
-            const statusClass = ready ? "text-status-success" : needsAttention ? "text-status-warning" : "text-muted-foreground";
+            const statusLabel =
+              protocol.id === "spiffe"
+                ? socketLabel
+                : statusLoading
+                  ? t("protocols.guide.status.checking")
+                  : statusError
+                    ? t("protocols.guide.status.unavailable")
+                    : ready
+                      ? t("protocols.guide.status.ready")
+                      : needsAttention
+                        ? t("protocols.guide.status.needsAttention")
+                        : t("protocols.guide.status.notSetUp");
+            const statusClass = (protocol.id === "spiffe" ? spiffe?.ready : ready)
+              ? "text-status-success"
+              : needsAttention
+                ? "text-status-warning"
+                : "text-muted-foreground";
             return (
               <li key={protocol.id} className="grid gap-3 py-4 md:grid-cols-[minmax(0,1fr)_10rem_auto] md:items-center">
                 <div className="min-w-0">
@@ -843,7 +881,7 @@ export function Protocols() {
           <CMPOperatorPanel diagnostics={diagnostics?.items ?? []} />
           <TSAOperatorPanel />
           <TSACertificatesPanel />
-          <SPIFFEOperatorPanel onResult={recordSPIFFEQualification} />
+          <SPIFFEOperatorPanel result={spiffe} onResult={recordSPIFFEQualification} />
 
           <section aria-labelledby="protocol-status-heading" className="border-y border-border py-4">
             <h2 id="protocol-status-heading" className="text-title font-semibold">
@@ -883,7 +921,7 @@ export function Protocols() {
                   </tr>
                 </thead>
                 <tbody>
-                  {protocolSurfaces.map((protocol) => {
+                  {surfaces.map((protocol) => {
                     const status = statusByProtocol.get(protocol.id);
                     return (
                       <tr id={`protocol-row-${protocol.id}`} key={protocol.id} className="align-top scroll-mt-24">
@@ -903,9 +941,16 @@ export function Protocols() {
                           <p className="mt-1 text-muted-foreground">{protocol.profile}</p>
                         </td>
                         <td>
-                          <ProtocolStatusBadge status={status} />
+                          {protocol.id === "spiffe" ? (
+                            <p className={spiffe?.ready ? "text-status-success" : "text-muted-foreground"}>{socketLabel}</p>
+                          ) : (
+                            <ProtocolStatusBadge status={status} />
+                          )}
+                          {protocol.id === "spiffe" && spiffe === undefined && (
+                            <p className="mt-1 text-caption text-muted-foreground">{t("protocols.spiffeCheck.defaultAddress")}</p>
+                          )}
                           <p className="mt-2 font-mono text-xs text-muted-foreground">{status?.endpoint ?? protocolEndpointFallback(protocol.id)}</p>
-                          {status?.status_code != null && (
+                          {protocol.id !== "spiffe" && status?.status_code != null && (
                             <p className="mt-1 text-caption text-muted-foreground">
                               {translateNow("source.http.56d6f32151")} {status.status_code}
                             </p>
@@ -1317,7 +1362,7 @@ export function Protocols() {
             <h2 id="client-setup-heading" className="text-title font-semibold">
               {translateNow("source.client.setup.4ba2b51d20")}
             </h2>
-            {protocolSurfaces.map((protocol) => (
+            {surfaces.map((protocol) => (
               <section key={protocol.id} aria-labelledby={`${protocol.id}-heading`} className="min-w-0 border-y border-border py-4">
                 <div className="grid min-w-0 gap-4 lg:grid-cols-[14rem_minmax(0,1fr)] *:min-w-0">
                   <div>
@@ -1327,6 +1372,14 @@ export function Protocols() {
                     <p className="mt-1 text-sm text-muted-foreground">{protocol.capability}</p>
                   </div>
                   <div className="grid min-w-0 gap-3 *:min-w-0">
+                    {protocol.id === "spiffe" && (
+                      <p id="spiffe-command-guide" className="text-sm text-muted-foreground">
+                        {socketGuide}{" "}
+                        <a className="underline" href="#spiffe-operator-panel">
+                          {t("protocols.spiffeCheck.heading")}
+                        </a>
+                      </p>
+                    )}
                     {protocol.snippets.map((snippet) => {
                       const copiedKey = `${protocol.id}:${snippet.label}`;
                       return (
@@ -1338,7 +1391,9 @@ export function Protocols() {
                               size="sm"
                               variant="outline"
                               aria-label={translateNow("source.copy.value1.value2.command.fbc14f63f6", { value1: protocol.name, value2: snippet.label })}
-                              onClick={() => void copySnippet(protocol, snippet)}
+                              disabled={protocol.id === "spiffe" && !spiffe?.ready}
+                              aria-describedby={protocol.id === "spiffe" ? "spiffe-command-guide" : undefined}
+                              onClick={() => void copySnippet(copiedKey, snippet.command)}
                             >
                               <Copy className="h-4 w-4" aria-hidden="true" />
                               {translateNow("source.copy.e21f935f11")}
@@ -1350,9 +1405,14 @@ export function Protocols() {
                           >
                             <code className="block min-w-max text-xs">{snippet.command}</code>
                           </ScrollableRegion>
-                          {copied === copiedKey && (
-                            <p className="mt-2 text-xs text-muted-foreground">{translateNow("source.copied.command.without.token.material.6c656e4f88")}</p>
-                          )}
+                          {copyResult?.key === copiedKey &&
+                            (copyResult.ok ? (
+                              <p className="mt-2 text-xs text-muted-foreground">{translateNow("source.copied.command.without.token.material.6c656e4f88")}</p>
+                            ) : (
+                              <p role="alert" className="mt-2 text-caption text-status-warning">
+                                {t("protocols.copyFailed")}
+                              </p>
+                            ))}
                         </div>
                       );
                     })}

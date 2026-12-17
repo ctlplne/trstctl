@@ -19472,6 +19472,44 @@ export const messages = {
     defaultMessage: "Confirm that workload requests cannot starve the control-plane API.",
     description: "SPIFFE capacity preview detail.",
   },
+  "protocols.copyFailed": {
+    defaultMessage: "Clipboard unavailable. Select the command and copy it manually.",
+    description: "Client command clipboard failure.",
+  },
+  "protocols.spiffeCheck.defaultAddress": { defaultMessage: "Default example, unverified", description: "Label before manual socket review." },
+  "protocols.spiffeCheck.unchecked": { defaultMessage: "Check the socket", description: "Workload method pending manual review." },
+  "protocols.spiffeCheck.unavailable": { defaultMessage: "Unavailable", description: "No socket or tenant binding is available." },
+  "protocols.spiffeCheck.validationOnly": { defaultMessage: "Validation only", description: "The local control plane serves validators." },
+  "protocols.spiffeCheck.validationCapability": { defaultMessage: "Trust bundles and JWT validation", description: "Control plane validation features." },
+  "protocols.spiffeCheck.validatorEnv": { defaultMessage: "Validator environment", description: "Shell variable for a SPIFFE bundle reader." },
+  "protocols.spiffeCheck.checked": { defaultMessage: "Socket checked {time}", description: "Separate socket observation timestamp." },
+  "protocols.spiffeCheck.access": {
+    defaultMessage: "Connect on the machine where the private socket is mounted.",
+    description: "Local socket access requirement.",
+  },
+  "protocols.spiffeCheck.example": {
+    defaultMessage:
+      "Example only. Run the safe SPIFFE check to get commands for this installation. The default address below assumes a local issuer and a URI-aware client.",
+    description: "Unverified setup example.",
+  },
+  "protocols.spiffeCheck.noCommands": {
+    defaultMessage: "Run the safe SPIFFE check and resolve any failed checks before connecting.",
+    description: "Withhold commands while checking or blocked.",
+  },
+  "protocols.spiffeCheck.validatorGuide": {
+    defaultMessage:
+      "Use this socket to read trust bundles or validate JWTs. For workload credentials, connect to the host agent address set with --workload-api-socket.",
+    description: "Distinguish validators from workloads.",
+  },
+  "protocols.spiffeCheck.helperGuide": {
+    defaultMessage:
+      "Local issuance is enabled. For spiffe-helper 0.11, omit agent_address in the config and unset SPIRE_AGENT_ADDRESS. The helper adds unix:// to the path. Go clients take the full URI.",
+    description: "Client address formats for an opted-in socket.",
+  },
+  "protocols.spiffeCheck.hybridGuide": {
+    defaultMessage: "These examples read trust bundles. Fetching a hybrid certificate requires a client that understands both key types.",
+    description: "Avoid unsupported hybrid workload clients.",
+  },
   "protocols.spiffeCheck.ready": { defaultMessage: "SPIFFE is ready for a workload client", description: "Successful SPIFFE qualification state." },
   "protocols.spiffeCheck.blocked": { defaultMessage: "SPIFFE needs attention", description: "Blocked SPIFFE qualification state." },
   "protocols.spiffeCheck.trustDomain": { defaultMessage: "Trust domain", description: "SPIFFE trust-domain label." },

@@ -443,24 +443,37 @@ license gate. Keep the default for stock go-spiffe and spiffe-helper clients.
 
 #### Check the running path before connecting a workload
 
-Open **How machines request credentials** and find **SPIFFE workload identity
-readiness**. The console automatically asks the running control plane for a safe,
-tenant-scoped review of the exact trust domain, Unix socket, owner-only socket mode,
+In **How machines request credentials**, choose View setup beside Workload
+identity (SPIFFE), then Run safe SPIFFE check. Before that check the console
+shows a disabled example. The check asks the running control plane for the
+tenant's exact trust domain, Unix socket, owner-only socket mode,
 registration-rule count, isolated issuing path, activation gate, and bounded worker
 capacity. It does not dial the socket, request an SVID, call the signer, or write
 state. Each failed gate names the repair that keeps the system fail-closed.
 
-Headless operators can run the same check:
+The standalone archive includes a CLI for the same check.
 
 ```sh
-trstctl protocols spiffe qualify
+trstctl-cli protocols spiffe qualify
 ```
 
 That command calls `POST /api/v1/protocols/spiffe/qualification` as an authenticated
-read-only request. A green result proves the running server is ready for a workload
-client; it does not claim that a workload has fetched an identity. Final wire proof
-still uses a stock go-spiffe or spiffe-helper client against the reported
-`unix://...` path.
+read-only request. Compare `socket_uri` with the protocol register and the client
+setup examples on the same machine. A missing tenant binding hides the address
+and trust domain. Rechecking withdraws the previous instructions immediately.
+
+**Validation only** means this socket can return trust bundles and validate
+JWTs. To test the connection, use the Go example in Client setup with a bounded
+context. Check that the bundle returned by `FetchX509Bundles` contains the
+expected trust domain and root. For an identity, use the host agent's socket.
+The safe check alone cannot prove either client operation.
+
+For an existing local issuer, go-spiffe takes the full `unix:///...` URI.
+spiffe-helper 0.11 adds the scheme itself. Give that helper the absolute path
+in `SPIFFE_ENDPOINT_SOCKET`, unset `SPIRE_AGENT_ADDRESS` and omit
+`agent_address` from the helper config because it overrides the environment.
+Use the stock helper only with classical SVIDs. For hybrid SVIDs, the console
+shows the trust bundle example and a compatible workload client is required.
 
 The control plane's own socket no longer issues SVIDs to workloads by default. Run
 `trstctl-agent` on each host with `--workload-api-socket`, bind registration entries

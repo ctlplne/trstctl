@@ -103,6 +103,43 @@ func TestSPIFFEQualificationFailsClosedAndNamesEveryBlockedGate(t *testing.T) {
 	}
 }
 
+func TestSPIFFEQualificationRedactsUnboundPosture(t *testing.T) {
+	handler := api.New(nil, nil, nil,
+		api.WithInsecureHeaderResolver(),
+		api.WithSPIFFEQualificationPosture(func(context.Context, string) api.SPIFFERuntimePosture {
+			return api.SPIFFERuntimePosture{
+				Configured: true, Served: true, Activated: true, TenantBound: false,
+				TrustDomain: "another.example.test", SocketURI: "unix:///private/other.sock",
+				SocketReady: true, SocketOwnerOnly: true, SocketMode: "Srwx------",
+				RegistrationEntryCount: 9, IssuingPathReady: true, BulkheadReady: true,
+				LocalWorkloadsServed: true, HybridSVIDs: true, SupportedOperations: []string{"FetchX509SVID"},
+			}
+		}),
+	)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/protocols/spiffe/qualification", nil)
+	req.Header.Set("X-Tenant-ID", spiffeQualificationTenant)
+	req.Header.Set("X-Subject", "operator-a")
+	req.Header.Set("X-Roles", "admin")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var got api.SPIFFEQualification
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("expected a readable qualification, got %d", rec.Code)
+	}
+	if got.Ready || !got.EffectFree || got.TrustDomain != "" || got.SocketURI != "" || got.SocketMode != "" ||
+		got.RegistrationEntryCount != 0 || got.LocalWorkloadsServed || got.HybridSVIDs || got.SupportedOperations == nil || len(got.SupportedOperations) > 0 {
+		t.Fatal("unbound qualification disclosed tenant configuration or advertised unavailable operations")
+	}
+	for _, c := range got.Checks {
+		if c.Passed {
+			t.Errorf("unbound tenant received a positive result for %s", c.ID)
+		}
+	}
+	if len(got.Checks) != 9 || len(got.Blockers) != 9 {
+		t.Fatal("missing blocked checks for unbound tenant")
+	}
+}
+
 func TestSPIFFEQualificationRouteIsRegisteredReadOnlyAndAuthenticated(t *testing.T) {
 	var found bool
 	for _, route := range api.New(nil, nil, nil).Routes() {

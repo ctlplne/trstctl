@@ -6,6 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import { api, type SPIFFEQualification } from "@/lib/api";
 
+import { isLocalSocket, readySocketEvidence } from "./spiffeClientSetup";
+
 const previewChecks = [
   ["identity", "protocols.spiffeCheck.identityPreview", "protocols.spiffeCheck.identityPreviewDetail"],
   ["socket", "protocols.spiffeCheck.socketPreview", "protocols.spiffeCheck.socketPreviewDetail"],
@@ -22,12 +24,14 @@ function isSPIFFEQualification(value: unknown): value is SPIFFEQualification {
     result.effect_free === true &&
     typeof result.trust_domain === "string" &&
     typeof result.socket_uri === "string" &&
+    (!result.socket_uri || isLocalSocket(result.socket_uri)) &&
     result.transport === "unix" &&
     typeof result.registration_entry_count === "number" &&
     typeof result.hybrid_svids === "boolean" &&
     typeof result.local_socket_deprecated === "boolean" &&
     typeof result.local_workloads_served === "boolean" &&
     Array.isArray(result.supported_operations) &&
+    result.supported_operations.every((op) => typeof op === "string") &&
     Array.isArray(result.checks) &&
     result.checks.every(
       (check) =>
@@ -36,32 +40,42 @@ function isSPIFFEQualification(value: unknown): value is SPIFFEQualification {
         typeof check.id === "string" &&
         typeof check.label === "string" &&
         typeof check.passed === "boolean" &&
-        typeof check.detail === "string",
+        typeof check.detail === "string" &&
+        (check.recovery == null || typeof check.recovery === "string"),
     ) &&
     Array.isArray(result.preview_writes) &&
+    !result.preview_writes.length &&
     Array.isArray(result.preview_external_effects) &&
+    !result.preview_external_effects.length &&
     Array.isArray(result.preview_signer_calls) &&
+    !result.preview_signer_calls.length &&
     Array.isArray(result.proof) &&
-    Array.isArray(result.blockers)
+    Array.isArray(result.blockers) &&
+    typeof result.client_boundary === "string" &&
+    (!result.ready || readySocketEvidence(result as SPIFFEQualification))
   );
 }
 
-export function SPIFFEOperatorPanel({ onResult }: { onResult?: (result: SPIFFEQualification) => void }) {
+export function SPIFFEOperatorPanel({
+  result,
+  onResult,
+}: {
+  result: SPIFFEQualification | null | undefined;
+  onResult: (result: SPIFFEQualification | null) => void;
+}) {
   const { t } = useTranslation();
-  const [result, setResult] = useState<SPIFFEQualification | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const runCheck = useCallback(async () => {
+    onResult(null);
     setRunning(true);
     setError(null);
     try {
       const next = await api.spiffeQualification();
       if (!isSPIFFEQualification(next)) throw new Error(translateNow("protocols.spiffeCheck.invalidResult"));
-      setResult(next);
-      onResult?.(next);
+      onResult(next);
     } catch (cause) {
-      setResult(null);
       setError(cause instanceof Error ? cause.message : translateNow("protocols.spiffeCheck.failedBody"));
     } finally {
       setRunning(false);
@@ -84,7 +98,13 @@ export function SPIFFEOperatorPanel({ onResult }: { onResult?: (result: SPIFFEQu
         {result ? (
           <StatusBadge
             value={result.ready ? "ready" : "blocked"}
-            label={result.ready ? t("protocols.spiffeCheck.ready") : t("protocols.spiffeCheck.blocked")}
+            label={
+              !result.ready
+                ? t("protocols.spiffeCheck.blocked")
+                : result.local_workloads_served
+                  ? t("protocols.spiffeCheck.ready")
+                  : t("protocols.spiffeCheck.validationOnly")
+            }
             tone={result.ready ? "success" : "warning"}
           />
         ) : null}
@@ -117,8 +137,8 @@ export function SPIFFEOperatorPanel({ onResult }: { onResult?: (result: SPIFFEQu
         {result ? (
           <div role="status" aria-live="polite" className="grid gap-4">
             <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <RuntimeFact label={t("protocols.spiffeCheck.trustDomain")} value={result.trust_domain} />
-              <RuntimeFact label={t("protocols.spiffeCheck.socket")} value={result.socket_uri} />
+              <RuntimeFact label={t("protocols.spiffeCheck.trustDomain")} value={result.trust_domain || t("protocols.spiffeCheck.unavailable")} />
+              <RuntimeFact label={t("protocols.spiffeCheck.socket")} value={result.socket_uri || t("protocols.spiffeCheck.unavailable")} />
               <RuntimeFact
                 label={t("protocols.spiffeCheck.svidFormat")}
                 value={t(result.hybrid_svids ? "protocols.spiffeCheck.svidHybrid" : "protocols.spiffeCheck.svidClassical")}
@@ -150,17 +170,18 @@ export function SPIFFEOperatorPanel({ onResult }: { onResult?: (result: SPIFFEQu
               ))}
             </ul>
 
-            {result.local_workloads_served ? (
-              <div className="rounded-control border border-status-warning/30 bg-status-warning/5 px-3 py-2 text-sm">
-                <p className="font-medium">{t("protocols.spiffeCheck.migrationHeading")}</p>
-                <p className="mt-1 text-caption text-muted-foreground">{t("protocols.spiffeCheck.migrationBody")}</p>
-              </div>
-            ) : (
-              <div className="rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
-                <p className="font-medium">{t("protocols.spiffeCheck.localIssuanceOffHeading")}</p>
-                <p className="mt-1 text-caption text-muted-foreground">{t("protocols.spiffeCheck.localIssuanceOffBody")}</p>
-              </div>
-            )}
+            {result.ready &&
+              (result.local_workloads_served ? (
+                <div className="rounded-control border border-status-warning/30 bg-status-warning/5 px-3 py-2 text-sm">
+                  <p className="font-medium">{t("protocols.spiffeCheck.migrationHeading")}</p>
+                  <p className="mt-1 text-caption text-muted-foreground">{t("protocols.spiffeCheck.migrationBody")}</p>
+                </div>
+              ) : (
+                <div className="rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+                  <p className="font-medium">{t("protocols.spiffeCheck.localIssuanceOffHeading")}</p>
+                  <p className="mt-1 text-caption text-muted-foreground">{t("protocols.spiffeCheck.localIssuanceOffBody")}</p>
+                </div>
+              ))}
 
             <div className="rounded-control border border-status-success/30 bg-status-success/5 px-3 py-2 text-caption text-muted-foreground">
               {t("protocols.spiffeCheck.effectProof")}
