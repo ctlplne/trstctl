@@ -24,12 +24,45 @@ type CMPRuntimePosture struct {
 	IssuingPathReady       bool
 	ProfileName            string
 	ProfileReady           bool
+	ProfileIssue           CMPProfileIssue
 	BindingMode            string
 	BulkheadReady          bool
 }
 
-// CMPQualificationPosture reads in-memory served state. It must not perform a
-// network call, database query, signer operation, event append, or outbox write.
+// CMPProfileIssue distinguishes server-side policy decisions without exposing
+// raw database errors, certificate requests, or another tenant's settings.
+type CMPProfileIssue string
+
+const (
+	CMPProfileUnbound      CMPProfileIssue = "unbound"
+	CMPProfileInactive     CMPProfileIssue = "inactive"
+	CMPProfileIncompatible CMPProfileIssue = "incompatible"
+	CMPProfileApproval     CMPProfileIssue = "approval"
+	CMPProfileIssuer       CMPProfileIssue = "issuer"
+	CMPProfileNamespace    CMPProfileIssue = "namespace"
+)
+
+func (issue CMPProfileIssue) recovery() string {
+	switch issue {
+	case CMPProfileUnbound:
+		return "Bind the intended active profile using ca.default_profile and restart. Review all other protocols sharing this default first."
+	case CMPProfileInactive:
+		return "Check that the configured default names an active profile for this organization."
+	case CMPProfileIncompatible:
+		return "This profile does not permit CMP. Check the allowed enrollment methods and select the reviewed profile for this device."
+	case CMPProfileApproval:
+		return "This profile requires human approval. Request the certificate through the approval workflow. Keep the approval requirement enabled."
+	case CMPProfileNamespace:
+		return "Configure an approved DNS namespace for this organization's platform CA certificates before using CMP."
+	case CMPProfileIssuer:
+		return "Check that the profile's selected certificate authority is available for this organization before retrying."
+	default:
+		return "Check the tenant binding and access to the active profile. Keep the name, key use, validity and algorithm rules in place."
+	}
+}
+
+// CMPQualificationPosture reads the served mount and its current, tenant-scoped
+// profile. It must never call an external system or signer, or write state.
 // Keeping this as a function rather than a mutable service makes the read-only
 // boundary visible at the API attachment seam.
 type CMPQualificationPosture func(context.Context, string) CMPRuntimePosture
@@ -62,7 +95,7 @@ type CMPQualification struct {
 	Blockers               []string                `json:"blockers"`
 }
 
-// WithCMPQualificationPosture attaches the secret-free, in-memory CMP posture
+// WithCMPQualificationPosture attaches the secret-free CMP posture
 // reader. The supplied function is called only after authentication and tenant
 // resolution; it receives the authenticated tenant and no caller-controlled
 // resource identifier.
@@ -114,8 +147,8 @@ func buildCMPQualification(posture CMPRuntimePosture, checkedAt time.Time) CMPQu
 			"The event-sourced issuer and isolated signer path are attached.",
 			"Repair signer health, issuing CA material, event log, or idempotency wiring before allowing a client retry."),
 		cmpCheck("profile-policy", "Issuing profile", posture.ProfileReady,
-			"The server can enforce the "+posture.ProfileName+" certificate profile.",
-			"Repair the configured issuing profile and policy; do not weaken name, EKU, validity, or algorithm constraints."),
+			"The "+posture.ProfileName+" policy permits CMP. Each request must still meet its identity, key and lifetime rules.",
+			posture.ProfileIssue.recovery()),
 		cmpCheck("bounded-capacity", "Bounded enrollment capacity", posture.BulkheadReady,
 			"CMP enrollment uses the bounded protocol worker pool.",
 			"Restore the protocol bulkhead before retrying so enrollment load cannot starve the control plane API."),
@@ -135,9 +168,9 @@ func buildCMPQualification(posture CMPRuntimePosture, checkedAt time.Time) CMPQu
 		ClientTrustAnchorCount: posture.ClientTrustAnchorCount,
 		Checks:                 checks, PreviewWrites: []string{}, PreviewExternalEffects: []string{}, PreviewSignerCalls: []string{},
 		Proof: []string{
-			"This qualification reads only in-memory server posture for the authenticated tenant.",
+			"This check reads the running configuration and current certificate policy for the authenticated organization.",
 			"It does not create, parse, send, or store a CSR, PKIMessage, protection credential, certificate, or private key.",
-			"It does not call the signer, event log, outbox, database, or network; only POST /cmp can attempt enrollment.",
+			"It makes no writes or calls to the signer, external systems, event log or outbox. Only an enrollment request can issue a certificate.",
 		},
 		Blockers: blockers,
 	}

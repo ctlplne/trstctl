@@ -100,6 +100,8 @@ const (
 	CauseESTKeyRequired       Cause = "est_key_required"
 	CauseESTKeyRejected       Cause = "est_key_rejected"
 	CauseESTScopeDenied       Cause = "est_scope_denied"
+	CauseCMPRenewalPath       Cause = "cmp_renewal_path_denied"
+	CauseCMPApprovalRequired  Cause = "cmp_approval_required"
 	CauseProfileBinding       Cause = "profile_binding_required"
 	CauseProfileRefused       Cause = "profile_refused"
 	CauseESTReenrollOnly      Cause = "est_reenroll_only"
@@ -183,6 +185,14 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 	CauseESTScopeDenied: {
 		"The access key lacks permission to issue certificates.",
 		"Use an authorized access key scoped to certs:issue for this organization. Read access alone cannot enroll a device.",
+	},
+	CauseCMPRenewalPath: {
+		"The certificate's original enrollment method is missing or is not allowed to renew through CMP.",
+		"Check the issuance record and protocols.cmp_renewal_enrollment_protocols. Use the approved renewal method for this device. Do not widen the list to clear the error.",
+	},
+	CauseCMPApprovalRequired: {
+		"This profile requires a human approval that a CMP request cannot provide.",
+		"Use the approved certificate request workflow for this profile. Keep the approval requirement enabled.",
 	},
 	CauseProfileBinding: {
 		"Enrollment needs an explicit certificate profile.",

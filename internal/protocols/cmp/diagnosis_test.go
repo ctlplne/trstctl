@@ -48,6 +48,9 @@ func TestCMPIdentityMismatchEmitsTypedSecretFreeDiagnostic(t *testing.T) {
 		diagnosis.Cause != enrollmentdiag.CauseNameNotPermitted {
 		t.Fatalf("diagnosis = %+v, want CMP authorize/name_not_permitted", diagnosis)
 	}
+	if !strings.Contains(diagnosis.Remediation, "DER") || !strings.Contains(diagnosis.Remediation, "SAN") {
+		t.Fatalf("identity mismatch needs subject and name guidance: %s", diagnosis.Remediation)
+	}
 	if !strings.HasPrefix(diagnosis.OperationRef, "cmp-message:sha256:") ||
 		diagnosis.OperationRef == "cmp-message:sha256:" || diagnosis.EndpointRef != "cmp.example.test:9443" {
 		t.Fatalf("diagnostic references = %+v, want exact operation and endpoint", diagnosis)

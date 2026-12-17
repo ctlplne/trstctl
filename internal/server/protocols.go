@@ -560,6 +560,8 @@ func (p *protocolIssuer) ensureTenantCRL(ctx context.Context, tenantID string) e
 	return p.ensureCRL(ctx, tenantID)
 }
 
+var errCMPApprovalRequired = errors.New("server: CMP requires an exact approval intent for this profile")
+
 // enforceProfile applies the selected certificate profile to a protocol mint
 // (PKIGOV-002), mirroring the API mint's gate (internal/server/issuance.go) and the
 // IssuanceService gate so all three produce the same audit shape. Generic protocols
@@ -610,6 +612,13 @@ func (p *protocolIssuer) enforceRoutedProfile(ctx context.Context, tenantID, pro
 	if expected != nil && actual != *expected {
 		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "issuer changed")
 		return crypto.LeafProfile{}, 0, errors.New("server: certificate profile issuer changed before signing")
+	}
+	// A protected CMP message authenticates a device. It cannot supply a
+	// reviewed issuance intent. Check the exact version used to sign for
+	// every issuer route, including profiles updated after the client check.
+	if protocolName == "cmp" && prof.RequiresApproval {
+		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
+		return crypto.LeafProfile{}, 0, errCMPApprovalRequired
 	}
 	if actual.managed != "" && prof.RequiresApproval {
 		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")

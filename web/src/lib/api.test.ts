@@ -907,7 +907,7 @@ describe("exported API surface census", () => {
       // F60: validates only the requested share lifetime and returns a
       // value-free plan; it creates no share, event, audit, idempotency, or egress.
       "/api/v1/secrets/shares/preview",
-      // F55: this POST reads assembled in-memory CMP posture. It carries no
+      // F55: this POST reads the CMP mount and tenant certificate policy. It carries no
       // body and performs no enrollment, write, signer call, or network call.
       "/api/v1/protocols/cmp/qualification",
       // F24: server-owned UDS metadata only; no workload request, signer call,

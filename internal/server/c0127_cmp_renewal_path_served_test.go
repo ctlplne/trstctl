@@ -68,11 +68,15 @@ func TestServedCMPRefusesALeafAnotherPathIssuedC0127(t *testing.T) {
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/cmp", bytes.NewReader(msg)))
 		return rec.Code, rec.Body.Bytes()
 	}
-	if code, body := exchange(mount(nil), "c0127-txn-1"); code == http.StatusOK {
-		if _, err := crypto.ParseCMPResponse(body); err == nil {
-			t.Fatal("CMP issued a certificate for a request protected by a leaf the EST path issued")
-		}
+	code, body := exchange(mount(nil), "c0127-txn-1")
+	if _, err := crypto.ParseCMPResponse(body); err == nil {
+		t.Fatal("CMP issued a certificate for a request protected by a leaf the EST path issued")
 	}
+	if code != http.StatusForbidden || string(body) != "cmp: protection certificate not authorized\n" {
+		t.Fatalf("want a generic protection refusal, got HTTP %d", code)
+	}
+	reader := seedScopedToken(t, h.store, servedTestTenant, "certs:read")
+	cmpDiagnostic(t, h, reader, "cmp_renewal_path_denied", "cmp_renewal_enrollment_protocols")
 	if code, body := exchange(mount([]string{"cmp", "est"}), "c0127-txn-2"); code != http.StatusOK {
 		t.Fatalf("with est allowed, the exchange was refused: %d %s", code, body)
 	} else if _, err := crypto.ParseCMPResponse(body); err != nil {

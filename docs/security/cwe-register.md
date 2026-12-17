@@ -3398,7 +3398,7 @@ not this file.
 | `internal/server/ca_custody_test.go:270` | same test-owned path proves the mismatch was not overwritten (CWE-22) |
 | `internal/server/cbom_cyclonedx_served_test.go:243` | the repository's own fixture path (CWE-22) |
 | `internal/server/cmdb_readonly_test.go:126` | test reads repo source files it names itself (CWE-22) |
-| `internal/server/cmp_qualification.go:188` | operator-configured local public CRL path, not request input; read bounded below (CWE-22) |
+| `internal/server/cmp_qualification.go:192` | operator-configured local public CRL path, not request input; read bounded below (CWE-22) |
 | `internal/server/code_signing_config.go:99` | operator-configured certificate chain path (CWE-22) |
 | `internal/server/codesign_pkcs11_lab_p9_test.go:69` | the lab runner's build output (CWE-22) |
 | `internal/server/cr260_mysql_sessions_served_test.go:35` | test-owned CA file path returned by the pinned MySQL fixture (CWE-22) |

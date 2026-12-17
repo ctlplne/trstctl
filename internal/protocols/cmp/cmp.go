@@ -42,6 +42,7 @@ type Server struct {
 	inspectCSR                 func([]byte) (crypto.CSRInfo, error)
 	checkProtectionCertificate func(context.Context, *crypto.CMPRequest) (context.Context, error)
 	onFailure                  func(context.Context, enrollmentdiag.Diagnosis)
+	refusalCause               func(error) enrollmentdiag.Cause
 	responseIdentity           func() (certDER []byte, signer crypto.DigestSigner)
 	mux                        *http.ServeMux
 
@@ -99,6 +100,9 @@ type Config struct {
 	// served assembly's tenant-scoped durable projection. It never receives a
 	// request body, CSR, certificate, key, or raw parser error.
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
+	// RefusalCause identifies typed issuer policy failures for the operator
+	// without returning policy details on the client connection.
+	RefusalCause func(error) enrollmentdiag.Cause
 	// ResponseIdentity, when set, supplies per response the certificate and
 	// signer that protect it, and replaces CACertDER and CAKeyPKCS8 (C0153,
 	// C0156). The served composition returns a CA-issued certificate whose
@@ -119,6 +123,7 @@ func New(cfg Config) *Server {
 		inspectCSR:                 cfg.CSRInspector,
 		checkProtectionCertificate: cfg.CheckProtectionCertificate,
 		onFailure:                  cfg.FailureDiagnosis,
+		refusalCause:               cfg.RefusalCause,
 		responseIdentity:           cfg.ResponseIdentity,
 		clientAnchors:              anchors,
 		anchorsErr:                 anchorsErr,
@@ -140,6 +145,10 @@ func (s *Server) Handler() http.Handler { return s.mux }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
 
 const maxCMPBody = 1 << 18 // 256 KiB
+
+// ErrRenewalPathDenied is returned only after the served issuer checks
+// the protection certificate against its own tenant and issuance ledger.
+var ErrRenewalPathDenied = errors.New("cmp: enrollment path not allowed for CMP renewal")
 
 var errCMPProtectionNotStanding = errors.New("cmp: protection certificate is not in good standing")
 
@@ -245,9 +254,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			"cmp:"+txid, cmpIdentityRef(req))
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 	case errors.Is(rerr, errCMPProtectionNotStanding):
-		s.audit(r.Context(), "deny", "protection certificate not in good standing", txid)
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAuthorize, enrollmentdiag.CMPReasonProtectionRejected, rerr),
-			cmpMessageRef(body), cmpIdentityRef(req))
+		reason := "protection certificate not in good standing"
+		diagnosis := enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAuthorize, enrollmentdiag.CMPReasonProtectionRejected, rerr)
+		if errors.Is(rerr, ErrRenewalPathDenied) {
+			reason = "renewal enrollment path denied"
+			diagnosis = enrollmentdiag.Diagnose(enrollmentdiag.ProtocolCMP, enrollmentdiag.StepAuthorize, enrollmentdiag.CauseCMPRenewalPath)
+		}
+		s.audit(r.Context(), "deny", reason, txid)
+		s.emitFailure(r, diagnosis, cmpMessageRef(body), cmpIdentityRef(req))
 		http.Error(w, "cmp: protection certificate not authorized", http.StatusForbidden)
 	case crypto.RefusedSubjectKey(rerr):
 		detail := crypto.SubjectKeyRefusalDetail(rerr)
@@ -256,12 +270,16 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			"cmp:"+txid, cmpIdentityRef(req))
 		http.Error(w, "cmp: enrollment refused: "+detail, http.StatusBadRequest)
 	case rerr != nil:
-		s.audit(r.Context(), "deny", rerr.Error(), txid)
-		// The Enroller contract intentionally does not expose whether an
-		// arbitrary failure came from policy, the signer, persistence, or
-		// response encoding. Keep it unknown instead of guessing from prose.
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, rerr),
-			"cmp:"+txid, cmpIdentityRef(req))
+		// Unclassified issuer errors can contain private data. Record only
+		// a closed code, never infer a policy refusal from the error string.
+		diagnosis := enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, rerr)
+		if s.refusalCause != nil && diagnosis.Cause == enrollmentdiag.CauseUnknown {
+			if cause := s.refusalCause(rerr); cause != enrollmentdiag.CauseUnknown {
+				diagnosis = enrollmentdiag.Diagnose(enrollmentdiag.ProtocolCMP, enrollmentdiag.StepAuthorize, cause)
+			}
+		}
+		s.audit(r.Context(), "deny", string(diagnosis.Cause), txid)
+		s.emitFailure(r, diagnosis, "cmp:"+txid, cmpIdentityRef(req))
 		http.Error(w, "cmp: enrollment refused", http.StatusForbidden)
 	default:
 		s.audit(r.Context(), "allow", "", txid)

@@ -19336,7 +19336,7 @@ export const messages = {
   "protocols.cmpCheck.previewHeading": { defaultMessage: "What this check will inspect", description: "CMP qualification preview heading." },
   "protocols.cmpCheck.safePreview": {
     defaultMessage:
-      "Safety boundary: this reads in-memory readiness only. It sends no PKIMessage, CSR, client certificate, credential, or private key; it makes no write, signer call, or network call.",
+      "This reads the running configuration and your organization's active certificate policy. It sends no PKIMessage, CSR, client certificate, credential or private key. It makes no writes, signer calls or calls to external systems.",
     description: "Explicit effect boundary for CMP qualification.",
   },
   "protocols.cmpCheck.mountPreview": { defaultMessage: "Endpoint and tenant", description: "CMP preview step for endpoint and tenant binding." },
@@ -19351,7 +19351,7 @@ export const messages = {
   },
   "protocols.cmpCheck.issuePreview": { defaultMessage: "Profile and isolated signer", description: "CMP preview step for issuing policy." },
   "protocols.cmpCheck.issuePreviewDetail": {
-    defaultMessage: "Confirm that profile policy, event-sourced issuance, idempotency, and the isolated signing path are attached.",
+    defaultMessage: "Check that the active profile permits CMP and that the issuing service and isolated signer are connected.",
     description: "CMP issuing-path preview detail.",
   },
   "protocols.cmpCheck.capacityPreview": { defaultMessage: "Bounded capacity", description: "CMP preview step for bulkhead posture." },

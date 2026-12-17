@@ -269,13 +269,18 @@ describe("protocol surface", () => {
           detail: "At least one operator-approved client protection trust anchor is loaded.",
         },
         { id: "issuing-path", label: "Isolated issuing path", passed: true, detail: "The event-sourced issuer and isolated signer path are attached." },
-        { id: "profile-policy", label: "Issuing profile", passed: true, detail: "The server can enforce the device-90d certificate profile." },
+        {
+          id: "profile-policy",
+          label: "Issuing profile",
+          passed: true,
+          detail: "The device-90d policy permits CMP. Each request must still meet its identity, key and lifetime rules.",
+        },
         { id: "bounded-capacity", label: "Bounded enrollment capacity", passed: true, detail: "CMP enrollment uses the bounded protocol worker pool." },
       ],
       preview_writes: [],
       preview_external_effects: [],
       preview_signer_calls: [],
-      proof: ["In-memory only.", "No request material.", "No effects."],
+      proof: ["Running configuration and current tenant policy.", "No request material.", "No effects."],
       blockers: [],
     });
     apiMock.tsaQualification.mockResolvedValue({
@@ -1500,12 +1505,13 @@ describe("protocol surface", () => {
     const panel = screen.getByRole("region", { name: "CMP readiness check" });
     expect(
       within(panel).getByText(
-        "Safety boundary: this reads in-memory readiness only. It sends no PKIMessage, CSR, client certificate, credential, or private key; it makes no write, signer call, or network call.",
+        "This reads the running configuration and your organization's active certificate policy. It sends no PKIMessage, CSR, client certificate, credential or private key. It makes no writes, signer calls or calls to external systems.",
       ),
     ).toBeInTheDocument();
     expect(within(panel).getByText("Endpoint and tenant")).toBeInTheDocument();
     expect(within(panel).getByText("Protection identity and trust")).toBeInTheDocument();
     expect(within(panel).getByText("Profile and isolated signer")).toBeInTheDocument();
+    expect(within(panel).getByText(/the active profile permits CMP/i)).toBeInTheDocument();
     expect(within(panel).getByText("Bounded capacity")).toBeInTheDocument();
     expect(apiMock.cmpQualification).not.toHaveBeenCalled();
 
@@ -1546,6 +1552,32 @@ describe("protocol surface", () => {
 
     expect((await within(panel).findAllByText("CMP needs attention")).length).toBeGreaterThanOrEqual(1);
     expect(within(panel).getByText(/anonymous CMP enrollment stays refused/i)).toBeInTheDocument();
+  });
+
+  it("withdraws CMP readiness when the evidence is incomplete, contradictory or shows effects", async () => {
+    const user = userEvent.setup();
+    await renderProtocols();
+    const panel = screen.getByRole("region", { name: "CMP readiness check" });
+    await user.click(within(panel).getByRole("button", { name: "Run safe CMP check" }));
+    expect(await within(panel).findByText("device-90d")).toBeInTheDocument();
+    const valid = await apiMock.cmpQualification.mock.results[0].value;
+    for (const incomplete of [
+      { checks: [] },
+      { checks: [...valid.checks.slice(0, 7), valid.checks[0]] },
+      { checks: [{ ...valid.checks[0], passed: false }, ...valid.checks.slice(1)] },
+      { client_trust_anchor_count: 0 },
+      { blockers: ["Profile unavailable"] },
+      { preview_writes: ["certificate"] },
+      { preview_external_effects: ["contact issuer"] },
+      { preview_signer_calls: ["sign"] },
+    ]) {
+      apiMock.cmpQualification.mockResolvedValueOnce({ ...valid, ...incomplete });
+      await user.click(within(panel).getByRole("button", { name: /Run safe CMP check|Run again/ }));
+      expect(await within(panel).findByText("The CMP check returned incomplete evidence.")).toBeInTheDocument();
+      expect(within(panel).queryByText("CMP is ready for a protected client")).not.toBeInTheDocument();
+      expect(within(panel).queryByText("device-90d")).not.toBeInTheDocument();
+      expect(within(panel).queryByText(/0 writes · 0 outside calls · 0 signer calls/i)).not.toBeInTheDocument();
+    }
   });
 
   it("renders bounded CMP refusal receipts and copy-safe interoperable OpenSSL guidance", async () => {

@@ -1,0 +1,1 @@
+import{g as s,n as o}from"./schemas-9eMSC6TK.js";function r(r){return s(o,r)}export{r as t};

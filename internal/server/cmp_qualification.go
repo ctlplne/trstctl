@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -21,12 +22,13 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/protocols/cmp"
 	"trstctl.com/trstctl/internal/store"
 )
 
-// cmpQualificationSource exposes only secret-free, in-memory facts from the
-// exact served process. It deliberately closes over the Server because the API
+// cmpQualificationSource reads the served mount and its active tenant policy.
+// It deliberately closes over the Server because the API
 // is assembled before protocol mounts are built; requests cannot arrive until
 // Build finishes and s.protocols contains the final mount generation.
 type cmpQualificationSource struct {
@@ -61,7 +63,9 @@ func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, iss
 	}
 	ra := s.protoRA
 	sp.cmp = cmp.New(cmp.Config{
-		Enroller: enrollerAdapter{tenantID: sp.cmpTenant, issuer: issuer},
+		ProfileName:  issuer.defaultProfile,
+		RefusalCause: protocolRefusalCause,
+		Enroller:     enrollerAdapter{tenantID: sp.cmpTenant, issuer: issuer},
 		ResponseIdentity: func() ([]byte, crypto.DigestSigner) {
 			id := ra.Identity()
 			if id == nil {
@@ -161,7 +165,7 @@ func (s *Server) checkCMPProtectionCertificate(ctx context.Context, tenantID str
 			renewalProtocols = []string{"cmp"}
 		}
 		if issuedBy == "" || !slices.Contains(renewalProtocols, issuedBy) {
-			return errors.New("server: CMP protection identity was not issued by an enrollment path allowed to renew through CMP")
+			return cmp.ErrRenewalPathDenied
 		}
 		return nil
 	}
@@ -214,31 +218,103 @@ func loadCMPClientCRLs(path string) ([][]byte, error) {
 	return crls, nil
 }
 
-func (source cmpQualificationSource) read(_ context.Context, tenantID string) api.CMPRuntimePosture {
-	bindingMode := "subject-bound"
-	if source.allowRA {
-		bindingMode = "registration-authority"
-	}
-	posture := api.CMPRuntimePosture{
-		Configured: source.configured, Endpoint: "/cmp",
-		TenantBound: source.configured && source.configuredFor != "" && source.configuredFor == tenantID,
-		ProfileName: "default", BindingMode: bindingMode,
-	}
-	if source.server == nil {
+func (source cmpQualificationSource) read(ctx context.Context, tenantID string) api.CMPRuntimePosture {
+	posture := api.CMPRuntimePosture{Endpoint: "/cmp", ProfileName: "default", BindingMode: "subject-bound"}
+	if tenantID == "" || !source.configured || source.configuredFor != tenantID || source.server == nil {
 		return posture
 	}
-	if name := strings.TrimSpace(source.server.defaultProfile); name != "" {
-		posture.ProfileName = name
-	}
 	served := source.server.protocols
-	if served == nil || served.cmp == nil || served.cmpTenant != tenantID {
+	if served != nil && served.cmpTenant != "" && served.cmpTenant != tenantID {
+		return posture
+	}
+	posture.Configured, posture.TenantBound = true, true
+	if source.allowRA {
+		posture.BindingMode = "registration-authority"
+	}
+	if served == nil || served.cmp == nil {
 		return posture
 	}
 	posture.Served = true
 	posture.RATransportReady = source.server.protoRA.Identity() != nil
 	posture.ClientTrustAnchorCount = served.cmpClientTrustAnchorCount
 	posture.IssuingPathReady = source.server.caSigner != nil && len(source.server.caCertDER) > 0 && source.server.orch != nil && source.server.idem != nil
-	posture.ProfileReady = posture.IssuingPathReady
 	posture.BulkheadReady = served.cmpBulkheadReady
+	source.server.checkCMPProfile(ctx, tenantID, &posture)
 	return posture
+}
+
+// The mounted signer does not prove that today's certificate profile permits
+// CMP. Read the same tenant and version selection as enforceRoutedProfile.
+// Do not invoke the signing gate here: it records an audit decision for a CSR.
+func (s *Server) checkCMPProfile(ctx context.Context, tenantID string, posture *api.CMPRuntimePosture) {
+	if s.store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var rec store.ProfileRecord
+	var err error
+	if s.defaultProfile == "" {
+		rec, err = unboundProtocolProfile(ctx, s.store, tenantID, "cmp")
+		if errors.Is(err, errProtocolProfileBinding) {
+			posture.ProfileIssue = api.CMPProfileUnbound
+			return
+		}
+		if err == nil && rec.Name == "" {
+			s.checkCMPPlatformNames(ctx, tenantID, posture)
+			return
+		}
+	} else {
+		posture.ProfileName = s.defaultProfile
+		rec, err = s.store.GetActiveProfile(ctx, tenantID, s.defaultProfile)
+		if store.IsNotFound(err) {
+			posture.ProfileIssue = api.CMPProfileInactive
+			return
+		}
+	}
+	if err != nil {
+		return
+	}
+	posture.ProfileName = rec.Name
+	var spec profile.CertificateProfile
+	if json.Unmarshal(rec.Spec, &spec) != nil || spec.ValidateDefinition() != nil {
+		return
+	}
+	if len(spec.AllowedProtocols) > 0 && !slices.Contains(spec.AllowedProtocols, "cmp") {
+		posture.ProfileIssue = api.CMPProfileIncompatible
+		return
+	}
+	if spec.RequiresApproval {
+		posture.ProfileIssue = api.CMPProfileApproval
+		return
+	}
+	if spec.ManagedCAID != "" {
+		if _, err := s.newProtocolIssuer().enrollmentAuthority(ctx, tenantID, spec.ManagedCAID); err != nil {
+			posture.ProfileIssue = api.CMPProfileIssuer
+			return
+		}
+	}
+	if strings.TrimSpace(spec.UpstreamExternalCA) != "" && s.protocolUpstream() == nil {
+		posture.ProfileIssue = api.CMPProfileIssuer
+		return
+	}
+	if spec.ManagedCAID == "" && strings.TrimSpace(spec.UpstreamExternalCA) == "" {
+		s.checkCMPPlatformNames(ctx, tenantID, posture)
+		return
+	}
+	posture.ProfileReady = true
+}
+
+// Match admitPlatformCSR without asking a client for a request. A shared
+// platform CA can only sign within an operator-assigned DNS namespace.
+func (s *Server) checkCMPPlatformNames(ctx context.Context, tenantID string, posture *api.CMPRuntimePosture) {
+	count, err := s.store.TenantCountUpToTwo(ctx)
+	if err != nil || count == 0 {
+		return
+	}
+	if (count > 1 || len(s.tenantDNSNamespaces) != 0) && len(s.tenantDNSNamespaces[tenantID]) == 0 {
+		posture.ProfileIssue = api.CMPProfileNamespace
+		return
+	}
+	posture.ProfileReady = true
 }

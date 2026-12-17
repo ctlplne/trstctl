@@ -322,20 +322,34 @@ profile and isolated signer, and bounded worker capacity.
 
 Choosing **Run safe CMP check** calls the authenticated, tenant-scoped
 `POST /api/v1/protocols/cmp/qualification` endpoint. This is a read-only POST because
-it asks the running process to assemble one answer from its in-memory mount state. It
-does **not** query the database, call a network target or signer, append an event,
-enqueue an outbox row, or create, parse, transmit, or retain a CSR, PKIMessage,
-certificate, protection credential, or private key. The response contains eight
-named gates, exact recovery for every red gate, and three empty effect lists. The
-same check is available to automation:
+it compares the running configuration with the active profile in this
+organization's database. The lookup has a two-second deadline. The check does
+not contact an external service, call a signer, append an event, queue work or
+handle enrollment material. The response contains eight checks, recovery steps
+for each failure and three empty lists of effects.
+
+With no profiles, the platform policy applies. A sole eligible profile takes
+effect immediately. With multiple profiles, bind the reviewed one through
+`ca.default_profile` and restart. Check other protocols sharing that setting.
+A profile limited to EST cannot accept a CMP request. A profile requiring
+human approval needs the approval workflow. A protected CMP message proves
+device identity and cannot substitute for approval. Keep that rule enabled.
+
+If the client is refused, open **Enrollment diagnostics**. Check the original
+enrollment method against `protocols.cmp_renewal_enrollment_protocols`. If
+the names look identical, compare the DER subject, including the encoding of
+each field and every organizational unit. For example, PrintableString and
+UTF8String can display the same letters. Also compare the requested SANs.
+Correct the request or use the approved enrollment method for that device.
+
+Automation can run the same check.
 
 ```sh
 trstctl protocols cmp qualify
 ```
 
-A green readiness check is not a pretend enrollment. The final wire proof still
-comes from a real CMP client that owns its private key. The console provides this
-copy-safe OpenSSL `p10cr` handoff:
+After the checks pass, verify issuance with a real CMP client that owns its
+private key. The console provides this OpenSSL `p10cr` command.
 
 ```sh
 openssl cmp -config "" -cmd p10cr \

@@ -143,7 +143,10 @@ func ClassifyCMP(step Step, reason CMPReason, err error) Diagnosis {
 	case CMPReasonProtectionRejected:
 		return Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseClientCertRejected)
 	case CMPReasonIdentityMismatch:
-		return Diagnose(ProtocolCMP, orDefault(step, StepAuthorize), CauseNameNotPermitted)
+		d := Diagnose(ProtocolCMP, orDefault(step, StepAuthorize), CauseNameNotPermitted)
+		d.Summary = "The request does not match the identity on the CMP protection certificate."
+		d.Remediation = "Compare the complete DER-encoded subject, including string types and organizational units. Identical printed names can have different encodings. Check each requested SAN against the protection certificate before retrying."
+		return d
 	case CMPReasonCapacityRejected:
 		return Diagnose(ProtocolCMP, orDefault(step, StepIssue), CauseCapacityFull)
 	}

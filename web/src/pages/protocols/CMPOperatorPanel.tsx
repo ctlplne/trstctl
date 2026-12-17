@@ -13,32 +13,60 @@ const previewChecks = [
   { id: "capacity", titleKey: "protocols.cmpCheck.capacityPreview" as const, detailKey: "protocols.cmpCheck.capacityPreviewDetail" as const },
 ];
 
+const requiredChecks = [
+  "configured",
+  "endpoint-mounted",
+  "tenant-binding",
+  "ra-transport",
+  "client-trust",
+  "issuing-path",
+  "profile-policy",
+  "bounded-capacity",
+];
+
 function isCMPQualification(value: unknown): value is CMPQualification {
   if (typeof value !== "object" || value === null) return false;
   const result = value as Partial<CMPQualification>;
-  return (
-    typeof result.checked_at === "string" &&
-    typeof result.ready === "boolean" &&
-    result.effect_free === true &&
-    typeof result.endpoint === "string" &&
-    typeof result.profile === "string" &&
-    (result.binding_mode === "subject-bound" || result.binding_mode === "registration-authority") &&
-    typeof result.client_trust_anchor_count === "number" &&
-    Array.isArray(result.checks) &&
-    result.checks.every(
+  const checks = result.checks;
+  if (
+    typeof result.checked_at !== "string" ||
+    !Number.isFinite(Date.parse(result.checked_at)) ||
+    typeof result.ready !== "boolean" ||
+    result.effect_free !== true ||
+    result.endpoint !== "/cmp" ||
+    typeof result.profile !== "string" ||
+    !result.profile.trim() ||
+    (result.binding_mode !== "subject-bound" && result.binding_mode !== "registration-authority") ||
+    typeof result.client_trust_anchor_count !== "number" ||
+    !Number.isSafeInteger(result.client_trust_anchor_count) ||
+    result.client_trust_anchor_count < 0 ||
+    !Array.isArray(checks) ||
+    checks.length === 0 ||
+    !checks.every(
       (check) =>
         typeof check === "object" &&
         check !== null &&
-        typeof check.id === "string" &&
+        requiredChecks.includes(check.id) &&
         typeof check.label === "string" &&
+        check.label.trim() &&
         typeof check.passed === "boolean" &&
-        typeof check.detail === "string",
-    ) &&
-    Array.isArray(result.preview_writes) &&
-    Array.isArray(result.preview_external_effects) &&
-    Array.isArray(result.preview_signer_calls) &&
-    Array.isArray(result.proof) &&
-    Array.isArray(result.blockers)
+        typeof check.detail === "string" &&
+        check.detail.trim() &&
+        (check.passed || (typeof check.recovery === "string" && check.recovery.trim())),
+    ) ||
+    new Set(checks.map((check) => check.id)).size !== checks.length ||
+    ![result.preview_writes, result.preview_external_effects, result.preview_signer_calls].every((list) => Array.isArray(list) && list.length === 0) ||
+    ![result.proof, result.blockers].every((list) => Array.isArray(list) && list.every((entry) => typeof entry === "string" && entry.trim())) ||
+    !result.proof?.length ||
+    !result.blockers
+  )
+    return false;
+
+  // A single failed prerequisite can block enrollment. A positive verdict
+  // needs every distinct check, no blockers and an approved trust anchor.
+  if (!result.ready) return result.blockers.length > 0 && checks.some((check) => !check.passed);
+  return (
+    result.blockers.length === 0 && checks.length === requiredChecks.length && checks.every((check) => check.passed) && result.client_trust_anchor_count > 0
   );
 }
 
@@ -51,6 +79,7 @@ export function CMPOperatorPanel({ diagnostics }: { diagnostics: EnrollmentDiagn
 
   async function runCheck() {
     setRunning(true);
+    setResult(null);
     setError(null);
     try {
       const next = await api.cmpQualification();

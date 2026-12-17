@@ -17,9 +17,11 @@ import (
 
 // The HTTP response deliberately hides profile and issuer details. Use
 // typed, server-side evidence for the tenant's diagnostic, never error prose.
-func estRefusalCause(err error) enrollmentdiag.Cause {
+func protocolRefusalCause(err error) enrollmentdiag.Cause {
 	var refusal *profile.Refusal
 	switch {
+	case errors.Is(err, errCMPApprovalRequired):
+		return enrollmentdiag.CauseCMPApprovalRequired
 	case errors.Is(err, errProtocolProfileBinding):
 		return enrollmentdiag.CauseProfileBinding
 	case errors.As(err, &refusal):
