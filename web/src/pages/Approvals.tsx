@@ -140,6 +140,13 @@ export function Approvals() {
   const ownIssuance = singleOperatorOn && canApproveIssuance ? waitingIssuance.find((request) => issuanceRequesterMatchesPrincipal(request, user)) : undefined;
   const reviewableIssuance = independentIssuance ?? ownIssuance;
   const selectedOwnIssuance = Boolean(selectedIssuance && issuanceRequesterMatchesPrincipal(selectedIssuance, user));
+  const canConfirmOwn = singleOperatorOn && canApproveIssuance && selectedOwnIssuance && !selectedIssuance?.profile_inactive;
+  const issuanceDecisionHelp = !canApproveIssuance
+    ? t("approvals.issuance.readOnly")
+    : selectedOwnIssuance
+      ? t(canConfirmOwn ? "approvals.issuance.ownDecision" : "approvals.design.selfApproval")
+      : null;
+  const decisionHelpId = issuanceDecisionHelp ? "issuance-decision-help" : undefined;
   const ownOnly = waitingCount > 0 && !reviewableRequest && !reviewableIssuance && !reviewableProfile;
   const profileWriteNeeded = ownOnly && !canApproveProfiles && waitingProfiles.some((request) => !profileRequesterMatchesPrincipal(request, user));
   const queryError = canReadGeneral && requests.errorValue ? noticeForError(requests.errorValue) : null;
@@ -303,6 +310,9 @@ export function Approvals() {
 
   const approveIssuance = useCallback(
     async (request: IssuanceRequest, singleOperator = false) => {
+      if (!canApproveIssuance || request.profile_inactive) return;
+      const own = issuanceRequesterMatchesPrincipal(request, user);
+      if (singleOperator ? !singleOperatorOn || !own : own) return;
       setBusyKey(`issuance:${request.id}`);
       setError(null);
       setNotice(null);
@@ -324,11 +334,12 @@ export function Approvals() {
         setBusyKey(null);
       }
     },
-    [closeIssuanceReview, queryClient, retainIssuanceDecision, t],
+    [canApproveIssuance, closeIssuanceReview, queryClient, retainIssuanceDecision, singleOperatorOn, t, user],
   );
 
   async function denyIssuance(event: FormEvent<HTMLFormElement>, request: IssuanceRequest) {
     event.preventDefault();
+    if (!canApproveIssuance || issuanceRequesterMatchesPrincipal(request, user)) return;
     const reason = issuanceRejectionReason.trim();
     if (!reason) return;
     setBusyKey(`issuance:${request.id}`);
@@ -470,11 +481,13 @@ export function Approvals() {
         ? t("approvals.design.reviewEmpty")
         : ownOnly
           ? t(profileWriteNeeded ? "approvals.profile.permissionNeeded" : "approvals.design.reviewOwn")
-          : !reviewableRequest && reviewableIssuance && reviewableIssuance === ownIssuance
-            ? t("approvals.issuance.soleOperatorHelp")
-            : reviewableProfile && !reviewableRequest && !reviewableIssuance
-              ? t("approvals.profile.reviewActionHelp")
-              : t("approvals.design.reviewHelp");
+          : !reviewableRequest && reviewableIssuance && !canApproveIssuance
+            ? t("approvals.issuance.readOnly")
+            : !reviewableRequest && reviewableIssuance && reviewableIssuance === ownIssuance
+              ? t("approvals.issuance.soleOperatorHelp")
+              : reviewableProfile && !reviewableRequest && !reviewableIssuance
+                ? t("approvals.profile.reviewActionHelp")
+                : t("approvals.design.reviewHelp");
 
   return (
     <section aria-labelledby="approvals-heading" className="space-y-4">
@@ -934,7 +947,7 @@ export function Approvals() {
             </div>
 
             <IssuanceRequestSummary request={selectedIssuance} />
-            <CertificateReview review={selectedIssuance} />
+            <CertificateReview review={selectedIssuance} inactiveReasonId="issuance-inactive-rule" />
 
             <dl className="grid min-w-0 grid-cols-1 gap-3 rounded-control border border-border bg-muted/20 p-4 sm:grid-cols-2">
               <ReviewFact label={t("approvals.design.policyResult")} value={t("approvals.design.policyRequired")} />
@@ -963,7 +976,12 @@ export function Approvals() {
               </p>
             ) : null}
 
-            {issuanceRejectionOpen ? (
+            {issuanceDecisionHelp && (
+              <p id={decisionHelpId} className="text-sm font-medium">
+                {issuanceDecisionHelp}
+              </p>
+            )}
+            {issuanceRejectionOpen && !issuanceDecisionHelp ? (
               <form className="grid gap-3 rounded-control border border-border p-4" onSubmit={(event) => void denyIssuance(event, selectedIssuance)}>
                 <label className="grid gap-1 font-medium">
                   {t("approvals.design.rejectionReason")}
@@ -992,6 +1010,7 @@ export function Approvals() {
                   type="button"
                   variant="outline"
                   disabled={!canApproveIssuance || selectedOwnIssuance || busyKey === `issuance:${selectedIssuance.id}`}
+                  aria-describedby={decisionHelpId}
                   onClick={() => setIssuanceRejectionOpen(true)}
                 >
                   {t("approvals.design.reject")}
@@ -999,11 +1018,12 @@ export function Approvals() {
                 <Button
                   type="button"
                   disabled={!canApproveIssuance || selectedOwnIssuance || selectedIssuance.profile_inactive || busyKey === `issuance:${selectedIssuance.id}`}
+                  aria-describedby={decisionHelpId ?? (selectedIssuance.profile_inactive ? "issuance-inactive-rule" : undefined)}
                   onClick={() => void approveIssuance(selectedIssuance)}
                 >
                   {t("approvals.design.approve")}
                 </Button>
-                {singleOperatorOn && canApproveIssuance && selectedOwnIssuance && !selectedIssuance.profile_inactive ? (
+                {canConfirmOwn ? (
                   <SingleOperatorApproveAction busy={busyKey === `issuance:${selectedIssuance.id}`} onConfirm={() => approveIssuance(selectedIssuance, true)} />
                 ) : null}
               </div>

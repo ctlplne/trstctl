@@ -1,4 +1,5 @@
-import { rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { rootCeremonyRequest } from "@/lib/rootCeremony";
+import { hasPermission } from "@/lib/access";
 import { useAuth } from "@/auth/AuthProvider";
 import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -43,13 +44,11 @@ import {
   CancelCeremonyDialog,
   CARotationReviewDialog,
   CeremonyDetailDialog,
-  CeremonyLookupForm,
-  CeremonyPanel,
-  ManagedIntermediateCeremonyForm,
+  CeremonySection,
   managedIntermediateDefaultSpec,
 } from "./cahierarchy/CAHierarchyCeremonyParts";
 import { ManagedKeyCustodyWorkspace } from "./cahierarchy/CAHierarchyCustodyParts";
-import { KeyValue, LabeledInput, LabeledSelect, MANAGED_CA_KEY_ALGORITHMS, OfflineSpecFields, type OfflineCAForm } from "./cahierarchy/CAHierarchyFormParts";
+import { KeyValue, LabeledInput, LabeledSelect, OfflineSpecFields, type OfflineCAForm } from "./cahierarchy/CAHierarchyFormParts";
 import { ExistingCAImportWorkflow, type ExistingCAForm, type ExistingCAImportMode } from "./cahierarchy/CAHierarchyExistingImportParts";
 import { CARekeyPanel } from "./cahierarchy/CAHierarchyRekeyParts";
 import { RetirementWorkspace } from "./cahierarchy/CAHierarchyRetirementParts";
@@ -160,7 +159,6 @@ export function CAHierarchy() {
   const externalCAList = useCapabilityExecution("F4", "listExternalCAs");
   const externalCAIssue = useCapabilityExecution("F4", "issueExternalCA");
   const [issuers, setIssuers] = useState<Issuer[]>([]);
-  const [rootKeyAlgorithm, setRootKeyAlgorithm] = useState<string>(MANAGED_CA_KEY_ALGORITHMS[0]);
   // R2: the served capability matrix. Null means it could not be read, and the
   // table says "unknown" rather than implying revocation is unavailable — an
   // absent answer and a negative answer are different facts.
@@ -178,10 +176,11 @@ export function CAHierarchy() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [ceremony, setCeremony] = useState<CAKeyCeremony | null>(null);
-  const [ceremonyLookupID, setCeremonyLookupID] = useState("");
   const [ceremonyBusy, setCeremonyBusy] = useState(false);
   const [ceremonyError, setCeremonyError] = useState<string | null>(null);
-  const singleOperatorOn = useSingleOperatorMode(isSignedInPerson(ceremony?.opener, user));
+  const canWriteCeremonies = hasPermission(user, "issuers:write");
+  const ownsCeremony = isSignedInPerson(ceremony?.opener, user);
+  const singleOperatorOn = useSingleOperatorMode(canWriteCeremonies && ownsCeremony);
   const [issuerDialogType, setIssuerDialogType] = useState<IssuerTypeConfig | null>(null);
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const [offlineRootForm, setOfflineRootForm] = useState<OfflineCAForm>(offlineRootDefaults);
@@ -372,7 +371,7 @@ export function CAHierarchy() {
   }
 
   async function confirmCeremonyReview() {
-    if (!ceremonyReview) return;
+    if (!ceremonyReview || !canWriteCeremonies) return;
     setCeremonyReviewBusy(true);
     setCeremonyReviewError(null);
     try {
@@ -388,28 +387,34 @@ export function CAHierarchy() {
     }
   }
 
-  async function startRootCeremony() {
-    const request: CACeremonyStartRequest = {
-      ...rootCeremonyRequest,
-      spec: { ...rootCeremonySpec, signature_algorithm: rootKeyAlgorithm },
-    };
-    await openCeremonyReview(request, setCeremony, (message) => setCeremonyError(message || null), setCeremonyBusy);
-  }
-
   async function approveCeremony(id: string, singleOperator = false) {
+    if (
+      !canWriteCeremonies ||
+      ceremonyBusy ||
+      !ceremony ||
+      ceremony.id !== id ||
+      ceremony.status !== "pending" ||
+      ceremony.approvals >= ceremony.threshold ||
+      (singleOperator ? !singleOperatorOn || !ownsCeremony : ownsCeremony)
+    )
+      return;
     setCeremonyBusy(true);
     setCeremonyError(null);
     try {
       setCeremony(await (singleOperator ? api.approveCACeremony(id, { singleOperator: true }) : api.approveCACeremony(id)));
     } catch (err) {
-      setCeremonyError(errorText(err, "Could not approve ceremony"));
+      // Older servers can return internal error chains on a stale vote.
+      // A rejected or uncertain vote always needs a fresh status read.
+      setCeremonyError(
+        err instanceof ApiError && err.status === 403 && !singleOperator ? t("caHierarchy.ceremony.viewOnly") : t("caHierarchy.ceremony.approvalFailed"),
+      );
     } finally {
       setCeremonyBusy(false);
     }
   }
 
   async function cancelCeremony(reason: string) {
-    if (!cancelTarget) return;
+    if (!cancelTarget || !canWriteCeremonies) return;
     setCancelBusy(true);
     setCancelError(null);
     try {
@@ -971,64 +976,21 @@ export function CAHierarchy() {
         )}
       </section>
 
-      <section aria-labelledby="ceremony-heading" className={tab === "lifecycle" ? "grid gap-3 border-y border-border py-4" : "hidden"}>
-        <div className="flex items-start gap-3">
-          <FileKey2 className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <div>
-            <h2 id="ceremony-heading" className="text-title font-semibold">
-              {translateNow("source.ca.key.ceremony.244faa4ab3")}
-            </h2>
-            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("caHierarchy.managedIntermediate.sectionHelp")}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <LabeledSelect
-            id="root-ceremony-key-algorithm"
-            label={t("caHierarchy.rootCeremony.keyAlgorithm")}
-            value={rootKeyAlgorithm}
-            onChange={setRootKeyAlgorithm}
-          >
-            {MANAGED_CA_KEY_ALGORITHMS.map((algorithm) => (
-              <option key={algorithm} value={algorithm}>
-                {algorithm}
-              </option>
-            ))}
-          </LabeledSelect>
-          <Button type="button" onClick={() => void startRootCeremony()} disabled={ceremonyBusy}>
-            {translateNow("source.start.root.ceremony.01836ae713")}
-          </Button>
-        </div>
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          {t("caHierarchy.rootCeremony.defaultRequest", { algorithm: rootKeyAlgorithm })} {t("caHierarchy.rootCeremony.keyAlgorithmHelp")}
-        </p>
-        {activeAuthorityParents.length > 0 ? (
-          <ManagedIntermediateCeremonyForm
-            key={activeAuthorityParents.map((authority) => authority.id).join(",")}
-            busy={ceremonyBusy}
-            parents={activeAuthorityParents}
-            onReview={(request) => void openCeremonyReview(request, setCeremony, (message) => setCeremonyError(message || null), setCeremonyBusy)}
-          />
-        ) : null}
-        <CeremonyLookupForm
-          busy={ceremonyBusy}
-          id={ceremonyLookupID}
-          onChange={setCeremonyLookupID}
-          onLoad={() => void readCeremony(ceremonyLookupID.trim())}
-        />
-        {ceremonyError && <ErrorState title={translateNow("source.ceremony.action.failed.974d5f2180")}>{ceremonyError}</ErrorState>}
-        {ceremony ? (
-          <CeremonyPanel
-            ceremony={ceremony}
-            busy={ceremonyBusy}
-            onApprove={(id) => void approveCeremony(id)}
-            onApproveAsOnlyOperator={singleOperatorOn && isSignedInPerson(ceremony.opener, user) ? (id) => void approveCeremony(id, true) : undefined}
-            onCancel={setCancelTarget}
-            onView={(id) => void readCeremony(id, true)}
-          />
-        ) : (
-          <EmptyState title={translateNow("source.no.ceremony.loaded.3e9d28986c")}>{t("caHierarchy.ceremonyLookup.empty")}</EmptyState>
-        )}
-      </section>
+      <CeremonySection
+        active={tab === "lifecycle"}
+        parents={activeAuthorityParents}
+        ceremony={ceremony}
+        busy={ceremonyBusy}
+        error={ceremonyError}
+        canWrite={canWriteCeremonies}
+        owned={ownsCeremony}
+        onReview={(request) => void openCeremonyReview(request, setCeremony, (message) => setCeremonyError(message || null), setCeremonyBusy)}
+        onLookup={(id) => void readCeremony(id)}
+        onApprove={(id) => void approveCeremony(id)}
+        onApproveAsOnlyOperator={singleOperatorOn ? (id) => void approveCeremony(id, true) : undefined}
+        onCancel={setCancelTarget}
+        onView={(id) => void readCeremony(id, true)}
+      />
 
       <div {...tabPanelProps("ca", "imports")} className={tab === "imports" ? undefined : "hidden"}>
         <CAOfflineRootRekeyPanel authorities={authorities} onActivated={() => void refreshAuthorities()} />
@@ -1109,7 +1071,7 @@ export function CAHierarchy() {
         />
       )}
       {leafTarget && <IssueLeafDialog authority={leafTarget} onClose={() => setLeafTarget(null)} />}
-      {cancelTarget && (
+      {canWriteCeremonies && cancelTarget && (
         <CancelCeremonyDialog
           ceremony={cancelTarget}
           busy={cancelBusy}
@@ -1145,7 +1107,7 @@ export function CAHierarchy() {
           }}
         />
       )}
-      {ceremonyReview && (
+      {canWriteCeremonies && ceremonyReview && (
         <CACeremonyReviewDialog
           busy={ceremonyReviewBusy}
           error={ceremonyReviewError}

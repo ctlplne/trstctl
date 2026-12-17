@@ -19,7 +19,8 @@ async function paste(user: ReturnType<typeof userEvent.setup>, field: HTMLElemen
   await user.paste(value);
 }
 
-vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "tenant-a", subject: "eval-admin" } }) }));
+const session = vi.hoisted(() => ({ tenant_id: "tenant-a", subject: "eval-admin", permissions: ["issuers:read", "issuers:write"] }));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: session }) }));
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -284,6 +285,8 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
   });
 
   beforeEach(() => {
+    session.subject = "eval-admin";
+    session.permissions = ["issuers:read", "issuers:write"];
     localStorage.clear();
     vi.restoreAllMocks();
     for (const mock of Object.values(apiMock)) mock.mockReset();
@@ -1497,6 +1500,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
   });
 
   it("lets another custodian load a pending ceremony by its exact ID after signing in", async () => {
+    session.subject = "second-custodian";
     const user = userEvent.setup();
     const id = "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80";
     apiMock.caCeremony.mockResolvedValue({
@@ -1520,6 +1524,52 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() => expect(apiMock.caCeremony).toHaveBeenCalledWith(id));
     expect(await screen.findByRole("button", { name: `Approve ceremony ${id}` })).toBeEnabled();
     expect(screen.getByText("eval-admin")).toBeInTheDocument();
+  });
+
+  it.each([
+    { actor: "eval-admin", permissions: ["issuers:read", "issuers:write"], help: /you opened this ceremony/i, canWrite: true },
+    { actor: "observer", permissions: ["issuers:read"], help: /view only/i, canWrite: false },
+    { actor: "unknown", permissions: [], help: /view only/i, canWrite: false },
+  ])("explains unavailable CA actions for $actor and keeps the ceremony readable", async ({ actor, permissions, help, canWrite }) => {
+    session.subject = actor;
+    session.permissions = permissions;
+    const user = userEvent.setup();
+    const id = "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80";
+    apiMock.caCeremony.mockResolvedValue({
+      id,
+      tenant_id: "tenant-a",
+      purpose: "root:reviewed-spec",
+      threshold: 2,
+      approvals: 0,
+      status: "pending",
+      opener: "eval-admin",
+      created_at: "2026-10-06T16:42:00Z",
+    });
+    renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+    const section = await screen.findByRole("region", { name: "CA key ceremony" });
+    await paste(user, within(section).getByLabelText("Find ceremony by ID"), id);
+    await user.click(within(section).getByRole("button", { name: "Load ceremony" }));
+    const approve = await screen.findByRole("button", { name: `Approve ceremony ${id}` });
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAccessibleDescription(help);
+    await user.click(approve);
+    expect(apiMock.approveCACeremony).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: `View ceremony ${id}` })).toBeEnabled();
+    const start = screen.getByRole("button", { name: "Start root ceremony" });
+    const cancel = screen.getByRole("button", { name: "Cancel ceremony" });
+    if (canWrite) {
+      expect(start).toBeEnabled();
+      expect(cancel).toBeEnabled();
+    } else {
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription(/issuers:write/i);
+      expect(cancel).toBeDisabled();
+      expect(cancel).toHaveAccessibleDescription(/issuers:write/i);
+      await user.click(start);
+      await user.click(cancel);
+      expect(apiMock.previewCACeremony).not.toHaveBeenCalled();
+      expect(apiMock.cancelCACeremony).not.toHaveBeenCalled();
+    }
   });
 
   it("requires a reason before cancelling an exact pending ceremony and shows terminal readback", async () => {

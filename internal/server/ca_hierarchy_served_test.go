@@ -615,6 +615,9 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if code != http.StatusConflict {
 		t.Fatalf("root self-approval = %d body=%s; want 409 separation-of-duties refusal", code, body)
 	}
+	if !bytes.Contains(body, []byte("another custodian")) || bytes.Contains(body, []byte("store:")) || bytes.Contains(body, []byte("api:")) {
+		t.Errorf("self-approval must give a next step without exposing implementation errors: %s", body)
+	}
 	approveCACeremony(t, h, approverOne, rootCeremony.ID, 1, "root-approval-one")
 	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/roots", openerToken, "root-one-approval", map[string]any{
 		"ceremony_id": rootCeremony.ID,

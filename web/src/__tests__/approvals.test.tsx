@@ -475,6 +475,28 @@ describe("dedicated approvals inbox", () => {
     expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeEnabled();
   });
 
+  it("keeps the evidence readable and explains both unavailable certificate decisions to a viewer", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["certs:read"], subject: "viewer", tenant_id: "t1" });
+    apiMock.issuanceRequests.mockResolvedValue({ items: [intake], open: 1, guidance: "" });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    const review = await screen.findByRole("button", { name: "Review request" });
+    await waitFor(() => expect(review).toBeEnabled());
+    await user.click(review);
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    expect(dialog).toHaveTextContent(intake.id);
+    for (const name of ["Approve request", "Reject request"]) {
+      const decision = within(dialog).getByRole("button", { name });
+      expect(decision).toBeDisabled();
+      expect(decision).toHaveAccessibleDescription(/certs:issue/i);
+      await user.click(decision);
+    }
+    expect(review).toHaveAccessibleDescription(/certs:issue/i);
+    expect(within(dialog).getByText(/share the request ID/i)).toBeVisible();
+    expect(apiMock.approveIssuanceRequest).not.toHaveBeenCalled();
+    expect(apiMock.denyIssuanceRequest).not.toHaveBeenCalled();
+  });
+
   it("explains why the old rule cannot be approved while leaving rejection available", async () => {
     apiMock.issuanceRequests.mockResolvedValue({
       items: [{ ...intake, profile: "payments:1", profile_limited_ttl_seconds: 86400, profile_inactive: true }],
@@ -487,6 +509,7 @@ describe("dedicated approvals inbox", () => {
     const dialog = await screen.findByRole("dialog", { name: "Review request" });
     expect(dialog).toHaveTextContent("This certificate rule is no longer active");
     expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toHaveAccessibleDescription(/no longer active/i);
     expect(within(dialog).getByRole("button", { name: "Reject request" })).toBeEnabled();
   });
 

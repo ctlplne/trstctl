@@ -639,10 +639,8 @@ func (a *API) approveCACeremony(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
 			case errors.Is(err, store.ErrCeremonySoleOperatorNotOpener):
 				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the ceremony opener approving their own ceremony; approve without it")
-			case strings.Contains(err.Error(), store.ErrSelfApproval.Error()):
-				if hint := a.singleOperatorHint(ctx, tenantID); hint != "" {
-					return 0, nil, errStatus(http.StatusConflict, "the ceremony opener may not approve their own ceremony (separation of duties)"+hint)
-				}
+			case errors.Is(err, store.ErrSelfApproval):
+				return 0, nil, errStatus(http.StatusConflict, "You opened this ceremony. Share its ID with another custodian for independent approval"+a.singleOperatorHint(ctx, tenantID))
 			}
 			return 0, nil, err
 		}

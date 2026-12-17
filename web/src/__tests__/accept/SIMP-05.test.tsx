@@ -8,7 +8,9 @@ import { ToastProvider } from "@/components/ToastProvider";
 import { CAHierarchy } from "@/pages/CAHierarchy";
 import { AppQueryProvider } from "@/lib/query";
 
-vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "tenant-a", subject: "eval-admin" } }) }));
+vi.mock("@/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { tenant_id: "tenant-a", subject: "eval-admin", permissions: ["issuers:read", "issuers:write"] } }),
+}));
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {

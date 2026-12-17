@@ -2093,11 +2093,14 @@ func ceremonyResponse(c store.KeyCeremony) api.CAKeyCeremony {
 
 func caHierarchyConflict(err error) error {
 	switch {
+	case errors.Is(err, store.ErrSelfApproval):
+		// Keep the typed refusal so the API can explain the next step
+		// without matching or exposing storage error text.
+		return fmt.Errorf("%w: %w", api.ErrCAHierarchyConflict, err)
 	case errors.Is(err, store.ErrKeyCeremonyQuorumNotMet),
 		errors.Is(err, store.ErrIdempotencyConflict),
 		errors.Is(err, store.ErrKeyCeremonyNotPending),
 		errors.Is(err, store.ErrKeyCeremonyPurposeMismatch),
-		errors.Is(err, store.ErrSelfApproval),
 		errors.Is(err, store.ErrAnonymousApproval),
 		errors.Is(err, store.ErrCASignerHandleClaimed),
 		errors.Is(err, store.ErrApprovalDrifted),

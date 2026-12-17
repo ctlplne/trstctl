@@ -27,7 +27,7 @@ function Lifetime({ seconds, preferHours = false }: { seconds?: number; preferHo
   return <Num>{formatNumber(seconds / divisor, undefined, { style: "unit", unit, unitDisplay: "long" })}</Num>;
 }
 
-export function CertificateReview({ review }: { review: IssuanceRequest | CertificateSigningReview }) {
+export function CertificateReview({ review, inactiveReasonId }: { review: IssuanceRequest | CertificateSigningReview; inactiveReasonId?: string }) {
   const { t, formatNumber } = useTranslation();
   const csr = review.csr_identifiers;
   const signing = "effective_ttl_seconds" in review ? review : null;
@@ -48,7 +48,11 @@ export function CertificateReview({ review }: { review: IssuanceRequest | Certif
   return (
     <section className="min-w-0 space-y-3 rounded-control border border-border p-3 text-sm" aria-label={title}>
       <h3 className="font-semibold">{title}</h3>
-      {inactive && <p className="font-medium">{t("issuance.review.inactive")}</p>}
+      {inactive && (
+        <p id={inactiveReasonId} className="font-medium">
+          {t("issuance.review.inactive")}
+        </p>
+      )}
       {showLifetime && (
         <>
           <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">

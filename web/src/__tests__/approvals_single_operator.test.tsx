@@ -168,6 +168,9 @@ describe("single-operator approval in the approvals inbox", () => {
     const dialog = screen.getByRole("dialog", { name: "Review request" });
     expect(within(dialog).getByRole("heading", { name: /workload\.example\.test/i })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    for (const name of ["Approve request", "Reject request"]) {
+      expect(within(dialog).getByRole("button", { name })).toHaveAccessibleDescription(/separate confirmation/i);
+    }
     await user.click(within(dialog).getByRole("button", { name: "Approve as the only operator" }));
     expect(apiMock.approveIssuanceRequest).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "Record single-operator approval" }));

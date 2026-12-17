@@ -18686,6 +18686,30 @@ export const messages = {
     defaultMessage: "TTL days",
     description: "CA lifetime field label.",
   },
+  "caHierarchy.ceremony.viewOnly": {
+    defaultMessage: "View only. You can look up a ceremony by ID. Ask a custodian with issuers:write permission to start, approve or cancel it.",
+    description: "Explain which ceremony actions need write access while keeping lookup available.",
+  },
+  "caHierarchy.ceremony.requester": {
+    defaultMessage: "You opened this ceremony. Share the ceremony ID with another custodian so they can review and approve the change.",
+    description: "Explain why the person requesting a CA change cannot cast an ordinary vote.",
+  },
+  "caHierarchy.ceremony.onlyOperator": {
+    defaultMessage: "You opened this ceremony. Ordinary approval requires another custodian. If you are the only operator, use the separate confirmation.",
+    description: "Explain why the separate single-operator action is required.",
+  },
+  "caHierarchy.ceremony.met": {
+    defaultMessage: "All required approvals are recorded. The CA change still needs to be executed.",
+    description: "Distinguish an approved ceremony waiting for execution from an applied CA change.",
+  },
+  "caHierarchy.ceremony.closed": {
+    defaultMessage: "This ceremony no longer accepts approvals. View its status and history before starting a new request.",
+    description: "Explain why closed ceremonies cannot receive votes.",
+  },
+  "caHierarchy.ceremony.approvalFailed": {
+    defaultMessage: "Approval could not be confirmed. Reload the ceremony by ID and check the approval count before taking another action.",
+    description: "Fallback for a failed CA vote when the response cannot be interpreted safely.",
+  },
   "caHierarchy.rootCeremony.keyAlgorithm": {
     defaultMessage: "Root key algorithm",
     description: "Select for the key family the signer mints for a new root CA ceremony.",
@@ -21333,6 +21357,15 @@ export const messages = {
   "approvals.design.reviewEmpty": {
     defaultMessage: "Review becomes available when a request enters either protected queue. Completed requests remain in history.",
     description: "Empty approval action explanation.",
+  },
+  "approvals.issuance.readOnly": {
+    defaultMessage: "You can review the evidence. To approve or reject, share the request ID with a different operator who has certs:issue permission.",
+    description: "Explains which permission a certificate reviewer needs and how a viewer can hand off the decision.",
+  },
+  "approvals.issuance.ownDecision": {
+    defaultMessage:
+      "You requested this certificate. Another operator must approve or reject it. If you are the only operator, use the separate confirmation to approve.",
+    description: "Distinguishes the governed single-operator exception from an independent certificate decision.",
   },
   "approvals.issuance.soleOperatorHelp": {
     defaultMessage: "Review your certificate request. Single-operator approval requires your confirmation.",
