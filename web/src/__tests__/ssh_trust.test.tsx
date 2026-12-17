@@ -663,7 +663,7 @@ describe("SSH trust served workflow surface", () => {
     expect(await screen.findByText("SSH workflow failed")).toBeInTheDocument();
     expect(screen.getByText("ssh workflow is not enabled")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "SSH trust is not configured yet" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open setup guidance" })).toHaveAttribute("href", "/protocols");
+    expect(screen.getByRole("link", { name: "Open setup guidance" })).toHaveAttribute("href", "/protocols?setup=ssh");
     expect(screen.queryByRole("form", { name: "Record SSH trust rollout" })).not.toBeInTheDocument();
   });
 

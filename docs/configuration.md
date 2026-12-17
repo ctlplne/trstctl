@@ -5903,8 +5903,10 @@ registered tenant after erasure or missing projection state. Production settings
 and arbitrary SSO tenant claims do not create tenants. Those responders stay behind a closed runtime gate
 until a tenant-authenticated operator activates them in the first-run wizard or with
 `POST /api/v1/setup/protocols/activate`. Activation appends an immutable tenant event
-before the HTTP routes and SPIFFE socket become reachable, and replay restores the gate
-after restart. The shortcut never enables KMIP. Production can omit `PROFILE` and use
+before the HTTP routes and SPIFFE socket become reachable. SSH status, certificate
+preview, issuance and new privileged SSH sessions wait for that same activation.
+Restarting the server replays the saved decision. The shortcut never enables KMIP.
+Production can omit `PROFILE` and use
 the individual toggles below. To try a full certificate journey against an endpoint
 of your own, from discovery to a signed audit export, run
 [`trstctl evaluate`](operations/evaluate.md).

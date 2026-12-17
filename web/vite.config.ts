@@ -39,9 +39,8 @@ export default defineConfig({
     terserOptions: { module: true, toplevel: true, compress: { passes: 6 } },
     rollupOptions: {
       output: {
-        // Route splitting otherwise emits one sub-kilobyte file per shared
-        // Lucide glyph. Group only the tree-shaken glyph modules so those
-        // files share one wrapper and compression dictionary.
+        // Keep the shared glyphs in groups, without loading the whole
+        // authenticated console's icon set on the sign-in screen.
         codeSplitting: {
           groups: [
             {
@@ -53,7 +52,11 @@ export default defineConfig({
             },
             {
               name: "icons",
-              test: /node_modules[\\/]lucide-react[\\/]/,
+              // ToastProvider uses five icons before sign-in. Leave those
+              // and Lucide's common renderer in the initial graph. Only
+              // route-specific glyphs belong in this deferred chunk.
+              test: (id) => id.includes("/lucide-react/dist/esm/icons/") && !/\/(circle-check|circle-x|info|triangle-alert|x)\.js$/.test(id),
+              includeDependenciesRecursively: false,
               priority: 2,
             },
             {

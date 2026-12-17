@@ -821,6 +821,11 @@ func (s *Server) sshWorkflowProtocol(tenantID string) (*sshProtocol, error) {
 	if s.protocols == nil || s.protocols.ssh == nil {
 		return nil, api.ErrSSHWorkflowUnavailable
 	}
+	// The authenticated product API and lease providers do not pass through
+	// the public listener's activation middleware. Apply its gate here too.
+	if gate := s.protocols.activation; gate != nil && !gate.Active() {
+		return nil, fmt.Errorf("%w: activate the evaluation protocol profile before using SSH", api.ErrSSHWorkflowUnavailable)
+	}
 	if tenantID == "" || tenantID != s.protocols.ssh.tenantID {
 		return nil, fmt.Errorf("%w: tenant is not bound to the served SSH protocol", api.ErrSSHWorkflowRejected)
 	}
@@ -938,5 +943,5 @@ func sshWorkflowUnavailable(hint string, cause error) error {
 // reading a key or syncing revocations while a caller lists capabilities.
 func (s *Server) SSHWorkflowAvailable(tenantID string) bool {
 	_, err := s.sshWorkflowProtocol(tenantID)
-	return err == nil && (s.protocols.activation == nil || s.protocols.activation.Active())
+	return err == nil
 }

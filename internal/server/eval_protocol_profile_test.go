@@ -11,11 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
 )
 
 const evalProtocolTenant = "11111111-1111-4111-8111-111111111111"
@@ -138,7 +139,15 @@ func TestEvalProfileProtocolsEnabledInAssembledServer(t *testing.T) {
 		t.Fatalf("evalProtocolProfileFromConfig: %v", err)
 	}
 
-	h := newServedHarness(t, protocols)
+	h := newServedHarness(t, protocols, func(d *Deps) {
+		d.PAM = PAMConfig{
+			Enabled: true, Attestors: []attest.Attestor{servedPAMAttestor{}},
+			SSHTargets: []PAMSSHTarget{{
+				TenantID: servedTestTenant, ID: "activation-target", Host: "127.0.0.1", Port: 22,
+				Principals: []string{config.DefaultEvalSSHUserPrincipal},
+			}},
+		}
+	})
 	if got := h.srv.ServedProtocols(); len(got) != 0 {
 		t.Fatalf("ServedProtocols() before wizard activation = %v, want none", got)
 	}
@@ -170,6 +179,83 @@ func TestEvalProfileProtocolsEnabledInAssembledServer(t *testing.T) {
 		}
 	}
 	checkProtocolCatalog(false)
+	// Setup itself must be offered only inside the selected evaluation workspace.
+	const other = "22222222-2222-2222-2222-222222222222"
+	registerServedTenantID(t, h, other, "Other workspace")
+	for _, tenant := range []string{h.tenant, other} {
+		setupReader := seedScopedToken(t, h.store, tenant, "capabilities:read", "issuers:read", "issuers:write")
+		status, data := secretsReq(t, h, http.MethodGet, "/api/v1/capabilities", setupReader, nil)
+		var view struct {
+			Operations []struct {
+				ID    string `json:"operation_id"`
+				State string `json:"state"`
+			} `json:"operations"`
+		}
+		if status != http.StatusOK || json.Unmarshal(data, &view) != nil {
+			t.Fatalf("setup capabilities HTTP %d", status)
+		}
+		var seen int
+		for _, op := range view.Operations {
+			if op.ID != "getProtocolProfile" && op.ID != "activateProtocolProfile" {
+				continue
+			}
+			seen++
+			if tenant == other && op.State != "unavailable" || tenant == h.tenant && op.State != "allowed" && op.State != "scoped" {
+				t.Errorf("bound=%v: %s advertised %s", tenant == h.tenant, op.ID, op.State)
+			}
+		}
+		if seen != 2 {
+			t.Fatalf("found %d setup operations, want two", seen)
+		}
+	}
+	// The product API is mounted separately from the public SSH listener.
+	// Its authority, preview and issuance must obey the same activation event.
+	sshToken := seedScopedToken(t, h.store, h.tenant, "certs:issue", "certs:read")
+	request := map[string]any{
+		"certificate_type": "user", "key_id": "activation-check",
+		"principals": []string{config.DefaultEvalSSHUserPrincipal}, "ttl_seconds": 300,
+		"public_key": string(genSSHKey(t, filepath.Join(t.TempDir(), "activation-key"))),
+	}
+	checkSSH := func(active bool, key string, wantIssued int) {
+		t.Helper()
+		// Both personal and gateway SSH sessions resolve the target before signing.
+		if history, err := h.srv.pam.configuredSSHTarget(t.Context(), h.tenant, "activation-target"); err != nil || history.ID != "activation-target" {
+			t.Fatal("configured target should remain available for historical attribution")
+		}
+		target, err := h.srv.pam.sshTarget(t.Context(), h.tenant, "activation-target")
+		if active && (err != nil || target.ID != "activation-target") {
+			t.Errorf("active PAM SSH target unavailable: %v", err)
+		} else if !active && (!errors.Is(err, api.ErrPAMRejected) || target.ID != "") {
+			t.Error("PAM SSH target available before evaluation activation")
+		}
+		for _, path := range []string{"/api/v1/ssh/status", "/api/v1/ssh/krl/receipts", "/api/v1/ssh/certificates/preview", "/api/v1/ssh/certificates"} {
+			var status int
+			var raw []byte
+			want := http.StatusOK
+			switch path {
+			case "/api/v1/ssh/certificates/preview":
+				status, raw = secretsReq(t, h, http.MethodPost, path, sshToken, request)
+			case "/api/v1/ssh/certificates":
+				status, raw = secretsReqKey(t, h, http.MethodPost, path, sshToken, key, request)
+				want = http.StatusCreated
+			default:
+				status, raw = secretsReq(t, h, http.MethodGet, path, sshToken, nil)
+			}
+			if !active {
+				want = http.StatusServiceUnavailable
+				if bytes.Contains(raw, []byte("authority_key")) || bytes.Contains(raw, []byte("ssh-ed25519")) {
+					t.Errorf("%s returned SSH material before evaluation activation", path)
+				}
+			}
+			if status != want {
+				t.Errorf("activation %v: %s HTTP %d, want %d", active, path, status, want)
+			}
+		}
+		if n := countSSHWorkflowEvents(t, h, "ssh.cert.issued"); n != wantIssued {
+			t.Errorf("activation %v: got %d issuance events, want %d", active, n, wantIssued)
+		}
+	}
+	checkSSH(false, "before-ssh-activation", 0)
 	response, err := h.ts.Client().Get(h.ts.URL + "/directory")
 	if err != nil {
 		t.Fatalf("pre-activation ACME directory: %v", err)
@@ -192,6 +278,8 @@ func TestEvalProfileProtocolsEnabledInAssembledServer(t *testing.T) {
 		t.Fatalf("ServedProtocols() = %v, want %v", got, want)
 	}
 	checkProtocolCatalog(true)
+	checkSSH(true, "after-ssh-activation", 1)
+	checkSSH(true, "after-ssh-activation", 1)
 	response, err = h.ts.Client().Get(h.ts.URL + "/directory")
 	if err != nil {
 		t.Fatalf("active ACME directory: %v", err)

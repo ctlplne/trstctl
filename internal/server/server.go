@@ -1531,7 +1531,11 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 	if err := s.configureIssuanceSurfaces(ctx, d, orch, idem); err != nil {
 		return nil, err
 	}
-	a.AttachProtocolProfileControl(s.protocolProfile)
+	// A nil concrete pointer inside the API interface would advertise a
+	// control that returns 404 on a server with explicit protocol toggles.
+	if s.protocolProfile != nil {
+		a.AttachProtocolProfileControl(s.protocolProfile)
+	}
 	if err := s.configureObservability(ctx, d, proj, auditSvc, orch); err != nil {
 		return nil, err
 	}
@@ -3010,6 +3014,8 @@ func (s *Server) configurePAMSurface(d Deps) error {
 		WindowsDependentInventoryEnabled:    AgentClaimableJobKinds(d.AgentClaimableJobKinds)[servicedependents.InventoryDestination],
 		WindowsLocalAccountInventoryEnabled: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[hostaccounts.InventoryDestination],
 		Config:                              d.PAM, Store: d.Store, Log: d.Log, Orch: s.orch, SSHCA: sshCA, SSHProtocol: sshSurface,
+		SSHWorkflowAvailable: s.SSHWorkflowAvailable,
+
 		CommandRuleJobKinds: map[string]bool{accessgateway.KindSessionClickHouseRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionClickHouseRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionMongoRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionMongoRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionRedisRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionRedisRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionMySQLRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionMySQLRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionSSHRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionSSHRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionNetDeviceRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionNetDeviceRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil},
 		Audit:               attestedIssuanceAuditor(d.Log), Providers: d.TenantDynamicSecretProviders,
 		KEK: d.KEK, Outbox: s.outbox, WakeOutbox: s.wakeOutbox, TenantCrypto: d.TenantCrypto,

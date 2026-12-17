@@ -30,8 +30,8 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 			"Automated response is turned off in this deployment. Configure the remediation service before running or reading response jobs.")
 
 	case "getProtocolProfile", "activateProtocolProfile":
-		return runtimeDependency(a.protocolProfile != nil,
-			"The certificate protocol setup service is not configured in this deployment.")
+		return runtimeDependency(a.protocolProfile != nil && a.protocolProfile.AvailableForTenant(tenantID),
+			"The evaluation profile is unavailable for this workspace. Check the server's protocol settings.")
 
 	case "createCACeremony", "getCACeremony", "approveCACeremony",
 		"listCAAuthorities", "createRootCA", "importOfflineRootCA", "importExistingCA", "createIntermediateCA",

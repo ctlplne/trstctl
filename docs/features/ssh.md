@@ -367,6 +367,26 @@ inventory continues through its existing signed report path.
 
 ## Use it
 
+When SSH is off, open **SSH access** and follow **Open setup guidance**.
+The same screen is under How machines request credentials → SSH CA → View setup.
+It checks this workspace and the running server before offering a change.
+
+- For a staged evaluation, review all seven protocols before confirming activation.
+  This opens ACME, EST, SCEP, CMP, SSH, TSA and SPIFFE together. Activation
+  needs `issuers:write` and survives a restart. If you need SSH alone, use the
+  individual server settings instead. A missing reply can mean the change
+  was recorded. Check setup again before retrying.
+- For a server managed at startup, review the workspace ID and enter approved
+  logins or host names. Copy the reviewed settings into the service environment.
+  Each supplied list replaces that setting. An omitted list preserves existing
+  configuration. Keep the previous settings and a separate recovery login.
+  Run `trstctl --check-config` in the same environment before restarting.
+  Restore the previous settings and restart if verification fails.
+- Select **Check SSH setup again**. Compare the public authority key with the
+  trusted fingerprint and check the revocation list version. A response alone
+  cannot prove issuance or host access. On an isolated test host, verify that
+  an approved certificate works and that a new connection fails after revocation.
+
 Stand up the SSH CA, distribute its public key to hosts via the agent, then issue
 short-lived user certificates. The CA's public key goes into a host's trust config like
 this (what the agent writes, additively):

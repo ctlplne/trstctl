@@ -109,11 +109,15 @@ func servedProtocolNames(served *servedProtocols) []string {
 	return served.names
 }
 
+func (c *evalProtocolProfileControl) AvailableForTenant(tenantID string) bool {
+	return c != nil && tenantID != "" && tenantID == c.tenantID
+}
+
 func (c *evalProtocolProfileControl) Status(_ context.Context, tenantID string) (api.ProtocolProfileStatus, error) {
 	if c == nil {
 		return api.ProtocolProfileStatus{}, api.ErrProtocolProfileUnavailable
 	}
-	if tenantID != c.tenantID {
+	if !c.AvailableForTenant(tenantID) {
 		return api.ProtocolProfileStatus{}, api.ErrProtocolProfileTenantMismatch
 	}
 	return c.status(), nil
@@ -123,7 +127,7 @@ func (c *evalProtocolProfileControl) Activate(ctx context.Context, tenantID, _ s
 	if c == nil {
 		return api.ProtocolProfileStatus{}, api.ErrProtocolProfileUnavailable
 	}
-	if tenantID != c.tenantID {
+	if !c.AvailableForTenant(tenantID) {
 		return api.ProtocolProfileStatus{}, api.ErrProtocolProfileTenantMismatch
 	}
 	c.mu.Lock()

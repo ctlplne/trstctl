@@ -328,7 +328,7 @@ export function SSHTrust() {
               {t("sshTrust.certificate.taskAction")}
             </Button>
           ) : workflowUnavailable ? (
-            <Link className={buttonVariants()} to="/protocols">
+            <Link className={buttonVariants()} to="/protocols?setup=ssh">
               {t("sshTrust.page.setupAction")}
             </Link>
           ) : null

@@ -19733,6 +19733,111 @@ export const messages = {
       "Short-lived SSH user certs require attestation evidence and an authenticated issuer with certs:issue. The issuer must differ from the verified subject. This flow does not collect a separate person's approval.",
     description: "Description for the attestation-gated SSH user certificate form.",
   },
+  "sshSetup.title": { defaultMessage: "Set up SSH certificates", description: "SSH certificate authority setup." },
+  "sshSetup.subtitle": {
+    defaultMessage: "Connect this workspace to its SSH certificate authority. Check which actions are available before changing any host.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.back": { defaultMessage: "All certificate protocols", description: "SSH certificate authority setup." },
+  "sshSetup.again": { defaultMessage: "Check SSH setup again", description: "SSH certificate authority setup." },
+  "sshSetup.loading": { defaultMessage: "Checking SSH access for this workspace…", description: "SSH certificate authority setup." },
+  "sshSetup.unknown": {
+    defaultMessage: "Could not verify setup permissions. Check your session and try again.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.denied": {
+    defaultMessage: "Ask an administrator with issuers:read to review the SSH setup for this workspace.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.read": {
+    defaultMessage: "Ask an administrator with certs:read to check the SSH authority for this workspace.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.authorityError": {
+    defaultMessage: "Could not verify the SSH authority and revocation list for this workspace. Check the server configuration and try again.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.authority": { defaultMessage: "The SSH authority responded", description: "SSH certificate authority setup." },
+  "sshSetup.version": { defaultMessage: "Revocation list version {version} · {count} revoked entries", description: "SSH certificate authority setup." },
+  "sshSetup.proof": {
+    defaultMessage:
+      "Issuance and host access still need verification. Open SSH access, preview a short-lived certificate for an approved name, then issue it and test a login on an isolated host. Verify that revocation blocks a new login.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.open": { defaultMessage: "Open SSH access", description: "SSH certificate authority setup." },
+  "sshSetup.evidence": { defaultMessage: "Public authority key", description: "SSH certificate authority setup." },
+  "sshSetup.noProfile": {
+    defaultMessage: "Could not verify the evaluation profile. Check its tenant binding and try again.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.activated": {
+    defaultMessage: "Activation recorded. Refresh the authority check before issuing a certificate.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.active": {
+    defaultMessage: "This workspace has an active evaluation profile. Check the SSH tenant binding and service status if the authority remains unavailable.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.activate": { defaultMessage: "Activate evaluation protocols", description: "SSH certificate authority setup." },
+  "sshSetup.activating": { defaultMessage: "Activating…", description: "SSH certificate authority setup." },
+  "sshSetup.evalHeading": { defaultMessage: "Review the evaluation profile", description: "SSH certificate authority setup." },
+  "sshSetup.evalBody": {
+    defaultMessage:
+      "This action opens all seven staged protocols for this workspace in one recorded change. It survives restart. For SSH alone, ask the server administrator to use individual settings instead.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.consent": { defaultMessage: "I want to activate all seven protocols for this workspace.", description: "SSH certificate authority setup." },
+  "sshSetup.readOnly": { defaultMessage: "Activation requires issuers:write for this workspace.", description: "SSH certificate authority setup." },
+  "sshSetup.uncertain": {
+    defaultMessage: "Activation could not be confirmed. Check SSH setup again before retrying.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.local": { defaultMessage: "Prepare SSH settings for the server", description: "SSH certificate authority setup." },
+  "sshSetup.localDetails": {
+    defaultMessage:
+      "A server administrator manages this installation at startup. Enter only approved login names and literal hosts, separated by commas. A blank field leaves any existing list unchanged.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.workspace": { defaultMessage: "Workspace {id}", description: "SSH certificate authority setup." },
+  "sshSetup.users": { defaultMessage: "Allowed SSH logins", description: "SSH certificate authority setup." },
+  "sshSetup.hosts": { defaultMessage: "Allowed SSH hosts", description: "SSH certificate authority setup." },
+  "sshSetup.usersInvalid": {
+    defaultMessage: "Use unique, literal login names with letters, digits, dots, underscores or hyphens. Enter up to 256 names of up to 256 characters each.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.hostsInvalid": {
+    defaultMessage: "Use literal host names or IP addresses. Remove duplicates, spaces and wildcards. Enter up to 256 names of up to 256 characters each.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.required": { defaultMessage: "Enter at least one login or host to prepare SSH issuance.", description: "SSH certificate authority setup." },
+  "sshSetup.generate": { defaultMessage: "Review SSH settings", description: "SSH certificate authority setup." },
+  "sshSetup.review": { defaultMessage: "Review before applying", description: "SSH certificate authority setup." },
+  "sshSetup.apply": {
+    defaultMessage:
+      "Each supplied list replaces the corresponding setting. Compare it with the current configuration and preserve every approved name. If another workspace owns the SSH authority, stop and review the binding with its administrator.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.verify": {
+    defaultMessage:
+      "Apply the settings to the control plane environment. Run trstctl --check-config with that same environment, restart only after validation passes and check SSH setup again. If the check fails, restore the previous settings and restart.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.copy": { defaultMessage: "Copy SSH settings", description: "SSH certificate authority setup." },
+  "sshSetup.copied": { defaultMessage: "SSH settings copied", description: "SSH certificate authority setup." },
+  "sshSetup.copyError": { defaultMessage: "Clipboard unavailable. Select and copy the settings above.", description: "SSH certificate authority setup." },
+  "sshSetup.tenantError": {
+    defaultMessage: "Could not verify your workspace identifier. Sign in again before preparing SSH settings.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.custom": {
+    defaultMessage: "For other literal principal formats, ask the server administrator to configure the approved names directly.",
+    description: "SSH certificate authority setup.",
+  },
+  "sshSetup.admin": { defaultMessage: "Ask an administrator with issuers:write to prepare the SSH settings.", description: "SSH certificate authority setup." },
+  "sshSetup.loginCaution": {
+    defaultMessage: "Do not install a new trust key or replace the host revocation list until you have verified the authority and preserved a recovery login.",
+    description: "SSH certificate authority setup.",
+  },
   "sshTrust.page.answerReady": {
     defaultMessage: "See who and what can connect over SSH, then replace standing keys with short-lived, approved certificates.",
     description: "Plain-language answer shown when the SSH trust workflow is ready.",

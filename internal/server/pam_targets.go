@@ -423,6 +423,15 @@ func requireRegisteredSSHPrincipals(p *sshProtocol, principals []string) error {
 }
 
 func (s *pamService) sshTarget(ctx context.Context, tenantID, id string) (PAMSSHTarget, error) {
+	// Direct and gateway sessions sign with the CA directly. Check the live
+	// tenant binding and activation on every admission, including gateway claims.
+	if available := s.targetDeps.SSHWorkflowAvailable; available == nil || !available(tenantID) {
+		return PAMSSHTarget{}, fmt.Errorf("%w: the SSH authority is unavailable for this workspace", api.ErrPAMRejected)
+	}
+	return s.configuredSSHTarget(ctx, tenantID, id)
+}
+
+func (s *pamService) configuredSSHTarget(ctx context.Context, tenantID, id string) (PAMSSHTarget, error) {
 	if t, ok := s.sshTargets[pamTargetID{tenantID, id}]; ok {
 		return t, nil
 	}

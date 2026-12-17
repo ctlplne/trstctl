@@ -6,11 +6,16 @@ import { RbacProvider } from "@/components/rbac";
 import { ToastProvider } from "@/components/ToastProvider";
 import { ApiError, type EnrollmentDiagnosticList } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
+import type { CapabilityView } from "@/lib/api-types.gen";
 import { Protocols } from "@/pages/Protocols";
 
-const { apiMock } = vi.hoisted(() => ({
+const { apiMock, tenant } = vi.hoisted(() => ({
+  tenant: "11111111-1111-4111-8111-111111111111",
   apiMock: {
     protocolStatuses: vi.fn(),
+    protocolProfileStatus: vi.fn(),
+    sshStatus: vi.fn(),
     estQualification: vi.fn(),
     scepQualification: vi.fn(),
     cmpQualification: vi.fn(),
@@ -57,6 +62,11 @@ vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
+
+vi.mock("@/auth/AuthProvider", async (orig) => ({
+  ...(await orig<typeof import("@/auth/AuthProvider")>()),
+  useAuth: () => ({ user: { tenant_id: tenant, subject: "operator" } }),
+}));
 
 function mountProtocols(permissions: readonly string[] | null = null, openOperations = true) {
   const result = render(
@@ -147,6 +157,8 @@ describe("protocol surface", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     apiMock.protocolStatuses.mockReset();
+    apiMock.protocolProfileStatus.mockReset();
+    apiMock.sshStatus.mockReset();
     apiMock.estQualification.mockReset();
     apiMock.scepQualification.mockReset();
     apiMock.cmpQualification.mockReset();
@@ -1837,6 +1849,147 @@ describe("protocol surface", () => {
 
     expect(await within(panel).findAllByText("SPIFFE needs attention")).toHaveLength(1);
     expect(within(panel).getByText(/Repair the socket directory, mount, permissions/i)).toBeInTheDocument();
+  });
+
+  it("takes the SSH setup action straight to SSH and keeps the authority files untouched", async () => {
+    await renderProtocols();
+    expect(screen.queryByText(/curl .* -o \/etc\/ssh\//)).not.toBeInTheDocument();
+    const row = screen.getByRole("heading", { name: /\(SSH CA\)/ }).closest("li")!;
+    await userEvent.click(within(row).getByRole("button", { name: "View setup" }));
+    expect(await screen.findByRole("heading", { name: "Set up SSH certificates" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Set up ACME" })).not.toBeInTheDocument();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  function mountSSHSetup(state: "startup" | "eval" | "enabled" | "denied", readOnly = false) {
+    const off = { state: "unavailable", code: "dependency_not_configured", detail: "Off" } as const;
+    const operations: CapabilityView["operations"] = [
+      { operation_id: "getSSHStatus", ...(state === "enabled" ? { state: "allowed" as const } : off) },
+      { operation_id: "getProtocolProfile", ...(state === "startup" ? off : { state: state === "denied" ? ("denied" as const) : ("allowed" as const) }) },
+      { operation_id: "activateProtocolProfile", state: readOnly ? "denied" : "allowed" },
+    ];
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Check the live operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations,
+    };
+    return render(
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={view}>
+          <MemoryRouter initialEntries={["/protocols?setup=ssh"]}>
+            <ToastProvider>
+              <Protocols />
+            </ToastProvider>
+          </MemoryRouter>
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>,
+    );
+  }
+
+  const profile = { active: false, profile: "eval", protocols: ["acme", "est", "scep", "cmp", "ssh", "tsa", "spiffe"] };
+
+  it("builds a tenant-bound SSH configuration only from explicit literal principals and clears stale output", async () => {
+    const writeText = installClipboardSpy();
+    mountSSHSetup("startup");
+    const login = await screen.findByLabelText("Allowed SSH logins");
+    const host = screen.getByLabelText("Allowed SSH hosts");
+    const build = screen.getByRole("button", { name: "Review SSH settings" });
+    await userEvent.click(build);
+    expect(await screen.findByText(/Enter at least one/)).toBeVisible();
+    for (const value of ["ops,*", "ops,ops", "ops;echo", "ops$(id)", "ops user"]) {
+      fireEvent.change(login, { target: { value } });
+      await userEvent.click(build);
+      expect(screen.queryByRole("button", { name: "Copy SSH settings" })).toBeNull();
+    }
+    fireEvent.change(login, { target: { value: "ops, deploy" } });
+    fireEvent.change(host, { target: { value: "*.example.test" } });
+    await userEvent.click(build);
+    expect(await screen.findByText(/Use literal host/)).toBeVisible();
+    fireEvent.change(host, { target: { value: "edge.example.test" } });
+    await userEvent.click(build);
+    await userEvent.click(await screen.findByRole("button", { name: "Copy SSH settings" }));
+    expect(writeText).toHaveBeenCalledWith(
+      [
+        "TRSTCTL_PROTOCOLS_SSH_ENABLED=true",
+        "TRSTCTL_PROTOCOLS_SSH_TENANT_ID=" + tenant,
+        "TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS=ops,deploy",
+        "TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=edge.example.test",
+      ].join("\n"),
+    );
+    expect(screen.getByText(/trstctl --check-config/)).toBeVisible();
+    fireEvent.change(login, { target: { value: "" } });
+    expect(screen.queryByRole("button", { name: "Copy SSH settings" })).toBeNull();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+    expect(apiMock.sshStatus).not.toHaveBeenCalled();
+    expect(apiMock.acmeOperatorPlan).not.toHaveBeenCalled();
+  });
+
+  it("lists every staged protocol and requires explicit consent before activating the evaluation", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, active: true });
+    apiMock.activateProtocolProfile.mockResolvedValue({ ...profile, active: true });
+    mountSSHSetup("eval");
+    const button = await screen.findByRole("button", { name: "Activate evaluation protocols" });
+    expect(screen.getByText("ACME, EST, SCEP, CMP, SSH, TSA, SPIFFE")).toBeVisible();
+    expect(button).toBeDisabled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(button);
+    await waitFor(() => expect(apiMock.protocolProfileStatus).toHaveBeenCalledTimes(2));
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Activation recorded/)).toBeVisible();
+    expect(screen.queryByText(/SSH trust is ready/i)).toBeNull();
+    expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+  });
+
+  it("withholds activation for a reader and refuses to assume a profile on a malformed reply", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, protocols: ["ssh"] });
+    mountSSHSetup("eval", true);
+    expect(await screen.findByText(/issuers:write/)).toBeVisible();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Check SSH setup again" }));
+    expect(await screen.findByText(/Could not verify the evaluation profile/)).toBeVisible();
+    expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a lost activation response without posting twice or disclosing the error", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, active: true });
+    apiMock.activateProtocolProfile.mockRejectedValue(new Error("sensitive backend message"));
+    mountSSHSetup("eval");
+    await userEvent.click(await screen.findByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Activate evaluation protocols" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Activation could not be confirmed");
+    expect(screen.queryByText(/sensitive backend message/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Activate evaluation protocols" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Check SSH setup again" }));
+    expect(await screen.findByText(/has an active evaluation profile/)).toBeVisible();
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it("never requests a profile when the caller is denied", async () => {
+    mountSSHSetup("denied");
+    expect(await screen.findByText(/issuers:read/)).toBeVisible();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a served SSH authority from verified issuance and drops evidence on a failed refresh", async () => {
+    apiMock.sshStatus
+      .mockResolvedValueOnce({ served: true, tenant_id: tenant, authority_key: "ssh-ed25519 QA", krl_version: 9, revoked_count: 4 })
+      .mockResolvedValueOnce({ served: true, tenant_id: "another-tenant", authority_key: "private-marker", krl_version: 20, revoked_count: 5 });
+    mountSSHSetup("enabled");
+    expect(await screen.findByText(/Revocation list version 9/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open SSH access" })).toHaveAttribute("href", "/ssh");
+    expect(screen.getByText(/Issuance and host access still need verification/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Check SSH setup again" }));
+    expect(await screen.findByText(/Could not verify the SSH authority/)).toBeVisible();
+    expect(screen.queryByText(/version 9|private-marker|version 20/)).toBeNull();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
   });
 
   it("renders SPIFFE, SSH CA, and TSA setup without exposing private key material", async () => {

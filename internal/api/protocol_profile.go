@@ -31,6 +31,9 @@ type ProtocolProfileStatus struct {
 // restart replays that event, so the wizard action is a real state change rather
 // than a cosmetic client toggle (AN-1/AN-2).
 type ProtocolProfileControl interface {
+	// AvailableForTenant checks the startup binding without activating the
+	// profile or replaying any events while the operator lists capabilities.
+	AvailableForTenant(tenantID string) bool
 	Status(ctx context.Context, tenantID string) (ProtocolProfileStatus, error)
 	Activate(ctx context.Context, tenantID, idempotencyKey string) (ProtocolProfileStatus, error)
 }

@@ -373,6 +373,7 @@ type pamDeps struct {
 	Log                                 *events.Log
 	SSHCA                               *sshca.CA
 	SSHProtocol                         *sshProtocol
+	SSHWorkflowAvailable                func(string) bool
 	Audit                               auditsink.Auditor
 	Clock                               func() time.Time
 	Providers                           DynamicSecretProviderRegistry

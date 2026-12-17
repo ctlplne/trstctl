@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { SSHSetup } from "@/pages/protocols/SSHSetup";
 import { MDMDevicesPanel } from "@/components/MDMDevicesPanel";
 import { MDMCheckInWavePanel } from "@/components/MDMCheckInWavePanel";
 import { Copy, X } from "lucide-react";
@@ -229,11 +231,11 @@ const protocolSurfaces: ProtocolSurface[] = [
     snippets: [
       {
         label: translateNow("source.authority.key.cfdd3eeb4b"),
-        command: "curl -s https://trstctl.example.test/ssh/ca -o /etc/ssh/trusted_user_ca_keys",
+        command: "curl -fsS https://trstctl.example.test/ssh/ca | ssh-keygen -lf -",
       },
       {
         label: translateNow("source.krl.1192cd9855"),
-        command: "curl -s https://trstctl.example.test/ssh/krl -o /etc/ssh/revoked_keys.krl",
+        command: `(file=$(mktemp) || exit 1; trap 'rm -f "$file"' EXIT; curl -fsS https://trstctl.example.test/ssh/krl -o "$file" && ssh-keygen -Q -l -f "$file")`,
       },
     ],
   },
@@ -262,6 +264,12 @@ const protocolSurfaces: ProtocolSurface[] = [
 ];
 
 export function Protocols() {
+  const [params] = useSearchParams();
+  return params.get("setup") === "ssh" ? <SSHSetup /> : <ProtocolOverview />;
+}
+
+function ProtocolOverview() {
+  const navigate = useNavigate();
   const { t } = useTranslation();
   const [copyResult, setCopyResult] = useState<{ key: string; ok: boolean } | null>(null);
   const copyAttempt = useRef(0);
@@ -428,6 +436,10 @@ export function Protocols() {
   });
 
   function openProtocolOperations(protocolId: string) {
+    if (protocolId === "ssh") {
+      navigate("/protocols?setup=ssh");
+      return;
+    }
     setOperationsOpen(true);
     window.setTimeout(() => {
       // ACME, EST, SCEP, and CMP have purpose-built operator workspaces. Land
