@@ -1,0 +1,1 @@
+import{g as s,n as o}from"./schemas-BGD_nYt5.js";function r(r){return s(o,r)}export{r as t};

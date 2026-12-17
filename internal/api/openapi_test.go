@@ -122,6 +122,17 @@ func TestOwnershipSourceWritesDescribeTheirRequestBodies(t *testing.T) {
 	}
 }
 
+func TestOpenAPILifecycleRenewalSources(t *testing.T) {
+	schemas := fetchSpec(t)["components"].(map[string]any)["schemas"].(map[string]any)
+	item := schemas["LifecycleAutomationItem"].(map[string]any)["properties"].(map[string]any)
+	enum := item["renewal_source"].(map[string]any)["enum"].([]any)
+	for _, source := range []string{"ari", "fixed_deadline", "not_due", "in_flight", "target_conflict", "unverified_delivery", "paused_by_operator_rollback"} {
+		if !slices.Contains(enum, any(source)) {
+			t.Errorf("the served lifecycle plan can return %q but the API lists only %v", source, enum)
+		}
+	}
+}
+
 func TestOpenAPIExactCertificateRevocationExplainsBoundedSelection(t *testing.T) {
 	doc := fetchSpec(t)
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)

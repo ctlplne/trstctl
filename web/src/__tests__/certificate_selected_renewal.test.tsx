@@ -47,6 +47,8 @@ it("shows the exact issuer, leaf and target, refuses unmanaged rows and submits 
   mock.applySelectedRenewal.mockResolvedValue({ ...identity, status: "renewing" });
   show([leaf, { ...leaf, id: "other", subject: "unmanaged.example.test", identity_ids: [] }]);
   await screen.findByText(leaf.fingerprint);
+  expect(screen.getByRole("dialog")).toHaveAccessibleDescription(/does not change/i);
+  expect(screen.getByRole("dialog")).toHaveClass("relative", "bg-card");
   expect(screen.getByText(/Corporate CA.*orders-listener/)).toBeTruthy();
   expect(screen.getByText(/Select an active certificate/)).toBeTruthy();
   expect(mock.previewSelectedRenewal).toHaveBeenCalledTimes(1);
@@ -86,6 +88,7 @@ it("refuses to submit a preview that points at a different certificate", async (
   mock.previewSelectedRenewal.mockResolvedValue({ ...plan, selected_renewal: { ...plan.selected_renewal, fingerprint: "other" } });
   show([leaf]);
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("changed"));
+  expect(screen.getByRole("button", { name: "Submit reviewed renewals" })).toHaveAccessibleDescription(/changed/);
   expect(screen.getByRole("button", { name: "Submit reviewed renewals" })).toBeDisabled();
   expect(mock.applySelectedRenewal).not.toHaveBeenCalled();
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Identities, graphNodeIdForIdentity } from "@/pages/Identities";
@@ -8,6 +8,7 @@ import { Identities, graphNodeIdForIdentity } from "@/pages/Identities";
 import { ApiError } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
+import * as auth from "@/auth/AuthProvider";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -27,6 +28,9 @@ const { apiMock } = vi.hoisted(() => ({
     connectorDeliveries: vi.fn(),
     rotationRuns: vi.fn(),
     lifecycleAutomationPlan: vi.fn(),
+    getCertificate: vi.fn(),
+    previewSelectedRenewal: vi.fn(),
+    applySelectedRenewal: vi.fn(),
     bulkRevokeIdentities: vi.fn(),
   },
 }));
@@ -589,6 +593,9 @@ describe("lifecycle actions from the UI", () => {
     // and that identityState() reads (SURFACE-005: the FE no longer guesses `state`).
     apiMock.issueCertificate.mockReset().mockResolvedValue({ id: "new-1", name: "svc", status: "issued" });
     apiMock.getIdentity.mockReset();
+    apiMock.getCertificate.mockReset();
+    apiMock.previewSelectedRenewal.mockReset();
+    apiMock.applySelectedRenewal.mockReset();
     apiMock.previewIdentityTransition.mockReset().mockImplementation(async (id: string, to: string) => transitionPlanFor(id, to));
     apiMock.transitionIdentity.mockReset().mockImplementation(async (id: string, to: string) => ({ id, name: id, status: to }));
     apiMock.decommissionNHI.mockReset().mockResolvedValue({
@@ -1815,6 +1822,89 @@ describe("lifecycle actions from the UI", () => {
     expect(await screen.findByText(/Destination target-1 also has active identity competitor-2/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Renewals to review or unblock" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review renewal now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Review renewal now" })).toHaveAccessibleDescription(/Retire or move the competing identity/);
+    expect(screen.queryByRole("option", { name: /payments.svc/ })).not.toBeInTheDocument();
+  });
+
+  it.each(["viewer", "missing issuer access", "superseded", "eligible"])("protects early renewal review for %s", async (scenario) => {
+    const user = userEvent.setup();
+    const current = { id: "srv-id", name: "early.example.test", kind: "x509_certificate", status: "deployed", owner_id: "own-1" };
+    const item = {
+      identity_id: current.id,
+      identity_name: current.name,
+      identity_status: current.status,
+      owner_id: "own-1",
+      owner_name: "ops",
+      certificate_id: "leaf-early",
+      due: false,
+      renewal_source: "not_due",
+      reason: "No renewal is due yet.",
+      blockers: [],
+    };
+    const plan = await apiMock.lifecycleAutomationPlan();
+    apiMock.lifecycleAutomationPlan.mockResolvedValue({
+      ...plan,
+      summary: { ...plan.summary, monitored: 2 },
+      items: [item, { ...item, identity_id: "blocked", certificate_id: "another", identity_name: "blocked.example.test", blockers: ["Renewal paused."] }],
+    });
+    apiMock.identities.mockResolvedValue([current]);
+    apiMock.getIdentity.mockResolvedValue(current);
+    apiMock.getCertificate.mockResolvedValue({
+      id: "leaf-early",
+      subject: current.name,
+      fingerprint: "leaf-fp",
+      identity_ids: [current.id],
+      status: scenario === "superseded" ? "superseded" : "active",
+    });
+    apiMock.previewSelectedRenewal.mockResolvedValue({
+      ...transitionPlanFor(current.id, "renewing"),
+      selected_renewal: { certificate_id: "leaf-early", fingerprint: "leaf-fp", issuer_id: "exact-ca", target_id: "exact-host" },
+    });
+    const permissions =
+      scenario === "viewer"
+        ? ["identities:read", "certs:read"]
+        : scenario === "missing issuer access"
+          ? ["identities:read", "identities:write", "certs:read", "certs:issue", "profiles:read", "connectors:read"]
+          : ["*"];
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({ ...state, user: { tenant_id: "tenant-1", subject: "operator", permissions } });
+    try {
+      renderIdentities();
+      await user.click(await screen.findByText("Renew a certificate early"));
+      const open = screen.getByRole("button", { name: "Review early renewal" });
+      expect(open).toBeDisabled();
+      expect(screen.queryByRole("option", { name: /blocked.example/ })).not.toBeInTheDocument();
+      if (scenario === "viewer" || scenario === "missing issuer access") {
+        expect(open).toHaveAccessibleDescription(scenario === "viewer" ? /identities:write/ : /issuers:read/);
+        if (scenario === "viewer") {
+          const detail = await openIdentityDetails(user, current.name);
+          const renew = within(detail).getByRole("button", { name: "Renew" });
+          expect(renew).toBeDisabled();
+          expect(renew).toHaveAccessibleDescription(/identities:write/);
+          expect(apiMock.previewIdentityTransition).not.toHaveBeenCalled();
+        }
+        expect(apiMock.previewSelectedRenewal).not.toHaveBeenCalled();
+        return;
+      }
+      await user.selectOptions(screen.getByRole("combobox", { name: "Certificate to renew" }), screen.getByRole("option", { name: /early.example.test/ }));
+      await user.click(open);
+      if (scenario === "superseded") {
+        expect(await screen.findByText(/no longer eligible/i)).toBeVisible();
+        expect(apiMock.previewSelectedRenewal).not.toHaveBeenCalled();
+      } else {
+        expect(await screen.findByText(/exact-ca.*exact-host/)).toBeVisible();
+        expect(apiMock.previewSelectedRenewal).toHaveBeenCalledWith(
+          current.id,
+          "leaf-early",
+          expect.objectContaining({ subject: "operator" }),
+          expect.any(AbortSignal),
+        );
+      }
+      expect(apiMock.applySelectedRenewal).not.toHaveBeenCalled();
+      expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+    } finally {
+      session.mockRestore();
+    }
   });
 
   it("renders the server-owned lifecycle automation plan with safe controls, scheduler evidence, and narrow-screen containment", async () => {

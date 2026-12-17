@@ -36557,7 +36557,8 @@
               "not_due",
               "in_flight",
               "target_conflict",
-              "unverified_delivery"
+              "unverified_delivery",
+              "paused_by_operator_rollback"
             ],
             "type": "string"
           },

@@ -1,4 +1,5 @@
 import { useAuth } from "@/auth/AuthProvider";
+import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { useApiQuery } from "@/lib/query";
 import { api } from "@/lib/api";
 import { backendLabels, backendReviewPath, backendReviewLabel, liveBackendReview } from "@/lib/backendReview";
@@ -245,6 +246,7 @@ function outcomeData(
  * guesses that a provider delivery reached a human, or treats a configured
  * job as proof that renewal and deployment actually succeeded. */
 export function LifecycleCockpit(props: LifecycleCockpitProps) {
+  const { transitionReason } = useLifecycleAccess();
   const { t, locale, timeZone, formatDateTime } = useTranslation();
   const { certificates, onExpiryBoundary } = props;
   const [now, setNow] = useState(Date.now);
@@ -338,7 +340,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
         actionLabel = t("owners.design.assign");
         actionTo = "/owners?status=orphaned";
       } else if (renewalFailure && identity) {
-        actionLabel = t("certificateCockpit.action.retryRenewal");
+        actionLabel = t(transitionReason ? "certificates.lifecycle.reviewIdentity" : "certificateCockpit.action.retryRenewal");
         actionTo = `/identities?identity=${encodeURIComponent(identity.id)}`;
       } else if (automation === "delayed" && identity) {
         actionLabel = t("certificateCockpit.action.reviewRenewal");
@@ -347,7 +349,9 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
         actionLabel = t("certificateCockpit.action.repairDeployment");
         actionTo = "/connectors?status=failed";
       } else if (identity) {
-        actionLabel = t(certificateCanRenew(certificate, identity) ? "certificateCockpit.action.renew" : "certificates.lifecycle.reviewIdentity");
+        actionLabel = t(
+          !transitionReason && certificateCanRenew(certificate, identity) ? "certificateCockpit.action.renew" : "certificates.lifecycle.reviewIdentity",
+        );
         actionTo = `/identities?identity=${encodeURIComponent(identity.id)}`;
       } else if (certificate.identity_ids?.length) {
         actionLabel = t("certificates.lifecycle.reviewIdentity");

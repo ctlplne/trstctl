@@ -100,21 +100,38 @@ export function CertificateRenewalReview({
     }
   }
 
+  const canSubmit = rows.some((row) => row.plan && !row.queued && !(row.approval && canRestartLifecycleApproval(row.approval)));
   return (
-    <Dialog open titleId="selected-renewal-title" onClose={onClose}>
+    <Dialog
+      open
+      titleId="selected-renewal-title"
+      descriptionId="selected-renewal-help"
+      onClose={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      overlayClassName="absolute inset-0 bg-black/55"
+      panelClassName="relative max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto rounded-panel border border-border bg-card p-5 shadow-elevation2"
+    >
       <h2 id="selected-renewal-title" className="text-title font-semibold">
         {t("certificates.selectedRenewalReview")}
       </h2>
-      {rows.length === 0 && <p role="status">{t("certificates.selectedRenewalLoading")}</p>}
-      <ul className="max-h-80 space-y-3 overflow-y-auto">
+      <p id="selected-renewal-help" className="mt-1 text-sm text-muted-foreground">
+        {t("certificates.selectedRenewalHelp")}
+      </p>
+      {rows.length === 0 && (
+        <p id="selected-renewal-loading" role="status">
+          {t("certificates.selectedRenewalLoading")}
+        </p>
+      )}
+      <ul id="selected-renewal-results" className="mt-4 max-h-80 space-y-3 overflow-y-auto text-sm">
         {rows.map((row) => {
           const binding = row.plan?.selected_renewal;
           return (
-            <li key={row.id} className="border-b py-2">
+            <li key={row.id} className="space-y-2 rounded-control border border-border bg-muted/30 p-3 wrap-anywhere">
               <strong>{row.name}</strong>
               {binding && (
-                <div className="break-all">
-                  <div>{binding.fingerprint}</div>
+                <div className="space-y-1">
+                  <span className="text-xs text-muted-foreground">{t("certificates.selectedRenewalFingerprint")}</span>
+                  <div className="break-all font-mono text-caption">{binding.fingerprint}</div>
                   <div>
                     {t("certificates.selectedRenewalRoute", {
                       issuer: binding.issuer_id,
@@ -124,7 +141,11 @@ export function CertificateRenewalReview({
                   {binding.approval_required && <div>{t("certificates.selectedRenewalApproval")}</div>}
                 </div>
               )}
-              {row.problem && <p role="alert">{row.problem}</p>}
+              {row.problem && (
+                <p role="alert" className="text-destructive">
+                  {row.problem}
+                </p>
+              )}
               {row.approval && (
                 <Link to={`/approvals?status=pending&request=${encodeURIComponent(row.approval.requestId)}`}>
                   {t("certificates.selectedRenewalReviewRequest", { id: row.approval.requestId })}
@@ -147,17 +168,20 @@ export function CertificateRenewalReview({
                 </Button>
               )}
               {row.queued && row.identity && (
-                <Link to={`/identities?identity=${encodeURIComponent(row.identity.id)}`}>{t("certificates.selectedRenewalQueued")}</Link>
+                <Link className="font-medium text-primary underline" onClick={onClose} to={`/identities?identity=${encodeURIComponent(row.identity.id)}`}>
+                  {t("certificates.selectedRenewalQueued")}
+                </Link>
               )}
             </li>
           );
         })}
       </ul>
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-wrap gap-2">
         <Button
           type="button"
           loading={busy}
-          disabled={busy || !rows.some((row) => row.plan && !row.queued && !(row.approval && canRestartLifecycleApproval(row.approval)))}
+          disabled={busy || !canSubmit}
+          aria-describedby={canSubmit ? undefined : rows.length ? "selected-renewal-results" : "selected-renewal-loading"}
           onClick={() => void apply()}
         >
           {t("certificates.selectedRenewalApply")}

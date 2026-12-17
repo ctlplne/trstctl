@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useId, useMemo, useState } from "react";
+import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { Link, useSearchParams } from "react-router-dom";
 import { Activity, AlertTriangle, FilePlus2, PlugZap, Send, ShieldCheck } from "lucide-react";
 import {
@@ -548,6 +549,7 @@ export function Certificates() {
 function CertificateWorkspace() {
   const { t, formatDate, formatDateTime } = useTranslation();
   const { user } = useAuth();
+  const { selectionReason } = useLifecycleAccess();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromSearchParam(searchParams.get("tab"));
   const [query, setQuery] = useState("");
@@ -952,11 +954,12 @@ function CertificateWorkspace() {
         lifecycleColumn({
           identities,
           renewingIds,
+          selectionReason,
           onRenew: (c) => setRenewalSelection([c.id]),
           replaceLabel: t("certificates.lifecycle.replaceViaRequest"),
         }),
       ),
-    [ownerByID, identities, renewingIds, t, formatDate],
+    [ownerByID, identities, renewingIds, selectionReason, t, formatDate],
   );
 
   const filtered = useMemo(() => {
@@ -1241,15 +1244,23 @@ function CertificateWorkspace() {
                   <CertificateSelectionExport key={JSON.stringify([...selectedIds])} ids={[...selectedIds]} account={user} />
                 )}
                 {user && hasPermission(user, "identities:write") && hasPermission(user, "certs:issue") && (
-                  <Button
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                    disabled={selectedIds.size === 0 || selectedIds.size > 100}
-                    onClick={() => setRenewalSelection([...selectedIds])}
-                  >
-                    {t("certificates.selectedRenewalReview")}
-                  </Button>
+                  <div>
+                    <Button
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                      disabled={!!selectionReason || selectedIds.size === 0 || selectedIds.size > 100}
+                      aria-describedby={selectionReason ? "bulk-renewal-restriction" : undefined}
+                      onClick={() => setRenewalSelection([...selectedIds])}
+                    >
+                      {t("certificates.selectedRenewalReview")}
+                    </Button>
+                    {selectionReason && (
+                      <p id="bulk-renewal-restriction" className="text-xs text-status-warning">
+                        {selectionReason}
+                      </p>
+                    )}
+                  </div>
                 )}
                 {canAssignOwner && (
                   <Button
@@ -1444,7 +1455,7 @@ function CertificateWorkspace() {
         </>
       }
 
-      {user && renewalSelection.length > 0 && (
+      {user && !selectionReason && renewalSelection.length > 0 && (
         <CertificateRenewalReview
           key={JSON.stringify([user.tenant_id, user.subject, user.permissions, renewalSelection])}
           ids={renewalSelection}
@@ -1743,20 +1754,17 @@ function CertificateWorkspace() {
                     if (identity && certificateCanRenew(detail, identity)) {
                       const busy = renewingIds.has(detail.id);
                       return (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          aria-label={translateNow("source.renew.value1.c52ad584ec", { value1: certificateCN(detail.subject) || detail.subject })}
+                        <RenewButton
+                          certificate={detail}
+                          busy={busy}
+                          restriction={selectionReason}
+                          label={translateNow("source.renew.now.905758c33c")}
                           onClick={() => {
                             setReviewedDetail(detail);
                             setRenewalSelection([detail.id]);
                             closeDetail();
                           }}
-                        >
-                          {busy ? translateNow("source.renewing.81caaaa0e6") : translateNow("source.renew.now.905758c33c")}
-                        </Button>
+                        />
                       );
                     }
                     if (detail.identity_ids?.length) {
@@ -1847,7 +1855,45 @@ export function certificateCN(subject: string): string {
   return (match?.[1] ?? "").trim().toLowerCase();
 }
 
+function RenewButton({
+  certificate,
+  busy,
+  restriction,
+  label,
+  onClick,
+}: {
+  certificate: Certificate;
+  busy: boolean;
+  restriction?: string;
+  label: string;
+  onClick: () => void;
+}) {
+  const reasonID = useId();
+  const reason = restriction || (busy && translateNow("identities.lifecycle.busy"));
+  return (
+    <span className="inline-grid max-w-xs gap-1 whitespace-normal">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={Boolean(reason)}
+        aria-describedby={reason ? reasonID : undefined}
+        aria-label={translateNow("source.renew.value1.c52ad584ec", { value1: certificateCN(certificate.subject) || certificate.subject })}
+        onClick={onClick}
+      >
+        {busy ? translateNow("source.renewing.81caaaa0e6") : label}
+      </Button>
+      {reason && (
+        <span id={reasonID} className="text-xs text-status-warning">
+          {reason}
+        </span>
+      )}
+    </span>
+  );
+}
+
 type LifecycleColumnContext = {
+  selectionReason?: string;
   identities: Identity[];
   renewingIds: Set<string>;
   onRenew: (certificate: Certificate, identity: Identity) => void;
@@ -1868,16 +1914,13 @@ function lifecycleColumn(context: LifecycleColumnContext): DataGridColumn<Certif
       if (identity && certificateCanRenew(c, identity)) {
         const busy = context.renewingIds.has(c.id);
         return (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            aria-label={translateNow("source.renew.value1.c52ad584ec", { value1: certificateCN(c.subject) || c.subject })}
+          <RenewButton
+            certificate={c}
+            busy={busy}
+            restriction={context.selectionReason}
+            label={translateNow("source.renew.90c1689b0b")}
             onClick={() => context.onRenew(c, identity)}
-          >
-            {busy ? translateNow("source.renewing.81caaaa0e6") : translateNow("source.renew.90c1689b0b")}
-          </Button>
+          />
         );
       }
       if (c.identity_ids?.length) {

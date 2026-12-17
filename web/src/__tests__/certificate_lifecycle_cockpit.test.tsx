@@ -371,6 +371,8 @@ describe("Certificate Lifecycle cockpit", () => {
       const drawer = within(await screen.findByRole("dialog", { name: "Certificate details" }));
       expect(await drawer.findByRole("link", { name: "Backend verification" })).toHaveAttribute("href", "/identities?identity=jobs#backend-verification");
       expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toBeInTheDocument();
+      expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toBeDisabled();
+      expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toHaveAccessibleDescription(/identities:write/);
     } finally {
       session.mockRestore();
     }

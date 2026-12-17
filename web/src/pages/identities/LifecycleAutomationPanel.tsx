@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { useAuth } from "@/auth/AuthProvider";
+import { EarlyRenewal } from "./EarlyRenewal";
 
 import { Eyebrow } from "@/components/typography";
 import { Button } from "@/components/ui/button";
@@ -9,6 +11,9 @@ import { apiProblemContext } from "@/lib/apiProblem";
 import { useApiQuery } from "@/lib/query";
 
 type Props = {
+  transitionReason?: string;
+  selectionReason?: string;
+  onAccepted: (identity: Identity) => void;
   failedCheck?: Identity;
   failedIssuance?: Identity;
   hasFailedIssuance: boolean;
@@ -39,7 +44,16 @@ function isLifecycleAutomationPlan(value: unknown): value is LifecycleAutomation
   );
 }
 
-export function LifecycleAutomationPanel({ failedCheck, failedIssuance, hasFailedIssuance, onReviewRenewal }: Props) {
+export function LifecycleAutomationPanel({
+  failedCheck,
+  failedIssuance,
+  hasFailedIssuance,
+  onReviewRenewal,
+  transitionReason,
+  selectionReason,
+  onAccepted,
+}: Props) {
+  const { user } = useAuth();
   const signingFailed = Boolean(failedIssuance || hasFailedIssuance);
   const { t, formatDateTime } = useTranslation();
   const [loadingID, setLoadingID] = useState<string | null>(null);
@@ -60,7 +74,7 @@ export function LifecycleAutomationPanel({ failedCheck, failedIssuance, hasFaile
   );
 
   async function reviewRenewal(item: LifecycleAutomationPlan["items"][number], retry: boolean) {
-    if (loadingID || item.blockers.length > 0) return;
+    if (loadingID || item.blockers.length > 0 || transitionReason) return;
     setLoadingID(item.identity_id);
     setIdentityError(null);
     try {
@@ -171,6 +185,9 @@ export function LifecycleAutomationPanel({ failedCheck, failedIssuance, hasFaile
                 .filter((item) => item.due || item.identity_status === "renewal_failed" || item.blockers.length > 0)
                 .map((item) => {
                   const retry = item.identity_status === "renewal_failed";
+                  const reasonID = `renewal-hold-${item.identity_id}`;
+                  const hold = item.blockers.length ? t("identities.automation.onHold") + " " + item.blockers.join(" ") : undefined;
+                  const explanation = hold || transitionReason || (loadingID !== null && t("identities.lifecycle.busy"));
                   return (
                     <div
                       key={item.identity_id}
@@ -185,13 +202,18 @@ export function LifecycleAutomationPanel({ failedCheck, failedIssuance, hasFaile
                           {item.owner_name} · {item.reason}
                           {item.not_after ? t("identities.automation.expires", { time: formatDateTime(item.not_after) }) : ""}
                         </p>
-                        {item.blockers.length > 0 && <p className="mt-1 wrap-break-word text-xs text-risk-warning">{item.blockers.join(" ")}</p>}
+                        {explanation && (
+                          <p id={reasonID} className="mt-1 wrap-break-word text-xs text-risk-warning">
+                            {explanation} {hold && transitionReason}
+                          </p>
+                        )}
                       </div>
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={loadingID !== null || item.blockers.length > 0}
+                        disabled={Boolean(explanation)}
+                        aria-describedby={explanation ? reasonID : undefined}
                         loading={loadingID === item.identity_id}
                         onClick={() => void reviewRenewal(item, retry)}
                       >
@@ -214,6 +236,15 @@ export function LifecycleAutomationPanel({ failedCheck, failedIssuance, hasFaile
             <p className="text-sm text-muted-foreground">{t("identities.automation.noneDue")}</p>
           ) : null}
 
+          {user && (
+            <EarlyRenewal
+              key={JSON.stringify([user.tenant_id, user.subject, user.permissions])}
+              items={plan.items}
+              account={user}
+              restriction={selectionReason}
+              onAccepted={onAccepted}
+            />
+          )}
           <details className="min-w-0 border-t border-border pt-3 text-sm">
             <summary className="cursor-pointer wrap-break-word font-medium">{t("identities.automation.details")}</summary>
             <div className="mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 text-muted-foreground md:grid-cols-2">

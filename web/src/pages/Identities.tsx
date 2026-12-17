@@ -23,6 +23,7 @@ import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
+import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { apiProblemContext, apiProblemMessage } from "@/lib/apiProblem";
 import { Dialog } from "@/components/Dialog";
 import { IssuancePipeline } from "@/components/issuance";
@@ -356,6 +357,7 @@ export function Identities() {
   const { user } = useAuth();
   const createAuthority = useRuntimeOperationExecution("createIdentity");
   const transitionAuthority = useRuntimeOperationExecution("transitionIdentity");
+  const { transitionReason, selectionReason } = useLifecycleAccess();
   const requestAuthority = useRuntimeOperationExecution("openIssuanceRequest");
   // Direct issuance creates an identity and then requests its issuance. The
   // authenticated shell must prove both operations and their combined rights.
@@ -868,6 +870,12 @@ export function Identities() {
       )}
 
       <LifecycleAutomationPanel
+        transitionReason={transitionReason}
+        selectionReason={selectionReason}
+        onAccepted={async (identity) => {
+          await acceptIdentity(identity);
+          await Promise.all([load(), loadEvidence()]);
+        }}
         failedIssuance={
           items?.find((item) => item.inventory_state === "issuance_failed") ?? filteredItems.find((item) => item.inventory_state === "issuance_failed")
         }
@@ -1248,6 +1256,7 @@ export function Identities() {
           error={detailError}
           busy={busyId === selectedId}
           deniedTransitions={deniedTransitions}
+          transitionReason={transitionReason}
           reason={selectedId ? (transitionReasons[selectedId] ?? "") : ""}
           onReasonChange={(value) => {
             if (!selectedId) return;
@@ -1474,12 +1483,19 @@ export function Identities() {
                 void reviewTransition(pending, pendingReason, pendingCSR);
               }}
             />
+            {transitionReason && (
+              <p id="transition-access" role="status" className="mt-3 text-sm text-status-warning">
+                {transitionReason}
+              </p>
+            )}
             <div className="mt-3 flex gap-2">
               <Button
                 type="button"
                 size="sm"
                 variant={pending.destructive ? "destructive" : "default"}
+                aria-describedby={transitionReason ? "transition-access" : undefined}
                 disabled={
+                  Boolean(transitionReason) ||
                   busyId === pending.id ||
                   !transitionPreview.plan?.ready ||
                   transitionPreview.key !== transitionPreviewKey(pending.id, pending.to, pendingReason, pendingCSR) ||
@@ -1705,6 +1721,7 @@ function IdentityDetailPanel({
   error,
   busy,
   deniedTransitions,
+  transitionReason,
   reason,
   onReasonChange,
   onTransition,
@@ -1715,6 +1732,7 @@ function IdentityDetailPanel({
   error: string | null;
   busy: boolean;
   deniedTransitions: Record<string, string>;
+  transitionReason?: string;
   reason: string;
   onReasonChange: (value: string) => void;
   onTransition: (to: TransitionTo, label: string, returnFocus?: HTMLButtonElement) => void;
@@ -1853,7 +1871,8 @@ function IdentityDetailPanel({
             {availableActions.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-2">
                 {availableActions.map((action) => {
-                  const denied = deniedTransitions[deniedKey(identity.id, action.to)];
+                  const denied =
+                    transitionReason || deniedTransitions[deniedKey(identity.id, action.to)] || (busy && translateNow("identities.lifecycle.busy"));
                   return (
                     <div key={action.to} className="max-w-xs space-y-1">
                       <Button
@@ -1885,7 +1904,8 @@ function IdentityDetailPanel({
               <div className="mt-3 flex flex-wrap gap-2">
                 {lifecycleTargets.map((target) => {
                   const action = actionForTarget(state, target);
-                  const denied = deniedTransitions[deniedKey(identity.id, target)];
+                  const denied =
+                    deniedTransitions[deniedKey(identity.id, target)] || (action && (transitionReason || (busy && translateNow("identities.lifecycle.busy"))));
                   const disabled = busy || !action || Boolean(denied);
                   const reasonId = `state-machine-${identity.id}-${target}-reason`;
                   return (

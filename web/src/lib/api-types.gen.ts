@@ -7046,7 +7046,7 @@ export interface LifecycleAutomationItem {
   owner_id: string;
   owner_name: string;
   reason: string;
-  renewal_source: "ari" | "fixed_deadline" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery";
+  renewal_source: "ari" | "fixed_deadline" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
   rollback_ref?: string;
 }
 

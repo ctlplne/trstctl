@@ -949,6 +949,12 @@ export const messages = {
     description: "Independent approval for a reviewed certificate renewal.",
   },
   "certificates.selectedRenewalReview": { defaultMessage: "Review renewal and deployment", description: "Selected certificate renewal review." },
+  "certificates.selectedRenewalHelp": {
+    defaultMessage:
+      "Opening this review does not change your certificates. Submit only after checking the fingerprint, issuer and destination. Confirm the result on the live service.",
+    description: "Explain the boundary between reviewing, requesting and verifying renewal.",
+  },
+  "certificates.selectedRenewalFingerprint": { defaultMessage: "SHA-256 fingerprint", description: "Identity of the exact certificate being replaced." },
   "certificates.selectedRenewalLoading": {
     defaultMessage: "Checking the selected certificates and their current routes…",
     description: "Selected certificate renewal loading.",
@@ -42908,6 +42914,41 @@ export const messages = {
   "identities.automation.pendingHeading": { defaultMessage: "Renewals to review or unblock", description: "Heading above due or blocked renewals." },
   "identities.automation.expires": { defaultMessage: " · expires {time}", description: "Certificate expiry in lifecycle plan." },
   "identities.automation.startAction": { defaultMessage: "Review renewal now", description: "Open effect-free review for a due renewal." },
+  "identities.lifecycle.accessChecking": { defaultMessage: "Checking your access to lifecycle actions…", description: "Loading lifecycle permissions." },
+  "identities.lifecycle.accessDenied": {
+    defaultMessage: "Ask an operator with identities:write access to review this change.",
+    description: "Why a read-only account cannot start a transition.",
+  },
+  "identities.lifecycle.accessUnknown": {
+    defaultMessage: "Lifecycle access could not be confirmed. Refresh the page to check again.",
+    description: "Unavailable preview or execution route.",
+  },
+  "identities.lifecycle.routeAccess": {
+    defaultMessage: "Reviewing this certificate and its deployment requires {permission} access.",
+    description: "First missing read permission for the selected certificate.",
+  },
+  "identities.lifecycle.busy": { defaultMessage: "Wait for the current action to finish.", description: "Why another transition cannot start." },
+  "identities.automation.onHold": { defaultMessage: "Renewal is on hold.", description: "Heading preceding an explicit renewal blocker." },
+  "identities.automation.early": { defaultMessage: "Renew a certificate early", description: "Manual renewal before the scheduled window." },
+  "identities.automation.earlyHelp": {
+    defaultMessage: "Choose a deployed certificate before its scheduled renewal. Review the fingerprint, issuer and destination before you submit.",
+    description: "Scope of the early renewal picker.",
+  },
+  "identities.automation.earlyLabel": { defaultMessage: "Certificate to renew", description: "Exact deployed leaf in the renewal plan." },
+  "identities.automation.earlyPick": { defaultMessage: "Select a certificate", description: "No automatic selection on an early renewal." },
+  "identities.automation.earlyOption": {
+    defaultMessage: "{name} · {owner} · {certificate}",
+    description: "Disambiguate multiple certificates protecting the same name.",
+  },
+  "identities.automation.earlyReview": { defaultMessage: "Review early renewal", description: "Read the precise route without submitting." },
+  "identities.automation.earlyStale": {
+    defaultMessage: "This certificate is no longer eligible. Refresh the plan and check the current deployment.",
+    description: "The original leaf or identity changed before review.",
+  },
+  "identities.automation.earlyUnavailable": {
+    defaultMessage: "Could not load the certificate and identity for review.",
+    description: "Context for an early renewal read error.",
+  },
   "identities.automation.retryAction": { defaultMessage: "Review retry", description: "Open effect-free review for a failed renewal." },
   "identities.automation.identityUnavailable": {
     defaultMessage: "Could not load the exact identity for renewal review",

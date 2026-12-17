@@ -233,6 +233,21 @@ before any revocation or retirement of the original. Identities without
 delivery evidence retain the legacy owner-and-name inventory match; that match
 alone does not prove which certificate a listener serves.
 
+To renew before the scheduled window, open Machine identities and expand
+**Renew a certificate early** under Lifecycle automation. Choose the deployed
+certificate by name, owner and certificate ID. Use Review early renewal to
+compare its fingerprint, issuer and deployment destination. Until you submit
+the reviewed renewal, nothing changes. If the certificate has already changed,
+refresh the plan and review the new certificate. After submission, follow the
+rotation record and check the certificate on a fresh connection to the service.
+
+The early list includes deployed certificates in the current plan with no
+renewal due and no holds. A rollback pause appears as
+`paused_by_operator_rollback`. Verify the restored service and resume the
+target before scheduling more work. A queued or running renewal must finish
+before you start another. A reviewer needs `identities:write` and read access
+to certificates, identities, issuers, profiles and connectors for this review.
+
 For a due or failed identity, **Review renewal now** or **Review retry** opens the normal
 version-bound lifecycle transition preview before anything is queued. Execution then
 appends the lifecycle event and the `ca.renew` outbox intent through the existing
