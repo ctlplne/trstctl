@@ -1,5 +1,5 @@
 import { OwnershipAssignmentDialog } from "./OwnershipAssignmentDialog";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { type Owner, type OwnershipAttribution, type OwnershipAttributionItem, type UnownedQueue } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 
 interface OwnershipCockpitProps {
+  requestedCertificate?: string;
   owners: Owner[];
   attribution: OwnershipAttribution;
   readiness?: UnownedQueue;
@@ -49,9 +50,15 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
   const { t, formatDate } = useTranslation();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [assignmentOpen, setAssignmentOpen] = useState(false);
-  const [queueScope, setQueueScope] = useState<QueueScope>("gaps");
+  const requested = props.requestedCertificate === undefined ? "" : `certificate/${props.requestedCertificate}`;
+  const [queueScope, setQueueScope] = useState<QueueScope>(requested ? "all" : "gaps");
   const [queueOwner, setQueueOwner] = useState("all");
-  const [queueSearch, setQueueSearch] = useState("");
+  const [queueSearch, setQueueSearch] = useState(requested);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const targeted = !!requested && queueSearch === requested && queueScope === "all";
+  useEffect(() => {
+    if (requested) searchInput.current?.focus();
+  }, [requested]);
   const [queuePage, setQueuePage] = useState(0);
 
   const items = useMemo(() => props.attribution.items ?? [], [props.attribution.items]);
@@ -62,7 +69,7 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
     () => items.filter((item) => item.kind === "certificate" && (item.attribution_status === "orphaned" || item.owner?.kind !== "user")),
     [items],
   );
-  const peopleOnly = queueScope === "certificate-people";
+  const peopleOnly = queueScope === "certificate-people" || targeted;
   const assetsByOwner = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of items) {
@@ -83,14 +90,15 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
   const routeGaps = activeOwners.filter((owner) => routeFor(owner).length === 0).length;
   const readinessByIdentityID = useMemo(() => new Map((props.readiness?.items ?? []).map((item) => [item.identity_id, item])), [props.readiness?.items]);
   const queueItems = useMemo(() => {
-    const scoped = queueScope === "gaps" ? gaps : peopleOnly ? missingPeople : items;
+    const scoped = queueScope === "gaps" ? gaps : queueScope === "certificate-people" ? missingPeople : items;
     const byOwner =
       queueOwner === "all" ? scoped : queueOwner === "unowned" ? scoped.filter((item) => !item.owner) : scoped.filter((item) => item.owner?.id === queueOwner);
+    if (targeted) return byOwner.filter((item) => item.kind === "certificate" && item.id === requested);
     const query = queueSearch.trim().toLocaleLowerCase();
     return query
       ? byOwner.filter((item) => [item.display_name, item.id, item.kind, item.owner?.name ?? ""].some((value) => value.toLocaleLowerCase().includes(query)))
       : byOwner;
-  }, [gaps, items, missingPeople, peopleOnly, queueOwner, queueScope, queueSearch]);
+  }, [gaps, items, missingPeople, targeted, requested, queueOwner, queueScope, queueSearch]);
   const lastQueuePage = Math.max(0, Math.ceil(queueItems.length / queuePageSize) - 1);
   const visibleQueuePage = Math.min(queuePage, lastQueuePage);
   const queueStart = visibleQueuePage * queuePageSize;
@@ -248,6 +256,7 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
             <label className="grid gap-1 text-caption font-medium sm:col-span-2" htmlFor="ownership-queue-search">
               {t("owners.cockpit.queue.search")}
               <Input
+                ref={searchInput}
                 id="ownership-queue-search"
                 type="search"
                 value={queueSearch}
@@ -309,7 +318,11 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
         </div>
         {queueItems.length === 0 ? (
           <p className="px-4 pb-4 text-sm text-muted-foreground">
-            {queueScope === "gaps" && queueOwner === "all" && !queueSearch.trim() ? t("owners.cockpit.queue.empty") : t("owners.cockpit.queue.noMatches")}
+            {targeted && queueOwner === "all"
+              ? t("owners.cockpit.queue.notFound")
+              : queueScope === "gaps" && queueOwner === "all" && !queueSearch.trim()
+                ? t("owners.cockpit.queue.empty")
+                : t("owners.cockpit.queue.noMatches")}
           </p>
         ) : (
           <>

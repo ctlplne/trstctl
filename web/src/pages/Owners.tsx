@@ -585,6 +585,8 @@ export function Owners() {
         <ErrorState title={t("owners.design.coverageError")}>{error || attribution.error}</ErrorState>
       ) : (
         <OwnershipCockpit
+          key={searchParams.get("certificate") ?? ""}
+          requestedCertificate={searchParams.get("certificate") ?? undefined}
           owners={owners}
           attribution={attribution.data ?? emptyOwnershipAttribution()}
           readiness={readiness.data ?? undefined}

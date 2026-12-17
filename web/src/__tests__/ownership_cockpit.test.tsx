@@ -32,11 +32,11 @@ vi.mock("@/lib/api", async (original) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
-function renderOwners() {
+function renderOwners(path = "/owners") {
   return render(
     <ThemeProvider>
       <AuthProvider>
-        <MemoryRouter initialEntries={["/owners"]}>
+        <MemoryRouter initialEntries={[path]}>
           <AppRoutes />
         </MemoryRouter>
       </AuthProvider>
@@ -194,6 +194,42 @@ describe("ownership operations cockpit", () => {
 
     expect(screen.getByText("Sources, disagreements, and review history").closest("details")).not.toHaveAttribute("open");
     expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("focuses on the exact certificate from an expiry warning even when a namesake sorts first", async () => {
+    const user = userEvent.setup();
+    const original = await apiMock.ownershipAttribution();
+    const existing = original.items[1];
+    const people = await apiMock.owners();
+    const person = { ...people[0], id: "person", name: "Isha Example", kind: "user", email: "isha@example.test" };
+    apiMock.owners.mockResolvedValue([...people, person]);
+    apiMock.ownershipAttribution.mockResolvedValue({
+      ...original,
+      items: [
+        { ...existing, id: existing.id + "-different" },
+        { ...existing, owner: person },
+      ],
+    });
+    renderOwners("/owners?certificate=cert-api");
+    const panel = within(await screen.findByRole("region", { name: "Ownership operations" }));
+    const queue = within(panel.getByRole("table", { name: "Ownership action queue" }));
+    expect(queue.getAllByRole("row")).toHaveLength(2);
+    expect(queue.getByText("certificate/cert-api")).toBeInTheDocument();
+    expect(panel.getByLabelText("Find an asset")).toHaveValue("certificate/cert-api");
+    expect(apiMock.assignOwnership).not.toHaveBeenCalled();
+    await user.click(queue.getByRole("button", { name: "Change owner" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByLabelText("Accountable owner")).toHaveValue("");
+    expect(dialog.getByRole("option", { name: /Isha Example/ })).toBeInTheDocument();
+    expect(dialog.queryByRole("option", { name: /Platform Trust/ })).not.toBeInTheDocument();
+  });
+
+  it("does not fall back to a different certificate when the alert target is gone", async () => {
+    renderOwners("/owners?certificate=cert-ap");
+    const panel = within(await screen.findByRole("region", { name: "Ownership operations" }));
+    expect(panel.getByText(/cannot find the exact certificate/i)).toBeInTheDocument();
+    expect(panel.queryByRole("table", { name: "Ownership action queue" })).not.toBeInTheDocument();
+    expect(apiMock.assignOwnership).not.toHaveBeenCalled();
   });
 
   it("distinguishes an attributed certificate from a named person and from a tested alert route", async () => {

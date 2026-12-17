@@ -498,8 +498,14 @@ see **Personal expiry notice held**, confirm that the certificate is still
 active and call the current responder. A retry cannot redirect an old notice to
 a new contact.
 
-If the team warning says **No eligible personal contact**, open **Ownership**,
-assign the certificate, and check the attestation and member email. Keep
+If the team warning says **No eligible personal contact**, open its details
+and select **Review or assign a certificate owner**. This link requires
+`owners:read` and `owners:write`. It opens **Ownership** with the exact
+certificate ID selected for review, even if another certificate uses the
+same hostname. Confirm the ID, choose **Assign owner** or **Change owner**,
+select a person and explain the assignment. No assignment is submitted
+until you confirm. If the certificate is missing, check inventory before
+making any change. Verify the attestation and the member email. Keep
 personal notices enabled. While the certificate remains active and inside
 the warning window, the scheduler checks up to 100 pending contacts per
 tenant each sweep. Once someone qualifies, they get a new personal request

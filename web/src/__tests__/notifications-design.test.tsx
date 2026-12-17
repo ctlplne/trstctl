@@ -396,6 +396,47 @@ describe("Global Alert Center", () => {
     expect(opener).toHaveFocus();
   });
 
+  it("links the team warning to only that certificate when the operator can assign an owner", async () => {
+    const alert = {
+      id: "10618",
+      tenant_id: "t1",
+      destination: "notification.expiry",
+      kind: "certificate.expiry",
+      certificate_id: "first-owner-test",
+      subject: "edge.example.test",
+      detail: "No eligible personal contact",
+      status: "sent",
+      severity: "warning",
+      attempts: 1,
+      created_at: "2026-09-15T01:11:31Z",
+    };
+    apiMock.notifications.mockResolvedValue({ items: [alert] });
+    apiMock.notification.mockResolvedValue({ ...alert, deliveries: [] });
+    const user = userEvent.setup();
+    for (const permissions of [["notifications:read"], ["notifications:read", "owners:read"], ["notifications:read", "owners:read", "owners:write"]]) {
+      const view = render(
+        <AppQueryProvider>
+          <MemoryRouter>
+            <ToastProvider>
+              <RbacProvider permissions={permissions}>
+                <Notifications />
+              </RbacProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        </AppQueryProvider>,
+      );
+      await user.click(await screen.findByRole("button", { name: "Review details" }));
+      const evidence = within(await screen.findByRole("dialog", { name: "Notification 10618" }));
+      await evidence.findByText("first-owner-test");
+      if (permissions.includes("owners:write")) {
+        expect(evidence.getByRole("link", { name: "Review or assign a certificate owner" })).toHaveAttribute("href", "/owners?certificate=first-owner-test");
+      } else {
+        expect(evidence.queryByRole("link", { name: "Review or assign a certificate owner" })).not.toBeInTheDocument();
+      }
+      view.unmount();
+    }
+  });
+
   it("explains why an old personal expiry notice cannot be redirected to a new owner", async () => {
     const alert = {
       id: "10603",

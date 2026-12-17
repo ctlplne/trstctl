@@ -25013,6 +25013,10 @@ export const messages = {
   },
   "owners.cockpit.queue.noMatches": { defaultMessage: "No assets match these queue filters.", description: "Ownership queue empty filter result." },
   "owners.cockpit.queue.ariaLabel": { defaultMessage: "Ownership action queue", description: "Accessible label for the ownership action table." },
+  "owners.cockpit.queue.notFound": {
+    defaultMessage: "Cannot find the exact certificate from this warning. Check its inventory record before assigning an owner.",
+    description: "An expiry warning references a certificate missing from this operator's inventory.",
+  },
   "owners.cockpit.queue.search": { defaultMessage: "Find an asset", description: "Search the ownership action queue by asset name, ID, kind, or owner." },
   "owners.cockpit.queue.pageSummary": {
     defaultMessage: "Showing {start}–{end} of {total} assets",
@@ -25422,6 +25426,10 @@ export const messages = {
   "operations.run.hostAttempts": { defaultMessage: "Host attempts started", description: "Exact renewal execution evidence and live run status." },
   "operations.run.hostCompleted": { defaultMessage: "Host job completed at", description: "Exact renewal execution evidence and live run status." },
   "operations.run.noHostJob": { defaultMessage: "No host job is bound to this run.", description: "Exact renewal execution evidence and live run status." },
+  "notifications.context.reviewOwner": {
+    defaultMessage: "Review or assign a certificate owner",
+    description: "Open the ownership action queue for the exact certificate from an expiry notice.",
+  },
   "notifications.context.openIdentity": { defaultMessage: "Open identity and renewal history", description: "Renewal alert evidence and navigation." },
   "notifications.context.historicalDeadline": { defaultMessage: "Expiry of last recorded deployment", description: "Renewal alert evidence and navigation." },
   "notifications.context.recordedAt": { defaultMessage: "Deployment recorded at", description: "Renewal alert evidence and navigation." },

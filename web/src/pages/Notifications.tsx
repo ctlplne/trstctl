@@ -120,6 +120,8 @@ const policyQueryKey = ["alert-center", "routing-policies"] as const;
 
 export function Notifications() {
   const canWrite = useCan("notifications:write");
+  const canReadOwners = useCan("owners:read");
+  const canAssignOwners = useCan("owners:write");
   const { toast } = useToast();
   const { t, formatDateTime } = useTranslation();
   const queryClient = useQueryClient();
@@ -845,6 +847,14 @@ export function Notifications() {
                   openDetails(row);
                 }}
               />
+            ) : null}
+            {canReadOwners && canAssignOwners && detail.kind === "certificate.expiry" && detail.certificate_id ? (
+              <Link
+                className="text-sm font-medium text-primary underline underline-offset-4"
+                to={`/owners?certificate=${encodeURIComponent(detail.certificate_id)}`}
+              >
+                {t("notifications.context.reviewOwner")}
+              </Link>
             ) : null}
             {detail.identity_id ? (
               <Link
