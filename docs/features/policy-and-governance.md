@@ -496,7 +496,18 @@ directory-managed account, update the email at the identity provider instead.
 The worker checks the certificate and recipient again before sending. If you
 see **Personal expiry notice held**, confirm that the certificate is still
 active and call the current responder. A retry cannot redirect an old notice to
-a new contact. Changing an assignment does not replay an earlier expiry scan.
+a new contact.
+
+If you change ownership while a personal reply is pending, refresh the
+original alert. The former responder can no longer accept it or hand it off.
+The next scan checks the same certificate against the new owner's attestation,
+active contacts and allowed domains. If someone qualifies, **View follow-up**
+opens a separate request with its own deadline and delivery receipt. The
+original receipt stays with its original recipient. Confirming the same
+assignment again leaves the deadline alone. If nobody qualifies, check
+ownership and contact the responsible team directly. This transfer applies
+to pending requests. Already accepted decisions stay in the history.
+
 The deadline starts when each personal warning is queued. It is the earlier
 of the configured window and half the remaining time to certificate expiry.
 The default is 24 hours. Set a duration between `1m` and `168h`. The

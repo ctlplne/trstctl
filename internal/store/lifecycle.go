@@ -113,7 +113,9 @@ func (s *Store) TenantsWithAlertableCertificates(ctx context.Context, now, befor
 		    AND not_after >= $1
 		    AND not_after < $2
             UNION
-            SELECT tenant_id::text FROM outbox WHERE expiry_due_at<=$1 AND status<>'processing'
+            SELECT o.tenant_id::text FROM outbox o
+             WHERE o.expiry_due_at IS NOT NULL AND o.status<>'processing'
+               AND (o.expiry_due_at<=$1 OR `+expiryTransferredSQL+`)
           ORDER BY 1`, now, before)
 	if err != nil {
 		return nil, err

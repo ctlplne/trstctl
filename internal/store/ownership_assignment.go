@@ -76,12 +76,25 @@ func (s *Store) ListOwnershipAssignments(ctx context.Context, tenantID string) (
 // browser cannot disagree about the effective owner.
 func (s *Store) ApplyOwnershipAssignmentTx(ctx context.Context, tx pgx.Tx, item OwnershipAssignment) error {
 	sequence := int64(item.LastEventSeq) // #nosec G115 -- event sequences fit PostgreSQL bigint
+	// The first explicit override may simply confirm an owner recorded on
+	// import or issuance. Version zero is the original native assignment.
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO ownership_assignments
-		       (tenant_id, inventory_id, source, owner_id, assigned_at, source_event_id, last_event_seq)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		       (tenant_id, inventory_id, source, owner_id, assigned_at, source_event_id, last_event_seq, owner_since_seq)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::bigint,
+		        CASE $3
+		          WHEN 'certificate' THEN CASE WHEN EXISTS (
+		            SELECT 1 FROM certificates c WHERE c.tenant_id=$1 AND c.id=split_part($2,'/',2)::uuid AND c.owner_id=$4
+		          ) THEN 0::bigint ELSE $7::bigint END
+		          WHEN 'identity' THEN CASE WHEN EXISTS (
+		            SELECT 1 FROM identities i WHERE i.tenant_id=$1 AND i.id=split_part($2,'/',2)::uuid AND i.owner_id=$4
+		          ) THEN 0::bigint ELSE $7::bigint END
+		          ELSE $7::bigint END)
 		ON CONFLICT (tenant_id, inventory_id) DO UPDATE
 		   SET source = EXCLUDED.source,
+		       owner_since_seq = CASE WHEN ownership_assignments.owner_id = EXCLUDED.owner_id
+		                              THEN coalesce(ownership_assignments.owner_since_seq, ownership_assignments.last_event_seq)
+		                              ELSE EXCLUDED.last_event_seq END,
 		       owner_id = EXCLUDED.owner_id,
 		       assigned_at = EXCLUDED.assigned_at,
 		       source_event_id = EXCLUDED.source_event_id,

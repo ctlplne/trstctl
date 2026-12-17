@@ -630,6 +630,13 @@ func (a Alert) thresholdDedupSubject() (string, bool) {
 	// when both travel over the same email channel at the same threshold.
 	if a.Recipient != nil {
 		subject += "/recipient/" + a.Recipient.Subject
+		// The same person can be assigned again after a transfer. They
+		// need a new link, while retries of this request still collapse.
+		if a.Response != nil {
+			if ref := a.Response.AssignmentRef(a.TenantID); ref != "" {
+				subject += "/assignment/" + ref
+			}
+		}
 	}
 	return subject, true
 }

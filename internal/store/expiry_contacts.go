@@ -57,16 +57,24 @@ func (s *Store) ExpiryContactsTx(ctx context.Context, tx pgx.Tx, tenantID, prima
 	return out, rows.Err()
 }
 
+// ExpiryAssignment identifies the ownership in effect when a personal
+// notice was addressed. An empty identity means direct certificate ownership.
+type ExpiryAssignment struct {
+	IdentityID string `json:"identity_id,omitempty"`
+	Sequence   int64  `json:"sequence"`
+}
+
 // ExpirySubjectTx rechecks the live certificate and its binding before a
 // response or dispatch. Lock the certificate, assignment and owner until
 // the decision has been recorded. Discovery claims follow the same ordering
 // as CertificateOwnerIDViaClaim.
-func (s *Store) ExpirySubjectTx(ctx context.Context, tx pgx.Tx, tenant, certificate string) (Certificate, Owner, error) {
+func (s *Store) ExpirySubjectTx(ctx context.Context, tx pgx.Tx, tenant, certificate string) (Certificate, Owner, ExpiryAssignment, error) {
+	var binding ExpiryAssignment
 	var c Certificate
 	var o Owner
 	err := scanCertificate(tx.QueryRow(ctx, `SELECT `+certificateColumns+` FROM certificates WHERE tenant_id=$1 AND id=$2 FOR SHARE`, tenant, certificate), &c)
 	if err != nil {
-		return c, o, err
+		return c, o, binding, err
 	}
 	id := ""
 	if c.OwnerID != nil {
@@ -74,19 +82,30 @@ func (s *Store) ExpirySubjectTx(ctx context.Context, tx pgx.Tx, tenant, certific
 	}
 	if id == "" {
 		if c.Fingerprint == "" {
-			return c, o, pgx.ErrNoRows
+			return c, o, binding, pgx.ErrNoRows
 		}
-		err = tx.QueryRow(ctx, `SELECT coalesce(i.owner_id::text,'') FROM discovery_findings f
+		err = tx.QueryRow(ctx, `SELECT coalesce(i.owner_id::text,''),i.id::text FROM discovery_findings f
  JOIN identities i ON i.tenant_id=f.tenant_id AND i.id=f.managed_identity_id
  WHERE f.tenant_id=$1 AND f.fingerprint=$2 AND f.managed_identity_id IS NOT NULL
- ORDER BY f.discovered_at DESC LIMIT 1 FOR SHARE OF f,i`, tenant, c.Fingerprint).Scan(&id)
+ ORDER BY f.discovered_at DESC LIMIT 1 FOR SHARE OF f,i`, tenant, c.Fingerprint).Scan(&id, &binding.IdentityID)
 		if err != nil {
-			return c, o, err
+			return c, o, binding, err
 		}
 		if id == "" {
-			return c, o, pgx.ErrNoRows
+			return c, o, binding, pgx.ErrNoRows
 		}
 	}
+	// The certificate or identity row above is locked against reassignment
+	// for the rest of this transaction. Do not lock the override first.
+	inventory := "certificate/" + certificate
+	if binding.IdentityID != "" {
+		inventory = "identity/" + binding.IdentityID
+	}
+	err = tx.QueryRow(ctx, `SELECT coalesce(owner_since_seq,last_event_seq) FROM ownership_assignments
+ WHERE tenant_id=$1 AND inventory_id=$2`, tenant, inventory).Scan(&binding.Sequence)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return c, o, binding, err
+	}
 	err = scanOwnerRecord(tx.QueryRow(ctx, ownerByIDQuery+" FOR SHARE", tenant, id), &o)
-	return c, o, err
+	return c, o, binding, err
 }

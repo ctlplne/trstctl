@@ -40,6 +40,9 @@ func responseForExpiry(row store.NotificationOutboxRecord, alert notify.Alert) *
 	r := &expiryResponse{State: row.Decision, DueAt: alert.Response.DueAt, Responder: row.Responder, Actor: row.DecidedBy, At: row.DecidedAt}
 	if r.State == "" {
 		r.State = "waiting"
+		if row.ExpiryTransferred {
+			r.State = "changed"
+		}
 	}
 	if row.NextNoticeID != nil {
 		r.NextID = strconv.FormatInt(tenantview.MaskID(row.TenantID, tenantview.OutboxID, *row.NextNoticeID), 10)
@@ -51,7 +54,7 @@ func responseForCaller(ctx context.Context, row store.NotificationOutboxRecord) 
 	r := toNotificationResponse(row)
 	if r.Response != nil {
 		p, ok := ctx.Value(principalCtxKey).(authz.Principal)
-		r.Response.Assigned = ok && p.Subject != "" && p.Can(authz.NotificationsWrite, authz.Scope{TenantID: row.TenantID}) && row.ResponderRef == privacyref.SubjectRef(row.TenantID, p.Subject)
+		r.Response.Assigned = !row.ExpiryTransferred && (r.Response.State == "waiting" || r.Response.State == "accepted") && ok && p.Subject != "" && p.Can(authz.NotificationsWrite, authz.Scope{TenantID: row.TenantID}) && row.ResponderRef == privacyref.SubjectRef(row.TenantID, p.Subject)
 	}
 	return r
 }

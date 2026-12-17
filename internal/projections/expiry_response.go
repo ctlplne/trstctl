@@ -36,6 +36,10 @@ func addExpiryResponsePrivacyPolicies(policies map[privacyEventPolicyKey]events.
 		privacyRule("/next_binding", events.PrivacyFieldOpaqueExact),
 		privacyRule("/next_ref", events.PrivacyFieldOpaqueExact),
 		privacyRule("/next_due", events.PrivacyFieldOpaqueExact),
+		privacyRule("/transfer/owner_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/transfer/assignment", events.PrivacyFieldOpaqueExact),
+		privacyRule("/transfer/ownership/identity_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/transfer/ownership/sequence", events.PrivacyFieldOpaqueExact),
 	)
 }
 func addExpiryResponsePrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {

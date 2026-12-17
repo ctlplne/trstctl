@@ -10,22 +10,31 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// ExpiryTransfer records the independent, freshly resolved owner and
+// attestation for a replacement notice. It carries no mailbox or username.
+type ExpiryTransfer struct {
+	OwnerID    string           `json:"owner_id"`
+	Assignment string           `json:"assignment"`
+	Ownership  ExpiryAssignment `json:"ownership"`
+}
+
 // ExpiryDecision is the immutable decision for a single personal delivery.
 // The next recipient is a tenant-bound reference, never a delivery address.
 // Queue metadata can be reconstructed after a lost transaction from this
 // decision and the original personal notice.
 type ExpiryDecision struct {
-	NoticeKey     string     `json:"notice_key"`
-	CertificateID string     `json:"certificate_id"`
-	OwnerID       string     `json:"owner_id"`
-	State         string     `json:"state"`
-	At            time.Time  `json:"at"`
-	ActorRef      string     `json:"actor_ref,omitempty"`
-	NextKey       string     `json:"next_key,omitempty"`
-	NextPosition  int        `json:"next_position,omitempty"`
-	NextBinding   string     `json:"next_binding,omitempty"`
-	NextRef       string     `json:"next_ref,omitempty"`
-	NextDue       *time.Time `json:"next_due,omitempty"`
+	NoticeKey     string          `json:"notice_key"`
+	CertificateID string          `json:"certificate_id"`
+	OwnerID       string          `json:"owner_id"`
+	State         string          `json:"state"`
+	At            time.Time       `json:"at"`
+	ActorRef      string          `json:"actor_ref,omitempty"`
+	NextKey       string          `json:"next_key,omitempty"`
+	NextPosition  int             `json:"next_position,omitempty"`
+	NextBinding   string          `json:"next_binding,omitempty"`
+	NextRef       string          `json:"next_ref,omitempty"`
+	NextDue       *time.Time      `json:"next_due,omitempty"`
+	Transfer      *ExpiryTransfer `json:"transfer,omitempty"`
 }
 
 func (s *Store) ApplyExpiryDecisionTx(ctx context.Context, tx pgx.Tx, tenant string, d ExpiryDecision, seq uint64) error {
@@ -48,7 +57,14 @@ func (s *Store) ApplyExpiryDecisionTx(ctx context.Context, tx pgx.Tx, tenant str
 	if forwarded && (d.NextDue == nil || !d.NextDue.After(d.At) || d.NextPosition < 1 || d.NextPosition > 32 || d.NextBinding == "" || d.NextRef == "") {
 		return errors.New("store: incomplete backup destination")
 	}
-	if (forwarded || d.State == "exhausted") != (d.NextKey != "") {
+	if t := d.Transfer; t != nil {
+		if d.State != "changed" || t.OwnerID == "" || t.Assignment == "" || t.Ownership.Sequence <= 0 ||
+			d.NextDue == nil || !d.NextDue.After(d.At) || d.NextPosition < 0 || d.NextPosition > 32 ||
+			d.NextBinding == "" || d.NextRef == "" || d.NextKey == d.NoticeKey {
+			return errors.New("store: incomplete replacement certificate responder")
+		}
+	}
+	if (forwarded || d.State == "exhausted" || d.Transfer != nil) != (d.NextKey != "") {
 		return errors.New("store: inconsistent certificate response destination")
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO notification_responses
@@ -62,15 +78,36 @@ func (s *Store) ApplyExpiryDecisionTx(ctx context.Context, tx pgx.Tx, tenant str
 	return err
 }
 
+// A transfer makes a pending request due on the next sweep. The same
+// predicate retires the UI action immediately and is checked again under
+// lock before deciding. Existing deliveries predate the binding columns.
+// Their original keys include the certificate UUID as the second field.
+// An identity assignment is relevant only until a direct owner takes over.
+const expiryTransferredSQL = `(o.destination='notification.expiry_owner' AND EXISTS (
+ SELECT 1 FROM ownership_assignments a
+ WHERE a.tenant_id=o.tenant_id
+   AND a.inventory_id IN (
+     'certificate/' || coalesce(o.expiry_certificate_id::text,split_part(o.idempotency_key,':',2)),
+     'identity/' || o.expiry_identity_id::text)
+   AND (CASE WHEN o.expiry_owner_since_seq IS NULL THEN a.assigned_at > o.created_at AND a.owner_since_seq IS DISTINCT FROM 0
+             ELSE coalesce(a.owner_since_seq,a.last_event_seq) > o.expiry_owner_since_seq END)
+))`
+
 // ScheduleExpiryResponseTx arms a timer on the same outbox transaction as the notice.
 // The timer stays armed until both the decision and any follow-up intent commit.
-func (s *Store) ScheduleExpiryResponseTx(ctx context.Context, tx pgx.Tx, tenant, key, ref string, due time.Time) error {
-	if due.IsZero() || ref == "" {
+func (s *Store) ScheduleExpiryResponseTx(ctx context.Context, tx pgx.Tx, tenant, key, ref string, due time.Time, certificate string, binding *ExpiryAssignment) error {
+	if due.IsZero() || ref == "" || certificate == "" {
 		return errors.New("store: missing deadline or recipient")
 	}
-	tag, err := tx.Exec(ctx, `UPDATE outbox SET expiry_due_at=$3,expiry_responder_ref=$4
+	var identity string
+	var seq *int64
+	if binding != nil {
+		identity, seq = binding.IdentityID, &binding.Sequence
+	}
+	tag, err := tx.Exec(ctx, `UPDATE outbox SET expiry_due_at=$3,expiry_responder_ref=$4,
+    expiry_certificate_id=$5,expiry_identity_id=nullif($6,'')::uuid,expiry_owner_since_seq=$7
   WHERE tenant_id=$1 AND destination='notification.expiry_owner' AND idempotency_key=$2
-  AND expiry_responder_ref IS NULL`, tenant, key, due, ref)
+  AND expiry_responder_ref IS NULL`, tenant, key, due, ref, certificate, identity, seq)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errors.New("store: missing personal expiry delivery")
 	}
@@ -94,7 +131,8 @@ func (s *Store) LockExpiryNoticeTx(ctx context.Context, tx pgx.Tx, tenant string
 func (s *Store) DueExpiryResponses(ctx context.Context, tenant string, now time.Time) ([]int64, error) {
 	var out []int64
 	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id FROM outbox WHERE tenant_id=$1 AND expiry_due_at<=$2
+		rows, err := tx.Query(ctx, `SELECT o.id FROM outbox o WHERE o.tenant_id=$1 AND o.expiry_due_at IS NOT NULL
+    AND (o.expiry_due_at<=$2 OR `+expiryTransferredSQL+`)
     AND status<>'processing' ORDER BY expiry_due_at,id LIMIT 100`, tenant, now)
 		if err != nil {
 			return err

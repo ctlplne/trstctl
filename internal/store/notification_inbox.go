@@ -23,25 +23,26 @@ var (
 // The delivery attempt state is read from outbox (AN-6); ReadAt is the
 // event-sourced operator read receipt projection.
 type NotificationOutboxRecord struct {
-	ID             int64
-	TenantID       string
-	Destination    string
-	Payload        []byte
-	IdempotencyKey string
-	Status         string
-	OutboxStatus   string
-	Attempts       int
-	LastError      string
-	CreatedAt      time.Time
-	DeliveredAt    *time.Time
-	ReadAt         *time.Time
-	ExpiryDue      *time.Time
-	ResponderRef   string
-	Responder      string
-	Decision       string
-	DecidedAt      *time.Time
-	DecidedBy      string
-	NextNoticeID   *int64
+	ID                int64
+	TenantID          string
+	Destination       string
+	Payload           []byte
+	IdempotencyKey    string
+	Status            string
+	OutboxStatus      string
+	Attempts          int
+	LastError         string
+	CreatedAt         time.Time
+	DeliveredAt       *time.Time
+	ReadAt            *time.Time
+	ExpiryDue         *time.Time
+	ResponderRef      string
+	Responder         string
+	Decision          string
+	DecidedAt         *time.Time
+	DecidedBy         string
+	NextNoticeID      *int64
+	ExpiryTransferred bool
 }
 
 // NotificationReadReceipt is the payload projected from notification.read.
@@ -193,7 +194,7 @@ type notificationOutboxScanner interface {
 func scanNotificationOutbox(row notificationOutboxScanner) (NotificationOutboxRecord, error) {
 	var r NotificationOutboxRecord
 	err := row.Scan(&r.ID, &r.TenantID, &r.Destination, &r.Payload, &r.IdempotencyKey,
-		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID)
+		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.ExpiryTransferred)
 	return r, err
 }
 
@@ -210,7 +211,8 @@ func notificationOutboxSelectSQL(where string) string {
 	              o.created_at,
 	              o.delivered_at,
 	              nr.read_at, o.expiry_due_at, coalesce(o.expiry_responder_ref,''),
-                  CASE WHEN responder.display_name LIKE '%@%' THEN '' ELSE coalesce(responder.display_name,'') END, coalesce(decision.state,''),decision.decided_at,CASE WHEN actor.display_name LIKE '%@%' THEN '' ELSE coalesce(actor.display_name,'') END,following.id
+                  CASE WHEN responder.display_name LIKE '%@%' THEN '' ELSE coalesce(responder.display_name,'') END, coalesce(decision.state,''),decision.decided_at,CASE WHEN actor.display_name LIKE '%@%' THEN '' ELSE coalesce(actor.display_name,'') END,following.id,
+                  ` + expiryTransferredSQL + `
              FROM outbox o
         LEFT JOIN notification_responses decision
                ON decision.tenant_id=o.tenant_id AND decision.notice_key=o.idempotency_key

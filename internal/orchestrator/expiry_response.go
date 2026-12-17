@@ -73,7 +73,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 			return ErrExpiryState
 		}
 		if !automatic {
-			if row.ResponderRef != actor {
+			if row.ResponderRef != actor || row.ExpiryTransferred {
 				return ErrExpiryResponder
 			}
 			// Serialize with offboarding before we recheck active membership.
@@ -81,7 +81,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 				return err
 			}
 			now = time.Now().UTC()
-		} else if row.ExpiryDue == nil || row.ExpiryDue.After(now) || row.OutboxStatus == "processing" {
+		} else if row.ExpiryDue == nil || (row.ExpiryDue.After(now) && !row.ExpiryTransferred) || row.OutboxStatus == "processing" {
 			return nil
 		}
 		afterAccept := row.Decision == "accepted" && handoff
@@ -95,12 +95,13 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 		}
 		if !found {
 			d := store.ExpiryDecision{NoticeKey: row.IdempotencyKey, CertificateID: a.CertificateID, OwnerID: a.OwnerID, At: now.UTC(), ActorRef: actor}
-			current, next, valid, err := owners.TargetsTx(ctx, tx, a, now)
+			plan, err := owners.PlanTx(ctx, tx, a, now, row.ExpiryTransferred)
 			if err != nil {
 				return err
 			}
+			next := plan.Next
 			if !automatic {
-				if !valid || current == nil {
+				if !plan.Valid || plan.Current == nil {
 					return ErrExpiryResponder
 				}
 				if row.OutboxStatus != "delivered" || (!afterAccept && !now.Before(a.Response.DueAt)) {
@@ -110,21 +111,35 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 					return ErrExpiryBackup
 				}
 			}
+			// Keep follow-up keys for a later chain distinct from backups and
+			// final warnings that an earlier owner already received.
+			suffix := ""
+			if ref := a.Response.AssignmentRef(tenant); ref != "" {
+				suffix = ":owner:" + ref
+			}
 			switch {
 			case !automatic && !handoff:
 				d.State = "accepted"
-			case !valid:
+			case plan.ReplacementOwner != "":
+				d.State = "changed"
+				if next != nil && next.Request.DueAt.After(now) {
+					d.Transfer = &store.ExpiryTransfer{OwnerID: plan.ReplacementOwner, Assignment: next.Request.Assignment, Ownership: *next.Request.Ownership}
+					d.NextKey = "expiry-transfer:" + a.CertificateID + ":" + eventID
+					d.NextPosition, d.NextRef = next.Request.Position, next.Request.ResponderRef
+					d.NextBinding, d.NextDue = next.Recipient.Subject, &next.Request.DueAt
+				}
+			case !plan.Valid:
 				d.State = "changed"
 			case next == nil || !next.Request.DueAt.After(now):
 				d.State = "exhausted"
-				d.NextKey = "expiry-unanswered:" + a.CertificateID
+				d.NextKey = "expiry-unanswered:" + a.CertificateID + suffix
 			default:
 				d.State = "escalated"
 				if handoff {
 					d.State = "handed_off"
 				}
 				d.NextPosition = next.Request.Position
-				d.NextKey = fmt.Sprintf("expiry-backup:%s:%d", a.CertificateID, d.NextPosition)
+				d.NextKey = fmt.Sprintf("expiry-backup:%s:%d", a.CertificateID, d.NextPosition) + suffix
 				d.NextRef = next.Request.ResponderRef
 				d.NextBinding = next.Recipient.Subject
 				d.NextDue = &next.Request.DueAt
@@ -173,9 +188,17 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 		a.ThresholdDays = nil
 		a.Detail = "Nobody accepted the expiry warning. The backup list is exhausted. Contact the current owner and assign a responder now."
 	} else {
-		a.Response = &notify.ExpiryRequest{ResponderRef: d.NextRef, Position: d.NextPosition, DueAt: *d.NextDue, Assignment: a.Response.Assignment}
+		a.Response = &notify.ExpiryRequest{ResponderRef: d.NextRef, Position: d.NextPosition, DueAt: *d.NextDue, Assignment: a.Response.Assignment, Ownership: a.Response.Ownership}
 		a.Recipient = &notify.AlertRecipient{Kind: "certificate_backup", Subject: d.NextBinding}
 		a.Detail = notify.ExpiryInstructions(d.NextPosition, true, *d.NextDue)
+		if transfer := d.Transfer; transfer != nil {
+			a.OwnerID = transfer.OwnerID
+			a.Response.Assignment, a.Response.Ownership = transfer.Assignment, &transfer.Ownership
+			if d.NextPosition == 0 {
+				a.Recipient.Kind = "certificate_owner"
+			}
+			a.Detail = "Certificate ownership changed. " + a.Detail
+		}
 	}
 	payload, err := json.Marshal(a)
 	if err != nil {
@@ -186,7 +209,7 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 		return err
 	}
 	if inserted && a.Response != nil {
-		return o.store.ScheduleExpiryResponseTx(ctx, tx, a.TenantID, d.NextKey, d.NextRef, *d.NextDue)
+		return o.store.ScheduleExpiryResponseTx(ctx, tx, a.TenantID, d.NextKey, d.NextRef, *d.NextDue, a.CertificateID, a.Response.Ownership)
 	}
 	return nil
 }

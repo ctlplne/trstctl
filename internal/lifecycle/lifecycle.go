@@ -292,7 +292,7 @@ func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, erro
 				if _, err := m.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: tenantID, Destination: notify.DestinationExpiryOwner, IdempotencyKey: key, Payload: personal}); err != nil {
 					return err
 				}
-				if err := m.store.ScheduleExpiryResponseTx(ctx, tx, tenantID, key, request.ResponderRef, request.DueAt); err != nil {
+				if err := m.store.ScheduleExpiryResponseTx(ctx, tx, tenantID, key, request.ResponderRef, request.DueAt, c.ID, request.Ownership); err != nil {
 					return err
 				}
 			}

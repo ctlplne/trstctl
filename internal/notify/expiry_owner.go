@@ -48,10 +48,20 @@ func (d *Dispatcher) ExpiryOwners() *ExpiryOwners { return d.expiryOwners }
 // ExpiryRequest binds an individual reply to one slice of the attested
 // escalation chain. No individual address or account name is in the outbox.
 type ExpiryRequest struct {
-	ResponderRef string    `json:"responder_ref"`
-	Position     int       `json:"position"`
-	Assignment   string    `json:"assignment"`
-	DueAt        time.Time `json:"due_at"`
+	ResponderRef string                  `json:"responder_ref"`
+	Position     int                     `json:"position"`
+	Assignment   string                  `json:"assignment"`
+	Ownership    *store.ExpiryAssignment `json:"ownership,omitempty"`
+	DueAt        time.Time               `json:"due_at"`
+}
+
+// AssignmentRef keeps the shared event sequence out of threshold labels
+// and follow-up keys. The value is stable across retries and restarts.
+func (r ExpiryRequest) AssignmentRef(tenant string) string {
+	if r.Ownership == nil || r.Ownership.Sequence <= 0 {
+		return ""
+	}
+	return privacyref.SubjectRef(tenant, fmt.Sprintf("expiry-assignment/v1\x00%d", r.Ownership.Sequence))
 }
 
 type ExpiryTarget struct {
@@ -65,8 +75,8 @@ func (e *ExpiryOwners) Notice(ctx context.Context, group Alert, now time.Time) (
 	}
 	var next *ExpiryTarget
 	err := e.store.WithTenant(ctx, group.TenantID, func(tx pgx.Tx) error {
-		_, first, _, err := e.TargetsTx(ctx, tx, group, now)
-		next = first
+		plan, err := e.PlanTx(ctx, tx, group, now, false)
+		next = plan.Next
 		return err
 	})
 	if err != nil || next == nil {
@@ -100,21 +110,43 @@ func ExpiryInstructions(position int, forwarded bool, due time.Time) string {
 	return text + " Check renewal and verify each endpoint. Accept responsibility in Alerts and delivery by " + due.UTC().Format(time.RFC3339) + "."
 }
 
-// TargetsTx returns the exact current addressee and first eligible successor.
-// A change to the assignment invalidates the whole chain. A member leaving
-// invalidates only that person's authority. A repeated alias must not send
-// the same user back to themselves.
-func (e *ExpiryOwners) TargetsTx(ctx context.Context, tx pgx.Tx, a Alert, now time.Time) (current, next *ExpiryTarget, valid bool, err error) {
+// ExpiryPlan separates a new chain from the next member of an existing
+// one. A transfer never gives the old delivery a new current addressee.
+type ExpiryPlan struct {
+	Current, Next    *ExpiryTarget
+	Valid            bool
+	ReplacementOwner string
+}
+
+// PlanTx resolves the certificate and owner once under the assignment lock.
+// The inbox can detect a transfer before this transaction. Check again
+// here in case the transfer committed while the timer waited for the lock.
+func (e *ExpiryOwners) PlanTx(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, transferred bool) (ExpiryPlan, error) {
+	var plan ExpiryPlan
 	if e == nil || a.OwnerID == "" || a.CertificateID == "" {
-		return nil, nil, false, nil
+		return plan, nil
 	}
-	cert, owner, err := e.store.ExpirySubjectTx(ctx, tx, a.TenantID, a.CertificateID)
+	cert, owner, binding, err := e.store.ExpirySubjectTx(ctx, tx, a.TenantID, a.CertificateID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, false, nil
+		return plan, nil
 	}
 	if err != nil {
-		return nil, nil, false, err
+		return plan, err
 	}
+	if a.Response != nil {
+		prior := a.Response.Ownership
+		if transferred || (prior != nil && binding.Sequence > prior.Sequence) {
+			// Start with the current owner, never with an old recipient or
+			// their backup list. Dispatch and human decisions require Current.
+			a.OwnerID, a.Recipient, a.Response = owner.ID, nil, nil
+			plan.ReplacementOwner = owner.ID
+		}
+	}
+	plan.Current, plan.Next, plan.Valid, err = e.selectTargets(ctx, tx, a, now, cert, owner, binding)
+	return plan, err
+}
+
+func (e *ExpiryOwners) selectTargets(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, cert store.Certificate, owner store.Owner, binding store.ExpiryAssignment) (current, next *ExpiryTarget, valid bool, err error) {
 	if cert.Status != "active" || cert.NotAfter == nil || !cert.NotAfter.After(now) || !cert.NotAfter.Equal(a.NotAfter) || cert.Subject != a.Subject || cert.Serial != a.Serial || owner.ID != a.OwnerID || !owner.OwnershipCurrent(now, e.cadence) {
 		return nil, nil, false, nil
 	}
@@ -124,6 +156,9 @@ func (e *ExpiryOwners) TargetsTx(ctx context.Context, tx pgx.Tx, a Alert, now ti
 	}
 	pos := -1
 	if a.Response != nil {
+		if prior := a.Response.Ownership; prior != nil && (prior.IdentityID != binding.IdentityID || binding.Sequence > prior.Sequence) {
+			return nil, nil, false, nil
+		}
 		if a.Response.Assignment != owner.OwnershipModelDigest || a.Response.Position < 0 || a.Response.Position > len(chain) {
 			return nil, nil, false, nil
 		}
@@ -150,11 +185,11 @@ func (e *ExpiryOwners) TargetsTx(ctx context.Context, tx pgx.Tx, a Alert, now ti
 		if c.Position > 0 {
 			kind = "certificate_backup"
 		}
-		binding := privacyref.SubjectRef(a.TenantID, fmt.Sprintf("expiry-contact/v1\x00%s\x00%s\x00%d\x00%s\x00%s\x00%d", a.CertificateID, a.OwnerID, c.Position, c.Subject, c.Email, c.Sequence))
+		contact := privacyref.SubjectRef(a.TenantID, fmt.Sprintf("expiry-contact/v1\x00%s\x00%s\x00%d\x00%s\x00%s\x00%d", a.CertificateID, a.OwnerID, c.Position, c.Subject, c.Email, c.Sequence))
 		ref := privacyref.SubjectRef(a.TenantID, c.Subject)
-		target := &ExpiryTarget{Recipient: AlertRecipient{Kind: kind, Subject: binding, Email: c.Email}, Request: ExpiryRequest{ResponderRef: ref, Position: c.Position, Assignment: owner.OwnershipModelDigest, DueAt: e.deadline(now, a.NotAfter)}}
+		target := &ExpiryTarget{Recipient: AlertRecipient{Kind: kind, Subject: contact, Email: c.Email}, Request: ExpiryRequest{ResponderRef: ref, Position: c.Position, Assignment: owner.OwnershipModelDigest, Ownership: &binding, DueAt: e.deadline(now, a.NotAfter)}}
 		if c.Position == pos {
-			if a.Recipient != nil && a.Recipient.Kind == kind && a.Recipient.Subject == binding && a.Response.ResponderRef == ref {
+			if a.Recipient != nil && a.Recipient.Kind == kind && a.Recipient.Subject == contact && a.Response.ResponderRef == ref {
 				current = target
 			}
 			continue
@@ -180,12 +215,13 @@ func (e *ExpiryOwners) resolve(ctx context.Context, a *Alert, now time.Time) err
 		return expiryContactChanged{}
 	}
 	return e.store.WithTenant(ctx, a.TenantID, func(tx pgx.Tx) error {
-		current, next, _, err := e.TargetsTx(ctx, tx, *a, now)
+		plan, err := e.PlanTx(ctx, tx, *a, now, false)
 		if err != nil {
 			return err
 		}
+		current := plan.Current
 		if a.Response == nil {
-			current = next
+			current = plan.Next
 		} // pre-timer personal mail
 		if current == nil || a.Recipient.Kind != current.Recipient.Kind || a.Recipient.Subject != current.Recipient.Subject {
 			return expiryContactChanged{}
