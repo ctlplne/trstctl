@@ -721,6 +721,7 @@ import type {
   SecretImportResponse,
   SecretApproval as GenSecretApproval,
   SecretApprovalRequest as GenSecretApprovalRequest,
+  SecretDeliveries,
   SecretMeta,
   SecretMetaList,
   SecretStoreCreatePreview,
@@ -1849,6 +1850,7 @@ export type {
   SecretAccessPreviewRequest,
   SecretImportRequest,
   SecretImportResponse,
+  SecretDeliveries,
   SecretMeta,
   SecretMetaList,
   SecretStoreCreatePreview,
@@ -3197,6 +3199,7 @@ export interface Api {
   mdmSCEPStatus(): Promise<MDMSCEPStatus>;
   mdmSCEPPolicies(): Promise<MDMSCEPPolicyList>;
   secretPage(options?: { limit?: number; cursor?: string }): Promise<SecretMetaList>;
+  secretDeliveries(name: string, signal?: AbortSignal): Promise<SecretDeliveries>;
   previewSecretAccess(input: SecretAccessPreviewRequest): Promise<SecretAccessPreview>;
   previewSecretCreate(input: SecretCreateRequest): Promise<SecretStoreCreatePreview>;
   createSecret(input: SecretCreateRequest): Promise<SecretMeta>;
@@ -4553,6 +4556,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     const suffix = qs.toString();
     return req<SecretMetaList>(`/api/v1/secrets/store${suffix ? `?${suffix}` : ""}`);
   },
+  secretDeliveries: (name, signal) => req<SecretDeliveries>(`/api/v1/secrets/deliveries?${new URLSearchParams({ name })}`, { signal }),
   previewSecretAccess: (input) => postRead<SecretAccessPreview>("/api/v1/secrets/access/preview", input),
   previewSecretCreate: (input) => postRead<SecretStoreCreatePreview>("/api/v1/secrets/store/preview", input),
   createSecret: (input) => mutate<SecretMeta>("POST", "/api/v1/secrets/store", input),

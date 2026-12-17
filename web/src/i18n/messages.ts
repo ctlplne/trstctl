@@ -8312,8 +8312,57 @@ export const messages = {
     description: "Accurate native-secret reveal behavior, distinct from self-destructing one-time shares.",
   },
   "secrets.store.metadataValueHandling": {
-    defaultMessage: "Values never appear in this drawer, browser storage, or the URL. An authorized explicit reveal is required for every read.",
+    defaultMessage: "Opening this panel reads metadata only. An authorized user can reveal a value in version history.",
     description: "Native secret metadata drawer value-handling explanation.",
+  },
+  "secrets.store.detailIntro": {
+    defaultMessage: "Review ownership, application delivery and version history.",
+    description: "Secret detail panel introduction.",
+  },
+  "secrets.delivery.title": { defaultMessage: "Application delivery", description: "Secret delivery title in the native store metadata panel." },
+  "secrets.delivery.refresh": { defaultMessage: "Refresh delivery", description: "Secret delivery refresh in the native store metadata panel." },
+  "secrets.delivery.loading": { defaultMessage: "Checking delivery reports…", description: "Secret delivery loading in the native store metadata panel." },
+  "secrets.delivery.unavailable": {
+    defaultMessage: "Delivery reports are unavailable. Check the secret store and the reporting service before retiring the previous version.",
+    description: "Secret delivery unavailable in the native store metadata panel.",
+  },
+  "secrets.delivery.denied": {
+    defaultMessage: "You do not have access to delivery reports for this secret.",
+    description: "Secret delivery denied in the native store metadata panel.",
+  },
+  "secrets.delivery.mismatch": {
+    defaultMessage: "The listed and reported store versions differ. Close this panel and refresh the secret list before acting.",
+    description: "Secret delivery mismatch in the native store metadata panel.",
+  },
+  "secrets.delivery.empty": {
+    defaultMessage: "No consumer has reported a version. Check that the agent is configured to report delivery and verify the application.",
+    description: "Secret delivery empty in the native store metadata panel.",
+  },
+  "secrets.delivery.detail": {
+    defaultMessage: "These reports record the highest versions each consumer wrote and verified. Check the live service before retiring a previous version.",
+    description: "Secret delivery detail in the native store metadata panel.",
+  },
+  "secrets.delivery.injected": { defaultMessage: "Verification pending", description: "Secret delivery injected in the native store metadata panel." },
+  "secrets.delivery.behind": { defaultMessage: "Behind", description: "Secret delivery behind in the native store metadata panel." },
+  "secrets.delivery.verified": { defaultMessage: "Current version verified", description: "Secret delivery verified in the native store metadata panel." },
+  "secrets.delivery.unknown": { defaultMessage: "Inconsistent report", description: "Secret delivery unknown in the native store metadata panel." },
+  "secrets.delivery.written": { defaultMessage: "Written version {version}", description: "Secret delivery written in the native store metadata panel." },
+  "secrets.delivery.confirmed": {
+    defaultMessage: "Last verified version {version}",
+    description: "Secret delivery confirmed in the native store metadata panel.",
+  },
+  "secrets.delivery.none": { defaultMessage: "No verification reported", description: "Secret delivery none in the native store metadata panel." },
+  "secrets.delivery.reload": {
+    defaultMessage: "Check the application reload and its verification probe, then refresh delivery.",
+    description: "Secret delivery reload in the native store metadata panel.",
+  },
+  "secrets.delivery.agent": {
+    defaultMessage: "Check the agent connection and file permissions, then refresh delivery.",
+    description: "Secret delivery agent in the native store metadata panel.",
+  },
+  "secrets.delivery.check": {
+    defaultMessage: "Check the consumer and its verification probe before relying on this report.",
+    description: "Secret delivery check in the native store metadata panel.",
   },
   "secrets.route.accessAnswer": {
     defaultMessage: "Which machine can use which secret, and why.",

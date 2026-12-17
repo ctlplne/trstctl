@@ -67,6 +67,7 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useCapabilities, useCapabilityExecution } from "@/lib/capabilities";
 import { SecretSyncWorkloadIdentityPanel } from "./secrets/SecretSyncWorkloadIdentityPanel";
+import { SecretDeliveriesPanel } from "./secrets/SecretDeliveriesPanel";
 import { PKISecretWorkflow } from "./secrets/PKISecretWorkflow";
 import { MachineAuthWorkflow } from "./secrets/MachineAuthWorkflow";
 import { SecretScanningWorkflow } from "./secrets/SecretScanningWorkflow";
@@ -1595,7 +1596,7 @@ export function Secrets() {
             <DetailDrawer
               open={!!detailSecret}
               title={translateNow("source.secret.metadata.ad1b1e1608")}
-              description="Native-store metadata only; secret values are never shown here."
+              description={t("secrets.store.detailIntro")}
               onClose={() => setDetailSecretName(null)}
             >
               {detailSecret && (
@@ -1634,6 +1635,7 @@ export function Secrets() {
                   </div>
                 </dl>
               )}
+              {detailSecret && <SecretDeliveriesPanel name={detailSecret.name} version={detailSecret.version} />}
               {detailSecret && (
                 <VersionHistory
                   name={detailSecret.name}

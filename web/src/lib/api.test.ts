@@ -1818,6 +1818,19 @@ describe("secrets contract", () => {
     return calls[0][1]?.headers as Record<string, string>;
   }
 
+  it("requests only delivery metadata and encodes the entire secret name as one parameter", async () => {
+    const name = "edge/a+b & x?secret=1#ok";
+    const signal = new AbortController().signal;
+    mockFetch(200, JSON.stringify({ name, current_version: 3, consumers: [] }));
+    await expect(api.secretDeliveries(name, signal)).resolves.toEqual({ name, current_version: 3, consumers: [] });
+    const [[path, init]] = vi.mocked(fetch).mock.calls;
+    expect(path).toBe("/api/v1/secrets/deliveries?name=edge%2Fa%2Bb+%26+x%3Fsecret%3D1%23ok");
+    expect(init?.body).toBeUndefined();
+    expect(init?.method ?? "GET").toBe("GET");
+    expect(init?.signal).toBe(signal);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("lists secret metadata without values through the served store page", async () => {
     mockFetch(
       200,

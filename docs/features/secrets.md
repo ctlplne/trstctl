@@ -2232,6 +2232,19 @@ the last file keeps serving until `freshness` runs out. Then it's removed and th
 application reloaded, or kept if the template says `on_stale: keep`. The fetch time lives
 in a state file with no values, so the bound holds across an agent restart.
 
+To check a rotation in the console, open the secret’s metadata in the native store
+and look under **Application delivery**. If a consumer wrote version 3 but last
+verified version 2, check the application reload and its verification probe.
+Refresh delivery after repair. Test the application with the new credential
+before retiring the previous version.
+
+The panel reads `GET /api/v1/secrets/deliveries?name=…` with `secrets:read` and
+the same access check for that secret. Opening it never requests a value.
+The agent reports the highest versions written and verified, with the times
+those versions were first reported. A past verification cannot detect a later
+rollback on its own. A missing consumer or an unavailable report leaves delivery
+unconfirmed.
+
 An agent running as root can give the file to the application's user: `owner` and `group`
 (names or numeric IDs, either or both) are given to the private temporary file before it is
 renamed into place, so the destination never appears with another owner, and every new

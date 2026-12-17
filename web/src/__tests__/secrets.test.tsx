@@ -12,6 +12,7 @@ import { SecretImport } from "@/components/secrets/SecretImport";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     secretPage: vi.fn(),
+    secretDeliveries: vi.fn(),
     previewSecretAccess: vi.fn(),
     previewSecretCreate: vi.fn(),
     createSecret: vi.fn(),
@@ -213,6 +214,7 @@ function primeSecretsMocks() {
   sessionStorage.clear();
   vi.restoreAllMocks();
   for (const mock of Object.values(apiMock)) mock.mockReset();
+  apiMock.secretDeliveries.mockResolvedValue({ name: "app/db/password", current_version: 3, consumers: [] });
   apiMock.secretPage.mockResolvedValue({
     items: [
       {
@@ -1690,6 +1692,31 @@ describe("secrets surface", () => {
     expect(storageSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("checks application reports only when the operator opens metadata and never requests the value", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(true);
+    view.operations = [{ operation_id: "listSecretDeliveries", state: "scoped" }];
+    renderSecretsWithRuntime(view);
+    const row = await screen.findByRole("row", { name: /app\/db\/password/i });
+    expect(apiMock.secretDeliveries).not.toHaveBeenCalled();
+    await user.click(within(row).getByRole("button", { name: /view metadata for app\/db\/password/i }));
+    const drawer = screen.getByRole("dialog", { name: "Secret metadata" });
+    expect(await within(drawer).findByText(/No consumer has reported/)).toBeInTheDocument();
+    expect(apiMock.secretDeliveries).toHaveBeenCalledWith("app/db/password", expect.any(AbortSignal));
+    expect(apiMock.getSecret).not.toHaveBeenCalled();
+  });
+
+  it("keeps the native history usable when this deployment lacks the delivery operation", async () => {
+    const user = userEvent.setup();
+    renderSecretsWithRuntime(secretsRuntime(true));
+    const row = await screen.findByRole("row", { name: /app\/db\/password/i });
+    await user.click(within(row).getByRole("button", { name: /view metadata for app\/db\/password/i }));
+    const drawer = screen.getByRole("dialog", { name: "Secret metadata" });
+    expect(await within(drawer).findByText(/Delivery reports are unavailable/)).toBeInTheDocument();
+    expect(within(drawer).getByText("version 3")).toBeInTheDocument();
+    expect(apiMock.secretDeliveries).not.toHaveBeenCalled();
   });
 
   it("updates the open metadata drawer and history immediately after recovery", async () => {
