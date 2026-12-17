@@ -336,9 +336,28 @@ func verifyImportedAuthority(t *testing.T, path string) {
 			t.Fatalf("wave receipt has issuer %v", receipt["issuer"])
 		}
 	}
+	const profile = "orders-short"
+	// The first, ungoverned rule can publish immediately. Each later edit
+	// requires its own decision, even if two revisions have the same TTL.
+	reviewRevision := func(key, suffix string, previous int) {
+		t.Helper()
+		status, proposal := doBearer(t, h.ts, http.MethodPost, "/api/v1/profiles", token, key, map[string]any{"name": profile, "spec": map[string]any{
+			"max_validity": "36h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{suffix},
+		}})
+		if status != http.StatusAccepted {
+			t.Fatalf("%s must await independent review: HTTP %d", key, status)
+		}
+		if active, err := h.store.GetActiveProfile(ctx, h.tenant, profile); err != nil || active.Version != previous {
+			t.Fatalf("%s changed the active profile before approval: got v%d, want v%d: %v", key, active.Version, previous, err)
+		}
+		reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "reviewer-"+key, "profiles:write")
+		approveServedProfileChange(t, h, reviewer, proposal)
+		if active, err := h.store.GetActiveProfile(ctx, h.tenant, profile); err != nil || active.Version != previous+1 {
+			t.Fatalf("%s did not publish the reviewed revision: got v%d, want v%d: %v", key, active.Version, previous+1, err)
+		}
+	}
 	waveKey := "orders-cutover"
 	if withProfile {
-		const profile = "orders-short"
 		post("/api/v1/profiles", "orders-subday", map[string]any{"name": "six-hours", "spec": map[string]any{"max_validity": "6h"}})
 		cutover["assignments"].([]map[string]any)[0]["profile_name"] = "six-hours"
 		incompatible := post(waves+"/preview", "", cutover)
@@ -358,9 +377,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 			t.Fatalf("operator preview did not identify the profile, validity and required approval: %v", row)
 		}
 		cutover["preview_digest"] = plan["digest"]
-		post("/api/v1/profiles", "orders-profile-revision", map[string]any{"name": profile, "spec": map[string]any{
-			"max_validity": "36h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"import.example.test"},
-		}})
+		reviewRevision("orders-profile-revision", "import.example.test", 1)
 		if code, _ := doBearer(t, h.ts, http.MethodPost, waves, token, "stale-orders-policy", cutover); code != http.StatusConflict {
 			t.Fatalf("changed certificate policy accepted the old preview: HTTP %d", code)
 		}
@@ -506,9 +523,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 	if withProfile {
 		// An approved command is already queued under v2. A later profile
 		// edit must not silently change that command at the external CA.
-		post("/api/v1/profiles", "later-orders-policy", map[string]any{"name": "orders-short", "spec": map[string]any{
-			"max_validity": "36h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"another.example.test"},
-		}})
+		reviewRevision("later-orders-policy", "another.example.test", 2)
 	}
 	if path == "resume in a new browser" {
 		head, err := h.log.LastSequence(ctx)
@@ -601,9 +616,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		if withProfile && round == 0 {
 			// Future renewals use the identity's current policy. Restore the
 			// approved DNS scope in v4 before starting those renewals.
-			post("/api/v1/profiles", "renewable-orders-policy", map[string]any{"name": "orders-short", "spec": map[string]any{
-				"max_validity": "36h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"import.example.test"},
-			}})
+			reviewRevision("renewable-orders-policy", "import.example.test", 3)
 		}
 		if round < 2 {
 			window := leaf.NotAfter.Add(-leaf.NotAfter.Sub(leaf.NotBefore) / 3)
