@@ -498,6 +498,16 @@ see **Personal expiry notice held**, confirm that the certificate is still
 active and call the current responder. A retry cannot redirect an old notice to
 a new contact.
 
+If the team warning says **No eligible personal contact**, open **Ownership**,
+assign the certificate, and check the attestation and member email. Keep
+personal notices enabled. While the certificate remains active and inside
+the warning window, the scheduler checks up to 100 pending contacts per
+tenant each sweep. Once someone qualifies, they get a new personal request
+with its own timer. Look for it under **Alerts and delivery**. The team
+warning keeps the original text and receipt. The team gets no extra copy.
+Enabling personal notices today leaves earlier team-only installations’
+warnings alone.
+
 If you change ownership while a personal reply is pending, refresh the
 original alert. The former responder can no longer accept it or hand it off.
 The next scan checks the same certificate against the new owner's attestation,

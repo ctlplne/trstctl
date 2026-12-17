@@ -37,6 +37,11 @@ type responseFixture struct {
 
 func setupExpiryResponse(t *testing.T, enabled bool) responseFixture {
 	t.Helper()
+	return setupExpiryAssignment(t, enabled, true)
+}
+
+func setupExpiryAssignment(t *testing.T, enabled, assigned bool) responseFixture {
+	t.Helper()
 	relay := startSMTPRelayCapture(t, make(chan smtpCapture, 8))
 	cfg := config.Notifications{Email: config.NotificationEmail{Enabled: true, SMTPAddr: relay.addr, From: "alerts@drill.example", To: []string{responseTeam}, NamedRecipients: true, CertificateOwnerNotices: enabled, NamedRecipientDomains: []string{"drill.example"}}}
 	channels, err := notificationChannelsFromConfig(cfg, nil)
@@ -64,7 +69,11 @@ func setupExpiryResponse(t *testing.T, enabled bool) responseFixture {
 	if status != http.StatusOK || json.Unmarshal(body, &decision) != nil || !decision.Current {
 		t.Fatalf("attest owner = %d current=%v", status, decision.Current)
 	}
-	cert := signedNotificationCertificate(t, h, owner, responseName, 5*24*time.Hour)
+	initialOwner := owner
+	if !assigned {
+		initialOwner = ""
+	}
+	cert := signedNotificationCertificate(t, h, initialOwner, responseName, 5*24*time.Hour)
 	return responseFixture{h, relay, cert, owner, tok}
 }
 

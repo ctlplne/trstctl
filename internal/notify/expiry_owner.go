@@ -82,12 +82,36 @@ func (e *ExpiryOwners) Notice(ctx context.Context, group Alert, now time.Time) (
 	if err != nil || next == nil {
 		return nil, err
 	}
+	return firstExpiryNotice(group, next), nil
+}
+
+// FirstContactTx is only for an opted-in warning that never had a personal
+// recipient. Resolve the current owner under the same transaction that will
+// enqueue the first request. The old team message may name no owner or a
+// different one. Never use its directory data to address this new request.
+func (e *ExpiryOwners) FirstContactTx(ctx context.Context, tx pgx.Tx, group Alert, now time.Time) (*Alert, error) {
+	cert, owner, binding, err := e.store.ExpirySubjectTx(ctx, tx, group.TenantID, group.CertificateID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	group.OwnerID = owner.ID
+	_, next, _, err := e.selectTargets(ctx, tx, group, now, cert, owner, binding)
+	if err != nil || next == nil || !next.Request.DueAt.After(now) {
+		return nil, err
+	}
+	return firstExpiryNotice(group, next), nil
+}
+
+func firstExpiryNotice(group Alert, next *ExpiryTarget) *Alert {
 	next.Recipient.Email = ""
 	a := Alert{Kind: KindCertificateExpiry, TenantID: group.TenantID, CertificateID: group.CertificateID,
 		OwnerID: group.OwnerID, Subject: group.Subject, Serial: group.Serial, NotAfter: group.NotAfter,
 		Severity: group.Severity, ThresholdDays: group.ThresholdDays, Recipient: &next.Recipient, Response: &next.Request}
 	a.Detail = ExpiryInstructions(next.Request.Position, false, next.Request.DueAt)
-	return &a, nil
+	return &a
 }
 
 // Keep time for a backup before expiry, even for short-lived credentials.

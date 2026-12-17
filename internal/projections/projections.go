@@ -221,6 +221,7 @@ const (
 	EventCertificateRevoked              = "certificate.revoked"
 	EventKeyCompromiseCAEffectCompleted  = "identity.key_compromise_ca_effect_completed"
 	EventKeyCompromiseEffectRetried      = "identity.key_compromise_effect_retried"
+	EventCertificateExpiring             = "certificate.expiring"
 	EventCertificateSuperseded           = "certificate.superseded"
 	EventCertificateReprotectionCutover  = "certificate.reprotection_cutover"
 	EventCAIssuedCertificate             = caevent.EventCAIssuedCertificate
@@ -6452,6 +6453,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventKeyCompromiseCAEffectCompleted:           {1: true, KeyCompromiseCAEffectCompletedRefSchemaVersion: true},
 	EventKeyCompromiseEffectRetried:               {1: true, KeyCompromiseEffectRetriedRefSchemaVersion: true},
 	EventCertificateRevocationBatchApplied:        {1: true, CertificateExternalRevocationSchemaVersion: true},
+	EventCertificateExpiring:                      {1: true},
 	EventCertificateSuperseded:                    {1: true},
 	EventCertificateReprotectionCutover:           {1: true},
 	EventCAIssuedCertificate:                      {1: true, CAIssuedCertificateEvidenceSchemaVersion: true, CASecretInventorySchemaVersion: true},
@@ -7867,6 +7869,16 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.applyCertificateRevocationBatchTx(ctx, tx, e)
 	case EventCertificateSubjectKeyCompromised:
 		return p.applyCertificateSubjectKeyCompromisedTx(ctx, tx, e)
+	case EventCertificateExpiring:
+		var pl struct {
+			CertificateID string    `json:"certificate_id"`
+			Serial        string    `json:"serial"`
+			NotAfter      time.Time `json:"not_after"`
+		}
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.RestoreCertificateAlertTx(ctx, tx, e.TenantID, pl.CertificateID, pl.Serial, pl.NotAfter, e.Time)
 	case EventCertificateSuperseded:
 		var pl CertificateSuperseded
 		if err := decode(e, &pl); err != nil {

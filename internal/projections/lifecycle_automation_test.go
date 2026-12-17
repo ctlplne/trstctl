@@ -283,6 +283,16 @@ func TestExpiryAlertsFireBeforeExpiry(t *testing.T) {
 	if c := countOutbox(t, s, tenantA, notify.DestinationExpiry); c != 1 {
 		t.Errorf("after re-run, %s entries = %d, want 1", notify.DestinationExpiry, c)
 	}
+	if err := projections.New(s).Rebuild(ctx, log); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.GetCertificate(ctx, tenantA, soon.ID)
+	if err != nil || restored.AlertedAt == nil {
+		t.Fatalf("rebuild lost the original expiry warning: %v", err)
+	}
+	if n, err := m.AlertExpiring(ctx, tenantA); err != nil || n != 0 {
+		t.Fatalf("rebuild produced a second expiry warning: alerts=%d err=%v", n, err)
+	}
 }
 
 // TestRevokedStatusSurvivesRebuild is the CORRECT-002 acceptance: a revoked

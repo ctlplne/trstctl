@@ -1234,8 +1234,12 @@ func signedNotificationCertificate(t *testing.T, h *servedHarness, ownerID, name
 	if err != nil {
 		t.Fatal(err)
 	}
+	var assigned *string
+	if ownerID != "" {
+		assigned = &ownerID
+	}
 	cert, err := h.srv.orch.RecordCertificate(t.Context(), h.tenant, store.Certificate{
-		OwnerID: &ownerID, Subject: info.Subject, SANs: info.DNSNames, Issuer: info.Issuer,
+		OwnerID: assigned, Subject: info.Subject, SANs: info.DNSNames, Issuer: info.Issuer,
 		Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint, KeyAlgorithm: info.KeyAlgorithm,
 		Source: "issued", CertificateDER: issued.DER, NotBefore: &info.NotBefore, NotAfter: &info.NotAfter,
 		ValidityAnchor: &issued.ValidityAnchor,

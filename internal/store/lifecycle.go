@@ -22,9 +22,18 @@ import (
 // status was lost on a Rebuild(). Those transitions are now event-sourced through
 // the orchestrator (RecordSuccessorCertificate / SupersedeCertificate /
 // RevokeCertificate) and applied by the projector — the sole read-model writer
-// (AN-2) — so they are reconstructable from the log. The alert stamp below is a
-// projection-side annotation (not a lifecycle status), so it remains a direct
-// write here.
+// (AN-2) — so they are reconstructable from the log. The alert stamp commits
+// with the original team outbox entry. The expiry event restores the stamp
+// when rebuilding an inventory, even after normal outbox retention.
+
+// RestoreCertificateAlertTx never stamps a different leaf or overwrites a
+// live delivery time. Historical events can refer to inventory since removed.
+func (s *Store) RestoreCertificateAlertTx(ctx context.Context, tx pgx.Tx, tenant, id, serial string, notAfter, at time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE certificates SET alerted_at=$5
+ WHERE tenant_id=$1 AND id=$2 AND serial=$3 AND not_after=$4 AND alerted_at IS NULL`,
+		tenant, id, serial, notAfter, at)
+	return err
+}
 
 // MarkCertificateAlertedTx stamps alerted_at, on the caller's tx, so an expiry
 // alert is emitted to the notification surface at most once per certificate.
@@ -97,7 +106,7 @@ func (s *Store) ListAlertableCertificates(ctx context.Context, tenantID string, 
 }
 
 // TenantsWithAlertableCertificates returns tenant ids that currently have at least
-// one active certificate inside the alert window or a due responder timer.
+// one new warning, a first personal contact to check or a due responder timer.
 // It is a system enumerator only:
 // each tenant's actual certificate rows are then loaded by ListAlertableCertificates
 // under that tenant's RLS context.
@@ -116,6 +125,8 @@ func (s *Store) TenantsWithAlertableCertificates(ctx context.Context, now, befor
             SELECT o.tenant_id::text FROM outbox o
              WHERE o.expiry_due_at IS NOT NULL AND o.status<>'processing'
                AND (o.expiry_due_at<=$1 OR `+expiryTransferredSQL+`)
+            UNION
+            SELECT o.tenant_id::text`+pendingExpiryContactSQL+`
           ORDER BY 1`, now, before)
 	if err != nil {
 		return nil, err
