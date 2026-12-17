@@ -590,6 +590,28 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("preserves the local sign-in source and exact roles when saving only a contact email", async () => {
+    const user = userEvent.setup();
+    const local = { ...member, subject: "local-operator", source: "local", email: "", roles: ["operator", "auditor"] };
+    apiMock.members.mockResolvedValue({ items: [local] });
+    renderPage();
+    expect(screen.getByText(/choose Edit roles to update their contact email/i)).toBeVisible();
+    await user.click(screen.getByText("SSO groups and role bindings", { exact: true }));
+    const roster = await screen.findByRole("region", { name: "People and role bindings table" });
+    await user.click(within(roster).getByRole("button", { name: `Edit roles for ${local.subject}` }));
+    const dialog = screen.getByRole("dialog", { name: "Edit person's roles" });
+    const email = "primary@responder.test";
+    await user.type(within(dialog).getByRole("textbox", { name: "Email" }), email);
+    await user.click(within(dialog).getByRole("button", { name: "Save roles" }));
+    await waitFor(() => expect(apiMock.upsertMember).toHaveBeenCalledTimes(1));
+    expect(apiMock.upsertMember).toHaveBeenCalledWith(local.subject, {
+      display_name: local.display_name,
+      email,
+      roles: local.roles,
+      source: "local",
+    });
+  });
+
   it("edits an existing person's exact roles from the roster", async () => {
     const user = userEvent.setup();
     apiMock.members.mockResolvedValue({ items: [{ ...member, roles: ["operator", "auditor"] }] });

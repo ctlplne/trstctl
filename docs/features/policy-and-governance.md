@@ -465,6 +465,14 @@ Enabling named recipients also enables individual emergency access notices.
 Leaving the domain list empty allows any domain. Named mail shares the relay's
 per-tenant rate limit. The additional expiry setting defaults to off.
 
+Local invitations set the username and role. After each person signs in, a
+different administrator can open **People and roles → SSO groups and role
+bindings**. Find that person's account, select **Edit roles**, fill in **Email**
+and select **Save roles**. Leave the existing roles selected unless you intend
+to change permissions. Reopen the account and check the address. Do this for
+the primary and each backup using a separate mailbox for each person. For a
+directory-managed account, update the email at the identity provider instead.
+
 1. In **Ownership**, assign a user whose email matches one active tenant member.
    Confirm the application and environment, attest the assignment and list
    backup members in order by account subject or email.

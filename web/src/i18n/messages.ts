@@ -9642,7 +9642,7 @@ export const messages = {
   "admin.access.editRolesFor": { defaultMessage: "Edit roles for {subject}", description: "Accessible action name bound to the exact member subject." },
   "admin.access.editRolesTitle": { defaultMessage: "Edit person's roles", description: "Existing-member role editor title." },
   "admin.access.editRolesDescription": {
-    defaultMessage: "Change the named roles for this exact sign-in subject. Existing browser sessions use the new roles as soon as the change is accepted.",
+    defaultMessage: "Update the display name, contact email or roles for this account. Role changes apply immediately to existing browser sessions.",
     description: "Operator guidance for narrowing live member access.",
   },
   "admin.access.saveRoles": { defaultMessage: "Save roles", description: "Submit an existing member's role changes." },
@@ -9651,7 +9651,7 @@ export const messages = {
     description: "SCIM-managed member roles are controlled by the source directory.",
   },
   "admin.access.rolesSavedNotice": {
-    defaultMessage: "Saved roles for {subject}. The current roster confirms the change.",
+    defaultMessage: "Saved contact details and roles for {subject}.",
     description: "Durable-readback confirmation after editing a member's roles.",
   },
   "admin.access.people": { defaultMessage: "People", description: "Overview count label for tenant members." },
@@ -9674,7 +9674,7 @@ export const messages = {
   },
   "admin.access.ssoSummary": { defaultMessage: "SSO groups and role bindings", description: "Progressive disclosure for exact SSO and role evidence." },
   "admin.access.ssoBody": {
-    defaultMessage: "See the exact sign-in claims, group mappings, people, roles, and permission strings used by this tenant.",
+    defaultMessage: "Find a person and choose Edit roles to update their contact email or permissions. Review sign-in claims and group mappings here too.",
     description: "Plain-language SSO and role disclosure summary.",
   },
   "admin.access.exactSignInSubject": {

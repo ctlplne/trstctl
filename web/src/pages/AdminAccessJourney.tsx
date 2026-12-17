@@ -437,7 +437,8 @@ export function AdminAccess() {
         display_name: memberDisplayName.trim(),
         email: memberEmail.trim(),
         roles: memberRoles,
-        source: "manual",
+        // A contact or role edit does not convert a local membership into a manual grant.
+        source: editingMember?.source === "local" ? "local" : "manual",
       });
       await loadOverview();
       setNotice(t(editingMember ? "admin.access.rolesSavedNotice" : "admin.access.addedNotice", { subject }));
