@@ -38,10 +38,16 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 Run this command as your own user to verify the release, install the server, signer, agent and CLI, and start a local evaluation. On macOS, review the signer protections described in the terminal and confirm before starting.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/3fcef860d2be855f644c0624f5418414c86e0989/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/df526e02175f313fe554cca592f265cfdc7bfc46/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
-Keep this terminal open and follow the private setup link to [claim your administrator account](docs/getting-started.md#claim-the-install). Press Ctrl-C to stop. Running the same command again reopens the evaluation in `$HOME/.local/share/trstctl/evaluation`.
+Keep this terminal open. [Claim the administrator account](docs/getting-started.md#claim-the-install) with the one-time link. If the link is hidden, run `"$HOME/.local/share/trstctl/bin/trstctl-eval" setup-link` in a second private terminal. Press Ctrl-C to stop.
+
+Restart the installed version without contacting GitHub. This uses the evaluation in `$HOME/.local/share/trstctl/evaluation`.
+
+```bash
+"$HOME/.local/share/trstctl/bin/trstctl-eval"
+```
 
 Download the latest archives directly for [Linux x86-64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_amd64.tar.gz) · [Linux ARM64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_arm64.tar.gz) · [macOS Apple silicon](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_arm64.tar.gz) · [macOS Intel](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_amd64.tar.gz). [Verify a manual download](docs/install.md#manual-verification-and-extraction). If the latest release has only source archives, use the [source-build instructions for Docker Compose](docs/getting-started.md#build-the-blank-compose-stack-from-source).
 
@@ -50,7 +56,7 @@ Download the latest archives directly for [Linux x86-64](https://github.com/ctlp
 On a workstation with Docker Compose, this command verifies the release manifest, pulls the pinned images and starts a blank installation.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/3fcef860d2be855f644c0624f5418414c86e0989/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/df526e02175f313fe554cca592f265cfdc7bfc46/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
 
 If you already created an administrator, sign in at https://localhost:8443.

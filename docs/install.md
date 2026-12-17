@@ -31,7 +31,7 @@ forms must support `up --wait-timeout`. If the installer prints a command with
 To select the latest published release automatically, run this command.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/3fcef860d2be855f644c0624f5418414c86e0989/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/df526e02175f313fe554cca592f265cfdc7bfc46/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
 
 To start a specific published release, replace the final `--compose` with
@@ -112,7 +112,7 @@ The release workflow packages four executables together so the control plane can
 **Install and start the latest published bundle** under your own account. The installer uses Bash, curl, tar and the system SHA-256 utility. It obtains the pinned verifier automatically.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/3fcef860d2be855f644c0624f5418414c86e0989/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/df526e02175f313fe554cca592f265cfdc7bfc46/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
 To choose a published version, replace the final `--start` with `--start v0.7.4`
@@ -144,6 +144,39 @@ cd "$HOME/.local/share/trstctl/evaluation" &&
 The installer verifies the archive, software inventory and checksum file against the signed build record for the requested trstctl tag. It then runs each executable's version check and switches the `bin` link to the complete release. If verification fails, the previous installation stays active. The binaries live in `$HOME/.local/share/trstctl/bin`. Set `BIN="$HOME/.local/share/trstctl/bin"` and continue to [bare-binary first boot](getting-started.md#bare-binary-first-boot).
 
 Each [release page](https://github.com/ctlplne/trstctl/releases/latest) has download links and an install command for that exact version when its binary assets are published. To choose another installation root, export `TRSTCTL_INSTALL_DIR` with an absolute directory owned by your account. To check files already downloaded from a release, set `TRSTCTL_RELEASE_DIR` to their directory and pass the exact tag to the installer. The signature and checksum checks also run on staged files.
+
+#### Restart the installed evaluation
+
+Stop with Ctrl-C and wait for the shutdown message. To reopen the same
+version, run the local launcher as the installing user with the same settings.
+
+```bash
+"$HOME/.local/share/trstctl/bin/trstctl-eval"
+```
+
+For a custom installation, use `"$TRSTCTL_INSTALL_DIR/bin/trstctl-eval"`.
+Add `setup-link` to that command in a second private terminal to retrieve
+the one-time link while setup is unfinished. Once you have an account,
+sign in normally. Keep the link out of shared logs and tickets.
+
+The launcher starts the active version in `evaluation`. It uses the same
+loopback listeners as `--start` and checks macOS consent again. Provide any
+custom addresses, credentials or cache settings again. The launcher saves
+none of those values. Running the download command again checks a release
+online and can switch versions.
+
+The first successful startup saves the pinned database archive in
+`evaluation/trstctl-pg-archives` unless you supplied
+`TRSTCTL_BUNDLED_PG_CACHE_ROOT`. Each start authenticates the archive and
+extracts fresh private executables. With the same verified archive you can
+restart the default evaluation offline. A new database version or missing
+archive requires a download or [offline preparation](configuration.md#offline-bundled-postgresql).
+External issuers and delivery targets still require their own connections.
+
+If a previous installer supplied only four executables, rerun the current
+installer with the **same release tag** while online to add the launcher.
+Use the original installation root. For removal, follow the
+[standalone steps](uninstall.md#one-line-standalone-installer-on-linux-or-macos).
 
 #### Manual verification and extraction
 
