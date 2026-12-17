@@ -33,8 +33,14 @@ When neither supplies a name, the shared X.509 signer uses these rules.
 A profile selecting a private CA with `managed_ca_id` or a registered upstream
 with `upstream_external_ca` needs an explicit binding. See the
 [private issuer example](issuance-and-cas.md#choose-the-private-ca-that-signs-device-certificates).
-A missing or unavailable managed issuer stops issuance. Profiles requiring approval need a workflow that can
-carry that decision. Configure ACME account trust and device attestation
+A missing or unavailable managed issuer stops issuance. When a profile requires
+human approval, submit the certificate request through the approval workflow.
+Keep the requirement enabled. ACME, EST, SCEP and CMP cannot carry that
+approval. The signer checks the active profile again before local signing or
+submission to an upstream issuer, including on renewal. Approving a profile
+change authorizes the rule itself. Each certificate still needs its own decision.
+
+Configure ACME account trust and device attestation
 explicitly before using those modes. The ACME operator plan reports when
 the default route needs a binding.
 

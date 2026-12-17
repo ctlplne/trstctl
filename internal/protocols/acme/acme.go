@@ -2076,6 +2076,10 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 			s.problemWithError(w, r, http.StatusBadRequest, "badCSR", detail, err)
 			return
 		}
+		if errors.Is(err, profile.ErrApprovalRequired) {
+			s.problemWithError(w, r, http.StatusForbidden, "unauthorized", "This request requires certificate approval outside ACME.", err)
+			return
+		}
 		// P15-L10: the certificate profile refusing the request is the
 		// client's error (RFC 8555 §6.7): a name it does not permit is
 		// rejectedIdentifier, anything else badCSR. A 500 told the client to

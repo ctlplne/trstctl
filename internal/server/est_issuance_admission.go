@@ -20,8 +20,8 @@ import (
 func protocolRefusalCause(err error) enrollmentdiag.Cause {
 	var refusal *profile.Refusal
 	switch {
-	case errors.Is(err, errCMPApprovalRequired):
-		return enrollmentdiag.CauseCMPApprovalRequired
+	case errors.Is(err, profile.ErrApprovalRequired):
+		return enrollmentdiag.CauseApprovalRequired
 	case errors.Is(err, errProtocolProfileBinding):
 		return enrollmentdiag.CauseProfileBinding
 	case errors.As(err, &refusal):

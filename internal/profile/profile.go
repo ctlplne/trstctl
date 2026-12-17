@@ -26,6 +26,10 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 )
 
+// ErrApprovalRequired means an enrollment attempted to use an approval-gated
+// profile without a decision bound to this exact certificate request.
+var ErrApprovalRequired = errors.New("profile: issuance requires an exact approval intent")
+
 // ACMEAuthMode selects how an ACME profile proves identifier control.
 type ACMEAuthMode string
 

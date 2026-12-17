@@ -23,9 +23,7 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 	plan := api.ACMEOperatorPlan{
 		DirectoryPath:          "/directory",
 		ChallengeMethods:       []string{"http-01", "dns-01", "tls-alpn-01"},
-		IssuingProfile:         s.defaultProfile,
 		IssuingProfileAuthMode: string(profile.ACMEAuthModePublicTrust),
-		IssuingProfileReady:    s.defaultProfile == "",
 		ActivationMode:         "startup_configuration",
 		Blockers:               []string{},
 		Warnings:               []string{},
@@ -46,6 +44,7 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 		return plan, nil
 	}
 	plan.TenantBound = true
+	plan.IssuingProfile = s.defaultProfile
 	plan.Served = sp.activation == nil || sp.activation.Active()
 	activities, err := sp.acme.DomainValidationActivitiesContext(ctx, 12)
 	if err != nil {
@@ -185,6 +184,11 @@ func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID string, plan 
 	if len(spec.AllowedProtocols) > 0 && !slices.Contains(spec.AllowedProtocols, "acme") {
 		plan.Blockers = append(plan.Blockers, "The active certificate profile does not permit ACME enrollment.")
 		plan.RecoverySteps = append(plan.RecoverySteps, "Choose an active profile that permits ACME in ca.default_profile and restart the control plane.")
+		return nil
+	}
+	if spec.RequiresApproval {
+		plan.Blockers = append(plan.Blockers, "The active profile requires human approval for each certificate. An ACME order cannot supply that decision.")
+		plan.RecoverySteps = append(plan.RecoverySteps, "Submit this certificate through the approval workflow. Keep the profile's approval requirement enabled.")
 		return nil
 	}
 	mode, err := profile.NormalizeACMEAuthMode(spec.ACMEAuthMode)

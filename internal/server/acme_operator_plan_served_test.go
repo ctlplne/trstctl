@@ -245,7 +245,7 @@ func TestServedACMEOperatorPlanDoesNotDescribeAnotherTenantsMount(t *testing.T) 
 		ACMEEAB: config.ACMEExternalAccountBinding{Required: true, Keys: []config.ACMEExternalAccountBindingKey{{
 			KeyID: "private-tenant-kid", HMACKey: bytes.Repeat([]byte{0x21}, 32),
 		}}},
-	})
+	}, func(d *Deps) { d.DefaultProfile = "other-organization-profile" })
 	otherTenant := "22222222-2222-4222-8222-222222222222"
 	registerServedTenantID(t, h, otherTenant, "Other operator-plan tenant")
 	tok := seedScopedToken(t, h.store, otherTenant, string(authz.IssuersRead))
@@ -253,7 +253,8 @@ func TestServedACMEOperatorPlanDoesNotDescribeAnotherTenantsMount(t *testing.T) 
 	if status != http.StatusOK {
 		t.Fatalf("other-tenant plan = %d, want blocked 200; body=%s", status, body)
 	}
-	if bytes.Contains(body, []byte("private-tenant-kid")) || bytes.Contains(body, []byte(servedTestTenant)) {
+	if bytes.Contains(body, []byte("private-tenant-kid")) || bytes.Contains(body, []byte(servedTestTenant)) ||
+		bytes.Contains(body, []byte("other-organization-profile")) {
 		t.Fatalf("operator plan exposed another tenant's mount: %s", body)
 	}
 	var plan struct {

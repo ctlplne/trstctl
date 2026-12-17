@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/profile"
 )
 
 // Turning a real failure into a diagnosis (epic I4).
@@ -37,6 +38,9 @@ import (
 var ErrChallengeNotVisible = errors.New("enrollmentdiag: challenge not visible")
 
 func ClassifyACME(step Step, problemType string, err error) Diagnosis {
+	if errors.Is(err, profile.ErrApprovalRequired) {
+		return Diagnose(ProtocolACME, StepAuthorize, CauseApprovalRequired)
+	}
 	if step == StepIssue && crypto.IsLeafValidityViolation(err) {
 		return Diagnose(ProtocolACME, step, CauseValidityNotPermitted)
 	}
@@ -103,6 +107,9 @@ func ClassifyEST(step Step, status int, err error) Diagnosis {
 // one: badRequest covers most of what can go wrong. So only the values that map
 // to exactly one remediation are classified.
 func ClassifySCEP(step Step, failInfo string, err error) Diagnosis {
+	if errors.Is(err, profile.ErrApprovalRequired) {
+		return Diagnose(ProtocolSCEP, StepAuthorize, CauseApprovalRequired)
+	}
 	switch strings.ToLower(strings.TrimSpace(failInfo)) {
 	case "badalg", "badmessagecheck":
 		// The request did not verify. For SCEP that is the challenge password
@@ -139,6 +146,9 @@ const (
 // strings are not reliable evidence for sending an operator to a credential,
 // policy, or capacity control.
 func ClassifyCMP(step Step, reason CMPReason, err error) Diagnosis {
+	if errors.Is(err, profile.ErrApprovalRequired) {
+		return Diagnose(ProtocolCMP, StepAuthorize, CauseCMPApprovalRequired)
+	}
 	switch reason {
 	case CMPReasonProtectionRejected:
 		return Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseClientCertRejected)
