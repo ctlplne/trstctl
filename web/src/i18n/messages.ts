@@ -7036,6 +7036,14 @@ export const messages = {
   },
   "secrets.developer.reviewedPlan": { defaultMessage: "Reviewed developer secret access plan", description: "Accessible name for the reviewed plan." },
   "secrets.developer.ready": { defaultMessage: "Ready to test", description: "Developer access plan ready heading." },
+  "secrets.developer.planUnavailable": {
+    defaultMessage: "Check access to the secret store and permission to preview a plan. Refresh after access changes.",
+    description: "Next step when a developer cannot request a plan.",
+  },
+  "secrets.developer.testUnavailable": {
+    defaultMessage: "You can review the plan. Reading the value to test it is unavailable. Check read access and review the plan again.",
+    description: "A preview can be available independently of a value read.",
+  },
   "secrets.developer.blocked": { defaultMessage: "Fix these blockers first", description: "Developer access plan blocked heading." },
   "secrets.developer.noEffects": {
     defaultMessage: "Preview made no writes and no external calls. Running the test performs one authorized read and keeps the value out of the UI.",

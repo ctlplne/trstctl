@@ -2176,6 +2176,76 @@ describe("secrets surface", () => {
     expect(await screen.findByText(/deleted after approval/i)).toBeInTheDocument();
   });
 
+  it("disables access planning even when the store is readable and only preview is denied", async () => {
+    const view = secretsRuntime(true);
+    view.operations.push({ operation_id: "previewSecretAccess", state: "denied" }, { operation_id: "getSecret", state: "allowed" });
+    renderSecretsWithRuntime(view, "/secrets/developer");
+    await screen.findByDisplayValue("app/db/password");
+    expect(screen.getByRole("button", { name: "Plan access" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Review access plan" })).toBeDisabled();
+    expect(screen.getByLabelText("Secret name")).toBeDisabled();
+    const form = screen.getByRole("form", { name: "Review developer secret access" });
+    act(() => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(apiMock.previewSecretAccess).not.toHaveBeenCalled();
+    expect(apiMock.getSecret).not.toHaveBeenCalled();
+  });
+
+  it("allows scoped planning without offering a denied secret value test", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(true);
+    view.operations.push({ operation_id: "previewSecretAccess", state: "scoped" }, { operation_id: "getSecret", state: "denied" });
+    renderSecretsWithRuntime(view, "/secrets/developer");
+    await screen.findByDisplayValue("app/db/password");
+    await user.click(screen.getByRole("button", { name: "Review access plan" }));
+    expect(await screen.findByText("trstctl run --secret DB_PASSWORD=app/db/password -- ./service")).toBeInTheDocument();
+    expect(screen.queryByText("Ready to test")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run reviewed access test" })).not.toBeInTheDocument();
+    expect(apiMock.getSecret).not.toHaveBeenCalled();
+  });
+
+  it("discards a late read result after losing and regaining the secret access permission", async () => {
+    const user = userEvent.setup();
+    const tree = (state: "allowed" | "denied") => {
+      const view = secretsRuntime(true);
+      view.operations.push({ operation_id: "previewSecretAccess", state: "allowed" }, { operation_id: "getSecret", state });
+      return (
+        <CapabilityFixtureProvider view={view}>
+          <MemoryRouter initialEntries={["/secrets/developer"]}>
+            <AppQueryProvider>
+              <Secrets />
+            </AppQueryProvider>
+          </MemoryRouter>
+        </CapabilityFixtureProvider>
+      );
+    };
+    const page = render(tree("allowed"));
+    await screen.findByDisplayValue("app/db/password");
+    await user.click(screen.getByRole("button", { name: "Review access plan" }));
+    let finish!: () => void;
+    apiMock.getSecret.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ name: "app/db/password", version: 3, value: "late-test-value" });
+        }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Run reviewed access test" }));
+    expect(apiMock.getSecret).toHaveBeenCalledTimes(1);
+    page.rerender(tree("denied"));
+    expect(screen.queryByText("Ready to test")).not.toBeInTheDocument();
+    page.rerender(tree("allowed"));
+    await act(async () => {
+      finish();
+    });
+    expect(screen.queryByText(/Verified app\/db\/password/)).not.toBeInTheDocument();
+    expect(screen.queryByText("late-test-value")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ready to test")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review access plan" }));
+    expect(await screen.findByText("Ready to test")).toBeInTheDocument();
+    expect(apiMock.previewSecretAccess).toHaveBeenCalledTimes(2);
+  });
+
   it("reviews, executes, retries, and verifies the exact developer access plan without rendering the value", async () => {
     const storageSpy = vi.spyOn(Storage.prototype, "setItem");
     const user = userEvent.setup();
@@ -3407,6 +3477,7 @@ describe("secrets surface", () => {
     view.operations.push({ operation_id: "importSecrets", state: "denied" });
     renderSecretsWithRuntime(view, "/secrets/developer");
     await screen.findByRole("heading", { name: "Use secrets in apps", level: 1 });
+    expect(screen.getByRole("button", { name: "Plan access" })).toBeDisabled();
     expect(document.querySelector('input[type="file"]')).toBeNull();
     expect(apiMock.importSecrets).not.toHaveBeenCalled();
   });

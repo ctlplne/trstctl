@@ -219,6 +219,11 @@ export function Secrets() {
   const [loading, setLoading] = useState(true);
   const [storeProblem, setStoreProblem] = useState<{ status: number; message: string } | null>(null);
   const loadError = !canListStore || storeProblem !== null;
+  const readStore = useCan("secrets:read");
+  const previewOperation = useRuntimeOperationExecution("previewSecretAccess");
+  const valueOperation = useRuntimeOperationExecution("getSecret");
+  const canPlan = !loadError && readStore && previewOperation.runnable;
+  const canTestValue = canPlan && valueOperation.runnable;
   const [notice, setNotice] = useState<string | null>(null);
   const [secretSearch, setSecretSearch] = useState("");
   const [detailSecretName, setDetailSecretName] = useState<string | null>(null);
@@ -270,6 +275,7 @@ export function Secrets() {
   const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
 
   const [accessName, setAccessName] = useState("");
+  const accessAttempt = useRef<symbol | null>(null);
   const [accessEnvVar, setAccessEnvVar] = useState("DB_PASSWORD");
   const [accessResolve, setAccessResolve] = useState(false);
   const [accessReview, setAccessReview] = useState<{ requestKey: string; plan: SecretAccessPreview } | null>(null);
@@ -441,7 +447,8 @@ export function Secrets() {
     [accessEnvVar, accessName, accessResolve, selectedMeta?.name],
   );
   const accessRequestKey = JSON.stringify(accessRequest);
-  const reviewedAccess = accessReview?.requestKey === accessRequestKey ? accessReview : null;
+  const reviewedAccess = canPlan && accessReview?.requestKey === accessRequestKey ? accessReview : null;
+  const readyToTest = reviewedAccess?.plan.ready && canTestValue;
   const ownerByID = useMemo(() => new Map(owners.map((owner) => [owner.id, owner])), [owners]);
   const filteredItems = useMemo(() => {
     const needle = secretSearch.trim().toLowerCase();
@@ -870,7 +877,23 @@ export function Secrets() {
     }
   }
 
+  // If the operator or operation changes, a late reply cannot restore the
+  // previous plan or attach an old successful read to a new review.
+  useEffect(() => {
+    accessAttempt.current = null;
+    setAccessReviewBusy(false);
+    setAccessBusy(false);
+    setAccessReview(null);
+    setAccessReviewError(null);
+    setAccessReviewStale(false);
+    setAccessError(null);
+    setAccessResult(null);
+  }, [canPlan, canTestValue, previewOperation.state, valueOperation.state, user?.tenant_id, user?.subject]);
+
   function invalidateAccessReview() {
+    accessAttempt.current = null;
+    setAccessReviewBusy(false);
+    setAccessBusy(false);
     if (accessReview) setAccessReviewStale(true);
     setAccessReview(null);
     setAccessReviewError(null);
@@ -880,12 +903,17 @@ export function Secrets() {
 
   async function reviewAccess(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canPlan || accessReviewBusy || accessBusy || !accessRequest.name || !accessRequest.env_var) return;
+    const attempt = Symbol();
+    accessAttempt.current = attempt;
+    setAccessReview(null);
     setAccessReviewError(null);
     setAccessError(null);
     setAccessResult(null);
     setAccessReviewBusy(true);
     try {
       const plan = await api.previewSecretAccess(accessRequest);
+      if (accessAttempt.current !== attempt) return;
       if (
         plan.capability !== "F64" ||
         plan.operation !== "read_for_process" ||
@@ -899,24 +927,29 @@ export function Secrets() {
       setAccessReview({ requestKey: accessRequestKey, plan });
       setAccessReviewStale(false);
     } catch (err) {
+      if (accessAttempt.current !== attempt) return;
       setAccessReview(null);
       setAccessReviewError(apiProblemMessage(err, t("secrets.developer.reviewFailed")));
     } finally {
-      setAccessReviewBusy(false);
+      if (accessAttempt.current === attempt) setAccessReviewBusy(false);
     }
   }
 
   async function runAccessTest() {
+    if (!canTestValue || accessReviewBusy || accessBusy) return;
     if (!reviewedAccess?.plan.ready) {
       setAccessError(t("secrets.developer.reviewRequired"));
       return;
     }
     const plan = reviewedAccess.plan;
+    const attempt = Symbol();
+    accessAttempt.current = attempt;
     setAccessError(null);
     setAccessResult(null);
     setAccessBusy(true);
     try {
       const value = await api.getSecret(plan.name, { resolve: plan.resolve_references });
+      if (accessAttempt.current !== attempt) return;
       if (value.name !== plan.name || (plan.version != null && value.version !== plan.version)) {
         setAccessReview(null);
         setAccessReviewStale(true);
@@ -925,9 +958,10 @@ export function Secrets() {
       }
       setAccessResult({ name: value.name, version: value.version, fingerprint: plan.request_fingerprint });
     } catch (err) {
+      if (accessAttempt.current !== attempt) return;
       setAccessError(apiProblemMessage(err, t("secrets.developer.testFailed")));
     } finally {
-      setAccessBusy(false);
+      if (accessAttempt.current === attempt) setAccessBusy(false);
     }
   }
 
@@ -1297,7 +1331,7 @@ export function Secrets() {
           <>
             <Button
               type="button"
-              disabled={tab === "store" && (loadError || !canCreate)}
+              disabled={(tab === "store" && (loadError || !canCreate)) || (tab === "developer" && !canPlan)}
               onClick={() => {
                 if (tab === "store") {
                   if (createOpen) createNameRef.current?.focus();
@@ -2310,6 +2344,7 @@ export function Secrets() {
                   <span className="font-medium">{t("secrets.developer.secretName")}</span>
                   <input
                     id="developer-secret-name"
+                    disabled={!canPlan}
                     className="min-h-10 rounded-control border border-border bg-background px-3 py-2"
                     value={accessName}
                     onChange={(event) => {
@@ -2326,6 +2361,7 @@ export function Secrets() {
                   <input
                     className="min-h-10 rounded-control border border-border bg-background px-3 py-2 font-mono"
                     value={accessEnvVar}
+                    disabled={!canPlan}
                     onChange={(event) => {
                       invalidateAccessReview();
                       setAccessEnvVar(event.target.value);
@@ -2343,6 +2379,7 @@ export function Secrets() {
               <div className="flex items-start gap-2 text-sm">
                 <input
                   id="developer-secret-resolve"
+                  disabled={!canPlan}
                   type="checkbox"
                   aria-labelledby="developer-secret-resolve-label"
                   aria-describedby="developer-secret-resolve-help"
@@ -2362,11 +2399,11 @@ export function Secrets() {
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={accessReviewBusy || accessBusy || Boolean(loadError) || !accessRequest.name || !accessRequest.env_var}>
+                <Button type="submit" disabled={accessReviewBusy || accessBusy || !canPlan || !accessRequest.name || !accessRequest.env_var}>
                   {accessReviewBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                   {t("secrets.developer.reviewAction")}
                 </Button>
-                <p className="text-sm text-muted-foreground">{t("secrets.developer.reviewHelp")}</p>
+                <p className="text-sm text-muted-foreground">{canPlan ? t("secrets.developer.reviewHelp") : t("secrets.developer.planUnavailable")}</p>
               </div>
             </form>
 
@@ -2381,13 +2418,14 @@ export function Secrets() {
               <section aria-label={t("secrets.developer.reviewedPlan")} className="ui-panel grid gap-5 p-comfortable">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-title font-semibold">{t(reviewedAccess.plan.ready ? "secrets.developer.ready" : "secrets.developer.blocked")}</h3>
+                    <h3 className="text-title font-semibold">{t(readyToTest ? "secrets.developer.ready" : "secrets.developer.blocked")}</h3>
+                    {!canTestValue && <p role="status">{t("secrets.developer.testUnavailable")}</p>}
                     <p className="mt-1 text-sm text-muted-foreground">{t("secrets.developer.noEffects")}</p>
                   </div>
                   <StatusBadge
-                    value={reviewedAccess.plan.ready ? "ready" : "blocked"}
-                    label={t(reviewedAccess.plan.ready ? "secrets.developer.readyBadge" : "secrets.developer.blockedBadge")}
-                    tone={reviewedAccess.plan.ready ? "success" : "warning"}
+                    value={readyToTest ? "ready" : "blocked"}
+                    label={t(readyToTest ? "secrets.developer.readyBadge" : "secrets.developer.blockedBadge")}
+                    tone={readyToTest ? "success" : "warning"}
                   />
                 </div>
                 <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
@@ -2451,7 +2489,7 @@ export function Secrets() {
                   </div>
                 </details>
                 {accessError && <ErrorState title={t("secrets.developer.testFailed")}>{accessError}</ErrorState>}
-                {reviewedAccess.plan.ready && (
+                {readyToTest && (
                   <Button type="button" className="w-fit" onClick={() => void runAccessTest()} disabled={accessBusy}>
                     {accessBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <KeyRound className="h-4 w-4" aria-hidden="true" />}
                     {t(accessError ? "secrets.developer.retryAction" : "secrets.developer.runAction")}
@@ -2460,7 +2498,7 @@ export function Secrets() {
               </section>
             )}
 
-            {accessResult && (
+            {canTestValue && accessResult && (
               <div
                 role="status"
                 className="grid gap-1 rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-sm text-status-success"

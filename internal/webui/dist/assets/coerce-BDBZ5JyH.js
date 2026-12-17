@@ -1,0 +1,1 @@
+import{g as s,n as o}from"./schemas-Cr3Kkn_5.js";function r(r){return s(o,r)}export{r as t};

@@ -512,7 +512,11 @@ TypeScript example, recovery steps, verification steps, and a server-keyed plan
 fingerprint. It does not change a secret or make an external call. An enabled
 ABAC overlay records its read decisions in the audit stream.
 
-Only a ready, unchanged plan enables **Run reviewed access test**. That test performs
+The console checks permission to preview separately from permission to read the
+value. When either permission changes, it discards the old plan and any pending
+result. Refresh and review the plan again after access is restored.
+
+Only a ready, unchanged plan with read access enables **Run reviewed access test**. That test performs
 the real served read, checks that the returned name and version still match the
 review, and renders a value-free receipt. A denied read can be retried with the same
 review. Changed inputs or a changed secret version invalidate the plan and require a
