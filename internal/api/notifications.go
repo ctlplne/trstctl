@@ -1166,6 +1166,9 @@ func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 		}
 		row, err := a.store.RequeueNotificationOutbox(ctx, tenantID, id)
 		if err != nil {
+			if errors.Is(err, store.ErrNotificationTestChanged) {
+				return 0, nil, errStatus(http.StatusConflict, store.ErrNotificationTestChanged.Error())
+			}
 			if errors.Is(err, store.ErrNotificationAlreadyProcessing) || errors.Is(err, store.ErrNotificationNotDead) {
 				return 0, nil, errStatusFrom(http.StatusConflict, err)
 			}

@@ -13,6 +13,29 @@ type classifiedOutboxTestError struct{ class string }
 func (e classifiedOutboxTestError) Error() string             { return "attacker-controlled detail" }
 func (e classifiedOutboxTestError) SafeDeliveryClass() string { return e.class }
 
+func TestOnlyVerifiedChangedChannelTestStopsBeforeRetryBudget(t *testing.T) {
+	const mismatch = "notification_test_destination_changed"
+	cause := classifiedOutboxTestError{class: mismatch}
+	changed := DefiniteNoEffect(cause)
+	claim := claimedOutboxEntry{attempts: 1, msg: Message{Destination: "notification.test"}}
+	if !claim.terminalFailure(10, changed) {
+		t.Fatal("stale test will be retried")
+	}
+	for _, err := range []error{nil, cause, errors.New(mismatch), DefiniteNoEffect(errors.New(mismatch)), DeferDelivery(changed), DefiniteNoEffect(classifiedOutboxTestError{class: "notification_receiver_not_configured"})} {
+		if claim.terminalFailure(10, err) {
+			t.Errorf("non-terminal test error was made permanent: %T", err)
+		}
+	}
+	claim.msg.Destination = "notification.approval"
+	if claim.terminalFailure(10, changed) {
+		t.Fatal("unrelated notice lost its retry budget")
+	}
+	claim.attempts = 10
+	if !claim.terminalFailure(10, cause) || claim.terminalFailure(10, DeferDelivery(cause)) || claim.terminalFailure(10, nil) {
+		t.Fatal("existing retry and deferral behavior changed")
+	}
+}
+
 func TestPersistedDeliveryErrorAcceptsOnlyClosedSafeClasses(t *testing.T) {
 	const testTarget = "notification_test_destination_changed"
 	if persistedDeliveryError(classifiedOutboxTestError{class: testTarget}) != testTarget || persistedDeliveryError(errors.New(testTarget)) != "external_delivery_failed" {

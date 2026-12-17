@@ -137,6 +137,18 @@ func (c claimedOutboxEntry) attemptLimit(automaticLimit int) int {
 	return automaticLimit
 }
 
+// A changed destination invalidates the operator's test. Retrying it
+// could send the old command if an administrator restores that address.
+// Keep ordinary receiver failures and ambiguous effects on their usual budget.
+func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
+	if err == nil || IsDeliveryDeferred(err) {
+		return false
+	}
+	return c.attempts >= c.attemptLimit(limit) ||
+		(c.msg.Destination == "notification.test" && IsDefiniteNoEffect(err) &&
+			persistedDeliveryError(err) == "notification_test_destination_changed")
+}
+
 // CircuitState is the worker-side circuit breaker state for one tenant/destination.
 type CircuitState string
 
@@ -908,7 +920,7 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		// must neither contact the receiver nor finalize another worker's claim.
 		return deliverErr
 	}
-	if deliverErr != nil && !IsDeliveryDeferred(deliverErr) && claim.attempts >= claim.attemptLimit(o.maxAttempts) {
+	if claim.terminalFailure(o.maxAttempts, deliverErr) {
 		if terminal, ok := h.(TerminalFailureHandler); ok {
 			if err := terminal.DeliverTerminalFailure(ctx, claim.msg, deliverErr); IsDeliveryDeferred(err) {
 				// The domain knows this failure is ambiguous. Keep the durable
@@ -1258,7 +1270,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, de
 	if deliverErr != nil {
 		deferred := IsDeliveryDeferred(deliverErr)
 		status := "pending"
-		if !deferred && claim.attempts >= claim.attemptLimit(o.maxAttempts) {
+		if claim.terminalFailure(o.maxAttempts, deliverErr) {
 			status = "failed"
 		}
 		now := o.clockNow()

@@ -7,12 +7,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // Exercise real API admission, stored overrides and the outbox worker. Neither
@@ -171,6 +173,17 @@ func TestServedNotificationChannelOverride(t *testing.T) {
 		if row.LastError != "notification_test_destination_changed" || row.DeliveredAt != nil {
 			t.Errorf("changed test status=%s error=%q delivered=%v", row.Status, row.LastError, row.DeliveredAt != nil)
 		}
+		if row.Status != "dead" || row.Attempts != 1 {
+			t.Errorf("obsolete test should stop at first destination mismatch, got %s after %d attempts", row.Status, row.Attempts)
+		}
+		id := strconv.FormatInt(tenantview.MaskID(h.tenant, tenantview.OutboxID, row.ID), 10)
+		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/notifications/"+id+"/requeue", tok, "obsolete-"+id, nil)
+		if status != http.StatusConflict || !strings.Contains(string(body), "new test") {
+			t.Errorf("manual retry of obsolete test returned %d without recovery guidance", status)
+		}
+	}
+	if err := h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	count(2, "/one", "/one", "/one")
 }

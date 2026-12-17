@@ -16,6 +16,7 @@ import (
 var (
 	ErrNotificationNotDead           = errors.New("store: notification is not dead")
 	ErrNotificationAlreadyProcessing = errors.New("store: notification is already processing")
+	ErrNotificationTestChanged       = errors.New("the destination changed, review the channel and queue a new test")
 )
 
 // NotificationOutboxRecord is the tenant-visible notification inbox projection.
@@ -112,15 +113,19 @@ func (s *Store) RequeueNotificationOutbox(ctx context.Context, tenantID string, 
 	var out NotificationOutboxRecord
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var current string
+		var obsolete bool
 		if err := tx.QueryRow(ctx,
-			`SELECT status
+			`SELECT status, destination = 'notification.test' AND COALESCE(last_error,'') = 'notification_test_destination_changed'
 			   FROM outbox
 			  WHERE tenant_id = $1
 			    AND id = $2
 			    AND destination LIKE 'notification.%'
 			  FOR UPDATE`,
-			tenantID, id).Scan(&current); err != nil {
+			tenantID, id).Scan(&current, &obsolete); err != nil {
 			return err
+		}
+		if obsolete {
+			return ErrNotificationTestChanged
 		}
 		switch current {
 		case "failed":

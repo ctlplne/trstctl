@@ -1105,6 +1105,8 @@ replacement request.
    can resume the original test. A change of source, saved workspace revision,
    server address or routing key requires a new test. An older test without a
    verifiable destination also stops with `notification_test_destination_changed`.
+   The worker stops retrying at that point. The requeue API returns HTTP 409
+   for that obsolete test even if the previous address is later restored.
    Custom channels without a stable identifier require a fresh test on restart.
 
 A saved workspace setting takes priority for its channel family, including
