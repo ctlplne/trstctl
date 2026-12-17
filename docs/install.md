@@ -185,6 +185,13 @@ tar -xzf "${prefix}.tar.gz"
 ./trstctl --version
 ```
 
+The standalone CycloneDX inventory (`.cdx.json`) describes the four executables
+in the archive. In builds with release metadata, `metadata.component` names
+`trstctl`, gives the exact tag and lists the archive SHA-256. Its properties
+identify the archive, platform and Git commit. Compare those with the verified
+download. The v0.7.5 inventories use the build directory as their root and omit
+the tag. Use the verified provenance and checksums above for that release.
+
 Move the four executables together to your installation directory before starting the service. [Bare-binary first boot](getting-started.md#bare-binary-first-boot)
 
 ### Single binary (evaluation)

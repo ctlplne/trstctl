@@ -296,6 +296,7 @@ jobs:
           python3 scripts/release/standalone-bundle.py "$GITHUB_REF_NAME" "$PLATFORM" dist/standalone
           prefix="trstctl_${GITHUB_REF_NAME#v}_${PLATFORM}"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/standalone-inventory"
           tar -xzf "dist/standalone/${prefix}.tar.gz" -C "$RUNNER_TEMP/standalone-inventory"
       - name: Inventory the extracted binaries
@@ -310,9 +311,12 @@ jobs:
         working-directory: dist/standalone
         env:
           PREFIX: ${{ steps.bundle.outputs.prefix }}
+          PLATFORM: ${{ matrix.platform }}
+          BUNDLE_COMMIT: ${{ steps.bundle.outputs.commit }}
         run: |
           set -euo pipefail
-          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' "${PREFIX}.cdx.json"
+          python3 "$GITHUB_WORKSPACE/scripts/release/standalone-inventory.py" "$GITHUB_REF_NAME" "$PLATFORM" "$BUNDLE_COMMIT" "$PREFIX"
+          jq -e --arg tag "$GITHUB_REF_NAME" '.bomFormat == "CycloneDX" and (.components | length > 0) and .metadata.component.name == "trstctl" and .metadata.component.version == $tag' "${PREFIX}.cdx.json"
           shasum -a 256 "${PREFIX}.tar.gz" "${PREFIX}.cdx.json" > "${PREFIX}_SHA256SUMS"
       - name: Build and run the pinned SLSA verifier for Intel macOS
         if: matrix.platform == 'darwin_amd64'

@@ -182,6 +182,7 @@ matrix = re.search(r"(?m)^ +embedded-postgres-arch: \[([^\]]+)\]$", ci)
 assert matrix, "missing PostgreSQL scan matrix"
 scanned = {item.strip() for item in matrix.group(1).split(",")}
 assert archives == scanned, (archives, scanned)
+subprocess.run(["python3", str(repo / "scripts/release/standalone-inventory_selftest.py")], check=True)
 for platform in platforms:
     assert f"platform: {platform}" in jobs["standalone-build"], platform
     assert f"platform: {platform}" in jobs["standalone-install"], platform
