@@ -54658,7 +54658,8 @@
               "approved",
               "issued",
               "denied",
-              "expired"
+              "expired",
+              "superseded"
             ],
             "type": "string"
           }

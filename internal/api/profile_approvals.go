@@ -19,9 +19,9 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-// Profile create/edit under dual control (a profile whose spec carries
-// requires_approval) answers 202 with an approval id and parks the spec until a
-// distinct reviewer approves it. These routes are the served review surface for
+// Profile creation with per-issuance approval and every active profile edit
+// answer 202 with an approval id and park the spec until a distinct reviewer
+// approves it. These routes are the served review surface for
 // those parked requests (DP2-057): before them the orchestrator could record
 // the approval but no route reached it, so a governed profile could never be
 // created or edited through the API.
@@ -101,6 +101,8 @@ func profileEditApprovalError(err error) error {
 		return errStatus(http.StatusNotFound, "no such profile approval request")
 	case errors.Is(err, orchestrator.ErrProfileEditApprovalExpired):
 		return errStatus(http.StatusConflict, "the profile approval request expired; resubmit the profile change to open a new request")
+	case errors.Is(err, orchestrator.ErrProfileRestoreStale):
+		return errStatus(http.StatusConflict, "the active profile changed after this request; review the current version and resubmit the edit")
 	case errors.Is(err, orchestrator.ErrProfileEditSelfApproval):
 		return errStatus(http.StatusForbidden, "dual control: the requester cannot approve their own profile edit")
 	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):

@@ -24,9 +24,10 @@ made it.
 
 In **Certificate rules**, choose **Create rule**, enter the name and constraints,
 then select **Require approval**. Check the preview for `"requires_approval": true`
-before submitting. This rule requires approval for rule changes, issuance and
-operator revocation. Clearing the checkbox leaves deployment-wide requirements
-in force. Check the enrollment method before applying the rule to an unattended
+before submitting. This setting requires review of the first version, certificate
+issuance and operator revocation. Every later change to an active rule requires a
+different operator's approval even when the setting is off. Clearing the checkbox
+leaves deployment-wide requirements in force. Check the enrollment method before applying the rule to an unattended
 client. A protocol that cannot wait for approval may refuse enrollment.
 
 A submission that returns HTTP 202 is waiting for review. Keep the request ID
@@ -265,8 +266,8 @@ The server rechecks `expected_active_version` while holding the projection lock.
 another operator created a newer version after the preview, recovery returns `409`
 and creates nothing; preview again instead of rolling over the newer decision. The
 same idempotency key returns the original result and cannot create another version.
-If either the current or historical rule requires approval, recovery is parked for
-a different operator under the existing profile dual-control gate.
+Recovery of any active rule is parked for a different operator under the profile
+dual-control gate.
 
 ## What a profile rejects
 

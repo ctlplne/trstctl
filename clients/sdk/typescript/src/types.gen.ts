@@ -27957,7 +27957,7 @@ export interface components {
             spec: components["schemas"]["CertificateProfileSpec"];
             spec_sha256: string;
             /** @enum {string} */
-            state: "awaiting_approval" | "approved" | "issued" | "denied" | "expired";
+            state: "awaiting_approval" | "approved" | "issued" | "denied" | "expired" | "superseded";
         };
         ProfileList: {
             items: components["schemas"]["Profile"][];

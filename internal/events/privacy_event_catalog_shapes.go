@@ -464,9 +464,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "profile.edit_approval.refused":
 		return shape(`{"id":"","approver":"","reason":""}`), true
 	case "profile.edit_approval.requested":
-		return shape(`{"request":{"id":"","tenant_id":"","kind":"","resource":"","requester":"","required_approvals":1,"approvals":[{"approver":"","decision":"","at":""}],"state":"","credential_id":"","payload":{},"created_at":"","expires_at":""},"name":"","spec":{}}`,
+		return shape(`{"request":{"id":"","tenant_id":"","kind":"","resource":"","requester":"","required_approvals":1,"approvals":[{"approver":"","decision":"","at":""}],"state":"","credential_id":"","payload":{},"created_at":"","expires_at":""},"name":"","spec":{},"restored_from_version":1,"restore_reason":"","expected_active_version":1}`,
 			catalogPrivacyShapeOptions{
-				Optional: []string{"/request/credential_id", "/request/payload"},
+				Optional: []string{"/request/credential_id", "/request/payload", "/restored_from_version", "/restore_reason", "/expected_active_version"},
 				Open:     []string{"/request/payload", "/spec"}, Nullable: []string{"/request/payload", "/spec"},
 			}), true
 	case "protocol.cmp.enroll", "protocol.scep.enroll":

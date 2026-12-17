@@ -452,7 +452,17 @@ func (o *Orchestrator) CreateProfile(ctx context.Context, tenantID, name string,
 		return store.ProfileRecord{}, err
 	}
 	if gated {
-		req, err := o.requestProfileEditApproval(ctx, tenantID, name, spec, profileVersionOptions{})
+		// A reviewer approves a change relative to the currently active rule.
+		// Pin that base version so a second queued edit cannot later overwrite a
+		// newer reviewed rule with an obsolete proposal.
+		opts := profileVersionOptions{}
+		active, err := o.store.GetActiveProfile(ctx, tenantID, name)
+		if err == nil {
+			opts.ExpectedActiveVersion = active.Version
+		} else if !store.IsNotFound(err) {
+			return store.ProfileRecord{}, err
+		}
+		req, err := o.requestProfileEditApproval(ctx, tenantID, name, spec, opts)
 		if err != nil {
 			return store.ProfileRecord{}, err
 		}
@@ -764,18 +774,17 @@ func (o *Orchestrator) profileEditRequiresApproval(ctx context.Context, tenantID
 	if err != nil {
 		return false, err
 	}
-	active, err := o.store.GetActiveProfile(ctx, tenantID, name)
+	_, err = o.store.GetActiveProfile(ctx, tenantID, name)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return proposed, nil
 		}
 		return false, err
 	}
-	current, err := profileSpecRequiresApproval(active.Spec)
-	if err != nil {
-		return false, err
-	}
-	return current || proposed, nil
+	// Every revision of an active rule can change what will be signed. The
+	// requires_approval field controls each certificate request, not whether an
+	// administrator may alter the rule without independent review.
+	return true, nil
 }
 
 func profileSpecRequiresApproval(spec json.RawMessage) (bool, error) {
@@ -853,6 +862,24 @@ func (o *Orchestrator) independentProfileEditApprovalCount(ctx context.Context, 
 }
 
 func (o *Orchestrator) effectiveProfileEditApproval(ctx context.Context, tenantID string, parked store.ProfileEditApproval) (store.ProfileEditApproval, error) {
+	if (parked.State == string(approval.StateAwaitingApproval) || parked.State == string(approval.StateApproved)) && parked.ExpectedActiveVersion > 0 {
+		active, err := o.store.GetActiveProfile(ctx, tenantID, parked.Name)
+		if store.IsNotFound(err) {
+			// A removed active row also makes this old proposal inapplicable.
+			// Keep listing the tenant's other approval requests.
+			parked.State = "superseded"
+			return parked, nil
+		}
+		if err != nil {
+			return store.ProfileEditApproval{}, err
+		}
+		if active.Version != parked.ExpectedActiveVersion {
+			// The event-sourced request remains in history, but it is no longer a
+			// decision a reviewer can safely apply to the current policy.
+			parked.State = "superseded"
+			return parked, nil
+		}
+	}
 	if parked.State != "approved" {
 		return parked, nil
 	}
@@ -933,6 +960,8 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 	switch ProfileEditApprovalState(parked, now) {
 	case string(approval.StateIssued), string(approval.StateDenied):
 		return parked, nil
+	case "superseded":
+		return parked, ErrProfileRestoreStale
 	case string(approval.StateExpired):
 		return parked, ErrProfileEditApprovalExpired
 	}

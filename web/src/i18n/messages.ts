@@ -21282,6 +21282,14 @@ export const messages = {
     description: "Immediate effect of a governed profile approval.",
   },
   "approvals.profile.specDigest": { defaultMessage: "Proposed rule digest", description: "SHA-256 digest of the server-held proposed profile specification." },
+  "approvals.profile.baseVersion": {
+    defaultMessage: "Based on active version",
+    description: "Version that must still be active when a reviewer approves the proposed profile edit.",
+  },
+  "approvals.profile.superseded": {
+    defaultMessage: "{name}: the rule changed since this request was opened against version {version}. Review the current rule and submit a new change.",
+    description: "An obsolete profile edit in approval history must not look actionable.",
+  },
   "approvals.profile.proposedSpec": {
     defaultMessage: "Exact proposed certificate rule",
     description: "Full proposed profile specification for independent review.",

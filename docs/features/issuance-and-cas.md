@@ -948,14 +948,17 @@ issuance risks, and proof steps; it emits no event and performs no external call
 `POST /api/v1/profiles/{name}/versions/{version}/restore` rechecks that active-version
 fence under the projection lock, creates one new event-sourced active version, and
 leaves every historical row untouched. Reusing the idempotency key returns the same
-result. A newer concurrent version fails closed with `409`, and profiles governed by
-`requires_approval` retain non-requester dual control. The console exposes the same
+result. A newer concurrent version fails closed with `409`. Every restore of an
+active profile waits for a non-requester reviewer. The console exposes the same
 flow after a version diff; the CLI commands are `profiles restore-preview` and
 `profiles restore`. See the [profile-authoring guide](../guides/profile-authoring.md)
 for a complete example.
 
-A profile create or edit that falls under `requires_approval` answers **202**
-with an `approval_id` and `state: awaiting_approval` instead of a new version.
+A profile's first version waits for review when its spec has `requires_approval`.
+Every later edit of an active profile waits for review, regardless of that field:
+it controls each certificate request, not who may change the signing rule.
+Such a submission answers **202** with an `approval_id` and
+`state: awaiting_approval` instead of a new version.
 A distinct reviewer holding `profiles:write` finds the parked request with
 `GET /api/v1/profiles/approvals` (or `GET /api/v1/profiles/approvals/{id}`) and
 reviews the exact proposed `spec`, its `spec_sha256` digest, requester, expiry,
@@ -977,6 +980,10 @@ restart and is visible to every replica; it expires 24 hours after the 202
 change to open a new request.
 The digest is SHA-256 of the compact JSON `spec` bytes returned by the review
 record, so an API or CLI reviewer can verify what was displayed before deciding.
+An active edit also pins the version it was proposed against. If another
+reviewed change becomes active first, the old proposal appears as
+`superseded` in approval history. Approving it returns **409** and cannot
+replace the newer rule; review that rule and submit a new edit.
 
 ### Telling clients when to renew: ARI (F46)
 

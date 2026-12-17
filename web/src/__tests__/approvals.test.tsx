@@ -219,6 +219,34 @@ describe("dedicated approvals inbox", () => {
     expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
   });
 
+  it("moves a stale profile proposal out of the review queue with a recovery instruction", async () => {
+    apiMock.profileEditApprovals.mockResolvedValue({
+      items: [
+        {
+          id: "profile-approval-stale",
+          kind: "profile_edit",
+          resource: "profile:qa-stale",
+          profile_name: "qa-stale",
+          requester: "requester@example.test",
+          spec: { max_validity: "48h" },
+          spec_sha256: "sha256:old",
+          expected_active_version: 1,
+          required_approvals: 1,
+          approvals: [],
+          state: "superseded",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByText("Decision lifecycle and history"));
+    expect(await screen.findByText(/qa-stale: the rule changed since this request was opened against version 1/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review request" })).toBeDisabled();
+    expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
+  });
+
   it("lets a profile-only reviewer use the inbox without reading unrelated approval domains", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["profiles:read", "profiles:write"], subject: "profile-reviewer", tenant_id: "t1" });
     apiMock.profileEditApprovals.mockResolvedValue({

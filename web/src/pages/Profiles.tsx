@@ -180,7 +180,7 @@ export function Profiles() {
       <PageHeader
         titleId="profiles-heading"
         title={t("nav.item.profiles")}
-        description="Control what machines may request: key strength, allowed names and uses, certificate lifetime, and renewal method. Every change creates a new version, so an old decision stays explainable."
+        description="Control what machines may request: key strength, allowed names and uses, certificate lifetime, and renewal method. Every active rule change waits for a second operator's review and creates a new version, so an old decision stays explainable."
         technicalDetails="Exact evidence includes the versioned JSON spec, allowed algorithms and minimum strengths, extended key usages, maximum validity, enrollment protocols, DNS suffix constraints, device attestation, policy binding, author, and event history."
         actions={
           <Button type="button" onClick={() => setShowForm((s) => !s)}>

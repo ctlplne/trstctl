@@ -11123,7 +11123,7 @@ export interface ProfileEditApprovalRecord {
   restored_from_version?: number;
   spec: CertificateProfileSpec;
   spec_sha256: string;
-  state: "awaiting_approval" | "approved" | "issued" | "denied" | "expired";
+  state: "awaiting_approval" | "approved" | "issued" | "denied" | "expired" | "superseded";
 }
 
 export interface ProfileList {

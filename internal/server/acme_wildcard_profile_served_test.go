@@ -38,15 +38,18 @@ func TestServedACMEWildcardProfile(t *testing.T) {
 		}},
 	}, func(d *Deps) { d.ACMEValidators = &validators; d.DefaultProfile = "regular" })
 	admin := seedScopedToken(t, h.store, h.tenant, "profiles:read", "profiles:write")
+	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "wildcard-profile-reviewer", "profiles:read", "profiles:write")
 	save := func(name, mode, version string, enable bool) {
 		t.Helper()
 		spec := map[string]any{"allowed_protocols": []string{"acme"}, "acme_auth_mode": mode, "max_validity": "24h", "allowed_dns_suffixes": []string{zone}}
 		if enable {
 			spec["allow_wildcards"] = true
 		}
-		code, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin, "profile-"+name+"-"+version, map[string]any{"name": name, "spec": spec})
-		if code != http.StatusCreated {
-			t.Fatalf("save %s version %s: HTTP %d", name, version, code)
+		code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin, "profile-"+name+"-"+version, map[string]any{"name": name, "spec": spec})
+		if (version == "2" || version == "3") && code == http.StatusAccepted {
+			approveServedProfileChange(t, h, reviewer, body)
+		} else if code != http.StatusCreated {
+			t.Fatalf("save %s version %s: HTTP %d: %s", name, version, code, body)
 		}
 	}
 	save("employees", "trust_authenticated", "1", false)

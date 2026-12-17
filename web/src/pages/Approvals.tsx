@@ -619,7 +619,10 @@ export function Approvals() {
                 .filter((request) => request.state !== "awaiting_approval")
                 .map((request) => (
                   <p key={request.id} className="rounded-control border border-border p-3 text-sm">
-                    {request.profile_name} · {request.state} · {request.id}
+                    {request.state === "superseded"
+                      ? t("approvals.profile.superseded", { name: request.profile_name, version: request.expected_active_version ?? 0 })
+                      : `${request.profile_name} · ${request.state}`}{" "}
+                    · {request.id}
                   </p>
                 ))}
             </section>
@@ -856,6 +859,9 @@ export function Approvals() {
               <ReviewFact label={t("approvals.design.expires")} value={formatDate(selectedProfile.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedProfile.id} mono />
               <ReviewFact label={t("approvals.profile.specDigest")} value={selectedProfile.spec_sha256} mono className="sm:col-span-2" />
+              {selectedProfile.expected_active_version ? (
+                <ReviewFact label={t("approvals.profile.baseVersion")} value={`v${selectedProfile.expected_active_version}`} />
+              ) : null}
               {selectedProfile.restored_from_version ? (
                 <ReviewFact label={t("approvals.profile.restoreVersion")} value={String(selectedProfile.restored_from_version)} />
               ) : null}
