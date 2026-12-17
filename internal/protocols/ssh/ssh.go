@@ -602,6 +602,14 @@ const (
 // an adopted list revoked under one named CA follows in that CA's own section. Serials are written as an explicit serial list and key IDs as
 // a key-id list; both sub-sections are omitted when empty.
 func (k *KRL) DistributeKRL(krlVersion uint64) []byte {
+	// Keep timestamp-free encodings stable for reset signatures and hashes.
+	return k.DistributeKRLAt(krlVersion, time.Time{})
+}
+
+// DistributeKRLAt writes the generation time of a particular published version.
+// A missing time means unspecified. Reading the same version must never change
+// the file or its digest, even if another replica handles the download.
+func (k *KRL) DistributeKRLAt(krlVersion uint64, generatedAt time.Time) []byte {
 	k.mu.Lock()
 	serials := make([]uint64, 0, len(k.serials))
 	for s := range k.serials {
@@ -660,7 +668,11 @@ func (k *KRL) DistributeKRL(krlVersion uint64) []byte {
 	out.WriteString(krlMagic)
 	sshWriteUint32(&out, krlFormatVersion)
 	sshWriteUint64(&out, krlVersion)
-	sshWriteUint64(&out, 0)                         // generated_date (0 = unspecified)
+	var generatedDate uint64
+	if seconds := generatedAt.Unix(); seconds > 0 {
+		generatedDate = uint64(seconds)
+	}
+	sshWriteUint64(&out, generatedDate)
 	sshWriteUint64(&out, 0)                         // flags
 	sshWriteString(&out, nil)                       // reserved
 	sshWriteString(&out, []byte("trstctl SSH KRL")) // comment

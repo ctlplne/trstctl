@@ -75,6 +75,18 @@ that list. An empty list disables host issuance. OpenSSH pattern syntax such as
 in the configured list. Approve the exact DNS names or IP addresses that this
 CA is allowed to certify before using either the product or raw host route.
 
+New SSH user certificates allow a terminal (`permit-pty`) by default. Direct PAM
+sessions also grant only a terminal. For a direct user certificate, request
+`permit-agent-forwarding`, `permit-port-forwarding`, `permit-X11-forwarding` or
+`permit-user-rc` individually when needed. In **Extra user permissions**, enter
+one name per line. In the API, set an empty value for each requested extension,
+for example `"extensions": {"permit-port-forwarding": ""}`. Check the effective
+permissions, source addresses and forced command before signing. The host can
+further restrict access. Run `ssh-keygen -Lf user-cert.pub` to inspect the
+signed permissions. Previously issued certificates retain their original grants
+until expiry or enforced revocation. For a narrower grant, issue a replacement
+and distribute the revocation for the old certificate to the relying hosts.
+
 The direct user-certificate path allowlists only `source-address` and `force-command`
 critical options plus known OpenSSH session extensions. Host certificates reject all
 critical options and extensions. Both paths accept one public key and never accept or
@@ -87,6 +99,19 @@ empty revocation list. Before answering `GET /ssh/krl`, each replica catches up 
 event log (at most once every two seconds), so a revocation recorded on any replica is
 listed within about two seconds. If it cannot catch up, it answers 503 and the host keeps
 its last KRL.
+
+Use `ssh-keygen -Qlf trstctl.krl` to inspect the list version and generation time.
+The time comes from the event that published that version. A later download or
+restart preserves the same bytes. Version zero is the empty bootstrap list and
+has no publication time. OpenSSH may display the Unix epoch for that empty list.
+
+When upgrading from an undated list, the first SSH startup records
+`ssh.krl.timestamps.enabled` once per tenant. An existing nonzero list advances
+one version with the same denials and a publication time. An agent can then
+install the new file without accepting a different file at the same version.
+Upgrade the replicas serving a tenant together. An older replica cannot replay
+the new publication event. Keep the latest installed list during the upgrade
+and confirm the version and digest on each host before declaring it current.
 
 ### SSH deployment & trust configuration (F44)
 

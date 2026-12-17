@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,12 +13,13 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
+	"trstctl.com/trstctl/internal/agent/sshkrl"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/policy"
 	sshca "trstctl.com/trstctl/internal/protocols/ssh"
 )
@@ -122,6 +124,93 @@ func tenantEvents(t *testing.T, log *events.Log, eventType string) []events.Even
 	return out
 }
 
+func TestSSHKRLTimestampConcurrentActivationAndReplay(t *testing.T) {
+	ctx := t.Context()
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	replicas := make([]*sshProtocol, 2)
+	for i := range replicas {
+		replicas[i] = &sshProtocol{krl: sshca.NewKRL(), tenantID: servedTestTenant}
+		if err := replicas[i].restoreRevocations(ctx, log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, len(replicas))
+	for _, p := range replicas {
+		go func() { done <- p.enableKRLTimestamps(ctx) }()
+	}
+	for range replicas {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if len(tenantEvents(t, log, eventSSHKRLTimestampEnabled)) != 1 {
+		t.Fatal("activation must be idempotent across racing replicas")
+	}
+	bootstrap := sshca.NewKRL().DistributeKRL(0)
+	for _, p := range replicas {
+		if !bytes.Equal(p.KRLBytes(), bootstrap) {
+			t.Fatal("timestamp activation changed the empty bootstrap list")
+		}
+	}
+	when := time.Unix(1720123456, 512345678)
+	for _, ev := range []events.Event{
+		{Type: eventSSHCertRevoked, Time: when, TenantID: servedTestTenant, Data: []byte(`{"serial":77}`)},
+		{Type: eventSSHCertRevoked, Time: when.Add(time.Hour), TenantID: "other", Data: []byte(`{"serial":99}`)},
+	} {
+		if _, err := log.Append(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := sshca.NewKRL()
+	want.RevokeSerial(77)
+	for _, p := range replicas {
+		if err := p.syncRevocations(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(p.KRLBytes(), want.DistributeKRLAt(1, when)) {
+			t.Fatal("the exact tenant event must determine both bytes and generation time")
+		}
+	}
+}
+
+// A host rejects a different KRL with the same nonempty version. Re-publish
+// the legacy denials once on upgrade, then keep this version byte-stable.
+func TestServedSSHKRLTimestampUpgradeRetainsTheInstalledDenials(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	if _, err := h.log.Append(t.Context(), events.Event{
+		Type: eventSSHCertRevoked, TenantID: h.tenant, Data: []byte(`{"serial":4242,"reason":"retired"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := sshca.NewKRL()
+	legacy.RevokeSerial(4242)
+	installed := legacy.DistributeKRL(1)
+	host := relyingHost(t, installed)
+	first := buildServedSSHReplica(t, h)
+	upgraded := sshKRL(t, first)
+	if version, err := sshkrl.Version(upgraded); err != nil || version != 2 {
+		t.Fatalf("republished version = %d, want 2: %v", version, err)
+	}
+	markers := tenantEvents(t, h.log, "ssh.krl.timestamps.enabled")
+	if len(markers) != 1 || int64(binary.BigEndian.Uint64(upgraded[20:28])) != markers[0].Time.Unix() {
+		t.Fatal("the upgrade must carry the single durable publication time")
+	}
+	if _, err := sshkrl.Apply(t.Context(), host, upgraded, crypto.SHA256Hex(upgraded)); err != nil {
+		t.Fatalf("the host refused the timestamp upgrade: %v", err)
+	}
+	if !bytes.Equal(upgraded[28:], installed[28:]) {
+		t.Fatal("the upgrade changed the revocation set or list flags")
+	}
+	second := buildServedSSHReplica(t, h)
+	if !bytes.Equal(upgraded, sshKRL(t, second)) || len(tenantEvents(t, h.log, "ssh.krl.timestamps.enabled")) != 1 {
+		t.Fatal("restart changed the KRL or published a second upgrade")
+	}
+}
+
 // F258, RV-08a: a raw revocation is recorded (key ID trimmed) and survives restart.
 func TestServedRawSSHRevokeSurvivesRestart(t *testing.T) {
 	h := newOperatingServedHarness(t, sshServedProtocols())
@@ -139,7 +228,15 @@ func TestServedRawSSHRevokeSurvivesRestart(t *testing.T) {
 	if !recorded {
 		t.Fatal("raw /ssh/revoke wrote no ssh.cert.revoked event with the trimmed key ID; a restart forgets the revocation")
 	}
+	revoked := tenantEvents(t, h.log, eventSSHCertRevoked)
+	beforeRestart := sshKRL(t, h.ts)
+	if len(revoked) != 1 || len(beforeRestart) < 28 || int64(binary.BigEndian.Uint64(beforeRestart[20:28])) != revoked[0].Time.Unix() {
+		t.Fatal("KRL generation time must match the immutable revocation time")
+	}
 	restarted := buildServedSSHReplica(t, h)
+	if !bytes.Equal(beforeRestart, sshKRL(t, restarted)) {
+		t.Fatal("the generation date or contents changed across restart")
+	}
 	if !bytes.Contains(sshKRL(t, restarted), []byte("lost-laptop")) {
 		t.Fatal("restarted control plane serves a KRL without the raw /ssh/revoke revocation")
 	}

@@ -339,12 +339,7 @@ func (s *Server) normalizeSSHCertificate(tenantID string, req api.SSHCertificate
 	}
 	defaultExtensions := map[string]string{}
 	if typ == "user" {
-		defaultExtensions = map[string]string{
-			"permit-agent-forwarding": "",
-			"permit-port-forwarding":  "",
-			"permit-pty":              "",
-			"permit-user-rc":          "",
-		}
+		defaultExtensions = sshTerminalPermissions()
 	}
 	extensions, err := normalizeSSHOptionMap(typ, "extension", req.Extensions, map[string]bool{
 		"permit-agent-forwarding": true,
@@ -381,6 +376,12 @@ func (s *Server) normalizeSSHCertificate(tenantID string, req api.SSHCertificate
 		authorityFingerprint: authorityInfo.FingerprintSHA256,
 		criticalOptions:      critical, extensions: defaultExtensions,
 	}, sp, nil
+}
+
+// sshTerminalPermissions gives an interactive session a terminal. Each request
+// gets its own map so explicit direct grants cannot leak into other sessions.
+func sshTerminalPermissions() map[string]string {
+	return map[string]string{"permit-pty": ""}
 }
 
 func normalizeSSHOptionMap(certificateType, kind string, input map[string]string, allowed map[string]bool) (map[string]string, error) {
@@ -659,12 +660,10 @@ func (s *Server) IssueAttestedSSHUserCert(ctx context.Context, tenantID, idempot
 		AllowedPrincipals:      plan.sp.userPrincipals,
 		AllowedPrincipalClaims: plan.sp.attestedPrincipalClaims,
 		Profile: sshca.Profile{
-			Name:           "served-ssh-attested",
-			MaxTTL:         time.Hour,
-			AllowUserCerts: true,
-			DefaultExtensions: map[string]string{
-				"permit-pty": "",
-			},
+			Name:              "served-ssh-attested",
+			MaxTTL:            time.Hour,
+			AllowUserCerts:    true,
+			DefaultExtensions: sshTerminalPermissions(),
 		},
 		TTL:   plan.effectiveTTL,
 		Audit: attestedIssuanceAuditor(s.eventLogForSSHWorkflow()),

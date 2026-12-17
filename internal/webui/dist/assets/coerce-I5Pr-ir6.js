@@ -1,0 +1,1 @@
+import{g as s,n}from"./schemas-DS7CD6v9.js";function r(r){return s(n,r)}export{r as t};

@@ -216,6 +216,7 @@ func TestServedPAMJITBrokersPostgresAndSSHWithAuditAndExpiry(t *testing.T) {
 	// Exercise the positive path before replay and database assertions consume
 	// the lease. Native sshd startup and a first handshake can be slow under
 	// race/coverage on a loaded host; expiry is asserted below at ValidBefore.
+	checkSSHUserPermissions(t, ssh.SSH.Certificate, map[string]string{"permit-pty": ""})
 	assertPAMSSHAccess(t, sshd, keyPath, ssh.SSH.Certificate, true)
 	issuedBeforeReplay := pamEventCount(t, h, "ssh.cert.issued")
 	cacheReplay := servedPAMOpen(t, h, admin, "pam-01-ssh", sshRequest)

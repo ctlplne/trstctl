@@ -19625,8 +19625,18 @@ export const messages = {
   },
   "sshTrust.certificate.extensions": { defaultMessage: "Extra user permissions", description: "SSH user extensions field." },
   "sshTrust.certificate.extensionsHelp": {
-    defaultMessage: "Optional allowed OpenSSH extension names, one per line. Interactive defaults are applied by policy.",
+    defaultMessage:
+      "Leave blank to allow only a terminal (permit-pty). To grant more, enter one name per line. Options include permit-port-forwarding, permit-agent-forwarding, permit-X11-forwarding and permit-user-rc.",
     description: "SSH user extensions help.",
+  },
+  "sshTrust.certificate.permissions": { defaultMessage: "Permissions in the certificate", description: "OpenSSH permissions applied to the user certificate." },
+  "sshTrust.certificate.noRestriction": {
+    defaultMessage: "No restriction in this certificate",
+    description: "The SSH certificate does not enforce this restriction.",
+  },
+  "sshTrust.certificate.typeMismatch": {
+    defaultMessage: "The reviewed certificate type does not match your request. Review the plan again before issuing.",
+    description: "Refuse an SSH review for the wrong certificate type.",
   },
   "sshTrust.certificate.privateKeyBoundary": {
     defaultMessage: "Your private key stays where it was created. This form accepts only the matching public key.",

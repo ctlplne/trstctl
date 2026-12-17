@@ -32,6 +32,26 @@ func readSSHString(b []byte) (body, rest []byte, ok bool) {
 	return b[4 : 4+n], b[4+n:], true
 }
 
+func TestDistributeKRLAtChangesOnlyTheOpenSSHGenerationField(t *testing.T) {
+	k := NewKRL()
+	k.RevokeSerial(42)
+	k.RevokeKeyID("test-host")
+	canonical := k.DistributeKRL(7)
+	when := time.Unix(1720123456, 812345678)
+	dated := k.DistributeKRLAt(7, when)
+	if len(dated) < 28 || binary.BigEndian.Uint64(dated[20:28]) != 1720123456 ||
+		!bytes.Equal(dated[:20], canonical[:20]) || !bytes.Equal(dated[28:], canonical[28:]) {
+		t.Fatal("the publication must change only generated_date, in Unix seconds")
+	}
+	if !bytes.Equal(dated, k.DistributeKRLAt(7, when.UTC())) {
+		t.Fatal("timezone changed a published list")
+	}
+	if !bytes.Equal(canonical, k.DistributeKRLAt(7, time.Unix(-1, 0))) ||
+		!bytes.Equal(canonical, k.DistributeKRL(7)) || binary.BigEndian.Uint64(canonical[20:28]) != 0 {
+		t.Fatal("an undated list must keep the canonical encoding used by signed resets")
+	}
+}
+
 // TestDistributeKRLBinaryStructure is the INTEROP-009 structural acceptance: the KRL
 // must be the OpenSSH binary KRL format (magic + framed sections), not the old JSON
 // snapshot. It decodes the header and the certificates section and confirms the

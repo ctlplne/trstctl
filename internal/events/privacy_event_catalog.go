@@ -612,6 +612,7 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 			catalogPrivacyRule("/run_id", opaque), catalogPrivacyRule("/identity_id", opaque),
 			catalogPrivacyRule("/reason", clear), catalogPrivacyRule("/status", opaque),
 			catalogPrivacyRule("/recorded_at", opaque)),
+		entry("ssh.krl.timestamps.enabled", catalogPrivacyRule("/format", opaque)),
 		entry("ssh.krl.adopted",
 			catalogPrivacyRule("/adoption_id", opaque), catalogPrivacyRule("/predecessor_version", opaque),
 			catalogPrivacyRule("/part", opaque), catalogPrivacyRule("/parts", opaque),

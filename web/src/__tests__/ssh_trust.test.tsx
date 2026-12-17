@@ -563,6 +563,29 @@ describe("SSH trust served workflow surface", () => {
     expect(screen.queryByText("1 hours")).not.toBeInTheDocument();
   });
 
+  it("keeps a pending user review labelled as a user and refuses a mismatched host preview", async () => {
+    let finish!: (value: unknown) => void;
+    const hostPreview = { certificate_type: "host", ready: true, effect_free: true };
+    apiMock.previewSSHCertificate.mockResolvedValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderSSHTrust();
+    const chooser = (await screen.findByRole("heading", { name: "Choose what you want to do" })).closest("section") as HTMLElement;
+    await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
+    await user.selectOptions(screen.getByLabelText("Certificate type"), "user");
+    await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAAUSER ops");
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    expect(screen.getByRole("button", { name: "Issue SSH user certificate" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Issue SSH host certificate" })).not.toBeInTheDocument();
+    finish(hostPreview);
+    expect(await screen.findByText(/certificate type does not match/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Issue SSH user certificate" })).toBeDisabled();
+    expect(apiMock.issueSSHCertificate).not.toHaveBeenCalled();
+  });
+
   it("reveals user-only restrictions and sends them in the exact preview", async () => {
     apiMock.previewSSHCertificate.mockResolvedValueOnce({
       ready: true,
@@ -578,7 +601,7 @@ describe("SSH trust served workflow surface", () => {
       public_key_fingerprint: "SHA256:subject",
       authority_fingerprint: "SHA256:authority",
       critical_options: { "source-address": "10.0.0.0/24", "force-command": "/usr/local/bin/deploy" },
-      extensions: { "permit-X11-forwarding": "" },
+      extensions: { "permit-X11-forwarding": "", "permit-pty": "" },
       preview_writes: [],
       preview_external_effects: [],
       preview_signer_calls: [],
@@ -609,6 +632,11 @@ describe("SSH trust served workflow surface", () => {
         }),
       ),
     );
+    expect(await screen.findByText("permit-X11-forwarding")).toBeVisible();
+    expect(screen.getByText("permit-pty")).toBeVisible();
+    expect(screen.getByText("10.0.0.0/24")).toBeVisible();
+    expect(screen.getByText("/usr/local/bin/deploy")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Issue SSH user certificate" })).toBeEnabled();
   });
 
   it("explains when the SSH workflow is not enabled", async () => {

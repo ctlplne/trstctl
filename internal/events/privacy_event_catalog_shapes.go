@@ -560,6 +560,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "ssh.host.retired":
 		return shape(`{"id":"","tenant_id":"","host":"","source_id":"","run_id":"","identity_id":"","reason":"","status":"","recorded_at":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/source_id", "/run_id", "/identity_id", "/reason"}}), true
+	case "ssh.krl.timestamps.enabled":
+		return shape(`{"format":""}`), true
 	case "ssh.krl.adopted":
 		// One part of a predecessor KRL adopted by a replacement control plane
 		// (A110); each list is present only when that part carries entries.

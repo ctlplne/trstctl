@@ -88,10 +88,15 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
   async function preview() {
     if (!previewAction.runnable) return;
     setStep(1);
+    setReviewed(null);
     setPreviewing(true);
     setError(null);
     try {
       const value = await api.previewSSHCertificate(request);
+      if (value.certificate_type !== request.certificate_type) {
+        setError(t("sshTrust.certificate.typeMismatch"));
+        return;
+      }
       setReviewed({ key: requestKey, value });
     } catch (cause) {
       setReviewed(null);
@@ -249,7 +254,7 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
               <Button type="button" disabled={!exactPlan?.ready || !exactPlan.effect_free || issuing || !issueAction.runnable} onClick={() => void issue()}>
                 {issuing
                   ? t("sshTrust.certificate.issuing")
-                  : t(exactPlan?.certificate_type === "user" ? "sshTrust.certificate.issueUser" : "sshTrust.certificate.issueHost")}
+                  : t(certificateType === "user" ? "sshTrust.certificate.issueUser" : "sshTrust.certificate.issueHost")}
               </Button>
             </div>
           </div>
@@ -272,6 +277,7 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
               <Fact label={t("sshTrust.certificate.resultExpiry")} value={issued.valid_before} />
               <Fact label={t("sshTrust.certificate.resultKRL")} value={String(issued.krl_version)} />
             </dl>
+            {issued.certificate_type === "user" ? <SSHUserPermissions plan={issued} /> : null}
             <p className="border-s-2 border-status-warning ps-3 text-sm text-muted-foreground">{t("sshTrust.certificate.deliveryBoundary")}</p>
             <details className="text-sm" onToggle={(event) => setCertificateOpen(event.currentTarget.open)}>
               <summary className="cursor-pointer font-medium text-foreground">{t("sshTrust.certificate.showCertificate")}</summary>
@@ -288,6 +294,29 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
         ) : null}
       </StepShell>
     </section>
+  );
+}
+
+function SSHUserPermissions({ plan }: { plan: SSHCertificatePreview | SSHCertificate }) {
+  const { t } = useTranslation();
+  const source = plan.critical_options?.["source-address"];
+  const command = plan.critical_options?.["force-command"];
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <PlanList title={t("sshTrust.certificate.permissions")} items={Object.keys(plan.extensions ?? {}).sort()} empty={t("sshTrust.certificate.none")} />
+      <dl className="grid gap-3">
+        <Fact
+          label={t("sshTrust.certificate.sourceAddresses")}
+          value={typeof source === "string" ? source : t("sshTrust.certificate.noRestriction")}
+          mono={typeof source === "string"}
+        />
+        <Fact
+          label={t("sshTrust.certificate.forceCommand")}
+          value={typeof command === "string" ? command : t("sshTrust.certificate.noRestriction")}
+          mono={typeof command === "string"}
+        />
+      </dl>
+    </div>
   );
 }
 
@@ -308,6 +337,7 @@ function SSHCertificatePlan({ plan }: { plan: SSHCertificatePreview }) {
         <Fact label={t("sshTrust.certificate.resultPrincipals")} value={plan.principals.join(", ")} />
         <Fact label={t("sshTrust.certificate.resultTTL")} value={durationLabel(t, plan.effective_ttl_seconds)} />
       </dl>
+      {plan.certificate_type === "user" ? <SSHUserPermissions plan={plan} /> : null}
       {plan.ttl_defaulted ? <p className="border-s-2 border-status-warning ps-3 text-sm">{t("sshTrust.certificate.ttlDefaulted")}</p> : null}
       {plan.ttl_clamped ? (
         <p className="border-s-2 border-status-warning ps-3 text-sm">

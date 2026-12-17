@@ -1118,6 +1118,9 @@ func (s *Server) buildSSHCA(ctx context.Context, tenantID string, pool *bulkhead
 	if err := protocol.restoreRevocations(ctx, s.log); err != nil {
 		return nil, err
 	}
+	if err := protocol.enableKRLTimestamps(ctx); err != nil {
+		return nil, err
+	}
 	return protocol, nil
 }
 

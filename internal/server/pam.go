@@ -1782,15 +1782,10 @@ func (s *pamService) openSSH(ctx context.Context, tenantID, idempotencyKey, requ
 		})
 	}
 	issued, err := s.sshCA.IssueUserCert(ctx, sshca.Profile{
-		Name:           "pam-jit",
-		MaxTTL:         s.maxTTL,
-		AllowUserCerts: true,
-		DefaultExtensions: map[string]string{
-			"permit-pty":              "",
-			"permit-user-rc":          "",
-			"permit-port-forwarding":  "",
-			"permit-agent-forwarding": "",
-		},
+		Name:              "pam-jit",
+		MaxTTL:            s.maxTTL,
+		AllowUserCerts:    true,
+		DefaultExtensions: sshTerminalPermissions(),
 	}, sshca.IssueRequest{
 		SubjectPublicKey: req.SSHPublicKey,
 		KeyID:            keyID,

@@ -254,6 +254,7 @@ func TestServedPAMEarlyRevokeSSHThroughKRL(t *testing.T) {
 	if issued.SSH == nil {
 		t.Fatal("PAM SSH certificate was not issued")
 	}
+	checkSSHUserPermissions(t, issued.SSH.Certificate, map[string]string{"permit-pty": ""})
 	assertPAMSSHAccess(t, sshd, keyPath, issued.SSH.Certificate, true)
 	path := "/api/v1/access/sessions/" + issued.ID + "/revoke"
 	code, body := secretsReqKey(t, h, http.MethodPost, path, requester, "revoke-ssh-once", map[string]any{"reason": "incident containment"})
