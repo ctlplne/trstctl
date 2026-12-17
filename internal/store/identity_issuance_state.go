@@ -24,6 +24,9 @@ const (
 type IdentityIssuanceState struct {
 	Status      string
 	FailureCode string
+	// Unkeyed distinguishes a historical lifecycle edge with no matching
+	// request key from an accepted operation whose outcome is still unknown.
+	Unkeyed bool
 }
 
 // signingAttemptCode describes the last worker observation, independently
@@ -126,7 +129,7 @@ func issuanceStatesTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []str
 func issuanceStatesBoundTx(ctx context.Context, tx pgx.Tx, tenantID string, ids []string, states map[string]IdentityIssuanceState, expected map[string]string) error {
 	if expected == nil {
 		for _, id := range ids {
-			states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
+			states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed, Unkeyed: true}
 		}
 	}
 	// An agent handoff completes the CA command before the host creates its
@@ -166,8 +169,10 @@ func issuanceStatesBoundTx(ctx context.Context, tx pgx.Tx, tenantID string, ids 
 			if expected[id] != key {
 				continue
 			}
-			states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
 		}
+		// The transition has a key even when the outbox row was pruned or
+		// its response is missing. Never substitute another delivered leaf.
+		states[id] = IdentityIssuanceState{Status: IdentityIssuanceUnconfirmed}
 		if seen[id] {
 			ambiguous[id] = true
 			continue

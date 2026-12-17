@@ -279,7 +279,13 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	}
 	// Never describe an accepted command as a fulfilled signature. The
 	// state machine still uses the raw edge for event and effect selection.
-	if identity.NeedsIssuanceEvidence() && signing.Status != "issued" {
+	if identity.NeedsIssuanceEvidence() && signing.Unkeyed {
+		plan.Prerequisites[0] = "This identity has no original signing request key. Review the certificate records at lifecycle version " + strconv.FormatUint(version, 10) + "."
+		plan.ExecutionWrites[1] = "Record the identity transition to " + req.To + " without asserting that a certificate was signed."
+		if to != orchestrator.StateRevoked {
+			plan.Warnings = append(plan.Warnings, "The original signature cannot be verified from this lifecycle record. Check the exact certificate with its issuing CA.")
+		}
+	} else if identity.NeedsIssuanceEvidence() && signing.Status != "issued" {
 		plan.Prerequisites[0] = "The accepted signing request is still at lifecycle version " + strconv.FormatUint(version, 10) + "."
 		plan.ExecutionWrites[1] = "Record the identity transition to " + req.To + " without asserting that a certificate was signed."
 		plan.Warnings = append(plan.Warnings, "The original signing request was accepted, but trstctl has no confirmed certificate for it. Check the original result with the selected issuer.")
@@ -356,6 +362,10 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		certs, err := a.store.IdentityRevocationCertificates(ctx, tenantID, id, 101)
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err
+		}
+		if signing.Unkeyed && len(certs) == 0 {
+			plan.Warnings = append(plan.Warnings, "There is no linked certificate to revoke. Check the issuing CA for any outstanding certificate before relying on local revocation.")
+			plan.VerificationSteps = append(plan.VerificationSteps, "Check the issuing CA for the exact serial and confirm clients reject it after revocation.")
 		}
 		if len(certs) > 100 {
 			plan.refuse(
