@@ -109,7 +109,7 @@ export function SecretDeliveriesPanel({ name, version }: { name: string; version
     );
   }
   return (
-    <section className="grid gap-2 text-sm" aria-labelledby="secret-delivery-heading">
+    <section className="my-4 grid gap-2 text-sm" aria-labelledby="secret-delivery-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id="secret-delivery-heading" className="font-semibold">
           {t("secrets.delivery.title")}

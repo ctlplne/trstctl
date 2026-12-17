@@ -23,26 +23,18 @@ import {
   ApiError,
   api,
   type APIToken,
-  type CloudSecretManagerIntegration,
   type EphemeralCredential,
-  type KubernetesSecretOperator,
   type MachineAuthMethod,
   type MachineSession as MachineSessionRecord,
-  type Owner,
   type SecretApprovalAction,
   type SecretAccessPreview,
   type SecretMeta,
   type SecretStoreCreatePreview,
-  type SecretRepositoryScanPosture,
   type SecretRotation,
   type SecretRotationPreview,
   type SecretRotationRequest,
   type SecretRotationSchedule,
   type SecretRotationScheduleRun,
-  type SecretSyncTargetCatalog,
-  type SecretWorkloadInjection,
-  type ThirdPartySecretScanPosture,
-  type UnvaultedSecretPosture,
   type SecretValue,
 } from "@/lib/api";
 import {
@@ -65,7 +57,9 @@ import {
 } from "./secrets/SecretsPageParts";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { newIdempotencyKey } from "@/lib/apiTransport";
-import { useCapabilities, useCapabilityExecution } from "@/lib/capabilities";
+import { useCapabilities, useCapabilityExecution, useRuntimeOperationExecution } from "@/lib/capabilities";
+import { invalidateAppQueryKeys } from "@/lib/query";
+import { useSecretPosture } from "./secrets/useSecretPosture";
 import { SecretSyncWorkloadIdentityPanel } from "./secrets/SecretSyncWorkloadIdentityPanel";
 import { SecretDeliveriesPanel } from "./secrets/SecretDeliveriesPanel";
 import { PKISecretWorkflow } from "./secrets/PKISecretWorkflow";
@@ -198,6 +192,12 @@ export function Secrets() {
   const { error: capabilityError, refetch: refreshCapabilities } = useCapabilities();
   const nativeStoreList = useCapabilityExecution("F63", "listSecrets");
   const canListStore = nativeStoreList.runnable && !capabilityError;
+  const writeStore = useCan("secrets:write");
+  const createAccess = useRuntimeOperationExecution("createSecret");
+  const previewAccess = useRuntimeOperationExecution("previewSecretCreate");
+  const importAccess = useRuntimeOperationExecution("importSecrets");
+  const canCreate = writeStore && createAccess.runnable && previewAccess.runnable && !capabilityError;
+  const canImport = writeStore && importAccess.runnable && !capabilityError;
   const loadGeneration = useRef<symbol | null>(null);
   const rotationScheduleList = useCapabilityExecution("F37", "listSecretRotationSchedules");
   const machineAuthMethodList = useCapabilityExecution("F58", "listMachineAuthMethods");
@@ -229,8 +229,6 @@ export function Secrets() {
   const [createOwnerID, setCreateOwnerID] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const createNameRef = useRef<HTMLInputElement>(null);
-  const [owners, setOwners] = useState<Owner[]>([]);
-  const [ownersAvailable, setOwnersAvailable] = useState<boolean | null>(null);
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createPreview, setCreatePreview] = useState<SecretStoreCreatePreview | null>(null);
@@ -308,14 +306,8 @@ export function Secrets() {
   const [sharingTask, setSharingTask] = useState<"share" | "machine" | null>(null);
   const [engineTask, setEngineTask] = useState<"dynamic" | "honeytokens" | "transit" | "pki" | null>(null);
 
-  const [repoScanPosture, setRepoScanPosture] = useState<SecretRepositoryScanPosture | null>(null);
-  const [thirdPartyPosture, setThirdPartyPosture] = useState<ThirdPartySecretScanPosture | null>(null);
-
-  const [cloudManagers, setCloudManagers] = useState<CloudSecretManagerIntegration | null>(null);
-  const [syncCatalog, setSyncCatalog] = useState<SecretSyncTargetCatalog | null>(null);
-  const [operatorPosture, setOperatorPosture] = useState<KubernetesSecretOperator | null>(null);
-  const [workloadInjection, setWorkloadInjection] = useState<SecretWorkloadInjection | null>(null);
-  const [unvaultedPosture, setUnvaultedPosture] = useState<UnvaultedSecretPosture | null>(null);
+  const { owners, ownersAvailable, repoScanPosture, thirdPartyPosture, cloudManagers, operatorPosture, workloadInjection, unvaultedPosture, syncCatalog } =
+    useSecretPosture();
 
   const [rotationRunKey, setRotationRunKey] = useState("");
   const [rotationRunOldRef, setRotationRunOldRef] = useState("");
@@ -390,43 +382,7 @@ export function Secrets() {
     }
     setLoading(true);
     try {
-      const posturePromise =
-        typeof api.secretRepositoryScanning === "function"
-          ? api.secretRepositoryScanning().catch(() => null)
-          : Promise.resolve<SecretRepositoryScanPosture | null>(null);
-      const thirdPartyPosturePromise =
-        typeof api.thirdPartySecretScanning === "function"
-          ? api.thirdPartySecretScanning().catch(() => null)
-          : Promise.resolve<ThirdPartySecretScanPosture | null>(null);
-      const syncCatalogPromise =
-        typeof api.secretSyncTargets === "function" ? api.secretSyncTargets().catch(() => null) : Promise.resolve<SecretSyncTargetCatalog | null>(null);
-      const cloudManagersPromise =
-        typeof api.cloudSecretManagers === "function"
-          ? api.cloudSecretManagers().catch(() => null)
-          : Promise.resolve<CloudSecretManagerIntegration | null>(null);
-      const operatorPosturePromise =
-        typeof api.kubernetesSecretOperator === "function"
-          ? api.kubernetesSecretOperator().catch(() => null)
-          : Promise.resolve<KubernetesSecretOperator | null>(null);
-      const workloadInjectionPromise =
-        typeof api.secretWorkloadInjection === "function"
-          ? api.secretWorkloadInjection().catch(() => null)
-          : Promise.resolve<SecretWorkloadInjection | null>(null);
-      const unvaultedPosturePromise =
-        typeof api.unvaultedSecrets === "function" ? api.unvaultedSecrets().catch(() => null) : Promise.resolve<UnvaultedSecretPosture | null>(null);
-      const ownersPromise = typeof api.owners === "function" ? api.owners().catch(() => null) : Promise.resolve<Owner[] | null>(null);
-      const pagePromise = canListStore ? api.secretPage({ limit: 20, cursor }) : Promise.resolve(null);
-      const [page, posture, thirdParty, catalog, cloudManagerPosture, operator, injection, unvaulted, ownerRows] = await Promise.all([
-        pagePromise,
-        posturePromise,
-        thirdPartyPosturePromise,
-        syncCatalogPromise,
-        cloudManagersPromise,
-        operatorPosturePromise,
-        workloadInjectionPromise,
-        unvaultedPosturePromise,
-        ownersPromise,
-      ]);
+      const page = canListStore ? await api.secretPage({ limit: 20, cursor }) : null;
       if (generation !== loadGeneration.current) return;
       if (canListStore && !page) throw new Error(t("secrets.store.unknown"));
       setStoreProblem(null);
@@ -436,28 +392,6 @@ export function Secrets() {
         setNextCursor(page.next_cursor);
         setAccessName((current) => current || page.items[0]?.name || "");
       }
-      if (posture) setRepoScanPosture(posture);
-      if (thirdParty) setThirdPartyPosture(thirdParty);
-      if (catalog) {
-        setSyncCatalog(catalog);
-      }
-      if (cloudManagerPosture) {
-        setCloudManagers(cloudManagerPosture);
-      }
-      if (operator) {
-        setOperatorPosture(operator);
-      }
-      if (injection) {
-        setWorkloadInjection(injection);
-      }
-      if (unvaulted) {
-        setUnvaultedPosture(unvaulted);
-      }
-      if (ownerRows) {
-        const orderedOwners = [...ownerRows].sort((left, right) => left.name.localeCompare(right.name));
-        setOwners(orderedOwners);
-      }
-      setOwnersAvailable(ownerRows !== null);
     } catch (err) {
       if (generation !== loadGeneration.current) return;
       const status = err instanceof ApiError ? err.status : 0;
@@ -469,7 +403,6 @@ export function Secrets() {
       }
       setReviewRequired(undefined);
       setStoreProblem({ status, message: apiProblemMessage(err, t("secrets.store.unknown")) });
-      setOwnersAvailable(false);
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
     }
@@ -516,7 +449,7 @@ export function Secrets() {
     return items.filter((item) =>
       [
         item.name,
-        ownerByID.get(item.owner_id ?? "")?.name ?? "unassigned",
+        ownerByID.get(item.owner_id ?? "")?.name ?? (item.owner_id && !ownersAvailable ? "" : "unassigned"),
         ownerByID.get(item.owner_id ?? "")?.environment ?? "",
         String(item.version ?? ""),
         item.created_at ?? "",
@@ -527,9 +460,12 @@ export function Secrets() {
         .toLowerCase()
         .includes(needle),
     );
-  }, [items, ownerByID, secretSearch]);
+  }, [items, ownerByID, ownersAvailable, secretSearch]);
   const detailSecret = useMemo(() => items.find((item) => item.name === detailSecretName) ?? null, [detailSecretName, items]);
-  const unownedSecrets = useMemo(() => items.filter((item) => !item.owner_id || !ownerByID.has(item.owner_id)), [items, ownerByID]);
+  const unownedSecrets = useMemo(
+    () => items.filter((item) => !item.owner_id || (ownersAvailable && !ownerByID.has(item.owner_id))),
+    [items, ownerByID, ownersAvailable],
+  );
   const overdueSchedules = useMemo(
     () =>
       (rotationSchedules ?? []).filter((schedule) => {
@@ -543,7 +479,11 @@ export function Secrets() {
     [rotationSchedules],
   );
   const leakedFindings = unvaultedPosture?.summary.leaked_secret_findings ?? 0;
-  const nativeStoreUnavailable = !capabilityError && !nativeStoreList.checking && nativeStoreList.unavailable?.code === "dependency_not_configured";
+  const independentChecksLive = Boolean(
+    unvaultedPosture && repoScanPosture && thirdPartyPosture && cloudManagers && operatorPosture && workloadInjection && syncCatalog,
+  );
+  const nativeStoreUnavailable =
+    independentChecksLive && !capabilityError && !nativeStoreList.checking && nativeStoreList.unavailable?.code === "dependency_not_configured";
   const secretOverviewComplete = !loading && !loadError && rotationSchedules !== null && unvaultedPosture !== null && ownersAvailable === true;
   const secretAttention = useMemo(() => {
     const rows: Array<{ id: string; name: string; detail: string; consequence: string; to: string; action: string }> = [];
@@ -592,6 +532,9 @@ export function Secrets() {
     }
     return rows;
   }, [failedSchedules, leakedFindings, overdueSchedules, t, unownedSecrets]);
+  // Keep independent findings actionable during an inventory outage without
+  // presenting their count as the full scope of the incident.
+  const showAttentionCount = secretAttention.length > 0 && !storeProblem;
 
   const secretColumns = useMemo<Array<DataGridColumn<SecretMeta>>>(
     () => [
@@ -613,7 +556,8 @@ export function Secrets() {
       {
         id: "owner",
         header: translateNow("source.owner.4b1b8aa360"),
-        cell: (item) => ownerByID.get(item.owner_id ?? "")?.name ?? t("secrets.store.unassignedOwner"),
+        cell: (item) =>
+          ownerByID.get(item.owner_id ?? "")?.name ?? t(item.owner_id && !ownersAvailable ? "secrets.projects.ownerUnknown" : "secrets.store.unassignedOwner"),
       },
       {
         id: "environment",
@@ -679,7 +623,7 @@ export function Secrets() {
         ),
       },
     ],
-    [ownerByID, prepareDeletion, prepareRotation, revealBusy, secretMenuName, t],
+    [ownerByID, ownersAvailable, prepareDeletion, prepareRotation, revealBusy, secretMenuName, t],
   );
 
   function queueSecretApproval(action: SecretApprovalAction, name: string, idempotencyKey: string, err: unknown): boolean {
@@ -859,6 +803,10 @@ export function Secrets() {
     setCreatePreviewStale(false);
     setCreateOpen(false);
   }
+
+  useEffect(() => {
+    if (!canCreate && createOpen) closeCreateForm();
+  }, [canCreate, createOpen]);
 
   async function revealSecret(name: string) {
     setRevealError(null);
@@ -1349,7 +1297,7 @@ export function Secrets() {
           <>
             <Button
               type="button"
-              disabled={tab === "store" && Boolean(loadError)}
+              disabled={tab === "store" && (loadError || !canCreate)}
               onClick={() => {
                 if (tab === "store") {
                   if (createOpen) createNameRef.current?.focus();
@@ -1374,6 +1322,7 @@ export function Secrets() {
               variant="outline"
               onClick={() => {
                 refreshCapabilities();
+                invalidateAppQueryKeys([["secret-posture"]]);
                 void load();
               }}
               disabled={loading || nativeStoreList.checking}
@@ -1398,7 +1347,7 @@ export function Secrets() {
           <section aria-labelledby="secrets-attention-heading" className="ui-panel space-y-4 p-comfortable">
             <div>
               <h2 id="secrets-attention-heading" className="text-title font-semibold">
-                {secretAttention.length > 0
+                {showAttentionCount
                   ? t("secrets.overview.attentionTitle", { count: String(secretAttention.length) })
                   : t(
                       secretOverviewComplete
@@ -1409,7 +1358,7 @@ export function Secrets() {
                     )}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                {secretAttention.length > 0
+                {showAttentionCount
                   ? t(
                       secretOverviewComplete
                         ? "secrets.overview.attentionHelp"
@@ -1511,11 +1460,13 @@ export function Secrets() {
             </div>
 
             {!loading && !loadError && <SecretChangePolicy required={reviewRequired} />}
-            <Suspense fallback={<SecretsWorkflowFallback />}>
-              <SecretImport onImported={() => void load()} />
-            </Suspense>
+            {canImport && (
+              <Suspense fallback={<SecretsWorkflowFallback />}>
+                <SecretImport onImported={() => void load()} />
+              </Suspense>
+            )}
 
-            {createOpen && (
+            {canCreate && createOpen && (
               <NativeSecretCreateForm
                 name={createName}
                 value={createValue}
@@ -1615,7 +1566,10 @@ export function Secrets() {
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.owner.4b1b8aa360")}</dt>
-                    <dd>{ownerByID.get(detailSecret.owner_id ?? "")?.name ?? t("secrets.store.unassignedOwner")}</dd>
+                    <dd>
+                      {ownerByID.get(detailSecret.owner_id ?? "")?.name ??
+                        t(detailSecret.owner_id && !ownersAvailable ? "secrets.projects.ownerUnknown" : "secrets.store.unassignedOwner")}
+                    </dd>
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{t("owners.readiness.environment")}</dt>
@@ -2517,13 +2471,15 @@ export function Secrets() {
               </div>
             )}
 
-            <Suspense fallback={<SecretsWorkflowFallback />}>
-              <SecretImport
-                reason={reviewedAccess?.plan.bulk_import.reason}
-                safePath={reviewedAccess?.plan.bulk_import.safe_path}
-                onImported={() => void load()}
-              />
-            </Suspense>
+            {canImport && (
+              <Suspense fallback={<SecretsWorkflowFallback />}>
+                <SecretImport
+                  reason={reviewedAccess?.plan.bulk_import.reason}
+                  safePath={reviewedAccess?.plan.bulk_import.safe_path}
+                  onImported={() => void load()}
+                />
+              </Suspense>
+            )}
           </section>
         </div>
       )}

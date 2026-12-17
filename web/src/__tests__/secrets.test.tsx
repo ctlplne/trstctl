@@ -156,13 +156,33 @@ function secretsCapabilityItem(capabilityId: "F37" | "F58" | "F63", operations: 
   };
 }
 
+const independentReads = [
+  "getSecretRepositoryScanning",
+  "getThirdPartySecretScanning",
+  "getCloudSecretManagerIntegration",
+  "getKubernetesSecretOperator",
+  "getSecretWorkloadInjection",
+  "getUnvaultedSecretPosture",
+  "listSecretSyncTargets",
+];
+const postureClients = [
+  "secretRepositoryScanning",
+  "thirdPartySecretScanning",
+  "cloudSecretManagers",
+  "kubernetesSecretOperator",
+  "secretWorkloadInjection",
+  "unvaultedSecrets",
+  "secretSyncTargets",
+] as const;
+
 function secretsRuntime(available: boolean): CapabilityView {
   return {
     schema_version: 2,
     contract_schema_version: 3,
     enforcement_note: "The server checks every operation again when it executes.",
     license: { tier: "community", state: "community" },
-    operations: [],
+    // Disabling the native store alone does not disable independent posture routes.
+    operations: [...independentReads, "listOwners"].map((operation_id) => ({ operation_id, state: "allowed" })),
     items: [
       secretsCapabilityItem("F63", ["listSecrets"], available),
       secretsCapabilityItem("F37", ["listSecretRotationSchedules"], available),
@@ -3265,6 +3285,7 @@ describe("secrets surface", () => {
     expect(screen.getByRole("heading", { name: "Secret urgency is not fully known" })).toBeInTheDocument();
     expect(screen.getByText(/Retry before treating this workspace as healthy/)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Some secret checks are turned off" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Leaked-secret findings")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "No urgent secrets work" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Secrets and access health" })).not.toBeInTheDocument();
   });
@@ -3343,6 +3364,135 @@ describe("secrets surface", () => {
     expect(await screen.findByText(/secrets:read/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("stale-store-name");
     expect(screen.getByRole("button", { name: /add secret/i })).toBeDisabled();
+  });
+
+  it("avoids the seven refused background reads and import control for a restricted viewer", async () => {
+    const view = secretsRuntime(true);
+    view.items[0].actions.allowed = [];
+    view.items[0].actions.denied = ["listSecrets"];
+    view.operations = [...independentReads, "importSecrets", "createSecret", "previewSecretCreate"].map((operation_id) => ({ operation_id, state: "denied" }));
+    view.operations.push({ operation_id: "listOwners", state: "allowed" });
+    renderSecretsWithRuntime(view);
+    expect(await screen.findByText(/This account cannot list secrets/)).toBeInTheDocument();
+    await waitFor(() => expect(apiMock.owners).toHaveBeenCalled());
+    expect(apiMock.secretPage).not.toHaveBeenCalled();
+    for (const client of postureClients) expect(apiMock[client]).not.toHaveBeenCalled();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Add secret" })).toBeDisabled();
+  });
+
+  it("separates scoped, unavailable, denied and missing operations on the same page", async () => {
+    const view = secretsRuntime(true);
+    view.operations = [
+      { operation_id: "getSecretRepositoryScanning", state: "scoped" },
+      { operation_id: "listSecretSyncTargets", state: "allowed" },
+      { operation_id: "getUnvaultedSecretPosture", state: "unavailable", code: "dependency_not_configured", detail: "Unavailable in this lab." },
+      { operation_id: "getSecretWorkloadInjection", state: "denied" },
+      { operation_id: "importSecrets", state: "denied" },
+      { operation_id: "createSecret", state: "denied" },
+    ];
+    renderSecretsWithRuntime(view);
+    expect(await screen.findByText("app/db/password")).toBeInTheDocument();
+    expect(apiMock.secretRepositoryScanning).toHaveBeenCalledTimes(1);
+    expect(apiMock.secretSyncTargets).toHaveBeenCalledTimes(1);
+    for (const client of postureClients.filter((name) => !["secretRepositoryScanning", "secretSyncTargets"].includes(name)))
+      expect(apiMock[client]).not.toHaveBeenCalled();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Add secret" })).toBeDisabled();
+    expect(screen.queryByText("No urgent secrets work")).not.toBeInTheDocument();
+  });
+
+  it("keeps import out of the developer workspace when access to files is denied", async () => {
+    const view = secretsRuntime(true);
+    view.operations.push({ operation_id: "importSecrets", state: "denied" });
+    renderSecretsWithRuntime(view, "/secrets/developer");
+    await screen.findByRole("heading", { name: "Use secrets in apps", level: 1 });
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(apiMock.importSecrets).not.toHaveBeenCalled();
+  });
+
+  it("drops stale owner and leak evidence when a live capability change removes access", async () => {
+    const tree = (view: CapabilityView) => (
+      <CapabilityFixtureProvider view={view}>
+        <MemoryRouter initialEntries={["/secrets"]}>
+          <AppQueryProvider>
+            <Secrets />
+          </AppQueryProvider>
+        </MemoryRouter>
+      </CapabilityFixtureProvider>
+    );
+    const view = secretsRuntime(true);
+    view.operations.push({ operation_id: "importSecrets", state: "scoped" });
+    const posture = unvaultedSecretPostureFixture();
+    posture.summary.leaked_secret_findings = 2;
+    apiMock.unvaultedSecrets.mockResolvedValue(posture);
+    const page = render(tree(view));
+    expect(await screen.findByLabelText("Choose JSON import file")).toBeInTheDocument();
+    expect(await screen.findByText("Payments platform")).toBeInTheDocument();
+    expect(await screen.findByText("Leaked-secret findings")).toBeInTheDocument();
+    const changed = secretsRuntime(true);
+    changed.operations = view.operations.map((op) =>
+      ["getUnvaultedSecretPosture", "listOwners", "importSecrets"].includes(op.operation_id) ? { ...op, state: "denied" } : op,
+    );
+    page.rerender(tree(changed));
+    expect(screen.queryByText("Payments platform")).not.toBeInTheDocument();
+    expect(screen.queryByText("Leaked-secret findings")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Choose JSON import file")).not.toBeInTheDocument();
+    expect(screen.getByText("Unknown owner")).toBeInTheDocument();
+    expect(screen.queryByText(/No accountable owner is recorded/)).not.toBeInTheDocument();
+    expect(screen.queryByText("No urgent secrets work")).not.toBeInTheDocument();
+    expect(apiMock.owners).toHaveBeenCalledTimes(1);
+    expect(apiMock.unvaultedSecrets).toHaveBeenCalledTimes(1);
+  });
+
+  it("withdraws previous scan results and an unsent secret when refreshing permissions fails", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(true);
+    for (const operation_id of ["createSecret", "previewSecretCreate", "importSecrets"]) {
+      view.operations.push({ operation_id, state: "allowed" });
+    }
+    const tree = (error: boolean) => (
+      <CapabilityFixtureProvider view={view} error={error}>
+        <MemoryRouter initialEntries={["/secrets"]}>
+          <AppQueryProvider>
+            <Secrets />
+          </AppQueryProvider>
+        </MemoryRouter>
+      </CapabilityFixtureProvider>
+    );
+    const page = render(tree(false));
+    expect(await screen.findByText("Leaked-secret findings")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Choose JSON import file")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add secret" }));
+    await user.type(screen.getByLabelText("Secret value"), "sample-draft");
+    page.rerender(tree(true));
+    expect(screen.queryByText("Leaked-secret findings")).not.toBeInTheDocument();
+    expect(screen.queryByText("Payments platform")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Choose JSON import file")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Secret value")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add secret" })).toBeDisabled();
+    expect(screen.queryByText("No urgent secrets work")).not.toBeInTheDocument();
+    const fresh = unvaultedSecretPostureFixture();
+    fresh.summary.leaked_secret_findings = 3;
+    apiMock.unvaultedSecrets.mockResolvedValueOnce(fresh);
+    page.rerender(tree(false));
+    expect(screen.queryByText("1 findings need triage and revocation proof.")).not.toBeInTheDocument();
+    expect(await screen.findByText("3 findings need triage and revocation proof.")).toBeInTheDocument();
+    expect(await screen.findByText("Leaked-secret findings")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add secret" }));
+    expect(screen.getByLabelText("Secret value")).toHaveValue("");
+    expect(apiMock.createSecret).not.toHaveBeenCalled();
+    expect(apiMock.unvaultedSecrets).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not describe unavailable checks as live when the native store is off", async () => {
+    const view = secretsRuntime(false);
+    view.operations = [{ operation_id: "listOwners", state: "allowed" }];
+    renderSecretsWithRuntime(view);
+    await screen.findByText("Secret store is off");
+    expect(screen.queryByText(/The leak and integration checks shown here are still live/)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Secret urgency is not fully known" })).toBeInTheDocument();
+    for (const client of postureClients) expect(apiMock[client]).not.toHaveBeenCalled();
   });
 
   it("preflights unavailable optional Secrets APIs while preserving independent posture reads", async () => {

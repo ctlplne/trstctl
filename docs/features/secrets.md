@@ -2245,6 +2245,13 @@ those versions were first reported. A past verification cannot detect a later
 rollback on its own. A missing consumer or an unavailable report leaves delivery
 unconfirmed.
 
+The console checks access to each scan, integration and delivery report separately.
+A team can have permission to inspect scans even when the native store is off.
+If you can read a secret’s metadata but cannot read the owner directory, an existing
+assignment appears as **Unknown owner**. Check the directory or ask its administrator
+before changing ownership. Bulk import requires the import operation and
+`secrets:write`.
+
 An agent running as root can give the file to the application's user: `owner` and `group`
 (names or numeric IDs, either or both) are given to the private temporary file before it is
 renamed into place, so the destination never appears with another owner, and every new

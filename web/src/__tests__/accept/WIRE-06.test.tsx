@@ -5,6 +5,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { Secrets } from "@/pages/Secrets";
+import { AppQueryProvider } from "@/lib/query";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -38,10 +39,12 @@ vi.mock("@/lib/api", async (orig) => {
 function renderSecrets(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/secrets" element={<Secrets />} />
-        <Route path="/secrets/:workspace" element={<Secrets />} />
-      </Routes>
+      <AppQueryProvider>
+        <Routes>
+          <Route path="/secrets" element={<Secrets />} />
+          <Route path="/secrets/:workspace" element={<Secrets />} />
+        </Routes>
+      </AppQueryProvider>
     </MemoryRouter>,
   );
 }
