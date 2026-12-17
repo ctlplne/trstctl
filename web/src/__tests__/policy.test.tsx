@@ -996,6 +996,23 @@ describe("policy governance surface", () => {
     expect(screen.queryByRole("button", { name: /test delivery|configure channel|send notification/i })).not.toBeInTheDocument();
   });
 
+  it("drops downloaded audit evidence when the active policy operator changes", async () => {
+    apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "signed.first.operator" });
+    const user = userEvent.setup();
+    const page = renderPolicy();
+    await user.click(await screen.findByText("Framework evidence and reports"));
+    await user.click(await screen.findByRole("button", { name: "Export audit evidence" }));
+    expect(await screen.findByRole("link", { name: "Download audit evidence" })).toBeInTheDocument();
+    authSubject.current = "other@example.test";
+    page.rerender(
+      <MemoryRouter>
+        <Policy />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link", { name: "Download audit evidence" })).not.toBeInTheDocument();
+    expect(screen.queryByText("jws: signed.first.operator")).not.toBeInTheDocument();
+  });
+
   it("renders served compliance evidence packs and still exports audit evidence", async () => {
     apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "signed.audit.bundle" });
     const user = userEvent.setup();
@@ -1096,6 +1113,11 @@ describe("policy governance surface", () => {
 
     await waitFor(() => expect(apiMock.exportAudit).toHaveBeenCalledWith({ limit: 500 }));
     expect(await screen.findByText("jws: signed.audit.bundle")).toBeInTheDocument();
+    const auditDownload = screen.getByRole("link", { name: "Download audit evidence" });
+    expect(auditDownload).toHaveAttribute("download", "audit-evidence.jws.json");
+    const auditHref = auditDownload.getAttribute("href")!;
+    expect(JSON.parse(decodeURIComponent(auditHref.slice(auditHref.indexOf(",") + 1)))).toEqual({ format: "jws", bundle: "signed.audit.bundle" });
+    expect(screen.getByText("Up to 500 events, earliest first", { exact: true })).toBeInTheDocument();
 
     expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Review exact schedule" }));

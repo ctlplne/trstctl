@@ -980,14 +980,14 @@ old segments are archived.
 archived older records, a tenant fetches its own signed segments without an archive
 custodian: `GET /api/v1/audit/archives` lists them by opaque ID, record range, chain
 head and archive time, and `GET /api/v1/audit/archives/{id}` returns one segment's
-exact signed bytes (`?format=jws` for the raw JWS; `trstctl audit archives list|get`;
+exact signed bytes (`?format=jws` for the raw JWS; `trstctl-cli audit archives list|get`;
 console Audit → **Archived segments**). It needs the separate `audit:archive.read`
 permission, which of the built-in roles only admin and auditor hold. The server
 verifies the bytes as the tenant's own signed retention segment, appends an
 `audit.archive.downloaded` audit event before releasing them, never returns a host
 path or object locator, and limits downloads to six a minute per caller and thirty a
 minute per tenant. A download
-verifies offline with `trstctl audit verify --format retention-jws --audit-jwks ...
+verifies offline with `trstctl-cli audit verify --format retention-jws --audit-jwks ...
 --expected-tenant ...`. Each segment's `audit.archived` event records the public key
 that signed it (A234-L1), so after the audit key is rotated a tenant still downloads an
 older segment: the server verifies it with that retained key from the immutable event

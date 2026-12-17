@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { AuditEvidenceBundle } from "@/pages/audit/AuditEvidenceBundle";
 import { ComplianceEvidencePackPanel } from "@/components/ComplianceEvidencePackPanel";
 import { PolicyRuleEditor } from "@/pages/policy/PolicyRuleEditor";
 import { AccessReviewGenerate, AccessReviewItemEvidence, AccessReviewOutcome, AccessReviewSignedResult } from "@/pages/policy/AccessReviewActs";
@@ -27,6 +28,7 @@ import {
   ApiError,
   type AccessChangeDecisionRequest,
   type AccessChangeRequest,
+  type AuditBundle,
   type ComplianceEvidencePack,
   type ComplianceInventoryReport,
   type ComplianceReportSchedule,
@@ -199,9 +201,6 @@ function PolicyContent() {
   const [reportNotice, setReportNotice] = useState<string | null>(null);
   const [scheduleAction, setScheduleAction] = useState<string | null>(null);
   const [schedulePreview, setSchedulePreview] = useState<ComplianceReportSchedulePreview | null>(null);
-  const [evidenceBundle, setEvidenceBundle] = useState<string | null>(null);
-  const [evidenceError, setEvidenceError] = useState<string | null>(null);
-  const [exporting, setExporting] = useState(false);
   const [reviewCampaigns, setReviewCampaigns] = useState<NHIReviewCampaign[]>([]);
   const [activeReview, setActiveReview] = useState<NHIReviewCampaign | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -381,20 +380,6 @@ function PolicyContent() {
       active = false;
     };
   }, [open.approvals]);
-
-  async function exportComplianceEvidence() {
-    setExporting(true);
-    setEvidenceError(null);
-    setEvidenceBundle(null);
-    try {
-      const bundle = await api.exportAudit({ limit: 500 });
-      setEvidenceBundle(`${bundle.format}: ${bundle.bundle}`);
-    } catch (err) {
-      setEvidenceError(`Could not export audit evidence: ${describePolicyError(err, "export failed")}`);
-    } finally {
-      setExporting(false);
-    }
-  }
 
   async function refreshComplianceReporting() {
     setReportLoading(true);
@@ -1131,24 +1116,7 @@ function PolicyContent() {
               </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-              <Button type="button" onClick={() => void exportComplianceEvidence()} disabled={exporting}>
-                {exporting ? translateNow("source.exporting.639e45361b") : translateNow("source.export.audit.evidence.c3f3b4ad52")}
-              </Button>
-              <Link className="text-sm underline" to="/audit">
-                {translateNow("source.open.audit.explorer.e155d6131a")}
-              </Link>
-            </div>
-            {evidenceBundle && (
-              <p className="rounded-md border border-border bg-muted p-3 font-mono text-xs" role="status">
-                {evidenceBundle}
-              </p>
-            )}
-            {evidenceError && (
-              <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive" role="alert">
-                {evidenceError}
-              </p>
-            )}
+            <PolicyAuditExport key={JSON.stringify(policyQueryKey)} />
           </section>
         </div>
       </PolicyDetails>
@@ -1568,6 +1536,45 @@ function PolicyContent() {
         initialModule={lifecycleDryRunModule}
       />
     </section>
+  );
+}
+
+function PolicyAuditExport() {
+  const [evidenceBundle, setEvidenceBundle] = useState<AuditBundle | null>(null);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  async function exportComplianceEvidence() {
+    setExporting(true);
+    setEvidenceError(null);
+    setEvidenceBundle(null);
+    try {
+      const bundle = await api.exportAudit({ limit: 500 });
+      setEvidenceBundle(bundle);
+    } catch (err) {
+      setEvidenceError(`Could not export audit evidence: ${describePolicyError(err, "export failed")}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+        <Button type="button" onClick={() => void exportComplianceEvidence()} disabled={exporting}>
+          {exporting ? translateNow("source.exporting.639e45361b") : translateNow("source.export.audit.evidence.c3f3b4ad52")}
+        </Button>
+        <Link className="text-sm underline" to="/audit">
+          {translateNow("source.open.audit.explorer.e155d6131a")}
+        </Link>
+      </div>
+      {evidenceBundle && <AuditEvidenceBundle bundle={evidenceBundle} policy />}
+      {evidenceError && (
+        <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive" role="alert">
+          {evidenceError}
+        </p>
+      )}
+    </>
   );
 }
 

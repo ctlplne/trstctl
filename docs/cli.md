@@ -133,6 +133,36 @@ usage error — scriptable end to end.
 
 ## Verify audit exports offline
 
+### Save evidence from the console
+
+1. Open **Change history**. Under **Search activity**, apply the filters you
+   want. By default the selection covers the 50 latest matching records.
+   For a reproducible cutoff, set the last sequence before exporting.
+2. Open **Signatures and evidence export**, keep the signed JWS format, and
+   choose **Export evidence**. Select **Download signed bundle** to save
+   `audit-evidence.jws.json`. **Inspect signed text** shows the compact
+   signature for inspection. Keep the complete JSON file for verification.
+3. In **Policy** under **Framework evidence and reports**, **Export audit
+   evidence** and **Download audit evidence** save up to 500 events,
+   earliest first. This tenant audit export is separate from the selected
+   framework pack. Use **Change history** to select a different range.
+4. Use **How to verify offline** to get the commands for this file.
+   Pin the audit public key independently before disconnecting. For a plain
+   signed export, use the following command in the directory with those files.
+
+```bash
+trstctl-cli audit verify --artifact audit-evidence.jws.json --audit-jwks audit.jwks.json
+```
+
+Check the tenant, record count and signed chain head against the intended
+selection. **No external timestamp** means that the file can prove integrity
+but lacks independent evidence of time. A timestamped file also needs the
+trusted TSA root described below. **No actor recorded** means the event
+does not identify an actor. Check related events before assigning responsibility.
+An unavailable archive listing is separate from a live evidence export.
+
+### Select an audit window
+
 Search and export accept the same optional filters: `--tool`, `--feature_id`,
 `--action`, `--type`, `--since`, `--until`, `--as_of`, `--q`, `--window`, and `--limit`.
 The server intersects filters, then selects the `earliest` (default) or `latest`
@@ -154,8 +184,12 @@ enable the event-key protection that is still under development.
 a sealed retention boundary. Its `record_count` and `chain_head` come from the
 same pinned history view as the returned events. An empty `events` array can
 therefore coexist with older signed archive records. The API intentionally
-does not return archive files or their host paths: request the JWS files from
-the archive custodian and verify each with pinned audit JWKS and
+keeps archive files and host paths out of event searches. With
+`audit:archive.read` and a configured archive, open **Archived segments** or
+use `trstctl-cli audit archives list` and
+`trstctl-cli audit archives get <id> --format jws` to retrieve a tenant
+segment. For a legacy or deployment-wide archive, contact the archive
+custodian. Verify each file with the pinned audit keys and
 `trstctl-cli audit verify --format retention-jws`. A missing
 `archived_prefix` means no sealed boundary was observed in this read, not that
 the tenant never had activity.

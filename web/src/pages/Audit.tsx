@@ -19,6 +19,7 @@ import { AppQueryProvider, useApiQuery, useHasAppQueryProvider } from "@/lib/que
 import { useAuth } from "@/auth/AuthProvider";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
+import { AuditEvidenceBundle } from "@/pages/audit/AuditEvidenceBundle";
 import { AuditAnchoringPanel } from "@/pages/audit/AuditAnchoringPanel";
 import { AuditArchivePanel } from "@/pages/audit/AuditArchivePanel";
 import { AuditFeedPanel } from "@/pages/audit/AuditFeedPanel";
@@ -461,7 +462,11 @@ function AuditWorkspace() {
                 id="audit-export-format"
                 className="h-9 w-52"
                 value={exportFormat}
-                onChange={(event) => setExportFormat(event.target.value)}
+                onChange={(event) => {
+                  setBundle(null);
+                  setExportError(null);
+                  setExportFormat(event.target.value);
+                }}
                 disabled={busy || loading}
               >
                 <option value="jws">{translateNow("source.format.jws.j1exp00002")}</option>
@@ -482,7 +487,7 @@ function AuditWorkspace() {
             </Link>
           </p>
           {exportError && <ErrorState title={translateNow("source.evidence.export.unavailable.9cb4129ff9")}>{exportError}</ErrorState>}
-          {bundle && <EvidenceBundle bundle={bundle} />}
+          {bundle && <AuditEvidenceBundle bundle={bundle} />}
           {events && <HashChainPanel events={events} />}
           <AuditAnchoringPanel />
           <AuditArchivePanel />
@@ -554,62 +559,6 @@ function AuditFilterInput({
         />
       )}
     </Field>
-  );
-}
-
-function EvidenceBundle({ bundle }: { bundle: AuditBundle }) {
-  const { t } = useTranslation();
-  const payload = `${bundle.format}: ${bundle.bundle}`;
-  const artifact = `${JSON.stringify(bundle, null, 2)}\n`;
-  const anchored = bundle.anchor?.kind === "rfc3161" && Boolean(bundle.anchor.token?.der) && bundle.anchor.chain_head === bundle.chain_head;
-  const authorityTime = bundle.anchor?.token?.info?.gen_time || bundle.anchor?.anchored_at;
-  return (
-    <section aria-labelledby="evidence-bundle-heading" className="ui-panel p-comfortable text-sm">
-      <h2 id="evidence-bundle-heading" className="text-title font-semibold">
-        {translateNow("source.signed.evidence.bundle.ready.9ce177ede7")}
-      </h2>
-      <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("source.format.2f343666aa")}</dt>
-          <dd>{bundle.format}</dd>
-        </div>
-        <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("source.bundle.bytes.842399751d")}</dt>
-          <dd>{artifact.length}</dd>
-        </div>
-        <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("source.scope.b073f6c68e")}</dt>
-          <dd>{translateNow("source.current.filters.4e3b0ba1cb")}</dd>
-        </div>
-        <div>
-          <dt className="font-medium text-muted-foreground">{t("audit.export.anchorStatus")}</dt>
-          <dd>{anchored ? t("audit.export.anchored") : t("audit.export.unanchored")}</dd>
-        </div>
-        <div>
-          <dt className="font-medium text-muted-foreground">{t("audit.export.anchorKind")}</dt>
-          <dd>{bundle.anchor?.kind || t("audit.export.unanchored")}</dd>
-        </div>
-        <div>
-          <dt className="font-medium text-muted-foreground">{t("audit.export.anchoredAt")}</dt>
-          <dd>{authorityTime || "—"}</dd>
-        </div>
-        <div className="sm:col-span-2">
-          <dt className="font-medium text-muted-foreground">{t("audit.export.chainHead")}</dt>
-          <dd className="break-all font-mono text-xs">{bundle.chain_head || "—"}</dd>
-        </div>
-      </dl>
-      <p className="mt-3 text-sm text-muted-foreground">
-        {anchored ? t("audit.export.offlineReady") : bundle.anchor?.detail || t("audit.export.offlineMissing")}
-      </p>
-      <p className="mt-3 break-all rounded-md bg-muted p-3 font-mono text-xs">{payload}</p>
-      <a
-        className="mt-3 inline-flex items-center rounded-md border border-border px-3 py-2 text-sm underline"
-        download={`audit-evidence.${bundle.format}.json`}
-        href={`data:application/json;charset=utf-8,${encodeURIComponent(artifact)}`}
-      >
-        {translateNow("source.download.signed.bundle.c6373a92cb")}
-      </a>
-    </section>
   );
 }
 
@@ -766,7 +715,11 @@ function EventDetail({ event, presentation }: { event: AuditEvent | null; presen
       ) : (
         <>
           <h3 className="mt-4 font-semibold">{translateNow("source.actor.449995c4fe")}</h3>
-          <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted p-3 text-xs">{formatJSON(fields.actor ?? {})}</pre>
+          {fields.actor && Object.keys(fields.actor).length ? (
+            <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted p-3 text-xs">{formatJSON(fields.actor)}</pre>
+          ) : (
+            <p className="mt-2 text-muted-foreground">{presentationActorLabel(fields, t)}</p>
+          )}
           <h3 className="mt-4 font-semibold">{translateNow("source.data.cec3a9b89b")}</h3>
           <pre className="mt-2 max-h-72 overflow-auto rounded-md bg-muted p-3 text-xs">{formatJSON(fields.data ?? {})}</pre>
         </>
@@ -833,14 +786,11 @@ function presentationActorLabel(fields: AuditPresentation, t: ReturnType<typeof 
   if (fields.state === "erased") return t("audit.protection.detailsErased");
   if (fields.state === "unavailable") return t("audit.protection.detailsUnavailable");
   if (fields.detailsOmitted) return t("audit.protection.detailsOmitted");
-  return actorLabel(fields.actor);
-}
-
-function actorLabel(actor: AuditEvent["actor"]): string {
-  if (!actor) return "-";
+  const actor = fields.actor;
+  if (!actor || !Object.keys(actor).length) return t("audit.event.noActor");
   for (const key of ["email", "subject", "sub", "id", "name"]) {
     const value = actor[key];
-    if (typeof value === "string" && value) return value;
+    if (typeof value === "string" && value.trim()) return value;
   }
   return displayValue(actor);
 }

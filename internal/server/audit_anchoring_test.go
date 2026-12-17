@@ -108,6 +108,11 @@ func TestServedAuditAnchoringStatus(t *testing.T) {
 	if status.State != "unlicensed" || status.AnchorCount != 0 || len(status.Anchors) != 0 || !strings.Contains(status.Verification, "--anchor-cadence") {
 		t.Fatalf("core anchoring status = %+v", status)
 	}
+	for _, instruction := range []string{"trstctl-cli audit verify --artifact", "--audit-jwks", "--tsa-root", "--anchor-cadence"} {
+		if !strings.Contains(status.Verification, instruction) {
+			t.Errorf("anchoring guidance lacks %q in %q", instruction, status.Verification)
+		}
+	}
 	if code, _ := doBearer(t, ts, http.MethodGet, "/api/v1/audit/anchors?limit=0", token, "", nil); code != http.StatusBadRequest {
 		t.Fatalf("limit=0 = %d", code)
 	}

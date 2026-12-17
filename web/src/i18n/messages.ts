@@ -5873,6 +5873,56 @@ export const messages = {
     defaultMessage: "Terminal failure",
     description: "Audit feed exhausted-retry status.",
   },
+  "audit.event.noActor": {
+    defaultMessage: "No actor recorded",
+    description: "Missing actor for an event that has no attributable identity.",
+  },
+  "audit.export.noTime": {
+    defaultMessage: "No external timestamp",
+    description: "Authority time when a plain signed export has no timestamp token.",
+  },
+  "audit.export.unknownTime": {
+    defaultMessage: "Time unavailable",
+    description: "Authority time when timestamp evidence is inconsistent.",
+  },
+  "audit.export.checkProof": {
+    defaultMessage: "Check timestamp evidence",
+    description: "Warning for a missing or inconsistent RFC 3161 token.",
+  },
+  "audit.export.incomplete": {
+    defaultMessage: "The timestamp is incomplete or inconsistent. Verify the file against the trusted timestamp authority before relying on it.",
+    description: "Guidance for conflicting chain heads or timestamps.",
+  },
+  "audit.export.verifyOffline": {
+    defaultMessage: "How to verify offline",
+    description: "Disclosure for checking a saved evidence bundle.",
+  },
+  "audit.export.trust": {
+    defaultMessage:
+      "Before disconnecting, use an authenticated CLI session to save the audit public key. Confirm it with your security team and keep it separate from the export.",
+    description: "Instructions for collecting trusted verification keys.",
+  },
+  "audit.export.trustTSA": {
+    defaultMessage: "Obtain the timestamp authority’s root certificate separately from your PKI team and save it as tsa-root.pem.",
+    description: "Offline timestamp trust setup.",
+  },
+  "audit.export.checkFile": {
+    defaultMessage:
+      "Download the signed bundle. In the directory with the saved files, run this command offline and check the tenant, record count and signature result.",
+    description: "Instructions for the offline audit verifier.",
+  },
+  "audit.export.inspect": {
+    defaultMessage: "Inspect signed text",
+    description: "Disclosure for the raw compact JWS.",
+  },
+  "audit.export.policyScope": {
+    defaultMessage: "Up to 500 events, earliest first",
+    description: "Upper bound of the policy page audit export.",
+  },
+  "audit.export.downloadAudit": {
+    defaultMessage: "Download audit evidence",
+    description: "Download for audit events on the policy page, distinct from the framework pack.",
+  },
   "audit.export.anchorStatus": {
     defaultMessage: "External timestamp status",
     description: "Audit evidence label for whether a complete external timestamp is saved in the artifact.",
@@ -5902,7 +5952,7 @@ export const messages = {
     description: "Audit evidence guidance for a self-contained anchored download.",
   },
   "audit.export.offlineMissing": {
-    defaultMessage: "No external-time proof is available; the signed hash chain can still be checked",
+    defaultMessage: "You can verify the signature and record chain. This file has no independent proof of time.",
     description: "Audit evidence guidance for an unanchored but signed download.",
   },
   "moduleKpi.certificates.expiring30d": {
@@ -32820,6 +32870,11 @@ export const messages = {
       "Retention moved these older records out of the live view. Each download is the exact signed segment; verify it offline with the published audit keys. Every download is recorded in this audit log.",
     description: "A234: what archived segments are and how downloads are recorded.",
   },
+  "audit.archives.notServed": {
+    defaultMessage:
+      "Archive downloads are unavailable here (HTTP 404). Live evidence exports work independently. For older records, ask your administrator to check the archive directory or object store.",
+    description: "Guidance when this deployment has no archive listing endpoint.",
+  },
   "audit.archives.unavailable": {
     defaultMessage: "Archived segments are unavailable",
     description: "A234: the list could not load (for example, the role lacks audit:archive.read).",
@@ -32858,7 +32913,7 @@ export const messages = {
   },
   "audit.archives.verifyHint": {
     defaultMessage:
-      "Verify a downloaded segment offline: trstctl audit verify --artifact <file> --format retention-jws --audit-jwks <keys> --expected-tenant <tenant>.",
+      "Verify a downloaded segment offline with trstctl-cli audit verify --artifact <file> --format retention-jws --audit-jwks <keys> --expected-tenant <tenant>.",
     description: "A234: offline verification instruction.",
   },
   "privacy.loading": {

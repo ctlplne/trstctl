@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuditArchivePanel } from "@/pages/audit/AuditArchivePanel";
+import { ApiError } from "@/lib/api";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -62,6 +63,7 @@ describe("A234 archived audit segments panel", () => {
       const user = userEvent.setup();
       renderPanel();
       expect(await screen.findByText("1–42")).toBeInTheDocument();
+      expect(screen.getByText(/trstctl-cli audit verify --artifact/)).toHaveTextContent("--format retention-jws");
       await user.click(screen.getByRole("button", { name: "Download" }));
       await waitFor(() => expect(apiMock.downloadAuditArchive).toHaveBeenCalledWith(segment.id));
       await waitFor(() => expect(created).toHaveLength(1));
@@ -76,6 +78,13 @@ describe("A234 archived audit segments panel", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("explains that live exports are separate when the deployment does not serve archives", async () => {
+    apiMock.auditArchives.mockRejectedValue(new ApiError(404, JSON.stringify({ detail: "audit archive download is not served by this deployment" })));
+    renderPanel();
+    expect(await screen.findByText(/Live evidence exports work independently/)).toBeInTheDocument();
+    expect(screen.queryByText("No segments have been archived for this tenant.")).not.toBeInTheDocument();
   });
 
   it("explains a refused list instead of showing an empty archive", async () => {

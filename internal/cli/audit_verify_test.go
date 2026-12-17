@@ -263,6 +263,10 @@ func TestAuditVerifyAnchorCadenceFlags(t *testing.T) {
 		!strings.Contains(out, "--previous-anchor-log") || !strings.Contains(out, "anchor_log_from") {
 		t.Fatalf("help exit=%d:\n%s", code, out)
 	}
+	if _, out, _ := run("--help"); strings.Contains(out, "trstctl audit verify") || !strings.Contains(out, "trstctl-cli audit verify --artifact audit.jws.json") ||
+		!strings.Contains(out, "trstctl-cli audit verify --artifact audit-00001.jws --format retention-jws") {
+		t.Errorf("offline verification examples must invoke the packaged CLI: %s", out)
+	}
 	for name, args := range map[string][]string{
 		"cadence without a TSA root": {"--artifact", "-", "--audit-jwks", "keys.json", "--anchor-cadence", "1h"},
 		"negative cadence":           {"--artifact", "-", "--tsa-root", "root.pem", "--anchor-cadence", "-1h"},
