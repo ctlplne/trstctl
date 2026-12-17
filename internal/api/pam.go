@@ -502,7 +502,7 @@ func (a *API) requestPAMSession(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) getPAMRequestProgress(w http.ResponseWriter, r *http.Request) {
 	if a.pam == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -679,7 +679,7 @@ func (a *API) openPAMSession(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listPAMSessions(w http.ResponseWriter, r *http.Request) {
 	if a.pam == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -706,7 +706,7 @@ func (a *API) listPAMSessions(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) getPAMSession(w http.ResponseWriter, r *http.Request) {
 	if a.pam == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -917,7 +917,7 @@ func (a *API) writePAMError(w http.ResponseWriter, err error) bool {
 			"Sign in again in the console within %d seconds and retry. An API token cannot prove a fresh sign-in.", maxAge)).
 			WithExtension("error", "insufficient_user_authentication").WithExtension("max_age", maxAge))
 	case errors.Is(err, ErrPAMUnavailable):
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
 	case errors.Is(err, ErrPAMInvalid):
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), ErrPAMInvalid.Error()+": ")))
 	case errors.Is(err, ErrPAMRejected):

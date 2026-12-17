@@ -24,6 +24,9 @@ const { apiMock } = vi.hoisted(() => ({
     openPAMSession: vi.fn(),
   },
 }));
+vi.mock("@/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { subject: "operator", tenant_id: "tenant-a", permissions: ["access:read", "access:sessions.open"] } }),
+}));
 vi.mock("@/lib/bootstrapApi", async (original) => {
   const actual = await original<typeof import("@/lib/bootstrapApi")>();
   return { ...actual, bootstrapApi: { ...actual.bootstrapApi, ...apiMock } };

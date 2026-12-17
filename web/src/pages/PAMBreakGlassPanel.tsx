@@ -107,7 +107,7 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
   return (
     <section aria-labelledby="pam-breakglass-heading" className="grid gap-3">
       <div>
-        <h3 id="pam-breakglass-heading" className="text-body font-semibold">
+        <h3 id="pam-breakglass-heading" tabIndex={-1} className="text-body font-semibold">
           {t("admin.access.breakglass.heading")}
         </h3>
         <p className="text-sm text-muted-foreground">{t("admin.access.breakglass.description")}</p>

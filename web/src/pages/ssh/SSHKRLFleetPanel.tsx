@@ -54,7 +54,7 @@ export function SSHKRLFleetPanel({ fleet }: { fleet: SSHKRLFleet }) {
   return (
     <section aria-labelledby="ssh-krl-fleet-heading" className="grid gap-3 border-y border-border py-4">
       <div>
-        <h2 id="ssh-krl-fleet-heading" className="text-title font-semibold">
+        <h2 id="ssh-krl-fleet-heading" tabIndex={-1} className="text-title font-semibold">
           {t("sshTrust.krlFleet.heading")}
         </h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("sshTrust.krlFleet.description")}</p>

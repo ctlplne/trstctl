@@ -1024,9 +1024,15 @@ remain fail-closed when the surface is disabled. The route is backed by
   pull it as CSV on demand; scheduled exports are not served.
 - CTA empty states: first-run pages use action-shaped empty states that point to the
   next served workflow, such as issuing a certificate or connecting an issuer.
-- Command palette: Cmd+K has local commands plus debounced server-side record search
-  across certificates, issuers, and identities, and quick actions for served
-  workflows.
+- Open the command palette with Cmd+K or Ctrl+K. It combines local task
+  shortcuts with server-side record search across certificates, issuers,
+  identities, agents and secret metadata. Search for **import** to
+  review certificate imports, **CBOM** for cryptographic inventory, or
+  **issue a certificate** to open the request form. Under People and roles,
+  **PAM**, **checkout** and **break-glass** lead directly to the corresponding
+  sections. These shortcuts only open pages your role can read. Requesting
+  access, releasing an account or applying an import requires separate
+  permission and an explicit action.
 - Accessibility & theming: keyboard-navigable, screen-reader-labeled,
   reduced-motion aware, light/dark, and RTL-capable; theme preference is the only
   thing the SPA keeps in browser storage.

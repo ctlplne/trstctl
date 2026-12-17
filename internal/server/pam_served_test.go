@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/api"
@@ -140,6 +142,7 @@ func TestServedPAMJITBrokersPostgresAndSSHWithAuditAndExpiry(t *testing.T) {
 	if pg.ID == "" || pg.TargetType != "postgres" || pg.Status != "active" || pg.Postgres == nil || pg.Postgres.DSN == "" {
 		t.Fatalf("postgres PAM response = %+v", pg)
 	}
+	t.Logf("PostgreSQL lifetime remaining at API return: %s", time.Until(pg.ExpiresAt))
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/access/sessions/"+pg.ID, admin, nil)
 	if status != http.StatusOK {
 		t.Fatalf("postgres PAM readback status=%d; body=%s", status, body)
@@ -160,6 +163,7 @@ func TestServedPAMJITBrokersPostgresAndSSHWithAuditAndExpiry(t *testing.T) {
 	if !strings.HasPrefix(pg.Postgres.Username, "trstctl_pam_") {
 		t.Fatalf("postgres PAM username = %q", pg.Postgres.Username)
 	}
+	t.Logf("PostgreSQL lifetime remaining at first connect: %s", time.Until(pg.ExpiresAt))
 	assertPAMPostgresAccess(t, pg.Postgres.DSN, pgDSN, true)
 	if nativeExpiry := pamPostgresRoleValidUntil(t, pgDSN, pg.Postgres.Username); nativeExpiry.After(pg.ExpiresAt.Add(time.Second)) {
 		t.Fatalf("PostgreSQL role natively valid until %s, after PAM session deadline %s", nativeExpiry, pg.ExpiresAt)
@@ -907,6 +911,12 @@ func assertPAMPostgresAccess(t *testing.T, dsn, adminDSN string, wantOK bool) {
 		if wantOK {
 			t.Fatalf("connect with PAM postgres credential: %v", err)
 		}
+		// Network and configuration errors cannot establish that this
+		// PostgreSQL instance actually refused the former credential.
+		var refusal *pgconn.PgError
+		if !errors.As(err, &refusal) || (refusal.Code != "28P01" && refusal.Code != "28000") {
+			t.Fatalf("expected PostgreSQL authentication refusal, got %v", err)
+		}
 		return
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
@@ -915,8 +925,8 @@ func assertPAMPostgresAccess(t *testing.T, dsn, adminDSN string, wantOK bool) {
 	if wantOK && (err != nil || n != 1) {
 		t.Fatalf("query with PAM postgres credential: n=%d err=%v", n, err)
 	}
-	if !wantOK && err == nil {
-		t.Fatalf("expired PAM postgres credential still queried target")
+	if !wantOK {
+		t.Fatal("expired or revoked PAM postgres credential still opened a connection")
 	}
 }
 

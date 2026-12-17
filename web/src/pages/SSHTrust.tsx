@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { PageHeader } from "@/components/PageHeader";
 import { ProgressiveTaskList } from "@/components/ProgressiveTaskList";
@@ -98,13 +98,24 @@ export function SSHTrust() {
   const statusAccess = useProtocolOperation("getSSHStatus");
   const { runnable: canReadStatus } = statusAccess;
   const { runnable: canReadFleet } = useProtocolOperation("getSSHFleet");
-  const { runnable: canReadReceipts } = useProtocolOperation("getSSHKRLFleet");
+  const { runnable: canReadReceipts, checking: checkingReceipts } = useProtocolOperation("getSSHKRLFleet");
+  const [receiptReadFinished, setReceiptReadFinished] = useState(false);
+  const { key: locationKey, hash } = useLocation();
+  const requestedReports = hash === "#ssh-krl-fleet-heading";
   const [loadedStatus, setStatus] = useState<SSHStatus | null>(null);
   const status = canReadStatus ? loadedStatus : null;
   const [loadedFleet, setFleet] = useState<SSHFleetInventory | null>(null);
   const fleet = canReadFleet ? loadedFleet : null;
   const [loadedReceipts, setKRLFleet] = useState<SSHKRLFleet | null>(null);
   const krlFleet = canReadReceipts ? loadedReceipts : null;
+  const reportsAvailable = Boolean(krlFleet?.served && krlFleet.summary);
+  const showReportWarning = requestedReports && !checkingReceipts && (!canReadReceipts || receiptReadFinished) && !reportsAvailable;
+  useEffect(() => {
+    if (!requestedReports || !(reportsAvailable || showReportWarning)) return;
+    const heading = document.getElementById("ssh-krl-fleet-heading");
+    heading?.focus();
+    heading?.scrollIntoView?.({ block: "center" });
+  }, [locationKey, requestedReports, reportsAvailable, showReportWarning]);
   const [error, setError] = useState<string | null>(null);
   const [actionResult, setActionResult] = useState<string | null>(null);
   const [rollout, setRollout] = useState<SSHTrustRollout | null>(null);
@@ -153,6 +164,7 @@ export function SSHTrust() {
     setStatus(null);
     setFleet(null);
     setKRLFleet(null);
+    setReceiptReadFinished(false);
     setError(null);
     Promise.allSettled([canReadStatus ? api.sshStatus() : null, canReadFleet ? api.sshFleet() : null, canReadReceipts ? api.sshKRLFleet() : null]).then(
       ([statusResult, fleetResult, krlFleetResult]) => {
@@ -163,6 +175,7 @@ export function SSHTrust() {
         // Host receipts are secondary, like the fleet inventory: a failure
         // leaves the panel out rather than hiding the workflow status.
         if (krlFleetResult.status === "fulfilled") setKRLFleet(krlFleetResult.value);
+        setReceiptReadFinished(canReadReceipts);
 
         // The status response says whether SSH exists at all; the fleet response
         // is secondary inventory. During overload both can fail, and Promise.all
@@ -388,6 +401,11 @@ export function SSHTrust() {
       {fleet?.host_trust && <SSHHostTrustPanel view={fleet.host_trust} />}
 
       {krlFleet && <SSHKRLFleetPanel fleet={krlFleet} />}
+      {showReportWarning ? (
+        <p id="ssh-krl-fleet-heading" tabIndex={-1} className="text-sm text-status-warning" role="status">
+          {t("command.action.hostReportsMissing")}
+        </p>
+      ) : null}
 
       {fleet && (
         <section aria-labelledby="ssh-fleet-heading" className="grid gap-3 border-y border-border py-4">

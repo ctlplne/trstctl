@@ -4617,6 +4617,47 @@ export const messages = {
     defaultMessage: "Privileged access sessions are unavailable",
     description: "Unavailable-state heading when privileged access sessions cannot be loaded.",
   },
+  "admin.access.pamReadOnly": {
+    defaultMessage: "You can inspect sessions. To request one, ask an administrator for access:sessions.open.",
+    description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.pamSetup": {
+    defaultMessage:
+      "Ask the server administrator to enable PAM in the JSON file selected by TRSTCTL_CONFIG_FILE. For a first target, merge this example with the existing settings. Keep any stricter approval policy.",
+    description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.pamValidate": {
+    defaultMessage:
+      "Allow empty targets only if you plan to register them after startup. Run trstctl --check-config with the service configuration and restart the control plane. A registrar with access:targets.write can then register a target here.",
+    description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.pamReload": { defaultMessage: "Reload privileged sessions", description: "Privileged access, setup and recovery." },
+  "admin.access.pamPageError": {
+    defaultMessage: "Earlier sessions could not be loaded. Select Load more sessions to retry.",
+    description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.krlPending": {
+    defaultMessage: "Revocation requested. Waiting for the SSH revocation list to include the certificate. Hosts may still accept it.",
+    description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.krlUnverified": { defaultMessage: "List published · Host enforcement unverified", description: "Privileged access, setup and recovery." },
+  "admin.access.krlPublished": {
+    defaultMessage: "The published SSH revocation list includes this certificate. A host with an older list can still accept it.",
+    description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.krlEnforcement": {
+    defaultMessage: "Check each host’s installed list and confirm that a new login fails. End existing connections separately if needed.",
+    description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.krlHosts": { defaultMessage: "Check SSH host reports", description: "Privileged access, setup and recovery." },
+  "admin.access.gatewayRevocation": {
+    defaultMessage: "The broker recorded revocation. Check the gateway session evidence for the connection end time.",
+    description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.pamReadFailure": {
+    defaultMessage: "The session list could not be loaded. Check access and service health, then retry.",
+    description: "Read failure with an unknown cause.",
+  },
   "admin.access.pamUnavailableBody": {
     defaultMessage: "This deployment has no privileged-access broker enabled. People, roles, and access-key metadata still work.",
     description: "Safe static explanation when the optional privileged-access broker is unavailable.",
@@ -9620,11 +9661,11 @@ export const messages = {
   },
   "admin.access.revoking": { defaultMessage: "Requesting revocation…", description: "PAM revoke mutation pending label." },
   "admin.access.revokingPending": {
-    defaultMessage: "Revocation requested. Waiting for target confirmation; refreshes automatically.",
+    defaultMessage: "Revocation requested. Waiting for target confirmation. This view refreshes automatically.",
     description: "PAM revoking state explanation.",
   },
   "admin.access.revokedConfirmed": {
-    defaultMessage: "Target removal confirmed. For SSH, trstctl's revocation list includes the certificate; check each host has loaded the update.",
+    defaultMessage: "Target removal confirmed. The provider completed the revocation.",
     description: "Qualified PAM revocation completion state.",
   },
   "admin.access.revokeFailed": { defaultMessage: "Could not request revocation", description: "PAM revoke mutation failure title." },
@@ -23012,6 +23053,33 @@ export const messages = {
     defaultMessage: "Search or start a task",
     description: "Global task and object search field accessible label.",
   },
+  "command.action.issueCertificate": {
+    defaultMessage: "Issue a certificate through a reviewed credential request",
+    description: "Task search and operator navigation.",
+  },
+  "command.action.importTitle": { defaultMessage: "Import certificates", description: "Task search and operator navigation." },
+  "command.action.importBody": {
+    defaultMessage: "Preview certificate inventory and review previous imports",
+    description: "Task search and operator navigation.",
+  },
+  "command.action.cbomTitle": { defaultMessage: "Cryptographic inventory (CBOM)", description: "Task search and operator navigation." },
+  "command.action.cbomBody": {
+    defaultMessage: "Review algorithms, application dependencies and scan evidence",
+    description: "Task search and operator navigation.",
+  },
+  "command.action.pamTitle": { defaultMessage: "Privileged access (PAM)", description: "Task search and operator navigation." },
+  "command.action.pamBody": { defaultMessage: "Inspect temporary sessions, approvals and broker setup", description: "Task search and operator navigation." },
+  "command.action.checkoutTitle": { defaultMessage: "Account checkout", description: "Task search and operator navigation." },
+  "command.action.checkoutBody": {
+    defaultMessage: "Inspect vaulted account access, return deadlines and check-in",
+    description: "Task search and operator navigation.",
+  },
+  "command.action.breakGlassTitle": { defaultMessage: "Break-glass accounts", description: "Task search and operator navigation." },
+  "command.action.breakGlassBody": { defaultMessage: "Review emergency access and the release history", description: "Task search and operator navigation." },
+  "command.action.hostReportsMissing": {
+    defaultMessage: "SSH host reports are unavailable. Confirm the installed list and access on each target before closing the incident.",
+    description: "Task search and operator navigation.",
+  },
   "command.searchPlaceholder": {
     defaultMessage: "Try “issue a certificate” or search by name",
     description: "Example-led placeholder for global task and object search.",
@@ -34413,10 +34481,6 @@ export const messages = {
   "source.open.command.palette.c022b19a38": {
     defaultMessage: "Open task search",
     description: "Plain-language keyboard shortcut label for global task and object search.",
-  },
-  "source.open.the.self.service.request.workflow.a5dd4f8af7": {
-    defaultMessage: "Open the self-service request workflow",
-    description: "DA-14 sweep: migrated hardcoded copy from src/components/CommandPalette.tsx.",
   },
   "source.openssl.req.new.newkey.ec.pkeyopt.ec.param.c1a1d7efe2": {
     defaultMessage:

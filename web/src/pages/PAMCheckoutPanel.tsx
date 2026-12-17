@@ -115,7 +115,7 @@ export function PAMCheckoutPanel({ subject, canRequest, canCheckInAny }: { subje
   return (
     <section aria-labelledby="pam-checkout-heading" className="grid gap-3">
       <div>
-        <h3 id="pam-checkout-heading" className="text-body font-semibold">
+        <h3 id="pam-checkout-heading" tabIndex={-1} className="text-body font-semibold">
           {t("admin.access.checkout.heading")}
         </h3>
         <p className="text-sm text-muted-foreground">{t("admin.access.checkout.description")}</p>

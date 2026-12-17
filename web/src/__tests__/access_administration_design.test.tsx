@@ -198,6 +198,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("offers a personal request only for enabled targets and discards any earlier workload proof", async () => {
+    authFixture.subject = member.subject;
     const user = userEvent.setup();
     apiMock.pamTargets.mockResolvedValue({
       items: [
@@ -264,6 +265,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("requests review before creating access and clears the one-time database credential on close", async () => {
+    authFixture.subject = member.subject;
     const user = userEvent.setup();
     let reviewCount = 0;
     apiMock.pamRequestProgress.mockImplementation(async () => ({
@@ -341,6 +343,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("opens an SSH session for the browser with no key and offers its terminal (A259)", async () => {
+    authFixture.subject = member.subject;
     const user = userEvent.setup();
     apiMock.pamRequestProgress.mockResolvedValue({
       request_id: "55555555-5555-4555-8555-555555555555",
@@ -398,6 +401,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("opens a Kubernetes session for the browser and its terminal in a listed pod (A259, A259-L4)", async () => {
+    authFixture.subject = member.subject;
     const user = userEvent.setup();
     const review = {
       request_id: "88888888-8888-4888-8888-888888888888",
@@ -453,6 +457,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("opens a Redis session for the browser and its database console takes a command (A259-L5)", async () => {
+    authFixture.subject = member.subject;
     const user = userEvent.setup();
     const review = {
       request_id: "77777777-7777-4777-8777-777777777777",

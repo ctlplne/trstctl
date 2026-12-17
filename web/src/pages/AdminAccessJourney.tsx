@@ -5,9 +5,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ChevronDown, History, KeyRound, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, UserMinus, Users } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { AdministratorInvitation } from "@/components/AdministratorInvitation";
 import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
@@ -152,7 +153,7 @@ export function AdminAccess() {
 
   const [tokens, setTokens] = useState<APIToken[]>([]);
   const [pamRows, setPAMRows] = useState<PAMSession[] | null>(null);
-  const [pamUnavailable, setPAMUnavailable] = useState<string | null>(null);
+  const [pamUnavailable, setPAMUnavailable] = useState<"disabled" | "unavailable" | "page" | null>(null);
   const [pamCursor, setPAMCursor] = useState<string | undefined>(undefined);
   const [sessionDetailsLoading, setSessionDetailsLoading] = useState(false);
   const [sessionDetailsLoaded, setSessionDetailsLoaded] = useState(false);
@@ -235,6 +236,22 @@ export function AdminAccess() {
   // A275: a risk alert links a session's recording as ?session=<id>.
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedSession = searchParams.get("session");
+  const { key: locationKey } = useLocation();
+  const sessionSection = useRef<HTMLDetailsElement>(null);
+  const task = linkedSession ? null : searchParams.get("task");
+  const taskHeading =
+    task === "pam" ? "privileged-sessions-heading" : task === "checkout" ? "pam-checkout-heading" : task === "break-glass" ? "pam-breakglass-heading" : null;
+  useEffect(() => {
+    const disclosure = sessionSection.current;
+    if (!taskHeading || !disclosure) return;
+    disclosure.open = true;
+    // Native toggle performs the existing lazy reads. A disabled broker
+    // replaces checkout and emergency access with its setup instructions.
+    if (!sessionDetailsLoaded) return;
+    const heading = disclosure.querySelector<HTMLElement>(`#${taskHeading}`) ?? disclosure.querySelector<HTMLElement>("#privileged-sessions-heading");
+    heading?.focus();
+    heading?.scrollIntoView?.({ block: "center" });
+  }, [locationKey, taskHeading, sessionDetailsLoaded]);
   const [linkedSessionError, setLinkedSessionError] = useState<string | null>(null);
   useEffect(() => {
     if (!linkedSession) return;
@@ -288,7 +305,10 @@ export function AdminAccess() {
   const offboardTriggerRef = useRef<HTMLButtonElement>(null);
   const pamTriggerRef = useRef<HTMLButtonElement>(null);
   const roleRows = useMemo(() => roles?.items ?? [], [roles]);
-  const canWriteAccess = !!user?.permissions?.some((permission) => permission === "*" || permission === "access:write");
+  const canWriteAccess = hasPermission(user, "access:write");
+  // AccessWrite includes AccessSessionsOpen on the server. The latter only
+  // authorizes withdrawal of requests made by this principal.
+  const canRequestSession = canWriteAccess || hasPermission(user, "access:sessions.open");
   const activeMembers = useMemo(() => members.filter((member) => member.status !== "offboarded"), [members]);
   const pamColumns = useMemo<DataGridColumn<PAMSession>[]>(
     () => [
@@ -312,7 +332,7 @@ export function AdminAccess() {
       {
         id: "status",
         header: translateNow("source.status.920e413c7d"),
-        cell: (session) => <StatusBadge value={session.status} label={session.status} tone={pamStatusTone(session.status)} />,
+        cell: (session) => <PAMSessionStatus session={session} />,
       },
       { id: "expires", header: t("admin.access.expires"), cell: (session) => formatOptionalDate(session.expires_at, formatPolicy) },
     ],
@@ -376,7 +396,8 @@ export function AdminAccess() {
       setPAMCursor(pamResult.value.next_cursor);
     } else {
       setPAMRows(null);
-      setPAMUnavailable(accessProblemMessage(pamResult.reason, t("admin.access.pamUnavailableTitle")));
+      setPAMUnavailable(disabledPAMBroker(pamResult.reason) ? "disabled" : "unavailable");
+      setPAMCursor(undefined);
     }
     setSessionDetailsLoaded(true);
     setSessionDetailsLoading(false);
@@ -393,12 +414,13 @@ export function AdminAccess() {
   async function loadMorePAMSessions() {
     if (!pamCursor) return;
     setPAMLoadingMore(true);
+    setPAMUnavailable(null);
     try {
       const page = await api.pamSessions({ limit: 20, cursor: pamCursor });
       setPAMRows((current) => [...(current ?? []), ...(page.items ?? [])]);
       setPAMCursor(page.next_cursor);
-    } catch (err) {
-      setPAMUnavailable(accessProblemMessage(err, t("admin.access.pamUnavailableTitle")));
+    } catch {
+      setPAMUnavailable("page");
     } finally {
       setPAMLoadingMore(false);
     }
@@ -937,7 +959,12 @@ export function AdminAccess() {
           </section>
         </AccessDisclosure>
 
-        <AccessDisclosure title={t("admin.access.sessionsSummary")} description={t("admin.access.sessionsBody")} onToggle={loadSessionsWhenOpened}>
+        <AccessDisclosure
+          elementRef={sessionSection}
+          title={t("admin.access.sessionsSummary")}
+          description={t("admin.access.sessionsBody")}
+          onToggle={loadSessionsWhenOpened}
+        >
           {sessionDetailsLoading ? <LoadingState>{t("admin.access.sessionsLoading")}</LoadingState> : null}
           {sessionDetailsError ? (
             <ErrorState title={t("admin.access.sessionsFailed")}>
@@ -954,10 +981,12 @@ export function AdminAccess() {
                   <h3 id="access-keys-heading" className="text-body font-semibold">
                     {t("admin.access.accessKeys")}
                   </h3>
-                  <Button ref={accessKeyTriggerRef} type="button" size="sm" variant="outline" onClick={() => setAccessKeyOpen(true)}>
-                    <KeyRound className="h-4 w-4" aria-hidden="true" />
-                    {t("admin.access.createAccessKey")}
-                  </Button>
+                  {canWriteAccess ? (
+                    <Button ref={accessKeyTriggerRef} type="button" size="sm" variant="outline" onClick={() => setAccessKeyOpen(true)}>
+                      <KeyRound className="h-4 w-4" aria-hidden="true" />
+                      {t("admin.access.createAccessKey")}
+                    </Button>
+                  ) : null}
                 </div>
                 {tokens.length ? (
                   <>
@@ -1001,16 +1030,17 @@ export function AdminAccess() {
 
               <section aria-labelledby="privileged-sessions-heading" className="grid gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 id="privileged-sessions-heading" className="text-body font-semibold">
+                  <h3 id="privileged-sessions-heading" tabIndex={-1} className="text-body font-semibold">
                     {t("admin.access.privilegedSessions")}
                   </h3>
-                  {pamRows ? (
+                  {pamRows && canRequestSession ? (
                     <Button ref={pamTriggerRef} type="button" size="sm" variant="outline" onClick={() => setPAMFormOpen(true)}>
                       <KeyRound className="h-4 w-4" aria-hidden="true" />
                       {t("admin.access.openSession")}
                     </Button>
                   ) : null}
                 </div>
+                {pamRows && !canRequestSession ? <p className="text-sm text-muted-foreground">{t("admin.access.pamReadOnly")}</p> : null}
                 {pamRows?.length ? (
                   <DataGrid
                     ariaLabel={t("admin.access.privilegedSessions")}
@@ -1031,8 +1061,30 @@ export function AdminAccess() {
                 {pamRows && pamRows.length === 0 ? <UnavailableState title={t("admin.access.noSessions")} /> : null}
                 {pamUnavailable ? (
                   <UnavailableState title={t("admin.access.pamUnavailableTitle")}>
-                    <p>{t("admin.access.pamUnavailableBody")}</p>
-                    {pamUnavailable === t("admin.access.pamUnavailableTitle") ? null : <p className="mt-1">{pamUnavailable}</p>}
+                    {pamUnavailable === "disabled" ? (
+                      <div className="grid gap-2 text-left">
+                        <p>{t("admin.access.pamUnavailableBody")}</p>
+                        <p>{t("admin.access.pamSetup")}</p>
+                        <pre className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+                          <code>{JSON.stringify({ pam: { enabled: true, allow_empty_targets: true, required_approvals: 2 } }, null, 2)}</code>
+                        </pre>
+                        <p>{t("admin.access.pamValidate")}</p>
+                      </div>
+                    ) : (
+                      <p>{t(pamUnavailable === "page" ? "admin.access.pamPageError" : "admin.access.pamReadFailure")}</p>
+                    )}
+                    {pamUnavailable !== "page" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="mt-2"
+                        disabled={sessionDetailsLoading}
+                        onClick={() => void loadSessionDetails(true)}
+                      >
+                        {t("admin.access.pamReload")}
+                      </Button>
+                    ) : null}
                   </UnavailableState>
                 ) : null}
               </section>
@@ -1058,7 +1110,7 @@ export function AdminAccess() {
               {pamRows ? (
                 <PAMCheckoutPanel
                   subject={user?.subject ?? ""}
-                  canRequest={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:sessions.open")}
+                  canRequest={canRequestSession}
                   canCheckInAny={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:write")}
                 />
               ) : null}
@@ -1073,7 +1125,7 @@ export function AdminAccess() {
               {pamRows ? (
                 <PAMBreakGlassPanel
                   subject={user?.subject ?? ""}
-                  canRelease={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:sessions.open")}
+                  canRelease={canRequestSession}
                   canReview={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:approve")}
                 />
               ) : null}
@@ -1228,7 +1280,7 @@ export function AdminAccess() {
         </Dialog>
       ) : null}
 
-      {accessKeyOpen ? (
+      {accessKeyOpen && canWriteAccess ? (
         <Dialog
           open
           onClose={closeAccessKeyDialog}
@@ -1348,12 +1400,12 @@ export function AdminAccess() {
         <PAMDetailDialog
           session={pamDetail}
           formatPolicy={formatPolicy}
-          canRevoke={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:write")}
+          canRevoke={canWriteAccess || (canRequestSession && !!user?.subject && user.subject === pamDetail.requested_by)}
           onUpdate={updatePAMSession}
           onClose={closePAMDetail}
         />
       ) : null}
-      {pamFormOpen ? (
+      {pamFormOpen && canRequestSession ? (
         <PAMFormDialog
           locked={pamExact !== null}
           busy={pamBusy}
@@ -1366,7 +1418,7 @@ export function AdminAccess() {
           returnFocusRef={pamTriggerRef}
           onClose={closePAMDialog}
           onRequest={requestPrivilegedSession}
-          onEmergency={user?.permissions?.some((permission) => permission === "*" || permission === "access:sessions.open") ? openEmergencySession : undefined}
+          onEmergency={canRequestSession ? openEmergencySession : undefined}
           onRetry={() => requestPrivilegedSession(defaultPAMSessionForm)}
           onActivate={activatePrivilegedSession}
           onCopy={copyPAMSessionID}
@@ -1378,18 +1430,20 @@ export function AdminAccess() {
 }
 
 function AccessDisclosure({
+  elementRef,
   title,
   description,
   children,
   onToggle,
 }: {
+  elementRef?: React.RefObject<HTMLDetailsElement | null>;
   title: string;
   description: string;
   children: ReactNode;
   onToggle?: (event: SyntheticEvent<HTMLDetailsElement>) => void;
 }) {
   return (
-    <details className="group rounded-panel border border-border bg-card" onToggle={onToggle}>
+    <details ref={elementRef} className="group rounded-panel border border-border bg-card" onToggle={onToggle}>
       <summary className="flex cursor-pointer list-none items-start justify-between gap-4 p-comfortable marker:hidden">
         <span>
           <span className="block text-body font-semibold">{title}</span>
@@ -1472,6 +1526,7 @@ function PAMDetailDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const [revokeReason, setRevokeReason] = useState("");
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -1528,7 +1583,7 @@ function PAMDetailDialog({
           {current.id}
         </DetailRow>
         <DetailRow term={translateNow("source.status.920e413c7d")}>
-          <StatusBadge value={current.status} label={current.status} tone={pamStatusTone(current.status)} />
+          <PAMSessionStatus session={current} />
         </DetailRow>
         <DetailRow term={translateNow("source.subject.6897128384")} mono>
           {current.subject}
@@ -1567,12 +1622,22 @@ function PAMDetailDialog({
       {current.target_type === "rdp" ? <DesktopReplay sessionID={current.id} active={current.status === "active" || current.status === "revoking"} /> : null}
       {current.status === "revoking" ? (
         <p className="px-5 pb-3 text-sm" role="status">
-          {t("admin.access.revokingPending")}
+          {t(current.target_type === "ssh" ? "admin.access.krlPending" : "admin.access.revokingPending")}
         </p>
       ) : null}
-      {current.status === "revoked" ? (
+      {current.status === "revoked" && current.target_type === "ssh" ? (
+        <div className="grid gap-2 px-5 pb-3 text-sm" role="status">
+          <p>{t("admin.access.krlPublished")}</p>
+          <p>{t("admin.access.krlEnforcement")}</p>
+          {hasPermission(user, "certs:read") ? (
+            <Link to="/ssh#ssh-krl-fleet-heading" className="underline">
+              {t("admin.access.krlHosts")}
+            </Link>
+          ) : null}
+        </div>
+      ) : current.status === "revoked" ? (
         <p className="px-5 pb-3 text-sm" role="status">
-          {t("admin.access.revokedConfirmed")}
+          {t(current.delivery === "gateway" ? "admin.access.gatewayRevocation" : "admin.access.revokedConfirmed")}
         </p>
       ) : null}
       {current.status === "revocation_failed" ? (
@@ -2089,6 +2154,23 @@ function accessProblemMessage(error: unknown, fallback: string): string {
 
 function formatOptionalDate(value: string | undefined, policy: FormatPolicy): string {
   return value ? formatDateTime(value, policy) : "—";
+}
+
+function disabledPAMBroker(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 503) return false;
+  try {
+    return JSON.parse(error.body)?.code === "pam_broker_disabled";
+  } catch {
+    return false;
+  }
+}
+
+function PAMSessionStatus({ session }: { session: PAMSession }) {
+  const { t } = useTranslation();
+  if (session.target_type === "ssh" && session.status === "revoked") {
+    return <StatusBadge value={session.status} label={t("admin.access.krlUnverified")} tone="warning" />;
+  }
+  return <StatusBadge value={session.status} label={session.status} tone={pamStatusTone(session.status)} />;
 }
 
 function pamStatusTone(status: string): StatusTone {

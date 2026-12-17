@@ -30,9 +30,9 @@ vi.mock("@/lib/api", async () => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
-function renderSSHTrust() {
+function renderSSHTrust(entry = "/ssh") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[entry]}>
       <AppQueryProvider>
         <SSHTrust />
       </AppQueryProvider>
@@ -185,6 +185,20 @@ describe("SSH trust served workflow surface", () => {
       status: "retired",
       recorded_at: "2026-06-27T10:20:00Z",
     });
+  });
+
+  it("lands on host evidence when a PAM operator follows the revocation link", async () => {
+    renderSSHTrust("/ssh#ssh-krl-fleet-heading");
+    const heading = await screen.findByRole("heading", { name: "Revocation list on hosts" });
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+  it("reports missing host evidence on a direct link even when SSH status is healthy", async () => {
+    apiMock.sshKRLFleet.mockRejectedValue(new Error("upstream.private"));
+    renderSSHTrust("/ssh#ssh-krl-fleet-heading");
+    const warning = await screen.findByText(/SSH host reports are unavailable/);
+    await waitFor(() => expect(warning).toHaveFocus());
+    expect(screen.queryByText(/upstream.private/)).not.toBeInTheDocument();
+    expect(screen.queryByText("SSH workflow failed")).not.toBeInTheDocument();
   });
 
   it("keeps independent SSH inventory when signing is off without reporting a service failure", async () => {

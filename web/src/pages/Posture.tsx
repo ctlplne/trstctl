@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Bell, FileWarning, Radar, ShieldAlert } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { AuthorityAgreementPanel } from "@/components/AuthorityAgreementPanel";
@@ -87,6 +87,17 @@ export function Posture() {
   const [params] = useSearchParams();
   const applicationID = params.get("application")?.trim() ?? "";
   const [inventoryOpen, setInventoryOpen] = useState(Boolean(applicationID));
+  const location = useLocation();
+  const cbomHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (params.get("task") !== "cbom") return;
+    setInventoryOpen(true);
+    const frame = requestAnimationFrame(() => {
+      cbomHeading.current?.focus();
+      cbomHeading.current?.scrollIntoView?.({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [location.key, params]);
   const [planningOpen, setPlanningOpen] = useState(false);
   const planningDisclosureRef = useRef<HTMLDetailsElement>(null);
   const assessmentHeading = useRef<HTMLHeadingElement>(null);
@@ -470,7 +481,7 @@ export function Posture() {
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <div>
-              <h2 id="cbom-heading" className="text-title font-semibold">
+              <h2 ref={cbomHeading} id="cbom-heading" tabIndex={-1} className="text-title font-semibold">
                 {translateNow("source.cbom.and.cryptographic.observability.11b90cf944")}
               </h2>
               <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{translateNow("source.the.cbom.scanner.inventories.algorithms.ke.94de5272b7")}</p>

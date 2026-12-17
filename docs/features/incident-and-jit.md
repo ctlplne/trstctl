@@ -306,6 +306,14 @@ resource.
 A person can request temporary access without supplying a machine identity when
 a registrar has explicitly allowed personal sessions on the destination.
 
+Search for **PAM** or **privileged access** in the console. The command opens
+**Sessions and access keys** and focuses the session list. Reading the list
+requires `access:read`. Requesting a session also requires `access:sessions.open`
+or `access:write`. A viewer can still inspect evidence. If the server reports a
+disabled broker, the console shows the first registration example. For a
+temporary read failure, check service health and select **Reload privileged
+sessions** before changing configuration.
+
 The deployment administrator must first enable the broker with a configured
 target or [allow the first registration after startup](../configuration.md#privileged-access-broker-targets).
 For a database, configure the provider for the same tenant before registration.
@@ -371,7 +379,8 @@ The OpenAPI schema for `PendingApprovalRequest` lists supported actions per
 resource under `x-trstctl-approval-actions`. The same verb can have a different
 effect on different resources. Check the pair before displaying a decision.
 The original requester can read the current non-secret count and status at
-`GET /api/v1/access/session-requests/{approval_request_id}` with `access:write`.
+`GET /api/v1/access/session-requests/{approval_request_id}` with
+`access:sessions.open` or `access:write`.
 Other requesters receive 404, even in the same tenant. The console refreshes this
 exact status while its review dialog is open and lets the operator refresh it
 manually. It asks for custodians only while review is pending; approved review
@@ -393,15 +402,20 @@ worker is unavailable. SSH access ends at the certificate `valid_before` time.
 The event trail is filterable by `pam.session.activation_requested`, `pam.session.started`, and
 `pam.session.expired`; credential material is not written into those events.
 For early incident containment, `POST /api/v1/access/sessions/{id}/revoke`
-requires `access:write`, an `Idempotency-Key`, and a nonempty `reason`. It first
+requires an `Idempotency-Key` and a nonempty `reason`. The original requester
+can revoke their own session with `access:sessions.open`. Revoking another
+requester's session requires `access:write`. The server first
 records `pam.session.revocation_requested` with the authenticated actor and moves
 the session to `revoking`. The worker marks it `revoked` only after the PostgreSQL
 provider confirms role removal, or after the tenant's served SSH KRL includes the
-exact PAM certificate serial and key ID. The latter confirms publication, not that
-every host downloaded the KRL: sshd must use `RevokedKeys` with the current
-`GET /ssh/krl` artifact. The console shows these two states and polls readback.
-`pam.session.revoked` records completion. Native expiry remains an independent
-deadline; a stopped worker cannot extend a PostgreSQL role beyond `rolvaliduntil`
+exact PAM certificate serial and key ID. For SSH, `pam.session.revoked` records
+publication. Until each host loads the updated list, it may accept new logins.
+With `certs:read`, follow **Check SSH host reports** from the session to compare
+the signed receipts with the published version. For a missing or stale receipt,
+verify that sshd uses `RevokedKeys` with the current `GET /ssh/krl` artifact.
+Confirm that a new login with the revoked certificate fails on each target.
+Close any existing connections separately. Native expiry imposes an independent
+deadline. A stopped worker cannot extend a PostgreSQL role beyond `rolvaliduntil`
 or an SSH certificate beyond `valid_before`.
 If PostgreSQL provider removal exhausts delivery retries, the session becomes
 `revocation_failed` with a closed, non-secret error class and failure time. This

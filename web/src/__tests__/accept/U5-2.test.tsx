@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Link } from "react-router-dom";
 import { Posture } from "@/pages/Posture";
 import { AppQueryProvider } from "@/lib/query";
 
@@ -79,6 +79,24 @@ beforeEach(() => {
 });
 
 describe("U5-2 CBOM inventory explorer", () => {
+  it("opens and focuses inventory again when the operator reselects CBOM on this page", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/posture?task=cbom"]}>
+        <AppQueryProvider>
+          <Link to="/posture?task=cbom">Show inventory</Link>
+          <Posture />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+    const heading = await screen.findByRole("heading", { name: "CBOM and cryptographic observability" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    await user.click(screen.getByText("Algorithm inventory and scan evidence", { exact: true }));
+    await waitFor(() => expect(heading).not.toBeVisible());
+    await user.click(screen.getByRole("link", { name: "Show inventory" }));
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(apiMock.startCBOMScan).not.toHaveBeenCalled();
+  });
   it("renders the served CBOM asset inventory and triggers a scan from the UI", async () => {
     const user = userEvent.setup();
     render(

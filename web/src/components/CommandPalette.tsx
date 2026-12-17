@@ -28,7 +28,8 @@ interface ActionCommand {
   id: string;
   label: string;
   description: string;
-  permissionAny?: string[];
+  permissionAny?: readonly string[];
+  searchOnly?: boolean;
   run: () => void | Promise<void>;
 }
 
@@ -118,8 +119,14 @@ function routeScore(command: RouteCommand, query: string): number {
 
 function matchesAction(command: ActionCommand, query: string): boolean {
   const needle = query.trim().toLowerCase();
-  if (!needle) return true;
-  return [command.label, command.description].some((value) => value.toLowerCase().includes(needle));
+  if (!needle) return !command.searchOnly;
+  // Match check-out, checkout and check out on task links. Keep literal
+  // matching for actions that execute a change, including discovery.
+  const compact = (value: string) => value.replace(/[\s\u2010-\u2015-]+/gu, "");
+  const term = compact(needle);
+  return [command.label, command.description].some(
+    (value) => value.toLowerCase().includes(needle) || (command.searchOnly && term.length > 0 && compact(value.toLowerCase()).includes(term)),
+  );
 }
 
 function useDebouncedValue<T>(value: T, ms: number): T {
@@ -146,7 +153,7 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
       {
         id: "action:issue-credential",
         label: translateNow("source.issue.credential.ab0616c48f"),
-        description: translateNow("source.open.the.self.service.request.workflow.a5dd4f8af7"),
+        description: t("command.action.issueCertificate"),
         permissionAny: ["certs:request"],
         run: () => {
           navigate("/request");
@@ -221,6 +228,23 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
           onClose();
         },
       },
+      ...[
+        { to: "/certificates?import=new", label: t("command.action.importTitle"), description: t("command.action.importBody") },
+        { to: "/posture?task=cbom", label: t("command.action.cbomTitle"), description: t("command.action.cbomBody") },
+        { to: "/admin/access?task=pam", label: t("command.action.pamTitle"), description: t("command.action.pamBody") },
+        { to: "/admin/access?task=checkout", label: t("command.action.checkoutTitle"), description: t("command.action.checkoutBody") },
+        { to: "/admin/access?task=break-glass", label: t("command.action.breakGlassTitle"), description: t("command.action.breakGlassBody") },
+      ].map(({ to, label, description }) => ({
+        id: `navigate:${to}`,
+        label,
+        description,
+        searchOnly: true,
+        permissionAny: permissionAnyForPath(to),
+        run: () => {
+          navigate(to);
+          onClose();
+        },
+      })),
     ],
     [navigate, onClose, t],
   );

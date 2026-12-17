@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { CommandPalette } from "@/components/CommandPalette";
 
 // CommandPalette filters its commands by the caller's permissions, and this test
@@ -34,11 +34,20 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
+function Destination() {
+  const location = useLocation();
+  return <output aria-label="current destination">{location.pathname + location.search}</output>;
+}
+
 function renderPalette(onClose = vi.fn(), operator = fullyPermittedOperator) {
   return render(
     <MemoryRouter initialEntries={["/"]}>
+      <Destination />
       <Routes>
         <Route path="/" element={<CommandPalette open onClose={onClose} user={operator} />} />
+        {["/certificates", "/admin/access", "/posture"].map((path) => (
+          <Route path={path} element={<div />} key={path} />
+        ))}
         <Route path="/protocols" element={<h1>Enrollment protocols destination</h1>} />
         <Route path="/discovery" element={<h1>Discovery destination</h1>} />
         <Route path="/request" element={<h1>Request destination</h1>} />
@@ -48,6 +57,40 @@ function renderPalette(onClose = vi.fn(), operator = fullyPermittedOperator) {
 }
 
 describe("C10-8 command palette search and actions", () => {
+  it.each([
+    ["import", "/certificates?import=new"],
+    ["CBOM", "/posture?task=cbom"],
+    ["PAM", "/admin/access?task=pam"],
+    ["privileged access", "/admin/access?task=pam"],
+    ["checkout", "/admin/access?task=checkout"],
+    ["check out", "/admin/access?task=checkout"],
+    ["break-glass", "/admin/access?task=break-glass"],
+    ["break glass", "/admin/access?task=break-glass"],
+    ["issue a certificate", "/request"],
+  ])("navigates from %s to the intended task without executing it", async (query, url) => {
+    const user = userEvent.setup();
+    const close = vi.fn();
+    renderPalette(close);
+    await user.type(screen.getByRole("searchbox"), query + "{Enter}");
+    expect(await screen.findByLabelText("current destination")).toHaveTextContent(url);
+    expect(close).toHaveBeenCalledOnce();
+    expect(apiMock.startDiscoveryRun).not.toHaveBeenCalled();
+  });
+
+  it("withholds restricted destinations even on an exact keyword match", async () => {
+    const user = userEvent.setup();
+    renderPalette(vi.fn(), { ...fullyPermittedOperator, permissions: ["audit:read"] });
+    const input = screen.getByRole("searchbox");
+    for (const query of ["PAM", "CBOM", "import", "checkout", "break glass", "issue a certificate"]) {
+      await user.clear(input);
+      await user.type(input, query);
+      expect(
+        screen.queryByRole("button", {
+          name: /privileged access|cryptographic inventory|import certificates|account checkout|break-glass accounts|issue credential/i,
+        }),
+      ).not.toBeInTheDocument();
+    }
+  });
   beforeEach(() => {
     vi.restoreAllMocks();
     for (const mock of Object.values(apiMock)) mock.mockReset();
