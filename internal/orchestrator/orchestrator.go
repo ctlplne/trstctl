@@ -799,6 +799,17 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 			if err != nil {
 				return err
 			}
+			if from == StateRequested && to == StateIssued {
+				// A preview or a different idempotency key cannot authorize
+				// using another rule after the initial request was approved.
+				binding := issuance
+				if approval != nil {
+					binding = approval.Issuance
+				}
+				if err := ValidatePreparedIssuanceProfile(locked, binding); err != nil {
+					return err
+				}
+			}
 			// Resolve a prepared deployment against the current target before
 			// appending its durable intent. Deletion takes this same row lock.
 			// Replay of an existing event follows the reconciliation path.

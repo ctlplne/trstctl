@@ -41,6 +41,11 @@ active. Further saves wait for review against that version. When someone
 approves one of two pending first versions, the other becomes **superseded**.
 Review the active rule and submit a fresh change if you still need it.
 
+If a rule changes after a certificate request is prepared and before signing
+starts, submit a new request against the current version. Approval of the old
+request cannot authorize signing under the replacement rule. A certificate
+already signed keeps the original rule in its history.
+
 When switching between Expert JSON and the guided form, the editor preserves
 the approval setting. If the other JSON fields differ from the guided form,
 finish in Expert JSON to preserve the entire change.

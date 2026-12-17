@@ -3,6 +3,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,32 @@ func IssuanceRequestIssueIdempotencyKey(id string) string {
 // identity derived by the guarded requested->issued transition.
 func IssuanceRequestCertificateIdempotencyKey(id string) string {
 	return "issue:transition:" + IssuanceRequestIssueIdempotencyKey(id)
+}
+
+// ValidatePreparedIssuanceProfile checks the initial rule selected by an
+// approved request against the exact revision about to be signed. Renewals
+// follow the current revision and completed first issues retain their history.
+func ValidatePreparedIssuanceProfile(identity store.Identity, binding *store.OperationApprovalIssuanceBinding) error {
+	if identity.Status != string(StateRequested) || !bytes.Contains(identity.Attributes, []byte(`"issuance_request_id"`)) {
+		return nil
+	}
+	var prepared struct {
+		RequestID string `json:"issuance_request_id"`
+		Name      string `json:"profile_name"`
+		Version   int    `json:"profile_version"`
+	}
+	if err := json.Unmarshal(identity.Attributes, &prepared); err != nil {
+		return fmt.Errorf("%w: cannot read the prepared certificate rule, submit a new request", ErrIssuanceRequestNotReady)
+	}
+	if prepared.RequestID == "" || (prepared.Name == "" && prepared.Version == 0) {
+		// Compatibility requests may leave the profile to the deployment.
+		return nil
+	}
+	if binding == nil || prepared.Name == "" || prepared.Version <= 0 ||
+		prepared.Name != binding.ProfileName || prepared.Version != binding.ProfileVersion {
+		return fmt.Errorf("%w: the certificate rule changed after preparation, submit a new request for the current rule", ErrIssuanceRequestNotReady)
+	}
+	return nil
 }
 
 // validateIssuanceRequestTransition keeps the request's approved public CSR

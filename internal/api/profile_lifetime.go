@@ -37,7 +37,13 @@ func validateProfileSigningLifetime(name string, maximum time.Duration, issuerSo
 // worker still validates the final CSR, but an ACME-only or name-constrained
 // profile must not leave an identity claiming to be issued with no certificate.
 func (a *API) validateIdentityProfileLifetime(ctx context.Context, tenantID string, identity store.Identity, requirement orchestrator.ProfileApprovalRequirement, transitionCSR string) error {
-	if (identity.Kind != store.KindX509Certificate && identity.Kind != "x509") || requirement.ProfileName == "" {
+	if identity.Kind != store.KindX509Certificate && identity.Kind != "x509" {
+		return nil
+	}
+	if err := orchestrator.ValidatePreparedIssuanceProfile(identity, requirement.IssuanceBinding()); err != nil {
+		return lifecyclePreviewAPIError(err)
+	}
+	if requirement.ProfileName == "" {
 		return nil
 	}
 	var attrs map[string]json.RawMessage
