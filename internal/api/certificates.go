@@ -55,10 +55,10 @@ type certificateResponse struct {
 	Source                  string     `json:"source"`
 	ExpectedEphemeralExpiry bool       `json:"expected_ephemeral_expiry"`
 	CreatedAt               time.Time  `json:"created_at"`
-	// Lifecycle status (active | superseded | revoked) and revocation metadata, so
-	// the served surface reflects a revoked certificate — a revoked cert is
-	// visibly "revoked", not silently still "active".
+	// Status describes the certificate at read time. Keep the durable
+	// lifecycle state separate so time passing cannot erase a revocation.
 	Status            string     `json:"status"`
+	LifecycleStatus   string     `json:"lifecycle_status"`
 	RevocationPending bool       `json:"revocation_pending"`
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
 	RevocationReason  string     `json:"revocation_reason,omitempty"`
@@ -167,12 +167,33 @@ type certificateHealthItem struct {
 	DeploymentLocation string     `json:"deployment_location"`
 	Source             string     `json:"source"`
 	Status             string     `json:"status"`
+	LifecycleStatus    string     `json:"lifecycle_status"`
 	NotAfter           *time.Time `json:"not_after"`
 	DaysRemaining      int        `json:"days_remaining"`
 	ExternallyIssued   bool       `json:"externally_issued"`
 }
 
+// A certificate can expire without any change to its lifecycle record.
+// Compare exact instants before calculating rounded days remaining.
+func inventoryStatus(c store.Certificate, at time.Time) string {
+	if c.Status != "active" {
+		return c.Status
+	}
+	if c.NotAfter != nil && c.NotAfter.Before(at) {
+		return "expired"
+	}
+	if c.NotBefore != nil && c.NotBefore.After(at) {
+		return "not_yet_valid"
+	}
+	return c.Status
+}
+
 func toCertificateResponse(c store.Certificate) certificateResponse {
+	return toCertificateResponseAt(c, time.Now())
+}
+
+func toCertificateResponseAt(c store.Certificate, at time.Time) certificateResponse {
+	c.NotBefore = c.ImportStart()
 	sans := c.SANs
 	if sans == nil {
 		sans = []string{}
@@ -183,7 +204,7 @@ func toCertificateResponse(c store.Certificate) certificateResponse {
 		NotBefore: c.NotBefore, NotAfter: c.NotAfter, DeploymentLocation: c.DeploymentLocation,
 		Source: c.Source, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
 		ExpectedEphemeralExpiry: store.CertificateExpectedEphemeralExpiry(c),
-		Status:                  c.Status, RevokedAt: c.RevokedAt, RevocationReason: certificateRevocationReason(c.RevocationReason),
+		Status:                  inventoryStatus(c, at), LifecycleStatus: c.Status, RevokedAt: c.RevokedAt, RevocationReason: certificateRevocationReason(c.RevocationReason),
 		KeyOrigin: c.KeyOrigin, KeyStorage: c.KeyStorage,
 		KeyExportable: c.KeyExportable, KeyGeneratedBy: c.KeyGeneratedBy,
 		KeyOriginDerivation: c.KeyOriginDerivation, KeyOriginProofEventID: c.KeyOriginProofEventID,
@@ -256,12 +277,17 @@ func toCertificateHealthDashboard(s store.CertificateHealthSnapshot) certificate
 		})
 	}
 	for _, c := range s.Expiring {
+		c.NotBefore = c.ImportStart()
 		item := certificateHealthItem{
 			ID: c.ID, Subject: c.Subject, Fingerprint: c.Fingerprint, DeploymentLocation: c.DeploymentLocation,
-			Source: c.Source, Status: c.Status, NotAfter: c.NotAfter, ExternallyIssued: certificateExternallyIssued(c.Source),
+			Source: c.Source, Status: inventoryStatus(c, s.GeneratedAt), LifecycleStatus: c.Status, NotAfter: c.NotAfter, ExternallyIssued: certificateExternallyIssued(c.Source),
 		}
 		if c.NotAfter != nil {
 			item.DaysRemaining = int(c.NotAfter.Sub(s.GeneratedAt).Hours() / 24)
+			// Truncation would report zero for the first day after expiry.
+			if item.DaysRemaining == 0 && c.NotAfter.Before(s.GeneratedAt) {
+				item.DaysRemaining = -1
+			}
 		}
 		out.Expiring = append(out.Expiring, item)
 	}
@@ -620,8 +646,9 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	asOf := time.Now()
 	for _, c := range certs {
-		response := toCertificateResponse(c)
+		response := toCertificateResponseAt(c, asOf)
 		response.RevocationPending = pending[c.Fingerprint]
 		response.IdentityIDs = bindings[c.ID]
 		if c.IssuanceEventID != "" {

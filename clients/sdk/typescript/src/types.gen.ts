@@ -17689,6 +17689,11 @@ export interface components {
             key_storage?: "" | "locked_memory" | "sealed_store" | "file" | "os_store" | "pkcs11" | "device_bound" | "service" | "kubernetes_secret" | "appliance";
             /** @description Exact authenticated cert-manager request/Certificate UID observations for this issued fingerprint; absent when unobserved. Not deployment verification. */
             kubernetes_provenance?: components["schemas"]["KubernetesCertificateProvenance"][];
+            /**
+             * @description Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start.
+             * @enum {string}
+             */
+            lifecycle_status?: "active" | "superseded" | "revoked";
             /** Format: date-time */
             not_after?: string;
             /** Format: date-time */
@@ -17710,8 +17715,11 @@ export interface components {
             sans?: string[];
             serial?: string;
             source?: string;
-            /** @enum {string} */
-            status: "active" | "superseded" | "revoked";
+            /**
+             * @description Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.
+             * @enum {string}
+             */
+            status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
             subject: string;
             /** Format: uuid */
             tenant_id: string;
@@ -17791,11 +17799,19 @@ export interface components {
             fingerprint: string;
             /** Format: uuid */
             id: string;
+            /**
+             * @description Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start.
+             * @enum {string}
+             */
+            lifecycle_status?: "active" | "superseded" | "revoked";
             /** Format: date-time */
             not_after?: string;
             source: string;
-            /** @enum {string} */
-            status: "active" | "superseded" | "revoked";
+            /**
+             * @description Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.
+             * @enum {string}
+             */
+            status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
             subject: string;
         };
         CertificateHealthSummary: {

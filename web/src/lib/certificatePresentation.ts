@@ -46,9 +46,27 @@ export function certificateIdentityPath(certificate: Certificate): string {
   return certificate.identity_ids?.length === 1 ? `/identities?identity=${encodeURIComponent(certificate.identity_ids[0]!)}` : "/identities";
 }
 
+/** Date boundaries change inventory labels without retiring the lifecycle.
+ * An expired managed leaf can still need replacement. Never restore an
+ * action on a revoked or superseded row, even with conflicting metadata. */
+export function certificateLifecycleActive(c: Certificate): boolean {
+  if (c.lifecycle_status !== undefined && c.lifecycle_status !== "active") return false;
+  return c.status === "active" || ((c.status === "expired" || c.status === "not_yet_valid") && c.lifecycle_status === "active");
+}
+
+/** Use the health snapshot clock to update a cached row without fetching
+ * every page again. A date alone can never change the recorded lifecycle. */
+export function certificateAtSnapshot(c: Certificate, asOf?: string): Certificate {
+  if (!asOf || !certificateLifecycleActive(c) || c.status === "expired") return c;
+  const at = Date.parse(asOf);
+  if (c.not_after && Date.parse(c.not_after) < at) return { ...c, status: "expired", lifecycle_status: "active" };
+  if (c.status === "not_yet_valid" && c.not_before && Date.parse(c.not_before) <= at) return { ...c, status: "active" };
+  return c;
+}
+
 export function certificateCanRenew(certificate: Certificate, identity: Identity | undefined): boolean {
   return (
-    certificate.status === "active" &&
+    certificateLifecycleActive(certificate) &&
     !certificate.source?.startsWith("attested:") &&
     Boolean(identity && ["deployed", "renewal_failed"].includes(identity.status))
   );

@@ -392,6 +392,9 @@ describe("Clarity/Console design-system foundation", () => {
     expect(validityBandForDates(new Date(Date.now() + 120 * day).toISOString(), new Date(Date.now() + 180 * day).toISOString())).toBe("pending");
     expect(validityBandForDates(new Date(Date.now() - day).toISOString(), new Date(Date.now() + 180 * day).toISOString())).toBe("healthy");
     expect(validityBandForDates(undefined, new Date(Date.now() - day).toISOString())).toBe("expired");
+    expect(expiryBandForDate(new Date(Date.now() - 1_000).toISOString())).toBe("expired");
+    expect(describeStatus("certificate", "not_yet_valid")).toMatchObject({ label: "Not yet valid" });
+    expect(describeStatus("certificate", "expired")).toMatchObject({ label: "Expired", tone: "critical" });
     expect(expiryBands.pending.label).toBe("Not yet valid");
 
     const results = await axe(container);

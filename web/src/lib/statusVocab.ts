@@ -1,4 +1,5 @@
 import { translateNow } from "@/i18n/I18nProvider";
+import { daysUntil } from "@/lib/expiry";
 export type StatusTone = "operate" | "observe" | "disclose" | "success" | "warning" | "critical" | "high" | "medium" | "low" | "neutral" | "info";
 
 export type StatusVocabulary =
@@ -308,6 +309,12 @@ export const healthStatus: Record<string, StatusDescriptor> = {
 };
 
 export const certificateStatus: Record<string, StatusDescriptor> = {
+  get expired() {
+    return expiryBands.expired!;
+  },
+  get not_yet_valid() {
+    return expiryBands.pending!;
+  },
   active: {
     get label() {
       return translateNow("source.active.9687961165");
@@ -808,9 +815,8 @@ export function riskBand(score: number): keyof typeof riskBands {
 }
 
 export function expiryBandForDate(value?: string): keyof typeof expiryBands {
-  if (!value) return "unknown";
-  const days = Math.ceil((new Date(value).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-  if (Number.isNaN(days)) return "unknown";
+  const days = daysUntil(value, Date.now());
+  if (days === null) return "unknown";
   if (days < 0) return "expired";
   if (days < 7) return "critical";
   if (days <= 30) return "watch";

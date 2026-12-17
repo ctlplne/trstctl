@@ -2129,6 +2129,8 @@ func componentSchemas() map[string]*Schema {
 		"observed_at": timestamp(),
 	}, "cluster_id", "namespace", "request_name", "request_uid", "certificate_name", "certificate_uid", "fingerprint", "controller_id", "report_id", "observed_at")
 	kubernetesCertificateProvenance.Description = "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint."
+	inventoryStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "expired", "not_yet_valid"}, Description: "Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment."}
+	lifecycleStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked"}, Description: "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start."}
 	certificate := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "owner_id": uuid(), "subject": str(),
 		"identity_ids":          {Type: "array", Items: uuid(), Description: "Managing identities proved by retained issuance or successful delivery evidence. Returned by certificate inventory list/detail reads. Absent means no resolved binding; multiple values require explicit selection. Never inferred from a name or owner."},
@@ -2137,7 +2139,8 @@ func componentSchemas() map[string]*Schema {
 		"fingerprint": str(), "key_algorithm": str(), "not_before": timestamp(), "not_after": timestamp(),
 		"deployment_location": str(), "source": str(), "created_at": timestamp(),
 		"expected_ephemeral_expiry": {Type: "boolean", Description: "True only for a JIT certificate whose immutable issuance command expects short expiry. Inventory and audit retain it, but it is not actionable renewal or owner-gap work."},
-		"status":                    {Type: "string", Enum: []string{"active", "superseded", "revoked"}},
+		"status":                    inventoryStatusSchema,
+		"lifecycle_status":          lifecycleStatusSchema,
 		"revocation_pending":        {Type: "boolean", Description: "An exact local issuer revocation command is authoritative while its event projection is pending; OCSP Good and predecessor CRLs are refused."},
 		"revoked_at":                timestamp(),
 		"revocation_reason":         str(),
@@ -2284,7 +2287,8 @@ func componentSchemas() map[string]*Schema {
 	}, "source", "count", "external", "expired", "expiring_30d")
 	certificateHealthItem := object(map[string]*Schema{
 		"id": uuid(), "subject": str(), "fingerprint": str(), "deployment_location": str(), "source": str(),
-		"status":            {Type: "string", Enum: []string{"active", "superseded", "revoked"}},
+		"status":            inventoryStatusSchema,
+		"lifecycle_status":  lifecycleStatusSchema,
 		"not_after":         timestamp(),
 		"days_remaining":    {Type: "integer"},
 		"externally_issued": {Type: "boolean"},

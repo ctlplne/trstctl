@@ -15,6 +15,7 @@ import {
   type RevocationHealth,
 } from "@/lib/api";
 import { apiProblemContext } from "@/lib/apiProblem";
+import { certificateLifecycleActive } from "@/lib/certificatePresentation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -82,7 +83,9 @@ export interface RevocationCenterProps {
 }
 
 const revocableIdentityStates = new Set(["issued", "deployed", "renewing", "renewal_failed"]);
-const revocableCertificateStates = new Set<Certificate["status"]>(["active", "superseded"]);
+function revocableCertificate(c: Certificate): boolean {
+  return certificateLifecycleActive(c) || (c.status === "superseded" && (!c.lifecycle_status || c.lifecycle_status === "superseded"));
+}
 
 function certificateTargetKey(id: string): string {
   return `certificate:${id}`;
@@ -217,7 +220,7 @@ export function RevocationCenter({
     enabled: selected?.kind === "identity" && reason === "keyCompromise",
     retry: false,
   });
-  const selectedCanReview = selected?.kind === "identity" || (selected?.kind === "certificate" && revocableCertificateStates.has(selected.certificate.status));
+  const selectedCanReview = selected?.kind === "identity" || (selected?.kind === "certificate" && revocableCertificate(selected.certificate));
   const currentKey = reviewKey(targetKey, reason, reason === "keyCompromise" ? effectiveHostTargetID : "");
   const reviewCurrent = review?.key === currentKey;
   const reviewReady = reviewCurrent && (review.kind === "certificate" || review.plan.ready);
@@ -298,7 +301,7 @@ export function RevocationCenter({
       } else {
         const certificate = await api.getCertificate(selected.certificate.id);
         if (certificate.id !== selected.certificate.id) throw new Error(t("certificates.revocation.linkedMismatch"));
-        if (!revocableCertificateStates.has(certificate.status)) throw new Error(t("certificates.revocation.alreadyRevoked"));
+        if (!revocableCertificate(certificate)) throw new Error(t("certificates.revocation.alreadyRevoked"));
         const graph = await readImpact(`cert:${certificate.id}`, t);
         setLinkedCertificate(certificate);
         setReview({ kind: "certificate", key: currentKey, certificate, ...graph });
@@ -369,7 +372,8 @@ export function RevocationCenter({
           current.id !== review.certificate.id ||
           current.fingerprint !== review.certificate.fingerprint ||
           current.subject !== review.certificate.subject ||
-          current.status !== review.certificate.status
+          current.status !== review.certificate.status ||
+          !revocableCertificate(current)
         ) {
           throw new Error(t("certificates.revocation.reviewStale"));
         }

@@ -1151,6 +1151,11 @@ imports list let you reopen the result. Check who renews current certificates
 before handing them over. Expired certificates appear in inventory for review.
 You cannot transfer renewal or deploy them through this import.
 
+Check `trstctl-cli certificates list --q <name> --output table` and open the
+same row in **Certificates**. The status shows `expired` after the end date
+and `not_yet_valid` before a known start date. For the recorded lifecycle and
+the exact dates, see [Read the status of a certificate](features/discovery-and-inventory.md#read-the-status-of-a-certificate).
+
 Export certificate metadata from your current system to CSV or JSON. Each row needs a public certificate (`certificate_pem`) or its SHA-256 fingerprint (`fingerprint_sha256`). Include the expiry (`not_after`), owner (`owner_email`), application and endpoints when you have them. Keep private keys out of the export. Use a private directory for the files below because they identify your services and their owners.
 
 Use an authenticated `trstctl-cli` with the server and CA file for your installation. Preview requires `certs:write`. Applying a preview that creates owners also requires `owners:write`. If the export uses different column headings, create a JSON file such as `{"Thumbprint":"fingerprint_sha256","Valid To":"not_after"}` and pass `--column-map map.json` to both commands.

@@ -174,6 +174,7 @@ func (o *Orchestrator) ApplySwitchingImportRows(ctx context.Context, tenantID st
 			in := store.Certificate{TenantID: tenantID, Subject: "CN=" + row.CommonName, SANs: row.SANs, Serial: row.Serial,
 				Issuer: row.Issuer, KeyAlgorithm: row.KeyAlgorithm, Fingerprint: row.Fingerprint, NotAfter: row.NotAfter,
 				Source: source, ObservationOnly: true, CertificateDER: row.CertificateDER}
+			in.NotBefore = in.ImportStart()
 			if len(row.Endpoints) > 0 {
 				in.DeploymentLocation = strings.Join(row.Endpoints, ",")
 			}

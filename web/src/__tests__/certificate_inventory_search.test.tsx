@@ -47,6 +47,21 @@ describe("certificate inventory server search", () => {
     apiMock.owners.mockResolvedValue([]);
     apiMock.identities.mockResolvedValue([]);
   });
+  it.each([
+    ["expired", "Expired"],
+    ["not_yet_valid", "Not yet valid"],
+  ])("keeps %s visible in both inventory and detail", async (status, label) => {
+    const certificate = { ...page("service.example.test").items[0], status, lifecycle_status: "active" };
+    apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
+    apiMock.getCertificate.mockResolvedValue(certificate);
+    mount();
+    const row = await screen.findByRole("row", { name: /CN=service.example.test/ });
+    expect(within(row).getByText(label)).toBeVisible();
+    fireEvent.click(within(row).getByRole("button", { name: /review/i }));
+    const detail = await screen.findByRole("dialog");
+    expect(await within(detail).findByText(label)).toBeVisible();
+  });
+
   it("assigns the checked certificates to an existing owner in one attributed request", async () => {
     apiMock.certificatePage.mockResolvedValue({ items: [...page("one").items, ...page("two").items] });
     apiMock.owners.mockResolvedValue([{ id: "payments", name: "Payments", kind: "team" }]);

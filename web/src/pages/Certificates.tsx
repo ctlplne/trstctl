@@ -41,13 +41,15 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
-import { validityBandForDates } from "@/lib/statusVocab";
+import { describeStatus, validityBandForDates } from "@/lib/statusVocab";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import {
   certificateDisplayName,
   certificateReplacementPath,
   certificateIdentity,
   certificateCanRenew,
+  certificateAtSnapshot,
+  certificateLifecycleActive,
   certificateIdentityPath,
 } from "@/lib/certificatePresentation";
 import type { MessageKey } from "@/i18n/messages";
@@ -575,7 +577,7 @@ function CertificateWorkspace() {
     limit,
     tab === "crlct" ? {} : { ...expiryBounds, order },
   );
-  const { certificates, loading, loadingMore, hasNextPage, loadNextPage } = inventory;
+  const { loading, loadingMore, hasNextPage, loadNextPage } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
   const [detailID, setDetailID] = useState<string | null>(null);
   const inspectFingerprint = searchParams.get("fingerprint");
@@ -587,8 +589,6 @@ function CertificateWorkspace() {
     () => (inspectFingerprint ? api.getCertificateByFingerprint(inspectFingerprint) : api.getCertificate(detailID!)),
     { enabled: inspectionOpen, retry: false, gcTime: 0 },
   );
-  const detail = inspection.data;
-  const detailBackendPath = detail && backendReviewPath(user, detail);
   const detailError = inspection.errorValue ? noticeForError(inspection.errorValue, "read certificate detail") : null;
   const [showIngest, setShowIngest] = useState(false);
   const [ingestStep, setIngestStep] = useState(0);
@@ -619,6 +619,10 @@ function CertificateWorkspace() {
     { live: { intervalMs: 30_000 }, enabled: typeof api.certificateHealth === "function" },
   );
   const health = healthQuery.data;
+  const asOf = health?.generated_at;
+  const certificates = useMemo(() => inventory.certificates.map((row) => certificateAtSnapshot(row, asOf)), [inventory.certificates, asOf]);
+  const detail = useMemo(() => inspection.data && certificateAtSnapshot(inspection.data, asOf), [inspection.data, asOf]);
+  const detailBackendPath = detail && backendReviewPath(user, detail);
   const revocationScope = [user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")];
   const crlQuery = useApiQuery<CRLDistribution[]>(
     ["certificate-revocation-crls", ...revocationScope],
@@ -1623,7 +1627,13 @@ function CertificateWorkspace() {
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.status.920e413c7d")}</dt>
-                <dd>{detail.revocation_pending ? translateNow("certificates.revocation.authorityPendingLabel") : detail.status}</dd>
+                <dd>
+                  {detail.revocation_pending
+                    ? translateNow("certificates.revocation.authorityPendingLabel")
+                    : detail.status
+                      ? describeStatus("certificate", detail.status).label
+                      : t("source.unknown.b764cdc0ea")}
+                </dd>
               </div>
               {detail.status === "revoked" && (
                 <>
@@ -1766,14 +1776,14 @@ function CertificateWorkspace() {
                         </Link>
                       );
                     }
-                    if (detail.status === "active" && detail.expected_ephemeral_expiry) {
+                    if (certificateLifecycleActive(detail) && detail.expected_ephemeral_expiry) {
                       return (
                         <Link to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
                           {t("certificates.jit.requestNew")}
                         </Link>
                       );
                     }
-                    if (detail.status === "active") {
+                    if (certificateLifecycleActive(detail)) {
                       return (
                         <Link to={certificateReplacementPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
                           {t(detail.source?.startsWith("attested:") ? "certificates.lifecycle.replaceAttested" : "certificates.lifecycle.notManaged")}
@@ -1887,14 +1897,14 @@ function lifecycleColumn(context: LifecycleColumnContext): DataGridColumn<Certif
           </Link>
         );
       }
-      if (c.status === "active" && c.expected_ephemeral_expiry) {
+      if (certificateLifecycleActive(c) && c.expected_ephemeral_expiry) {
         return (
           <Link to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
             {translateNow("certificates.jit.requestNew")}
           </Link>
         );
       }
-      if (c.status === "active") {
+      if (certificateLifecycleActive(c)) {
         return (
           <Link to={certificateReplacementPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
             {c.source?.startsWith("attested:") ? translateNow("certificates.lifecycle.replaceAttested") : context.replaceLabel}

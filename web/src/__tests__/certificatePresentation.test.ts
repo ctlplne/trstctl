@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { certificateDisplayName, certificateDeadline, certificateIdentity, certificateCanRenew } from "@/lib/certificatePresentation";
+import { certificateDisplayName, certificateDeadline, certificateIdentity, certificateCanRenew, certificateAtSnapshot } from "@/lib/certificatePresentation";
 import type { Certificate, Identity } from "@/lib/api";
 
 describe("certificate presentation preserves identity and exact time meaning", () => {
@@ -16,8 +16,29 @@ describe("certificate presentation preserves identity and exact time meaning", (
   it.each(["requested", "issued", "renewing", "revoked", "retired", "unknown"])("does not offer renewal from %s", (status) => {
     expect(certificateCanRenew(leaf, { ...first, status })).toBe(false);
   });
+  it("advances cached dates using server time and preserves revoked records", () => {
+    const future = {
+      ...leaf,
+      status: "not_yet_valid",
+      lifecycle_status: "active",
+      not_before: "2041-01-02T00:00:00Z",
+      not_after: "2041-01-02T00:01:00Z",
+    } as const;
+    expect(certificateAtSnapshot(future)).toBe(future);
+    expect(certificateAtSnapshot(future, "2041-01-01T23:59:00Z")).toBe(future);
+    expect(certificateAtSnapshot(future, future.not_before).status).toBe("active");
+    const later = "2041-01-02T00:01:01Z";
+    expect(certificateAtSnapshot(future, later).status).toBe("expired");
+    const revoked = { ...future, status: "revoked", lifecycle_status: "revoked" } as const;
+    expect(certificateAtSnapshot(revoked, later)).toBe(revoked);
+  });
+
   it("offers only live certificate renewal from deployed or failed renewal states", () => {
     expect(certificateCanRenew(leaf, first)).toBe(true);
+    expect(certificateCanRenew({ ...leaf, status: "expired", lifecycle_status: "active" }, first)).toBe(true);
+    expect(certificateCanRenew({ ...leaf, status: "expired", lifecycle_status: "active" }, undefined)).toBe(false);
+    expect(certificateCanRenew({ ...leaf, status: "expired", lifecycle_status: "revoked" }, first)).toBe(false);
+    expect(certificateCanRenew({ ...leaf, status: "superseded", lifecycle_status: "active" }, first)).toBe(false);
     expect(certificateCanRenew(leaf, { ...first, status: "renewal_failed" })).toBe(true);
     expect(certificateCanRenew({ ...leaf, status: "revoked" }, first)).toBe(false);
     expect(certificateCanRenew({ ...leaf, status: "superseded" }, first)).toBe(false);

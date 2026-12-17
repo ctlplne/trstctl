@@ -261,11 +261,15 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
     // This clock is only a reason to refresh server evidence. It does not
     // calculate an estate-wide count from the partial inventory page.
     if (document.visibilityState === "hidden") return;
-    const crossedExpiry = certificates.some((certificate) => {
+    const crossedBoundary = certificates.some((certificate) => {
+      if (certificate.status === "not_yet_valid") {
+        const starts = Date.parse(certificate.not_before ?? "");
+        if (starts > previous && starts <= now) return true;
+      }
       const expires = Date.parse(certificate.not_after ?? "");
       return certificate.status === "active" && !certificate.expected_ephemeral_expiry && expires > previous && expires <= now;
     });
-    if (crossedExpiry) onExpiryBoundary?.();
+    if (crossedBoundary) onExpiryBoundary?.();
   }, [now, certificates, onExpiryBoundary]);
   const owners = props.owners ?? [];
   const identities = props.identities ?? [];

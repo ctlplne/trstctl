@@ -17353,6 +17353,15 @@
             },
             "type": "array"
           },
+          "lifecycle_status": {
+            "description": "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start.",
+            "enum": [
+              "active",
+              "superseded",
+              "revoked"
+            ],
+            "type": "string"
+          },
           "not_after": {
             "format": "date-time",
             "type": "string"
@@ -17406,10 +17415,13 @@
             "type": "string"
           },
           "status": {
+            "description": "Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.",
             "enum": [
               "active",
               "superseded",
-              "revoked"
+              "revoked",
+              "expired",
+              "not_yet_valid"
             ],
             "type": "string"
           },
@@ -17689,6 +17701,15 @@
             "format": "uuid",
             "type": "string"
           },
+          "lifecycle_status": {
+            "description": "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start.",
+            "enum": [
+              "active",
+              "superseded",
+              "revoked"
+            ],
+            "type": "string"
+          },
           "not_after": {
             "format": "date-time",
             "type": "string"
@@ -17697,10 +17718,13 @@
             "type": "string"
           },
           "status": {
+            "description": "Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.",
             "enum": [
               "active",
               "superseded",
-              "revoked"
+              "revoked",
+              "expired",
+              "not_yet_valid"
             ],
             "type": "string"
           },

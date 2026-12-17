@@ -89,6 +89,28 @@ requires an [`Idempotency-Key`](../glossary.md) so a retried request can't doubl
 Certificate parsing routes through the single isolated cryptography path, so the
 inventory code itself never touches the low-level X.509 libraries directly.
 
+### Read the status of a certificate
+
+Check **Certificates → Inventory** or run
+`trstctl-cli certificates list --q payments.example.test --output table`.
+Open the exact ID with `trstctl-cli certificates get <id>` to compare the owner,
+fingerprint, dates and status. The JSON response separates two questions.
+
+- `status` shows the state at the time of the read. An active record past
+  its end date reads `expired`. Before its start date it reads
+  `not_yet_valid`. Revoked and superseded records keep their recorded status
+  even when their validity window closes.
+- `lifecycle_status` gives the state recorded by the control plane. It stays
+  `active` until revocation or replacement, so an expired certificate can
+  still appear in the renewal queue for its managing identity.
+
+Clients that previously used `status` to track lifecycle transitions should
+use `lifecycle_status` and accept the two new date states in `status`.
+Check the dates before relying on a metadata-only import. A missing start
+date stays unknown unless the saved public certificate matches both the
+fingerprint and any supplied expiry. An active record alone cannot prove
+that a client trusts the certificate or that a server presents it.
+
 `GET /api/v1/certificates/health` serves a tenant-wide expiry dashboard from that same
 projection: total and lifecycle-status inventory counts, expired and 7/30/90-day
 expiry bands, source breakdown, and the soonest-expiring certificates. Total and
@@ -134,7 +156,8 @@ For subsequent pages, send `next_cursor` as `cursor` with the same `q` and
 pagination and the expiry filter's result limit; it does not retrieve private keys,
 issuance responses, or custody receipts. Broad substring searches can scan the
 tenant's metadata; this endpoint does not establish a large-estate latency guarantee.
-When `expiring_before` is set, the result contains active certificates only. Omit it
+When `expiring_before` is set, the result contains only records with
+`lifecycle_status` equal to `active`, including expired records. Omit it
 to search historical revoked and superseded rows as well.
 
 ### Find the earliest expiry or a certificate by name

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
 
 // Certificate is an inventoried certificate's metadata (F1). It is keyed within a
@@ -401,6 +403,21 @@ func certificateSourceExternal(source string) bool {
 // label suppress a normal certificate's expiry alarm.
 func CertificateExpectedEphemeralExpiry(c Certificate) bool {
 	return strings.HasPrefix(c.IssuanceIdempotencyKey, "ephemeral-issue:")
+}
+
+// ImportStart recovers the start of a CSV or JSON leaf from its exact public
+// bytes. Older imports retained the signed leaf and expiry but omitted its
+// start. Never infer one from the import date or from a different certificate.
+func (c Certificate) ImportStart() *time.Time {
+	if c.NotBefore != nil || len(c.CertificateDER) == 0 || !strings.HasPrefix(c.Source, "switching:") {
+		return c.NotBefore
+	}
+	info, err := certinfo.InspectDER(c.CertificateDER)
+	if err != nil || info.SHA256Fingerprint != c.Fingerprint ||
+		(c.NotAfter != nil && !c.NotAfter.Equal(info.NotAfter)) {
+		return nil
+	}
+	return &info.NotBefore
 }
 
 // certificateColumns is every column scanCertificate reads, in its order.

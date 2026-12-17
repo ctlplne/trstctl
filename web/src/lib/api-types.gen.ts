@@ -3312,6 +3312,7 @@ export interface Certificate {
   key_origin_proof_event_id?: string;
   key_storage?: "" | "locked_memory" | "sealed_store" | "file" | "os_store" | "pkcs11" | "device_bound" | "service" | "kubernetes_secret" | "appliance";
   kubernetes_provenance?: KubernetesCertificateProvenance[];
+  lifecycle_status?: "active" | "superseded" | "revoked";
   not_after?: string;
   not_before?: string;
   owner_id?: string;
@@ -3323,7 +3324,7 @@ export interface Certificate {
   sans?: string[];
   serial?: string;
   source?: string;
-  status: "active" | "superseded" | "revoked";
+  status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
   subject: string;
   tenant_id: string;
   transparency?: CertificateTransparencyEntry[];
@@ -3389,9 +3390,10 @@ export interface CertificateHealthItem {
   externally_issued: boolean;
   fingerprint: string;
   id: string;
+  lifecycle_status?: "active" | "superseded" | "revoked";
   not_after?: string;
   source: string;
-  status: "active" | "superseded" | "revoked";
+  status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
   subject: string;
 }
 
