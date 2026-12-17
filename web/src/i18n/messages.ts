@@ -19194,7 +19194,7 @@ export const messages = {
   },
   "protocols.estCheck.verifyHelp": {
     defaultMessage:
-      "Continue only after a successful response. Check the issuer, DNS name and public key. Run unset TRSTCTL_ISSUER_TOKEN when done and revoke disposable access keys.",
+      "Continue only after a successful response. Check the issuer, DNS name and public key. When finished, clear the access key from your shell and revoke any disposable keys.",
     description: "Check the result and retire the test credential.",
   },
   "protocols.estCheck.blocked": { defaultMessage: "EST needs attention", description: "Failed EST qualification state." },

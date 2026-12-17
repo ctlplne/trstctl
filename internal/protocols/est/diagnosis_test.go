@@ -5,14 +5,60 @@ package est_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/protocols/est"
 )
+
+// HTTP/2 supplies its own body object even for an empty POST. Check the
+// actual transport so the console's connection probe stays out of device
+// failure counts without hiding an unauthenticated enrollment request.
+func TestESTHTTP2ChallengeDistinguishesEmptyProbeFromEnrollment(t *testing.T) {
+	const challenge = `Bearer realm="est", scope="certs:issue"`
+	for _, tc := range []struct {
+		name         string
+		body         io.Reader
+		wantFailures int
+	}{
+		{"empty probe", nil, 0},
+		{"known length", strings.NewReader("unauthenticated request"), 1},
+		{"streamed request", io.NopCloser(strings.NewReader("unauthenticated request")), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var failures atomic.Int32
+			handler := est.New(est.Config{
+				Auth: aud72ChallengeAuthenticator{result: est.AuthenticationResult{
+					StatusCode: http.StatusUnauthorized, Challenge: challenge, DenialCause: enrollmentdiag.CauseESTKeyRequired,
+				}},
+				FailureDiagnosis: func(context.Context, enrollmentdiag.Diagnosis) { failures.Add(1) },
+			})
+			server := httptest.NewUnstartedServer(handler)
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			defer server.Close()
+			response, err := server.Client().Post(server.URL+"/.well-known/est/simpleenroll", "application/pkcs10", tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := response.Body.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if response.ProtoMajor != 2 || response.StatusCode != http.StatusUnauthorized || response.Header.Get("WWW-Authenticate") != challenge {
+				t.Fatalf("expected an HTTP/2 Bearer challenge, got %s %s with %q", response.Proto, response.Status, response.Header.Get("WWW-Authenticate"))
+			}
+			if got := int(failures.Load()); got != tc.wantFailures {
+				t.Fatalf("recorded %d device failures, want %d", got, tc.wantFailures)
+			}
+		})
+	}
+}
 
 type refusingEnroller struct{}
 

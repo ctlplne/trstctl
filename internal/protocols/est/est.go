@@ -707,9 +707,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, opType string
 		// The console and stock clients can first ask for a challenge
 		// without sending credentials or a CSR. Audit that exchange. A
 		// supplied credential or any body must still produce a diagnosis.
+		// Use server framing: HTTP/2 gives even an empty request a body
+		// reader. Unknown lengths and streamed requests remain failures.
 		if opType == estOpEnroll && result.DenialCause == enrollmentdiag.CauseESTKeyRequired &&
 			status == http.StatusUnauthorized && len(r.Header.Values("Authorization")) == 0 &&
-			r.ContentLength == 0 && len(r.TransferEncoding) == 0 && (r.Body == nil || r.Body == http.NoBody) {
+			r.ContentLength == 0 && len(r.TransferEncoding) == 0 {
 			if !s.recordDecision(w, r, opType, "challenge", "empty request for an EST Bearer challenge") {
 				return nil, AuthenticationResult{}, false
 			}
