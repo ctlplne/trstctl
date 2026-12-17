@@ -5,7 +5,107 @@ it manages on your hosts — those certificates and keys stay where they were
 deployed. Uninstalling only removes the trstctl binaries, services, and (if you
 choose) its datastore.
 
-Pick your platform.
+Choose the installation method you used.
+
+## One-line standalone installer on Linux or macOS
+
+Press Ctrl-C in the original terminal and wait for the clean shutdown message.
+Stop any agent or background service you started separately. Check that your
+applications can renew elsewhere before removing their control plane.
+A deployed certificate can continue to work until expiry even when renewal
+has stopped.
+
+Use Bash as the installing user. For a custom installation, set
+`TRSTCTL_INSTALL_DIR` to the original absolute path. Check it before proceeding.
+The default is `$HOME/.local/share/trstctl`. Leave the sibling `compose`
+directory alone. The Docker commands below describe a different installation.
+
+### Remove the programs and keep the data
+
+The installer points `bin` at one release under `versions`. This removes the
+active programs and the local launcher if present. It keeps your accounts,
+keys and database in `evaluation`. Reinstall the same verified version in
+the same directory to resume.
+
+```bash
+(
+  set -eu
+  root="${TRSTCTL_INSTALL_DIR:-$HOME/.local/share/trstctl}"
+  [[ "$root" == /* && -d "$root" && -O "$root" && ! -L "$root" ]] || exit 1
+  cd -P "$root"
+  [[ "$PWD" != / && -L bin && -d versions && -O versions && ! -L versions ]] || exit 1
+  target=$(readlink bin)
+  [[ "$target" =~ ^versions/v[0-9]+[.][0-9]+[.][0-9]+[A-Za-z0-9.+-]*[.][A-Za-z0-9]{8}$ ]] || exit 1
+  [[ -d "$target" && -O "$target" && ! -L "$target" ]] || exit 1
+  programs=(trstctl trstctl-signer trstctl-agent trstctl-cli)
+  if [[ -e "$target/trstctl-eval" || -L "$target/trstctl-eval" ]]; then
+    programs+=(trstctl-eval)
+  fi
+  for program in "${programs[@]}"; do
+    file="$target/$program"
+    [[ -f "$file" && -x "$file" && -O "$file" && ! -L "$file" ]] || exit 1
+  done
+  printf 'Removing programs from %s/%s\n' "$PWD" "$target"
+  unlink bin
+  for program in "${programs[@]}"; do
+    rm -- "$target/$program"
+  done
+  rmdir "$target" || printf 'Inspect remaining files in %s\n' "$target"
+)
+```
+
+Inspect `versions` for inactive releases after upgrades. Remove only the
+same program names in each confirmed, unused version directory. An unexpected
+file or link warrants inspection. A manually extracted archive has no `bin`
+link. Remove its four executables from the folder where you extracted them.
+
+### Permanently remove a disposable evaluation
+
+**Deleting the evaluation destroys signing keys and stored credentials.**
+Stop here to retain them. For a system you may need again, first verify a
+restorable backup, including the keys. For a disposable default evaluation,
+inspect the paths below. Confirm only if all contents belong to this instance.
+
+- `evaluation/data/signer` holds private keys and signer authorization.
+  `secrets/kek.bin` under `data` protects encrypted values. The `auth`, `tls`,
+  `setup` and `ca` directories contain session, transport and setup state.
+- `evaluation/data/postgres` and `evaluation/data/nats` contain the database
+  and event history. `evaluation/trstctl-pg-archives` holds verified downloads.
+- Check any custom data, key, setup and cache paths separately. A manually
+  started server uses its own working directory. Keep separately stored
+  workload keys, deployed certificates and state used by other installations.
+
+After removing the programs, use this optional step only for the standalone
+evaluation with its original directory layout.
+
+```bash
+(
+  set -eu
+  root="${TRSTCTL_INSTALL_DIR:-$HOME/.local/share/trstctl}"
+  [[ "$root" == /* && -d "$root" && -O "$root" && ! -L "$root" ]] || exit 1
+  cd -P "$root"
+  [[ "$PWD" != / && ! -e bin && ! -L bin ]] || exit 1
+  for dir in evaluation evaluation/data evaluation/data/{setup,signer,postgres}; do
+    [[ -d "$dir" && -O "$dir" && ! -L "$dir" ]] || exit 1
+  done
+  cd evaluation
+  [[ ! -e data/postgres/db/postmaster.pid && ! -L trstctl-pg-archives ]] || exit 1
+  printf 'Permanent removal in %s\n' "$PWD"
+  ls -la data
+  printf 'Type delete evaluation to destroy these local keys, records and database cache: '
+  IFS= read -r answer
+  [[ "$answer" == "delete evaluation" ]] || exit 1
+  rm -r -- data
+  if [[ -d trstctl-pg-archives ]]; then
+    rm -r -- trstctl-pg-archives
+  fi
+)
+```
+
+Check that `bin`, `evaluation/data` and the evaluation archive cache are gone.
+Remove empty folders using `rmdir`. Review separately downloaded bundles, agent
+directories, browser downloads and any copied keys by their exact path.
+Check each service from an independent client and confirm who now renews it.
 
 ## Docker
 
@@ -89,7 +189,8 @@ Windows certificate store are left in place.
 
 ## Remove the datastore (optional)
 
-trstctl's own state lives entirely in PostgreSQL and NATS JetStream. If you ran
+PostgreSQL and NATS JetStream hold the database and event history. Signing and
+encryption keys also need separate custody and removal. If you ran
 external datastores and want trstctl gone completely, drop its database and
 JetStream streams on those servers. With the bundled Compose datastores, the
 `down --volumes` command above already removed them.

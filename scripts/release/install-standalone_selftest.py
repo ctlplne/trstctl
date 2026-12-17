@@ -35,6 +35,12 @@ def release(files, tag):
 if [ "$#" -eq 0 ]; then
   [ "$TRSTCTL_SERVER_ADDR" = 127.0.0.1:8443 ] && [ "$TRSTCTL_AGENT_CHANNEL_ADDR" = 127.0.0.1:9443 ] || exit 1
   pwd -P >> "$ASSETS/server-starts"
+  echo "$TRSTCTL_BUNDLED_PG_CACHE_ROOT" >> "$ASSETS/cache-roots"
+  exit 0
+fi
+if [ "$#" -eq 1 ] && [ "$1" = setup-link ]; then
+  pwd -P >> "$ASSETS/link-lookups"
+  echo 'private-test-code'
   exit 0
 fi
 """)
@@ -101,6 +107,8 @@ esac
     def install(*args, ok=True):
         run = subprocess.run(["bash", installer, *args], env=env, capture_output=True, text=True)
         assert (run.returncode == 0) == ok, (args, run.stderr)
+        if ok:
+            assert "getcwd" not in run.stderr and "shell-init" not in run.stderr, run.stderr
         return run.stdout
 
     tag = "v0.7.2"
@@ -135,6 +143,7 @@ esac
     provenance.write_text(f"fixture {tag}\n")
     env.pop("TRSTCTL_SERVER_ADDR", None)
     env.pop("TRSTCTL_AGENT_CHANNEL_ADDR", None)
+    env.pop("TRSTCTL_BUNDLED_PG_CACHE_ROOT", None)
     if system == "darwin":
         env.pop("TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX", None)
         install("--start", tag, ok=False)
@@ -142,8 +151,14 @@ esac
         env["TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX"] = "true"
     install(tag)
     assert not (files / "server-starts").exists()
+    first = install("--start", tag)
     install("--start", tag)
-    install("--start", tag)
+    launcher = root / "bin" / "trstctl-eval"
+    evaluation = root / "evaluation"
+    assert (files / "cache-roots").read_text().splitlines() == [str(evaluation)] * 2
+    assert str(launcher) + " setup-link" in first and "private-test-code" not in first
+    assert "restart" in first.lower() and launcher.is_file() and not launcher.is_symlink()
+    assert launcher.stat().st_mode & 0o777 == 0o700
     assert (files / "server-starts").read_text().splitlines() == [str(root / "evaluation")] * 2
     assert not list(root.glob(".install.*"))
     original = (root / "bin").resolve()
@@ -174,6 +189,46 @@ esac
     assert not list(root.glob(".install.*"))
     install(new, "--start")
     assert (files / "server-starts").read_text().splitlines() == [str(root / "evaluation")] * 3
+    # The local command works without the installer, curl, or a previous TMPDIR.
+    downloads = requests.read_bytes()
+    scratch = base / "fresh temp"
+    scratch.mkdir()
+    local = dict(env, TMPDIR=str(scratch), TRSTCTL_INSTALL_DIR=str(base / "wrong"))
+    def resume(*args, variables=local, ok=True):
+        run = subprocess.run([launcher, *args], cwd=scratch, env=variables,
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        assert (run.returncode == 0) == ok, (args, run.stderr)
+        return run.stdout
+    if system == "darwin":
+        denied = local.copy()
+        del denied["TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX"]
+        resume(variables=denied, ok=False)
+    resume("--start", ok=False)
+    resume("setup-link", "extra", ok=False)
+    assert not (files / "link-lookups").exists()
+    assert resume("setup-link") == "private-test-code\n"
+    assert (files / "link-lookups").read_text().splitlines() == [str(evaluation)]
+    assert "private-test-code" not in resume()
+    private_cache = base / "operator cache"
+    private_cache.mkdir(0o700)
+    resume(variables=dict(local, TRSTCTL_BUNDLED_PG_CACHE_ROOT=str(private_cache)))
+    assert (files / "cache-roots").read_text().splitlines() == [str(evaluation)] * 4 + [str(private_cache)]
+    assert requests.read_bytes() == downloads
+    assert not (base / "wrong").exists()
+    # Refuse a stale launcher and a redirected or shared evaluation directory.
+    stale = subprocess.run([original / "trstctl-eval"], env=local, capture_output=True)
+    assert stale.returncode != 0
+    evaluation.rename(root / "saved")
+    evaluation.symlink_to(scratch, target_is_directory=True)
+    resume(ok=False)
+    resume("setup-link", ok=False)
+    evaluation.unlink()
+    (root / "saved").rename(evaluation)
+    evaluation.chmod(0o777)
+    resume(ok=False)
+    evaluation.chmod(0o700)
+    assert (files / "server-starts").read_text().splitlines() == [str(evaluation)] * 5
+    assert (files / "link-lookups").read_text().splitlines() == [str(evaluation)]
     env["TRSTCTL_RELEASE_DIR"] = str(files)
     install(new)
     provenance.write_text("fixture wrong-tag\n")
@@ -362,5 +417,54 @@ esac
     install("--compose", "--agent-port=39443", new, ok=False)
     assert settings.read_bytes() == saved_settings
     assert (files / "port-starts").read_text().splitlines() == ["override", "override"]
+
+    # Run the actual documented commands on the disposable fixture. Keep
+    # other applications, Compose settings and unknown files intact.
+    guide = (scripts.parent / "docs/uninstall.md").read_text()
+    section = guide.split("## One-line standalone installer", 1)[1].split("\n## Docker", 1)[0]
+    remove, purge = [entry.split("\n```", 1)[0] for entry in section.split("```bash\n")[1:]]
+    def instructions(script, answer="", ok=True):
+        run = subprocess.run(["bash", "-c", script], env=dict(env, TRSTCTL_INSTALL_DIR=str(root)),
+                             input=answer + "\n", capture_output=True, text=True)
+        assert (run.returncode == 0) == ok, (run.stdout, run.stderr)
+    data = evaluation / "data"
+    for d in ["setup", "postgres/db", "signer/keys", "secrets"]:
+        (data / d).mkdir(parents=True, exist_ok=True)
+    sentinel = data / "secrets/kek.bin"
+    sentinel.write_bytes(b"test-only")
+    other = evaluation / "unrelated"
+    other.write_bytes(b"keep")
+    sibling = root / "compose" / "leave-alone"
+    sibling.parent.mkdir(exist_ok=True)
+    sibling.write_bytes(b"keep")
+    cache = evaluation / "trstctl-pg-archives"
+    cache.mkdir()
+    instructions(purge, "delete evaluation", ok=False)
+    active = (root / "bin").resolve()
+    prior = set((root / "versions").iterdir()) - {active}
+    relative = (root / "bin").readlink()
+    (root / "bin").unlink()
+    (root / "bin").symlink_to(scratch)
+    instructions(remove, ok=False)
+    assert (root / "bin").is_symlink() and (active / "trstctl").exists()
+    (root / "bin").unlink()
+    (root / "bin").symlink_to(relative)
+    instructions(remove)
+    assert not (root / "bin").is_symlink() and not active.exists()
+    assert prior and all(v.is_dir() for v in prior) and sentinel.read_bytes() == b"test-only"
+    instructions(purge, "keep my data", ok=False)
+    pid = data / "postgres/db/postmaster.pid"
+    pid.touch()
+    instructions(purge, "delete evaluation", ok=False)
+    pid.unlink()
+    data.rename(evaluation / "saved")
+    data.symlink_to(evaluation / "saved")
+    instructions(purge, "delete evaluation", ok=False)
+    data.unlink()
+    (evaluation / "saved").rename(data)
+    assert sentinel.read_bytes() == b"test-only"
+    instructions(purge, "delete evaluation")
+    assert not data.exists() and not cache.exists()
+    assert other.read_bytes() == sibling.read_bytes() == b"keep"
 
 print("Verified argument binding, repeat installs, interrupted upgrades, activation and Compose recovery")

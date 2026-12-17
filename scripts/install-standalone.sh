@@ -27,6 +27,7 @@ Usage: install-standalone.sh [--start | --compose] [vX.Y.Z]
 
 With no mode, verify and install the standalone programs without starting them.
   --start     Install and start a local evaluation in this terminal.
+              Use the installed bin/trstctl-eval to restart without downloading the installer.
   --compose   Verify the Compose file and start the stack using Docker.
   --agent-port=PORT  With --compose, move the local agent listener off 19443.
                      Use a free port from 1024 to 65535 except 8443, 19443 and 19444.
@@ -108,13 +109,15 @@ case "$(uname -s)/$(uname -m)" in
   Darwin/arm64)                platform=darwin_arm64 ;;
   *) fail "Standalone bundles support Linux and macOS on Intel/AMD64 or ARM64." ;;
 esac
-if [[ "$start" == true && "$platform" == darwin_* && "${TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX:-}" != true ]]; then
+confirm_local_signer() {
+  [[ "$platform" == darwin_* && "${TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX:-}" != true ]] || return 0
   printf '%s\n' 'For local macOS evaluation the signer runs without Linux process hardening, peer UID checks or locked key memory.' >&2
   [[ -t 0 && -t 1 ]] || fail "Use --compose for the Linux stack, or explicitly set TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true for this local evaluation."
   printf 'Start this local evaluation? Type yes to continue: ' >&2
   read -r consent && [[ "$consent" == yes ]] || fail "Start cancelled."
   export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
-fi
+}
+if [[ "$start" == true ]]; then confirm_local_signer; fi
 if command -v sha256sum >/dev/null; then
   digest=(sha256sum)
 else
@@ -158,6 +161,7 @@ if [[ "$mode" == standalone ]]; then
   if [[ -L "$root/bin" ]]; then
     previous="$(readlink "$root/bin")"
     [[ "$previous" =~ ^versions/v[A-Za-z0-9.+-]+$ ]] || fail "$root/bin points outside the installed releases."
+    check_directory "$root/$previous"
   elif [[ -e "$root/bin" ]]; then
     fail "$root/bin already exists. Choose an unused TRSTCTL_INSTALL_DIR."
   fi
@@ -324,11 +328,53 @@ cmp -s expected-files archive-files || fail "Unexpected standalone archive conte
 tar -tvzf "$prefix.tar.gz" | awk 'substr($0,1,1)!="-" {exit 1}' || fail "The archive must contain four regular files."
 release_dir="$(mktemp -d "$root/versions/$tag.XXXXXXXX")"
 tar -xzf "$prefix.tar.gz" -C "$release_dir"
-same=true
 for p in "${programs[@]}"; do
   version="$("$release_dir/$p" --version)"
   [[ "$version" == "$p $tag (commit "*", $target_pair, "*")" ]] || fail "$p reported an unexpected release or platform."
-  if ! cmp -s "$root/bin/$p" "$release_dir/$p"; then same=false; fi
+done
+
+# The local launcher travels with this exact release. Its contents come
+# only from the installer, never the operator's environment or a saved URL.
+{
+  printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'umask 077' 'unset CDPATH'
+  printf 'platform=%s\n' "$platform"
+  declare -f fail check_directory confirm_local_signer
+  cat <<'RESUME'
+if [[ $# != 0 && ( $# != 1 || "$1" != setup-link ) ]]; then
+  fail "Usage: trstctl-eval [setup-link]"
+fi
+active="$(cd -P -- "$(dirname -- "$0")" && pwd -P)"
+root="$(cd -P -- "$active/../.." && pwd -P)"
+check_directory "$root"
+check_directory "$root/versions"
+check_directory "$active"
+[[ "$active" == "$root/versions/"* && -L "$root/bin" && "$root/bin" -ef "$active" ]] ||
+  fail "Run the active installation's bin/trstctl-eval."
+evaluation="$root/evaluation"
+if [[ $# == 0 ]]; then
+  confirm_local_signer
+  [[ ! -L "$evaluation" ]] || fail "Choose a local evaluation directory."
+  mkdir -p "$evaluation"
+fi
+check_directory "$evaluation"
+cd "$evaluation"
+export TRSTCTL_SERVER_ADDR="${TRSTCTL_SERVER_ADDR:-127.0.0.1:8443}"
+export TRSTCTL_AGENT_CHANNEL_ADDR="${TRSTCTL_AGENT_CHANNEL_ADDR:-127.0.0.1:9443}"
+if [[ $# == 1 ]]; then exec "$active/trstctl" setup-link; fi
+# The database runtime still authenticates the archive on every start
+# and extracts fresh executables. Only the pinned download persists.
+export TRSTCTL_BUNDLED_PG_CACHE_ROOT="${TRSTCTL_BUNDLED_PG_CACHE_ROOT:-$evaluation}"
+printf 'Starting trstctl in %s. Keep this terminal open. Press Ctrl-C to stop.\n' "$evaluation"
+printf 'For unfinished setup, run in another private terminal once ready:\n  %q setup-link\n' "$root/bin/trstctl-eval"
+printf 'To restart this installation later with the same environment:\n  %q\n' "$root/bin/trstctl-eval"
+exec "$active/trstctl"
+RESUME
+} > "$release_dir/trstctl-eval"
+chmod 700 "$release_dir/trstctl-eval"
+same=true
+for p in "${programs[@]}" trstctl-eval; do
+  [[ -f "$root/bin/$p" && ! -L "$root/bin/$p" && -x "$root/bin/$p" && -O "$root/bin/$p" ]] &&
+    cmp -s "$root/bin/$p" "$release_dir/$p" || same=false
 done
 if [[ "$same" == true ]]; then
   active="$root/$previous"
@@ -344,15 +390,9 @@ else
 fi
 printf 'Installed %s. Your four executables are in %s/bin\n' "$tag" "$root"
 if [[ "$start" == true ]]; then
-  evaluation="$root/evaluation"
-  mkdir -p "$evaluation"
-  check_directory "$evaluation"
-  cd "$evaluation"
+  cd "$root"
   cleanup
   trap - EXIT HUP INT TERM
-  printf 'Starting trstctl in %s. Keep this terminal open. Press Ctrl-C to stop.\n' "$evaluation"
-  export TRSTCTL_SERVER_ADDR="${TRSTCTL_SERVER_ADDR:-127.0.0.1:8443}"
-  export TRSTCTL_AGENT_CHANNEL_ADDR="${TRSTCTL_AGENT_CHANNEL_ADDR:-127.0.0.1:9443}"
-  exec "$active/trstctl"
+  exec "$active/trstctl-eval"
 fi
 printf 'First start: %s/blob/%s/docs/getting-started.md#bare-binary-first-boot\n' "$project" "$tag"
