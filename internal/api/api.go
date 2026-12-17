@@ -168,6 +168,7 @@ type API struct {
 	auditArchives           AuditArchiveService
 	externalCAs             ExternalCAService
 	certRevocationAuthority CertificateRevocationAuthorityResolver
+	platformLinkWarning     string
 	attestedIssuer          AttestedIssuerService
 	attestationPrincipals   AttestationPrincipalResolver
 	cmdbRunNow              CMDBRunNow
@@ -376,6 +377,7 @@ type config struct {
 	auditArchives              AuditArchiveService
 	externalCAs                ExternalCAService
 	certRevocationAuthority    CertificateRevocationAuthorityResolver
+	platformLinkWarning        string
 	attestedIssuer             AttestedIssuerService
 	attestationPrincipals      AttestationPrincipalResolver
 	cmdbRunNow                 CMDBRunNow
@@ -729,6 +731,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		auditArchives:               cfg.auditArchives,
 		externalCAs:                 cfg.externalCAs,
 		certRevocationAuthority:     cfg.certRevocationAuthority,
+		platformLinkWarning:         cfg.platformLinkWarning,
 		attestedIssuer:              cfg.attestedIssuer,
 		attestationPrincipals:       cfg.attestationPrincipals,
 		cmdbRunNow:                  cfg.cmdbRunNow,

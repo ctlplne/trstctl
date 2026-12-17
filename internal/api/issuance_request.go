@@ -141,6 +141,23 @@ type issuanceRequestIssuerList struct {
 	Items []endpointIssuerSummary `json:"items"`
 }
 
+// WithPlatformPublication describes configured leaf extensions only. Do not
+// disclose custom publisher URLs or infer reachability from configuration.
+func WithPlatformPublication(issuer, status bool) Option {
+	return func(c *config) {
+		switch {
+		case !issuer && !status:
+			c.platformLinkWarning = "The built-in CA will omit issuer and revocation links. For online clients, set TRSTCTL_CA_PUBLICATION_BASE_URL to an address they can reach before issuing. For offline use, distribute the issuer and signed revocation list separately."
+		case !issuer:
+			c.platformLinkWarning = "The built-in CA has no issuer download link. Configure ca.issuer_urls or distribute the issuer separately."
+		case !status:
+			c.platformLinkWarning = "The built-in CA has no revocation link. Configure ca.crl_distribution_points or ca.ocsp_servers, or distribute a signed revocation list separately."
+		default:
+			c.platformLinkWarning = ""
+		}
+	}
+}
+
 // listIssuanceRequestIssuers exposes only choices needed to request a
 // certificate. It does not disclose upstream configuration or signer handles.
 // A certs:request principal need not have issuers:read to choose an authority.
@@ -327,6 +344,9 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		preview.Blockers = append(preview.Blockers, blocker)
 	} else {
 		preview.Issuer = &issuer
+		if issuer.Source == endpointIssuerPlatform && a.platformLinkWarning != "" {
+			preview.Warnings = append(preview.Warnings, a.platformLinkWarning)
+		}
 	}
 	if csrPEM == "" {
 		preview.KeyOrigin = "deprecated_control_plane_generation"

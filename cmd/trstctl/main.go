@@ -733,7 +733,14 @@ func configSummary(cfg *config.Config) string {
 	if cfg.Signer.Mode == config.SignerExternal {
 		fmt.Fprintf(&b, "signer.socket: %s\n", cfg.Signer.Socket)
 	}
-	fmt.Fprintf(&b, "ca.cert_file: %s\n", cfg.CA.CertFile)
+	switch {
+	case cfg.CA.PublicationBaseURL != "":
+		fmt.Fprintf(&b, "ca.publication: %s (issuer, CRL and OCSP configured, reachability unchecked)\n", cfg.CA.PublicationBaseURL)
+	case len(cfg.CA.IssuerURLs)+len(cfg.CA.CRLDistributionPoints)+len(cfg.CA.OCSPServers) != 0:
+		fmt.Fprintf(&b, "ca.publication: custom addresses issuer=%d crl=%d ocsp=%d (reachability unchecked)\n", len(cfg.CA.IssuerURLs), len(cfg.CA.CRLDistributionPoints), len(cfg.CA.OCSPServers))
+	default:
+		b.WriteString("ca.publication: offline (no issuer, CRL or OCSP links on built-in CA leaves). Set TRSTCTL_CA_PUBLICATION_BASE_URL to an origin clients can reach.\n")
+	}
 	// Served issuance protocols (EXC-WIRE-02): show which RFC protocols the binary
 	// will mount. They activate only when an issuing CA is provisioned (a signer is
 	// configured), and config validation requires a tenant before startup (AN-1).

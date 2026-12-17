@@ -82,6 +82,7 @@ type revocationService struct {
 	caID            string
 	caSigner        crypto.DigestSigner // the CA key in the signer (a *signing.RemoteSigner)
 	caCertDER       []byte
+	issuerPath      string              // opt-in, exact DER fingerprint, shared platform CA only
 	ocspSigner      crypto.DigestSigner // delegated responder key in the signer
 	ocspCache       *ocspResponseCache
 	ocspMetrics     *observ.OCSPMetrics
@@ -1231,6 +1232,14 @@ func (s *revocationService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /crl/{tenant}/shards/{shard}", s.crlShardHandler())
 	mux.HandleFunc("GET /crl/{tenant}/delta/{base}", s.crlDeltaHandler())
 	mux.HandleFunc("GET /crl/{tenant}", s.crlHandler())
+	if s.issuerPath != "" {
+		mux.HandleFunc("GET "+s.issuerPath, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/pkix-cert")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+			_, _ = w.Write(s.caCertDER)
+		})
+	}
 }
 
 // runScheduler keeps tenant CRLs and delegated OCSP responders fresh until ctx

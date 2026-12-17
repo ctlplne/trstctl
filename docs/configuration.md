@@ -5763,9 +5763,9 @@ actionable error naming the field to set:
   **two** distinct approvers (`ca.policy.required_approvals` unset, defaulting to 2,
   or `>= 2`) — a single approver is rejected;
 - a **default certificate profile** is bound (`ca.default_profile`);
-- **revocation publication** is configured — at least one of
-  `ca.crl_distribution_points` or `ca.ocsp_servers` — so issued leaves carry a
-  status pointer for the built-in CA (composing with the served-leaf profile);
+- **revocation publication** is configured through `ca.publication_base_url`
+  or a custom `ca.crl_distribution_points` or `ca.ocsp_servers` publisher so
+  the built-in CA signs a status link into new leaves,
 - and, when `ca.require_fips=true` is declared, the **FIPS 140-3 module is active**
   (the binary was built with `GOFIPS140=v1.0.0` / `make fips-build`, or run with
   `GODEBUG=fips140=on`).
@@ -5794,6 +5794,44 @@ single-node deployments are unaffected.
 | `TRSTCTL_CA_CEREMONY_MIN_APPROVALS` | `0` (floor of 1) | Fewest custodian approvals, besides the opener, that a CA key ceremony (root, intermediate, rekey, cross-sign, import) may require. A ceremony request may ask for more but never fewer; preview and start both refuse a lower `threshold` with 422. `regulated` mode raises the floor to at least 2. A re-key ceremony drafted by the CA calendar (`ca.rollover_draft_band_months`) always needs at least 2 approvals, because the calendar is the opener and is not a person. |
 | `TRSTCTL_CA_ROLLOVER_DRAFT_BAND_MONTHS` | `0` (off) | `ca.rollover_draft_band_months`: when an active signer-backed authority's remaining life enters this CA calendar band (`36`, `24`, `12`, `6` or `3`), the lifecycle sweep opens a `rekey_ca` ceremony for it with the reviewed plan (the authority's profile and lifetime, a scheduled-rollover reason) at the approval floor, opened by `trstctl:ca-calendar` so every custodian may approve it. Nothing changes until custodians approve and a person executes the re-key; an authority that cannot be re-keyed online records why. Any other value is refused at startup. |
 | `TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL` | unset | HTTP(S) origin for the exact issuer's CRL and OCSP URLs in new managed leaves and new or re-keyed online intermediates. Use a relying-party-reachable control-plane address. Required before managed CA leaf issuance in `regulated` mode; without it, `standard` mode issues leaves with no managed CA status pointer. |
+
+## Publishing issuer and revocation links for the built-in CA
+
+Set `TRSTCTL_CA_PUBLICATION_BASE_URL=https://pki.example.test` or set
+`ca.publication_base_url` in the server JSON. Use your actual client-facing
+HTTP or HTTPS origin, including the port if needed. Leave out paths, credentials,
+query strings and fragments. Choose a name clients can reach even during a
+certificate incident. If you use HTTPS, clients need a working trust path to
+that service before fetching the issuer or checking status.
+
+Run `trstctl --check-config` with the same settings as the service. Check
+`ca.publication`, restart the service and issue a new certificate. Only new
+certificates can carry the new links. If you use a reverse proxy, forward
+these routes to the control plane without requiring an interactive login.
+
+| Signed link | Public route | What to verify |
+| --- | --- | --- |
+| CA Issuers | `GET /aia/<issuer-DER-SHA256>.cer` | The DER certificate matches the intended issuing CA and verifies the leaf. |
+| Online Certificate Status Protocol (OCSP) | `POST /ocsp/<tenant-id>` | A signed response addresses the exact issuer and serial. |
+| CRL Distribution Points | `GET /crl/<tenant-id>.crl` | The signed revocation list covers that tenant URL. |
+
+The origin selects where links point. The startup check does not test client
+reachability. Confirm the signed links with `openssl x509 -in leaf.pem -text -noout`
+and [check revocation from a relying client](journeys/automate-fleet-tls.md).
+Use a separately trusted issuer to verify downloads. Downloading a certificate
+alone never establishes trust. The built-in issuer route serves the current
+public certificate by fingerprint. Before replacing that issuer, retain its
+original certificate and status services at their original URLs while clients
+still use the old certificates.
+
+**Offline or custom publishing.** With no publication settings the built-in CA
+omits these links. Distribute trust and revocation data separately. The browser
+preview flags the omission. Sites with their own publishers can keep using
+`ca.issuer_urls`, `ca.crl_distribution_points` and `ca.ocsp_servers` instead.
+The server rejects mixing those settings with the single origin. Regulated
+deployments require revocation publication. Managed CAs use the separate
+`ca.hierarchy_revocation_base_url` setting. Upstream issuers control their own
+extensions.
 
 ## Served AI surface and model adapter
 

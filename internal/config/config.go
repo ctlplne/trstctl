@@ -3902,6 +3902,10 @@ type CA struct {
 	CRLDistributionPoints []string `json:"crl_distribution_points,omitempty"`
 	OCSPServers           []string `json:"ocsp_servers,omitempty"`
 	IssuerURLs            []string `json:"issuer_urls,omitempty"`
+	// PublicationBaseURL opts the built-in issuer into publishing its public
+	// certificate, plus tenant-bound CRL and OCSP addresses. Never infer it
+	// from a request Host header, a proxy header or the console's login URL.
+	PublicationBaseURL string `json:"publication_base_url,omitempty"`
 	// HierarchyRevocationBaseURL is the operator-owned origin that serves the
 	// exact managed-CA CRL and OCSP routes. Ordinary ca.* leaf pointers are for
 	// the built-in issuer and must not be stamped on another authority's leaf.
@@ -4499,6 +4503,7 @@ func applyCAEnv(getenv func(string) string, ca *CA) {
 	setString(getenv, "TRSTCTL_CA_CERT_FILE", &ca.CertFile)
 	setString(getenv, "TRSTCTL_CA_PUBLIC_CERT_FILE", &ca.PublicCertFile)
 	setString(getenv, "TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL", &ca.HierarchyRevocationBaseURL)
+	setString(getenv, "TRSTCTL_CA_PUBLICATION_BASE_URL", &ca.PublicationBaseURL)
 	setString(getenv, "TRSTCTL_CA_GOVERNANCE_MODE", &ca.GovernanceMode)
 	// The regulated-mode startup message names these three variables, so they
 	// must do what it says.
@@ -5368,6 +5373,7 @@ func (c *Config) Validate() error {
 		validateServedSurfaces,
 		validateGovernanceConfig,
 		validateHierarchyRevocationBaseURL,
+		validatePlatformPublication,
 		validateHAConfig,
 		validateFederationConfig,
 		validatePCASConfig,
@@ -5380,7 +5386,24 @@ func (c *Config) Validate() error {
 }
 
 func validateHierarchyRevocationBaseURL(c *Config) []error {
-	base := c.CA.HierarchyRevocationBaseURL
+	return validatePublicationOrigin("ca.hierarchy_revocation_base_url", c.CA.HierarchyRevocationBaseURL)
+}
+
+func validatePlatformPublication(c *Config) []error {
+	if c.CA.PublicationBaseURL == "" {
+		return nil
+	}
+	if len(c.CA.CRLDistributionPoints)+len(c.CA.OCSPServers)+len(c.CA.IssuerURLs) != 0 {
+		return []error{errors.New("ca.publication_base_url cannot be combined with individual ca.crl_distribution_points, ca.ocsp_servers or ca.issuer_urls. Choose a single publication origin or preserve the existing custom addresses")}
+	}
+	base := c.CA.PublicationBaseURL
+	if strings.Contains(base, "%") || strings.IndexFunc(base, func(r rune) bool { return r > 127 }) >= 0 {
+		return []error{errors.New("ca.publication_base_url must use an ASCII hostname and no escape sequences")}
+	}
+	return validatePublicationOrigin("ca.publication_base_url", base)
+}
+
+func validatePublicationOrigin(field, base string) []error {
 	if base == "" {
 		return nil
 	}
@@ -5390,12 +5413,12 @@ func validateHierarchyRevocationBaseURL(c *Config) []error {
 		parsed.Hostname() == "" || strings.HasSuffix(parsed.Host, ":") || parsed.User != nil || parsed.Opaque != "" ||
 		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery ||
 		strings.Contains(base, "#") || parsed.Fragment != "" {
-		return []error{errors.New("ca.hierarchy_revocation_base_url must be an http(s) origin without credentials, path, query, or fragment")}
+		return []error{fmt.Errorf("%s must be an http(s) origin without credentials, path, query, or fragment", field)}
 	}
 	if port := parsed.Port(); port != "" {
 		value, err := strconv.Atoi(port)
 		if err != nil || value < 1 || value > 65535 {
-			return []error{errors.New("ca.hierarchy_revocation_base_url has an invalid TCP port")}
+			return []error{fmt.Errorf("%s has an invalid TCP port", field)}
 		}
 	}
 	return nil
@@ -6905,8 +6928,8 @@ func validateGovernanceConfig(c *Config) []error {
 	if strings.TrimSpace(c.CA.DefaultProfile) == "" {
 		errs = append(errs, errors.New("ca.governance_mode=regulated requires a bound default certificate profile (set ca.default_profile / TRSTCTL_CA_DEFAULT_PROFILE)"))
 	}
-	if len(c.CA.CRLDistributionPoints) == 0 && len(c.CA.OCSPServers) == 0 {
-		errs = append(errs, errors.New("ca.governance_mode=regulated requires revocation publication: set at least one of ca.crl_distribution_points or ca.ocsp_servers so issued certificates carry a status pointer"))
+	if c.CA.PublicationBaseURL == "" && len(c.CA.CRLDistributionPoints) == 0 && len(c.CA.OCSPServers) == 0 {
+		errs = append(errs, errors.New("ca.governance_mode=regulated requires revocation publication: set ca.publication_base_url or at least one of ca.crl_distribution_points or ca.ocsp_servers so issued certificates carry a status pointer"))
 	}
 	if c.CA.RequireFIPS && !fipsActive() {
 		errs = append(errs, errors.New("ca.governance_mode=regulated with ca.require_fips=true requires the FIPS 140-3 module to be active: build with GOFIPS140=v1.0.0 (make fips-build) or run with GODEBUG=fips140=on"))

@@ -293,7 +293,9 @@ verify it independently. For the platform issuer, the tenant CRL is served at
 its download URL. A default browser handshake does not prove revocation enforcement.
 Use a stock relying client configured to check revocation, and verify it rejects
 the revoked leaf. Inspect the leaf's **CRL Distribution Points** before choosing
-a list. For the built-in CA, set `ca.crl_distribution_points` to the reachable
+a list. For the built-in CA, [set the publication origin](../configuration.md#publishing-issuer-and-revocation-links-for-the-built-in-ca)
+before issuing to include issuer, CRL and OCSP links together. For a custom
+revocation publisher, set `ca.crl_distribution_points` to the reachable
 tenant route before issuance, for example
 `https://trstctl.example.com/crl/{tenant_id}`. The full CRL names the matching
 tenant distribution point in its signed scope.
@@ -306,7 +308,8 @@ leaf. Substitute the actual origin, tenant ID and certificate paths below.
 status_origin=https://trstctl.example.com
 tenant=11111111-1111-4111-8111-111111111111
 leaf=/etc/letsencrypt/live/api.example.com/cert.pem
-curl --fail --cacert directory-trust.pem "$status_origin/crl/$tenant" -o issuer.crl.der
+# Use the exact CDP in the leaf. The single publication origin uses .crl.
+curl --fail --cacert directory-trust.pem "$status_origin/crl/$tenant.crl" -o issuer.crl.der
 openssl crl -inform DER -in issuer.crl.der -out issuer.crl.pem
 openssl crl -in issuer.crl.pem -noout -verify -CAfile issuing-trust.pem
 openssl verify -CAfile issuing-trust.pem -CRLfile issuer.crl.pem -crl_check "$leaf"

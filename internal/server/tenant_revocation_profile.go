@@ -11,6 +11,17 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 )
 
+// configurePlatformPublication runs after provisioning and before any issuer
+// copies the platform profile. Bind the URL to the public certificate bytes
+// so an old leaf cannot silently fetch a replacement issuer after rollover.
+func (s *Server) configurePlatformPublication(origin string) {
+	origin = strings.TrimSuffix(origin, "/")
+	s.revoc.issuerPath = "/aia/" + crypto.SHA256Hex(s.revoc.caCertDER) + ".cer"
+	s.leafProfile.IssuingCertificateURL = []string{origin + s.revoc.issuerPath}
+	s.leafProfile.CRLDistributionPoints = []string{origin + "/crl/{tenant_id}.crl"}
+	s.leafProfile.OCSPServers = []string{origin + "/ocsp/{tenant_id}"}
+}
+
 // tenantBoundPlatformRevocationProfile prevents a deployment-wide URL for one
 // trstctl tenant's public responder from being stamped on another tenant's
 // leaf. Operator-owned issuer-wide responders remain untouched. A literal

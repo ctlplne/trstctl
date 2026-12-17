@@ -360,6 +360,7 @@ type Deps struct {
 	TenantDNSNamespaces                  tenantnames.Grants // deployment-owned DNS names the platform CA may certify for each tenant
 	LeafProfile                          crypto.LeafProfile // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
 	HierarchyRevocationBaseURL           string
+	PublicationBaseURL                   string // explicit origin for the built-in issuing CA only
 	CAHierarchyRequireRevocationPointers bool
 	// RegulatedGovernance is ca.governance_mode: regulated. The tenant
 	// single-operator setting cannot be turned on under it.
@@ -2237,6 +2238,8 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithManagedCALeafRecovery(s),
 		api.WithBroker(s),
 		api.WithCertificateRevocationAuthority(s.certificateRevocationAuthority),
+		api.WithPlatformPublication(d.PublicationBaseURL != "" || len(d.LeafProfile.IssuingCertificateURL) > 0,
+			d.PublicationBaseURL != "" || len(d.LeafProfile.CRLDistributionPoints)+len(d.LeafProfile.OCSPServers) > 0),
 		api.WithEphemeralIssuer(s),
 		api.WithPAM(s),
 		api.WithEventLog(d.Log),
@@ -2579,6 +2582,12 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 	ensureCRL, publishCRL, err := s.configureRevocationSurface(ctx, d)
 	if err != nil {
 		return err
+	}
+	if d.PublicationBaseURL != "" {
+		if s.revoc == nil {
+			return errors.New("ca.publication_base_url requires a built-in signing and revocation service")
+		}
+		s.configurePlatformPublication(d.PublicationBaseURL)
 	}
 	if d.Store != nil && d.Log != nil && s.outbox != nil {
 		s.acmeDNS01 = newServedACMEDNS01Automation(d.Store, d.Log, s.outbox, d.KEK, s.plugins, d.TenantCrypto)
@@ -3379,6 +3388,7 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 		revHandler := revocationLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemRevocationHTTP, revMux))
 		mux.Handle("/ocsp/", revHandler)
 		mux.Handle("/crl/", revHandler)
+		mux.Handle("/aia/", revHandler)
 	}
 	// Public like /crl/ and /ocsp/: each agent's current public keys, for the
 	// customer's authorization server to check the agent's client assertions.
