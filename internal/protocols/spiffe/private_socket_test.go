@@ -164,3 +164,84 @@ func TestWorkloadSocketModeIsOwnerOnlyAtBind(t *testing.T) {
 		t.Fatalf("bound socket mode = %v, error = %v", info, err)
 	}
 }
+
+func TestCheckWorkloadSocketRejectsUnsafePaths(t *testing.T) {
+	dir := privateSocketTestDir(t)
+	for _, path := range []string{"relative.sock", dir + "/../socket", filepath.Join(dir, "work\nload.sock")} {
+		if err := CheckWorkloadSocket(path); err == nil {
+			t.Errorf("unsafe socket path passed inspection: %q", path)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(alias, "workload.sock"), filepath.Join(alias, "missing", "workload.sock")} {
+		if err := CheckWorkloadSocket(path); err == nil {
+			t.Errorf("socket directory symlink passed inspection: %q", path)
+		}
+	}
+}
+
+// Inspection is also useful on running services. Probing the live connection
+// or deleting a stale entry would turn a read-only check into a state change.
+func TestCheckWorkloadSocketLeavesExistingEntriesAlone(t *testing.T) {
+	dir := privateSocketTestDir(t)
+	path := filepath.Join(dir, "workload.sock")
+	if err := os.WriteFile(path, []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckWorkloadSocket(path); err == nil {
+		t.Fatal("regular file accepted as a socket")
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() != 8 {
+		t.Fatal("preflight changed an existing file")
+	}
+	if runtime.GOOS == "windows" {
+		return // Unix socket owner validation fails closed here.
+	}
+	for _, stale := range []bool{false, true} {
+		name := "live.sock"
+		if stale {
+			name = "stale.sock"
+		}
+		socket := filepath.Join(dir, name)
+		ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.SetUnlinkOnClose(false)
+		t.Cleanup(func() { _ = ln.Close() })
+		if stale {
+			if err := ln.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before, err := os.Lstat(socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckWorkloadSocket(socket); err != nil {
+			t.Fatal(err)
+		}
+		if after, err := os.Lstat(socket); err != nil || !os.SameFile(before, after) {
+			t.Fatalf("read-only check replaced or removed %s", name)
+		}
+		if !stale {
+			if err := ln.SetDeadline(time.Now().Add(60 * time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			conn, err := ln.Accept()
+			if err == nil {
+				_ = conn.Close()
+				t.Fatal("configuration check dialed a running socket")
+			}
+			if timeout, ok := err.(net.Error); !ok || !timeout.Timeout() {
+				t.Fatalf("checking for unexpected connections: %v", err)
+			}
+		}
+	}
+}

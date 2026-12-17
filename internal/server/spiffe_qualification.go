@@ -25,11 +25,8 @@ type spiffeQualificationSource struct {
 }
 
 func newSPIFFEQualificationSource(s *Server, protocols config.Protocols, tenantFallback string) spiffeQualificationSource {
-	socketPath := strings.TrimSpace(protocols.SPIFFE.SocketPath)
+	socketPath := SPIFFESocketPath(protocols.SPIFFE)
 	trustDomain := strings.TrimSpace(protocols.SPIFFE.TrustDomain)
-	if socketPath == "" {
-		socketPath = defaultSPIFFESocket
-	}
 	return spiffeQualificationSource{
 		server: s, configured: protocols.SPIFFE.Enabled && trustDomain != "",
 		configuredFor: firstNonEmpty(protocols.SPIFFE.TenantID, tenantFallback),

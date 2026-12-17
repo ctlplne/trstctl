@@ -272,6 +272,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		cfg.Backup.AllowUnencrypted = true
 	}
 	if flags.checkConfig {
+		if err := server.CheckSPIFFESocket(cfg.Protocols); err != nil {
+			return true, err
+		}
 		_, _ = io.WriteString(stdout, configSummary(cfg))
 		return true, nil
 	}
@@ -464,6 +467,9 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 		}
 	}
 
+	if err := server.CheckSPIFFESocket(cfg.Protocols); err != nil {
+		return err
+	}
 	_, _ = fmt.Fprintf(stderr, "starting %s\n", buildinfo.String("trstctl"))
 	_, _ = io.WriteString(stderr, configSummary(cfg))
 	_, _ = fmt.Fprintf(stderr, "crypto.fips: %s\n", fipsStatus.Summary())
@@ -760,6 +766,7 @@ func configSummary(cfg *config.Config) string {
 	fmt.Fprintf(&b, "protocols.spiffe.enabled: %t\n", protocols.SPIFFE.Enabled)
 	if protocols.SPIFFE.Enabled {
 		fmt.Fprintf(&b, "protocols.spiffe.trust_domain: %s\n", protocols.SPIFFE.TrustDomain)
+		fmt.Fprintf(&b, "protocols.spiffe.socket_path: %s\n", server.SPIFFESocketPath(protocols.SPIFFE))
 	}
 	fmt.Fprintf(&b, "protocols.ssh.enabled: %t\n", protocols.SSH.Enabled)
 	// Served agent steady-state channel (WIRE-004 / OPS-005): these are

@@ -65,6 +65,28 @@ const (
 	defaultSPIFFESocket = "/run/trstctl-spiffe/workload.sock"
 )
 
+// SPIFFESocketPath resolves the path used for both startup and diagnostics.
+func SPIFFESocketPath(cfg config.SPIFFEProtocol) string {
+	if cfg.SocketPath == "" {
+		return defaultSPIFFESocket
+	}
+	return cfg.SocketPath
+}
+
+// CheckSPIFFESocket inspects the effective protocol profile before startup.
+// The listener repeats all checks and decides if an existing socket is stale.
+func CheckSPIFFESocket(protocols config.Protocols) error {
+	effective, err := protocols.Effective()
+	if err != nil || !effective.SPIFFE.Enabled {
+		return err
+	}
+	path := SPIFFESocketPath(effective.SPIFFE)
+	if err := spiffe.CheckWorkloadSocket(path); err != nil {
+		return fmt.Errorf("SPIFFE Workload API socket %q: %w. Set TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH to an absolute socket path in a private 0700 directory owned by the service account", path, err)
+	}
+	return nil
+}
+
 // servedProtocols holds the issuance-protocol servers the control plane mounts on
 // its TLS listener (EXC-WIRE-02). It is assembled only when an issuing CA is
 // provisioned (a signer is configured); each protocol routes issuance through the
@@ -1202,10 +1224,7 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	if err != nil {
 		return nil, err
 	}
-	socket := cfg.SocketPath
-	if socket == "" {
-		socket = defaultSPIFFESocket
-	}
+	socket := SPIFFESocketPath(cfg)
 	var workloadOpts []spiffe.WorkloadAPIOption
 	if !cfg.ServeLocalWorkloads {
 		// A85: the control plane's own socket no longer issues to local

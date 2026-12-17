@@ -45,6 +45,31 @@ complete file path. Existing encrypted credentials require that same key.
 
 Run `trstctl -check-config` to see exactly what was resolved.
 
+## The SPIFFE Workload API socket directory is missing or unsafe
+
+The evaluation protocol profile enables SPIFFE. Run `trstctl --check-config`
+as the service account on the host that will run it. Look for
+`protocols.spiffe.socket_path`. The default is
+`/run/trstctl-spiffe/workload.sock`. On a Mac without `/run`, or if that
+location is unavailable to your service account, set a private location
+before starting. For a local evaluation, run these commands in the same shell.
+
+```sh
+tmp_root="$(cd /tmp && pwd -P)" || exit 1
+socket_dir="$(mktemp -d "$tmp_root/trstctl-workload.XXXXXXXX")" || exit 1
+export TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH="$socket_dir/workload.sock"
+trstctl --check-config
+```
+
+Keep that setting for this evaluation. For a persistent service, configure a
+short absolute path in a service-owned directory with mode `0700`. Use real
+directories throughout the path. A symlink such as `/tmp` on macOS will fail.
+Only the last directory can be missing. Startup can create it if the service
+can write to its parent. Checking configuration inspects filesystem metadata
+without creating directories, connecting to a listener or deleting anything.
+Only startup tests whether it can actually bind. If a live listener already
+owns the path, choose a different path or stop the other service safely.
+
 ## `docker compose up` starts Postgres/NATS but trstctl restarts
 
 The control plane only starts once Postgres and NATS report healthy

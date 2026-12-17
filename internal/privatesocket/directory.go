@@ -37,13 +37,27 @@ func EnsureDirectory(dir string) error {
 // CheckDirectory verifies the private socket directory without creating it.
 // A missing path is returned only after every existing ancestor was validated.
 func CheckDirectory(dir string) error {
+	return checkDirectory(dir, false)
+}
+
+// CheckDirectoryOrParent checks the same boundary as EnsureDirectory without
+// creating anything. Only the last directory may be missing.
+func CheckDirectoryOrParent(dir string) error {
+	return checkDirectory(dir, true)
+}
+
+func checkDirectory(dir string, allowMissing bool) error {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return errors.New("socket directory must be an absolute clean path")
 	}
 	if err := verifyAncestors(filepath.Dir(dir)); err != nil {
 		return err
 	}
-	return checkPrivateDirectory(dir)
+	err := checkPrivateDirectory(dir)
+	if allowMissing && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func checkPrivateDirectory(dir string) error {
