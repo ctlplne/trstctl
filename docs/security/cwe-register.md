@@ -2011,10 +2011,10 @@ not this file.
 | `internal/agent/accessgateway/browser_tunnel.go:157` | CLI loopback uses plain HTTP, so Secure would prevent the required cookie (CWE-614) |
 | `internal/agent/accessgateway/webconsole.go:1233` | the browser is on the CLI's plain-http loopback tunnel, so a Secure cookie would never come back; only template-named script cookies pass (CWE-614) |
 | `internal/agent/accessgateway/webconsole_test.go:79` | test browser connects over plain HTTP loopback, where Secure would suppress the session cookie (CWE-614) |
-| `internal/api/auth.go:1535` | short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004) |
-| `internal/api/auth.go:1546` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
-| `internal/api/auth.go:1570` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
-| `internal/api/auth.go:1577` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:1537` | short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004) |
+| `internal/api/auth.go:1548` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:1572` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:1579` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
 | `internal/api/auth_hardening_test.go:21` | test cookie against the test's own local server (CWE-1004) |
 | `internal/api/auth_saml_cookie_test.go:80` | request cookie for the local handler fixture (CWE-1004) |
 | `internal/api/auth_saml_cookie_test.go:83` | request cookie for the local handler fixture (CWE-1004) |
@@ -2050,9 +2050,9 @@ not this file.
 | `internal/projections/auth_resolver_test.go:170` | test cookie against the test's own local server (CWE-1004) |
 | `internal/projections/auth_resolver_test.go:179` | test cookie against the test's own local server (CWE-1004) |
 | `internal/server/c0065_login_source_served_test.go:125` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
-| `internal/server/local_signin_served_test.go:673` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
-| `internal/server/local_signin_served_test.go:674` | test client cookie, same server (CWE-614) |
-| `internal/server/local_signin_served_test.go:736` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
+| `internal/server/local_signin_served_test.go:726` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
+| `internal/server/local_signin_served_test.go:727` | test client cookie, same server (CWE-614) |
+| `internal/server/local_signin_served_test.go:789` | test client cookie for the test's own plain-HTTP loopback server (CWE-614) |
 
 ### G201 — CWE-? (unmapped rule) (1 sites)
 
@@ -4013,7 +4013,7 @@ not this file.
 | `internal/crypto/quicinitial/quicinitial.go:156` | i < pnLen <= 4, and the mask is one 16-byte AES block (CWE-129) |
 | `internal/projections/graph_api_test.go:268` | fixed-shape test data; the index is in range by construction (CWE-118) |
 | `internal/server/issuance_dispatcher_test.go:1482` | fixed-shape test data; the index is in range by construction (CWE-118) |
-| `internal/server/local_signin_served_test.go:558` | i-1 is in range inside the i > 0 guard |
+| `internal/server/local_signin_served_test.go:611` | i-1 is in range inside the i > 0 guard |
 | `tools/dodcensus/managed_key_closure.go:748` | fixed-shape data inside a developer tool (CWE-118) |
 
 ### G702 — CWE-78 OS command injection (taint) (65 sites)

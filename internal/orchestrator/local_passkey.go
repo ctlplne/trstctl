@@ -39,7 +39,9 @@ type PasskeyEnrollment struct {
 
 type PasskeyLogin struct {
 	PasskeyCeremony
-	Open func(context.Context, string, []byte, []byte) ([]byte, error)
+	// ExpectedSubject is supplied by the verified session during a fresh sign-in.
+	ExpectedSubject string
+	Open            func(context.Context, string, []byte, []byte) ([]byte, error)
 }
 
 type PasskeyIdentity struct {
@@ -169,7 +171,7 @@ func (o *Orchestrator) SignInWithLocalPasskey(ctx context.Context, in PasskeyLog
 		if err != nil {
 			return err
 		}
-		if !found {
+		if !found || (in.ExpectedSubject != "" && in.ExpectedSubject != subject) {
 			return passkey.ErrVerification
 		}
 		roles, err := o.passkeyMember(ctx, tx, in.TenantID, subject)

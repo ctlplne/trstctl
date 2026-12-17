@@ -449,7 +449,7 @@ describe("WIRE-12 Platform served admin surface", () => {
   it("explains when privileged access sessions are not enabled", async () => {
     const user = userEvent.setup();
     apiMock.pamSessions.mockRejectedValue(
-      new ApiError(503, JSON.stringify({ title: "Service Unavailable", status: 503, detail: "PAM broker is not enabled" })),
+      new ApiError(503, JSON.stringify({ title: "Service Unavailable", status: 503, detail: "PAM broker is not enabled", code: "pam_broker_disabled" })),
     );
 
     renderAdminPage("access");
@@ -459,6 +459,24 @@ describe("WIRE-12 Platform served admin surface", () => {
     await user.click(screen.getByText("Sessions and access keys", { exact: true }));
     expect(await screen.findByText("Privileged access sessions are unavailable")).toBeInTheDocument();
     expect(screen.getByText("This deployment has no privileged-access broker enabled. People, roles, and access-key metadata still work.")).toBeInTheDocument();
+    expect(screen.getByText(/trstctl --check-config/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reload privileged sessions" })).toBeEnabled();
+    expect(screen.queryByText("PAM broker is not enabled")).not.toBeInTheDocument();
+  });
+
+  it("treats the same 503 without a broker code as an unknown outage", async () => {
+    const user = userEvent.setup();
+    apiMock.pamSessions.mockRejectedValue(
+      new ApiError(503, JSON.stringify({ title: "Service Unavailable", status: 503, detail: "PAM broker is not enabled" })),
+    );
+    renderAdminPage("access");
+    expect(await screen.findByRole("heading", { name: "People and roles" })).toBeInTheDocument();
+    expect(apiMock.pamSessions).not.toHaveBeenCalled();
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    expect(await screen.findByText("Privileged access sessions are unavailable")).toBeInTheDocument();
+    expect(screen.getByText("The session list could not be loaded. Check access and service health, then retry.")).toBeVisible();
+    expect(screen.queryByText(/TRSTCTL_CONFIG_FILE|has no privileged-access broker enabled/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reload privileged sessions" })).toBeEnabled();
     expect(screen.queryByText("PAM broker is not enabled")).not.toBeInTheDocument();
   });
 

@@ -188,6 +188,7 @@ type AuthConfig struct {
 }
 
 type meResponse struct {
+	LocalReauthentication  bool     `json:"local_reauthentication,omitempty"`
 	CanInviteAdministrator bool     `json:"can_invite_administrator,omitempty"`
 	PasskeyEnrollment      string   `json:"passkey_enrollment,omitempty"`
 	Subject                string   `json:"subject"`
@@ -1077,6 +1078,7 @@ func (a *API) authMe(w http.ResponseWriter, r *http.Request) {
 		Locale:      preferredWebLocale(r.Header.Get("Accept-Language")),
 	}
 	if sess.Source == "local" {
+		me.LocalReauthentication = true
 		me.CanInviteAdministrator = slices.Contains(roles, "admin")
 		me.PasskeyEnrollment = "available"
 		if _, err := a.passkeyParty(r); err != nil {

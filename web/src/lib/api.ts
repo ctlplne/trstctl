@@ -1957,6 +1957,8 @@ export type TransitionTo = TransitionRequest["to"];
 // is hand-written here rather than generated — and stays minimal by design (subject +
 // tenant; no token/secret ever crosses to the client; SURFACE-I01).
 export interface Me {
+  local_reauthentication?: boolean;
+  signed_in_at?: string;
   can_invite_administrator?: boolean;
   passkey_enrollment?: "available" | "server_name_required";
   subject: string;

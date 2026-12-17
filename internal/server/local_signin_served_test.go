@@ -245,6 +245,59 @@ func claimedLab(t *testing.T) (*claimLab, string) {
 	return c, c.soleTenant(t)
 }
 
+func TestServedLocalReauthenticationPreservesRequester(t *testing.T) {
+	c, tenant := claimedLab(t)
+	jar := newJar()
+	headers := map[string]string{"X-Trstctl-Reauthenticate": "1"}
+	opts := postOpts{jar: jar, headers: headers}
+	if st, _, h := c.login(t, claimUser, claimPass, opts); st != http.StatusUnauthorized || h.Get("Set-Cookie") != "" {
+		t.Fatalf("no prior session: %d or cookie changed", st)
+	}
+	if st, _, _ := c.login(t, claimUser, claimPass, postOpts{jar: jar}); st != http.StatusOK {
+		t.Fatalf("local login = %d", st)
+	}
+	_, before := c.me(t, jar)
+	if before["local_reauthentication"] != true || before["signed_in_at"] == nil {
+		t.Fatal("the local session did not advertise fresh sign-in")
+	}
+	c.advance(-10 * time.Minute)
+	if st, _, _ := c.login(t, claimUser, claimPass, postOpts{jar: jar}); st != http.StatusOK {
+		t.Fatalf("earlier sign-in = %d", st)
+	}
+	_, stale := c.me(t, jar)
+	c.advance(10 * time.Minute)
+	if st, _, _ := c.login(t, claimUser, claimPass, opts); st != http.StatusForbidden {
+		t.Fatalf("missing CSRF token = %d", st)
+	}
+	u, err := url.Parse(c.h.ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cookie := range jar.Cookies(u) {
+		if cookie.Name == "trstctl_csrf" {
+			headers["X-CSRF-Token"] = cookie.Value
+		}
+	}
+	if st, _, h := c.login(t, claimUser, otherPass, opts); st != http.StatusUnauthorized || h.Get("Set-Cookie") != "" {
+		t.Fatalf("wrong passphrase = %d or cookie changed", st)
+	}
+	if _, me := c.me(t, jar); me["signed_in_at"] != stale["signed_in_at"] {
+		t.Fatal("a failed check advanced the sign-in time")
+	}
+	if st, _, _ := c.login(t, claimUser, claimPass, opts); st != http.StatusOK {
+		t.Fatalf("fresh sign-in = %d", st)
+	}
+	st, me := c.me(t, jar)
+	if st != http.StatusOK || me["subject"] != claimUser || me["tenant_id"] != tenant || me["local_reauthentication"] != true {
+		t.Fatal("the verified session does not describe the same local identity")
+	}
+	oldTime, err := time.Parse(time.RFC3339, fmt.Sprint(stale["signed_in_at"]))
+	newTime, newErr := time.Parse(time.RFC3339, fmt.Sprint(me["signed_in_at"]))
+	if err != nil || newErr != nil || !newTime.After(oldTime) {
+		t.Fatal("fresh sign-in did not advance the verified time")
+	}
+}
+
 func TestServedClaimThenSignInEndToEnd(t *testing.T) {
 	c := newClaimLab(t)
 	tenant := c.soleTenant(t)

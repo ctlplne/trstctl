@@ -3066,7 +3066,7 @@ export function Secrets() {
                     )}
                   </div>
                 )}
-                <SecretSyncWorkloadIdentityPanel />
+                <SecretSyncWorkloadIdentityPanel catalog={syncCatalog} />
               </div>
             </details>
             <Suspense fallback={<SecretsWorkflowFallback />}>

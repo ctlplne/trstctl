@@ -1,0 +1,1 @@
+import{g as s,n as o}from"./schemas-BN1AHdL3.js";function r(r){return s(o,r)}export{r as t};

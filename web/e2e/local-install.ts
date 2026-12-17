@@ -15,7 +15,15 @@ export async function localSetupLink() {
   } finally {
     await file.close();
   }
-  if (!URL.canParse(value)) throw new Error("The setup link file must contain one URL.");
+  return parseLocalSetupLink(value);
+}
+
+export function parseLocalSetupLink(value: string) {
+  // URL parsing silently joins lines. The CLI prints an expiry and a public
+  // fingerprint below the link, neither of which belongs in the claim.
+  if (/\s/.test(value) || !URL.canParse(value)) {
+    throw new Error("Save just the first line from trstctl setup-link in the private file.");
+  }
   const url = new URL(value);
   const code = new URLSearchParams(url.hash.slice(1)).get("code");
   if (

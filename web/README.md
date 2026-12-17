@@ -28,8 +28,9 @@ repository root, `make web` runs the install + build.
 ### Exercise a fresh first-administrator install
 
 Start a disposable, unclaimed installation and trust its public HTTPS certificate
-in the test browser. Save the full loopback setup URL from `trstctl setup-link` in
-an owner-only regular file (mode 0600). Obtain the public issuing CA certificate
+in the test browser. Save only the first line from `trstctl setup-link`, the
+full loopback URL, in an owner-only regular file (mode 0600). Keep the expiry
+and certificate fingerprint out of that file. Obtain the public issuing CA certificate
 from the service host (default `data/ca/issuing-ca.crt`) or copy
 `/data/ca/issuing-ca.crt` from the control-plane container. With Node 22,
 OpenSSL and the Playwright
@@ -61,8 +62,10 @@ saved state. Each run needs a new installation.
 
 A separate fresh local installation can exercise passkey sign-in in Chromium. Its
 virtual authenticator uses user verification and a discoverable credential. The
-browser pins the public TLS key from that installation. The test also signs in
-with the passphrase on an IP address and a second local hostname.
+browser pins the public TLS key from that installation. The test confirms the
+same account again with the passkey and passphrase, checking for a newer
+server sign-in time each time. It also signs in with the passphrase on an
+IP address and a second local hostname.
 
 ```sh
 cd web

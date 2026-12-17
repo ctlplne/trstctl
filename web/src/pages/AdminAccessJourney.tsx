@@ -1069,6 +1069,10 @@ export function AdminAccess() {
                           <code>{JSON.stringify({ pam: { enabled: true, allow_empty_targets: true, required_approvals: 2 } }, null, 2)}</code>
                         </pre>
                         <p>{t("admin.access.pamValidate")}</p>
+                        <pre className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+                          <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config"}</code>
+                        </pre>
+                        <p>{t("admin.access.pamRestart")}</p>
                       </div>
                     ) : (
                       <p>{t(pamUnavailable === "page" ? "admin.access.pamPageError" : "admin.access.pamReadFailure")}</p>

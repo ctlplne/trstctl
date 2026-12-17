@@ -163,6 +163,59 @@ describe("the login page's fresh sign-in mode", () => {
     );
   }
 
+  const prior = { subject: "alex", tenant_id: "lab", signed_in_at: "2026-10-01T12:00:00Z", local_reauthentication: true };
+  const renewed = { ...prior, signed_in_at: "2026-10-01T12:10:00Z" };
+
+  async function localStepUp(readback: object) {
+    bootstrapMock.authMethods.mockResolvedValue({ local: true, oidc: true, saml: true, ldap: true, kerberos: true, ntlm: true });
+    bootstrapMock.me.mockResolvedValueOnce(prior).mockResolvedValueOnce(readback);
+    const post = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", post);
+    renderLogin("/login?reauth=1&return_to=%2Freauthenticated");
+    const username = await screen.findByLabelText(/User name/);
+    expect(username).toHaveValue("alex");
+    expect(username).toHaveAttribute("readonly");
+    expect(screen.queryByText(/Continue with|Directory username|Preview UI/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Passphrase/), " test passphrase ");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in with passphrase" }));
+    await waitFor(() => expect(bootstrapMock.me).toHaveBeenCalledTimes(2));
+    return post;
+  }
+
+  it("checks the local account again before reporting a fresh sign-in to the original request", async () => {
+    const post = await localStepUp(renewed);
+    expect(post).toHaveBeenCalledWith(
+      "/auth/local/login",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "X-Trstctl-Reauthenticate": "1" }),
+        body: JSON.stringify({ username: "alex", passphrase: " test passphrase " }),
+      }),
+    );
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/reauthenticated"));
+  });
+
+  it.each([
+    prior,
+    { ...renewed, subject: "another" },
+    { ...renewed, tenant_id: "elsewhere" },
+    { ...renewed, signed_in_at: undefined },
+    { ...renewed, signed_in_at: "invalid" },
+    { ...renewed, local_reauthentication: false },
+  ])("keeps the original request blocked without a newer sign-in for the same local identity (%#)", async (readback) => {
+    await localStepUp(readback);
+    expect(await screen.findByText(/could not confirm a new sign-in/i)).toBeVisible();
+    expect(screen.getByLabelText(/Passphrase/)).toHaveValue("");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("explains how to resume when a local-only browser session has expired", async () => {
+    bootstrapMock.authMethods.mockResolvedValue({ local: true });
+    renderLogin("/login?reauth=1&return_to=%2Freauthenticated");
+    expect(await screen.findByText(/sign in from the original window/i)).toBeVisible();
+    expect(screen.queryByLabelText(/Passphrase/)).not.toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("asks the provider to sign the person in again and hides methods that reuse an earlier sign-in", async () => {
     bootstrapMock.authMethods.mockResolvedValue({ oidc: true, saml: true, ldap: true, kerberos: true, ntlm: true });
     renderLogin(`/login?${new URLSearchParams({ reauth: "1", return_to: "/reauthenticated" })}`);

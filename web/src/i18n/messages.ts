@@ -2112,6 +2112,18 @@ export const messages = {
     description: "Shown in the fresh sign-in window after it completes (A277).",
   },
   "auth.login.reauthTitle": { defaultMessage: "Sign in again", description: "Login page heading in fresh sign-in mode (A277)." },
+  "auth.login.reauthLocal": {
+    defaultMessage: "Confirm your identity using the same account. Then return to the original window and retry your request.",
+    description: "A returning local operator must verify the account already in use.",
+  },
+  "auth.login.reauthResume": {
+    defaultMessage: "We could not find an active local session. Close this window and sign in from the original window before retrying.",
+    description: "Local sign-in needs an existing session to verify the same account.",
+  },
+  "auth.login.reauthMismatch": {
+    defaultMessage: "We could not confirm a new sign-in for this account. Return to the original window and check your session.",
+    description: "The browser could not confirm the original account and a newer sign-in time.",
+  },
   "auth.login.reauthBody": {
     defaultMessage: "A high-risk action needs a fresh sign-in. Sign in with your identity provider or your directory password.",
     description: "Login page body in fresh sign-in mode (A277).",
@@ -4623,13 +4635,18 @@ export const messages = {
   },
   "admin.access.pamSetup": {
     defaultMessage:
-      "Ask the server administrator to enable PAM in the JSON file selected by TRSTCTL_CONFIG_FILE. For a first target, merge this example with the existing settings. Keep any stricter approval policy.",
+      "Ask the server administrator to enable privileged access in the service’s JSON configuration. Merge this example with the existing settings and keep any stricter approval policy.",
     description: "Privileged access, setup and recovery.",
   },
   "admin.access.pamValidate": {
     defaultMessage:
-      "Allow empty targets only if you plan to register them after startup. Run trstctl --check-config with the service configuration and restart the control plane. A registrar with access:targets.write can then register a target here.",
+      "Allow empty targets only if you plan to register them after startup. Replace the example path with the service’s configuration file and run this check in the service environment.",
     description: "Privileged access, setup and recovery.",
+  },
+  "admin.access.pamRestart": {
+    defaultMessage:
+      "Once the check passes, restart the control plane with the same settings. An administrator with access:targets.write can then register a target here.",
+    description: "How to apply the configuration after validating it and who can register a target.",
   },
   "admin.access.pamReload": { defaultMessage: "Reload privileged sessions", description: "Privileged access, setup and recovery." },
   "admin.access.pamPageError": {

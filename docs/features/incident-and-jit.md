@@ -1113,6 +1113,19 @@ the IdP answers from an earlier authentication. For a directory password it is t
 the password was verified. Kerberos and NTLM sign-ins reuse an earlier authentication, so
 they do not count as fresh. `GET /auth/me` returns the sign-in time as `signed_in_at`.
 
+For a local account, use the passphrase or a passkey registered to that person.
+The window keeps the user name fixed. Once the server verifies the credential,
+return to the pending request and retry it. A fresh sign-in grants no approval.
+If the session expired, sign in from the original window first.
+
+Local sessions advertise `local_reauthentication: true` in `GET /auth/me`.
+The console sends `X-Trstctl-Reauthenticate: 1` and the current CSRF token on
+`POST /auth/local/login` or both steps of `/auth/local/passkey/login`.
+The server checks the session, tenant, policy and account. A passkey challenge
+also belongs to that browser session. The window checks the account, tenant
+and newer sign-in time before reporting success. The original action checks
+the server's freshness limit again when retried.
+
 With an object store (`audit.archive_object_store`), tenant sealing and the audit signing
 key, every gateway session is recorded (A255): SSH bytes and requests, SFTP operations
 (never file contents), PostgreSQL and MySQL statements, Redis and MongoDB commands and ClickHouse requests with bounded results,

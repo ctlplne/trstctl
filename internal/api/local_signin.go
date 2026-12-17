@@ -651,6 +651,27 @@ func (a *API) claimOnClaimedInstall(ctx context.Context, w http.ResponseWriter, 
 	failed()
 }
 
+// localReauthentication binds a fresh sign-in to the local principal already
+// in the browser. An ordinary login has no prior identity constraint. Neither
+// path gets a new session without completing credential verification.
+func (a *API) localReauthentication(w http.ResponseWriter, r *http.Request, tenant, policyID string) (auth.Session, bool) {
+	values := r.Header.Values("X-Trstctl-Reauthenticate")
+	if len(values) == 0 {
+		return auth.Session{}, true
+	}
+	if !a.enforceCSRFAnyMethod(w, r) {
+		return auth.Session{}, false
+	}
+	session, ok := a.sessionFrom(r)
+	if len(values) != 1 || values[0] != "1" || hasTokenAuthHeader(r) || !ok ||
+		session.Source != "local" || session.Subject == "" || session.ID == "" ||
+		session.TenantID != tenant || session.LocalPolicyID != policyID {
+		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
+		return auth.Session{}, false
+	}
+	return session, true
+}
+
 // issueLocalSession mints the browser session of a verified local sign-in
 // through the shared session issuer, and sets the session and CSRF cookies.
 func (a *API) issueLocalSession(w http.ResponseWriter, r *http.Request, tenantID, subject string, roles []string, now time.Time, policyID, revision string) error {
@@ -774,6 +795,14 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !policy.Enabled {
+		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
+		return
+	}
+	prior, allowed := a.localReauthentication(w, r, tenantID, policy.LastDisabledID)
+	if !allowed {
+		return
+	}
+	if prior.Subject != "" && (!nameOK || prior.Subject != username) {
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}

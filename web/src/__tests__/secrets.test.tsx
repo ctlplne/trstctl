@@ -71,6 +71,8 @@ const { apiMock } = vi.hoisted(() => ({
     discoveryFindings: vi.fn(),
     cloudSecretManagers: vi.fn(),
     secretSyncTargets: vi.fn(),
+    secretSyncWorkloadIdentitySources: vi.fn(),
+    workloadAttesterTrustSources: vi.fn(),
     kubernetesSecretOperator: vi.fn(),
     secretWorkloadInjection: vi.fn(),
     unvaultedSecrets: vi.fn(),
@@ -764,6 +766,8 @@ function primeSecretsMocks() {
   apiMock.discoveryFindings.mockResolvedValue({ items: [] });
   apiMock.cloudSecretManagers.mockResolvedValue(cloudSecretManagerFixture());
   apiMock.secretSyncTargets.mockResolvedValue(syncTargetCatalogFixture());
+  apiMock.secretSyncWorkloadIdentitySources.mockResolvedValue({ items: [] });
+  apiMock.workloadAttesterTrustSources.mockResolvedValue({ items: [] });
   apiMock.kubernetesSecretOperator.mockResolvedValue(kubernetesSecretOperatorFixture());
   apiMock.secretWorkloadInjection.mockResolvedValue(secretWorkloadInjectionFixture());
   apiMock.unvaultedSecrets.mockResolvedValue(unvaultedSecretPostureFixture());
@@ -1472,6 +1476,9 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/sync");
 
     expect(await screen.findByText("No destination is set up yet")).toBeInTheDocument();
+    expect(apiMock.secretSyncTargets).toHaveBeenCalledTimes(1);
+    expect(apiMock.secretSyncWorkloadIdentitySources).toHaveBeenCalledTimes(1);
+    expect(apiMock.workloadAttesterTrustSources).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/will not accept a made-up target name/i)).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Sync stored secret" })).not.toBeInTheDocument();
     await user.click(within(screen.getByRole("group", { name: "Do next" })).getByRole("button", { name: "Set up secret sync" }));
@@ -1493,6 +1500,7 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/sync");
 
     const table = await screen.findByRole("table", { name: "Secret sync provider catalog" });
+    expect(apiMock.secretSyncTargets).toHaveBeenCalledTimes(1);
     const signed = within(table).getAllByText("Signed: the receiver verifies X-Trstctl-Signature with the shared key");
     expect(signed).toHaveLength(1);
     const row = signed[0].closest("tr");

@@ -130,6 +130,15 @@ func exerciseAdministratorInvitation(t *testing.T, interruptCommit bool) {
 	if status, _, _ := c.login(t, subject, pass, postOpts{jar: second}); status != http.StatusOK {
 		t.Fatalf("second sign-in=%d", status)
 	}
+	// A valid credential for a second account must not replace an operator
+	// while the first account has a pending request in another window.
+	headers["X-Trstctl-Reauthenticate"] = "1"
+	if status, _, h := c.login(t, subject, pass, postOpts{jar: issuer, headers: headers}); status != http.StatusUnauthorized || h.Get("Set-Cookie") != "" {
+		t.Fatalf("cross-account reauthentication returned %d or changed the browser", status)
+	}
+	if status, me := c.me(t, issuer); status != http.StatusOK || me["subject"] != claimUser {
+		t.Fatal("the requester changed during reauthentication")
+	}
 	roles, status, source, found, pending, err := c.h.store.MemberSessionAuthorityWithSource(t.Context(), tenant, subject)
 	if err != nil || !found || pending || status != "active" || source != "local" || len(roles) != 1 || roles[0] != "admin" {
 		t.Fatalf("invited account authority: status=%s source=%s roles=%v err=%v", status, source, roles, err)

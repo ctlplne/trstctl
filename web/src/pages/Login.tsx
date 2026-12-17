@@ -16,6 +16,7 @@ const LocalLoginForm = lazy(() => import("./login/LocalLoginForm"));
 
 export function Login() {
   const {
+    user,
     oidcAvailable,
     samlAvailable,
     ldapAvailable,
@@ -34,17 +35,25 @@ export function Login() {
   // "Powered by trstctl" above the fold.
   const brand = usePublicBrand();
   const needsTenantAccess = searchParams.get("error") === "tenant_access_not_configured";
-  // A277: a fresh sign-in offers only the methods that can prove one — an
-  // OIDC or SAML identity provider asked to sign the person in again
-  // (A277-O1), or the directory password typed now. Kerberos and NTLM reuse
-  // an earlier sign-in.
+  // A local session must verify the same account. Integrated methods
+  // reuse an earlier authentication and cannot prove a fresh sign-in.
   const reauth = searchParams.get("reauth") === "1";
   const reauthNotProven = reauth && searchParams.get("error") === "reauthentication_not_proven";
-  const showSAML = samlAvailable;
+  const localSession = reauth && user?.local_reauthentication ? user : undefined;
+  const showOIDC = oidcAvailable && !localSession;
+  const showSAML = samlAvailable && !localSession;
+  const showLDAP = ldapAvailable && !localSession;
   const showKerberos = kerberosAvailable && !reauth;
   const showNTLM = ntlmAvailable && !reauth;
-  const showLocal = localAvailable && !reauth;
-  const browserLoginAvailable = oidcAvailable || showSAML || ldapAvailable || showKerberos || showNTLM || localAvailable;
+  const showLocal = localAvailable && (!reauth || !!localSession);
+  const browserLoginAvailable = showOIDC || showSAML || showLDAP || showKerberos || showNTLM || showLocal;
+  const freshSignInMessage = showLocal
+    ? "auth.login.reauthLocal"
+    : browserLoginAvailable
+      ? "auth.login.reauthBody"
+      : localAvailable || localSession
+        ? "auth.login.reauthResume"
+        : "auth.login.reauthUnavailable";
 
   function enterPreview() {
     startPreview();
@@ -94,17 +103,9 @@ export function Login() {
               </div>
             )}
             <p className="mb-4 text-body text-muted-foreground">
-              {translateNow(
-                reauth
-                  ? browserLoginAvailable
-                    ? "auth.login.reauthBody"
-                    : "auth.login.reauthUnavailable"
-                  : browserLoginAvailable
-                    ? "auth.login.body"
-                    : "auth.browserLoginDisabled.body",
-              )}
+              {translateNow(reauth ? freshSignInMessage : browserLoginAvailable ? "auth.login.body" : "auth.browserLoginDisabled.body")}
             </p>
-            {oidcAvailable && (
+            {showOIDC && (
               <Button className="min-h-11 w-full" onClick={() => beginLogin(searchParams.get("return_to") ?? undefined, { reauth })}>
                 {translateNow("auth.login.action")}
               </Button>
@@ -136,7 +137,7 @@ export function Login() {
                 {translateNow("auth.ntlm.action")}
               </Button>
             )}
-            {ldapAvailable && (
+            {showLDAP && (
               <Suspense
                 fallback={
                   <p role="status" className="mt-4 text-body">
@@ -159,13 +160,14 @@ export function Login() {
                   </p>
                 }
               >
-                {localPasskeyAvailable && <LocalPasskeyAction purpose="login" returnTo={searchParams.get("return_to") ?? undefined} />}
+                {localPasskeyAvailable && <LocalPasskeyAction purpose="login" prior={localSession} returnTo={searchParams.get("return_to") ?? undefined} />}
                 {!localPasskeyAvailable && (/^\d+(?:\.\d+){3}$/.test(window.location.hostname) || window.location.hostname.startsWith("[")) && (
                   <p className="text-caption text-muted-foreground">{translateNow("auth.passkey.nameRequired")}</p>
                 )}
                 <LocalLoginForm
+                  prior={localSession}
                   returnTo={searchParams.get("return_to") ?? undefined}
-                  secondary={oidcAvailable || showSAML || showKerberos || showNTLM || ldapAvailable}
+                  secondary={showOIDC || showSAML || showKerberos || showNTLM || showLDAP}
                 />
               </Suspense>
             )}

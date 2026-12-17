@@ -229,6 +229,8 @@ it("gives actionable setup only for a disabled broker and retries without exposi
   apiMock.pamSessions.mockRejectedValueOnce(new ApiError(503, JSON.stringify({ code: "pam_broker_disabled", detail: "internal.private" })));
   const user = await showSessions();
   expect(screen.getByText(/TRSTCTL_CONFIG_FILE/)).toBeVisible();
+  expect(screen.getByText(/TRSTCTL_CONFIG_FILE/).closest("code")).toHaveTextContent("TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config");
+  expect(screen.getByText(/Once the check passes, restart/)).toBeVisible();
   expect(screen.getByText(/This deployment has no privileged-access broker enabled/)).toBeVisible();
   expect(screen.getByText(/trstctl --check-config/)).toBeVisible();
   expect(screen.queryByText(/internal.private/)).not.toBeInTheDocument();
