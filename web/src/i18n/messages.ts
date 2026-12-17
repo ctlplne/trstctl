@@ -19139,7 +19139,7 @@ export const messages = {
   "protocols.estCheck.region": { defaultMessage: "EST connection check", description: "Accessible label for the safe EST operator workflow." },
   "protocols.estCheck.heading": { defaultMessage: "EST connection check", description: "Heading for the safe EST operator workflow." },
   "protocols.estCheck.description": {
-    defaultMessage: "Check the three public doors a device needs before you point a real device at trstctl.",
+    defaultMessage: "Test the public EST endpoints. This check cannot confirm that a device meets your issuance rules.",
     description: "ELI5 explanation of the EST qualification workflow.",
   },
   "protocols.estCheck.previewHeading": { defaultMessage: "What this check will do", description: "EST qualification preview heading." },
@@ -19162,7 +19162,41 @@ export const messages = {
   "protocols.estCheck.run": { defaultMessage: "Run safe EST check", description: "Run the effect-free EST qualification workflow." },
   "protocols.estCheck.running": { defaultMessage: "Checking EST…", description: "Busy label while EST qualification runs." },
   "protocols.estCheck.runAgain": { defaultMessage: "Run again", description: "Repeat the exact EST qualification workflow after repair." },
-  "protocols.estCheck.ready": { defaultMessage: "EST is ready for a client", description: "Successful EST qualification state." },
+  "protocols.estCheck.ready": { defaultMessage: "EST connection checks passed", description: "Successful EST connection check." },
+  "protocols.estCheck.next": {
+    defaultMessage:
+      "Issuance is still unverified. If several profiles are active, select the intended EST profile with ca.default_profile and restart. Check its issuer and rules before enrolling a device.",
+    description: "How to proceed after the public endpoints respond.",
+  },
+  "protocols.estCheck.enroll": { defaultMessage: "Enroll a test device", description: "Link to the EST client commands." },
+  "protocols.estCheck.request": { defaultMessage: "Device request", description: "Create a device CSR." },
+  "protocols.estCheck.key": { defaultMessage: "Issuance key", description: "Read a scoped EST access key." },
+  "protocols.estCheck.verify": { defaultMessage: "Verify certificate", description: "Verify the resulting device certificate." },
+  "protocols.estCheck.trustHelp": {
+    defaultMessage:
+      "In a private Bash directory, set EST_ORIGIN to the trusted HTTPS server without a trailing slash. For private TLS, export CURL_CA_BUNDLE with the verified CA file. Check the displayed issuer fingerprint against an independent source before continuing.",
+    description: "Set up and confirm EST trust.",
+  },
+  "protocols.estCheck.requestHelp": {
+    defaultMessage:
+      "Set DEVICE_DNS to an allowed device name you control. This example creates a new key with OpenSSL 3 or later. Use a fresh directory and keep the key on the device.",
+    description: "Generate a test request without replacing a device key.",
+  },
+  "protocols.estCheck.keyHelp": {
+    defaultMessage:
+      "Create an access key scoped to certs:issue under Sessions and access keys. Paste it at the hidden prompt. Run this step once per request to generate a retry ID with uuidgen.",
+    description: "Read an issuance credential safely.",
+  },
+  "protocols.estCheck.sendHelp": {
+    defaultMessage:
+      "This step requests a real certificate. If the reply is lost, repeat only this step in the same shell with the same request and ID. If refused, check Enrollment diagnostics.",
+    description: "Explain the effect of submitting a request and the safe retry boundary.",
+  },
+  "protocols.estCheck.verifyHelp": {
+    defaultMessage:
+      "Continue only after a successful response. Check the issuer, DNS name and public key. Run unset TRSTCTL_ISSUER_TOKEN when done and revoke disposable access keys.",
+    description: "Check the result and retire the test credential.",
+  },
   "protocols.estCheck.blocked": { defaultMessage: "EST needs attention", description: "Failed EST qualification state." },
   "protocols.estCheck.passed": { defaultMessage: "Passed", description: "One EST qualification check passed." },
   "protocols.estCheck.failed": { defaultMessage: "Failed", description: "One EST qualification check failed." },
@@ -19175,7 +19209,7 @@ export const messages = {
     description: "Fail-safe EST recovery guidance.",
   },
   "protocols.estCheck.clientBoundary": {
-    defaultMessage: "A real device still creates and keeps its own private key, then sends its CSR with an approved bootstrap token.",
+    defaultMessage: "A real device keeps its private key and sends a certificate signing request with an access key scoped to certs:issue.",
     description: "Clarifies the safe boundary between console qualification and real EST enrollment.",
   },
   "protocols.estCheck.failedTitle": { defaultMessage: "EST check could not run", description: "EST qualification transport failure heading." },

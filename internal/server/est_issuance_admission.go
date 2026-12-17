@@ -10,8 +10,29 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/protocols/est"
 )
+
+// The HTTP response deliberately hides profile and issuer details. Use
+// typed, server-side evidence for the tenant's diagnostic, never error prose.
+func estRefusalCause(err error) enrollmentdiag.Cause {
+	var refusal *profile.Refusal
+	switch {
+	case errors.Is(err, errProtocolProfileBinding):
+		return enrollmentdiag.CauseProfileBinding
+	case errors.As(err, &refusal):
+		if refusal.Identifier {
+			return enrollmentdiag.CauseNameNotPermitted
+		}
+		return enrollmentdiag.CauseProfileRefused
+	case crypto.IsLeafValidityViolation(err):
+		return enrollmentdiag.CauseValidityNotPermitted
+	default:
+		return enrollmentdiag.CauseUnknown
+	}
+}
 
 // estEnrollmentAdmission binds the verified enrollment principal and CSR to
 // the served issuance gate before local or upstream signing begins.

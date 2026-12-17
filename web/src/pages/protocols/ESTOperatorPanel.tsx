@@ -6,19 +6,21 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type ESTQualificationResult } from "@/lib/api";
 
 const previewChecks = [
-  { method: "GET", endpoint: "/.well-known/est/cacerts", outcomeKey: "protocols.estCheck.caExpected" as const },
-  { method: "GET", endpoint: "/.well-known/est/csrattrs", outcomeKey: "protocols.estCheck.csrExpected" as const },
-  { method: "POST", endpoint: "/.well-known/est/simpleenroll", outcomeKey: "protocols.estCheck.authExpected" as const },
-];
+  { id: "ca-chain", method: "GET", endpoint: "/.well-known/est/cacerts", status: 200, outcomeKey: "protocols.estCheck.caExpected" },
+  { id: "csr-rules", method: "GET", endpoint: "/.well-known/est/csrattrs", status: 204, outcomeKey: "protocols.estCheck.csrExpected" },
+  { id: "auth-gate", method: "POST", endpoint: "/.well-known/est/simpleenroll", status: 401, outcomeKey: "protocols.estCheck.authExpected" },
+] as const;
 
 function isESTQualificationResult(value: unknown): value is ESTQualificationResult {
   if (typeof value !== "object" || value === null) return false;
   const result = value as Partial<ESTQualificationResult>;
+  const checks = result.checks;
   return (
     typeof result.checked_at === "string" &&
     typeof result.passed === "boolean" &&
-    Array.isArray(result.checks) &&
-    result.checks.every(
+    Array.isArray(checks) &&
+    checks.length > 0 &&
+    checks.every(
       (check) =>
         typeof check === "object" &&
         check !== null &&
@@ -28,7 +30,14 @@ function isESTQualificationResult(value: unknown): value is ESTQualificationResu
         typeof check.expected === "string" &&
         typeof check.passed === "boolean" &&
         typeof check.detail === "string",
-    )
+    ) &&
+    (!result.passed ||
+      (checks.length === previewChecks.length &&
+        previewChecks.every((probe) =>
+          checks.some(
+            (row) => row.id === probe.id && row.method === probe.method && row.endpoint === probe.endpoint && row.status_code === probe.status && row.passed,
+          ),
+        )))
   );
 }
 
@@ -40,6 +49,7 @@ export function ESTOperatorPanel() {
 
   async function runCheck() {
     setRunning(true);
+    setResult(null);
     setError(null);
     try {
       const next = await api.estQualification();
@@ -69,7 +79,7 @@ export function ESTOperatorPanel() {
         </div>
         {result ? (
           <StatusBadge
-            value={result.passed ? "ready" : "blocked"}
+            value={result.passed ? "passed" : "blocked"}
             label={result.passed ? t("protocols.estCheck.ready") : t("protocols.estCheck.blocked")}
             tone={result.passed ? "success" : "warning"}
           />
@@ -120,6 +130,14 @@ export function ESTOperatorPanel() {
             {result.passed ? t("protocols.estCheck.ready") : t("protocols.estCheck.blocked")}
           </p>
           <p className="text-caption text-muted-foreground">{t("protocols.estCheck.noIssuance")}</p>
+          {result.passed && (
+            <>
+              <p className="text-sm">{t("protocols.estCheck.next")}</p>
+              <a href="#est-heading" className="w-fit text-sm font-medium underline">
+                {t("protocols.estCheck.enroll")}
+              </a>
+            </>
+          )}
           {!result.passed ? <p className="text-sm text-muted-foreground">{t("protocols.estCheck.recovery")}</p> : null}
         </div>
       ) : null}

@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
@@ -853,7 +854,7 @@ func (a servedEnrollAuth) Authenticate(r *http.Request) est.AuthenticationResult
 		return servedESTBearerDenial(http.StatusUnauthorized, "invalid_token")
 	}
 	// AN-1: the token's tenant must match the endpoint's tenant, then AN-5/S8.1
-	// authz requires enrollment authority. A valid token without certs:request is
+	// authz requires enrollment authority. A valid token without certs:issue is
 	// authenticated but not authorized to mint via EST.
 	if a.tenantID != "" && rec.TenantID != a.tenantID {
 		return servedESTBearerDenial(http.StatusUnauthorized, "invalid_token")
@@ -877,7 +878,7 @@ func (a servedEnrollAuth) Authenticate(r *http.Request) est.AuthenticationResult
 		if errors.Is(err, tenancy.ErrServiceUnavailable) {
 			code = http.StatusForbidden
 		}
-		return est.AuthenticationResult{StatusCode: code}
+		return est.AuthenticationResult{StatusCode: code, DenialCause: enrollmentdiag.CauseUnknown}
 	}
 	return est.AuthenticationResult{Allowed: true, Principal: principal}
 }
@@ -915,7 +916,14 @@ func servedESTBearerDenial(status int, code string) est.AuthenticationResult {
 		challenge += `, error="` + code + `"`
 	}
 	challenge += `, scope="certs:issue"`
-	return est.AuthenticationResult{StatusCode: status, Challenge: challenge}
+	cause := enrollmentdiag.CauseESTKeyRejected
+	switch code {
+	case "":
+		cause = enrollmentdiag.CauseESTKeyRequired
+	case "insufficient_scope":
+		cause = enrollmentdiag.CauseESTScopeDenied
+	}
+	return est.AuthenticationResult{StatusCode: status, Challenge: challenge, DenialCause: cause}
 }
 
 // auditIssued emits the served protocol issuance as an AN-2 event so a

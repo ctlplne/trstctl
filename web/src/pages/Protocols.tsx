@@ -22,6 +22,7 @@ import { EABCredentialsPanel } from "@/pages/protocols/EABCredentialsPanel";
 import { ACMEOperatorPanel } from "@/pages/protocols/ACMEOperatorPanel";
 import { ACMEAdminPanel } from "@/pages/protocols/ACMEAdminPanel";
 import { ESTOperatorPanel } from "@/pages/protocols/ESTOperatorPanel";
+import estCommands from "@/pages/protocols/estClientSetup.json";
 import { SCEPOperatorPanel } from "@/pages/protocols/SCEPOperatorPanel";
 import { CMPOperatorPanel } from "@/pages/protocols/CMPOperatorPanel";
 import { spiffeCommands } from "@/pages/protocols/spiffeClientSetup";
@@ -54,6 +55,7 @@ import {
 interface ProtocolSnippet {
   label: string;
   command: string;
+  helpKey?: MessageKey;
 }
 
 interface ProtocolSurface {
@@ -134,17 +136,34 @@ const protocolSurfaces: ProtocolSurface[] = [
     id: "est",
     name: "EST",
     capability: "CA certificate download and simple enrollment flow",
-    auth: "Bearer-token or TLS client auth, profile gate",
+    auth: "Access key with certs:issue for enrollment. Client certificate for mutual TLS renewal.",
     requirements: ["Protocol enabled", "Tenant binding"],
-    profile: "Use a profile that allows the est protocol and the requested certificate shape.",
+    profile: "If several profiles are active, set ca.default_profile to the intended EST profile and restart.",
     snippets: [
       {
         label: translateNow("source.cacerts.d757429cef"),
-        command: "curl -s https://trstctl.example.test/.well-known/est/cacerts -o cacerts.p7",
+        helpKey: "protocols.estCheck.trustHelp",
+        command: estCommands.fetch.join("\n"),
+      },
+      {
+        label: translateNow("protocols.estCheck.request"),
+        helpKey: "protocols.estCheck.requestHelp",
+        command: estCommands.csr.join("\n"),
+      },
+      {
+        label: translateNow("protocols.estCheck.key"),
+        helpKey: "protocols.estCheck.keyHelp",
+        command: estCommands.key.join("\n"),
       },
       {
         label: translateNow("source.simpleenroll.4ea6ad8043"),
-        command: "curl -s -H 'Authorization: Bearer <bootstrap-token>' --data-binary @device.csr https://trstctl.example.test/.well-known/est/simpleenroll",
+        helpKey: "protocols.estCheck.sendHelp",
+        command: estCommands.issue.join("\n"),
+      },
+      {
+        label: translateNow("protocols.estCheck.verify"),
+        helpKey: "protocols.estCheck.verifyHelp",
+        command: estCommands.verify.join("\n"),
       },
     ],
   },
@@ -397,7 +416,7 @@ export function Protocols() {
     const status = statusByProtocol.get(protocol.id);
     return !status?.enabled || !status.served;
   });
-  const surfaces = protocolSurfaces.map((protocol) => {
+  const surfaces: ProtocolSurface[] = protocolSurfaces.map((protocol) => {
     if (protocol.id !== "spiffe" || spiffe === undefined) return protocol;
     return {
       ...protocol,
@@ -1399,11 +1418,12 @@ export function Protocols() {
                               {translateNow("source.copy.e21f935f11")}
                             </Button>
                           </div>
+                          {snippet.helpKey && <p className="mb-3 text-sm text-muted-foreground">{t(snippet.helpKey)}</p>}
                           <ScrollableRegion
                             className="bg-muted px-3 py-2"
                             label={translateNow("source.copy.value1.value2.command.fbc14f63f6", { value1: protocol.name, value2: snippet.label })}
                           >
-                            <code className="block min-w-max text-xs">{snippet.command}</code>
+                            <code className="block min-w-max whitespace-pre text-xs">{snippet.command}</code>
                           </ScrollableRegion>
                           {copyResult?.key === copiedKey &&
                             (copyResult.ok ? (

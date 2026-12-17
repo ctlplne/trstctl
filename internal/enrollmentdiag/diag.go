@@ -97,6 +97,12 @@ const (
 	CauseTemplateACLDenied    Cause = "template_acl_denied"
 	CauseEABUnauthorized      Cause = "eab_unauthorized"
 	CauseClientCertRejected   Cause = "client_cert_rejected"
+	CauseESTKeyRequired       Cause = "est_key_required"
+	CauseESTKeyRejected       Cause = "est_key_rejected"
+	CauseESTScopeDenied       Cause = "est_scope_denied"
+	CauseProfileBinding       Cause = "profile_binding_required"
+	CauseProfileRefused       Cause = "profile_refused"
+	CauseESTReenrollOnly      Cause = "est_reenroll_only"
 	CauseResponderUnreachable Cause = "responder_unreachable"
 	CauseChainIncomplete      Cause = "chain_incomplete"
 	CauseNameNotPermitted     Cause = "name_not_permitted"
@@ -165,6 +171,30 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 		"The client certificate presented for enrollment was refused.",
 		"Check that it chains to a root the authority trusts and has not expired. An enrollment " +
 			"certificate that worked last month is a common expiry surprise.",
+	},
+	CauseESTKeyRequired: {
+		"The device sent an enrollment request without an access key.",
+		"Use a Bearer access key with certs:issue permission for this organization. Keep it out of command arguments and logs.",
+	},
+	CauseESTKeyRejected: {
+		"EST could not authenticate the supplied credential.",
+		"Check that the Bearer access key is current and belongs to the organization configured for EST.",
+	},
+	CauseESTScopeDenied: {
+		"The access key lacks permission to issue certificates.",
+		"Use an authorized access key scoped to certs:issue for this organization. Read access alone cannot enroll a device.",
+	},
+	CauseProfileBinding: {
+		"Enrollment needs an explicit certificate profile.",
+		"Select the intended active profile with ca.default_profile and restart the control plane. Check the issuer, approvals and other protocols sharing that default before retrying.",
+	},
+	CauseProfileRefused: {
+		"The active certificate profile does not permit this request.",
+		"Compare the enrollment protocol, key type, key size, lifetime and requested uses with the active profile before retrying.",
+	},
+	CauseESTReenrollOnly: {
+		"This EST listener accepts only renewals with an existing client certificate.",
+		"Use the main EST listener for initial enrollment. Send a renewal to simplereenroll with the active device certificate.",
 	},
 	CauseResponderUnreachable: {
 		"The revocation responder could not be reached from this vantage.",
@@ -288,6 +318,13 @@ func bounded(value string, limit int) string {
 // it is a method rather than a check callers each write differently.
 func (d Diagnosis) Actionable() bool {
 	return d.Cause != CauseUnknown && strings.TrimSpace(d.Remediation) != ""
+}
+
+// KnownCause keeps event validation and support exports on the same closed
+// vocabulary as the operator guidance. Never accept a free-form cause.
+func KnownCause(value string) bool {
+	_, known := catalog[Cause(value)]
+	return known
 }
 
 // Causes lists the closed set, for the console's filter and for the guard test

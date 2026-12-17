@@ -1379,7 +1379,10 @@ describe("protocol surface", () => {
     await user.click(within(panel).getByRole("button", { name: "Run safe EST check" }));
 
     await waitFor(() => expect(apiMock.estQualification).toHaveBeenCalledTimes(1));
-    expect((await within(panel).findAllByText("EST is ready for a client")).length).toBeGreaterThanOrEqual(1);
+    expect(await within(panel).findAllByText("EST connection checks passed")).toHaveLength(2);
+    expect(within(panel).queryByText("EST is ready for a client")).not.toBeInTheDocument();
+    expect(within(panel).getByText(/Issuance is still unverified/)).toHaveTextContent("ca.default_profile");
+    expect(within(panel).getByRole("link", { name: "Enroll a test device" })).toHaveAttribute("href", "#est-heading");
     expect(within(panel).getByText("Enrollment refused the credential-free probe before reading a CSR.")).toBeInTheDocument();
     expect(within(panel).getByText("No certificate was issued by this check.")).toBeInTheDocument();
 
@@ -1401,9 +1404,46 @@ describe("protocol surface", () => {
     await user.click(within(panel).getByRole("button", { name: "Run again" }));
 
     expect((await within(panel).findAllByText("EST needs attention")).length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).queryByText("EST connection checks passed")).not.toBeInTheDocument();
     expect(
       within(panel).getByText("Keep authentication strict. Repair the named responder or signer configuration, then run this same check again."),
     ).toBeInTheDocument();
+  });
+
+  it("rejects a successful EST result with missing, duplicate or contradictory checks", async () => {
+    await renderProtocols();
+    const panel = screen.getByRole("region", { name: "EST connection check" });
+    const sample = await apiMock.estQualification();
+    const [ca, csr, auth] = sample.checks;
+    for (const checks of [[], [ca, csr, csr], [ca, csr, { ...auth, passed: false }], [ca, csr, { ...auth, status_code: 200 }]]) {
+      apiMock.estQualification.mockResolvedValueOnce({ ...sample, checks });
+      fireEvent.click(within(panel).getByRole("button", { name: "Run safe EST check" }));
+      expect(await within(panel).findByText("The EST check returned incomplete evidence.")).toBeInTheDocument();
+      expect(within(panel).queryByText("EST connection checks passed")).not.toBeInTheDocument();
+    }
+  });
+
+  it("copies separate EST setup, authenticated retry and certificate verification steps", async () => {
+    const writeText = installClipboardSpy();
+    await renderProtocols();
+    const setup = within(screen.getByRole("region", { name: "EST" }));
+    for (const label of ["cacerts", "Device request", "Issuance key", "simpleenroll", "Verify certificate"]) {
+      fireEvent.click(setup.getByRole("button", { name: `Copy EST ${label} command` }));
+    }
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(5));
+    const [trust, request, key, send, verify] = writeText.mock.calls.map(([value]) => value);
+    expect(trust).toContain("EST_ORIGIN");
+    expect(trust).toContain("-fingerprint -sha256");
+    expect(request).toContain("subjectAltName=DNS:$DEVICE_DNS");
+    expect(key).toContain("read -r -s");
+    expect(key).toContain("EST_REQUEST_ID=$(uuidgen)");
+    expect(send).toContain("Authorization: Bearer %s");
+    expect(send).toContain("--header @-");
+    expect(send).toContain("Idempotency-Key:");
+    expect(send).toContain("--data-binary @request.b64");
+    expect(send).not.toMatch(/bootstrap-token|uuidgen|@device\.csr|--insecure/);
+    expect(verify).toContain("openssl verify -CAfile chain.pem");
+    expect(verify).toContain("cmp requested.pub issued.pub");
   });
 
   it("previews, runs, observes, and safely retries the exact SCEP path without enrolling", async () => {

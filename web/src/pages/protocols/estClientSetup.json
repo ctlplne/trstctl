@@ -1,0 +1,42 @@
+{
+  "fetch": [
+    "curl -q --proto '=https' --fail --silent --show-error --max-time 30 \\",
+    "  --output cacerts.p7 \"${EST_ORIGIN:?Set EST_ORIGIN}/.well-known/est/cacerts\" &&",
+    "openssl base64 -d -in cacerts.p7 -out cacerts.der &&",
+    "openssl pkcs7 -inform DER -in cacerts.der -print_certs -quiet -out chain.pem &&",
+    "openssl x509 -in chain.pem -noout -subject -fingerprint -sha256"
+  ],
+  "csr": [
+    "umask 077",
+    "openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \\",
+    "  -keyout device-key.pem -subj \"/CN=${DEVICE_DNS:?Set DEVICE_DNS}\" \\",
+    "  -addext \"subjectAltName=DNS:$DEVICE_DNS\" -outform DER -out request.der &&",
+    "openssl base64 -in request.der -out request.b64"
+  ],
+  "key": [
+    "set +x",
+    "unset TRSTCTL_ISSUER_TOKEN",
+    "IFS= read -r -s -p 'Paste the issuance access key: ' TRSTCTL_ISSUER_TOKEN",
+    "printf '\\n'",
+    "EST_REQUEST_ID=$(uuidgen)"
+  ],
+  "issue": [
+    "set +x",
+    ": \"${TRSTCTL_ISSUER_TOKEN:?Read the issuance access key first}\"",
+    "printf 'Authorization: Bearer %s\\n' \"$TRSTCTL_ISSUER_TOKEN\" |",
+    "  curl -q --proto '=https' --fail --silent --show-error --max-time 30 \\",
+    "    --header @- --header 'Content-Type: application/pkcs10' \\",
+    "    --header \"Idempotency-Key: ${EST_REQUEST_ID:?Set the request ID}\" \\",
+    "    --data-binary @request.b64 --output issued.p7 \\",
+    "    \"${EST_ORIGIN:?Set EST_ORIGIN}/.well-known/est/simpleenroll\""
+  ],
+  "verify": [
+    "openssl base64 -d -in issued.p7 -out issued.der &&",
+    "openssl pkcs7 -inform DER -in issued.der -print_certs -quiet -out device.pem &&",
+    "openssl verify -CAfile chain.pem -verify_hostname \"$DEVICE_DNS\" device.pem &&",
+    "openssl req -inform DER -in request.der -pubkey -noout -out requested.pub &&",
+    "openssl x509 -in device.pem -pubkey -noout -out issued.pub &&",
+    "cmp requested.pub issued.pub &&",
+    "openssl x509 -in device.pem -noout -issuer -serial -dates -fingerprint -sha256"
+  ]
+}
