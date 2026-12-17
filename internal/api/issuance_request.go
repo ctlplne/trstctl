@@ -13,7 +13,10 @@ import (
 	"unicode"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/ca"
+	"trstctl.com/trstctl/internal/ca/vaultpki"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
@@ -65,6 +68,7 @@ type issuanceRequestCSRIdentifiers struct {
 type issuanceRequestResponse struct {
 	IssuanceStatus           string                         `json:"issuance_status,omitempty"`
 	IssuanceFailureCode      string                         `json:"issuance_failure_code,omitempty"`
+	VaultAuditReference      string                         `json:"vault_audit_reference,omitempty"`
 	RequestedTTLSeconds      int64                          `json:"requested_ttl_seconds,omitempty"`
 	ProfileLimitedTTLSeconds int64                          `json:"profile_limited_ttl_seconds,omitempty"`
 	ProfileInactive          bool                           `json:"profile_inactive,omitempty"`
@@ -564,6 +568,13 @@ func (a *API) observeApprovedIssuance(ctx context.Context, tenantID string, item
 		if row.Status == issuancerequest.StateApproved && keys[row.IdentityID] == orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID) {
 			items[i].IssuanceStatus = states[row.IdentityID].Status
 			items[i].IssuanceFailureCode = states[row.IdentityID].FailureCode
+			// Only an observed Vault response class on this approval permits
+			// an audit lookup hint. Do not infer delivery from the issuer name.
+			if enrollmentdiag.VaultSigningClass(items[i].IssuanceFailureCode) != "" &&
+				row.Issuer != nil && row.Issuer.Source == endpointIssuerExternal && row.Issuer.ID != "" {
+				cmd := ca.ExternalIssueKey(ca.EndpointIssueKey(keys[row.IdentityID]), row.Issuer.ID)
+				items[i].VaultAuditReference = vaultpki.SigningAuditReference(tenantID, ca.ProviderIdempotencyKey(cmd))
+			}
 		}
 	}
 	return nil

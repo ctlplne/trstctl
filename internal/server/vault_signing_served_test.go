@@ -22,7 +22,9 @@ import (
 // repeated admin read, without re-signing or revealing provider text.
 func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 	var calls atomic.Int32
+	var reference atomic.Value
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reference.Store(r.Header.Get("X-Correlation-Id"))
 		calls.Add(1)
 		if r.URL.Path != "/v1/pki/sign/orders" || r.Method != "POST" {
 			t.Errorf("unexpected request to Vault")
@@ -45,6 +47,10 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	const code = "external_ca_vault_access_denied"
+	ref, _ := reference.Load().(string)
+	if !strings.HasPrefix(ref, "trstctl-v1-") || strings.Contains(ref, key) {
+		t.Error("Vault did not receive an opaque audit reference")
+	}
 	check := func(phase, result string) {
 		t.Helper()
 		for _, q := range []struct{ name, path, token string }{
@@ -68,7 +74,11 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 				Status, State string
 				Signing       string `json:"issuance_status"`
 				Failure       string `json:"issuance_failure_code"`
-				Retry         *struct{ Allowed bool }
+				AuditRef      string `json:"vault_audit_reference"`
+				Retry         *struct {
+					Allowed bool
+					Reason  string
+				}
 			}
 			if json.Unmarshal(body, &got) != nil {
 				t.Fatalf("%s invalid JSON", q.name)
@@ -85,7 +95,14 @@ func TestServedVaultSigningRefusalSurvivesRedelivery(t *testing.T) {
 				if got.State != result || result == "failed" && (got.Retry == nil || got.Retry.Allowed) {
 					t.Errorf("wrong result or unsafe retry in %s", result)
 				}
+				if result == "failed" && (got.Retry == nil || ref == "" || !strings.Contains(got.Retry.Reason, "X-Correlation-Id "+ref) ||
+					!strings.Contains(got.Retry.Reason, "missing entry") || strings.Contains(got.Retry.Reason, key)) {
+					t.Error("failed result must guide the operator to the exact Vault audit entry without implying a missing entry permits retry")
+				}
 			default:
+				if got.AuditRef != ref || ref == "" {
+					t.Errorf("%s must expose the exact Vault audit reference for the approved request", q.name)
+				}
 				if got.Status != "approved" || got.Signing != phase {
 					t.Errorf("%s failed to separate approval from %s", q.name, phase)
 				}

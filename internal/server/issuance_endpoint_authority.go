@@ -58,7 +58,7 @@ func endpointIssuingAuthority(raw json.RawMessage) (endpointAuthoritySelection, 
 
 func endpointBindingIssueKey(p transitionTrigger, message orchestrator.Message) string {
 	if key := strings.TrimSpace(p.IdempotencyKey); key != "" {
-		return "endpoint-binding:" + key
+		return ca.EndpointIssueKey(key)
 	}
 	return "lifecycle:" + strings.TrimSpace(message.IdempotencyKey)
 }

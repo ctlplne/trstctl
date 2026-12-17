@@ -257,6 +257,17 @@ func (p ExternalIssuePayload) IssueRequest() IssueRequest {
 	}
 }
 
+// EndpointIssueKey binds an endpoint signing operation to its accepted
+// transition. Approval reads use the same key as the issuing worker.
+func EndpointIssueKey(transitionKey string) string {
+	return "endpoint-binding:" + transitionKey
+}
+
+// ExternalIssueKey scopes the durable signing operation to the selected CA.
+func ExternalIssueKey(operationKey, authorityID string) string {
+	return operationKey + ":external-ca:" + authorityID
+}
+
 // ProviderIdempotencyKey derives a provider-safe token from trstctl's
 // Idempotency-Key. Hex keeps it accepted by conservative upstream APIs such as
 // AWS PCA while preserving deterministic retry behavior.

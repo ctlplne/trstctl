@@ -128,6 +128,7 @@ func vaultCSR(t *testing.T, cn string, dns []string) []byte {
 }
 
 type vaultRequest struct {
+	auditRef   string
 	method     string
 	path       string
 	token      string
@@ -191,7 +192,8 @@ func (v *vaultStub) handle(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	v.mu.Lock()
 	v.last = vaultRequest{
-		method: r.Method, path: r.URL.Path, token: r.Header.Get("X-Vault-Token"),
+		auditRef: r.Header.Get("X-Correlation-Id"),
+		method:   r.Method, path: r.URL.Path, token: r.Header.Get("X-Vault-Token"),
 		commonName: body.CommonName, altNames: body.AltNames, ttl: body.TTL,
 		serial: body.Serial,
 	}
@@ -298,6 +300,42 @@ func TestN0122VaultRefusesNamesThatSplitIntoMoreNames(t *testing.T) {
 
 // HTTP status is useful evidence, but even a refusal must not authorize
 // resubmission by itself. The body is entirely controlled by the receiver.
+func TestVaultSigningAuditReference(t *testing.T) {
+	stub := newVaultStub(t, "placeholder")
+	defer stub.Close()
+	plugin := vaultpki.New(vaultpki.Config{BaseURL: stub.URL(), Role: "web", Token: []byte("placeholder")}, vaultpki.WithHTTPClient(stub.Client()))
+	defer plugin.Destroy()
+	csr := vaultCSR(t, "orders.test", []string{"orders.test"})
+	sign := func(tenant, operation string) string {
+		t.Helper()
+		_, err := plugin.Issue(t.Context(), ca.IssueRequest{
+			TenantID: tenant, ProviderIdempotencyKey: operation, CSR: csr, DNSNames: []string{"orders.test"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stub.LastRequest().auditRef
+	}
+	const tenant, operation = "private-tenant", "opaque-provider-key"
+	ref := sign(tenant, operation)
+	suffix, ok := strings.CutPrefix(ref, "trstctl-v1-")
+	if !ok || len(suffix) != 64 || strings.Trim(suffix, "0123456789abcdef") != "" {
+		t.Fatal("expected only an opaque versioned digest")
+	}
+	if sign(tenant, operation) != ref || sign("another", operation) == ref || sign(tenant, "another") == ref {
+		t.Fatal("reference must bind the exact tenant and operation")
+	}
+	if sign("ab", "c") == sign("a", "bc") || sign("", operation) != "" || sign(tenant, "") != "" {
+		t.Fatal("ambiguous or incomplete reference")
+	}
+	if err := plugin.Revoke(t.Context(), ca.RevokeRequest{TenantID: tenant, Serial: "3f:2a:11"}); err != nil {
+		t.Fatal(err)
+	}
+	if stub.LastRequest().auditRef != "" {
+		t.Fatal("revocation borrowed signing evidence")
+	}
+}
+
 func TestVaultSigningFailureEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		httpStatus int

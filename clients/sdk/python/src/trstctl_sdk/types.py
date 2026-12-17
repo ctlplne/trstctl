@@ -9047,6 +9047,7 @@ IssuanceRequest = TypedDict(
         'subject': str,
         'tenant_id': str,
         'ticket_ref': str,
+        'vault_audit_reference': str,
     },
     total=False,
 )

@@ -621,6 +621,23 @@ Never treat a missing local certificate as proof that signing failed.
 If the reply was lost, preserve the original request and reconcile it with
 the issuer. A diagnosis never authorizes a second signature.
 
+For an approved request with a Vault signing error, open **Approvals** and
+look under **Certificate signing needs attention**. Send the displayed
+`X-Correlation-Id` to the administrator of the selected Vault issuer.
+The same lookup value appears in `vault_audit_reference` on the approved
+request. It identifies the signing operation without disclosing a token,
+subject name or tenant ID.
+
+1. On the original Vault cluster, look for that header on the expected
+   PKI mount and signing role. Check the authenticated caller. Pair the
+   request and response by Vault request ID.
+2. For a signed result, verify the serial against that response using the
+   same audit device. Compare the certificate, issuer, public key and names
+   with the approved request. Identical requests can yield different serials.
+3. If the record is absent, ambiguous or incomplete, leave the operation
+   unresolved. Older versions may omit the header. Even a matching header
+   is only a search aid. Keep credentials and raw audit logs out of tickets.
+
 Continue with [Keep your existing CA](journeys/preserve-existing-ca.md): use the
 configured registry ID in the lifecycle preview, and verify actual issuance,
 product deployment and the listener separately. A registry row alone proves none

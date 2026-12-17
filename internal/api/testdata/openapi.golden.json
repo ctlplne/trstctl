@@ -34323,6 +34323,10 @@
           },
           "ticket_ref": {
             "type": "string"
+          },
+          "vault_audit_reference": {
+            "description": "Opaque X-Correlation-Id lookup hint for this Vault signing operation. Earlier versions may omit the header. A match or a missing entry cannot authorize another signature.",
+            "type": "string"
           }
         },
         "required": [

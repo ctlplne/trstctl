@@ -13,8 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/ca"
+	"trstctl.com/trstctl/internal/ca/vaultpki"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -111,13 +114,25 @@ func (d *issuanceDispatcher) qualifyFirstIssuanceRetry(ctx context.Context, tena
 		}
 	}
 	if selection.Source == "external" {
-		key := endpointBindingIssueKey(trigger, orchestrator.Message{IdempotencyKey: command.OutboxKey}) + ":external-ca:" + selection.ID
+		key := ca.ExternalIssueKey(endpointBindingIssueKey(trigger, orchestrator.Message{IdempotencyKey: command.OutboxKey}), selection.ID)
 		result, err := d.store.GetIssuedCertificateRecovery(ctx, tenantID, key)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
 		if err == nil && len(result.CertificatePEM) > 0 && result.RequestBinding != "" && result.NotAfter != nil && result.NotAfter.After(time.Now()) {
 			return "external_issuer_result", nil
+		}
+		// Consult the exact external command, never a nearby issuance for the
+		// same name or CSR. A reference is a lookup hint even on older builds
+		// where the outbound header may have been absent.
+		attempt, lookupErr := d.store.GetOutboxAttemptByKey(ctx, tenantID, ca.DestinationExternalCAIssue, key)
+		if lookupErr != nil && !errors.Is(lookupErr, pgx.ErrNoRows) {
+			return "", lookupErr
+		}
+		if attempt.Attempts > 0 && enrollmentdiag.VaultSigningClass(attempt.LastError) != "" {
+			ref := vaultpki.SigningAuditReference(tenantID, ca.ProviderIdempotencyKey(key))
+			return refuse("Check the selected Vault issuer's audit log for X-Correlation-Id " + ref +
+				". Match the signing path and request ID to the response. Earlier versions may omit this header. A missing entry does not rule out signing. Do not resubmit.")
 		}
 		return refuse("No exact external-issuer result is retained. Reconcile the original request at the selected CA before requesting new issuance.")
 	}

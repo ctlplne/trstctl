@@ -29,6 +29,7 @@ import (
 
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/ca/catemplate"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/secretjson"
@@ -152,6 +153,19 @@ func (b *backend) Destroy() {
 	}
 }
 
+// SigningAuditReference lets an operator find the original command in Vault's
+// audit device. Vault does not deduplicate requests by this header. A match
+// needs independent confirmation and cannot authorize another signature.
+func SigningAuditReference(tenantID, providerKey string) string {
+	if tenantID == "" || providerKey == "" {
+		return ""
+	}
+	// Frame both identifiers so different tenants cannot share a reference
+	// even if they submit identical requests or use the same upstream role.
+	data := fmt.Sprintf("vault-pki-sign:v1:%d:%s:%d:%s", len(tenantID), tenantID, len(providerKey), providerKey)
+	return "trstctl-v1-" + crypto.SHA256Hex([]byte(data))
+}
+
 // Issue submits the CSR to Vault PKI and returns the PEM chain Vault issued.
 func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error) {
 	if b.cfg.BaseURL == "" {
@@ -185,7 +199,8 @@ func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error
 	}
 	var env vaultEnvelope
 	defer env.destroy()
-	if err := b.postJSON(ctx, b.signURL(), payload, &env); err != nil {
+	ref := SigningAuditReference(req.TenantID, req.ProviderIdempotencyKey)
+	if err := b.postJSON(ctx, b.signURL(), ref, payload, &env); err != nil {
 		return nil, signingError{err}
 	}
 	if len(env.Errors) > 0 {
@@ -248,7 +263,7 @@ type signData struct {
 	Expiration   int64    `json:"expiration"`
 }
 
-func (b *backend) postJSON(ctx context.Context, url string, body, out any) error {
+func (b *backend) postJSON(ctx context.Context, url, signingRef string, body, out any) error {
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -260,6 +275,9 @@ func (b *backend) postJSON(ctx context.Context, url string, body, out any) error
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
+	if signingRef != "" {
+		httpReq.Header.Set("X-Correlation-Id", signingRef)
+	}
 	httpReq.Header.Set("X-Vault-Token", secrettext.String(b.cfg.Token))
 	resp, err := b.client.Do(httpReq)
 	if err != nil {
@@ -362,7 +380,7 @@ func (b *backend) Revoke(ctx context.Context, req ca.RevokeRequest) error {
 			secret.Wipe(value)
 		}
 	}()
-	if err := b.postJSON(ctx, b.revokeURL(), map[string]string{"serial_number": serial}, &env); err != nil {
+	if err := b.postJSON(ctx, b.revokeURL(), "", map[string]string{"serial_number": serial}, &env); err != nil {
 		return fmt.Errorf("vaultpki: revoke %s: %w", serial, err)
 	}
 	// Vault can answer 200 with data:null and an expiry warning without

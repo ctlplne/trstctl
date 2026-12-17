@@ -6905,6 +6905,7 @@ func componentSchemas() map[string]*Schema {
 	issuanceRequestSchema := object(map[string]*Schema{
 		"issuance_status":       {Type: "string", Description: "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued."},
 		"issuance_failure_code": {Type: "string", Description: "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry."},
+		"vault_audit_reference": {Type: "string", Description: "Opaque X-Correlation-Id lookup hint for this Vault signing operation. Earlier versions may omit the header. A match or a missing entry cannot authorize another signature."},
 		"id":                    uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
 		"requester": str(), "justification": str(), "origin": str(), "ticket_ref": str(),
 		"issuer":                      ref("IssuanceRequestIssuer"),

@@ -22385,6 +22385,8 @@ export interface components {
             /** Format: uuid */
             tenant_id: string;
             ticket_ref?: string;
+            /** @description Opaque X-Correlation-Id lookup hint for this Vault signing operation. Earlier versions may omit the header. A match or a missing entry cannot authorize another signature. */
+            vault_audit_reference?: string;
         };
         IssuanceRequestCSRIdentifiers: {
             common_name: string;

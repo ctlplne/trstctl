@@ -42121,8 +42121,25 @@ export const messages = {
     description: "The signing endpoint returned a missing route.",
   },
   "request.vault.unknown": {
-    defaultMessage: "Vault may already have signed. Check its issuance records against the original request and public key before trying again.",
+    defaultMessage: "Vault may already have signed. Identical requests can produce different certificates. Confirm the exact serial with the issuer.",
     description: "An unconfirmed Vault response cannot authorize a repeat signature.",
+  },
+  "issuance.review.approved": {
+    defaultMessage: "Approved certificate request",
+    description: "The decision is already recorded. The certificate may still be unsigned.",
+  },
+  "request.vault.auditLabel": {
+    defaultMessage: "Vault audit reference",
+    description: "Names the opaque value copied to find a signing operation in Vault.",
+  },
+  "request.vault.reference": {
+    defaultMessage: "Find this X-Correlation-Id in the selected Vault issuer’s audit log.",
+    description: "An operator can search the audit device using the exact opaque value shown below.",
+  },
+  "request.vault.match": {
+    defaultMessage:
+      "Match the signing path and request ID to the response. Earlier versions may omit the header. A missing entry does not rule out signing. Do not resubmit.",
+    description: "An audit search cannot authorize another signature.",
   },
   "request.signing.check": {
     defaultMessage: "Check signing status for {subject}",

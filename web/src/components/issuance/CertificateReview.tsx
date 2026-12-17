@@ -32,6 +32,7 @@ export function CertificateReview({ review }: { review: IssuanceRequest | Certif
   const csr = review.csr_identifiers;
   const signing = "effective_ttl_seconds" in review ? review : null;
   const intake = "status" in review ? review : null;
+  const title = intake?.status === "approved" ? t("issuance.review.approved") : t("issuance.review.identifiers");
   const limited = intake?.profile_limited_ttl_seconds;
   const inactive = intake?.profile_inactive && !intake.issuance_status;
   const showLifetime =
@@ -45,8 +46,8 @@ export function CertificateReview({ review }: { review: IssuanceRequest | Certif
         ))
       : t("issuance.review.none");
   return (
-    <section className="min-w-0 space-y-3 rounded-control border border-border p-3 text-sm" aria-label={t("issuance.review.identifiers")}>
-      <h3 className="font-semibold">{t("issuance.review.identifiers")}</h3>
+    <section className="min-w-0 space-y-3 rounded-control border border-border p-3 text-sm" aria-label={title}>
+      <h3 className="font-semibold">{title}</h3>
       {inactive && <p className="font-medium">{t("issuance.review.inactive")}</p>}
       {showLifetime && (
         <>

@@ -6527,6 +6527,7 @@ export interface IssuanceRequest {
   subject: string;
   tenant_id: string;
   ticket_ref?: string;
+  vault_audit_reference?: string;
 }
 
 export interface IssuanceRequestCSRIdentifiers {

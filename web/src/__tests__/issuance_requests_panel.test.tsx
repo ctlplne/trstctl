@@ -350,6 +350,55 @@ describe("ticket-intake relay visibility", () => {
     expect(apiMock.completeIssuanceRequest).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["external_ca_vault_result_unconfirmed", "issuing", true],
+    ["external_ca_vault_access_denied", "issuance_failed", true],
+    ["external_ca_provider_failed", "issuance_failed", false],
+    ["external_ca_vault_route_missing", "issued", false],
+  ])("binds an audit lookup to the Vault observation %s in %s", async (code, phase, visible) => {
+    const ref = "trstctl-v1-" + "b".repeat(64);
+    const request = {
+      id: "vault-observed",
+      tenant_id: "tenant-1",
+      subject: "orders.test",
+      requester: "operator",
+      status: "approved",
+      identity_id: "identity-1",
+      issuance_status: phase,
+      issuance_failure_code: code,
+      issuer: { source: "external", id: "orders", name: "Orders Vault" },
+      vault_audit_reference: ref,
+      expires_at: "2026-08-21T00:00:00Z",
+      created_at: "2026-08-20T00:00:00Z",
+    };
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [request, { ...request, id: "bad-ref", subject: "other.test", vault_audit_reference: ref + " untrusted-detail" }],
+      open: 0,
+      guidance: "",
+    });
+    render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <IssuanceRequestsPanel currentPrincipal={{ subject: "reviewer", permissions: ["certs:read"] }} />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+    expect((await screen.findAllByText("approved")).length).toBeGreaterThan(0);
+    if (visible) {
+      expect(screen.getByText(ref)).toBeVisible();
+      expect(screen.getAllByRole("region", { name: "Approved certificate request" })).toHaveLength(2);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /copy vault audit reference/i }));
+      expect(await navigator.clipboard.readText()).toBe(ref);
+      expect(screen.getByText(/X-Correlation-Id/)).toBeVisible();
+      expect(screen.getByText(/missing entry/i)).toBeVisible();
+    } else {
+      expect(screen.queryByText(ref)).toBeNull();
+    }
+    expect(screen.queryByText(/untrusted-detail/)).toBeNull();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
   it("keeps a failed approved request recoverable and retries with the same issuance identity", async () => {
     const request = {
       id: "request-retry",

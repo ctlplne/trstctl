@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { CredentialChip } from "@/components/CredentialChip";
 import { CertificateReview } from "@/components/issuance/CertificateReview";
 import { Card } from "@/components/ui/card";
 import { issuanceRequestRecovery, type IssuanceRequestRecovery } from "@/lib/issuanceRequestRecovery";
@@ -237,6 +238,16 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                         )}
                       </p>
                       {signingDetail ? <p className="text-sm font-medium">{signingDetail}</p> : null}
+                      {signingDetail &&
+                      item.issuer?.source === "external" &&
+                      typeof item.vault_audit_reference === "string" &&
+                      /^trstctl-v1-[0-9a-f]{64}$/.test(item.vault_audit_reference) ? (
+                        <div className="space-y-1 text-sm">
+                          <p>{translateNow("request.vault.reference")}</p>
+                          <CredentialChip fullValue value={item.vault_audit_reference} label={translateNow("request.vault.auditLabel")} />
+                          <p className="text-muted-foreground">{translateNow("request.vault.match")}</p>
+                        </div>
+                      ) : null}
                       <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
