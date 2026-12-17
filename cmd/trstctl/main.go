@@ -76,6 +76,9 @@ func main() {
 // error before the control plane boots, so a bad deployment fails fast rather
 // than starting half-configured.
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "standalone" {
+		return runStandalone(ctx, args[1:], stdout, stderr)
+	}
 	// Admin subcommands are positional verbs (e.g. `trstctl token create`), handled
 	// before the top-level flag parsing so they can carry their own flag set. The
 	// token bootstrap (WIRE-002) is the first-run on-ramp: it mints the first
@@ -702,7 +705,10 @@ func configSummary(cfg *config.Config) string {
 	}
 	fmt.Fprintf(&b, "nats.mode: %s\n", cfg.NATS.Mode)
 	if cfg.Postgres.Mode == config.PostgresBundled {
-		b.WriteString("The bundled PostgreSQL evaluation cannot run --upgrade-preflight, --backup, --full-backup-dir or the restore commands. Plan external PostgreSQL and external NATS for recoverable deployments.\n")
+		b.WriteString("The bundled PostgreSQL evaluation cannot run --upgrade-preflight, --backup, --full-backup-dir or --full-restore-dir. Production recovery requires external PostgreSQL and external NATS.\n")
+		if cfg.NATS.Mode == config.NATSEmbedded {
+			b.WriteString("For a stopped installation with local evaluation storage, run trstctl standalone --help for encrypted backup, upgrade checks and restore.\n")
+		}
 	} else if cfg.NATS.Mode == config.NATSEmbedded {
 		b.WriteString("Backup and restore commands require external NATS in addition to external PostgreSQL.\n")
 	}

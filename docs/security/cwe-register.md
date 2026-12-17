@@ -1584,7 +1584,7 @@ not this file.
 | `internal/server/audit_archive_download_served_test.go:70` | a test fixture count (CWE-190) |
 | `internal/server/backup.go:308` | record counts bounded by the event log (CWE-190) |
 | `internal/server/backup.go:490` | record counts bounded by the event log (CWE-190) |
-| `internal/server/bundled_pg.go:144` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
+| `internal/server/bundled_pg.go:147` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
 | `internal/server/c0543_slice_views_test.go:71` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/server/crypto_risk_report_served_test.go:58` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/ct_inclusion.go:166` | a log timestamp after 1970 (CWE-190) |
@@ -2845,7 +2845,7 @@ not this file.
 | `cmd/trstctl/ee_attach.go:459` | operator-supplied path to their own IdP's JWKS (CWE-22) |
 | `cmd/trstctl/ee_attach.go:469` | operator-configured client secret file (CWE-22) |
 | `cmd/trstctl/ee_attach.go:535` | operator-pinned local IdP metadata, validated as configuration. |
-| `cmd/trstctl/main.go:621` | the configured public certificate of this process's own listener (CWE-22) |
+| `cmd/trstctl/main.go:624` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
 | `cmd/trstctl/nats_key_test.go:33` | read the test-owned secret path to prove restart stability (CWE-22) |
@@ -3387,7 +3387,7 @@ not this file.
 | `internal/server/breakglass.go:187` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/breakglass_material_test.go:67` | test-owned public kit under t.TempDir (CWE-22) |
 | `internal/server/breakglass_material_test.go:224` | test-owned public kit under t.TempDir (CWE-22) |
-| `internal/server/bundled_pg.go:228` | fixed files in the owned private socket directory (CWE-22) |
+| `internal/server/bundled_pg.go:244` | fixed files in the owned private socket directory (CWE-22) |
 | `internal/server/bundled_pg_dependency_test.go:32` | fixed repository source path (CWE-22) |
 | `internal/server/bundled_pg_dependency_test.go:46` | fixed repository source path (CWE-22) |
 | `internal/server/bundled_pg_stop_test.go:73` | the pid file of the scratch data directory this test created (CWE-22) |

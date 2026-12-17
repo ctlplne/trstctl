@@ -67,6 +67,10 @@ func startBundledPostgres(cfg config.Postgres) (dsn string, stop func() error, e
 // runtime chooses that directory itself (a private temporary tree); nothing
 // outside it is trusted for binaries.
 func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string) (dsn, binariesPath string, stop func() error, err error) {
+	return startBundledPostgresForCache(cfg, extraParams, bundledPGCacheRoot(), false)
+}
+
+func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]string, cacheRoot string, offline bool) (dsn, binariesPath string, stop func() error, err error) {
 	if cfg.Port < 0 || cfg.Port > 65535 {
 		return "", "", nil, fmt.Errorf("bundled postgres: port must be between 1 and 65535, or zero for the default")
 	}
@@ -81,7 +85,6 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 		return "", "", nil, err
 	}
 
-	cacheRoot := bundledPGCacheRoot()
 	legacyArchive := bundledPGCacheArchive(bundledPGArchiveDir(cacheRoot))
 	cacheChild := identity.OS + "-" + identity.Arch + "-" + string(identity.Version) + "-" + identity.SHA256
 	cache, err := embeddedpostgres.OpenVerifiedCache(cacheRoot, "trstctl-pg-archives", cacheChild)
@@ -157,6 +160,9 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 	if err != nil {
 		return "", "", nil, err
 	}
+	if !verified && offline {
+		return "", "", nil, errors.New("standalone: archive lacks the pinned PostgreSQL runtime for this binary. Run with a matching platform and database version")
+	}
 	if !verified {
 		if err := db.AcquireArchive(); err != nil {
 			return "", "", nil, fmt.Errorf("acquire bundled PostgreSQL: %w (for an offline install, place the pinned %s in a readable directory and set TRSTCTL_BUNDLED_PG_ARCHIVE_DIR to that directory)", err, filepath.Base(legacyArchive))
@@ -169,6 +175,15 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 	if !verified {
 		return "", "", nil, fmt.Errorf("bundled postgres: archive absent after authenticated acquisition")
 	}
+	lease, err := lockBundledDirectory(dataDir, false)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer func() {
+		if stop == nil {
+			_ = lease.Close()
+		}
+	}()
 	// A postmaster left running by an earlier run of this same data directory
 	// (a crash, a SIGKILL, a host reboot that kept the volume) would make every
 	// later start fail with "another postmaster running". Stop that one, and
@@ -196,6 +211,7 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 	}
 	removeSocket = false
 	return dsn, db.BinariesPath(), func() error {
+		defer func() { _ = lease.Close() }()
 		if err := db.Stop(); err != nil {
 			return err
 		}

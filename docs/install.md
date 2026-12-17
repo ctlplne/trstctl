@@ -245,6 +245,11 @@ Run the standalone server as a non-root user from a writable directory owned by 
 
 #### Storage and recovery
 
+For an installer-managed local evaluation, [back up the stopped installation](disaster-recovery.md#offline-evaluation-backup)
+before changing versions. The `trstctl standalone` commands work on a private
+copy of the evaluation directory. The table below covers the separate
+`--upgrade-preflight`, `--backup` and `--full-*` commands.
+
 Run `trstctl --check-config` with the same working directory, configuration
 file and environment as the service. Read `postgres.mode` and `nats.mode`.
 
@@ -254,7 +259,7 @@ file and environment as the service. Read `postgres.mode` and `nats.mode`.
 | External PostgreSQL with embedded NATS | Available | Unavailable |
 | External PostgreSQL with external NATS | Available | Available with the required recovery configuration |
 
-For recovery, use `--full-backup-dir` and `--full-restore-dir`. The event
+For external storage, use `--full-backup-dir` and `--full-restore-dir`. The event
 export from `--backup` is useful for inspection. On its own it lacks the
 independent PostgreSQL records that track which keys were active and which
 deliveries reached their destinations. The legacy `--restore` command

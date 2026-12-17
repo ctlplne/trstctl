@@ -6,6 +6,77 @@ external NATS. A standalone evaluation with bundled PostgreSQL or embedded NATS
 cannot use these commands. Check `trstctl --check-config` in the running
 deployment's environment and see [storage and recovery](install.md#storage-and-recovery).
 
+## Offline evaluation backup
+
+Use the standalone recovery commands to move a **stopped local evaluation**
+to a fresh directory on the same operating system and CPU architecture.
+This is a physical copy of one installation, including every tenant, signing
+keys, credentials and audit history. Treat the archive and recovery key as
+sensitive. Keep the key separately under the control of the recovery operator.
+
+Use this path only with the installer's local PostgreSQL, embedded NATS and
+signer storage under `evaluation`. Stop the service and its administrative
+tools first. Keep the original version, its verified binaries, installer,
+environment settings and any external configuration. The archive covers the
+evaluation directory, including its cached PostgreSQL download. External
+files, hardware keys and remote services require their own recovery plans.
+Never run two copies of the same installation at once.
+
+Use a version whose `trstctl standalone --help` lists these commands.
+With an older installation, run that newer binary directly against the
+stopped directory. It does not have to start the old site to take a backup.
+
+```sh
+set -eu
+umask 077
+root="$HOME/.local/share/trstctl"
+safe="$(mktemp -d "$HOME/trstctl-recovery.XXXXXXXX")"
+key="$safe/recovery.key"
+archive="$safe/site.trstctl"
+openssl rand -out "$key" 32
+"$root/bin/trstctl-eval" backup "$archive" "$key"
+"$root/bin/trstctl-eval" verify "$archive" "$key"
+"$root/bin/trstctl-eval" preflight "$archive" "$key"
+```
+
+Save the paths and transfer the recovery key to separate secure storage.
+Never regenerate a key over a key used for an earlier archive.
+The key is exactly 32 random bytes in a private file. Backup refuses a busy
+database, a busy event store, links, a key inside the installation or an
+existing archive. Verification authenticates every record, including its
+position and the end of the snapshot. An interrupted or altered backup fails.
+
+**Upgrade and rollback.** Run preflight with the intended new binary.
+It starts only the bundled database from a private restore using the pinned
+runtime and checks migrations without applying them to the original.
+Take a fresh backup if it is over 26 hours old. Resolve any blockers before
+starting the new service. Keep the original stopped while testing.
+
+For a new installation created with the installer without `--start`, run
+`bin/trstctl-eval restore "$archive" "$key"` before its first start.
+The launcher restores into that installation's new `evaluation` directory.
+For direct use, set `tool` to the verified recovery-capable control plane and
+choose one of these commands. The backup command requires a new archive name.
+
+```sh
+tool="$root/bin/trstctl"
+"$tool" standalone backup --home "$root/evaluation" --archive "$safe/second.trstctl" --key-file "$key"
+"$tool" standalone verify --archive "$archive" --key-file "$key"
+"$tool" standalone preflight --archive "$archive" --key-file "$key"
+"$tool" standalone restore --archive "$archive" --key-file "$key" --home "$safe/restored"
+```
+
+Start the intended release from the restored directory with the original
+settings and `TRSTCTL_BUNDLED_PG_CACHE_ROOT` set to that directory. Keep the
+matching signer beside the binary. Sign in again, compare certificate
+fingerprints, owners and audit events, and check a live endpoint. If the
+upgrade fails, stop it and restore the pre-upgrade archive to another unused
+home. Start the previous version there. Changes after the snapshot need
+separate reconciliation, including any external issuance or revocation.
+Do not use a database rollback to reverse an external revocation.
+
+## Recovery with external storage
+
 trstctl is **event-sourced**. The event log is the source of truth for the
 relational read model. Full recovery also needs independent PostgreSQL state,
 including key history and delivery receipts, plus separately held recovery keys.

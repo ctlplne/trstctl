@@ -340,9 +340,12 @@ done
   printf 'platform=%s\n' "$platform"
   declare -f fail check_directory confirm_local_signer
   cat <<'RESUME'
-if [[ $# != 0 && ( $# != 1 || "$1" != setup-link ) ]]; then
-  fail "Usage: trstctl-eval [setup-link]"
-fi
+usage="Usage: trstctl-eval [setup-link] or trstctl-eval {backup|verify|preflight|restore} ARCHIVE KEY_FILE"
+case "$#:${1:-}" in
+  0:|1:setup-link|3:backup|3:verify|3:preflight|3:restore) ;;
+  1:--help) printf '%s\n' "$usage"; exit 0 ;;
+  *) fail "$usage" ;;
+esac
 active="$(cd -P -- "$(dirname -- "$0")" && pwd -P)"
 root="$(cd -P -- "$active/../.." && pwd -P)"
 check_directory "$root"
@@ -351,6 +354,17 @@ check_directory "$active"
 [[ "$active" == "$root/versions/"* && -L "$root/bin" && "$root/bin" -ef "$active" ]] ||
   fail "Run the active installation's bin/trstctl-eval."
 evaluation="$root/evaluation"
+# Resolve relative archive and key paths against the caller's directory.
+# Restore requires a new home. Never create the evaluation ahead of it.
+if [[ $# == 3 ]]; then
+  [[ -n "$2" && -n "$3" ]] || fail "$usage"
+  case "$1" in
+    backup) check_directory "$evaluation" ;;
+    restore) [[ ! -e "$evaluation" && ! -L "$evaluation" ]] || fail "Restore requires a new installation directory. Preserve the existing evaluation." ;;
+    verify|preflight) exec "$active/trstctl" standalone "$1" "--archive=$2" "--key-file=$3" ;;
+  esac
+  exec "$active/trstctl" standalone "$1" "--home=$evaluation" "--archive=$2" "--key-file=$3"
+fi
 if [[ $# == 0 ]]; then
   confirm_local_signer
   [[ ! -L "$evaluation" ]] || fail "Choose a local evaluation directory."

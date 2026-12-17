@@ -85,3 +85,30 @@ func releaseStoreDirLockFile(file *os.File) {
 	_ = unlockStoreDir(file)
 	_ = file.Close()
 }
+
+// LockIdleEmbeddedStore lends the existing broker lease to an offline
+// snapshot. Never create or repair an event store while checking a backup.
+// Closing the returned file releases the lease on the standalone platforms.
+func LockIdleEmbeddedStore(root *os.Root) (*os.File, error) {
+	st, err := root.Lstat(embeddedStoreLockName)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("events: invalid embedded lease file")
+	}
+	f, err := root.OpenFile(embeddedStoreLockName, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(st, opened) {
+		_ = f.Close()
+		return nil, errors.New("events: embedded lease file changed")
+	}
+	if ok, err := tryStoreDirLock(f); err != nil || !ok {
+		_ = f.Close()
+		return nil, errors.Join(ErrEmbeddedStoreInUse, err)
+	}
+	return f, nil
+}

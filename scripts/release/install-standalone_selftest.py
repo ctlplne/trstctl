@@ -38,6 +38,11 @@ if [ "$#" -eq 0 ]; then
   echo "$TRSTCTL_BUNDLED_PG_CACHE_ROOT" >> "$ASSETS/cache-roots"
   exit 0
 fi
+if [ "$1" = standalone ]; then
+  printf '%s\\n' "$@" > "$ASSETS/recovery-args"
+  pwd -P
+  exit 0
+fi
 if [ "$#" -eq 1 ] && [ "$1" = setup-link ]; then
   pwd -P >> "$ASSETS/link-lookups"
   echo 'private-test-code'
@@ -204,6 +209,21 @@ esac
         del denied["TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX"]
         resume(variables=denied, ok=False)
     resume("--start", ok=False)
+    assert "preflight" in resume("--help")
+    resume("restore", "file", "key", ok=False)
+    resume("backup", "file", ok=False)
+    resume("backup", "file", "key", "--home=elsewhere", ok=False)
+    for verb in ("backup", "verify", "preflight"):
+        assert resume(verb, "archive one", "key file").strip() == str(scratch.resolve())
+        scope = ["--home=" + str(evaluation)] if verb == "backup" else []
+        assert (files / "recovery-args").read_text().splitlines() == [
+            "standalone", verb, *scope, "--archive=archive one", "--key-file=key file"]
+    evaluation.rename(root / "saved-offline")
+    assert resume("restore", "file", "key").strip() == str(scratch.resolve())
+    assert (files / "recovery-args").read_text().splitlines() == [
+        "standalone", "restore", "--home=" + str(evaluation), "--archive=file", "--key-file=key"]
+    assert not evaluation.exists()
+    (root / "saved-offline").rename(evaluation)
     resume("setup-link", "extra", ok=False)
     assert not (files / "link-lookups").exists()
     assert resume("setup-link") == "private-test-code\n"
