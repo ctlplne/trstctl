@@ -6,12 +6,90 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/store"
 )
+
+// The running console must choose a procedure from the active storage,
+// never infer it from a backup directory or the current schema version.
+func TestServedUpgradePreflightRecoveryMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		configure  func(*config.Config)
+	}{
+		{"installer", "standalone", func(*config.Config) {}},
+		{"external", "external", func(c *config.Config) { c.Postgres.Mode = config.PostgresExternal; c.NATS.Mode = config.NATSExternal }},
+		{"mixed", "custom", func(c *config.Config) { c.Postgres.Mode = config.PostgresExternal }},
+		{"moved store", "custom", func(c *config.Config) { c.NATS.StoreDir = "/custom/store" }},
+		{"moved keys", "custom", func(c *config.Config) { c.Signer.KeyStoreDir = "/custom/keys" }},
+		{"moved session", "custom", func(c *config.Config) { c.Auth.SessionSecretFile = "/custom/session" }},
+		{"external signer", "custom", func(c *config.Config) { c.Signer.Mode = config.SignerExternal }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			tc.configure(cfg)
+			mode := upgradeRecoveryMode(cfg)
+			if mode != tc.mode {
+				t.Fatalf("mode %q, want %q", mode, tc.mode)
+			}
+			if tc.name != "installer" && tc.name != "mixed" && tc.name != "external" {
+				return
+			}
+			h := newServedHarness(t, config.Protocols{}, func(d *Deps) {
+				d.UpgradeRecoveryMode = mode
+				d.BackupDirectory = "another-site"
+				d.BackupVerifier = func() (backup.VerifyReport, error) {
+					if tc.mode != "external" {
+						t.Error("read external backup for an incompatible site")
+					}
+					return backup.VerifyReport{}, os.ErrNotExist
+				}
+			})
+			registerServedTenant(t, h, "Upgrade storage "+tc.name)
+			tok := seedScopedToken(t, h.store, h.tenant, "access:read")
+			status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/platform/upgrade-preflight", tok, nil)
+			var result UpgradePreflight
+			if status != http.StatusOK || json.Unmarshal(raw, &result) != nil || result.RecoveryMode != tc.mode || !result.Ready || result.SchemaVersion == 0 || result.SchemaVersion != result.BinaryVersion {
+				t.Fatalf("unexpected verdict %d %s", status, raw)
+			}
+			if result.Backup.Configured != (tc.mode == "external") || result.Backup.Verified || result.Backup.Fresh || bytes.Contains(raw, []byte("another-site")) {
+				t.Fatalf("backup scope %s", raw)
+			}
+		})
+	}
+}
+
+func TestUpgradePreflightRecoveryPreservesBlockers(t *testing.T) {
+	for _, mode := range []string{"standalone", "custom", "external"} {
+		for _, destructive := range []bool{false, true} {
+			plan := store.UpgradePlan{SchemaVersion: 1, BinaryVersion: 2, Pending: []store.UpgradeMigration{{Version: 2, Name: "0002_change.sql", Transactional: true, Destructive: destructive}}}
+			v := servedUpgradePreflight(plan, mode, "", nil, time.Now())
+			if v.Ready == destructive || v.RecoveryMode != mode {
+				t.Fatalf("wrong readiness %+v", v)
+			}
+			raw, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(raw, []byte("--full-backup-dir")) != (mode == "external") || bytes.Contains(raw, []byte("--full-restore-dir")) != (mode == "external" && destructive) {
+				t.Fatalf("wrong command %s", raw)
+			}
+			if destructive {
+				if len(v.Blockers) != 1 || v.Blockers[0].Code != "backup_required" || v.Rollback.Method != "restore_backup" {
+					t.Fatalf("lost blocker %s", raw)
+				}
+			} else if len(v.Warnings) != 1 || v.Warnings[0].Code != "no_fresh_backup" {
+				t.Fatalf("lost warning %s", raw)
+			}
+		}
+	}
+}
 
 // TestServedUpgradePreflightIsOneVerdictForPipelinesAndTheConsoleA246L1 is
 // A246-L1. The upgrade preflight a pipeline runs (`trstctl --upgrade-preflight

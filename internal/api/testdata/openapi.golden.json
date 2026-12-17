@@ -68835,6 +68835,15 @@
           "ready": {
             "type": "boolean"
           },
+          "recovery_mode": {
+            "description": "Recovery procedure for the running installation. A live schema check does not verify an offline archive or the target binary.",
+            "enum": [
+              "standalone",
+              "external",
+              "custom"
+            ],
+            "type": "string"
+          },
           "rollback": {
             "properties": {
               "detail": {

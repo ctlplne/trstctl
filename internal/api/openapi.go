@@ -7771,6 +7771,7 @@ func componentSchemas() map[string]*Schema {
 	}, "seed", "code")
 	upgradeFinding := object(map[string]*Schema{"code": str(), "detail": str()}, "code", "detail")
 	upgradePreflight := object(map[string]*Schema{
+		"recovery_mode":  {Type: "string", Enum: []string{"standalone", "external", "custom"}, Description: "Recovery procedure for the running installation. A live schema check does not verify an offline archive or the target binary."},
 		"format":         {Type: "string", Enum: []string{"trstctl.upgrade-preflight.v1"}},
 		"generated_at":   timestamp(),
 		"ready":          {Type: "boolean"},

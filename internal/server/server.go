@@ -182,6 +182,8 @@ type Deps struct {
 	// nil means this host's own (dpkg's status file and apk's installed
 	// database). A trusted startup or test setting, never tenant-authored.
 	CBOMPackageDatabases []string
+	// UpgradeRecoveryMode identifies which preflight instructions apply.
+	UpgradeRecoveryMode string
 	// BackupDirectory is the full-backup directory the served DR posture
 	// reports on (epic J2). Empty means none is configured, which the API
 	// serves as such rather than reporting an invented path as a missing
@@ -2216,7 +2218,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 				return nil, fmt.Errorf("read the upgrade plan: %w", err)
 			}
 			now := time.Now()
-			return EvaluateUpgradePreflight(plan, upgradeBackupState(d.BackupDirectory, now, d.BackupVerifier), now), nil
+			return servedUpgradePreflight(plan, d.UpgradeRecoveryMode, d.BackupDirectory, d.BackupVerifier, now), nil
 		}),
 		// J2: the last drill's attestation, or nil when none has run. The API
 		// distinguishes the two; a zero attestation would read as a perfect one.

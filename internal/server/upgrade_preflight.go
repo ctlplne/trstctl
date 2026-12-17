@@ -65,6 +65,8 @@ const UpgradePreflightFormat = "trstctl.upgrade-preflight.v1"
 
 // UpgradePreflight is the verdict.
 type UpgradePreflight struct {
+	// RecoveryMode is present on the live API. Offline and pipeline JSON retain their existing contract.
+	RecoveryMode string `json:"recovery_mode,omitempty"`
 	// Format is UpgradePreflightFormat.
 	Format             string                    `json:"format"`
 	GeneratedAt        time.Time                 `json:"generated_at"`
@@ -82,12 +84,55 @@ type UpgradePreflight struct {
 	Rollback           UpgradeRollback           `json:"rollback"`
 }
 
+// A schema check on the live database cannot authenticate an offline
+// archive. Only the external recovery path uses the full-backup verifier.
+// Pass a small classification to the API, never paths or connection details.
+const (
+	recoveryExternal   = "external"
+	recoveryStandalone = "standalone"
+	recoveryCustom     = "custom"
+)
+
+func upgradeRecoveryMode(cfg *config.Config) string {
+	if cfg.Postgres.Mode == config.PostgresExternal && cfg.NATS.Mode == config.NATSExternal {
+		return recoveryExternal
+	}
+	defaults := config.Default()
+	if cfg.Postgres.Mode == config.PostgresBundled && cfg.NATS.Mode == config.NATSEmbedded &&
+		cfg.Signer.Mode == config.SignerChild && cfg.Postgres.DataDir == defaults.Postgres.DataDir &&
+		cfg.NATS.StoreDir == defaults.NATS.StoreDir && cfg.Signer.KeyStoreDir == defaults.Signer.KeyStoreDir &&
+		cfg.Signer.AuthSecretFile == defaults.Signer.AuthSecretFile && cfg.Secrets.KEKFile == defaults.Secrets.KEKFile &&
+		cfg.CA.CertFile == defaults.CA.CertFile && cfg.EffectiveAuthSessionSecretFile() == config.DefaultAuthSessionSecretFile {
+		return recoveryStandalone
+	}
+	return recoveryCustom
+}
+
+func servedUpgradePreflight(plan store.UpgradePlan, mode, dir string, verify func() (backup.VerifyReport, error), now time.Time) UpgradePreflight {
+	var bk UpgradeBackup
+	switch mode {
+	case recoveryExternal:
+		bk = upgradeBackupState(dir, now, verify)
+	case recoveryStandalone:
+		bk.Detail = "This check covers the running database. Verify a stopped installation with the target build using trstctl standalone preflight."
+	default:
+		mode = recoveryCustom
+		bk.Detail = "Confirm the backup and restore procedure for all configured data stores and signing keys before upgrading."
+	}
+	return evaluateUpgradePreflight(plan, bk, now, mode)
+}
+
 // EvaluateUpgradePreflight turns the database's position against this binary
 // and the backup it would fall back on into the verdict.
 func EvaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time.Time) UpgradePreflight {
+	return evaluateUpgradePreflight(plan, bk, now, "")
+}
+
+func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time.Time, mode string) UpgradePreflight {
 	out := UpgradePreflight{
-		Format:      UpgradePreflightFormat,
-		GeneratedAt: now.UTC(), SchemaVersion: plan.SchemaVersion, BinaryVersion: plan.BinaryVersion,
+		RecoveryMode: mode,
+		Format:       UpgradePreflightFormat,
+		GeneratedAt:  now.UTC(), SchemaVersion: plan.SchemaVersion, BinaryVersion: plan.BinaryVersion,
 		Pending:            []UpgradePendingMigration{},
 		ChecksumMismatches: append([]string{}, plan.ChecksumMismatches...),
 		NewerThanBinary:    append([]int64{}, plan.NewerThanBinary...),
@@ -129,6 +174,16 @@ func EvaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 		warn("outside_transaction", strings.Join(outside, ", ")+" run outside a transaction: a failure keeps what they did so far, the next run completes them, and an index a failed build left is dropped at once")
 	}
 
+	backupHint := "take one first (trstctl --full-backup-dir)"
+	restoreHint := "restoring the pre-upgrade backup (trstctl --full-restore-dir)"
+	switch mode {
+	case recoveryStandalone:
+		backupHint = "stop the installation, take an encrypted backup with trstctl standalone backup and check it with trstctl standalone preflight"
+		restoreHint = "restoring the pre-upgrade archive into a fresh directory with trstctl standalone restore"
+	case recoveryCustom:
+		backupHint = "verify your deployment's recovery plan for all data stores and signing keys"
+		restoreHint = "restoring all data stores and signing keys together using your deployment's recovery plan"
+	}
 	switch {
 	case len(plan.Pending) == 0:
 		out.Rollback = UpgradeRollback{Method: "none", Detail: "this binary applies no migrations: rolling back is running the previous binary"}
@@ -137,12 +192,12 @@ func EvaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 	case len(destructive) == 0:
 		out.Rollback = UpgradeRollback{Method: "redeploy_previous_binary", Detail: "every pending migration is additive: one that fails is undone or completed by the next run, and the previous binary runs against whatever was applied"}
 		if !bk.Fresh {
-			warn("no_fresh_backup", "no verified backup from the last 26 hours is visible: take one first (trstctl --full-backup-dir) so an unexpected failure still has a restore point")
+			warn("no_fresh_backup", "no verified backup from the last 26 hours is visible: "+backupHint+" so an unexpected failure still has a restore point")
 		}
 	default:
-		out.Rollback = UpgradeRollback{Method: "restore_backup", Detail: "destructive: " + strings.Join(destructive, ", ") + ". Once applied, the previous binary may not find data it needs: rolling back is restoring the pre-upgrade backup (trstctl --full-restore-dir) and running the previous binary"}
+		out.Rollback = UpgradeRollback{Method: "restore_backup", Detail: "destructive: " + strings.Join(destructive, ", ") + ". Once applied, the previous binary may not find data it needs: rolling back is " + restoreHint + " and running the previous binary"}
 		if !bk.Fresh {
-			block("backup_required", "a pending migration cannot be undone by running the previous binary, and no verified backup from the last 26 hours is visible to restore: take one first (trstctl --full-backup-dir)")
+			block("backup_required", "a pending migration cannot be undone by running the previous binary, and no verified backup from the last 26 hours is visible to restore: "+backupHint)
 		}
 	}
 	out.Ready = len(out.Blockers) == 0

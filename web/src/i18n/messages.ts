@@ -28095,10 +28095,37 @@ export const messages = {
   },
   "platform.upgrade.title": { defaultMessage: "Upgrade readiness", description: "Platform (A246-L1): upgrade preflight panel title." },
   "platform.upgrade.description": {
-    defaultMessage:
-      "What upgrading this database to the running build would apply, what would stop it, and how it is rolled back. It changes nothing. A pipeline reads the same verdict with trstctl --upgrade-preflight --upgrade-preflight-format json.",
+    defaultMessage: "This read-only check compares the database with the running build. Check the version you plan to install separately.",
     description: "Platform (A246-L1): what the upgrade preflight is.",
   },
+  "platform.upgrade.standalone": { defaultMessage: "Standalone installation", description: "Upgrade readiness. standalone guidance for operators." },
+  "platform.upgrade.external": { defaultMessage: "External PostgreSQL and NATS", description: "Upgrade readiness. external guidance for operators." },
+  "platform.upgrade.custom": {
+    defaultMessage:
+      "Confirm that your recovery plan covers the database, event store and signing keys before you upgrade. This installation has no confirmed standard recovery procedure.",
+    description: "Upgrade readiness. custom guidance for operators.",
+  },
+  "platform.upgrade.stop": {
+    defaultMessage:
+      "Copy these steps first. Stop the service and any tools using the installation. In a separate directory containing the verified target binary, run the commands as the installation owner.",
+    description: "Upgrade readiness. stop guidance for operators.",
+  },
+  "platform.upgrade.location": {
+    defaultMessage:
+      "Check the root line before you run the commands. It must point to the installation folder containing evaluation. Keep the original version and any files stored elsewhere.",
+    description: "Upgrade readiness. location guidance for operators.",
+  },
+  "platform.upgrade.key": {
+    defaultMessage:
+      "Keep the printed directory path. Store recovery.key separately from site.trstctl. Proceed only if the backup verifies and the target reports ready. For rollback, stop the service and restore the original archive into a new directory before starting the old version.",
+    description: "Upgrade readiness. key guidance for operators.",
+  },
+  "platform.upgrade.target": {
+    defaultMessage: "Run the verified target binary with the deployment configuration before upgrading. Check the ready field and resolve any blockers.",
+    description: "Upgrade readiness. target guidance for operators.",
+  },
+  "platform.upgrade.running": { defaultMessage: "Running build", description: "Upgrade readiness. running guidance for operators." },
+  "platform.upgrade.next": { defaultMessage: "Check a new version", description: "Upgrade readiness. next guidance for operators." },
   "platform.upgrade.loading": { defaultMessage: "Checking the database against this build…", description: "Platform (A246-L1): loading." },
   "platform.upgrade.failed": { defaultMessage: "The upgrade check could not run", description: "Platform (A246-L1): read failure title." },
   "platform.upgrade.ready": { defaultMessage: "Ready", description: "Platform (A246-L1): nothing blocks an upgrade." },

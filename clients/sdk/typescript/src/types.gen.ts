@@ -31914,6 +31914,11 @@ export interface components {
                 version: number;
             }[];
             ready: boolean;
+            /**
+             * @description Recovery procedure for the running installation. A live schema check does not verify an offline archive or the target binary.
+             * @enum {string}
+             */
+            recovery_mode?: "standalone" | "external" | "custom";
             rollback: {
                 detail: string;
                 /** @enum {string} */

@@ -365,6 +365,19 @@ custody and retention policy; do not claim that this cutover erased them.
 
 ## Upgrade runbook
 
+First check **Upgrade readiness** under System → Dependency health. The
+console compares the database to the running build. A green result there
+does not qualify a different binary. The live API also returns
+`recovery_mode` without exposing storage paths or credentials.
+
+- For `standalone`, copy the offline commands before stopping the service.
+  Use the verified target binary in a separate directory and follow
+  [offline evaluation backup](disaster-recovery.md#offline-evaluation-backup).
+  Keep the recovery key separate and restore into a fresh directory.
+- For `custom` or an unknown mode, confirm the recovery plan covers every
+  storage location and the signer before upgrading.
+- For `external` PostgreSQL and NATS, follow the steps below.
+
 1. **Read the release notes** for the new version and note any migration callouts.
 2. **Run the preflight** with the new binary, against the database, before
    anything changes:
@@ -408,8 +421,8 @@ custody and retention policy; do not claim that this cutover erased them.
    it reads will not change meaning under that format name. The running control plane
    serves the same verdict for its own database at `GET
    /api/v1/platform/upgrade-preflight` (`access:read`; `trstctl-cli platform
-   upgrade-preflight`) and in **Upgrade readiness** on the console's Platform page,
-   beside the backup posture.
+   upgrade-preflight`) and in **Upgrade readiness** under System → Dependency health.
+   The API checks the running build. Use the target binary for the upgrade decision.
 
 3. **Back up** before applying anything (the gate). Use the full DR artifact so
    the event log, independent PostgreSQL state, signer key store (including the

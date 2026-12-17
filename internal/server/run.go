@@ -1056,6 +1056,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		ManagedOfferingProviderTenantID: cfg.Server.ManagedOfferingProviderTenantID,
 		// J2: empty when the operator configured no backup directory, which the
 		// DR surface reports as "not configured" rather than as a failure.
+		UpgradeRecoveryMode:          upgradeRecoveryMode(cfg),
 		BackupDirectory:              cfg.Backup.Directory,
 		BackupVerifier:               backupVerifier.Verify,
 		CBOMTLSProbeOpenSSL:          cfg.CBOM.TLSProbeOpenSSL,

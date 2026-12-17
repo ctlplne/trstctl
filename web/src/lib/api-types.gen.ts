@@ -14031,6 +14031,7 @@ export interface UpgradePreflight {
   newer_than_binary: number[];
   pending: { destructive: boolean; name: string; transactional: boolean; version: number }[];
   ready: boolean;
+  recovery_mode?: "standalone" | "external" | "custom";
   rollback: { detail: string; method: "none" | "rerun" | "redeploy_previous_binary" | "restore_backup" };
   schema_version: number;
   warnings: { code: string; detail: string }[];

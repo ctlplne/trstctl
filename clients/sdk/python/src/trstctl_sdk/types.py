@@ -19551,6 +19551,7 @@ UpgradePreflight = TypedDict(
         'newer_than_binary': list[int],
         'pending': list[dict[str, Any]],
         'ready': bool,
+        'recovery_mode': str,
         'rollback': dict[str, Any],
         'schema_version': int,
         'warnings': list[dict[str, Any]],
