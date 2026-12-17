@@ -12,10 +12,34 @@ package issuancerequest
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"trstctl.com/trstctl/internal/authz"
 )
+
+// ParseProfileBinding identifies the precise certificate rule reviewed at
+// intake. A legacy bare name carries no version and must not be presented
+// as evidence of a particular revision.
+func ParseProfileBinding(binding string) (string, int, error) {
+	binding = strings.TrimSpace(binding)
+	if binding == "" {
+		return "", 0, nil
+	}
+	name := binding
+	version := 0
+	if split := strings.LastIndex(binding, ":"); split > 0 {
+		parsed, err := strconv.ParseInt(binding[split+1:], 10, 32)
+		if err != nil || parsed <= 0 {
+			return "", 0, fmt.Errorf("request profile %q must end in a positive version", binding)
+		}
+		name, version = strings.TrimSpace(binding[:split]), int(parsed)
+	}
+	if name == "" {
+		return "", 0, errors.New("request profile name is empty")
+	}
+	return name, version, nil
+}
 
 // The states a request can be in.
 //

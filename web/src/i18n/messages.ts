@@ -37100,6 +37100,14 @@ export const messages = {
     description: "I3: heading for the request queue with its real lifecycle.",
   },
   "issuance.review.requested": { defaultMessage: "Requested certificate lifetime", description: "Validity requested before applying the signing policy." },
+  "issuance.review.limited": {
+    defaultMessage: "Maximum lifetime for this request",
+    description: "Prospective lifetime after applying the rule version under review.",
+  },
+  "issuance.review.inactive": {
+    defaultMessage: "This certificate rule is no longer active. Ask the requester to withdraw this request and submit a new one under the current rule.",
+    description: "Explains why approval or signing is unavailable for this version.",
+  },
   "issuance.review.effective": { defaultMessage: "Effective certificate lifetime", description: "Lifetime bound to this signing approval." },
   "issuance.review.policy": {
     defaultMessage: "The signing policy sets this limit. Check the issued certificate for its actual validity dates.",

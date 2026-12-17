@@ -38,7 +38,8 @@ export const issuanceRequestsQueryKey = ["issuance-requests"] as const;
 export function signingNeedsAttention(item: IssuanceRequest) {
   return (
     item.status === "approved" &&
-    (item.issuance_status === "issuance_failed" ||
+    ((item.profile_inactive === true && !item.issuance_status) ||
+      item.issuance_status === "issuance_failed" ||
       item.issuance_status === "issuance_unconfirmed" ||
       (item.issuance_status === "issuing" && Boolean(item.issuance_failure_code)))
   );
@@ -213,7 +214,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
               const observed = item.status === "approved" && item.issuance_status;
               const signingDetail = vaultSigningGuidance(item.issuance_failure_code);
               const offerReplacement =
-                recoveryMode === "replace" &&
+                (recoveryMode === "replace" || (item.profile_inactive && !observed)) &&
                 !signingDetail &&
                 (!observed || observed === "issuance_failed") &&
                 (item.status === "approved" || item.status === "cancelled");
@@ -298,7 +299,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                       className="mt-2 flex flex-wrap gap-2"
                       aria-label={translateNow("source.issuance.requests.decisiongroup.i3req00008", { value1: item.subject })}
                     >
-                      <Button type="button" size="sm" disabled={busyRequestID === item.id} onClick={() => void approve(item)}>
+                      <Button type="button" size="sm" disabled={busyRequestID === item.id || item.profile_inactive} onClick={() => void approve(item)}>
                         {translateNow("source.issuance.requests.approve.i3req00009", { value1: item.subject })}
                       </Button>
                       <Button

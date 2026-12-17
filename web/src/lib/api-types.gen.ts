@@ -6518,6 +6518,8 @@ export interface IssuanceRequest {
   origin?: string;
   owner_id?: string;
   profile?: string;
+  profile_inactive?: boolean;
+  profile_limited_ttl_seconds?: number;
   requested_ttl_seconds?: number;
   requester: string;
   sole_operator?: boolean;
@@ -6589,6 +6591,7 @@ export interface IssuanceRequestPreview {
   preview_external_effects: string[];
   preview_writes: string[];
   profile?: string;
+  profile_limited_ttl_seconds?: number;
   profile_name?: string;
   profile_version?: number;
   ready: boolean;

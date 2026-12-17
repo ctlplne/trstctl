@@ -22371,6 +22371,10 @@ export interface components {
             /** Format: uuid */
             owner_id?: string;
             profile?: string;
+            /** @description The pinned certificate rule is no longer active or available. Open a new request against the current rule. */
+            profile_inactive?: boolean;
+            /** @description Maximum requested lifetime after applying the exact pinned rule, in seconds. The issuing authority may shorten it. Omitted for closed requests or unavailable rules. */
+            profile_limited_ttl_seconds?: number;
             /** @description Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at. */
             requested_ttl_seconds?: number;
             requester: string;
@@ -22443,6 +22447,8 @@ export interface components {
             preview_external_effects: string[];
             preview_writes: string[];
             profile?: string;
+            /** @description Maximum requested lifetime after applying the selected rule, in seconds. The issuing authority may shorten it. */
+            profile_limited_ttl_seconds?: number;
             profile_name?: string;
             profile_version?: number;
             ready: boolean;

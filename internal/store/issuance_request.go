@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/ticketintake"
 )
 
@@ -20,22 +21,26 @@ import (
 // approved". This answers the requester's questions: was it denied, did it
 // expire, can I withdraw it.
 type IssuanceRequest struct {
-	ID            string
-	TenantID      string
-	Subject       string
-	OwnerID       string
-	Profile       string
-	IssuerSource  string
-	IssuerID      string
-	IssuerName    string
-	CSRPEM        string
-	Requester     string
-	Justification string
-	Origin        string
-	TicketRef     string
-	TicketSource  string
-	Status        string
-	DecidedBy     string
+	ID       string
+	TenantID string
+	Subject  string
+	OwnerID  string
+	Profile  string
+	// Only the request detail and queue reads load this prospective evidence.
+	// The original profile binding remains the authority for signing.
+	ProfileMaxValidity string `json:"-"`
+	ProfileInactive    bool   `json:"-"`
+	IssuerSource       string
+	IssuerID           string
+	IssuerName         string
+	CSRPEM             string
+	Requester          string
+	Justification      string
+	Origin             string
+	TicketRef          string
+	TicketSource       string
+	Status             string
+	DecidedBy          string
 	// SoleOperator marks a decision the requester made on their own request
 	// under the tenant's single-operator mode.
 	SoleOperator   bool
@@ -62,17 +67,78 @@ func scanIssuanceRequest(row pgx.Row) (IssuanceRequest, error) {
 	return r, err
 }
 
+// loadRequestRules resolves the exact (name, version) pairs in a bounded
+// page in one tenant-scoped read. Never substitute a newer active version
+// for a retired one, or infer a rule for an unversioned ticket.
+func loadRequestRules(ctx context.Context, tx pgx.Tx, tenantID string, requests []IssuanceRequest) error {
+	type revision struct {
+		name    string
+		version int
+	}
+	indices := make(map[revision][]int)
+	var names []string
+	var versions []int
+	for i, request := range requests {
+		if request.Profile == "" || (request.Status != issuancerequest.StateRequested && request.Status != issuancerequest.StateApproved) {
+			continue
+		}
+		name, version, err := issuancerequest.ParseProfileBinding(request.Profile)
+		if err != nil {
+			requests[i].ProfileInactive = true
+			continue
+		}
+		if version == 0 {
+			continue
+		}
+		requests[i].ProfileInactive = true // a missing pinned revision cannot authorize approval
+		key := revision{name, version}
+		if len(indices[key]) == 0 {
+			names = append(names, name)
+			versions = append(versions, version)
+		}
+		indices[key] = append(indices[key], i)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT p.name, p.version, p.active, COALESCE(p.spec->>'max_validity','0')
+		FROM certificate_profiles p
+		JOIN unnest($2::text[], $3::integer[]) AS pinned(name, version)
+		  ON p.name = pinned.name AND p.version = pinned.version
+		WHERE p.tenant_id = $1`, tenantID, names, versions)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key revision
+		var active bool
+		var maximum string
+		if err := rows.Scan(&key.name, &key.version, &active, &maximum); err != nil {
+			return err
+		}
+		for _, i := range indices[key] {
+			requests[i].ProfileMaxValidity = maximum
+			requests[i].ProfileInactive = !active
+		}
+	}
+	return rows.Err()
+}
+
 // GetIssuanceRequest loads one request in its tenant context.
 func (s *Store) GetIssuanceRequest(ctx context.Context, tenantID, id string) (IssuanceRequest, error) {
-	var out IssuanceRequest
+	var out [1]IssuanceRequest
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
-		out, err = scanIssuanceRequest(tx.QueryRow(ctx,
+		out[0], err = scanIssuanceRequest(tx.QueryRow(ctx,
 			`SELECT `+issuanceRequestCols+` FROM issuance_requests WHERE tenant_id = $1 AND id = $2`,
 			tenantID, id))
-		return err
+		if err != nil {
+			return err
+		}
+		return loadRequestRules(ctx, tx, tenantID, out[:])
 	})
-	return out, err
+	return out[0], err
 }
 
 // ListIssuanceRequests returns the tenant's requests, newest first. A status
@@ -99,7 +165,10 @@ func (s *Store) ListIssuanceRequests(ctx context.Context, tenantID, status strin
 			}
 			out = append(out, r)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return loadRequestRules(ctx, tx, tenantID, out)
 	})
 	return out, err
 }

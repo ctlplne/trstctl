@@ -998,12 +998,12 @@ export function Approvals() {
                 </Button>
                 <Button
                   type="button"
-                  disabled={!canApproveIssuance || selectedOwnIssuance || busyKey === `issuance:${selectedIssuance.id}`}
+                  disabled={!canApproveIssuance || selectedOwnIssuance || selectedIssuance.profile_inactive || busyKey === `issuance:${selectedIssuance.id}`}
                   onClick={() => void approveIssuance(selectedIssuance)}
                 >
                   {t("approvals.design.approve")}
                 </Button>
-                {singleOperatorOn && canApproveIssuance && selectedOwnIssuance ? (
+                {singleOperatorOn && canApproveIssuance && selectedOwnIssuance && !selectedIssuance.profile_inactive ? (
                   <SingleOperatorApproveAction busy={busyKey === `issuance:${selectedIssuance.id}`} onConfirm={() => approveIssuance(selectedIssuance, true)} />
                 ) : null}
               </div>

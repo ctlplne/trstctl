@@ -6907,10 +6907,12 @@ func componentSchemas() map[string]*Schema {
 		"issuance_failure_code": {Type: "string", Description: "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry."},
 		"id":                    uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
 		"requester": str(), "justification": str(), "origin": str(), "ticket_ref": str(),
-		"issuer":                ref("IssuanceRequestIssuer"),
-		"csr_identifiers":       ref("IssuanceRequestCSRIdentifiers"),
-		"csr_supplied":          {Type: "boolean"},
-		"requested_ttl_seconds": {Type: "integer", Description: "Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at."},
+		"issuer":                      ref("IssuanceRequestIssuer"),
+		"csr_identifiers":             ref("IssuanceRequestCSRIdentifiers"),
+		"csr_supplied":                {Type: "boolean"},
+		"requested_ttl_seconds":       {Type: "integer", Description: "Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at."},
+		"profile_limited_ttl_seconds": {Type: "integer", Description: "Maximum requested lifetime after applying the exact pinned rule, in seconds. The issuing authority may shorten it. Omitted for closed requests or unavailable rules."},
+		"profile_inactive":            {Type: "boolean", Description: "The pinned certificate rule is no longer active or available. Open a new request against the current rule."},
 		// status is an enum drawn from issuancerequest.States, the same list the
 		// server validates against — a hand-copied second enum drifts, and the
 		// one that drifts accepts a state the other rejects.
@@ -6928,8 +6930,9 @@ func componentSchemas() map[string]*Schema {
 		"owner_name": str(), "owner_kind": str(), "profile": str(), "profile_name": str(),
 		"issuer":          ref("EndpointIssuer"),
 		"profile_version": {Type: "integer"}, "requester": str(), "csr_supplied": {Type: "boolean"},
-		"key_origin":        {Type: "string", Enum: []string{"requester_csr", "deprecated_control_plane_generation"}},
-		"approval_required": {Type: "boolean"}, "approval_permission": str(),
+		"profile_limited_ttl_seconds": {Type: "integer", Description: "Maximum requested lifetime after applying the selected rule, in seconds. The issuing authority may shorten it."},
+		"key_origin":                  {Type: "string", Enum: []string{"requester_csr", "deprecated_control_plane_generation"}},
+		"approval_required":           {Type: "boolean"}, "approval_permission": str(),
 		"issuance_permissions":     {Type: "array", Items: str()},
 		"preview_writes":           {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()},

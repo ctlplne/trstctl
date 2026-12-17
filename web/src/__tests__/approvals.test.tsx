@@ -462,6 +462,34 @@ describe("dedicated approvals inbox", () => {
     expect(apiMock.approveIssuanceRequest).not.toHaveBeenCalled();
   });
 
+  it("shows the exact reviewed rule limit separately from the requested lifetime before approval", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({ items: [{ ...intake, profile: "payments:2", profile_limited_ttl_seconds: 172800 }], open: 1, guidance: "" });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByRole("button", { name: "Review request" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    for (const fact of ["Requested certificate lifetime", "30 days", "Maximum lifetime for this request", "48 hours", "payments:2"]) {
+      expect(dialog).toHaveTextContent(fact);
+    }
+    expect(dialog).not.toHaveTextContent("Effective certificate lifetime");
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeEnabled();
+  });
+
+  it("explains why the old rule cannot be approved while leaving rejection available", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [{ ...intake, profile: "payments:1", profile_limited_ttl_seconds: 86400, profile_inactive: true }],
+      open: 1,
+      guidance: "",
+    });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByRole("button", { name: "Review request" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    expect(dialog).toHaveTextContent("This certificate rule is no longer active");
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Reject request" })).toBeEnabled();
+  });
+
   it("uses the signing record for the policy limit and CSR even when the request list contains a lookalike", async () => {
     apiMock.approvalRequests.mockResolvedValue([
       approvalRequest({

@@ -87,6 +87,21 @@ profile, retry readiness explains why a new reviewed issuance or replacement is
 required. Editing the active profile does not rewrite that command, and a retry
 cannot bypass its original validity ceiling.
 
+## Reviewing the requested lifetime
+
+In **Requests waiting for approval**, choose **Review request**. Compare
+**Requested certificate lifetime** with **Maximum lifetime for this request**.
+For example, a 30-day default under a 48-hour rule allows at most 48 hours.
+The deadline to make the approval decision is a separate date. The issuing
+authority can shorten validity further. Check the signed certificate's dates.
+
+The API returns `requested_ttl_seconds` and, when the rule version is known,
+`profile_limited_ttl_seconds` for open requests. A retired version keeps its
+original limit for comparison. If `profile_inactive` is true, the reviewer
+can decline the pending request. The requester can withdraw it and start
+again using the current rule. The server refuses a stale approval even if
+the rule changed while the review dialog was open.
+
 ## Recovering an approved request with an unusable rule
 
 An approved request keeps the rule version its approver reviewed. If that version

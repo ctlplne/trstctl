@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -227,6 +226,18 @@ func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, 
 // nothing changes. Only this authenticated path takes the mark: a decision
 // arriving from a ticket system never does.
 func (o *Orchestrator) DecideIssuanceRequestAs(ctx context.Context, tenantID, id, to, decidedBy, reason, identityID string, soleOperator bool) (store.IssuanceRequest, error) {
+	// Serialize the read and decision with profile activation. Otherwise a
+	// reviewer could approve a retired version between the read and append.
+	var result store.IssuanceRequest
+	err := o.store.WithProjectionLock(ctx, func(lockCtx context.Context) error {
+		var err error
+		result, err = o.decideIssuanceRequestLocked(lockCtx, tenantID, id, to, decidedBy, reason, identityID, soleOperator)
+		return err
+	})
+	return result, err
+}
+
+func (o *Orchestrator) decideIssuanceRequestLocked(ctx context.Context, tenantID, id, to, decidedBy, reason, identityID string, soleOperator bool) (store.IssuanceRequest, error) {
 	current, err := o.store.GetIssuanceRequest(ctx, tenantID, id)
 	if err != nil {
 		return store.IssuanceRequest{}, err
@@ -263,6 +274,9 @@ func (o *Orchestrator) DecideIssuanceRequestAs(ctx context.Context, tenantID, id
 	// Canceling is the requester's own right, and only theirs.
 	if to == issuancerequest.StateCancelled && decidedBy != current.Requester {
 		return store.IssuanceRequest{}, ErrIssuanceRequestWrongRequester
+	}
+	if to == issuancerequest.StateApproved && current.ProfileInactive {
+		return store.IssuanceRequest{}, fmt.Errorf("%w: profile %s is no longer active; submit a new request for the current rule", ErrIssuanceRequestNotReady, current.Profile)
 	}
 	identityID = strings.TrimSpace(identityID)
 	if identityID != "" {
@@ -490,22 +504,9 @@ func (o *Orchestrator) ResolveIssuanceRequestProfileBinding(ctx context.Context,
 }
 
 func parseIssuanceRequestProfileBinding(binding string) (string, int, error) {
-	binding = strings.TrimSpace(binding)
-	if binding == "" {
-		return "", 0, nil
-	}
-	name := binding
-	version := 0
-	if split := strings.LastIndex(binding, ":"); split > 0 {
-		parsed, err := strconv.Atoi(binding[split+1:])
-		if err != nil || parsed <= 0 {
-			return "", 0, fmt.Errorf("%w: request profile %q must end in a positive version",
-				ErrIssuanceRequestNotReady, binding)
-		}
-		name, version = strings.TrimSpace(binding[:split]), parsed
-	}
-	if name == "" {
-		return "", 0, fmt.Errorf("%w: request profile name is empty", ErrIssuanceRequestNotReady)
+	name, version, err := issuancerequest.ParseProfileBinding(binding)
+	if err != nil {
+		return "", 0, fmt.Errorf("%w: %v", ErrIssuanceRequestNotReady, err)
 	}
 	return name, version, nil
 }

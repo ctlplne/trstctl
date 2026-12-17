@@ -13,11 +13,11 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 // Show an exact integral duration. Rounding to days can hide a policy limit.
-function Lifetime({ seconds }: { seconds?: number }) {
+function Lifetime({ seconds, preferHours = false }: { seconds?: number; preferHours?: boolean }) {
   const { t, formatNumber } = useTranslation();
   if (!seconds || !Number.isSafeInteger(seconds) || seconds < 1) return <>{t("issuance.review.unknown")}</>;
   const [divisor, unit] =
-    seconds % 86400 === 0
+    !preferHours && seconds % 86400 === 0
       ? ([86400, "day"] as const)
       : seconds % 3600 === 0
         ? ([3600, "hour"] as const)
@@ -31,6 +31,9 @@ export function CertificateReview({ review }: { review: IssuanceRequest | Certif
   const { t, formatNumber } = useTranslation();
   const csr = review.csr_identifiers;
   const signing = "effective_ttl_seconds" in review ? review : null;
+  const intake = "status" in review ? review : null;
+  const limited = intake?.profile_limited_ttl_seconds;
+  const inactive = intake?.profile_inactive && !intake.issuance_status;
   const showLifetime =
     !!signing || review.requested_ttl_seconds !== undefined || ("status" in review && (review.status === "requested" || review.status === "approved"));
   const names = (values: string[]) =>
@@ -44,12 +47,18 @@ export function CertificateReview({ review }: { review: IssuanceRequest | Certif
   return (
     <section className="min-w-0 space-y-3 rounded-control border border-border p-3 text-sm" aria-label={t("issuance.review.identifiers")}>
       <h3 className="font-semibold">{t("issuance.review.identifiers")}</h3>
+      {inactive && <p className="font-medium">{t("issuance.review.inactive")}</p>}
       {showLifetime && (
         <>
           <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
             <Fact label={t("issuance.review.requested")}>
               <Lifetime seconds={review.requested_ttl_seconds} />
             </Fact>
+            {limited !== undefined && (
+              <Fact label={t("issuance.review.limited")}>
+                <Lifetime seconds={limited} preferHours={limited < (review.requested_ttl_seconds ?? 0)} />
+              </Fact>
+            )}
             {signing && (
               <Fact label={t("issuance.review.effective")}>
                 <Lifetime seconds={signing.effective_ttl_seconds} />
@@ -73,7 +82,9 @@ export function CertificateReview({ review }: { review: IssuanceRequest | Certif
               </Fact>
             )}
           </dl>
-          <p className="text-caption text-muted-foreground">{signing ? t("issuance.review.policy") : t("issuance.review.beforePolicy")}</p>
+          <p className="text-caption text-muted-foreground">
+            {signing || limited !== undefined ? t("issuance.review.policy") : t("issuance.review.beforePolicy")}
+          </p>
         </>
       )}
       {csr ? (

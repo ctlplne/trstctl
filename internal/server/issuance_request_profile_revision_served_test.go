@@ -33,6 +33,10 @@ func TestPreparedRequestCannotMintUnderAReplacementRule(t *testing.T) {
 		"issuer": map[string]any{"source": "platform", "id": "trstctl-issuing-ca"},
 	})
 	path := requests + "/" + id
+	pending := servedCreateID(t, h, requester, "pending", requests, map[string]any{
+		"subject": subject, "owner_id": owner, "profile": "service-web:1", "csr_pem": csr,
+		"issuer": map[string]any{"source": "platform", "id": "trstctl-issuing-ca"},
+	})
 	if code, raw := secretsReqKey(t, h, http.MethodPost, path+"/approve", reviewer, "approve", nil); code != http.StatusOK {
 		t.Fatalf("approve: %d %s", code, raw)
 	}
@@ -52,6 +56,24 @@ func TestPreparedRequestCannotMintUnderAReplacementRule(t *testing.T) {
 		t.Fatalf("propose new rule: %d %s", status, raw)
 	}
 	approveServedProfileChange(t, h, reviewer, raw)
+	for _, target := range []string{path, requests + "/" + pending} {
+		status, raw = secretsReq(t, h, http.MethodGet, target, reviewer, nil)
+		if status != http.StatusOK || !bytes.Contains(raw, []byte(`"profile_limited_ttl_seconds":86400`)) || !bytes.Contains(raw, []byte(`"profile_inactive":true`)) {
+			t.Errorf("must identify the original 24h rule as inactive, got %d %s", status, raw)
+		}
+	}
+	status, raw = secretsReqKey(t, h, http.MethodPost, requests+"/"+pending+"/approve", reviewer, "late-review", nil)
+	if status != http.StatusConflict || !bytes.Contains(raw, []byte("new request")) {
+		t.Errorf("stale pending approval: %d %s", status, raw)
+	}
+	status, raw = secretsReq(t, h, http.MethodGet, requests, reviewer, nil)
+	if status != http.StatusOK || bytes.Count(raw, []byte(`"profile_limited_ttl_seconds":86400`)) != 2 || bytes.Count(raw, []byte(`"profile_inactive":true`)) != 2 {
+		t.Fatalf("both requests must retain retired version 1: %d %s", status, raw)
+	}
+	status, raw = secretsReqKey(t, h, http.MethodPost, requests+"/"+pending+"/deny", reviewer, "decline", map[string]any{"reason": "Use the current rule"})
+	if status != http.StatusOK || !bytes.Contains(raw, []byte(`"status":"denied"`)) || bytes.Contains(raw, []byte("ttl_seconds")) {
+		t.Fatalf("reviewer should be able to reject the retired request: %d %s", status, raw)
+	}
 	before, err := h.log.LastSequence(t.Context())
 	if err != nil {
 		t.Fatal(err)

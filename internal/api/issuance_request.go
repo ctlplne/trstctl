@@ -63,31 +63,33 @@ type issuanceRequestCSRIdentifiers struct {
 }
 
 type issuanceRequestResponse struct {
-	IssuanceStatus      string                         `json:"issuance_status,omitempty"`
-	IssuanceFailureCode string                         `json:"issuance_failure_code,omitempty"`
-	RequestedTTLSeconds int64                          `json:"requested_ttl_seconds,omitempty"`
-	CSRSupplied         bool                           `json:"csr_supplied"`
-	ID                  string                         `json:"id"`
-	TenantID            string                         `json:"tenant_id"`
-	Subject             string                         `json:"subject"`
-	OwnerID             string                         `json:"owner_id,omitempty"`
-	Profile             string                         `json:"profile,omitempty"`
-	Issuer              *issuanceRequestIssuer         `json:"issuer,omitempty"`
-	CSRIdentifiers      *issuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
-	Requester           string                         `json:"requester"`
-	Justification       string                         `json:"justification,omitempty"`
-	Origin              string                         `json:"origin,omitempty"`
-	TicketRef           string                         `json:"ticket_ref,omitempty"`
-	Status              string                         `json:"status"`
-	DecidedBy           string                         `json:"decided_by,omitempty"`
-	SoleOperator        bool                           `json:"sole_operator,omitempty"`
-	DecisionReason      string                         `json:"decision_reason,omitempty"`
-	DecidedAt           string                         `json:"decided_at,omitempty"`
-	IdentityID          string                         `json:"identity_id,omitempty"`
-	IssuedBy            string                         `json:"issued_by,omitempty"`
-	IssuedAt            string                         `json:"issued_at,omitempty"`
-	ExpiresAt           string                         `json:"expires_at"`
-	CreatedAt           string                         `json:"created_at"`
+	IssuanceStatus           string                         `json:"issuance_status,omitempty"`
+	IssuanceFailureCode      string                         `json:"issuance_failure_code,omitempty"`
+	RequestedTTLSeconds      int64                          `json:"requested_ttl_seconds,omitempty"`
+	ProfileLimitedTTLSeconds int64                          `json:"profile_limited_ttl_seconds,omitempty"`
+	ProfileInactive          bool                           `json:"profile_inactive,omitempty"`
+	CSRSupplied              bool                           `json:"csr_supplied"`
+	ID                       string                         `json:"id"`
+	TenantID                 string                         `json:"tenant_id"`
+	Subject                  string                         `json:"subject"`
+	OwnerID                  string                         `json:"owner_id,omitempty"`
+	Profile                  string                         `json:"profile,omitempty"`
+	Issuer                   *issuanceRequestIssuer         `json:"issuer,omitempty"`
+	CSRIdentifiers           *issuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
+	Requester                string                         `json:"requester"`
+	Justification            string                         `json:"justification,omitempty"`
+	Origin                   string                         `json:"origin,omitempty"`
+	TicketRef                string                         `json:"ticket_ref,omitempty"`
+	Status                   string                         `json:"status"`
+	DecidedBy                string                         `json:"decided_by,omitempty"`
+	SoleOperator             bool                           `json:"sole_operator,omitempty"`
+	DecisionReason           string                         `json:"decision_reason,omitempty"`
+	DecidedAt                string                         `json:"decided_at,omitempty"`
+	IdentityID               string                         `json:"identity_id,omitempty"`
+	IssuedBy                 string                         `json:"issued_by,omitempty"`
+	IssuedAt                 string                         `json:"issued_at,omitempty"`
+	ExpiresAt                string                         `json:"expires_at"`
+	CreatedAt                string                         `json:"created_at"`
 }
 
 type issuanceRequestPreparationResponse struct {
@@ -102,28 +104,29 @@ type issuanceRequestPreparationResponse struct {
 // metadata. A CSR is public, but echoing it would add no decision value and would
 // expand browser/evidence exposure, so only its presence and custody mode appear.
 type issuanceRequestPreviewResponse struct {
-	Ready                  bool                   `json:"ready"`
-	Subject                string                 `json:"subject"`
-	OwnerID                string                 `json:"owner_id"`
-	OwnerName              string                 `json:"owner_name,omitempty"`
-	OwnerKind              string                 `json:"owner_kind,omitempty"`
-	Profile                string                 `json:"profile,omitempty"`
-	ProfileName            string                 `json:"profile_name,omitempty"`
-	ProfileVersion         int                    `json:"profile_version,omitempty"`
-	Issuer                 *endpointIssuerSummary `json:"issuer,omitempty"`
-	Requester              string                 `json:"requester"`
-	CSRSupplied            bool                   `json:"csr_supplied"`
-	KeyOrigin              string                 `json:"key_origin"`
-	ApprovalRequired       bool                   `json:"approval_required"`
-	ApprovalPermission     string                 `json:"approval_permission"`
-	IssuancePermissions    []string               `json:"issuance_permissions"`
-	PreviewWrites          []string               `json:"preview_writes"`
-	PreviewExternalEffects []string               `json:"preview_external_effects"`
-	SubmissionEffects      []string               `json:"submission_effects"`
-	Steps                  []string               `json:"steps"`
-	Warnings               []string               `json:"warnings"`
-	Blockers               []string               `json:"blockers"`
-	Guidance               string                 `json:"guidance"`
+	Ready                    bool                   `json:"ready"`
+	Subject                  string                 `json:"subject"`
+	OwnerID                  string                 `json:"owner_id"`
+	OwnerName                string                 `json:"owner_name,omitempty"`
+	OwnerKind                string                 `json:"owner_kind,omitempty"`
+	Profile                  string                 `json:"profile,omitempty"`
+	ProfileName              string                 `json:"profile_name,omitempty"`
+	ProfileVersion           int                    `json:"profile_version,omitempty"`
+	ProfileLimitedTTLSeconds int64                  `json:"profile_limited_ttl_seconds,omitempty"`
+	Issuer                   *endpointIssuerSummary `json:"issuer,omitempty"`
+	Requester                string                 `json:"requester"`
+	CSRSupplied              bool                   `json:"csr_supplied"`
+	KeyOrigin                string                 `json:"key_origin"`
+	ApprovalRequired         bool                   `json:"approval_required"`
+	ApprovalPermission       string                 `json:"approval_permission"`
+	IssuancePermissions      []string               `json:"issuance_permissions"`
+	PreviewWrites            []string               `json:"preview_writes"`
+	PreviewExternalEffects   []string               `json:"preview_external_effects"`
+	SubmissionEffects        []string               `json:"submission_effects"`
+	Steps                    []string               `json:"steps"`
+	Warnings                 []string               `json:"warnings"`
+	Blockers                 []string               `json:"blockers"`
+	Guidance                 string                 `json:"guidance"`
 }
 
 type issuanceRequestList struct {
@@ -218,6 +221,14 @@ func (a *API) toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequest
 	// of an already issued certificate from today's configuration.
 	if r.Status == issuancerequest.StateRequested || r.Status == issuancerequest.StateApproved {
 		out.RequestedTTLSeconds = int64(orchestrator.DefaultIdentityIssuanceTTL / time.Second)
+		out.ProfileInactive = r.ProfileInactive
+		// The prospective cap belongs to the request's exact rule. A legacy
+		// unbound request cannot borrow a maximum from today's active rule.
+		if maximum, err := time.ParseDuration(r.ProfileMaxValidity); err == nil && maximum >= 0 {
+			if ttl, err := orchestrator.IdentityIssuanceTTL(r.Profile, maximum); err == nil {
+				out.ProfileLimitedTTLSeconds = int64(ttl / time.Second)
+			}
+		}
 	}
 	out.CSRSupplied = strings.TrimSpace(r.CSRPEM) != ""
 	if out.CSRSupplied {
@@ -362,6 +373,9 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 			// signer also needs room for its NotBefore clock-skew allowance.
 			maximum := time.Duration(policy.MaxValidity)
 			ttl, ttlErr := orchestrator.IdentityIssuanceTTL(profileName, maximum)
+			if ttlErr == nil {
+				preview.ProfileLimitedTTLSeconds = int64(ttl / time.Second)
+			}
 			if err := validateProfileSigningLifetime(profileName, maximum, issuerRequest.Source); err != nil {
 				preview.Blockers = append(preview.Blockers, err.Error())
 			} else if ttlErr != nil {
@@ -466,7 +480,9 @@ func (a *API) createIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, a.toIssuanceRequestResponse(out), nil
+		response := a.toIssuanceRequestResponse(out)
+		response.ProfileLimitedTTLSeconds = preview.ProfileLimitedTTLSeconds
+		return http.StatusCreated, response, nil
 	})
 }
 

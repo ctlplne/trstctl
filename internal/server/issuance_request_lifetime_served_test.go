@@ -45,11 +45,48 @@ func TestRequesterPreviewAndSignerAgreeOnShortRule(t *testing.T) {
 	var preview struct {
 		Ready    bool
 		Warnings []string
+		Limited  int64 `json:"profile_limited_ttl_seconds"`
 	}
 	if code != http.StatusOK || json.Unmarshal(body, &preview) != nil || !preview.Ready || len(preview.Warnings) == 0 || !bytes.Contains(body, []byte("48h")) {
 		t.Fatalf("expected a ready preview naming the 48h cap: %d %s", code, body)
 	}
 	id := servedCreateID(t, h, requester, "open", path, input)
+	if preview.Limited != 172800 {
+		t.Fatalf("preview limit: %d", preview.Limited)
+	}
+	// Reviewers can read the exact ceiling without needing the full profile
+	// catalog. Every live response must distinguish it from the intake default.
+	checkLimit := func(where string, raw []byte) {
+		t.Helper()
+		var row struct {
+			ID        string
+			Requested int64 `json:"requested_ttl_seconds"`
+			Limited   int64 `json:"profile_limited_ttl_seconds"`
+			Inactive  bool  `json:"profile_inactive"`
+		}
+		if err := json.Unmarshal(raw, &row); err != nil || row.ID != id || row.Requested != 2592000 || row.Limited != 172800 || row.Inactive {
+			t.Errorf("%s: expected 30-day request with 48-hour ceiling, got %+v (%v)", where, row, err)
+		}
+	}
+	read := func(route string) []byte {
+		t.Helper()
+		status, raw := secretsReq(t, h, http.MethodGet, route, requester, nil)
+		if status != http.StatusOK {
+			t.Fatalf("read %s: %d %s", route, status, raw)
+		}
+		return raw
+	}
+	var queue struct{ Items []json.RawMessage }
+	if err := json.Unmarshal(read(path+"?status=requested"), &queue); err != nil || len(queue.Items) != 1 {
+		t.Fatalf("read review queue: %v, count %d", err, len(queue.Items))
+	}
+	checkLimit("queue", queue.Items[0])
+	checkLimit("detail", read(path+"/"+id))
+	code, body = secretsReqKey(t, h, http.MethodPost, path, requester, "open", input)
+	if code != http.StatusCreated {
+		t.Fatalf("open replay: %d %s", code, body)
+	}
+	checkLimit("open replay", body)
 	command := func(route, key string, input any) []byte {
 		t.Helper()
 		status, raw := secretsReqKey(t, h, http.MethodPost, route, reviewer, key, input)
@@ -58,13 +95,15 @@ func TestRequesterPreviewAndSignerAgreeOnShortRule(t *testing.T) {
 		}
 		return raw
 	}
-	command(path+"/"+id+"/approve", "approve", nil)
+	checkLimit("approval", command(path+"/"+id+"/approve", "approve", nil))
 	var prepared struct {
 		Identity struct{ ID string }
+		Request  json.RawMessage
 	}
 	if err := json.Unmarshal(command(path+"/"+id+"/prepare", "prepare", nil), &prepared); err != nil || prepared.Identity.ID == "" {
 		t.Fatalf("prepare request: %v", err)
 	}
+	checkLimit("prepared", prepared.Request)
 	command("/api/v1/identities/"+prepared.Identity.ID+"/transitions", orchestrator.IssuanceRequestIssueIdempotencyKey(id), map[string]any{
 		"to": "issued", "subject_csr_pem": csr, "reason": "fulfill approved issuance request " + id,
 	})
@@ -78,6 +117,10 @@ func TestRequesterPreviewAndSignerAgreeOnShortRule(t *testing.T) {
 	info, err := certinfo.InspectDER(certs[0].CertificateDER)
 	if err != nil || info.NotAfter.Sub(info.NotBefore) != 48*time.Hour {
 		t.Fatalf("signed lifetime %v: %v", info.NotAfter.Sub(info.NotBefore), err)
+	}
+	command(path+"/"+id+"/complete", "complete", nil)
+	if raw := read(path + "/" + id); bytes.Contains(raw, []byte("ttl_seconds")) || !bytes.Contains(raw, []byte(`"status":"issued"`)) {
+		t.Fatalf("historical certificate must not inherit a prospective limit: %s", raw)
 	}
 }
 
