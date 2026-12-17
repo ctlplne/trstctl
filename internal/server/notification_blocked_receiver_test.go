@@ -26,7 +26,9 @@ func TestNotificationPolicyBlockedReceiverStaysUnsentWithSafeReason(t *testing.T
 	// Exercise the real channel's default outbound policy. The local receiver
 	// is an intentionally disallowed destination and must never see the alert.
 	h.srv.notifications.Register(webhook.New(sink.URL()+"/private-route-marker", key))
-	payload, err := json.Marshal(notify.Alert{Kind: notify.KindNotificationChannelTest, TenantID: h.tenant, Subject: "blocked.served.test", TargetChannel: "webhook"})
+	// Bind the test to the registered server channel so it reaches the
+	// transport's refusal, independently of the stale-destination check.
+	payload, err := json.Marshal(notify.Alert{Kind: notify.KindNotificationChannelTest, TenantID: h.tenant, Subject: "blocked.served.test", TargetChannel: "webhook", TestChannelBinding: notify.ServerChannelBinding})
 	if err != nil {
 		t.Fatal(err)
 	}

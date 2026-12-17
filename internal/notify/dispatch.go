@@ -76,6 +76,18 @@ type DeliveryNotifier interface {
 	NotifyDelivery(context.Context, Alert, NotificationDeliveryReceipt) error
 }
 
+// A test bound to a different destination can never be repaired by
+// redelivery. Report it separately from temporary receiver outages.
+type testDestinationChanged struct{}
+
+func (testDestinationChanged) Error() string {
+	return "notify: channel test destination changed or cannot be verified; review the channel and queue a new test"
+}
+
+func (testDestinationChanged) SafeDeliveryClass() string {
+	return "notification_test_destination_changed"
+}
+
 // noReceiverError carries a fixed public class; receiver URLs, credentials and
 // raw transport errors must never enter the outbox's operator-visible error.
 type noReceiverError struct{ missing string }
@@ -196,8 +208,20 @@ type EffectivePolicyResolver interface {
 // Implementations return configured Notifier instances without exposing channel
 // credential values to the API response or outbox payload.
 type ChannelResolver interface {
-	ResolveNotificationChannels(ctx context.Context, tenantID string, names []string) ([]Notifier, error)
+	ResolveNotificationChannels(ctx context.Context, tenantID string, names []string) (ChannelSelection, error)
 }
+
+// ChannelSelection describes one snapshot. A workspace override hides the
+// server destination of the same family even when deliberately disabled.
+// Reading the overrides separately from the notifiers could race an update.
+type ChannelSelection struct {
+	Channels  []Notifier
+	Overrides map[string]string // canonical family to opaque workspace revision
+}
+
+// ServerChannelBinding identifies a deployment-managed test. It must never
+// become a workspace test (or vice versa) between admission and delivery.
+const ServerChannelBinding = "process"
 
 // ThresholdNotificationDelivery is one successfully delivered expiry alert on
 // one channel. It is keyed by tenant, subject, threshold, and channel.
@@ -639,12 +663,20 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 	// one channel; routing policy does not widen or redirect them.
 	if (alert.Kind == KindNotificationChannelTest || alert.Kind == KindComplianceReportReady) && strings.TrimSpace(alert.TargetChannel) != "" {
 		requested := []string{alert.TargetChannel}
-		channels := d.channelsByNameStrict(requested)
-		if len(channels) == 0 && d.channelSource != nil {
-			dynamic, err := d.channelSource.ResolveNotificationChannels(ctx, alert.TenantID, requested)
-			channels = append(channels, dynamic...)
-			if err != nil {
-				return channels, route, fmt.Errorf("notify: resolve channel %q: %w", alert.TargetChannel, err)
+		channels, overrides, err := d.resolveChannels(ctx, alert.TenantID, requested)
+		if err != nil {
+			return channels, route, err
+		}
+		if alert.Kind == KindNotificationChannelTest {
+			want := ServerChannelBinding
+			if revision, exists := overrides[normalizeChannelName(alert.TargetChannel)]; exists {
+				want = revision
+			}
+			// A legacy deployment-only dispatcher can accept direct calls
+			// with no workspace resolver and no durable command. On the
+			// served path an unbound test must be reviewed and reissued.
+			if (d.channelSource != nil || alert.TestChannelBinding != "" || alert.OperationID != "") && alert.TestChannelBinding != want {
+				return channels, route, testDestinationChanged{}
 			}
 		}
 		if len(missingChannelNames(requested, channels)) != 0 {
@@ -688,13 +720,9 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 			route = policyRoutingEvidence("default_policy", d.defaultPolicy)
 		}
 	}
-	channels := d.channelsByName(names)
-	if d.channelSource != nil {
-		dynamic, err := d.channelSource.ResolveNotificationChannels(ctx, alert.TenantID, names)
-		channels = append(channels, dynamic...)
-		if err != nil {
-			return channels, route, fmt.Errorf("notify: resolve tenant channels: %w", err)
-		}
+	channels, _, err := d.resolveChannels(ctx, alert.TenantID, names)
+	if err != nil {
+		return channels, route, err
 	}
 	if missing := missingChannelNames(names, channels); len(missing) > 0 {
 		return channels, route, noReceiverError{missing: "notify: requested channel(s) are not configured: " + strings.Join(missing, ", ")}
@@ -746,18 +774,24 @@ func missingChannelNames(requested []string, channels []Notifier) []string {
 	return missing
 }
 
-func (d *Dispatcher) channelsByNameStrict(names []string) []Notifier {
-	wanted := make(map[string]bool, len(names))
-	for _, name := range names {
-		wanted[normalizeChannelName(name)] = true
+// resolveChannels applies the same precedence as the workspace catalog.
+// Return every built notifier even on error so dispatchAlert can release it.
+func (d *Dispatcher) resolveChannels(ctx context.Context, tenantID string, names []string) ([]Notifier, map[string]string, error) {
+	server := d.channelsByName(names)
+	if d.channelSource == nil {
+		return server, nil, nil
 	}
-	var out []Notifier
-	for _, ch := range d.channels {
-		if wanted[normalizeChannelName(ch.Name())] {
+	selected, err := d.channelSource.ResolveNotificationChannels(ctx, tenantID, names)
+	if err != nil {
+		return selected.Channels, nil, fmt.Errorf("notify: resolve tenant channels: %w", err)
+	}
+	out := selected.Channels
+	for _, ch := range server {
+		if _, hidden := selected.Overrides[normalizeChannelName(ch.Name())]; !hidden {
 			out = append(out, ch)
 		}
 	}
-	return out
+	return out, selected.Overrides, nil
 }
 
 func (d *Dispatcher) channelsByName(names []string) []Notifier {

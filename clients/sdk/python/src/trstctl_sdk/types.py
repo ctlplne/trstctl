@@ -11950,6 +11950,7 @@ NotificationChannel = TypedDict(
         'id': str,
         'label': str,
         'secret_handling': str,
+        'server_fallback_configured': bool,
         'source': str,
     },
     total=False,

@@ -24,10 +24,10 @@ type ToastContextValue = {
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 const toastStyles: Record<ToastKind, string> = {
-  error: "border-destructive/40 bg-destructive/10 text-destructive",
-  info: "border-status-info/40 bg-status-info/10 text-status-info",
-  success: "border-status-success/40 bg-status-success/10 text-status-success",
-  warning: "border-status-warning/40 bg-status-warning/10 text-status-warning",
+  error: "border-destructive/40 text-destructive",
+  info: "border-status-info/40 text-status-info",
+  success: "border-status-success/40 text-status-success",
+  warning: "border-status-warning/40 text-status-warning",
 };
 
 const toastIcons = {
@@ -67,10 +67,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={record.id}
               role={record.kind === "error" ? "alert" : "status"}
               aria-label={record.title}
-              className={cn("flex items-start gap-3 rounded-panel border p-3 shadow-elevation2", toastStyles[record.kind])}
+              className={cn("flex items-start gap-3 rounded-panel border bg-card p-3 shadow-elevation2", toastStyles[record.kind])}
             >
               <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 break-words">
                 <p className="text-sm font-medium text-foreground">{record.title}</p>
                 {record.description && <p className="mt-1 text-sm text-muted-foreground">{record.description}</p>}
               </div>

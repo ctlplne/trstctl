@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "@/components/ToastProvider";
+import { RbacProvider } from "@/components/rbac";
 import { messages } from "@/i18n/messages";
 import { Notifications } from "@/pages/Notifications";
 import { ExpiryResponsePanel } from "@/pages/notifications/ExpiryResponsePanel";
@@ -66,6 +67,129 @@ function renderNotifications(initialTimeZone?: string) {
 }
 
 describe("Global Alert Center", () => {
+  it("keeps channel settings and test sends unavailable to a reader", async () => {
+    apiMock.notificationChannels.mockResolvedValue({ items: [{ ...catalog[1], configured: true, enabled: true, source: "tenant" }] });
+    const user = userEvent.setup();
+    render(
+      <AppQueryProvider>
+        <MemoryRouter>
+          <ToastProvider>
+            <RbacProvider permissions={["notifications:read"]}>
+              <Notifications />
+            </RbacProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </AppQueryProvider>,
+    );
+    await user.click(await screen.findByRole("tab", { name: "Channels & test" }));
+    expect(await screen.findByText(/you can inspect these channels/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add channel" })).toBeDisabled();
+    for (const name of ["Edit Slack", "Delete Slack", "Queue test"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    expect(apiMock.testNotificationChannel).not.toHaveBeenCalled();
+  });
+
+  it("does not expose the old destination when switching families or canceling a draft", async () => {
+    const user = userEvent.setup();
+    renderNotifications();
+    const add = await screen.findByRole("button", { name: "Add channel" });
+    await waitFor(() => expect(add).toBeEnabled());
+    await user.click(add);
+    const d = within(screen.getByRole("dialog"));
+    await user.selectOptions(d.getByLabelText("Channel type"), "slack");
+    const endpoint = d.getByLabelText("Endpoint URL");
+    await user.type(endpoint, "https://notifications.example.test/demo");
+    await user.selectOptions(d.getByLabelText("Channel type"), "webhook");
+    expect(d.getByLabelText("Endpoint URL")).toHaveValue("");
+    await user.click(d.getByRole("button", { name: "Cancel" }));
+    expect(apiMock.createNotificationChannel).not.toHaveBeenCalled();
+  });
+  it("distinguishes a saved disabled workspace channel and warns about the server fallback before deletion", async () => {
+    apiMock.notificationChannels.mockResolvedValue({
+      items: [{ ...catalog[1], label: "Team Slack", source: "tenant", enabled: false, endpoint_configured: true, server_fallback_configured: true }],
+    });
+    const user = userEvent.setup();
+    renderNotifications();
+    await user.click(await screen.findByRole("tab", { name: "Channels & test" }));
+    expect(await screen.findByText("disabled")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Queue test" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Edit Team Slack" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByLabelText("Endpoint URL")).toHaveAttribute("type", "password");
+    expect(dialog.getByLabelText("Endpoint URL")).toHaveValue("");
+    expect(dialog.getByText(/incoming webhook URL is a secret/i)).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Delete Team Slack" }));
+    expect(screen.getByRole("dialog")).toHaveClass("fixed", "bg-card", "overflow-y-auto");
+    expect(within(screen.getByRole("dialog")).getByText(/will restore the shared server destination/i)).toBeInTheDocument();
+    expect(apiMock.deleteNotificationChannel).not.toHaveBeenCalled();
+  });
+
+  it("requires a matching receiver receipt, handles outages and clears the result when the test changes", async () => {
+    apiMock.notificationChannels.mockResolvedValue({ items: [{ ...catalog[1], configured: true, enabled: true, source: "process" }] });
+    apiMock.testNotificationChannel.mockResolvedValue({
+      channel_id: "slack",
+      outbox_id: 173,
+      destination: "notification.test",
+      status: "queued",
+      secret_handling: "redacted",
+    });
+    const row = { id: "173", kind: "notification.channel_test", destination: "notification.test", attempts: 1, status: "sent" };
+    const receipt = { id: "receipt-173", routing_source: "channel_test", channel: "slack", delivered_at: "2026-12-18T00:00:00Z", attempts: 1 };
+    apiMock.notification
+      .mockResolvedValueOnce({ ...row, status: "pending", attempts: 0 })
+      .mockResolvedValueOnce({ ...row, deliveries: [{ ...receipt, channel: "webhook" }] })
+      .mockResolvedValueOnce({ ...row, id: "999", deliveries: [receipt] })
+      .mockResolvedValueOnce({ ...row, deliveries: [{ ...receipt, routing_source: "all_channels" }] })
+      .mockResolvedValueOnce({ ...row, deliveries: [receipt] })
+      .mockRejectedValueOnce(new Error("private endpoint details"));
+    const user = userEvent.setup();
+    renderNotifications();
+    await user.click(await screen.findByRole("tab", { name: "Channels & test" }));
+    const form = within(screen.getByRole("form", { name: "Queue a safe delivery test" }));
+    expect(form.getByText(/shared server destination/i)).toBeInTheDocument();
+    await user.click(form.getByRole("button", { name: "Queue test" }));
+    expect(await form.findByText(/waiting for a delivery receipt/i)).toBeInTheDocument();
+    const check = () => form.getByRole("button", { name: "Check delivery" });
+    for (let calls = 2; calls <= 4; calls++) {
+      await user.click(check());
+      await waitFor(() => expect(apiMock.notification).toHaveBeenCalledTimes(calls));
+      await waitFor(() => expect(check()).toBeEnabled());
+      expect(form.queryByText(/accepted this test/i)).not.toBeInTheDocument();
+    }
+    await user.click(check());
+    expect(await form.findByText(/slack accepted this test/i)).toBeInTheDocument();
+    expect(apiMock.notification).toHaveBeenLastCalledWith("173");
+    await user.click(check());
+    expect(await form.findByText(/could not verify delivery/i)).toBeInTheDocument();
+    expect(form.queryByText(/accepted this test/i)).not.toBeInTheDocument();
+    expect(form.queryByText(/private endpoint/i)).not.toBeInTheDocument();
+    await user.type(form.getByLabelText("Test subject"), " changed");
+    expect(form.queryByText(/slack #173/i)).not.toBeInTheDocument();
+    expect(apiMock.testNotificationChannel).toHaveBeenCalledTimes(1);
+  });
+
+  it("identifies a changed destination without requeueing an obsolete test", async () => {
+    const test = {
+      id: "317",
+      tenant_id: "t1",
+      destination: "notification.test",
+      kind: "notification.channel_test",
+      status: "dead",
+      attempts: 10,
+      last_error: "notification_test_destination_changed",
+      created_at: "2026-12-18T00:00:00Z",
+    };
+    apiMock.notifications.mockResolvedValue({ items: [test] });
+    apiMock.notification.mockResolvedValue(test);
+    const user = userEvent.setup();
+    renderNotifications();
+    expect(await screen.findByText("Test destination changed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: "Delivery failures (1)" }));
+    expect(await screen.findByText("Test destination changed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Requeue notification 317/ })).not.toBeInTheDocument();
+    expect(apiMock.requeueNotification).not.toHaveBeenCalled();
+  });
   it("withdraws a waiting responder’s actions at the deadline without a refresh", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
@@ -542,6 +666,7 @@ describe("Global Alert Center", () => {
         }),
       ),
     );
+    expect(await screen.findByRole("status", { name: "Channel saved" })).toHaveClass("bg-card");
     await user.click(await screen.findByRole("button", { name: "Delete Edited QA webhook" }));
     const channelDelete = screen.getByRole("dialog");
     await user.type(within(channelDelete).getByLabelText("Type Edited QA webhook to confirm"), "Edited QA webhook");
@@ -577,6 +702,7 @@ describe("Global Alert Center", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Delete Edited QA manual route" }));
     const policyDelete = screen.getByRole("dialog");
+    expect(policyDelete).toHaveClass("fixed", "bg-card", "overflow-y-auto");
     await user.type(within(policyDelete).getByLabelText("Type Edited QA manual route to confirm"), "Edited QA manual route");
     await user.click(within(policyDelete).getByRole("button", { name: "Delete policy" }));
     await waitFor(() => expect(apiMock.deleteNotificationRoutingPolicy).toHaveBeenCalledWith("policy-qa"));

@@ -24911,6 +24911,8 @@ export interface components {
             id: string;
             label: string;
             secret_handling?: string;
+            /** @description For workspace channels, whether deleting this override would restore a server-configured destination of the same family. No destination address is disclosed. */
+            server_fallback_configured?: boolean;
             source?: string;
         };
         NotificationChannelList: {

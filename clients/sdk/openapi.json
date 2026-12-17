@@ -43364,6 +43364,10 @@
           "secret_handling": {
             "type": "string"
           },
+          "server_fallback_configured": {
+            "description": "For workspace channels, whether deleting this override would restore a server-configured destination of the same family. No destination address is disclosed.",
+            "type": "boolean"
+          },
           "source": {
             "type": "string"
           }

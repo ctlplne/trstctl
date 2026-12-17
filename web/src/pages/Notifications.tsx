@@ -9,6 +9,7 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/components/ToastProvider";
+import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -118,6 +119,7 @@ const channelQueryKey = ["alert-center", "channels"] as const;
 const policyQueryKey = ["alert-center", "routing-policies"] as const;
 
 export function Notifications() {
+  const canWrite = useCan("notifications:write");
   const { toast } = useToast();
   const { t, formatDateTime } = useTranslation();
   const queryClient = useQueryClient();
@@ -145,6 +147,12 @@ export function Notifications() {
   const [policyBusy, setPolicyBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [testResult, setTestResult] = useState<NotificationChannelTest | null>(null);
+  const testVersion = useRef(0);
+  function resetTest(form: TestFormState) {
+    testVersion.current++;
+    setTestResult(null);
+    setTestForm(form);
+  }
   const [routePreview, setRoutePreview] = useState<NotificationRoutingPolicyPreview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [notificationCursor, setNotificationCursor] = useState("");
@@ -272,6 +280,7 @@ export function Notifications() {
 
   async function saveChannel(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canWrite || channelBusy) return;
     setChannelBusy(true);
     setError(null);
     const channelType = channelForm.channelType.trim();
@@ -285,6 +294,7 @@ export function Notifications() {
         enabled: channelForm.enabled,
       };
       const saved = editingChannel ? await api.updateNotificationChannel(editingChannel.id, request) : await api.createNotificationChannel(request);
+      resetTest({ ...initialTestForm, channelId: saved.id });
       queryClient.setQueryData(channelQueryKey, { items: upsertChannel(channels, saved) });
       void queryClient.invalidateQueries({ queryKey: channelQueryKey, refetchType: "none" });
       setChannelForm(initialChannelForm);
@@ -325,11 +335,12 @@ export function Notifications() {
   }
 
   async function deleteChannel() {
-    if (!deleteChannelTarget || deleteConfirmation !== deleteChannelTarget.label) return;
+    if (!canWrite || !deleteChannelTarget || deleteConfirmation !== deleteChannelTarget.label) return;
     setChannelBusy(true);
     setError(null);
     try {
       await api.deleteNotificationChannel(deleteChannelTarget.id);
+      resetTest(initialTestForm);
       await queryClient.invalidateQueries({ queryKey: channelQueryKey });
       toast({ kind: "success", title: t("notifications.channels.deleted"), description: deleteChannelTarget.label });
       setDeleteChannelTarget(null);
@@ -403,8 +414,10 @@ export function Notifications() {
 
   async function testChannel(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const channelId = testForm.channelId || firstConfiguredChannel(channels)?.id || "";
-    if (!channelId) return;
+    const channelId = selectedTestChannel(channels, testForm)?.id;
+    if (!channelId || !canWrite || testBusy || channelQuery.error || channelQuery.fetching) return;
+    const version = ++testVersion.current;
+    setTestResult(null);
     setTestBusy(true);
     setError(null);
     try {
@@ -413,9 +426,22 @@ export function Notifications() {
         subject: testForm.subject.trim() || undefined,
         credential_ref: testForm.credentialRef.trim() || undefined,
       });
+      if (version !== testVersion.current) return;
+      if (
+        result.channel_id !== channelId ||
+        result.status !== "queued" ||
+        result.destination !== "notification.test" ||
+        !Number.isSafeInteger(result.outbox_id) ||
+        result.outbox_id <= 0
+      ) {
+        setError({ title: t("notifications.routing.testError"), detail: t("notifications.test.unknown") });
+        return;
+      }
       setTestResult(result);
+      void queryClient.invalidateQueries({ queryKey: notificationQueryKey });
       toast({ kind: "success", title: t("notifications.routing.testQueued"), description: `${result.channel_id} #${result.outbox_id}` });
     } catch (err) {
+      if (version !== testVersion.current) return;
       const detail = errorText(err, t("notifications.routing.testError"));
       setError({ title: t("notifications.routing.testError"), detail });
       toast({ kind: "error", title: t("notifications.routing.testError"), description: detail });
@@ -448,7 +474,7 @@ export function Notifications() {
           <Button
             type="button"
             aria-describedby="add-channel-action-help"
-            disabled={loading || loadFailed}
+            disabled={loading || loadFailed || !canWrite}
             onClick={() => {
               setEditingChannel(null);
               setChannelForm(initialChannelForm);
@@ -602,14 +628,18 @@ export function Notifications() {
                   setDeleteConfirmation("");
                 }}
               />
-              <ChannelTestForm
-                channels={channels}
-                form={testForm}
-                busy={testBusy}
-                result={testResult}
-                onFormChange={setTestForm}
-                onSubmit={(event) => void testChannel(event)}
-              />
+              {canWrite ? (
+                <ChannelTestForm
+                  channels={channelError ? [] : channels}
+                  form={testForm}
+                  busy={testBusy || channelQuery.fetching}
+                  result={testResult}
+                  onFormChange={resetTest}
+                  onSubmit={(event) => void testChannel(event)}
+                />
+              ) : (
+                <p>{t("notifications.channels.readOnly")}</p>
+              )}
             </div>
           </AlertCenterPanel>
         ) : null}
@@ -681,6 +711,7 @@ export function Notifications() {
         onClose={() => {
           setChannelDialogOpen(false);
           setEditingChannel(null);
+          setChannelForm(initialChannelForm);
         }}
         titleId="add-notification-channel-heading"
         descriptionId="add-notification-channel-description"
@@ -705,6 +736,7 @@ export function Notifications() {
             onCancel={() => {
               setChannelDialogOpen(false);
               setEditingChannel(null);
+              setChannelForm(initialChannelForm);
             }}
             onFormChange={setChannelForm}
             onSaveChannel={(event) => void saveChannel(event)}
@@ -714,11 +746,20 @@ export function Notifications() {
 
       <Dialog open={deleteChannelTarget !== null} onClose={() => setDeleteChannelTarget(null)} titleId="delete-notification-channel-heading">
         {deleteChannelTarget ? (
-          <div className="grid gap-4 p-5">
+          <div className="grid gap-4 *:min-w-0">
             <h2 id="delete-notification-channel-heading" className="text-title font-semibold">
               {t("notifications.channels.deleteHeading")}
             </h2>
             <p>{t("notifications.channels.deleteReview", { name: deleteChannelTarget.label, id: deleteChannelTarget.id })}</p>
+            <p className="text-sm">
+              {t(
+                deleteChannelTarget.server_fallback_configured === true
+                  ? "notifications.channels.restoreServer"
+                  : deleteChannelTarget.server_fallback_configured === false
+                    ? "notifications.channels.noFallback"
+                    : "notifications.channels.fallbackUnknown",
+              )}
+            </p>
             <Field label={t("notifications.design.confirmName", { name: deleteChannelTarget.label })}>
               {(control) => <Input {...control} value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} />}
             </Field>
@@ -741,7 +782,7 @@ export function Notifications() {
 
       <Dialog open={deletePolicyTarget !== null} onClose={() => setDeletePolicyTarget(null)} titleId="delete-notification-policy-heading">
         {deletePolicyTarget ? (
-          <div className="grid gap-4 p-5">
+          <div className="grid gap-4 *:min-w-0">
             <h2 id="delete-notification-policy-heading" className="text-title font-semibold">
               {t("notifications.routing.deleteHeading")}
             </h2>
@@ -979,6 +1020,7 @@ function ChannelCatalog({
   onDelete: (channel: NotificationChannel) => void;
 }) {
   const { t } = useTranslation();
+  const canWrite = useCan("notifications:write");
   if (error) return <ErrorState title={t("notifications.channels.unavailableTitle")}>{error}</ErrorState>;
   if (channels.length === 0) return null;
   const configuredLabel = t("notifications.channels.configured");
@@ -993,8 +1035,9 @@ function ChannelCatalog({
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {channels.map((channel) => {
           const ready = channelReady(channel);
-          const status = ready ? "configured" : channel.configured ? "disabled" : "unconfigured";
-          const label = ready ? configuredLabel : channel.configured ? disabledLabel : unconfiguredLabel;
+          const savedOff = channel.source === "tenant" && channel.enabled === false;
+          const status = ready ? "configured" : savedOff || channel.configured ? "disabled" : "unconfigured";
+          const label = ready ? configuredLabel : status === "disabled" ? disabledLabel : unconfiguredLabel;
           return (
             <div key={channel.id} className="rounded-control border border-border bg-background p-3">
               <div className="flex items-start justify-between gap-2">
@@ -1007,7 +1050,8 @@ function ChannelCatalog({
               <p className="mt-2 truncate text-xs text-muted-foreground" title={channel.delivery}>
                 {channel.delivery}
               </p>
-              {channel.source === "tenant" ? (
+              {savedOff && <p className="mt-2 text-xs">{t("notifications.channels.savedOff")}</p>}
+              {canWrite && channel.source === "tenant" ? (
                 <div className="mt-3 flex gap-2">
                   <Button
                     type="button"
@@ -1149,7 +1193,7 @@ function ChannelAuthoring({
               {...control}
               value={form.channelType}
               disabled={Boolean(editing)}
-              onChange={(event) => onFormChange({ ...form, channelType: event.target.value })}
+              onChange={(event) => onFormChange({ ...form, channelType: event.target.value, endpointUrl: "", credentialRef: "" })}
             >
               {channelTypeOptions.map((channelType) => (
                 <option key={channelType} value={channelType}>
@@ -1164,7 +1208,7 @@ function ChannelAuthoring({
           label={t("notifications.channels.endpointUrl")}
           value={form.endpointUrl}
           onChange={(value) => onFormChange({ ...form, endpointUrl: value })}
-          type="url"
+          type={form.channelType === "slack" || form.channelType === "msteams" ? "password" : "url"}
           required={form.enabled || Boolean(editing?.endpoint_configured)}
         />
         <TextInput
@@ -1174,6 +1218,7 @@ function ChannelAuthoring({
           required={Boolean(editing?.credential_ref)}
         />
       </div>
+      {form.channelType === "slack" && <p className="text-sm">{t("notifications.channels.slackSetup")}</p>}
       <p className="text-sm text-muted-foreground">{t("notifications.channels.familyDelivery")}</p>
       {editing ? <p className="text-sm text-muted-foreground">{t("notifications.channels.reenterWriteOnly")}</p> : null}
       <div className="flex flex-wrap items-center gap-3">
@@ -1200,6 +1245,43 @@ function ChannelAuthoring({
   );
 }
 
+function TestReceipt({ result }: { result: NotificationChannelTest }) {
+  const { t, formatDateTime } = useTranslation();
+  const id = String(result.outbox_id);
+  const read = useApiQuery(["alert-center", "test-receipt", id, result.channel_id], () => api.notification(id), {
+    retry: false,
+    gcTime: 0,
+    live: { intervalMs: 10000 },
+  });
+  const row = read.data;
+  const exact = row?.id === id && row.destination === "notification.test" && row.kind === "notification.channel_test";
+  const receipt =
+    exact &&
+    row.deliveries?.find((d) => d.channel === result.channel_id && d.routing_source === "channel_test" && d.id && Number.isFinite(Date.parse(d.delivered_at)));
+  function description() {
+    if (read.error || (!read.loading && !exact)) return t("notifications.test.unknown");
+    if (row?.last_error === "notification_test_destination_changed") return t("notifications.failure.changedHelp");
+    if (row?.status === "dead") return t("notifications.test.failed");
+    if (row?.last_error) return t("notifications.test.retrying");
+    if (row?.status === "sent" || row?.status === "read") {
+      return receipt
+        ? t("notifications.test.accepted", { channel: result.channel_id, time: formatDateTime(receipt.delivered_at) })
+        : t("notifications.test.unknown");
+    }
+    return t("notifications.test.wait");
+  }
+  return (
+    <>
+      <p className="text-sm" role="status">
+        {description()}
+      </p>
+      <Button className="w-fit" type="button" variant="outline" disabled={read.fetching} onClick={read.refetch}>
+        {t("notifications.test.check")}
+      </Button>
+    </>
+  );
+}
+
 function ChannelTestForm({
   channels,
   form,
@@ -1217,7 +1299,8 @@ function ChannelTestForm({
 }) {
   const { t } = useTranslation();
   const configured = channels.filter(channelReady);
-  const selected = form.channelId || firstConfiguredChannel(channels)?.id || "";
+  const target = selectedTestChannel(channels, form);
+  const selected = target?.id ?? "";
   return (
     <form
       aria-label={t("notifications.design.testFormLabel")}
@@ -1225,11 +1308,13 @@ function ChannelTestForm({
       onSubmit={onSubmit}
     >
       <h2 className="text-base font-semibold">{t("notifications.routing.testHeading")}</h2>
+      {target && <p className="text-sm">{t(target.source === "tenant" ? "notifications.channels.testWorkspace" : "notifications.channels.testShared")}</p>}
       <div className="grid gap-3 md:grid-cols-2">
         <Field label={t("notifications.routing.channel")}>
           {(control) => (
             <Select {...control} value={selected} onChange={(event) => onFormChange({ ...form, channelId: event.target.value })}>
               {configured.length === 0 ? <option value="">{t("notifications.routing.noReadyChannels")}</option> : null}
+              {!selected && configured.length > 0 && <option value="">{t("notifications.channels.testReview")}</option>}
               {configured.map((channel) => (
                 <option key={channel.id} value={channel.id}>
                   {channel.label}
@@ -1260,10 +1345,13 @@ function ChannelTestForm({
         <Send className="h-4 w-4" aria-hidden="true" />
         {busy ? t("notifications.routing.testing") : t("notifications.routing.sendTest")}
       </Button>
-      {result ? (
-        <p className="text-sm text-muted-foreground">
-          {result.channel_id} #{result.outbox_id} - {result.credential_ref || result.secret_handling}
-        </p>
+      {result && selected === result.channel_id ? (
+        <div className="grid gap-2">
+          <p className="text-sm text-muted-foreground">
+            {result.channel_id} #{result.outbox_id} - {result.credential_ref || result.secret_handling}
+          </p>
+          <TestReceipt key={result.outbox_id} result={result} />
+        </div>
       ) : null}
     </form>
   );
@@ -1581,6 +1669,8 @@ function TextInput({
         <Input
           {...control}
           type={type}
+          autoComplete={type === "password" ? "new-password" : undefined}
+          pattern={type === "password" ? "https://[^\\s]+" : undefined}
           value={value}
           required={required}
           placeholder={placeholder}
@@ -1695,7 +1785,7 @@ function NotificationsTable({
               <span>{t("notifications.action.markRead")}</span>
             </Button>
           )}
-          {notification.status === "dead" && (
+          {notification.status === "dead" && notification.last_error !== "notification_test_destination_changed" && (
             <Button
               type="button"
               size="sm"
@@ -1725,6 +1815,7 @@ function NotificationsTable({
 function NotificationFailureHelp({ alert }: { alert: Notification }) {
   const { t } = useTranslation();
   const reason = alert.last_error;
+  if (reason === "notification_test_destination_changed") return <p>{t("notifications.failure.changedHelp")}</p>;
   if (reason === "notification_expiry_contact_changed") return <p>{t("notifications.failure.expiryContactHelp")}</p>;
   if (reason !== "notification_receiver_not_configured" && reason !== "notification_destination_blocked") return null;
   return (
@@ -1812,8 +1903,10 @@ function updateNotificationCache(queryClient: QueryClient, pageKey: readonly unk
   }));
 }
 
-function firstConfiguredChannel(channels: NotificationChannel[]): NotificationChannel | undefined {
-  return channels.find(channelReady);
+function selectedTestChannel(channels: NotificationChannel[], form: TestFormState): NotificationChannel | undefined {
+  if (form.channelId) return channels.find((ch) => ch.id === form.channelId && channelReady(ch));
+  const enabled = channels.filter(channelReady);
+  return enabled.length === 1 ? enabled[0] : undefined;
 }
 
 function policyChannels(policy: NotificationRoutingPolicy, severity: string): string[] {

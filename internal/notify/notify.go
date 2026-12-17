@@ -226,6 +226,7 @@ type Alert struct {
 	Severity             string           `json:"severity,omitempty"`
 	RoutingPolicyID      string           `json:"routing_policy_id,omitempty"`
 	TargetChannel        string           `json:"target_channel,omitempty"`
+	TestChannelBinding   string           `json:"test_channel_binding,omitempty"`
 	ThresholdDays        *int             `json:"threshold_days,omitempty"`
 	OwnerID              string           `json:"owner_id,omitempty"`
 	OwnerName            string           `json:"owner_name,omitempty"`

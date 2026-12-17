@@ -530,8 +530,9 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 				// Local policy says nothing about the receiver's health.
 				return orchestrator.DefiniteNoEffect(err)
 			}
-			if !slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_expiry_contact_changed" {
-				// No relay was contacted. Never rebind a pending notice to another person.
+			if !slackPosted && errors.As(err, &classed) && (classed.SafeDeliveryClass() == "notification_expiry_contact_changed" ||
+				classed.SafeDeliveryClass() == "notification_test_destination_changed") {
+				// No receiver was contacted. Never rebind a queued notice or channel test.
 				return orchestrator.DefiniteNoEffect(err)
 			}
 			if !slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {

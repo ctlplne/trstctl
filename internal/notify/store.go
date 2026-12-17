@@ -151,11 +151,17 @@ func (r *StoreChannelResolver) SetHTTPClient(c HTTPDoer) {
 	r.skipEndpointValidation = true
 }
 
+// WorkspaceChannelBinding uses the persisted revision, never a URL or a
+// credential reference. Both admission and delivery read the projected row.
+func WorkspaceChannelBinding(ch store.NotificationChannel) string {
+	return "tenant:" + ch.UpdatedAt.UTC().Format(time.RFC3339Nano)
+}
+
 // ResolveNotificationChannels returns enabled tenant-authored channels matching
 // names. When names is empty it returns every enabled tenant-authored channel.
-func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, tenantID string, names []string) ([]Notifier, error) {
+func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, tenantID string, names []string) (ChannelSelection, error) {
 	if r == nil || r.store == nil || strings.TrimSpace(tenantID) == "" {
-		return nil, nil
+		return ChannelSelection{}, nil
 	}
 	wanted := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -172,25 +178,27 @@ func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, 
 			ch, err = r.store.GetNotificationChannel(ctx, tenantID, id)
 			if err != nil {
 				if store.IsNotFound(err) {
-					return nil, nil
+					return ChannelSelection{}, nil
 				}
-				return nil, err
+				return ChannelSelection{}, err
 			}
 			rows = []store.NotificationChannel{ch}
 		}
 	} else {
 		rows, err = r.store.ListNotificationChannels(ctx, tenantID)
 		if err != nil {
-			return nil, err
+			return ChannelSelection{}, err
 		}
 	}
+	selection := ChannelSelection{Overrides: make(map[string]string, len(rows))}
 	out := make([]Notifier, 0, len(rows))
 	for _, ch := range rows {
 		id := normalizeChannelName(ch.ID)
-		if id == "" || !ch.Enabled || strings.TrimSpace(ch.EndpointURL) == "" {
+		if id == "" || (len(wanted) > 0 && !wanted[id]) {
 			continue
 		}
-		if len(wanted) > 0 && !wanted[id] {
+		selection.Overrides[id] = WorkspaceChannelBinding(ch)
+		if !ch.Enabled || strings.TrimSpace(ch.EndpointURL) == "" {
 			continue
 		}
 		if len(ch.EndpointURLSealed) > 0 {
@@ -218,7 +226,8 @@ func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, 
 			skipEndpointValidation: r.skipEndpointValidation,
 		})
 	}
-	return out, nil
+	selection.Channels = out
+	return selection, nil
 }
 
 // build resolves the row's credential and hands the row to the family factory.

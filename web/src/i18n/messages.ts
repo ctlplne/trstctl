@@ -25548,12 +25548,68 @@ export const messages = {
     description: "Heading for an exact-channel deletion review.",
   },
   "notifications.channels.deleteReview": {
-    defaultMessage: "Delete {name} ({id})? Alerts routed only to this channel will no longer reach a recipient.",
+    defaultMessage: "Delete the workspace settings for {name} ({id})?",
     description: "Consequence and exact target for channel deletion.",
   },
   "notifications.channels.delete": {
     defaultMessage: "Delete channel",
     description: "Confirmed notification channel deletion action.",
+  },
+  "notifications.channels.restoreServer": {
+    defaultMessage:
+      "Deletion will restore the shared server destination immediately. Alerts for this channel may go there. To pause delivery, keep the channel and turn off enabled in Edit.",
+    description: "Warns before removing a workspace override that hides a shared receiver.",
+  },
+  "notifications.channels.noFallback": {
+    defaultMessage: "No server destination is configured for this channel. Alerts that rely on it will lose this delivery route.",
+    description: "Consequence of deleting the only destination.",
+  },
+  "notifications.channels.fallbackUnknown": {
+    defaultMessage: "The server could take over delivery after deletion. Ask the administrator to confirm the shared destination first.",
+    description: "Fallback is unknown on a server without destination disclosure.",
+  },
+  "notifications.channels.slackSetup": {
+    defaultMessage:
+      "The Slack incoming webhook URL is a secret. Paste the HTTPS URL for the intended conversation. Leave the credential reference empty for Slack. Save with enabled checked, then queue a test and check the conversation for the test subject.",
+    description: "How to configure and verify a workspace Slack channel.",
+  },
+  "notifications.channels.savedOff": {
+    defaultMessage: "Saved for this workspace. Delivery is off. To resume, edit the channel and enable it.",
+    description: "A disabled workspace override is still saved.",
+  },
+  "notifications.channels.testShared": {
+    defaultMessage: "This test goes to a shared server destination. Other teams may see the workspace, sender and test text. Use only non-sensitive test data.",
+    description: "Explains process channel visibility before testing.",
+  },
+  "notifications.channels.testWorkspace": {
+    defaultMessage: "This test uses this workspace’s destination. Use a unique test subject and keep private data out of the message.",
+    description: "Explains workspace test destination.",
+  },
+  "notifications.channels.testReview": {
+    defaultMessage: "Select an enabled channel before sending a test.",
+    description: "A removed channel never automatically selects a different destination.",
+  },
+  "notifications.channels.readOnly": {
+    defaultMessage: "You can inspect these channels. Ask an operator with notification write access to change or test a destination.",
+    description: "Channel changes require notifications write permission.",
+  },
+  "notifications.test.check": { defaultMessage: "Check delivery", description: "Read the existing channel test without sending a new message." },
+  "notifications.test.wait": { defaultMessage: "Test queued. Waiting for a delivery receipt.", description: "No receiver has confirmed this test yet." },
+  "notifications.test.unknown": {
+    defaultMessage: "Could not verify delivery. Check this test in History before sending another.",
+    description: "The read failed or its receipt did not match.",
+  },
+  "notifications.test.failed": {
+    defaultMessage: "Delivery failed. Open Delivery failures to review this test and the recovery steps.",
+    description: "The channel test failed or is waiting for a retry.",
+  },
+  "notifications.test.retrying": {
+    defaultMessage: "Delivery is still pending after a failed attempt. Check History for this job before sending another test.",
+    description: "The automatic retry policy has not been exhausted.",
+  },
+  "notifications.test.accepted": {
+    defaultMessage: "{channel} accepted this test at {time}. Check the destination for the test subject. A person still needs to confirm receipt.",
+    description: "A matching channel delivery does not establish human acknowledgment.",
   },
   "notifications.channels.deleted": {
     defaultMessage: "Channel deleted",
@@ -26183,6 +26239,11 @@ export const messages = {
   "notifications.failure.missing": {
     defaultMessage: "Receiver missing",
     description: "A required notification channel was unavailable.",
+  },
+  "notifications.failure.changed": { defaultMessage: "Test destination changed", description: "The queued test can no longer be bound to its destination." },
+  "notifications.failure.changedHelp": {
+    defaultMessage: "Review the current destination in Channels & test and queue a new test. The old test cannot verify the new destination.",
+    description: "Do not resend an unbound test.",
   },
   "notifications.failure.missingHelp": {
     defaultMessage: "Check that every channel in the route is enabled. Preview the route for this owner and send a channel test.",

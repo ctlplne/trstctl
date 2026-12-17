@@ -14,6 +14,10 @@ func (e classifiedOutboxTestError) Error() string             { return "attacker
 func (e classifiedOutboxTestError) SafeDeliveryClass() string { return e.class }
 
 func TestPersistedDeliveryErrorAcceptsOnlyClosedSafeClasses(t *testing.T) {
+	const testTarget = "notification_test_destination_changed"
+	if persistedDeliveryError(classifiedOutboxTestError{class: testTarget}) != testTarget || persistedDeliveryError(errors.New(testTarget)) != "external_delivery_failed" {
+		t.Fatal("only the typed changed channel test error is safe to persist")
+	}
 	const changed = "notification_expiry_contact_changed"
 	if persistedDeliveryError(classifiedOutboxTestError{class: changed}) != changed || persistedDeliveryError(errors.New(changed)) != "external_delivery_failed" {
 		t.Fatal("only the typed expiry contact failure is safe to persist")

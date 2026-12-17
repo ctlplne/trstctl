@@ -8646,6 +8646,7 @@ export interface NotificationChannel {
   id: string;
   label: string;
   secret_handling?: string;
+  server_fallback_configured?: boolean;
   source?: string;
 }
 

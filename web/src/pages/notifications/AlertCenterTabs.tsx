@@ -69,6 +69,7 @@ function DeliveryFailureFact({ notification }: { notification: Notification }) {
 }
 
 export function deliveryFailureKey(reason: Notification["last_error"]) {
+  if (reason === "notification_test_destination_changed") return "notifications.failure.changed";
   if (reason === "notification_destination_blocked") return "notifications.failure.blocked";
   if (reason === "notification_expiry_contact_changed") return "notifications.failure.expiryContact";
   if (reason === "notification_receiver_not_configured") return "notifications.failure.missing";
@@ -165,7 +166,7 @@ export function NeedsAttention({
                 <Button type="button" size="sm" variant="outline" onClick={() => onDetails(notification)}>
                   {t("notifications.center.review")}
                 </Button>
-                {notification.status === "dead" ? (
+                {notification.status === "dead" && notification.last_error !== "notification_test_destination_changed" ? (
                   <Button type="button" size="sm" disabled={busyId === notification.id} onClick={() => onRequeue(notification)}>
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
                     {t("notifications.center.retry")}

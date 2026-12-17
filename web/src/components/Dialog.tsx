@@ -38,7 +38,7 @@ export function Dialog({
   open,
   overlayClassName = "absolute inset-0 bg-foreground/20",
   panelAnimation = "panel",
-  panelClassName,
+  panelClassName = "fixed top-1/2 left-1/2 grid max-h-[calc(100dvh-2rem)] w-[min(94vw,42rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-panel border border-border bg-card p-5 wrap-anywhere shadow-elevation3 *:min-w-0",
   returnFocusRef,
   role = "dialog",
   titleId,

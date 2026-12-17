@@ -30,8 +30,8 @@ func (n *releasingNotifier) Release() { n.releases++ }
 
 type fixedChannelResolver struct{ channel notify.Notifier }
 
-func (r fixedChannelResolver) ResolveNotificationChannels(context.Context, string, []string) ([]notify.Notifier, error) {
-	return []notify.Notifier{r.channel}, nil
+func (r fixedChannelResolver) ResolveNotificationChannels(context.Context, string, []string) (notify.ChannelSelection, error) {
+	return notify.ChannelSelection{Channels: []notify.Notifier{r.channel}, Overrides: map[string]string{r.channel.Name(): "tenant:test"}}, nil
 }
 
 type contextBlockingNotifier struct {

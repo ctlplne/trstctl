@@ -1085,6 +1085,33 @@ When editing a routing policy, the console carries through existing severity map
 that its form does not display and the saved digest timezone in both the preview and
 replacement request.
 
+### Set up and verify Slack
+
+1. Open **Alerts and delivery → Channels & test** and inspect the current Slack
+   destination. A shared server destination can receive tests from several
+   workspaces. Keep the subject free of confidential information.
+2. Use **Add channel** for a new workspace setting or **Edit** for an existing
+   one. Choose Slack and enter the HTTPS incoming webhook URL for the intended
+   conversation. Protect the URL like a password. Leave the credential reference
+   blank for a new Slack destination. Save with **enabled** checked.
+3. Select the destination, enter a unique test subject and use **Queue test**
+   once. **Check delivery** reads the same job without sending another message.
+   A matching receipt records receiver acceptance. Confirm the subject in the
+   intended conversation and have the responder acknowledge the actual alert.
+4. If the destination changed, review the new settings and queue a fresh test.
+   A queued test records whether it selected the server or the workspace.
+   For a workspace destination it also records the saved revision. A change of
+   source, a changed workspace revision or an older unbound command requires
+   fresh review. The failure appears as `notification_test_destination_changed`.
+
+A saved workspace setting takes priority for its channel family, including
+for ordinary alerts and scheduled report notifications. Turning it off pauses
+that family in the workspace. **Deleting it can resume delivery through the
+shared server destination immediately.** Review the confirmation first.
+The channel API reports this fallback as `server_fallback_configured` without
+exposing an address. Other workspaces and separate personal notices retain
+their own settings.
+
 ### Recover a blocked alert
 
 In **Alerts and delivery**, open **Review details** on the failed warning.

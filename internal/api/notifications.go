@@ -82,18 +82,20 @@ type notificationDeliveryResponse struct {
 }
 
 type notificationChannelResponse struct {
-	ID                 string `json:"id"`
-	ChannelType        string `json:"channel_type,omitempty"`
-	Label              string `json:"label"`
-	Category           string `json:"category"`
-	Configured         bool   `json:"configured"`
-	Enabled            bool   `json:"enabled"`
-	Delivery           string `json:"delivery"`
-	Description        string `json:"description"`
-	Source             string `json:"source,omitempty"`
-	EndpointConfigured bool   `json:"endpoint_configured,omitempty"`
-	CredentialRef      string `json:"credential_ref,omitempty"`
-	SecretHandling     string `json:"secret_handling,omitempty"`
+	testBinding              string // internal destination revision for the outbox, never exposed by the catalog
+	ID                       string `json:"id"`
+	ChannelType              string `json:"channel_type,omitempty"`
+	Label                    string `json:"label"`
+	Category                 string `json:"category"`
+	Configured               bool   `json:"configured"`
+	Enabled                  bool   `json:"enabled"`
+	Delivery                 string `json:"delivery"`
+	Description              string `json:"description"`
+	Source                   string `json:"source,omitempty"`
+	EndpointConfigured       bool   `json:"endpoint_configured,omitempty"`
+	ServerFallbackConfigured *bool  `json:"server_fallback_configured,omitempty"`
+	CredentialRef            string `json:"credential_ref,omitempty"`
+	SecretHandling           string `json:"secret_handling,omitempty"`
 }
 
 type notificationChannelList struct {
@@ -229,7 +231,7 @@ func (a *API) getNotificationChannel(w http.ResponseWriter, r *http.Request) {
 	if a.store != nil {
 		row, err := a.store.GetNotificationChannel(r.Context(), tenantID, id)
 		if err == nil {
-			a.writeJSON(w, http.StatusOK, toNotificationChannelResponse(row))
+			a.writeJSON(w, http.StatusOK, a.workspaceChannelResponse(row))
 			return
 		}
 		if !store.IsNotFound(err) {
@@ -258,7 +260,7 @@ func (a *API) createNotificationChannel(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, toNotificationChannelResponse(created), nil
+		return http.StatusCreated, a.workspaceChannelResponse(created), nil
 	})
 }
 
@@ -296,7 +298,7 @@ func (a *API) updateNotificationChannel(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, toNotificationChannelResponse(updated), nil
+		return http.StatusOK, a.workspaceChannelResponse(updated), nil
 	})
 }
 
@@ -938,6 +940,7 @@ func (a *API) testNotificationChannel(w http.ResponseWriter, r *http.Request) {
 			Severity:             severity,
 			RoutingPolicyID:      routingPolicyID,
 			TargetChannel:        channel.ID,
+			TestChannelBinding:   channel.testBinding,
 			OwnerEmail:           ownerEmail,
 		}
 		payload, err := json.Marshal(alert)
@@ -1334,7 +1337,7 @@ func (a *API) notificationChannelsForTenant(ctx context.Context, tenantID string
 		byID[items[i].ID] = i
 	}
 	for _, row := range rows {
-		response := toNotificationChannelResponse(row)
+		response := a.workspaceChannelResponse(row)
 		if idx, ok := byID[response.ID]; ok {
 			items[idx] = response
 			continue
@@ -1373,6 +1376,7 @@ func (a *API) notificationChannelForTestSource(ctx context.Context, tenantID, ra
 			if !ch.Configured {
 				return notificationChannelResponse{}, false, errStatus(http.StatusConflict, "notification channel is disabled")
 			}
+			ch.testBinding = notify.WorkspaceChannelBinding(row)
 			return ch, false, nil
 		}
 		if !store.IsNotFound(err) {
@@ -1386,9 +1390,25 @@ func (a *API) notificationChannelForTestSource(ctx context.Context, tenantID, ra
 		if !channel.Configured {
 			return notificationChannelResponse{}, false, errStatus(http.StatusConflict, "notification channel is supported but not configured")
 		}
+		channel.testBinding = notify.ServerChannelBinding
 		return channel, true, nil
 	}
 	return notificationChannelResponse{}, false, errStatus(http.StatusBadRequest, "unsupported notification channel")
+}
+
+// workspaceChannelResponse describes what deletion would uncover. Keep
+// server credentials and addresses private even when disclosing a fallback.
+func (a *API) workspaceChannelResponse(ch store.NotificationChannel) notificationChannelResponse {
+	view := toNotificationChannelResponse(ch)
+	configured := false
+	for _, name := range a.notificationChannels {
+		if canonicalNotificationChannelID(name) == view.ID {
+			configured = true
+			break
+		}
+	}
+	view.ServerFallbackConfigured = &configured
+	return view
 }
 
 func toNotificationChannelResponse(ch store.NotificationChannel) notificationChannelResponse {
