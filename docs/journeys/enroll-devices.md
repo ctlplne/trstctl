@@ -46,32 +46,99 @@ against its rules, and hands back a signed certificate.
    protocols and what each industry uses are covered in
    [Enrollment protocols](../features/enrollment-protocols.md).
 
-2. Fetch the CA chain to establish trust. A device fetches the CA chain first
-   (no auth) so it can bootstrap explicit trust before sending anything:
+   Replace the sample tenant ID with the ID of the organization that owns
+   the issuer. Restart after changing the configuration. If you have several
+   active rules, select the intended rule with `ca.default_profile` or
+   `TRSTCTL_CA_DEFAULT_PROFILE` before restarting. Review its effect on other
+   protocols that use the default. A successful connection check alone cannot
+   confirm that a rule permits issuance.
 
-   ```sh
-   curl -s https://trstctl.example.com/.well-known/est/cacerts -o cacerts.p7
+2. Verify the issuer before sending a request. Use Bash, curl, uuidgen and
+   OpenSSL 3 or later in a new private directory. Set `EST_ORIGIN` to the trusted
+   HTTPS origin without a trailing slash, for example `https://localhost:8443`.
+   If the server uses private HTTPS trust, set and export `CURL_CA_BUNDLE` to
+   the verified TLS CA file. On the same standalone evaluation host you can
+   pin the installation's `evaluation/data/tls/internal-server.crt` directly.
+
+   ```bash
+   curl -q --proto '=https' --fail --silent --show-error --max-time 30 \
+     --output cacerts.p7 "${EST_ORIGIN:?Set EST_ORIGIN}/.well-known/est/cacerts" &&
+   openssl base64 -d -in cacerts.p7 -out cacerts.der &&
+   openssl pkcs7 -inform DER -in cacerts.der -print_certs -quiet -out chain.pem &&
+   openssl x509 -in chain.pem -noout -subject -fingerprint -sha256
    ```
 
-   You should receive a certs-only PKCS#7 chain. The device installs it as its
-   explicit TLS trust anchor.
+   Compare the signing CA's fingerprint with an independently trusted value
+   before proceeding. For a standalone evaluation with the built-in issuer,
+   compare with `openssl x509 -in evaluation/data/ca/issuing-ca.crt -noout -fingerprint -sha256`
+   from the installation directory. Stop if the fingerprints differ.
 
-3. Enroll: POST a CSR, get back a certificate. The device generates its key
-   locally (the private half never crosses the wire), builds a PKCS#10 CSR, and
-   enrolls. With a stock client this is a base64 CSR POSTed to `/simpleenroll`:
+3. Enroll a device. Set `DEVICE_DNS` to a permitted DNS name you control.
+   For this local example use a rule that allows EST, ECDSA P-256, server
+   authentication and that DNS suffix. Create a new private key on the device.
+   For a hardware-backed key, skip the key generation block below. Save the
+   device's DER request as `request.der` for the public key check and run
+   `openssl base64 -in request.der -out request.b64` to prepare it for EST.
 
-   ```sh
-   curl -s -H "Content-Type: application/pkcs10" \
-        -H "Idempotency-Key: $(uuidgen)" \
-        --data-binary @request.b64 \
-        https://trstctl.example.com/.well-known/est/simpleenroll
+   ```bash
+   umask 077
+   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+     -keyout device-key.pem -subj "/CN=${DEVICE_DNS:?Set DEVICE_DNS}" \
+     -addext "subjectAltName=DNS:$DEVICE_DNS" -outform DER -out request.der &&
+   openssl base64 -in request.der -out request.b64
    ```
 
-   You should get back the issued certificate wrapped in a PKCS#7. Every enrollment
-   is validated against the endpoint's bound certificate profile *before* anything is
-   signed — a disallowed key type, EKU, over-long validity, or out-of-profile name is
-   rejected. The profile model is described in
-   [Issuance & certificate authorities](../features/issuance-and-cas.md).
+   Sign in as an authorized operator. Under **Operations → People and roles →
+   Sessions and access keys**, choose Create access key and grant only
+   `certs:issue`. The bootstrap administrator token cannot issue certificates.
+   Paste the new key at the hidden prompt in a private Bash session.
+   Generate one request ID for this CSR.
+
+   ```bash
+   set +x
+   unset TRSTCTL_ISSUER_TOKEN
+   IFS= read -r -s -p 'Paste the issuance access key: ' TRSTCTL_ISSUER_TOKEN
+   printf '\n'
+   EST_REQUEST_ID=$(uuidgen)
+   ```
+
+   Send the header on standard input to keep the key out of curl's command
+   line. If the reply is lost, repeat this block with the same ID and CSR.
+
+   ```bash
+   set +x
+   : "${TRSTCTL_ISSUER_TOKEN:?Read the issuance access key first}"
+   printf 'Authorization: Bearer %s\n' "$TRSTCTL_ISSUER_TOKEN" |
+     curl -q --proto '=https' --fail --silent --show-error --max-time 30 \
+       --header @- --header 'Content-Type: application/pkcs10' \
+       --header "Idempotency-Key: ${EST_REQUEST_ID:?Set the request ID}" \
+       --data-binary @request.b64 --output issued.p7 \
+       "${EST_ORIGIN:?Set EST_ORIGIN}/.well-known/est/simpleenroll"
+   ```
+
+   Continue only if curl succeeded. For HTTP 401, check the bearer key and
+   tenant. For HTTP 403, check issuance scope, rule selection, permitted names
+   and approval requirements. Inspect enrollment diagnostics in **How machines
+   request credentials**. Keep the same request ID for a retry of the same
+   request.
+
+   Decode the issued PKCS#7 and verify its issuer, DNS name and public key
+   against the local request. A successful comparison prints the serial number
+   and validity. Keep the private key on the device.
+
+   ```bash
+   openssl base64 -d -in issued.p7 -out issued.der &&
+   openssl pkcs7 -inform DER -in issued.der -print_certs -quiet -out device.pem &&
+   openssl verify -CAfile chain.pem -verify_hostname "$DEVICE_DNS" device.pem &&
+   openssl req -inform DER -in request.der -pubkey -noout -out requested.pub &&
+   openssl x509 -in device.pem -pubkey -noout -out issued.pub &&
+   cmp requested.pub issued.pub &&
+   openssl x509 -in device.pem -noout -issuer -serial -dates -fingerprint -sha256
+   ```
+
+   Run `unset TRSTCTL_ISSUER_TOKEN` when finished and revoke a disposable
+   evaluation key under Sessions and access keys. For rule details see
+   [Issuance and certificate authorities](../features/issuance-and-cas.md).
 
 4. Renew before expiry. Before the certificate expires, the device re-enrolls
    over the same protocol — for EST that is a `POST` to `/simplereenroll`, the same

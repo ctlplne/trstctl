@@ -173,8 +173,8 @@ The browser omits session cookies, authorization, CSR bytes, and private-key
 material. The workflow cannot issue a certificate. If any row fails, keep the
 authentication requirement in place, repair the named responder, tenant, CA,
 or signer configuration, and run the same check again. A real EST client still
-creates and protects its private key locally, sends its CSR with a scoped
-bootstrap token, and keeps the idempotency key for safe retries.
+creates and protects its private key locally, sends its CSR with an access
+key scoped to `certs:issue`, and keeps the idempotency key for safe retries.
 
 EST also serves the C3 parity extensions: EST `/serverkeygen` (when a profile opts in)
 has the signer generate the key, returning the certificate plus encrypted private key
@@ -629,19 +629,28 @@ the device is online and installs the profile still shows in its trace.
 
 ## Use it
 
-A device using a standard EST client enrolls like this:
+The [EST device walkthrough](../journeys/enroll-devices.md#steps) sets up a
+verified HTTPS origin, retrieves and checks the issuing CA, and creates a
+base64 DER request. In that Bash session, `EST_ORIGIN` names the trusted
+server, `TRSTCTL_ISSUER_TOKEN` holds the `certs:issue` access key read at the
+hidden prompt and `EST_REQUEST_ID` identifies this CSR. Keep the same ID and
+request file when retrying after a lost reply.
 
-```sh
-# 1) fetch the CA chain (no auth) to establish trust
-curl -s https://trstctl.example.com/.well-known/est/cacerts -o cacerts.p7
-
-# 2) enroll: POST a base64 PKCS#10 CSR, get back a PKCS#7 cert
-curl -s -H "Content-Type: application/pkcs10" \
-     -H "Authorization: Bearer $TRSTCTL_TOKEN" \
-     -H "Idempotency-Key: $(uuidgen)" \
-     --data-binary @request.b64 \
-     https://trstctl.example.com/.well-known/est/simpleenroll
+```bash
+set +x
+: "${TRSTCTL_ISSUER_TOKEN:?Read the issuance access key first}"
+printf 'Authorization: Bearer %s\n' "$TRSTCTL_ISSUER_TOKEN" |
+  curl -q --proto '=https' --fail --silent --show-error --max-time 30 \
+    --header @- --header 'Content-Type: application/pkcs10' \
+    --header "Idempotency-Key: ${EST_REQUEST_ID:?Set the request ID}" \
+    --data-binary @request.b64 --output issued.p7 \
+    "${EST_ORIGIN:?Set EST_ORIGIN}/.well-known/est/simpleenroll"
 ```
+
+On success, decode `issued.p7` and check the chain, hostname and public key
+as shown in the walkthrough. A successful connection check only proves the
+public endpoints responded. A device still needs authorization and a matching
+certificate rule where rules are configured.
 
 A constrained IoT device instead bootstraps with a one-time token:
 
