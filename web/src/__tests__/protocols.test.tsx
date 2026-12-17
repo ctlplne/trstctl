@@ -1519,6 +1519,7 @@ describe("protocol surface", () => {
 
     await waitFor(() => expect(apiMock.cmpQualification).toHaveBeenCalledTimes(1));
     expect((await within(panel).findAllByText("CMP is ready for a protected client")).length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).getByRole("status", { name: "CMP is ready for a protected client" })).toHaveFocus();
     expect(within(panel).getByText("device-90d")).toBeInTheDocument();
     expect(within(panel).getByText("Client may request only its own names")).toBeInTheDocument();
     expect(within(panel).getByText("2 approved trust anchor(s)")).toBeInTheDocument();
@@ -1551,7 +1552,48 @@ describe("protocol surface", () => {
     await user.click(within(panel).getByRole("button", { name: "Run again" }));
 
     expect((await within(panel).findAllByText("CMP needs attention")).length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).getByRole("status", { name: "CMP needs attention" })).toHaveFocus();
     expect(within(panel).getByText(/anonymous CMP enrollment stays refused/i)).toBeInTheDocument();
+  });
+
+  it("shows the blocked CMP check first and leaves focus alone when the operator has moved on", async () => {
+    const user = userEvent.setup();
+    await renderProtocols();
+    const panel = screen.getByRole("region", { name: "CMP readiness check" });
+    await user.click(within(panel).getByRole("button", { name: "Run safe CMP check" }));
+    await within(panel).findByText("device-90d");
+    const valid = await apiMock.cmpQualification.mock.results[0].value;
+    const gate = valid.checks.find((check: { id: string }) => check.id === "profile-policy");
+    const blocked = {
+      ...valid,
+      ready: false,
+      blockers: ["Human approval required"],
+      checks: valid.checks.map((check: { id: string }) =>
+        check.id === gate.id ? { ...check, passed: false, detail: "Requires approval.", recovery: "Request approval first." } : check,
+      ),
+    };
+    apiMock.cmpQualification.mockResolvedValueOnce(blocked);
+    await user.click(within(panel).getByRole("button", { name: "Run again" }));
+    const result = await within(panel).findByRole("status", { name: "CMP needs attention" });
+    expect(result).toHaveFocus();
+    const checks = within(result).getAllByRole("listitem");
+    expect(checks).toHaveLength(8);
+    expect(checks[0]).toHaveTextContent("Request approval first.");
+    expect(blocked.checks[0].id).toBe("configured");
+
+    let finish!: (value: typeof valid) => void;
+    const pending = new Promise<typeof valid>((resolve) => {
+      finish = resolve;
+    });
+    apiMock.cmpQualification.mockReturnValueOnce(pending);
+    await user.click(within(panel).getByRole("button", { name: "Run again" }));
+    expect(within(panel).queryByText("Request approval first.")).not.toBeInTheDocument();
+    await user.tab();
+    const other = document.activeElement;
+    expect(other).not.toBe(document.body);
+    finish(valid);
+    await within(panel).findByText("device-90d");
+    expect(other).toHaveFocus();
   });
 
   it("withdraws CMP readiness when the evidence is incomplete, contradictory or shows effects", async () => {
@@ -1574,6 +1616,7 @@ describe("protocol surface", () => {
       apiMock.cmpQualification.mockResolvedValueOnce({ ...valid, ...incomplete });
       await user.click(within(panel).getByRole("button", { name: /Run safe CMP check|Run again/ }));
       expect(await within(panel).findByText("The CMP check returned incomplete evidence.")).toBeInTheDocument();
+      expect(within(panel).getByRole("region", { name: "CMP check could not run" })).toHaveFocus();
       expect(within(panel).queryByText("CMP is ready for a protected client")).not.toBeInTheDocument();
       expect(within(panel).queryByText("device-90d")).not.toBeInTheDocument();
       expect(within(panel).queryByText(/0 writes · 0 outside calls · 0 signer calls/i)).not.toBeInTheDocument();
