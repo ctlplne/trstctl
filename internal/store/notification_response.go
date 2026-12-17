@@ -149,3 +149,32 @@ func (s *Store) DueExpiryResponses(ctx context.Context, tenant string, now time.
 	})
 	return out, err
 }
+
+// NextExpiryReply finds the caller's earliest delivered, unanswered request
+// independently of inbox pagination, read receipts and delivery status filters.
+// The decision path locks and rechecks the same binding on accept or handoff.
+func (s *Store) NextExpiryReply(ctx context.Context, tenantID, responderRef string) (*NotificationOutboxRecord, error) {
+	if responderRef == "" {
+		return nil, errors.New("store: missing expiry responder")
+	}
+	var result *NotificationOutboxRecord
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		row, err := scanNotificationOutbox(tx.QueryRow(ctx, notificationOutboxSelectSQL(`
+			WHERE o.tenant_id = $1 AND o.expiry_responder_ref = $2
+			  AND o.destination = 'notification.expiry_owner'
+			  AND o.status = 'delivered' AND o.delivered_at IS NOT NULL
+			  AND o.expiry_due_at > now() AND decision.notice_key IS NULL
+			  AND responder.status = 'active' AND NOT `+expiryTransferredSQL+`
+			ORDER BY o.expiry_due_at, o.id
+			LIMIT 1`), tenantID, responderRef))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		result = &row
+		return nil
+	})
+	return result, err
+}

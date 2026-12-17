@@ -24973,6 +24973,7 @@ export interface components {
         NotificationList: {
             items: components["schemas"]["Notification"][];
             next_cursor?: string;
+            next_reply?: components["schemas"]["Notification"];
         };
         NotificationRoutingPolicy: {
             channels_by_severity: Record<string, never>;
@@ -56491,6 +56492,8 @@ export interface operations {
                 cursor?: string;
                 /** @description filter by pending, sent, dead, or read */
                 status?: string;
+                /** @description Include the signed-in responder's earliest delivered, unanswered expiry request with time remaining. Independent of page, order and status. Requires notification write access. Omitted by default. */
+                include_next_reply?: boolean;
             };
             header?: never;
             path?: never;

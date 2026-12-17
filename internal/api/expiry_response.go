@@ -112,3 +112,19 @@ func (a *API) expiryDecision(r *http.Request, handoff bool) (string, func(contex
 		return http.StatusOK, responseForCaller(ctx, row), nil
 	}, nil
 }
+
+func (a *API) nextExpiryReply(ctx context.Context, tenantID string) (*notificationResponse, error) {
+	p, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok || p.Subject == "" || !p.Can(authz.NotificationsWrite, authz.Scope{TenantID: tenantID}) {
+		return nil, nil
+	}
+	row, err := a.store.NextExpiryReply(ctx, tenantID, privacyref.SubjectRef(tenantID, p.Subject))
+	if err != nil || row == nil {
+		return nil, err
+	}
+	reply := responseForCaller(ctx, *row)
+	if reply.Response == nil || !reply.Response.Assigned || reply.Response.State != "waiting" {
+		return nil, errStatus(http.StatusInternalServerError, "inconsistent personal expiry request")
+	}
+	return &reply, nil
+}

@@ -6,7 +6,7 @@ import { ToastProvider } from "@/components/ToastProvider";
 import { RbacProvider } from "@/components/rbac";
 import { messages } from "@/i18n/messages";
 import { Notifications } from "@/pages/Notifications";
-import { ExpiryResponsePanel } from "@/pages/notifications/ExpiryResponsePanel";
+import { ExpiryResponsePanel, NextExpiryReply } from "@/pages/notifications/ExpiryResponsePanel";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 
@@ -190,6 +190,39 @@ describe("Global Alert Center", () => {
     expect(screen.queryByRole("button", { name: /Requeue notification 317/ })).not.toBeInTheDocument();
     expect(apiMock.requeueNotification).not.toHaveBeenCalled();
   });
+  it("removes the personal shortcut at its deadline even before the next server refresh", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-16T01:02:00Z"));
+      const shortcut = render(
+        <NextExpiryReply
+          notification={{
+            id: "320",
+            tenant_id: "tenant",
+            destination: "notification.expiry_owner",
+            status: "sent",
+            attempts: 1,
+            created_at: "2026-12-16T01:00:00Z",
+            delivered_at: "2026-12-16T01:01:00Z",
+            response: { state: "waiting", due_at: "2026-12-16T01:03:00Z", assigned_to_you: true, responder: "Alex" },
+          }}
+          onReview={vi.fn()}
+        />,
+      );
+      act(() => {
+        vi.advanceTimersByTime(59999);
+      });
+      expect(screen.getByRole("button", { name: "Review my request" })).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.queryByRole("button", { name: "Review my request" })).not.toBeInTheDocument();
+      shortcut.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("withdraws a waiting responder’s actions at the deadline without a refresh", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
@@ -785,6 +818,71 @@ describe("Global Alert Center", () => {
     );
   });
 
+  it("offers the signed-in responder the earliest personal request across inbox pages without accepting it", async () => {
+    const user = userEvent.setup();
+    const notice = {
+      id: "349",
+      tenant_id: "t1",
+      certificate_id: "precise",
+      subject: "orders.example.test",
+      destination: "notification.expiry_owner",
+      status: "read",
+      attempts: 1,
+      created_at: "2026-12-16T01:00:00Z",
+      delivered_at: "2026-12-16T01:01:00Z",
+      response: { due_at: "2099-01-01T00:00:00Z", assigned_to_you: true, state: "waiting", responder: "Alex" },
+    };
+    const failure = {
+      id: "351",
+      tenant_id: "t1",
+      destination: "notification.test",
+      status: "dead",
+      attempts: 10,
+      subject: "Earlier test",
+      created_at: "2026-12-16T01:02:00Z",
+    };
+    apiMock.notifications.mockImplementation(async (params) => ({
+      items: params?.cursor ? [] : [failure],
+      next_cursor: params?.cursor ? "" : "older",
+      next_reply: notice,
+    }));
+    apiMock.notification.mockResolvedValue(notice);
+    renderNotifications();
+    const callout = await screen.findByRole("region", { name: "Your next reply" });
+    expect(within(callout).getByText("orders.example.test")).toBeInTheDocument();
+    expect(within(callout).getByText(/Reply deadline/)).toBeInTheDocument();
+    const failed = screen.getByRole("tab", { name: "Delivery failures (1)" });
+    expect(callout.compareDocumentPosition(failed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Older alerts" }));
+    await waitFor(() => expect(screen.queryByText("Earlier test")).not.toBeInTheDocument());
+    expect(screen.getByText("Alerts on this page: 0. Counts and filters apply to this page.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review my request" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Notification 349" }));
+    expect(await dialog.findByRole("button", { name: "Accept responsibility" })).toBeInTheDocument();
+    expect(apiMock.acceptExpiryNotice).not.toHaveBeenCalled();
+    expect(apiMock.markNotificationRead).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["accepted", true, "2099-01-01T00:00:00Z"],
+    ["waiting", false, "2099-01-01T00:00:00Z"],
+    ["waiting", true, "2001-01-01T00:00:00Z"],
+  ])("does not offer a retired or unavailable request (%s, %s, %s)", async (state, assigned_to_you, due_at) => {
+    apiMock.notifications.mockResolvedValue({
+      items: [],
+      next_reply: {
+        id: "91",
+        tenant_id: "t1",
+        destination: "notification.expiry_owner",
+        delivered_at: "2000-01-01T00:00:00Z",
+        response: { state, assigned_to_you, due_at },
+      },
+    });
+    renderNotifications();
+    await screen.findByText("Alerts on this page: 0. Counts and filters apply to this page.");
+    expect(screen.queryByRole("region", { name: "Your next reply" })).not.toBeInTheDocument();
+  });
+
   it("starts with newest alerts and navigates older pages without hiding the page scope", async () => {
     const alert = {
       id: "329",
@@ -804,12 +902,12 @@ describe("Global Alert Center", () => {
     const user = userEvent.setup();
     renderNotifications();
     expect(await screen.findByText("latest.example.test")).toBeInTheDocument();
-    expect(apiMock.notifications).toHaveBeenCalledWith({ limit: 100, cursor: undefined, order: "desc" });
+    expect(apiMock.notifications).toHaveBeenCalledWith({ limit: 100, cursor: undefined, order: "desc", includeNextReply: true });
     expect(screen.getByText("Alerts on this page: 1. Counts and filters apply to this page.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Older alerts" }));
     expect(await screen.findByText("oldest.example.test")).toBeInTheDocument();
     expect(screen.queryByText("latest.example.test")).not.toBeInTheDocument();
-    expect(apiMock.notifications).toHaveBeenCalledWith({ limit: 100, cursor: "older-cursor", order: "desc" });
+    expect(apiMock.notifications).toHaveBeenCalledWith({ limit: 100, cursor: "older-cursor", order: "desc", includeNextReply: true });
     expect(screen.getByRole("button", { name: "Older alerts" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Latest alerts" }));
     expect(await screen.findByText("latest.example.test")).toBeInTheDocument();

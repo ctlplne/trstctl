@@ -26130,6 +26130,15 @@ export const messages = {
     defaultMessage: "Direct email to one person",
     description: "The mail relay accepted a message addressed to an individual.",
   },
+  "notifications.response.nextTitle": {
+    defaultMessage: "Your next reply",
+    description: "Heading for the signed-in responder's first pending certificate alert.",
+  },
+  "notifications.response.nextExplain": {
+    defaultMessage: "This is your earliest reply deadline across all pages. Review the alert before accepting or handing it off.",
+    description: "The personal expiry request is independent of the visible page.",
+  },
+  "notifications.response.nextReview": { defaultMessage: "Review my request", description: "Open the exact alert without accepting the assignment." },
   "notifications.response.title": {
     defaultMessage: "Responder",
     description: "Personal certificate expiry response in the alert center.",

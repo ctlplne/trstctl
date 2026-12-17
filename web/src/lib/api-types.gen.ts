@@ -8704,6 +8704,7 @@ export interface NotificationDigestPreview {
 export interface NotificationList {
   items: Notification[];
   next_cursor?: string;
+  next_reply?: Notification;
 }
 
 export interface NotificationRoutingPolicy {

@@ -43570,6 +43570,9 @@
           },
           "next_cursor": {
             "type": "string"
+          },
+          "next_reply": {
+            "$ref": "#/components/schemas/Notification"
           }
         },
         "required": [
@@ -106469,6 +106472,14 @@
             "name": "status",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Include the signed-in responder's earliest delivered, unanswered expiry request with time remaining. Independent of page, order and status. Requires notification write access. Omitted by default.",
+            "in": "query",
+            "name": "include_next_reply",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

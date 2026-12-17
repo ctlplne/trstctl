@@ -12036,6 +12036,7 @@ NotificationList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'next_reply': dict[str, Any],
     },
     total=False,
 )

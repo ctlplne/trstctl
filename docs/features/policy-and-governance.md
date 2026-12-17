@@ -498,6 +498,19 @@ see **Personal expiry notice held**, confirm that the certificate is still
 active and call the current responder. A retry cannot redirect an old notice to
 a new contact.
 
+In **Alerts and delivery**, **Your next reply** shows your earliest delivered
+certificate request that still needs an answer. It looks across inbox pages.
+Select **Review my request** to inspect it. Opening the request does not accept
+it. Check the actual service before treating an accepted request as resolved.
+
+For automation, request `GET /api/v1/notifications?include_next_reply=true`.
+The optional `next_reply` is separate from `items` and `next_cursor`. Paging,
+sorting and delivery filters only apply to the list. The server uses the
+signed-in subject, tenant and notification permissions. Only a responder with
+read and write access can receive their own pending request. A missed deadline,
+ownership transfer or recorded decision removes the old request from that
+position. It remains in the delivery history.
+
 If the team warning says **No eligible personal contact**, open its details
 and select **Review or assign a certificate owner**. This link requires
 `owners:read` and `owners:write`. It opens **Ownership** with the exact

@@ -7,16 +7,11 @@ import { api } from "@/lib/api";
 
 type Props = { notification: Notification; onFollow: (id: string) => Promise<void> };
 
-export function ExpiryResponsePanel({ notification, onFollow }: Props) {
-  const { t, formatDateTime } = useTranslation();
-  const query = useQueryClient();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState(false);
+function useReplyWindow(notification: Notification) {
   const r = notification.response;
   const [now, setNow] = useState(Date.now);
   const deadline = r?.state === "waiting" ? Date.parse(r.due_at) : NaN;
-  // An open dialog can cross its reply deadline without any server update.
+  // An open tab can cross its reply deadline without any server update.
   // Refresh only the controls. The server still decides who can accept.
   useEffect(() => {
     if (!Number.isFinite(deadline) || deadline <= now) return;
@@ -28,10 +23,42 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
       window.removeEventListener("focus", refresh);
     };
   }, [deadline, now]);
+  return deadline > now;
+}
+
+export function NextExpiryReply({ notification, onReview }: { notification: Notification; onReview: (notice: Notification) => void }) {
+  const { t, formatDateTime } = useTranslation();
+  const inTime = useReplyWindow(notification);
+  if (!inTime || !notification.response?.assigned_to_you || !notification.delivered_at || notification.destination !== "notification.expiry_owner") return null;
+  return (
+    <section aria-labelledby="next-expiry-reply-heading" className="ui-panel flex flex-wrap items-center justify-between gap-4 p-comfortable">
+      <div className="grid min-w-0 gap-1">
+        <h2 id="next-expiry-reply-heading" className="text-title font-semibold">
+          {t("notifications.response.nextTitle")}
+        </h2>
+        <p className="wrap-anywhere font-medium">{notification.subject || notification.certificate_id || notification.id}</p>
+        <p className="text-sm font-medium">{t("notifications.response.deadline", { time: formatDateTime(notification.response.due_at) })}</p>
+        <p className="max-w-3xl text-sm text-muted-foreground">{t("notifications.response.nextExplain")}</p>
+      </div>
+      <Button type="button" onClick={() => onReview(notification)}>
+        {t("notifications.response.nextReview")}
+      </Button>
+    </section>
+  );
+}
+
+export function ExpiryResponsePanel({ notification, onFollow }: Props) {
+  const { t, formatDateTime } = useTranslation();
+  const query = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const r = notification.response;
+  const inTime = useReplyWindow(notification);
   if (!r) return null;
   const key = ["alert-center", "detail", notification.id];
   const waiting = r.state === "waiting";
-  const available = r.assigned_to_you && !!notification.delivered_at && (deadline > now || r.state === "accepted");
+  const available = r.assigned_to_you && !!notification.delivered_at && (inTime || r.state === "accepted");
   async function act(action: "accept" | "handoff" | "follow") {
     if (busy) return;
     setBusy(true);

@@ -38,7 +38,7 @@ import {
   ViewIntroduction,
   type AlertCenterView,
 } from "@/pages/notifications/AlertCenterTabs";
-import { ExpiryResponsePanel } from "@/pages/notifications/ExpiryResponsePanel";
+import { ExpiryResponsePanel, NextExpiryReply } from "@/pages/notifications/ExpiryResponsePanel";
 import { DeliveryReceipts } from "@/pages/notifications/DeliveryReceipts";
 
 type NotificationStatus = Notification["status"];
@@ -159,7 +159,7 @@ export function Notifications() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [notificationCursor, setNotificationCursor] = useState("");
   const [notificationPrevious, setNotificationPrevious] = useState<string[]>([]);
-  const notificationPageQueryKey = [...notificationQueryKey, { cursor: notificationCursor, order: "desc" }] as const;
+  const notificationPageQueryKey = [...notificationQueryKey, { cursor: notificationCursor, order: "desc", includeNextReply: canWrite }] as const;
   const [selectedDetail, setDetail] = useState<Notification | null>(null);
   const [channelDialogOpen, setChannelDialogOpen] = useState(false);
   const channelDialogHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -167,7 +167,7 @@ export function Notifications() {
 
   const notificationQuery = useApiQuery(
     notificationPageQueryKey,
-    () => api.notifications({ limit: 100, cursor: notificationCursor || undefined, order: "desc" }),
+    () => api.notifications({ limit: 100, cursor: notificationCursor || undefined, order: "desc", includeNextReply: canWrite }),
     { live: { intervalMs: 30_000 } },
   );
   const channelQuery = useApiQuery(channelQueryKey, () => api.notificationChannels(), { live: { intervalMs: 60_000 } });
@@ -487,6 +487,10 @@ export function Notifications() {
           </Button>
         }
       />
+
+      {canWrite && !notificationQuery.error && notificationQuery.data?.next_reply ? (
+        <NextExpiryReply key={notificationQuery.data.next_reply.id} notification={notificationQuery.data.next_reply} onReview={openDetails} />
+      ) : null}
 
       <section aria-labelledby="delivery-summary-heading" className="ui-panel grid gap-4 p-comfortable">
         <div className="grid gap-1">

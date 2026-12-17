@@ -1052,6 +1052,11 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "notification inbox is not configured"))
 		return
 	}
+	include := r.URL.Query()["include_next_reply"]
+	if len(include) > 1 || (len(include) == 1 && include[0] != "true" && include[0] != "false") {
+		a.writeError(w, errStatus(http.StatusBadRequest, "include_next_reply must be true or false and supplied once"))
+		return
+	}
 	limit, after, status, err := notificationPageParams(r, tenantID)
 	if err != nil {
 		a.writeError(w, err)
@@ -1070,7 +1075,19 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 	if len(rows) == limit {
 		next = encodeNotificationCursor(tenantID, rows[len(rows)-1].ID)
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+	var page struct {
+		listResponse
+		NextReply *notificationResponse `json:"next_reply,omitempty"`
+	}
+	page.listResponse = listResponse{Items: items, NextCursor: next}
+	if len(include) == 1 && include[0] == "true" {
+		page.NextReply, err = a.nextExpiryReply(r.Context(), tenantID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
+	a.writeJSON(w, http.StatusOK, page)
 }
 
 func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
