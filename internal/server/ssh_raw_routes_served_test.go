@@ -124,6 +124,16 @@ func tenantEvents(t *testing.T, log *events.Log, eventType string) []events.Even
 	return out
 }
 
+// Compare the unsigned OpenSSH field only after checking the expected Unix
+// seconds are representable. Do not narrow untrusted wire bytes to int64.
+func krlGeneratedAtMatches(list []byte, want time.Time) bool {
+	seconds := want.Unix()
+	if seconds <= 0 || len(list) < 28 {
+		return false
+	}
+	return binary.BigEndian.Uint64(list[20:28]) == uint64(seconds)
+}
+
 func TestSSHKRLTimestampConcurrentActivationAndReplay(t *testing.T) {
 	ctx := t.Context()
 	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
@@ -196,7 +206,7 @@ func TestServedSSHKRLTimestampUpgradeRetainsTheInstalledDenials(t *testing.T) {
 		t.Fatalf("republished version = %d, want 2: %v", version, err)
 	}
 	markers := tenantEvents(t, h.log, "ssh.krl.timestamps.enabled")
-	if len(markers) != 1 || int64(binary.BigEndian.Uint64(upgraded[20:28])) != markers[0].Time.Unix() {
+	if len(markers) != 1 || !krlGeneratedAtMatches(upgraded, markers[0].Time) {
 		t.Fatal("the upgrade must carry the single durable publication time")
 	}
 	if _, err := sshkrl.Apply(t.Context(), host, upgraded, crypto.SHA256Hex(upgraded)); err != nil {
@@ -230,7 +240,7 @@ func TestServedRawSSHRevokeSurvivesRestart(t *testing.T) {
 	}
 	revoked := tenantEvents(t, h.log, eventSSHCertRevoked)
 	beforeRestart := sshKRL(t, h.ts)
-	if len(revoked) != 1 || len(beforeRestart) < 28 || int64(binary.BigEndian.Uint64(beforeRestart[20:28])) != revoked[0].Time.Unix() {
+	if len(revoked) != 1 || !krlGeneratedAtMatches(beforeRestart, revoked[0].Time) {
 		t.Fatal("KRL generation time must match the immutable revocation time")
 	}
 	restarted := buildServedSSHReplica(t, h)
