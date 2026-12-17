@@ -69,14 +69,13 @@ func TestServedApplicationReviewPlanCarriesTheTransitionPreviewA244L2(t *testing
 	if err := h.store.UpsertAgent(ctx, store.Agent{ID: hostAgent, TenantID: tenant, Name: "a244l2-host", Status: "active", Roles: []string{"host"}}); err != nil {
 		t.Fatal(err)
 	}
-	profile := func(suffix, key string) {
-		t.Helper()
-		create("/api/v1/profiles", key, map[string]any{"name": "a244l2-names", "spec": map[string]any{
+	profile := func(suffix string) map[string]any {
+		return map[string]any{"name": "a244l2-names", "spec": map[string]any{
 			"max_validity": "720h", "allowed_protocols": []string{"api"},
 			"allowed_dns_suffixes": []string{suffix}, "allowed_key_algorithms": []string{"ECDSA"},
-		}})
+		}}
 	}
-	profile("permitted.example.test", "a244l2-profile-v1")
+	create("/api/v1/profiles", "a244l2-profile-v1", profile("permitted.example.test"))
 	owner := create("/api/v1/owners", "a244l2-owner", map[string]any{"kind": "workload", "name": "a244l2-orders"})
 	target := create("/api/v1/connectors/targets", "a244l2-target", map[string]any{
 		"name": "a244l2 orders", "connector": "nginx", "enabled": true,
@@ -168,9 +167,17 @@ func TestServedApplicationReviewPlanCarriesTheTransitionPreviewA244L2(t *testing
 		t.Fatalf("the refused issue had effects: events %d→%d, status %s", seq0, seq, status)
 	}
 
-	// The profile's next version permits the name: the issuance would go
-	// ahead.
-	profile("orders.test", "a244l2-profile-v2")
+	// Editing an active rule requires a second person. Until that review
+	// the proposed rule must have no effect on the application plan.
+	code, proposed := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", tok, "a244l2-profile-v2", profile("orders.test"))
+	if code != http.StatusAccepted {
+		t.Fatalf("edit must await approval: %d %s", code, proposed)
+	}
+	if pending := plan("the edit still awaits approval")["issue"].Preview; pending.Ready || len(pending.Refusals) == 0 {
+		t.Fatal("an unapproved profile revision changed issuance readiness")
+	}
+	reviewer := seedScopedTokenSubject(t, h.store, tenant, "a244l2-reviewer", "profiles:read", "profiles:write")
+	approveServedProfileChange(t, h, reviewer, proposed)
 	on := plan("the name permitted")
 	issue = on["issue"].Preview
 	policy, readback, warnings := strings.Join(issue.Policy, " "), strings.Join(issue.Readback, " "), strings.Join(issue.Warnings, " ")
