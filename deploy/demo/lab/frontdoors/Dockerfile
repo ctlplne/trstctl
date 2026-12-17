@@ -6,12 +6,18 @@ ARG APACHE_IMAGE=httpd:2.4-alpine3.24@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c
 FROM ${TRSTCTL_IMAGE} AS trstctl
 FROM ${APACHE_IMAGE}
 
-# Alpine 3.24 supplies PostgreSQL 16. The first five pins update libraries and
-# utilities already in the Apache image to the patched Alpine revisions.
-RUN apk add --no-cache \
-    busybox=1.37.0-r32 \
-    busybox-binsh=1.37.0-r32 \
-    ssl_client=1.37.0-r32 \
+# Alpine 3.24 publishes each architecture separately. Its x86_64 index has
+# replaced r32 with r34 while aarch64 still publishes r32. All three packages
+# come from the same BusyBox build and must have exactly the same revision.
+RUN set -eu; \
+    case "$(apk --print-arch)" in \
+      x86_64) busybox_ver=1.37.0-r34 ;; \
+      *) busybox_ver=1.37.0-r32 ;; \
+    esac; \
+    apk add --no-cache \
+    busybox="$busybox_ver" \
+    busybox-binsh="$busybox_ver" \
+    ssl_client="$busybox_ver" \
     libexpat=2.11.0-r0 \
     libxml2=2.13.9-r5 \
     nginx=1.30.9-r0 \
