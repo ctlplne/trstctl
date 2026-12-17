@@ -36,6 +36,11 @@ rule and compare its name, settings and ID. In standard mode a different
 reviewer must approve it. An existing active version remains in force until
 the change is approved. Reopen the rule version to check its approval setting.
 
+If two people save the same new rule name, only one first version can become
+active. Further saves wait for review against that version. When someone
+approves one of two pending first versions, the other becomes **superseded**.
+Review the active rule and submit a fresh change if you still need it.
+
 When switching between Expert JSON and the guided form, the editor preserves
 the approval setting. If the other JSON fields differ from the guided form,
 finish in Expert JSON to preserve the entire change.

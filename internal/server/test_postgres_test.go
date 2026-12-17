@@ -297,6 +297,25 @@ func newServerTestStore(t *testing.T, options ...store.OpenOption) *store.Store 
 	return st
 }
 
+func TestServerTestResetClearsProfileEditApprovals(t *testing.T) {
+	st := newServerTestStore(t)
+	now := time.Now().UTC()
+	err := st.WithTenant(t.Context(), servedTestTenant, func(tx pgx.Tx) error {
+		return st.ApplyProfileEditApprovalRequestedTx(t.Context(), tx, store.ProfileEditApproval{
+			TenantID: servedTestTenant, ID: uuid.NewString(), Name: "fixture", Requester: "fixture-writer",
+			RequiredApprovals: 1, ExpectedActiveVersion: 1, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resetServerTestStore(t, st)
+	rows, err := st.ListProfileEditApprovals(t.Context(), servedTestTenant)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("profile approval rows after fixture reset = %d, error %v", len(rows), err)
+	}
+}
+
 func TestServerTestResetClearsPAMSessionApprovalLinks(t *testing.T) {
 	st := newServerTestStore(t)
 	ctx := context.Background()
@@ -459,7 +478,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          migration_runs, ca_authorities, ca_key_ceremonies, ca_ceremony_approvals, ca_ceremony_cancel_commands, ca_ceremony_effect_commands,
 		          certificate_revocation_authority_commands, certificate_revocation_authority_fences,
 		          ca_issued_certs, ca_crls, ca_crl_parts, ca_ocsp_responders, ssh_keys, ct_watched_domains, ct_log_checkpoints,
-		          crypto_assets, credentials, audit_checkpoints, certificate_profiles,
+		          crypto_assets, credentials, audit_checkpoints, certificate_profiles, profile_edit_approvals,
 		          secret_sync_workload_identity_sources, workload_attester_trust_sources, workload_attester_trust_commands, workload_attester_trust_receipts,
 		          discovery_segments, discovery_sources, discovery_schedules, discovery_runs, discovery_findings,
 		          revocation_endpoint_health, tenant_control_plane_keygen, tenant_acme_caa_policy, tenant_single_operator, install_state, setup_secrets, local_credentials, local_signin_attempts, tenant_provider_permissions,

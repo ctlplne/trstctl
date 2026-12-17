@@ -46,7 +46,10 @@ func TestServedACMEWildcardProfile(t *testing.T) {
 			spec["allow_wildcards"] = true
 		}
 		code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin, "profile-"+name+"-"+version, map[string]any{"name": name, "spec": spec})
-		if (version == "2" || version == "3") && code == http.StatusAccepted {
+		if version != "1" {
+			if code != http.StatusAccepted {
+				t.Fatalf("edit %s version %s must wait for review: HTTP %d: %s", name, version, code, body)
+			}
 			approveServedProfileChange(t, h, reviewer, body)
 		} else if code != http.StatusCreated {
 			t.Fatalf("save %s version %s: HTTP %d: %s", name, version, code, body)

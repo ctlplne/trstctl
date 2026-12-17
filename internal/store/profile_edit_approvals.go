@@ -40,22 +40,27 @@ type ProfileEditApproval struct {
 	RestoredFromVersion   int
 	RestoreReason         string
 	ExpectedActiveVersion int
-	CreatedAt             time.Time
-	ExpiresAt             time.Time
-	UpdatedAt             time.Time
+	// ActiveVersion is read in the same snapshot as the proposal. Zero
+	// means no rule of this name is active in this tenant.
+	ActiveVersion int
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ErrProfileEditApprovalNotFound is returned for an unknown parked request.
 var ErrProfileEditApprovalNotFound = errors.New("store: profile edit approval request not found")
 
 const profileEditApprovalColumns = `tenant_id::text, id::text, name, spec, requester, required_approvals, approvals, state, profile_id,
-	restored_from_version, restore_reason, expected_active_version, created_at, expires_at, updated_at`
+	restored_from_version, restore_reason, expected_active_version, created_at, expires_at, updated_at,
+	COALESCE((SELECT p.version FROM certificate_profiles p
+	          WHERE p.tenant_id = $1 AND p.name = profile_edit_approvals.name AND p.active), 0)`
 
 func scanProfileEditApproval(row pgx.Row) (ProfileEditApproval, error) {
 	var r ProfileEditApproval
 	var approvals []byte
 	if err := row.Scan(&r.TenantID, &r.ID, &r.Name, &r.Spec, &r.Requester, &r.RequiredApprovals, &approvals, &r.State, &r.ProfileID,
-		&r.RestoredFromVersion, &r.RestoreReason, &r.ExpectedActiveVersion, &r.CreatedAt, &r.ExpiresAt, &r.UpdatedAt); err != nil {
+		&r.RestoredFromVersion, &r.RestoreReason, &r.ExpectedActiveVersion, &r.CreatedAt, &r.ExpiresAt, &r.UpdatedAt, &r.ActiveVersion); err != nil {
 		return ProfileEditApproval{}, err
 	}
 	if len(approvals) > 0 {

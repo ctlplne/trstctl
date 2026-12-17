@@ -29,7 +29,10 @@ func TestServedProfileRSAFloorBelowDefaultRaisesAFinding(t *testing.T) {
 		version++
 		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", token, "legacy-rsa-"+strconv.Itoa(version),
 			map[string]any{"name": "legacy-rsa", "spec": spec})
-		if version > 1 && status == http.StatusAccepted {
+		if version > 1 {
+			if status != http.StatusAccepted {
+				t.Fatalf("edit profile version %d must wait for review: %d: %s", version, status, body)
+			}
 			approveServedProfileChange(t, h, reviewer, body)
 		} else if status != http.StatusCreated {
 			t.Fatalf("create profile version %d = %d: %s", version, status, body)
