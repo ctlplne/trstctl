@@ -121,6 +121,7 @@ func newStore(t *testing.T) *store.Store {
 		          projection_tenant_quarantines, projection_applied_event_receipts,
 		          tenants, idempotency_keys, outbox, agent_job_attempt_bindings, agent_job_operator_releases,
 		          owners, issuers, identities, identity_transitions, deployment_targets, certificates, certificate_metadata_watermarks, certificate_metadata_receipts,
+		          certificate_profiles, profile_edit_approvals,
 		          discovery_sources, kmip_clients,
 		          connector_delivery_receipts, lifecycle_rotation_runs
 		 RESTART IDENTITY CASCADE`); err != nil {
