@@ -1,0 +1,1 @@
+import{g as s,n as r}from"./schemas-CXmNr__G.js";function t(t){return s(r,t)}export{t};

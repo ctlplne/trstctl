@@ -567,6 +567,7 @@ public final class OpenApiSchemas {
       "EventProtectionRequest",
       "EventProtectionStatus",
       "EvidenceReport",
+      "ExpiryResolutionRequest",
       "ExpiryResponse",
       "ExternalCA",
       "ExternalCAHeldIssue",

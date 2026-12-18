@@ -8375,6 +8375,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve your accepted warning after every reviewed server confirms the replacement */
+        post: operations["resolveExpiryNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/observations": {
         parameters: {
             query?: never;
@@ -21307,7 +21324,17 @@ export interface components {
             /** Format: date-time */
             window_through: string;
         };
+        ExpiryResolutionRequest: {
+            expected_fingerprint: string;
+            identity_id: string;
+            /** @description For a reopened incident, supply its most recent recovery version. */
+            previous_version?: string;
+            review_id: string;
+            successor_id: string;
+        };
         ExpiryResponse: {
+            /** Format: date-time */
+            accepted_at?: string;
             actor?: string;
             assigned_to_you?: boolean;
             /** Format: date-time */
@@ -21315,6 +21342,17 @@ export interface components {
             /** Format: date-time */
             due_at: string;
             next_id?: string;
+            recovery?: {
+                evidence_sha256: string;
+                /** Format: date-time */
+                reopened_at?: string;
+                /** Format: date-time */
+                resolved_at: string;
+                servers: number;
+                /** @enum {string} */
+                state: "resolved" | "reopened";
+                version: string;
+            };
             responder?: string;
             /** @enum {string} */
             state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
@@ -56799,6 +56837,54 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notification"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resolveExpiryNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description notification outbox id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpiryResolutionRequest"];
+            };
+        };
         responses: {
             /** @description success */
             200: {

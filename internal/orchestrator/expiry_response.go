@@ -164,6 +164,12 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 		} else if row.ExpiryDue.After(now) && !row.ExpiryTransferred {
 			return nil
 		}
+		if row.ExpiryRecovery != nil && row.ExpiryRecovery.State == "resolved" {
+			if automatic {
+				return nil
+			}
+			return ErrExpiryState
+		}
 		afterAccept := row.Decision == "accepted" && (handoff || automatic)
 		if !automatic && row.ExpiryDue == nil && !afterAccept {
 			return ErrExpiryState

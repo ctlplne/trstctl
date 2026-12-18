@@ -371,7 +371,13 @@ func (d *Dispatcher) DispatchMessage(ctx context.Context, message DeliveryMessag
 		return Settled(fmt.Errorf("notify: alert tenant does not match outbox tenant"))
 	}
 	if message.Destination == DestinationExpiryOwner {
-		if err := d.expiryOwners.resolve(ctx, &alert, time.Now().UTC()); err != nil {
+		var err error
+		if version, followup := strings.CutPrefix(message.IdempotencyKey, ExpiryReopeningPrefix); followup {
+			err = d.expiryOwners.resolveReopening(ctx, &alert, version, time.Now().UTC())
+		} else {
+			err = d.expiryOwners.resolve(ctx, &alert, time.Now().UTC())
+		}
+		if err != nil {
 			return Settled(err)
 		}
 	} else if alert.Kind == KindCertificateExpiry && alert.Recipient != nil {

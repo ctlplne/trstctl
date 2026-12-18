@@ -7,11 +7,15 @@ import { ExpiryResponsePanel } from "@/pages/notifications/ExpiryResponsePanel";
 import { AppQueryProvider } from "@/lib/query";
 import type { Notification } from "@/lib/api";
 
-const { getCertificate, identityApplication } = vi.hoisted(() => ({ getCertificate: vi.fn(), identityApplication: vi.fn() }));
+const { getCertificate, identityApplication, resolveExpiryNotice } = vi.hoisted(() => ({
+  getCertificate: vi.fn(),
+  identityApplication: vi.fn(),
+  resolveExpiryNotice: vi.fn(),
+}));
 vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "t", subject: "QA", permissions: ["*"] } }) }));
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
-  return { ...actual, api: { ...actual.api, getCertificate, identityApplication } };
+  return { ...actual, api: { ...actual.api, getCertificate, identityApplication, resolveExpiryNotice } };
 });
 
 const now = Date.now();
@@ -294,6 +298,58 @@ describe("Evidence after accepting an expiry alert", () => {
       expect(await screen.findByRole("link", { name: "Review server evidence" })).toBeInTheDocument();
       expect(screen.queryByText(/Replacement observed on all/)).not.toBeInTheDocument();
       expect(screen.getByText(/Recovery unverified/)).toBeInTheDocument();
+    },
+  );
+  const assigned = { ...notice, response: { ...notice.response!, assigned_to_you: true, accepted_at: stamp(-120000) } };
+  const recovery = { state: "resolved" as const, version: "saved", evidence_sha256: "c".repeat(64), servers: 3, resolved_at: stamp(-1000) };
+  const writable = [...access, "notifications:write"];
+  it("allows the assigned responder to bind a decision to the reviewed replacement", async () => {
+    resolveExpiryNotice.mockResolvedValue({ ...assigned, response: { ...assigned.response, recovery } });
+    await setup(writable, assigned)();
+    const button = await screen.findByRole("button", { name: "Resolve expiry warning" });
+    await userEvent.click(button);
+    expect(resolveExpiryNotice).toHaveBeenCalledWith("197", { identity_id: "app", successor_id: "next", expected_fingerprint: fresh, review_id: "revision" });
+    expect(await screen.findByText(/Resolution recorded/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+  });
+  it("pins a new resolution to the reopened decision and discards a stale review", async () => {
+    resolveExpiryNotice.mockRejectedValue(new Error("Newer server readings disagree"));
+    await setup(writable, {
+      ...assigned,
+      response: { ...assigned.response, recovery: { ...recovery, state: "reopened", version: "reopened", reopened_at: stamp(-500) } },
+    })();
+    expect(screen.getByText(/Reopened on/)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Resolve expiry warning" }));
+    expect(resolveExpiryNotice).toHaveBeenCalledWith("197", expect.objectContaining({ previous_version: "reopened" }));
+    expect(await screen.findByText(/Newer server readings disagree/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+  });
+  it("distinguishes a historical resolution from the original acceptance", async () => {
+    await setup(writable, { ...assigned, response: { ...assigned.response, recovery } })();
+    expect(await screen.findByText(/Resolved on/)).toBeInTheDocument();
+    expect(screen.getByText(recovery.evidence_sha256)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Verify the live certificate before/)).not.toBeInTheDocument();
+  });
+  it.each(["different responder", "no write permission", "partial", "rollback", "unbound successor", "old receipt", "missing review"])(
+    "keeps resolution unavailable for %s",
+    async (reason) => {
+      const view = reason === "rollback" ? restoring() : reading();
+      const check = view.backend_verification;
+      if (reason === "partial") {
+        check.backends[1]!.state = "missing";
+        check.state = "open";
+        check.verified = 2;
+      }
+      if (reason === "old receipt") check.backends[1]!.checked_at = stamp(-130000);
+      if (reason === "missing review") check.review_id = "";
+      if (reason === "unbound successor")
+        getCertificate.mockImplementation(async (id: string) => (id === "old" ? expiredSoon : { ...successor, identity_ids: ["app", "other"] }));
+      identityApplication.mockResolvedValue(view);
+      await setup(reason === "no write permission" ? access : writable, reason === "different responder" ? notice : assigned)();
+      await screen.findByRole("link", { name: /original certificate/i });
+      expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+      expect(resolveExpiryNotice).not.toHaveBeenCalled();
     },
   );
 });

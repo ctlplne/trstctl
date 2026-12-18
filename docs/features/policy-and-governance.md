@@ -577,6 +577,40 @@ certificate. For example, if one of three servers returned to that certificate,
 check the other two before relying on rollback. Even a complete rollback
 leaves the original expiry risk open. Plan a new replacement.
 
+When the new certificate is visible on every reviewed server, the person
+who accepted the warning can select **Resolve expiry warning**. Check that
+the receipt shows the expected server count. Expand **Evidence SHA-256**
+to compare the digest with the signed response history. The receipt describes
+what was observed at that time. The original acceptance stays in the history.
+
+For this action the signed-in responder needs notification read and write
+access plus certificate, identity and connector read access. The server
+rechecks the original assignment, attestation, recipient and application
+evidence. The direct successor must be active, extend validity and belong
+to the same single identity. Each reviewed destination needs an independent
+relay reading after acceptance and deployment, less than two hours old.
+Rollback, a pending revocation or a conflicting host observation prevents
+resolution. If the review changes while you are working, refresh the
+warning and compare the new readings before trying again.
+
+The expiry scheduler reviews up to 100 resolved warnings per tenant per
+pass, including those whose original certificate has been superseded.
+Lost or stale proof reopens the warning. The team receives a new alert
+through its configured channels. A separate email goes to the original
+responder only if the assignment and recipient still match at dispatch.
+A delayed retry cannot direct the email to a different person. A reopened
+warning requires a fresh check and another explicit resolution.
+
+Automation can call `POST /api/v1/notifications/{id}/resolve` or
+`trstctl-cli notifications resolve <id> -f selection.json`. Use an `Idempotency-Key` for each
+decision and reuse it only to retry that same decision. Supply
+`identity_id`, `successor_id`, `review_id` and `expected_fingerprint`
+from the reviewed replacement. After reopening, also send
+`response.recovery.version` as `previous_version`. Expect HTTP 403
+for missing access and HTTP 409 if the selection or evidence is no
+longer valid. Read `response.recovery.state` on the original notice
+to distinguish a historical resolution from a reopened warning.
+
 With audit read access, choose **View response history** on a personal
 expiry receipt. The link opens **Change history** filtered by the exact
 certificate ID and response event type. Check the dates, people and automated

@@ -375,6 +375,14 @@ export const apiWorkflowCoverage = [
     rationale: "An assigned responder can accept the warning independently of reading the message.",
   },
   {
+    path: "/api/v1/notifications/{id}/resolve",
+    route: "/notifications",
+    owner: "SURFACE/notifications",
+    kind: "console-flow",
+    workflow: "Resolve a certificate expiry warning",
+    rationale: "The responder confirms a reviewed replacement after checking fresh observations from each server.",
+  },
+  {
     path: "/api/v1/notifications/{id}/handoff",
     route: "/notifications",
     owner: "SURFACE/notifications",

@@ -616,6 +616,10 @@ function readableEventType(type: string): string {
 function expiryDecisionLabel(event: AuditEvent, fields: AuditPresentation): MessageKey | undefined {
   if (event.type !== "notification.expiry.response" || fields.detailsOmitted || fields.state === "erased" || fields.state === "unavailable") return;
   switch (fields.data?.state) {
+    case "resolved":
+      return "audit.expiry.resolved";
+    case "reopened":
+      return "audit.expiry.reopened";
     case "accepted":
       return "audit.expiry.accepted";
     case "handed_off":
@@ -846,7 +850,12 @@ function presentationActorLabel(event: AuditEvent, fields: AuditPresentation, t:
   const actor = fields.actor;
   if (!actor || !Object.keys(actor).length) {
     const decision = expiryDecisionLabel(event, fields);
-    if (decision === "audit.expiry.escalated" || decision === "audit.expiry.exhausted" || decision === "audit.expiry.changed")
+    if (
+      decision === "audit.expiry.escalated" ||
+      decision === "audit.expiry.exhausted" ||
+      decision === "audit.expiry.reopened" ||
+      decision === "audit.expiry.changed"
+    )
       return t("audit.expiry.automatic");
     return t("audit.event.noActor");
   }

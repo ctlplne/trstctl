@@ -6732,6 +6732,7 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: markNotificationRead",
             "OpenAPI operationId: acceptExpiryNotice",
             "OpenAPI operationId: handOffExpiryNotice",
+            "OpenAPI operationId: resolveExpiryNotice",
             "OpenAPI operationId: requeueNotification",
             "OpenAPI operationId: previewNotificationRouting",
             "CLI command: notifications channels",
@@ -6751,6 +6752,7 @@ export const canonicalCapabilities = [
             "CLI command: notifications read",
             "CLI command: notifications accept",
             "CLI command: notifications handoff",
+            "CLI command: notifications resolve",
             "CLI command: notifications requeue",
             "CLI command: notifications routing-preview"
           ]

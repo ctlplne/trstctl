@@ -62,7 +62,8 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
   if (!r) return null;
   const key = ["alert-center", "detail", notification.id];
   const waiting = r.state === "waiting";
-  const available = canWrite && r.assigned_to_you && !!notification.delivered_at && (inTime || r.state === "accepted");
+  const recovery = r.recovery;
+  const available = recovery?.state !== "resolved" && canWrite && r.assigned_to_you && !!notification.delivered_at && (inTime || r.state === "accepted");
   async function act(action: "accept" | "handoff" | "follow") {
     if (busy || (action !== "follow" && !available)) return;
     setBusy(true);
@@ -101,7 +102,20 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
       {waiting ? <p>{t("notifications.response.silence")}</p> : null}
       {r.state === "accepted" ? (
         <>
-          <p>{t("notifications.response.open")}</p>
+          {recovery ? (
+            <div className="grid gap-1">
+              <p>{t("notifications.recovery.history", { time: formatDateTime(recovery.resolved_at), servers: String(recovery.servers) })}</p>
+              <details>
+                <summary className="cursor-pointer font-medium">{t("notifications.recovery.receipt")}</summary>
+                <code className="break-all">{recovery.evidence_sha256}</code>
+              </details>
+              {recovery.state === "reopened" && recovery.reopened_at ? (
+                <p className="font-medium text-risk-critical">{t("notifications.recovery.reopened", { time: formatDateTime(recovery.reopened_at) })}</p>
+              ) : null}
+            </div>
+          ) : (
+            <p>{t("notifications.response.open")}</p>
+          )}
           <ExpiryRecovery notification={notification} />
         </>
       ) : null}

@@ -23,6 +23,7 @@ type ExpiryTransfer struct {
 // Queue metadata can be reconstructed after a lost transaction from this
 // decision and the original personal notice.
 type ExpiryDecision struct {
+	Recovery      *ExpiryRecovery `json:"recovery,omitempty"`
 	NoticeKey     string          `json:"notice_key"`
 	CertificateID string          `json:"certificate_id"`
 	OwnerID       string          `json:"owner_id"`
@@ -40,6 +41,9 @@ type ExpiryDecision struct {
 func (s *Store) ApplyExpiryDecisionTx(ctx context.Context, tx pgx.Tx, tenant string, d ExpiryDecision, seq uint64) error {
 	if d.NoticeKey == "" || d.CertificateID == "" || d.OwnerID == "" || d.At.IsZero() || seq == 0 {
 		return errors.New("store: incomplete certificate response")
+	}
+	if d.Recovery != nil {
+		return s.applyExpiryRecoveryTx(ctx, tx, tenant, d, seq)
 	}
 	switch d.State {
 	case "accepted", "handed_off":
@@ -71,7 +75,7 @@ func (s *Store) ApplyExpiryDecisionTx(ctx context.Context, tx pgx.Tx, tenant str
   (tenant_id,notice_key,certificate_id,owner_id,state,decided_at,actor_ref,next_key,last_event_sequence,accepted_at)
   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $5::text='accepted' THEN $6::timestamptz END)
   ON CONFLICT (tenant_id,notice_key) DO UPDATE SET
-  state=EXCLUDED.state, decided_at=EXCLUDED.decided_at, actor_ref=EXCLUDED.actor_ref,
+  recovery=NULL, recovery_sequence=NULL, state=EXCLUDED.state, decided_at=EXCLUDED.decided_at, actor_ref=EXCLUDED.actor_ref,
   next_key=EXCLUDED.next_key, last_event_sequence=EXCLUDED.last_event_sequence,
   accepted_at=coalesce(notification_responses.accepted_at,
     CASE WHEN notification_responses.state='accepted' THEN notification_responses.decided_at END,

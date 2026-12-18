@@ -25,6 +25,15 @@ func (p *Projector) applyExpiryResponseTx(ctx context.Context, tx pgx.Tx, e even
 
 func addExpiryResponsePrivacyPolicies(policies map[privacyEventPolicyKey]events.PrivacyEventPolicy) {
 	policies[privacyEventPolicyKey{EventExpiryResponse, 1}] = privacyRules(
+		privacyRule("/recovery/state", events.PrivacyFieldOpaqueExact),
+		privacyRule("/recovery/version", events.PrivacyFieldOpaqueExact),
+		privacyRule("/recovery/identity_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/recovery/successor_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/recovery/review_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/recovery/servers", events.PrivacyFieldOpaqueExact),
+		privacyRule("/recovery/evidence_sha256", events.PrivacyFieldOpaqueExact),
+		privacyRule("/recovery/resolved_at", events.PrivacyFieldOpaqueExact),
+		privacyRule("/recovery/reopened_at", events.PrivacyFieldOpaqueExact),
 		privacyRule("/notice_key", events.PrivacyFieldOpaqueExact),
 		privacyRule("/certificate_id", events.PrivacyFieldOpaqueExact),
 		privacyRule("/owner_id", events.PrivacyFieldOpaqueExact),

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
@@ -34,7 +35,82 @@ async function snapshot(tenant: string, id: string, signal: AbortSignal): Promis
   return { original, view, successor };
 }
 
-function Evidence({ data, accepted }: { data: Snapshot; accepted: number }) {
+function Resolution({ notice, view, successor }: { notice: Notification; view: IdentityApplicationView; successor: Certificate }) {
+  const { t } = useTranslation();
+  const query = useQueryClient();
+  const canWrite = useCan("notifications:write");
+  const [result, setResult] = useState<"ready" | "busy" | "saved" | "failed">("ready");
+  const [error, setError] = useState("");
+  const previous = notice.response?.recovery;
+  const review = view.backend_verification?.review_id;
+  const fingerprint = digest(successor.fingerprint);
+  if (
+    !notice.delivered_at ||
+    !notice.response?.assigned_to_you ||
+    !canWrite ||
+    !review ||
+    !fingerprint ||
+    !view.identity.id ||
+    !successor.id ||
+    successor.identity_ids?.length !== 1 ||
+    (previous && (previous.state !== "reopened" || !previous.version))
+  )
+    return null;
+  if (result === "saved") return <p>{t("notifications.recovery.recorded")}</p>;
+  if (result === "failed")
+    return (
+      <p role="alert" className="text-risk-critical">
+        {error}
+      </p>
+    );
+  const selection = {
+    identity_id: view.identity.id,
+    review_id: review,
+    successor_id: successor.id,
+    expected_fingerprint: fingerprint,
+    ...(previous ? { previous_version: previous.version } : {}),
+  };
+  async function resolve() {
+    if (result !== "ready") return;
+    setResult("busy");
+    const queryKey = ["alert-center", "detail", notice.id];
+    try {
+      const updated = await api.resolveExpiryNotice(notice.id, selection);
+      const receipt = updated.response?.recovery;
+      if (
+        updated.id !== notice.id ||
+        updated.tenant_id !== notice.tenant_id ||
+        updated.certificate_id !== notice.certificate_id ||
+        updated.response?.state !== "accepted" ||
+        receipt?.state !== "resolved" ||
+        !receipt.version ||
+        receipt.version === previous?.version ||
+        !digest(receipt.evidence_sha256) ||
+        receipt.servers !== view.backend_verification?.expected ||
+        !Number.isFinite(Date.parse(receipt.resolved_at))
+      )
+        throw new Error(t("notifications.recovery.refused"));
+      setResult("saved");
+      query.setQueryData(queryKey, updated);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("notifications.recovery.refused"));
+      setResult("failed");
+    } finally {
+      void query.invalidateQueries({ queryKey });
+      void query.invalidateQueries({ queryKey: ["alert-center", "notifications"] });
+      void query.invalidateQueries({ queryKey: ["header-alerts"] });
+    }
+  }
+  return (
+    <div>
+      <Button size="sm" type="button" disabled={result === "busy"} onClick={() => void resolve()}>
+        {t(result === "busy" ? "notifications.recovery.resolving" : "notifications.recovery.resolve")}
+      </Button>
+    </div>
+  );
+}
+
+function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number; notice: Notification }) {
   const { t, formatDateTime } = useTranslation();
   const { original, view, successor } = data;
   const [now, setNow] = useState(Date.now);
@@ -89,7 +165,12 @@ function Evidence({ data, accepted }: { data: Snapshot; accepted: number }) {
     return <p>{t("notifications.recovery.rollback", { expected: String(review.expected), time: formatDateTime(review.as_of) })}</p>;
   }
   if (!rollback && review.state === "verified" && verified === review.expected) {
-    return <p>{t("notifications.recovery.verified", { expected: String(review.expected), time: formatDateTime(review.as_of) })}</p>;
+    return (
+      <>
+        <p>{t("notifications.recovery.verified", { expected: String(review.expected), time: formatDateTime(review.as_of) })}</p>
+        <Resolution notice={notice} view={view} successor={successor} />
+      </>
+    );
   }
   if (verified === review.expected || review.expected - verified !== missing.length) return <p>{t("notifications.recovery.unknown")}</p>;
   return (
@@ -124,7 +205,7 @@ export function ExpiryRecovery({ notification: n }: { notification: Notification
     connectors = useCan("connectors:read");
   const accepted = n.response?.accepted_at ?? n.response?.decided_at;
   const lookup = useApiQuery(
-    ["expiry-recovery", n.tenant_id, user?.subject, (user?.permissions ?? []).join("|"), n.id, n.certificate_id, accepted],
+    ["expiry-recovery", n.tenant_id, user?.subject, (user?.permissions ?? []).join("|"), n.id, n.certificate_id, accepted, n.response?.recovery?.version],
     ({ signal }) => snapshot(n.tenant_id, n.certificate_id!, signal),
     { enabled: false, retry: false, gcTime: 0 },
   );
@@ -151,7 +232,7 @@ export function ExpiryRecovery({ notification: n }: { notification: Notification
         {lookup.errorValue && !lookup.fetching ? <p>{t("notifications.recovery.error")}</p> : null}
         {data ? (
           <>
-            <Evidence data={data} accepted={Date.parse(accepted ?? "")} />
+            <Evidence notice={n} data={data} accepted={Date.parse(accepted ?? "")} />
             <Link className={link} to={"/certificates?fingerprint=" + encodeURIComponent(data.original.fingerprint)}>
               {t("notifications.recovery.original")}
             </Link>

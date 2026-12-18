@@ -4048,7 +4048,13 @@ func componentSchemas() map[string]*Schema {
 	}, "id", "channel", "attempts", "delivered_at")
 	notificationList := list("Notification")
 	notificationList.Properties["next_reply"] = ref("Notification")
+	expiryResolutionRequest := object(map[string]*Schema{
+		"identity_id": str(), "successor_id": str(), "review_id": str(), "expected_fingerprint": str(), "previous_version": {Type: "string", Description: "For a reopened incident, supply its most recent recovery version."},
+	}, "identity_id", "successor_id", "review_id", "expected_fingerprint")
 	expiryResponse := object(map[string]*Schema{
+		"recovery": object(map[string]*Schema{
+			"state": {Type: "string", Enum: []string{"resolved", "reopened"}}, "version": str(), "servers": {Type: "integer"}, "evidence_sha256": str(), "resolved_at": timestamp(), "reopened_at": timestamp(),
+		}, "state", "version", "servers", "evidence_sha256", "resolved_at"),
 		"state":  {Type: "string", Enum: []string{"waiting", "accepted", "escalated", "handed_off", "exhausted", "changed"}},
 		"due_at": timestamp(), "decided_at": timestamp(), "actor": str(), "responder": str(), "assigned_to_you": {Type: "boolean"}, "next_id": str(), "accepted_at": timestamp(),
 	}, "state", "due_at")
@@ -9305,6 +9311,7 @@ func componentSchemas() map[string]*Schema {
 		"NotificationRoutingPreview":               notificationRoutingPreview,
 		"Notification":                             notification,
 		"ExpiryResponse":                           expiryResponse,
+		"ExpiryResolutionRequest":                  expiryResolutionRequest,
 		"NotificationDelivery":                     notificationDelivery,
 		"NotificationList":                         notificationList,
 		"PolicyDryRunRequest":                      policyDryRunReq,

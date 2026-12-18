@@ -1727,8 +1727,8 @@ not this file.
 | `internal/store/endpoint_recovery_check.go:103` | positive by constraint (CWE-190) |
 | `internal/store/endpoint_recovery_check.go:146` | a projected event sequence (CWE-190) |
 | `internal/store/endpoint_verification.go:182` | event sequence fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/endpoint_verification.go:269` | non-negative by construction (CWE-190) |
-| `internal/store/endpoint_verification.go:311` | constrained positive database sequence (CWE-190) |
+| `internal/store/endpoint_verification.go:279` | non-negative by construction (CWE-190) |
+| `internal/store/endpoint_verification.go:321` | constrained positive database sequence (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:95` | JetStream sequence fits positive bigint (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:234` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |
 | `internal/store/enrollment_diagnostics.go:275` | JetStream/PostgreSQL sequences share the signed-bigint storage bound (CWE-190) |

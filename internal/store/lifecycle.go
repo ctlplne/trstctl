@@ -126,6 +126,8 @@ func (s *Store) TenantsWithAlertableCertificates(ctx context.Context, now, befor
              WHERE o.expiry_due_at IS NOT NULL AND o.status<>'processing'
                AND (o.expiry_due_at<=$1 OR `+expiryTransferredSQL+`)
             UNION
+            SELECT d.tenant_id::text`+resolvedExpiryFrom+`
+            UNION
             SELECT d.tenant_id::text`+acceptedTransferFrom+` WHERE `+acceptedTransferFilter+`
             UNION
             SELECT o.tenant_id::text`+pendingExpiryContactSQL+`

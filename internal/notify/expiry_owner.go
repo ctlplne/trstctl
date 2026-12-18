@@ -4,6 +4,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -253,7 +254,40 @@ func (e *ExpiryOwners) Readiness(ctx context.Context, tenant string, owner store
 }
 
 func (e *ExpiryOwners) selectTargets(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, cert store.Certificate, owner store.Owner, binding store.ExpiryAssignment) (current, next *ExpiryTarget, valid bool, err error) {
-	if cert.Status != "active" || cert.NotAfter == nil || !cert.NotAfter.After(now) || !cert.NotAfter.Equal(a.NotAfter) || cert.Subject != a.Subject || cert.Serial != a.Serial || owner.ID != a.OwnerID || !owner.OwnershipCurrent(now, e.cadence) {
+	if cert.Status != "active" || cert.NotAfter == nil || !cert.NotAfter.After(now) {
+		return nil, nil, false, nil
+	}
+	return e.matchContactsTx(ctx, tx, a, now, cert, owner, binding)
+}
+
+// RecoveryResponderTx checks the exact original contact and attestation.
+// A successful renewal can supersede the original leaf. This path never
+// authorizes sending, accepting or forwarding a warning for an old leaf.
+func (e *ExpiryOwners) RecoveryResponderTx(ctx context.Context, tx pgx.Tx, a Alert, now time.Time) (bool, error) {
+	current, err := e.recoveryContactTx(ctx, tx, a, now)
+	return current != nil, err
+}
+
+func (e *ExpiryOwners) recoveryContactTx(ctx context.Context, tx pgx.Tx, a Alert, now time.Time) (*ExpiryTarget, error) {
+	if e == nil || a.Response == nil || a.Recipient == nil || a.OwnerID == "" || a.CertificateID == "" {
+		return nil, nil
+	}
+	cert, owner, binding, err := e.store.ExpirySubjectTx(ctx, tx, a.TenantID, a.CertificateID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	current, _, valid, err := e.matchContactsTx(ctx, tx, a, now, cert, owner, binding)
+	if !valid {
+		return nil, err
+	}
+	return current, err
+}
+
+func (e *ExpiryOwners) matchContactsTx(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, cert store.Certificate, owner store.Owner, binding store.ExpiryAssignment) (current, next *ExpiryTarget, valid bool, err error) {
+	if cert.NotAfter == nil || !cert.NotAfter.Equal(a.NotAfter) || cert.Subject != a.Subject || cert.Serial != a.Serial || owner.ID != a.OwnerID || !owner.OwnershipCurrent(now, e.cadence) {
 		return nil, nil, false, nil
 	}
 	chain, err := store.OwnerEscalationChain(owner.EscalationChain)
@@ -327,6 +361,41 @@ func (e *ExpiryOwners) resolve(ctx context.Context, a *Alert, now time.Time) err
 			return expiryContactChanged{}
 		}
 		a.Recipient = &current.Recipient
+		return nil
+	})
+}
+
+// ExpiryReopeningPrefix marks a follow-up to an accepted warning. It
+// carries no new acceptance request and cannot restart the response timer.
+const ExpiryReopeningPrefix = "expiry-reopened-owner:"
+
+func (e *ExpiryOwners) resolveReopening(ctx context.Context, a *Alert, version string, now time.Time) error {
+	if e == nil || version == "" || a.Kind != KindCertificateExpiry || a.Response != nil || a.Recipient == nil || a.Recipient.Email != "" || a.CertificateID == "" {
+		return expiryContactChanged{}
+	}
+	return e.store.WithTenant(ctx, a.TenantID, func(tx pgx.Tx) error {
+		row, err := e.store.ReopenedExpiryNoticeTx(ctx, tx, a.TenantID, a.CertificateID, version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return expiryContactChanged{}
+		}
+		if err != nil {
+			return err
+		}
+		var original Alert
+		if row.ExpiryTransferred || json.Unmarshal(row.Payload, &original) != nil || original.TenantID != a.TenantID ||
+			original.CertificateID != a.CertificateID || original.Kind != a.Kind || original.OwnerID != a.OwnerID ||
+			original.Serial != a.Serial || original.Subject != a.Subject || !original.NotAfter.Equal(a.NotAfter) ||
+			original.Response == nil || original.Response.ResponderRef != row.ResponderRef {
+			return expiryContactChanged{}
+		}
+		target, err := e.recoveryContactTx(ctx, tx, original, now)
+		if err != nil {
+			return err
+		}
+		if target == nil || target.Recipient.Kind != a.Recipient.Kind || target.Recipient.Subject != a.Recipient.Subject {
+			return expiryContactChanged{}
+		}
+		a.Recipient = &target.Recipient
 		return nil
 	})
 }

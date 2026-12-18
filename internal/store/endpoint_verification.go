@@ -192,6 +192,16 @@ func (s *Store) ListEndpointVerifications(ctx context.Context, tenantID string) 
 // ApplicationEndpointVerifications reads both vantages for the reviewed
 // destinations. Empty membership must never expand to the whole tenant.
 func (s *Store) ApplicationEndpointVerifications(ctx context.Context, tenantID, identityID string, ids []string) ([]EndpointVerification, error) {
+	var items []EndpointVerification
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		items, err = applicationEndpointVerificationsTx(ctx, tx, tenantID, identityID, ids)
+		return err
+	})
+	return items, err
+}
+
+func applicationEndpointVerificationsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string, ids []string) ([]EndpointVerification, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -207,7 +217,7 @@ func (s *Store) ApplicationEndpointVerifications(ctx context.Context, tenantID, 
 		scope = append(scope, id, key)
 		members[key] = id
 	}
-	rows, err := s.listEndpointVerifications(ctx, tenantID, scope)
+	rows, err := listEndpointVerificationsTx(ctx, tx, tenantID, scope)
 	for i := range rows {
 		if id, ok := members[rows[i].EndpointID]; ok {
 			rows[i].EndpointID = id

@@ -27286,6 +27286,50 @@ export const messages = {
     defaultMessage: "Recovery unverified. Replacement observed on {verified} of {expected} reviewed servers. Check the remaining servers.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",
   },
+  "audit.expiry.resolved": {
+    defaultMessage: "Replacement confirmed by responder",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "audit.expiry.reopened": {
+    defaultMessage: "Verification lost. Warning reopened",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.response.resolved": {
+    defaultMessage: "Resolved by",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.response.reopened": {
+    defaultMessage: "Reopened. Accepted by",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.recovery.resolve": {
+    defaultMessage: "Resolve expiry warning",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.recovery.resolving": {
+    defaultMessage: "Checking server evidence…",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.recovery.recorded": {
+    defaultMessage: "Resolution recorded. The service will be checked again.",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.recovery.refused": {
+    defaultMessage: "Could not confirm this resolution. Refresh the warning and check every server again.",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.recovery.history": {
+    defaultMessage: "Resolved on {time} after all {servers} reviewed servers presented the replacement.",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.recovery.receipt": {
+    defaultMessage: "Evidence SHA-256",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
+  "notifications.recovery.reopened": {
+    defaultMessage: "Reopened on {time}. Check who owns the certificate and which certificate each server presents.",
+    description: "History and actions for a named responder verifying certificate replacement.",
+  },
   "notifications.recovery.verified": {
     defaultMessage: "Replacement observed on all {expected} reviewed servers as of {time}.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",

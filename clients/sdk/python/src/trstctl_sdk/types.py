@@ -8016,14 +8016,28 @@ EvidenceReport = TypedDict(
     total=False,
 )
 
+ExpiryResolutionRequest = TypedDict(
+    'ExpiryResolutionRequest',
+    {
+        'expected_fingerprint': str,
+        'identity_id': str,
+        'previous_version': str,
+        'review_id': str,
+        'successor_id': str,
+    },
+    total=False,
+)
+
 ExpiryResponse = TypedDict(
     'ExpiryResponse',
     {
+        'accepted_at': str,
         'actor': str,
         'assigned_to_you': bool,
         'decided_at': str,
         'due_at': str,
         'next_id': str,
+        'recovery': dict[str, Any],
         'responder': str,
         'state': str,
     },

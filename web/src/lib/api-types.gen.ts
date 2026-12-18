@@ -5798,6 +5798,14 @@ export interface EvidenceReport {
   window_through: string;
 }
 
+export interface ExpiryResolutionRequest {
+  expected_fingerprint: string;
+  identity_id: string;
+  previous_version?: string;
+  review_id: string;
+  successor_id: string;
+}
+
 export interface ExpiryResponse {
   accepted_at?: string;
   actor?: string;
@@ -5805,6 +5813,7 @@ export interface ExpiryResponse {
   decided_at?: string;
   due_at: string;
   next_id?: string;
+  recovery?: { evidence_sha256: string; reopened_at?: string; resolved_at: string; servers: number; state: "resolved" | "reopened"; version: string };
   responder?: string;
   state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
 }

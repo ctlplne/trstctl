@@ -458,6 +458,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"notifications", "list"}, Method: "GET", Path: "/api/v1/notifications", Query: []string{"limit", "cursor", "status"}, Summary: "List notification inbox and dead-letter rows"},
 	{Name: []string{"notifications", "get"}, Method: "GET", Path: "/api/v1/notifications/{id}", Summary: "Get a notification inbox row"},
 	{Name: []string{"notifications", "accept"}, Method: "POST", Path: "/api/v1/notifications/{id}/accept", Summary: "Accept responsibility for your personal certificate expiry warning"},
+	{Name: []string{"notifications", "resolve"}, Method: "POST", Path: "/api/v1/notifications/{id}/resolve", Summary: "Resolve your accepted expiry warning with a verified replacement"},
 	{Name: []string{"notifications", "handoff"}, Method: "POST", Path: "/api/v1/notifications/{id}/handoff", Summary: "Pass your certificate expiry warning to the next eligible backup"},
 	{Name: []string{"notifications", "read"}, Method: "POST", Path: "/api/v1/notifications/{id}/read", Summary: "Mark a notification as read"},
 	{Name: []string{"notifications", "requeue"}, Method: "POST", Path: "/api/v1/notifications/{id}/requeue", Summary: "Requeue a dead-lettered notification dispatch"},

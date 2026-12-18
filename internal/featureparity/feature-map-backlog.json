@@ -19534,6 +19534,7 @@
                 "markNotificationRead",
                 "acceptExpiryNotice",
                 "handOffExpiryNotice",
+                "resolveExpiryNotice",
                 "requeueNotification",
                 "previewNotificationRouting"
             ],
@@ -19556,6 +19557,7 @@
                 "notifications read",
                 "notifications accept",
                 "notifications handoff",
+                "notifications resolve",
                 "notifications requeue",
                 "notifications routing-preview"
             ],
@@ -19668,7 +19670,7 @@
                 },
                 "rbac": {
                     "evidence": [
-                        "feature authz manifest maps api_surface operations to route permissions: listNotificationChannels/getNotificationChannel/listNotificationRoutingPolicies/getNotificationRoutingPolicy/listNotifications/getNotification require notifications:read; createNotificationChannel/updateNotificationChannel/deleteNotificationChannel/testNotificationChannel/createNotificationRoutingPolicy/updateNotificationRoutingPolicy/deleteNotificationRoutingPolicy/markNotificationRead/acceptExpiryNotice/handOffExpiryNotice/requeueNotification require notifications:write.",
+                        "feature authz manifest maps api_surface operations to route permissions: listNotificationChannels/getNotificationChannel/listNotificationRoutingPolicies/getNotificationRoutingPolicy/listNotifications/getNotification require notifications:read; createNotificationChannel/updateNotificationChannel/deleteNotificationChannel/testNotificationChannel/createNotificationRoutingPolicy/updateNotificationRoutingPolicy/deleteNotificationRoutingPolicy/markNotificationRead/acceptExpiryNotice/handOffExpiryNotice/resolveExpiryNotice/requeueNotification require notifications:write. Resolving also requires notifications:read, certs:read, identities:read and connectors:read and the original assigned responder.",
                         "notification channel, inbox, and policy read routes require notifications:read; channel lifecycle mutations, channel tests, policy mutations, mark-read, and requeue require notifications:write and Idempotency-Key.",
                         "built-in viewer/mcp/cli/operator roles include the notification read/write split according to their role shape."
                     ],
@@ -19826,6 +19828,7 @@
                             "OpenAPI operationId: markNotificationRead",
                             "OpenAPI operationId: acceptExpiryNotice",
                             "OpenAPI operationId: handOffExpiryNotice",
+                            "OpenAPI operationId: resolveExpiryNotice",
                             "OpenAPI operationId: requeueNotification",
                             "OpenAPI operationId: previewNotificationRouting",
                             "CLI command: notifications channels",
@@ -19845,6 +19848,7 @@
                             "CLI command: notifications read",
                             "CLI command: notifications accept",
                             "CLI command: notifications handoff",
+                            "CLI command: notifications resolve",
                             "CLI command: notifications requeue",
                             "CLI command: notifications routing-preview"
                         ]

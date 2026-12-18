@@ -3,12 +3,10 @@ import { lazy, Suspense, type ComponentType, type ReactElement } from "react";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider, useAuth } from "@/auth/AuthProvider";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
-import { RbacProvider } from "@/components/rbac";
 import { ToastProvider } from "@/components/ToastProvider";
 import { IntlProvider, useTranslation } from "@/i18n/I18nProvider";
 import { isSupportedLocale } from "@/i18n/messages";
 import { AppQueryProvider } from "@/lib/query";
-import { CapabilityProvider } from "@/lib/capabilities";
 // Login stays an eager import: it is the pre-auth fast path and must render
 // without waiting on a second chunk.
 import { Login } from "@/pages/Login";
@@ -26,7 +24,7 @@ function lazyPage<M extends Record<K, ComponentType>, K extends string>(loader: 
 // The navigation shell is needed only after a session is resolved. Keep the
 // sign-in entry light while the authenticated shell remains fully available.
 const Setup = lazyPage(() => import("@/pages/Setup"), "Setup");
-const AppShell = lazyPage(() => import("@/components/AppShell"), "AppShell");
+const AppShell = lazyPage(() => import("@/components/AuthenticatedShell"), "AuthenticatedShell");
 const Dashboard = lazyPage(() => import("@/pages/Dashboard"), "Dashboard");
 const TrustOperations = lazyPage(() => import("@/pages/TrustOperations"), "TrustOperations");
 const Certificates = lazyPage(() => import("@/pages/Certificates"), "Certificates");
@@ -78,7 +76,7 @@ const Journeys = lazyPage(() => import("@/pages/Journeys"), "Journeys");
  * when there is none. */
 function RequireAuth({ children }: { children: ReactElement }) {
   const location = useLocation();
-  const { user, loading, preview } = useAuth();
+  const { user, loading } = useAuth();
   const { t } = useTranslation();
   if (loading) {
     return (
@@ -92,19 +90,15 @@ function RequireAuth({ children }: { children: ReactElement }) {
     return <Navigate to={`/login?${query}`} replace />;
   }
   return (
-    <RbacProvider permissions={user.permissions ?? null}>
-      <CapabilityProvider enabled={!preview}>
-        <Suspense
-          fallback={
-            <p role="status" className="p-6">
-              {t("app.loading")}
-            </p>
-          }
-        >
-          {children}
-        </Suspense>
-      </CapabilityProvider>
-    </RbacProvider>
+    <Suspense
+      fallback={
+        <p role="status" className="p-6">
+          {t("app.loading")}
+        </p>
+      }
+    >
+      {children}
+    </Suspense>
   );
 }
 

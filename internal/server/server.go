@@ -5098,6 +5098,11 @@ func (s *Server) runLifecycleAlertsAt(ctx context.Context, now time.Time) (int, 
 		if !ready {
 			continue
 		}
+		if err := s.orch.RecheckExpiryRecoveries(ctx, tenant, now); err != nil {
+			if tenantErr := s.lifecycleTenantError("expiry recovery", tenant, err); tenantErr != nil {
+				errs = append(errs, tenantErr)
+			}
+		}
 		if owners := s.notifications.ExpiryOwners(); owners != nil {
 			if err := m.ResolveExpiryContacts(ctx, tenant, now); err != nil {
 				if tenantErr := s.lifecycleTenantError("first expiry contacts", tenant, err); tenantErr != nil {

@@ -30385,8 +30385,39 @@
         ],
         "type": "object"
       },
+      "ExpiryResolutionRequest": {
+        "properties": {
+          "expected_fingerprint": {
+            "type": "string"
+          },
+          "identity_id": {
+            "type": "string"
+          },
+          "previous_version": {
+            "description": "For a reopened incident, supply its most recent recovery version.",
+            "type": "string"
+          },
+          "review_id": {
+            "type": "string"
+          },
+          "successor_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity_id",
+          "successor_id",
+          "review_id",
+          "expected_fingerprint"
+        ],
+        "type": "object"
+      },
       "ExpiryResponse": {
         "properties": {
+          "accepted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "actor": {
             "type": "string"
           },
@@ -30403,6 +30434,42 @@
           },
           "next_id": {
             "type": "string"
+          },
+          "recovery": {
+            "properties": {
+              "evidence_sha256": {
+                "type": "string"
+              },
+              "reopened_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "resolved_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "servers": {
+                "type": "integer"
+              },
+              "state": {
+                "enum": [
+                  "resolved",
+                  "reopened"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "version",
+              "servers",
+              "evidence_sha256",
+              "resolved_at"
+            ],
+            "type": "object"
           },
           "responder": {
             "type": "string"
@@ -107069,6 +107136,83 @@
           }
         ],
         "summary": "Requeue a dead-lettered notification dispatch",
+        "x-trstctl-permission": "notifications:write"
+      }
+    },
+    "/api/v1/notifications/{id}/resolve": {
+      "post": {
+        "operationId": "resolveExpiryNotice",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "notification outbox id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpiryResolutionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notification"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Resolve your accepted warning after every reviewed server confirms the replacement",
         "x-trstctl-permission": "notifications:write"
       }
     },

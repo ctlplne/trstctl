@@ -4,10 +4,13 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -32,15 +35,25 @@ func (a *API) ExpiryRoleRegistry() *authz.Registry {
 	return a.roles
 }
 
+type expiryRecoveryReceipt struct {
+	State          string     `json:"state"`
+	Version        string     `json:"version"`
+	Servers        int        `json:"servers"`
+	EvidenceSHA256 string     `json:"evidence_sha256"`
+	ResolvedAt     time.Time  `json:"resolved_at"`
+	ReopenedAt     *time.Time `json:"reopened_at,omitempty"`
+}
+
 type expiryResponse struct {
-	State      string     `json:"state"`
-	DueAt      time.Time  `json:"due_at"`
-	Responder  string     `json:"responder,omitempty"`
-	Actor      string     `json:"actor,omitempty"`
-	At         *time.Time `json:"decided_at,omitempty"`
-	AcceptedAt *time.Time `json:"accepted_at,omitempty"`
-	NextID     string     `json:"next_id,omitempty"`
-	Assigned   bool       `json:"assigned_to_you,omitempty"`
+	Recovery   *expiryRecoveryReceipt `json:"recovery,omitempty"`
+	State      string                 `json:"state"`
+	DueAt      time.Time              `json:"due_at"`
+	Responder  string                 `json:"responder,omitempty"`
+	Actor      string                 `json:"actor,omitempty"`
+	At         *time.Time             `json:"decided_at,omitempty"`
+	AcceptedAt *time.Time             `json:"accepted_at,omitempty"`
+	NextID     string                 `json:"next_id,omitempty"`
+	Assigned   bool                   `json:"assigned_to_you,omitempty"`
 }
 
 func responseForExpiry(row store.NotificationOutboxRecord, alert notify.Alert) *expiryResponse {
@@ -55,6 +68,9 @@ func responseForExpiry(row store.NotificationOutboxRecord, alert notify.Alert) *
 	// can be awaiting attestation or delivery, so a link may arrive later.
 	if row.ExpiryTransferred && (r.State == "waiting" || r.State == "accepted") {
 		r.State = "changed"
+	}
+	if saved := row.ExpiryRecovery; saved != nil {
+		r.Recovery = &expiryRecoveryReceipt{State: saved.State, Version: saved.Version, Servers: saved.Servers, EvidenceSHA256: saved.EvidenceSHA256, ResolvedAt: saved.ResolvedAt, ReopenedAt: saved.ReopenedAt}
 	}
 	if row.NextNoticeID != nil {
 		r.NextID = strconv.FormatInt(tenantview.MaskID(row.TenantID, tenantview.OutboxID, *row.NextNoticeID), 10)
@@ -141,4 +157,65 @@ func (a *API) nextExpiryReply(ctx context.Context, tenantID string) (*notificati
 		return nil, errStatus(http.StatusInternalServerError, "inconsistent personal expiry request")
 	}
 	return &reply, nil
+}
+
+//trstctl:mutation
+func (a *API) resolveExpiryNotice(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tenant, _ := a.tenant(r)
+	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: tenant}
+	for _, perm := range []authz.Permission{authz.NotificationsRead, authz.NotificationsWrite, authz.CertsRead, authz.IdentitiesRead, authz.ConnectorsRead} {
+		if !p.Can(perm, scope) || a.checkABAC(ctx, r, p, perm, scope) != nil {
+			a.writeError(w, errStatus(http.StatusForbidden, "Resolving a warning requires notification read and write access plus certificate, identity and connector read access."))
+			return
+		}
+	}
+	actor, err := requestPrincipalSubject(ctx)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	id, err := notificationPathID(r, tenant)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	var input orchestrator.ExpirySelection
+	if err := decodeJSONWithLimitOptions(r, &input, defaultRESTJSONBodyLimit, true); err != nil {
+		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		return
+	}
+	if _, err := hex.DecodeString(input.Fingerprint); err != nil || len(input.Fingerprint) != 64 || !validUUIDText(input.IdentityID) || !validUUIDText(input.SuccessorID) ||
+		strings.TrimSpace(input.ReviewID) == "" || len(input.ReviewID) > 256 || input.PreviousVersion != "" && !validUUIDText(input.PreviousVersion) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Select the current identity, certificate, fingerprint and reviewed servers for this warning."))
+		return
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	binding := crypto.SHA256Hex([]byte(fmt.Sprintf("expiry-resolution/v1\x00%d\x00%s\x00%s", id, actor, raw)))
+	a.mutateDurableBound(w, r, r.Header.Get("Idempotency-Key"), binding, func(ctx context.Context, tenant string) (int, any, error) {
+		if a.expiryOwners == nil || a.expiryOwners() == nil || a.orch == nil || a.store == nil {
+			return 0, nil, errStatus(http.StatusServiceUnavailable, "personal expiry responses are not configured")
+		}
+		err := a.orch.ResolveExpiry(ctx, tenant, id, a.expiryOwners(), actor, input)
+		switch {
+		case errors.Is(err, orchestrator.ErrExpiryResponder):
+			return 0, nil, errStatus(http.StatusForbidden, orchestrator.ErrExpiryResponder.Error())
+		case errors.Is(err, orchestrator.ErrExpiryUnverified):
+			return 0, nil, errStatus(http.StatusConflict, orchestrator.ErrExpiryUnverified.Error())
+		case errors.Is(err, orchestrator.ErrExpiryState):
+			return 0, nil, errStatus(http.StatusConflict, orchestrator.ErrExpiryState.Error())
+		case err != nil:
+			return 0, nil, err
+		}
+		row, err := a.store.GetNotificationOutbox(ctx, tenant, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, responseForCaller(ctx, row), nil
+	})
 }
