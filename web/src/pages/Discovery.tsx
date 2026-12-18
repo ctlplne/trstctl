@@ -3,7 +3,7 @@ import { hasPermission } from "@/lib/access";
 import { discoveryAlertScope } from "@/lib/discoveryAlert";
 import { ReviewedFindingClaims, canReviewClaim } from "./discovery/ReviewedFindingClaims";
 import { AzureMachineFindingParts } from "./discovery/AzureMachineFindingParts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent, RefObject } from "react";
 import { CheckCircle2, Activity, ClipboardList, Code2, Play, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Tag, Trash2, Upload, XCircle } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -27,7 +27,7 @@ import { FindingSecretMove } from "./discovery/FindingSecretMove";
 import { CoverageCandidatesPanel } from "./discovery/CoverageCandidatesPanel";
 import { DiscoveryScheduleTable } from "./discovery/DiscoveryScheduleTableParts";
 import { RunTable } from "./discovery/DiscoveryRunTableParts";
-import { SourceSetup } from "./discovery/SourceSetup";
+
 import { suggestedIdentityName } from "./discovery/identityName";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -646,6 +646,10 @@ function initialStructuredJSONImports(): Record<StructuredSourceKind, string> {
 /** Findings render on the default tab; sources, schedules, and runs each get
  * their own workspace tab with the matching create form (audit P0: the page
  * previously stacked four KPI strips, two inline forms, and four tables). */
+// Following an alert only needs the inventory. Fetch provider forms and
+// their validation schemas when an operator opens Sources.
+const SourceSetup = lazy(() => import("./discovery/SourceSetup").then(({ SourceSetup }) => ({ default: SourceSetup })));
+
 type DiscoveryTab = "findings" | "sources" | "schedules" | "runs";
 const discoveryTabIds: readonly DiscoveryTab[] = ["findings", "sources", "schedules", "runs"];
 
@@ -1272,13 +1276,15 @@ function DiscoveryWorkspace() {
 
       {tab === "sources" && (
         <div {...tabPanelProps("discovery", "sources")} className="grid gap-6">
-          <SourceSetup
-            onCreated={async (created) => {
-              setScheduleSourceID(created.id);
-              setNotice({ kind: "success", message: `Source ${created.name} was saved. No scan has run yet.` });
-              await load();
-            }}
-          />
+          <Suspense fallback={<LoadingState>{translateNow("source.loading.discovery.records.da1c8fab87")}</LoadingState>}>
+            <SourceSetup
+              onCreated={async (created) => {
+                setScheduleSourceID(created.id);
+                setNotice({ kind: "success", message: `Source ${created.name} was saved. No scan has run yet.` });
+                await load();
+              }}
+            />
+          </Suspense>
           <form aria-labelledby="source-form-heading" className="ui-panel grid gap-4 p-comfortable" onSubmit={createSource}>
             <div className="flex items-center gap-2">
               <Search className="h-4 w-4 text-muted-foreground" aria-hidden="true" />

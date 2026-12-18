@@ -1185,6 +1185,11 @@ delivery, preview a draft or edit a route. Only the named responder with
 write access can accept or hand off a personal expiry request. Reading
 a message leaves that decision open.
 
+**Delivery failures** includes unsuccessful attempts that will retry automatically.
+Reading the alert leaves it in that list until delivery succeeds. Correct a blocked
+route and check the channel receipt. Only use **Retry delivery** after automatic
+retries stop and the destination has been verified.
+
 When something matters — a certificate nearing expiry, a CT-log anomaly — trstctl alerts
 the right channel using reliable, journaled delivery: the alert intent is written in the
 same transaction as the triggering change so a crash can't drop it, and a dispatcher

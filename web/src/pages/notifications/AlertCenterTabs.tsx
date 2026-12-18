@@ -2,7 +2,7 @@ import { BellRing, History, RadioTower, RotateCcw, Route, TriangleAlert } from "
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Notification } from "@/lib/api";
-import { heldExpiry, meaningfulAttention } from "@/lib/notificationAttention";
+import { heldExpiry, meaningfulAttention, retryingDelivery } from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
@@ -209,11 +209,13 @@ function automationLabel(
     key:
       | "notifications.center.failedAutomation"
       | "notifications.center.queuedAutomation"
+      | "notifications.failure.retryAutomation"
       | "notifications.center.acceptedAutomation"
       | "notifications.center.recordedAutomation",
   ) => string,
 ): string {
   if (notification.status === "dead") return t("notifications.center.failedAutomation");
+  if (retryingDelivery(notification)) return t("notifications.failure.retryAutomation");
   if (notification.status === "pending") return t("notifications.center.queuedAutomation");
   if (notification.status === "sent") return t("notifications.center.acceptedAutomation");
   return t("notifications.center.recordedAutomation");

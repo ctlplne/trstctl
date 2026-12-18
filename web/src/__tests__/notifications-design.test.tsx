@@ -620,6 +620,79 @@ describe("Global Alert Center", () => {
     expect(apiMock.requeueNotification).not.toHaveBeenCalled();
   });
 
+  it("shows failed attempts during automatic retries in the failure queue, even after someone reads them", async () => {
+    const base = {
+      tenant_id: "t1",
+      destination: "notification.verification",
+      kind: "endpoint.verification_failed",
+      severity: "low",
+      attempts: 6,
+      status: "pending",
+      last_error: "notification_destination_blocked",
+      created_at: "2026-12-18T02:19:43Z",
+    };
+    const blocked = { ...base, id: "191", subject: "Orders target" };
+    const read = {
+      ...base,
+      id: "192",
+      subject: "Orders expiry",
+      destination: "notification.expiry",
+      kind: "certificate.expiry",
+      status: "read",
+      read_at: "2026-12-18T02:20:00Z",
+    };
+    const test = {
+      ...base,
+      id: "193",
+      subject: "Routing probe",
+      destination: "notification.test",
+      kind: "notification.test",
+      last_error: "notification_receiver_not_configured",
+    };
+    const queued = { ...base, id: "194", subject: "Untried", attempts: 0, last_error: undefined };
+    const accepted = { ...read, id: "195", subject: "Already received", delivered_at: "2026-12-18T02:20:02Z" };
+    const sent = { ...blocked, id: "196", subject: "Delivered", status: "sent" };
+    apiMock.notifications.mockResolvedValue({ items: [blocked, read, test, queued, accepted, sent] });
+    apiMock.notification.mockResolvedValue({ ...read, deliveries: [] });
+    const user = userEvent.setup();
+    renderNotifications();
+    expect(await screen.findByRole("tab", { name: "Delivery failures (3)" })).toBeInTheDocument();
+    expect(screen.getByText("Delivery attempts need attention")).toBeVisible();
+    expect(screen.getByText("Waiting for another attempt · 3")).toBeVisible();
+    expect(screen.queryByText(/A delivery exhausted its retries/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("Automatic retry pending")).toHaveLength(3);
+    await user.click(screen.getByRole("tab", { name: "Delivery failures (3)" }));
+    for (const x of [blocked, read, test]) expect(screen.getByText(x.subject)).toBeVisible();
+    for (const x of [queued, accepted, sent]) expect(screen.queryByText(x.subject)).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: /Requeue notification/ })).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "View details for notification 192" }));
+    expect(await screen.findByText(/Automatic retries are pending/)).toBeVisible();
+  });
+
+  it("separates exhausted attempts from blocked attempts that will retry", async () => {
+    const sample = {
+      tenant_id: "t1",
+      destination: "notification.risk",
+      kind: "risk.urgent",
+      severity: "critical",
+      created_at: "2026-12-18T02:19:43Z",
+      last_error: "notification_destination_blocked",
+    };
+    apiMock.notifications.mockResolvedValue({
+      items: [
+        { ...sample, id: "201", subject: "Exhausted", status: "dead", attempts: 10 },
+        { ...sample, id: "202", subject: "Trying again", status: "pending", attempts: 2 },
+      ],
+    });
+    const user = userEvent.setup();
+    renderNotifications();
+    await user.click(await screen.findByRole("tab", { name: "Delivery failures (2)" }));
+    expect(screen.getByText("Waiting for another attempt · 1")).toBeVisible();
+    expect(screen.getByText("Stopped after retries · 1")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Requeue notification 201" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Requeue notification 202" })).not.toBeInTheDocument();
+  });
+
   it("keeps a held personal notice visible beside the matching team delivery, even after a read", async () => {
     const base = {
       tenant_id: "t1",

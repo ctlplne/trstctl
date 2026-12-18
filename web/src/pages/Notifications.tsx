@@ -28,7 +28,7 @@ import {
   type NotificationRoutingPolicyRequest,
 } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
-import { deliveryProblem, heldExpiry, withExpiryOwner } from "@/lib/notificationAttention";
+import { deliveryProblem, heldExpiry, retryingDelivery, withExpiryOwner } from "@/lib/notificationAttention";
 import type { StatusTone } from "@/lib/statusVocab";
 import {
   AlertCenterPanel,
@@ -383,38 +383,44 @@ export function Notifications() {
   const routablePolicies = policies.filter((policy) => policyHasReadyChannel(policy, channels));
   const deliveryProblems = notifications.filter(deliveryProblem);
   const hasHeld = deliveryProblems.some(heldExpiry);
+  const waitingCount = deliveryProblems.filter(retryingDelivery).length;
+  const stoppedCount = deliveryProblems.length - waitingCount;
   const summaryTitle = loading
     ? t("notifications.design.checking")
     : loadFailed
       ? t("notifications.design.unavailable")
       : hasHeld
         ? t("notifications.failure.heldTitle")
-        : deliveryProblems.length === 1
-          ? t("notifications.design.oneFailedTitle")
-          : deliveryProblems.length > 1
-            ? t("notifications.design.manyFailedTitle", { count: String(deliveryProblems.length) })
-            : configuredChannels.length === 0
-              ? t("notifications.design.noChannelTitle")
-              : policies.length === 0
-                ? t("notifications.design.noRuleTitle")
-                : routablePolicies.length === 0
-                  ? t("notifications.design.unroutedTitle")
-                  : t("notifications.design.readyTitle");
+        : waitingCount > 0
+          ? t("notifications.failure.retryTitle")
+          : deliveryProblems.length === 1
+            ? t("notifications.design.oneFailedTitle")
+            : deliveryProblems.length > 1
+              ? t("notifications.design.manyFailedTitle", { count: String(deliveryProblems.length) })
+              : configuredChannels.length === 0
+                ? t("notifications.design.noChannelTitle")
+                : policies.length === 0
+                  ? t("notifications.design.noRuleTitle")
+                  : routablePolicies.length === 0
+                    ? t("notifications.design.unroutedTitle")
+                    : t("notifications.design.readyTitle");
   const summaryBody = loading
     ? t("notifications.design.checkingBody")
     : loadFailed
       ? t("notifications.design.unavailableBody")
       : hasHeld
         ? t("notifications.failure.heldBody")
-        : deliveryProblems.length > 0
-          ? t("notifications.design.failedBody")
-          : configuredChannels.length === 0
-            ? t("notifications.design.noChannelBody")
-            : policies.length === 0
-              ? t("notifications.design.noRuleBody")
-              : routablePolicies.length === 0
-                ? t("notifications.design.unroutedBody")
-                : t("notifications.design.readyBody");
+        : waitingCount > 0
+          ? t("notifications.failure.retryBody")
+          : deliveryProblems.length > 0
+            ? t("notifications.design.failedBody")
+            : configuredChannels.length === 0
+              ? t("notifications.design.noChannelBody")
+              : policies.length === 0
+                ? t("notifications.design.noRuleBody")
+                : routablePolicies.length === 0
+                  ? t("notifications.design.unroutedBody")
+                  : t("notifications.design.readyBody");
   const actionHelp = loading
     ? t("notifications.design.addChecking")
     : loadFailed
@@ -515,13 +521,22 @@ export function Notifications() {
         </div>
 
         {!loading && !loadFailed ? (
-          <dl className="grid gap-3 sm:grid-cols-3">
+          <dl className={waitingCount > 0 && stoppedCount > 0 ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-4" : "grid gap-3 sm:grid-cols-3"}>
             <DeliveryCount label={channelCountLabel(t, configuredChannels.length)} />
             <DeliveryCount label={ruleCountLabel(t, policies.length)} />
-            <DeliveryCount
-              label={hasHeld ? t("notifications.failure.deliveryIssues", { count: deliveryProblems.length }) : failedCountLabel(t, deliveryProblems.length)}
-              tone={deliveryProblems.length > 0 ? "critical" : "neutral"}
-            />
+            {waitingCount > 0 && <DeliveryCount label={t("notifications.failure.retryCount", { count: waitingCount })} tone="critical" />}
+            {(stoppedCount > 0 || waitingCount === 0) && (
+              <DeliveryCount
+                label={
+                  hasHeld
+                    ? t("notifications.failure.deliveryIssues", { count: stoppedCount })
+                    : waitingCount > 0
+                      ? t("notifications.failure.stoppedCount", { count: stoppedCount })
+                      : failedCountLabel(t, stoppedCount)
+                }
+                tone={stoppedCount > 0 ? "critical" : "neutral"}
+              />
+            )}
           </dl>
         ) : null}
 
@@ -1775,7 +1790,12 @@ function NotificationsTable({
     {
       id: "status",
       header: "Status",
-      cell: (notification) => <StatusBadge value={notification.status} label={notification.status} tone={statusTone(notification.status)} />,
+      cell: (notification) =>
+        retryingDelivery(notification) ? (
+          <StatusBadge value="pending" label={t("notifications.failure.retryAutomation")} tone="warning" />
+        ) : (
+          <StatusBadge value={notification.status} label={notification.status} tone={statusTone(notification.status)} />
+        ),
     },
     { id: "attempts", header: "Attempts", cell: (notification) => `${notification.attempts} / ${maxNotificationAttempts}` },
     {
@@ -1855,7 +1875,7 @@ function NotificationFailureHelp({ alert }: { alert: Notification }) {
     <>
       <p>{reason === "notification_destination_blocked" ? t("notifications.failure.blockedHelp") : t("notifications.failure.missingHelp")}</p>
       {alert.status === "dead" && <p>{t("notifications.failure.requeue")}</p>}
-      {alert.status === "pending" && <p>{t("notifications.failure.pending")}</p>}
+      {retryingDelivery(alert) && <p>{t("notifications.failure.pending")}</p>}
     </>
   );
 }

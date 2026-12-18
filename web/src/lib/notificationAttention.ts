@@ -4,8 +4,19 @@ export function heldExpiry(notification: Notification): boolean {
   return notification.last_error === "notification_expiry_contact_changed" && notification.status !== "sent";
 }
 
+// An inbox read can mask a pending outbox status. Reading never proves
+// delivery, and only an exhausted command may be manually requeued.
+export function retryingDelivery(notification: Notification): boolean {
+  return (
+    (notification.status === "pending" || notification.status === "read") &&
+    !notification.delivered_at &&
+    !!notification.last_error &&
+    !heldExpiry(notification)
+  );
+}
+
 export function deliveryProblem(notification: Notification): boolean {
-  return notification.status === "dead" || heldExpiry(notification);
+  return notification.status === "dead" || heldExpiry(notification) || retryingDelivery(notification);
 }
 
 // The personal command deliberately omits directory data. Use only the team
@@ -27,11 +38,9 @@ export function withExpiryOwner(notice: Notification, page: Notification[]): Not
 
 function needsAttention(notification: Notification): boolean {
   if (notification.response || deliveryProblem(notification)) return true;
-  // A test borrows a severity to exercise routing. Its delivery problem is
-  // actionable, but a queued or successful test is only evidence in History.
-  if (notification.destination === "notification.test") {
-    return Boolean(notification.last_error && !notification.delivered_at && notification.status !== "sent");
-  }
+  // A test borrows a severity to exercise routing. Only delivery problems
+  // are actionable. Untried and successful tests remain in History.
+  if (notification.destination === "notification.test") return false;
   return (notification.severity === "critical" || notification.severity === "warning") && notification.status !== "read" && !notification.read_at;
 }
 

@@ -25417,7 +25417,7 @@ export const messages = {
   },
   "notifications.center.failuresHelp": {
     defaultMessage:
-      "These deliveries exhausted their retries. Requeue only after fixing the destination; a sent status means the destination accepted the message, not that a human read it.",
+      "Check the latest attempt and fix its cause. Automatic retries continue on their own. Only stopped deliveries can be retried manually. Confirm that a person received the alert.",
     description: "Delivery failure semantics and safe retry guidance.",
   },
   "notifications.center.historyHelp": {
@@ -26334,6 +26334,27 @@ export const messages = {
     defaultMessage:
       "A contact or certificate changed. Check the current owner and contact them directly. Review Delivery failures for held notices and exhausted retries.",
     description: "Summarize held notices even while retries are pending.",
+  },
+  "notifications.failure.retryTitle": {
+    defaultMessage: "Delivery attempts need attention",
+    description: "At least one attempted delivery failed and is waiting for the dispatcher.",
+  },
+  "notifications.failure.retryBody": {
+    defaultMessage:
+      "Review Delivery failures and correct the cause. Wait for automatic retries. For stopped deliveries, verify the destination before trying again.",
+    description: "Distinguish a scheduled retry from a delivery stopped after repeated failures.",
+  },
+  "notifications.failure.retryAutomation": {
+    defaultMessage: "Automatic retry pending",
+    description: "A previous attempt failed and the command is still eligible to run.",
+  },
+  "notifications.failure.retryCount": {
+    defaultMessage: "Waiting for another attempt · {count}",
+    description: "Count failed attempts still eligible for automatic retries on the current page.",
+  },
+  "notifications.failure.stoppedCount": {
+    defaultMessage: "Stopped after retries · {count}",
+    description: "Count exhausted deliveries alongside a separate retry count.",
   },
   "notifications.failure.deliveryIssues": {
     defaultMessage: "Held or failed deliveries · {count}",
