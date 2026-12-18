@@ -5,6 +5,7 @@ package projections_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -66,6 +67,32 @@ func TestProfileVersioningAndTenantIsolation(t *testing.T) {
 	}
 }
 
+// Every change to an active profile needs a second person, even if the
+// proposed spec is unchanged. The approving officer authors the version event.
+func approveWebProfileRevision(t *testing.T, ctx context.Context, s *store.Store, orch *orchestrator.Orchestrator, v1 store.ProfileRecord, spec json.RawMessage) store.ProfileRecord {
+	t.Helper()
+	proposer := events.ContextWithActor(context.Background(), events.Actor{Subject: "requester@a", Roles: []string{"ra-officer"}})
+	_, err := orch.CreateProfile(proposer, tenantA, "web", spec)
+	var pending *orchestrator.ProfileEditPendingError
+	if !errors.As(err, &pending) || pending.Request.ID == "" {
+		t.Fatalf("CreateProfile v2: want a pending approval, got %v", err)
+	}
+	if _, err := orch.ApproveProfileEdit(proposer, tenantA, pending.Request.ID, "requester@a"); !errors.Is(err, orchestrator.ErrProfileEditSelfApproval) {
+		t.Fatalf("requester approving own edit: got %v, want self-approval refusal", err)
+	}
+	if current, err := s.GetActiveProfile(ctx, tenantA, "web"); err != nil || current.ID != v1.ID {
+		t.Fatalf("while awaiting approval: active profile %s, %v; want v1 %s", current.ID, err, v1.ID)
+	}
+	if _, err := orch.ApproveProfileEdit(ctx, tenantA, pending.Request.ID, "ra@a"); err != nil {
+		t.Fatalf("approve v2: %v", err)
+	}
+	v2, err := s.GetActiveProfile(ctx, tenantA, "web")
+	if err != nil {
+		t.Fatalf("read approved v2: %v", err)
+	}
+	return v2
+}
+
 // TestProfileChangeEmitsAuditEventWithActor: a profile create/update is recorded
 // as an AN-2 audit event attributed to the actor (S8.1 acceptance — every profile
 // change appears in the audit log with an actor).
@@ -79,12 +106,11 @@ func TestProfileChangeEmitsAuditEventWithActor(t *testing.T) {
 	ctx := events.ContextWithActor(context.Background(), events.Actor{Subject: "ra@a", Roles: []string{"ra-officer"}})
 
 	spec, _ := json.Marshal(profile.CertificateProfile{Name: "web", MaxValidity: profile.Duration(24 * time.Hour)})
-	if _, err := orch.CreateProfile(ctx, tenantA, "web", spec); err != nil {
+	v1, err := orch.CreateProfile(ctx, tenantA, "web", spec)
+	if err != nil {
 		t.Fatalf("CreateProfile v1: %v", err)
 	}
-	if _, err := orch.CreateProfile(ctx, tenantA, "web", spec); err != nil {
-		t.Fatalf("CreateProfile v2: %v", err)
-	}
+	approveWebProfileRevision(t, ctx, s, orch, v1, spec)
 
 	var created, updated int
 	var actor bool
@@ -142,10 +168,7 @@ func TestProfileVersionsSurviveReadModelRebuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProfile v1: %v", err)
 	}
-	v2, err := orch.CreateProfile(ctx, tenantA, "web", spec2)
-	if err != nil {
-		t.Fatalf("CreateProfile v2: %v", err)
-	}
+	v2 := approveWebProfileRevision(t, ctx, s, orch, v1, spec2)
 	if v1.Version != 1 || v2.Version != 2 {
 		t.Fatalf("versions = %d, %d; want 1, 2", v1.Version, v2.Version)
 	}

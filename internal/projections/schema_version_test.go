@@ -70,10 +70,7 @@ func TestBackupPreservesEventSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProfile v1: %v", err)
 	}
-	v2, err := orch.CreateProfile(ctx, tenantA, "web", spec2)
-	if err != nil {
-		t.Fatalf("CreateProfile v2: %v", err)
-	}
+	v2 := approveWebProfileRevision(t, ctx, srcStore, orch, v1, spec2)
 
 	var buf bytes.Buffer
 	if _, err := backup.WriteLog(context.Background(), srcLog, &buf); err != nil {
