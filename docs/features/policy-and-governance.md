@@ -571,6 +571,12 @@ a rollback or a different certificate leaves recovery unverified. The time
 shown is when the evidence was evaluated. This check leaves the original
 decision and delivery history unchanged.
 
+If some servers are missing, compare their names, addresses and individual
+results with the reviewed list. During rollback the count tracks the **original**
+certificate. For example, if one of three servers returned to that certificate,
+check the other two before relying on rollback. Even a complete rollback
+leaves the original expiry risk open. Plan a new replacement.
+
 With audit read access, choose **View response history** on a personal
 expiry receipt. The link opens **Change history** filtered by the exact
 certificate ID and response event type. Check the dates, people and automated

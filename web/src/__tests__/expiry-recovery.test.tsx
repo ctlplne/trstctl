@@ -100,6 +100,88 @@ describe("Evidence after accepting an expiry alert", () => {
     getCertificate.mockImplementation(async (id: string) => (id === "old" ? expiredSoon : successor));
     identityApplication.mockResolvedValue(reading());
   });
+  function restoring() {
+    const view = reading();
+    const review = view.backend_verification;
+    review.direction = "rollback";
+    review.state = "rolled_back";
+    review.fingerprint = old;
+    for (const member of review.backends) member.observed_fingerprint = old;
+    return view;
+  }
+  it("distinguishes one restored server, a full rollback and renewed drift without closing the expiry", async () => {
+    const mixed = restoring();
+    const review = mixed.backend_verification;
+    review.verified = 1;
+    review.state = "open";
+    for (const member of review.backends.slice(1)) {
+      member.state = "different";
+      member.observed_fingerprint = fresh;
+    }
+    identityApplication.mockResolvedValue(mixed);
+    const check = setup();
+    await check();
+    expect(await screen.findByText(/Original certificate observed on 1 of 3/)).toBeInTheDocument();
+    for (const name of ["second", "third"]) {
+      const item = screen.getByText(name, { exact: true }).closest("li");
+      expect(item).toHaveTextContent(name + ".test:443");
+      expect(item).toHaveTextContent("Different certificate");
+    }
+    expect(screen.queryByText(/first.test:443|rolled back|all 3/)).not.toBeInTheDocument();
+    identityApplication.mockResolvedValue(restoring());
+    await check();
+    expect(await screen.findByText(/Original certificate observed on all 3/)).toHaveTextContent("expiry risk remains");
+    expect(screen.queryByText(/third.test:443|Replacement observed on all/)).not.toBeInTheDocument();
+    const changed = restoring();
+    changed.backend_verification.backends[2]!.observed_fingerprint = fresh;
+    identityApplication.mockResolvedValue(changed);
+    await check();
+    expect(await screen.findByText(/Original certificate observed on 2 of 3/)).toBeInTheDocument();
+    expect(screen.getByText("third").closest("li")).toHaveTextContent("Unconfirmed");
+    expect(screen.queryByText(/on all 3/)).not.toBeInTheDocument();
+  });
+  it.each(["other original", "other target", "missing", "unconfirmed", "future", "failed inventory"])(
+    "does not assert complete rollback for %s",
+    async (issue) => {
+      const view = restoring();
+      const review = view.backend_verification;
+      if (issue === "other original") review.previous = fresh;
+      if (issue === "other target") review.fingerprint = fresh;
+      if (issue === "missing") review.backends.pop();
+      if (issue === "unconfirmed") review.state = "open";
+      if (issue === "future") review.as_of = stamp(30000);
+      if (issue === "failed inventory") view.inventory_state = "verify_failed";
+      identityApplication.mockResolvedValue(view);
+      await setup()();
+      await screen.findByRole("link", { name: "Review server evidence" });
+      expect(screen.getByText(/Recovery unverified/)).toBeInTheDocument();
+      expect(screen.queryByText(/Original certificate observed|service was rolled back|Replacement observed on all/)).not.toBeInTheDocument();
+    },
+  );
+  it("shows why the old alert still needs attention even if a reading is marked verified", async () => {
+    const view = restoring();
+    view.backend_verification.started_at = stamp(-160000);
+    view.backend_verification.backends[0]!.checked_at = stamp(-150000);
+    view.backend_verification.backends[1]!.evidence_digest = "bad";
+    identityApplication.mockResolvedValue(view);
+    await setup()();
+    await screen.findByText(/Original certificate observed on 1 of 3/);
+    expect(screen.getByText("first").closest("li")).toHaveTextContent("Check again after accepting the alert.");
+    expect(screen.getByText("second").closest("li")).toHaveTextContent("Unconfirmed");
+    expect(screen.queryByText(/on all 3/)).not.toBeInTheDocument();
+  });
+  it("identifies the server and reason that prevent replacement", async () => {
+    const view = reading();
+    const failed = view.backend_verification.backends[2]!;
+    failed.state = "previous";
+    failed.observed_fingerprint = old;
+    identityApplication.mockResolvedValue(view);
+    await setup()();
+    await screen.findByText(/2 of 3 reviewed servers/);
+    const item = screen.getByText("third").closest("li");
+    expect(item).toHaveTextContent("third.test:443");
+    expect(item).toHaveTextContent("Still presenting the previous certificate");
+  });
   it("checks the exact record only on request and rejects a newly stale backend on refresh", async () => {
     const check = setup();
     expect(getCertificate).not.toHaveBeenCalled();

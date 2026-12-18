@@ -27273,7 +27273,13 @@ export const messages = {
     description: "Live replacement evidence for the accepted certificate expiry alert.",
   },
   "notifications.recovery.rollback": {
-    defaultMessage: "Recovery unverified. The service was rolled back. Check what it serves and plan a new replacement.",
+    defaultMessage:
+      "Recovery unverified. Original certificate observed on all {expected} reviewed servers as of {time}. The expiry risk remains. Plan a new replacement.",
+    description: "All reviewed listeners returned to the original certificate after rollback.",
+  },
+  "notifications.recovery.partialRollback": {
+    defaultMessage:
+      "Recovery unverified. Original certificate observed on {verified} of {expected} reviewed servers. Check the remaining servers before relying on rollback.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",
   },
   "notifications.recovery.partial": {

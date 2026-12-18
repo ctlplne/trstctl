@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type Certificate, type Notification, type IdentityApplicationView } from "@/lib/api";
-import { liveBackendReview, observationLifetime } from "@/lib/backendReview";
+import { backendLabels, liveBackendReview, observationLifetime } from "@/lib/backendReview";
 import { useAuth } from "@/auth/AuthProvider";
 import { useApiQuery } from "@/lib/query";
 
@@ -60,7 +60,6 @@ function Evidence({ data, accepted }: { data: Snapshot; accepted: number }) {
   const check = view.backend_verification;
   if (!view.certificate) return <p>{t("notifications.recovery.unknown")}</p>;
   if (!successor) return <p>{t("notifications.recovery.same")}</p>;
-  if (check?.direction === "rollback") return <p>{t("notifications.recovery.rollback")}</p>;
   const until = Date.parse(successor.not_after ?? "");
   if (
     successor.status !== "active" ||
@@ -72,29 +71,44 @@ function Evidence({ data, accepted }: { data: Snapshot; accepted: number }) {
     return <p>{t("notifications.recovery.invalid")}</p>;
   if (!check || !check.expected || view.identity.terminal_pending || !["served", "delivered", "issued"].includes(view.inventory_state))
     return <p>{t("notifications.recovery.unknown")}</p>;
+  // A rollback receipt identifies the intended direction. Only fresh listener
+  // evidence can say which servers have actually returned to the original.
+  const rollback = check.direction === "rollback";
   if (
-    check.direction !== "replace" ||
+    (!rollback && check.direction !== "replace") ||
     digest(check.previous) !== digest(original.fingerprint) ||
-    digest(check.fingerprint) !== digest(successor.fingerprint) ||
-    digest(check.previous) === digest(check.fingerprint)
+    digest(check.fingerprint) !== digest(rollback ? original.fingerprint : successor.fingerprint) ||
+    digest(original.fingerprint) === digest(successor.fingerprint)
   )
     return <p>{t("notifications.recovery.other")}</p>;
   const review = liveBackendReview(check, now);
   if (review.state === "unknown" || !(Date.parse(review.as_of) <= now) || !Number.isFinite(accepted)) return <p>{t("notifications.recovery.unknown")}</p>;
   const missing = review.backends.filter((b) => b.state !== "verified" || !(Date.parse(b.checked_at ?? "") >= accepted) || !digest(b.evidence_digest));
   const verified = Math.min(review.verified, review.expected - missing.length);
-  if (review.state === "verified" && verified === review.expected) {
+  if (rollback && review.state === "rolled_back" && verified === review.expected) {
+    return <p>{t("notifications.recovery.rollback", { expected: String(review.expected), time: formatDateTime(review.as_of) })}</p>;
+  }
+  if (!rollback && review.state === "verified" && verified === review.expected) {
     return <p>{t("notifications.recovery.verified", { expected: String(review.expected), time: formatDateTime(review.as_of) })}</p>;
   }
-  if (verified === review.expected) return <p>{t("notifications.recovery.unknown")}</p>;
+  if (verified === review.expected || review.expected - verified !== missing.length) return <p>{t("notifications.recovery.unknown")}</p>;
   return (
     <>
-      <p>{t("notifications.recovery.partial", { verified: String(verified), expected: String(review.expected) })}</p>
+      <p>
+        {t(rollback ? "notifications.recovery.partialRollback" : "notifications.recovery.partial", {
+          verified: String(verified),
+          expected: String(review.expected),
+        })}
+      </p>
       <ul className="list-disc ps-4">
         {missing.map((b) => (
           <li key={b.target_id}>
-            {b.address || b.name || b.target_id}{" "}
-            {b.state === "verified" && Date.parse(b.checked_at ?? "") < accepted ? t("notifications.recovery.before") : null}
+            <strong>{b.name || b.target_id}</strong> {b.address && b.address !== b.name ? <span>{b.address} </span> : null}
+            {b.state !== "verified"
+              ? t(backendLabels[b.state as keyof typeof backendLabels] ?? "identities.backends.unknown")
+              : Date.parse(b.checked_at ?? "") < accepted
+                ? t("notifications.recovery.before")
+                : t("identities.backends.proof")}
           </li>
         ))}
       </ul>
