@@ -611,9 +611,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                 <tr key={row.certificate.id}>
                   <th scope="row" className="px-4 py-3 font-medium">
                     <span>{row.commonName}</span>
-                    {!row.certificate.owner_id && (
-                      <code className="mt-1 block max-w-60 break-all text-xs font-normal text-muted-foreground">{"certificate/" + row.certificate.id}</code>
-                    )}
+                    <code className="mt-1 block max-w-60 break-all text-xs font-normal text-muted-foreground">{"certificate/" + row.certificate.id}</code>
                   </th>
                   <td className="px-3 py-3">{row.environment}</td>
                   <td className="px-3 py-3 whitespace-nowrap">{row.deadline}</td>

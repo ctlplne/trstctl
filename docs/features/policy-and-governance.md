@@ -466,6 +466,11 @@ decision.
 
 #### Personal expiry email
 
+If several devices have the same hostname, find the certificate by its
+fingerprint. Match the `certificate/<id>` in the action queue before opening
+**Check alert contacts**. This opens the assigned owner's record. Editing
+that record affects all assets that use the contact.
+
 When assigning a certificate, select an owner and read **Personal expiry
 alerts** before confirming. Choose **Review alert contacts** to inspect that
 person's record in a new tab while keeping the assignment draft open. After changing the account, contact or escalation chain,

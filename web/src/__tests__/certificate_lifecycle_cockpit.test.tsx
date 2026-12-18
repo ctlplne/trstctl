@@ -832,6 +832,36 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(detail.querySelector('time[datetime="2026-08-31T00:24:48Z"]')).not.toBeNull();
   });
 
+  it("keeps the exact ID and correct contact for each assigned certificate sharing a hostname", async () => {
+    const [owner] = await apiMock.owners();
+    const ids = ["sensor-1", "sensor-10", "sensor+11"];
+    const owners = ids.map((id) => ({ ...owner, id: "contact+" + id, name: "Casey Example", kind: "user" as const, email: "", escalation_chain: [] }));
+    apiMock.owners.mockResolvedValue(owners);
+    apiMock.certificatePage.mockResolvedValue({
+      items: ids.map((id, index) => ({
+        id,
+        owner_id: "contact+" + id,
+        tenant_id: "tenant-1",
+        subject: "CN=sensor.devices.example.test",
+        source: "protocol:cmp",
+        issuer: "CN=Device CA",
+        fingerprint: "fingerprint-" + index,
+        status: "active",
+        not_after: "2026-09-04T12:00:00Z",
+      })),
+    });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    const rows = await queue.findAllByRole("row", { name: /sensor\.devices\.example\.test/ });
+    expect(rows).toHaveLength(3);
+    for (const id of ids) {
+      const label = queue.getByText("certificate/" + id);
+      const row = label.closest("tr")!;
+      const link = within(row).getByRole("link", { name: "Check alert contacts" });
+      expect(link).toHaveAttribute("href", "/owners?owner=" + encodeURIComponent("contact+" + id));
+    }
+  });
+
   it("distinguishes three same-name certificates and opens ownership for exactly one inventory record", async () => {
     const ids = ["sensor-1", "sensor-10", "sensor+11"];
     apiMock.certificatePage.mockResolvedValue({
