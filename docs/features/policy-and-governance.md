@@ -591,15 +591,22 @@ warning keeps the original text and receipt. The team gets no extra copy.
 Enabling personal notices today leaves earlier team-only installations’
 warnings alone.
 
-If you change ownership while a personal reply is pending, refresh the
-original alert. The former responder can no longer accept it or hand it off.
-The next scan checks the same certificate against the new owner's attestation,
-active contacts and allowed domains. If someone qualifies, **View follow-up**
-opens a separate request with its own deadline and delivery receipt. The
-original receipt stays with its original recipient. Confirming the same
-assignment again leaves the deadline alone. If nobody qualifies, check
-ownership and contact the responsible team directly. This transfer applies
-to pending requests. Already accepted decisions stay in the history.
+If you change ownership while a reply is pending or after someone accepted,
+refresh the original alert. It shows that the assignment changed. The
+outgoing responder can no longer act on that request. Confirming the same
+owner leaves the decision and any pending deadline alone.
+
+The next scan checks the same active certificate against the new owner's
+attestation, contacts and allowed domains. **View follow-up** opens the
+replacement request with its own deadline and delivery receipt. The new
+responder must accept separately. The original receipt stays with its
+recipient, and the event history retains the outgoing person's acceptance.
+
+If no follow-up appears, check the new contact and call the responsible
+team directly. For a transfer after acceptance, the scheduler checks
+again while the certificate remains active and unexpired. On upgrade,
+this requires the earlier personal delivery and its recorded acceptance.
+Verify the live endpoints separately before closing the incident.
 
 The deadline starts when each personal warning is queued. It is the earlier
 of the configured window and half the remaining time to certificate expiry.

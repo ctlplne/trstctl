@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -137,6 +139,115 @@ func (f responseFixture) reassign(t *testing.T, replacement string) {
 	t.Helper()
 	if _, err := f.h.srv.orch.AssignOwnership(t.Context(), f.h.tenant, replacement, []string{"certificate/" + f.cert.ID}, "transfer the on-call rotation", "review"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Acknowledging an incident is a decision by one person, not permanent
+// coverage for every future owner of that certificate.
+func TestServedExpiryTransferAfterAcceptance(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.respond(t, first, "alex", "accept", "accepted-first", http.StatusOK)
+	f.checkResponse(t, first, "accepted", "alex")
+	f.reassign(t, f.ownerID)
+	f.advance(t, first.ExpiryDue.Add(time.Second))
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("confirming the owner restarted an accepted incident")
+	}
+	f.checkResponse(t, first, "accepted", "alex")
+	replacement := f.transferOwner(t)
+	f.reassign(t, replacement)
+	f.checkResponse(t, first, "changed", "alex")
+	f.respond(t, first, "alex", "handoff", "former-owner-after-accept", http.StatusForbidden)
+	f.restart(t)
+	f.run(t)
+	if n := len(f.relay.envelopes); n != 1 {
+		t.Fatalf("after acceptance and reassignment got %d fresh deliveries, want exactly one for the replacement", n)
+	}
+	fresh := f.transferReceipt(t, first, replacement, responseBackup)
+	f.respond(t, fresh, "alex", "accept", "departed-responder", http.StatusForbidden)
+	f.respond(t, fresh, "robin", "accept", "incoming-responder", http.StatusOK)
+	if err := f.h.srv.proj.Rebuild(t.Context(), f.h.log); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	f.advance(t, fresh.ExpiryDue.Add(time.Second))
+	f.checkResponse(t, fresh, "accepted", "robin")
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("repeat sweep or replay duplicated an accepted transfer")
+	}
+
+	// The projected decision now points at a new notice. Verify the log
+	// still proves who accepted first, why it moved, and who took over.
+	var decisions []store.ExpiryDecision
+	if err := f.h.log.Replay(t.Context(), 0, func(e events.Event) error {
+		if e.TenantID != f.h.tenant || e.Type != projections.EventExpiryResponse {
+			return nil
+		}
+		var d store.ExpiryDecision
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			return err
+		}
+		if d.CertificateID == f.cert.ID {
+			decisions = append(decisions, d)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(decisions) != 3 || decisions[0].State != "accepted" || decisions[0].ActorRef != first.ResponderRef || decisions[0].NoticeKey != first.IdempotencyKey ||
+		decisions[1].State != "changed" || decisions[1].ActorRef != "" || decisions[1].NoticeKey != first.IdempotencyKey || decisions[1].NextKey != fresh.IdempotencyKey ||
+		decisions[2].State != "accepted" || decisions[2].NoticeKey != fresh.IdempotencyKey || decisions[2].ActorRef != fresh.ResponderRef {
+		t.Fatal("missing or misattributed acceptance and transfer history")
+	}
+}
+
+func TestServedExpiryAcceptedTransferWaitsForAttestation(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.respond(t, first, "alex", "accept", "before-late-transfer", http.StatusOK)
+	replacement := servedCreateID(t, f.h, f.admin, "late-owner", "/api/v1/owners", map[string]any{
+		"kind": "user", "name": "On-call", "email": responseBackup, "application_id": "orders", "service": "orders", "environment": "drill", "business_unit": "commerce",
+	})
+	f.reassign(t, replacement)
+	f.run(t)
+	f.run(t)
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("unattested owner received a new request")
+	}
+	f.checkResponse(t, first, "changed", "alex")
+	if prior := f.notice(t, first.IdempotencyKey); prior.Decision != "accepted" || prior.NextNoticeID != nil || prior.ExpiryDue != nil {
+		t.Fatal("an unverified assignment discarded or forwarded the previous acceptance")
+	}
+	if code, _ := secretsReqKey(t, f.h, http.MethodPost, "/api/v1/owners/"+replacement+"/attest", f.admin, "late-approval", map[string]any{}); code != http.StatusOK {
+		t.Fatalf("attest replacement: %d", code)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			<-start
+			_, err := f.h.srv.runLifecycleAlertsOnce(t.Context())
+			done <- err
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.run(t)
+
+	fresh := f.transferReceipt(t, first, replacement, responseBackup)
+	f.respond(t, fresh, "robin", "accept", "after-late-transfer", http.StatusOK)
+	f.run(t)
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("competing sweeps repeated a transfer")
 	}
 }
 

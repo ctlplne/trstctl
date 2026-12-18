@@ -119,7 +119,7 @@ func (s *Store) ScheduleExpiryResponseTx(ctx context.Context, tx pgx.Tx, tenant,
 }
 
 func (s *Store) CompleteExpiryResponseTx(ctx context.Context, tx pgx.Tx, tenant string, id int64) error {
-	_, err := tx.Exec(ctx, `UPDATE outbox SET expiry_due_at=NULL WHERE tenant_id=$1 AND id=$2 AND destination='notification.expiry_owner'`, tenant, id)
+	_, err := tx.Exec(ctx, `UPDATE outbox SET expiry_due_at=NULL,expiry_contact_checked_at=NULL WHERE tenant_id=$1 AND id=$2 AND destination='notification.expiry_owner'`, tenant, id)
 	return err
 }
 
@@ -129,6 +129,46 @@ func (s *Store) LockExpiryNoticeTx(ctx context.Context, tx pgx.Tx, tenant string
 		return NotificationOutboxRecord{}, err
 	}
 	return getNotificationOutboxTx(ctx, tx, tenant, locked)
+}
+
+// A person's acceptance stops that person's timer. A later transfer of
+// the same active certificate starts a separate decision for the new owner.
+// Join the projected decision to its exact original receipt so already
+// accepted notices work across an upgrade without manufacturing history.
+const acceptedTransferFrom = ` FROM notification_responses d
+ JOIN outbox o ON o.tenant_id=d.tenant_id AND o.idempotency_key=d.notice_key
+ JOIN certificates c ON c.tenant_id=d.tenant_id AND c.id=d.certificate_id`
+const acceptedTransferFilter = `d.state='accepted' AND d.next_key='' AND o.expiry_due_at IS NULL
+ AND o.status='delivered' AND o.expiry_responder_ref=d.actor_ref
+ AND (o.expiry_certificate_id=c.id OR (o.expiry_certificate_id IS NULL AND split_part(o.idempotency_key,':',2)=c.id::text))
+ AND c.status='active' AND c.not_after>$1 AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+ AND ` + expiryTransferredSQL
+
+// Keep this batch separate from expiring deadlines. An assignment with
+// no attested contact can wait for a correction without blocking other
+// transfers, earlier alerts or the ordinary deadline queue.
+func (s *Store) AcceptedExpiryTransfers(ctx context.Context, tenant string, now time.Time) ([]int64, error) {
+	var ids []int64
+	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT o.id`+acceptedTransferFrom+`
+ WHERE d.tenant_id=$2 AND `+acceptedTransferFilter+`
+ ORDER BY o.expiry_contact_checked_at NULLS FIRST,o.id LIMIT 100`, now, tenant)
+		if err != nil {
+			return err
+		}
+		var collectErr error
+		ids, collectErr = pgx.CollectRows(rows, pgx.RowTo[int64])
+		return collectErr
+	})
+	return ids, err
+}
+
+// This operational cursor only orders retries. It never changes an
+// acceptance, recipient or delivery receipt.
+func (s *Store) DeferAcceptedExpiryTransferTx(ctx context.Context, tx pgx.Tx, tenant string, id int64, now time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE outbox SET expiry_contact_checked_at=$3
+ WHERE tenant_id=$1 AND id=$2 AND destination='notification.expiry_owner' AND expiry_due_at IS NULL`, tenant, id, now)
+	return err
 }
 
 // One bounded batch per tenant and sweep. Read markers never stop a timer.

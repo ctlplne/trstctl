@@ -106,7 +106,7 @@ func (s *Store) ListAlertableCertificates(ctx context.Context, tenantID string, 
 }
 
 // TenantsWithAlertableCertificates returns tenant ids that currently have at least
-// one new warning, a first personal contact to check or a due responder timer.
+// one new warning, a pending contact, a transferred acceptance or a due timer.
 // It is a system enumerator only:
 // each tenant's actual certificate rows are then loaded by ListAlertableCertificates
 // under that tenant's RLS context.
@@ -125,6 +125,8 @@ func (s *Store) TenantsWithAlertableCertificates(ctx context.Context, now, befor
             SELECT o.tenant_id::text FROM outbox o
              WHERE o.expiry_due_at IS NOT NULL AND o.status<>'processing'
                AND (o.expiry_due_at<=$1 OR `+expiryTransferredSQL+`)
+            UNION
+            SELECT d.tenant_id::text`+acceptedTransferFrom+` WHERE `+acceptedTransferFilter+`
             UNION
             SELECT o.tenant_id::text`+pendingExpiryContactSQL+`
           ORDER BY 1`, now, before)

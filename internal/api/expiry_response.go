@@ -40,9 +40,11 @@ func responseForExpiry(row store.NotificationOutboxRecord, alert notify.Alert) *
 	r := &expiryResponse{State: row.Decision, DueAt: alert.Response.DueAt, Responder: row.Responder, Actor: row.DecidedBy, At: row.DecidedAt}
 	if r.State == "" {
 		r.State = "waiting"
-		if row.ExpiryTransferred {
-			r.State = "changed"
-		}
+	}
+	// A past acceptance belongs to the prior assignment. The replacement
+	// can be awaiting attestation or delivery, so a link may arrive later.
+	if row.ExpiryTransferred && (r.State == "waiting" || r.State == "accepted") {
+		r.State = "changed"
 	}
 	if row.NextNoticeID != nil {
 		r.NextID = strconv.FormatInt(tenantview.MaskID(row.TenantID, tenantview.OutboxID, *row.NextNoticeID), 10)

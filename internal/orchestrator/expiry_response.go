@@ -63,6 +63,15 @@ func (o *Orchestrator) EscalateExpiryResponses(ctx context.Context, tenant strin
 			errs = append(errs, err)
 		}
 	}
+	transfers, err := o.store.AcceptedExpiryTransfers(ctx, tenant, now)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, id := range transfers {
+		if err := o.decideExpiry(ctx, tenant, id, owners, "", false, nil, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -96,7 +105,7 @@ func (o *Orchestrator) requireExpiryBackupTx(ctx context.Context, tx pgx.Tx, ten
 
 // Lock the original delivery before checking the command. The timer and
 // manual commands share one canonical event ID. A second decision is only
-// possible when the person who accepted later requests a handoff.
+// possible for an accepted notice on a handoff or a verified owner transfer.
 func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64, owners *notify.ExpiryOwners, actor string, handoff bool, roles *authz.Registry, now time.Time) error {
 	if owners == nil || o.outbox == nil || o.log == nil {
 		return ErrExpiryState
@@ -122,10 +131,16 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 				return err
 			}
 			now = time.Now().UTC()
-		} else if row.ExpiryDue == nil || (row.ExpiryDue.After(now) && !row.ExpiryTransferred) || row.OutboxStatus == "processing" {
+		} else if row.OutboxStatus == "processing" {
+			return nil
+		} else if row.ExpiryDue == nil {
+			if row.Decision != "accepted" || !row.ExpiryTransferred || row.NextNoticeID != nil || row.OutboxStatus != "delivered" {
+				return nil
+			}
+		} else if row.ExpiryDue.After(now) && !row.ExpiryTransferred {
 			return nil
 		}
-		afterAccept := row.Decision == "accepted" && handoff
+		afterAccept := row.Decision == "accepted" && (handoff || automatic)
 		if !automatic && row.ExpiryDue == nil && !afterAccept {
 			return ErrExpiryState
 		}
@@ -141,6 +156,11 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 				return err
 			}
 			next := plan.Next
+			if automatic && afterAccept && (plan.ReplacementOwner == "" || !plan.Valid || next == nil || !next.Request.DueAt.After(now)) {
+				// Keep the original record until the new owner has a usable
+				// contact. No event or delivery is warranted on a failed check.
+				return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
+			}
 			if !automatic {
 				if !plan.Valid || plan.Current == nil {
 					return ErrExpiryResponder
