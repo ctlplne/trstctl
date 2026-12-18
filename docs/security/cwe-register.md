@@ -2188,7 +2188,7 @@ not this file.
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:470` | the lab's own dovecot (CWE-78) |
 | `internal/agent/reportstate/local_account_rotation_test.go:303` | current Go test executable with one fixed test selector and an owned public temp root; no shell or credentials (CWE-78) |
 | `internal/agent/reportstate/task_execution_test.go:337` | the current Go test executable and one fixed test name, public owned fixture root only, no shell or credential (CWE-78) |
-| `internal/agent/secretrender/secretrender.go:750` | operator-configured reload argv from the renderer's own configuration; running it is the feature (CWE-78) |
+| `internal/agent/secretrender/secretrender.go:818` | operator-configured reload argv from the renderer's own configuration; running it is the feature (CWE-78) |
 | `internal/agent/sessionobserve/observer_linux_test.go:101` | the proof's own traffic script, named by the proof runner (CWE-78) |
 | `internal/agent/sshkrl/revocations_test.go:92` | fixed ssh-keygen argv over test-owned temp paths |
 | `internal/agent/sshtrust/sshd_live_test.go:61` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -3054,10 +3054,10 @@ not this file.
 | `internal/agent/secretrender/replacement_test.go:53` | this test reads only its own temporary renderer destination (CWE-22) |
 | `internal/agent/secretrender/replacement_test.go:82` | this test reads only its own temporary renderer destination (CWE-22) |
 | `internal/agent/secretrender/restrict_windows_test.go:70` | the test's own file (CWE-22) |
-| `internal/agent/secretrender/secretrender.go:398` | the renderer's own state directory and a validated template name (CWE-22) |
-| `internal/agent/secretrender/secretrender.go:832` | a fresh random name beside the configured destination (CWE-22) |
-| `internal/agent/secretrender/secretrender.go:874` | the destination's own directory (CWE-22) |
-| `internal/agent/secretrender/secretrender.go:986` | operator-configured token file (CWE-22) |
+| `internal/agent/secretrender/secretrender.go:403` | the renderer's own state directory and a validated template name (CWE-22) |
+| `internal/agent/secretrender/secretrender.go:902` | a fresh random name beside the configured destination (CWE-22) |
+| `internal/agent/secretrender/secretrender.go:944` | the destination's own directory (CWE-22) |
+| `internal/agent/secretrender/secretrender.go:1056` | operator-configured token file (CWE-22) |
 | `internal/agent/secretrender/secretrender_test.go:83` | the test's own temp file (CWE-22) |
 | `internal/agent/secretrender/secretrender_test.go:142` | the test's own temp file (CWE-22) |
 | `internal/agent/secretrender/secretrender_test.go:154` | the test's own temp file (CWE-22) |

@@ -2378,6 +2378,21 @@ the last file keeps serving until `freshness` runs out. Then it's removed and th
 application reloaded, or kept if the template says `on_stale: keep`. The fetch time lives
 in a state file with no values, so the bound holds across an agent restart.
 
+If the application refuses a reload, the agent retries on the next successful
+fetch, even after an agent restart. Make the reload command safe to repeat.
+The agent can stop between the command succeeding and recording that result.
+Once the reload is recorded, a failed probe retries without another reload.
+The agent retries missing delivery reports in order and checks the application
+again before resending a pending verification. A newer write supersedes pending
+reports for the older file. Without a probe, delivery stops at `injected`.
+
+Upgrade while the control plane is reachable. Older state files lack a record
+of which destination the agent wrote. On the first successful fetch the agent
+rebuilds the file and runs its reload hook. Changes to the template, consumer,
+tenant or server also trigger a fresh write. During an outage the agent refuses
+to delete a destination it cannot match to its last write. If you move a file,
+check the old path separately and retire the old copy when it is safe.
+
 To check a rotation in the console, open the secret’s metadata in the native store
 and look under **Application delivery**. If a consumer wrote version 3 but last
 verified version 2, check the application reload and its verification probe.

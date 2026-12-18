@@ -303,6 +303,11 @@ func signalKnown(name string) bool {
 // templateState is what the renderer keeps between runs: versions and times,
 // never values.
 type templateState struct {
+	DestinationID       string                `json:"destination_id,omitempty"`
+	DeliveryScope       string                `json:"delivery_scope,omitempty"`
+	ReloadPending       bool                  `json:"reload_pending,omitempty"`
+	InjectionPending    bool                  `json:"injection_pending,omitempty"`
+	ConfirmationPending bool                  `json:"confirmation_pending,omitempty"`
 	ReplacementChangeID string                `json:"replacement_change_id,omitempty"`
 	Versions            map[string]int        `json:"versions"`
 	FetchedAt           time.Time             `json:"fetched_at"`
@@ -487,20 +492,16 @@ func (r *Renderer) reconcile(ctx context.Context, t Template) error {
 		}
 		replace[ref] = true
 	}
-	staticChanged := !maps.Equal(rendered, st.Versions) || statErr != nil || st.Removed
+	scope, err := r.deliveryScope(t)
+	if err != nil {
+		return err
+	}
+	// Older receipts have no destination or consumer binding. Rebuild from
+	// current values once rather than attesting to whichever file is now at
+	// the configured path. An approved bootstrap is still fetched by exact ID.
+	staticChanged := !maps.Equal(rendered, st.Versions) || statErr != nil || st.Removed || st.DeliveryScope != scope
 	if !staticChanged && len(replace) == 0 {
-		if !st.Verified && t.Verify.URL != "" && r.verify(ctx, t, values) == nil {
-			st.Verified = true
-			r.reportQuietly(ctx, t, "verified", rendered)
-		}
-		if st.Verified && t.Replacement != nil && len(rendered) > 0 {
-			// Retrying this immutable report also recovers a lost HTTP response.
-			r.reportQuietly(ctx, t, "verified", rendered)
-		}
-		if st.Verified || t.Verify.URL == "" {
-			r.retireLeases(ctx, t, &st)
-		}
-		return r.saveState(t, st)
+		return r.finishDelivery(ctx, t, &st, values)
 	}
 	leaseValues := map[string][]byte{}
 	defer func() {
@@ -572,29 +573,75 @@ func (r *Renderer) reconcile(ctx context.Context, t Template) error {
 		return writeErr
 	}
 	st.Versions, st.WrittenAt, st.Verified, st.Removed = rendered, now, false, false
+	st.DestinationID = crypto.SHA256Hex([]byte(t.Destination))
+	st.DeliveryScope = scope
+	st.ReloadPending = t.Reload.ways() > 0
+	st.InjectionPending = len(rendered) > 0
+	st.ConfirmationPending = false
 	if err := r.saveState(t, st); err != nil {
 		return err
 	}
-	r.reportQuietly(ctx, t, "injected", rendered)
-	if err := r.reload(ctx, t); err != nil {
-		return fmt.Errorf("reload after writing %s: %w", t.Destination, err)
-	}
-	if t.Verify.URL != "" {
-		if err := r.verify(ctx, t, values); err != nil {
-			r.logger.Warn("application did not verify the new values", slog.String("template", t.Name), slog.String("error", err.Error()))
-			return r.saveState(t, st)
-		}
-		st.Verified = true
-		r.reportQuietly(ctx, t, "verified", rendered)
-	}
-	// Replacement before revocation: a replaced lease is revoked only once the
-	// application took its replacement.
-	r.retireLeases(ctx, t, &st)
-	if err := r.saveState(t, st); err != nil {
+	if err := r.finishDelivery(ctx, t, &st, values); err != nil {
 		return err
 	}
 	r.logger.Info("secret template written", slog.String("template", t.Name), slog.String("destination", t.Destination))
 	return nil
+}
+
+// The same version numbers can describe different destinations, consumers
+// and applications. Never carry a pending report or probe across that change.
+func (r *Renderer) deliveryScope(t Template) (string, error) {
+	raw, err := json.Marshal(struct {
+		Server, Tenant, Consumer string
+		Template                 Template
+	}{r.cfg.Server, r.cfg.Tenant, r.cfg.Consumer, t})
+	if err != nil {
+		return "", err
+	}
+	defer secret.Wipe(raw)
+	return crypto.SHA256Hex(raw), nil
+}
+
+// A reload is at least once. Persist the pending flag before the hook runs
+// and its completion before probing. A slow or failing probe must not cause
+// another successful reload.
+func (r *Renderer) finishReload(ctx context.Context, t Template, st *templateState) error {
+	if !st.ReloadPending {
+		return nil
+	}
+	if err := r.reload(ctx, t); err != nil {
+		return fmt.Errorf("reload %s: %w", t.Destination, err)
+	}
+	st.ReloadPending = false
+	return r.saveState(t, *st)
+}
+
+func (r *Renderer) finishDelivery(ctx context.Context, t Template, st *templateState, values map[string][]byte) error {
+	if st.InjectionPending {
+		st.InjectionPending = !r.reportDelivery(ctx, t, "injected", st.Versions)
+	}
+	if err := r.finishReload(ctx, t, st); err != nil {
+		// A delivered injection need not be sent again while the hook recovers.
+		return errors.Join(err, r.saveState(t, *st))
+	}
+	if t.Verify.URL != "" && (!st.Verified || st.ConfirmationPending) {
+		// A report can outlive an application restart. Require a current probe
+		// before resending it, and never acknowledge a version ahead of its write.
+		if err := r.verify(ctx, t, values); err != nil {
+			st.Verified = false
+			r.logger.Warn("application did not verify the new values", slog.String("template", t.Name), slog.String("error", err.Error()))
+			return r.saveState(t, *st)
+		}
+		st.Verified = true
+		st.ConfirmationPending = true
+	}
+	if st.Verified && !st.InjectionPending && (st.ConfirmationPending || t.Replacement != nil) {
+		st.ConfirmationPending = !r.reportDelivery(ctx, t, "verified", st.Versions)
+	}
+	if st.Verified || t.Verify.URL == "" {
+		r.retireLeases(ctx, t, st)
+	}
+	return r.saveState(t, *st)
 }
 
 // renewKeyStamp is the second-resolution stamp in a renewal's Idempotency-Key.
@@ -690,7 +737,21 @@ func leaseField(credential []byte, field string) ([]byte, error) {
 // stale handles a template whose values can't be fetched: within the freshness
 // bound the last file keeps serving; past it, the file is removed (or kept).
 func (r *Renderer) stale(ctx context.Context, t Template, st templateState, cause error) error {
-	if st.FetchedAt.IsZero() || st.Removed {
+	// Stale state must never remove a new destination just because its
+	// template reuses the same name. Only successful writes bind a path.
+	if !st.WrittenAt.IsZero() && st.DestinationID != crypto.SHA256Hex([]byte(t.Destination)) {
+		return fmt.Errorf("cannot confirm the last written destination during outage: %w", cause)
+	}
+	if st.Removed && st.ReloadPending {
+		scope, err := r.deliveryScope(t)
+		if err != nil {
+			return err
+		}
+		if st.DeliveryScope == scope {
+			return r.finishReload(ctx, t, &st)
+		}
+	}
+	if st.WrittenAt.IsZero() || st.FetchedAt.IsZero() || st.Removed {
 		return fmt.Errorf("control plane unreachable: %w", cause)
 	}
 	// A lease credential is dead at its own expiry, whatever the freshness bound.
@@ -715,11 +776,18 @@ func (r *Renderer) stale(ctx context.Context, t Template, st templateState, caus
 	// The file is gone: its held lease credentials go with it.
 	r.held.keep(t.Name, nil)
 	st.Removed, st.Verified = true, false
+	st.InjectionPending, st.ConfirmationPending = false, false
+	st.ReloadPending = t.Reload.ways() > 0
+	scope, err := r.deliveryScope(t)
+	if err != nil {
+		return err
+	}
+	st.DeliveryScope = scope
 	if err := r.saveState(t, st); err != nil {
 		return err
 	}
 	r.logger.Warn("removed a file past its freshness bound", slog.String("template", t.Name), slog.String("destination", t.Destination))
-	return r.reload(ctx, t)
+	return r.finishReload(ctx, t, &st)
 }
 
 func (r *Renderer) reload(ctx context.Context, t Template) error {
@@ -800,13 +868,15 @@ func (r *Renderer) verify(ctx context.Context, t Template, values map[string][]b
 	}
 }
 
-func (r *Renderer) reportQuietly(ctx context.Context, t Template, state string, versions map[string]int) {
+func (r *Renderer) reportDelivery(ctx context.Context, t Template, state string, versions map[string]int) bool {
 	if r.report == nil || len(versions) == 0 {
-		return
+		return true
 	}
 	if err := r.report.Report(ctx, r.cfg.Consumer, state, versions); err != nil {
 		r.logger.Warn("delivery report not sent", slog.String("template", t.Name), slog.String("state", state), slog.String("error", err.Error()))
+		return false
 	}
+	return true
 }
 
 // writeAtomic writes content to path so a reader sees the old file or the new
