@@ -12721,6 +12721,50 @@ export const messages = {
     defaultMessage: "Checking recent jobs…",
     description: "Honest loading state while recent work is being read.",
   },
+  "operations.attention.tenantOnly": {
+    defaultMessage: "Only recent work and this tenant’s commands are shown. Agent queue counts are unavailable.",
+    description: "Jobs and queues. tenant only.",
+  },
+  "operations.attention.queueUnavailable": {
+    defaultMessage: "Background command counts are unavailable. Check Deployment health below.",
+    description: "Jobs and queues. queue unavailable.",
+  },
+  "operations.attention.tenantCommands": {
+    defaultMessage: "Background commands for this tenant",
+    description: "Jobs and queues. tenant commands.",
+  },
+  "operations.attention.queueScope": {
+    defaultMessage: "This includes older commands. Check the delivery record before retrying. A failed attempt can remain here after recovery.",
+    description: "Jobs and queues. queue scope.",
+  },
+  "operations.attention.checkNotifications": {
+    defaultMessage: "Check notification deliveries",
+    description: "Jobs and queues. check notifications.",
+  },
+  "operations.attention.checkConnectors": {
+    defaultMessage: "Check connectors",
+    description: "Jobs and queues. check connectors.",
+  },
+  "operations.attention.oldestAgent": {
+    defaultMessage: "Oldest agent queue across the deployment ({kind})",
+    description: "Jobs and queues. oldest agent.",
+  },
+  "operations.attention.networkHint": {
+    defaultMessage: "Check that an online network agent can reach the endpoint and claim verification jobs.",
+    description: "Jobs and queues. network hint.",
+  },
+  "operations.attention.checkNetwork": {
+    defaultMessage: "Check network agents",
+    description: "Jobs and queues. check network.",
+  },
+  "operations.attention.agentHidden": {
+    defaultMessage: "Agent queue counts are unavailable for this view.",
+    description: "Jobs and queues. agent hidden.",
+  },
+  "operations.dashboard.queueMissing": {
+    defaultMessage: "The server did not return complete queue counts.",
+    description: "Jobs and queues. queue missing.",
+  },
   "operations.attention.empty": {
     defaultMessage: "No failed or waiting jobs.",
     description: "Healthy state after both recent jobs and agent queues have been checked.",

@@ -39,6 +39,7 @@ const { apiMock } = vi.hoisted(() => ({
     approveApprovalRequest: vi.fn(),
     denyApprovalRequest: vi.fn(),
     agentJobPosture: vi.fn(),
+    operationsDashboard: vi.fn(),
     bulkheadStats: vi.fn(),
     renewalSLO: vi.fn(),
     approveIdentityAction: vi.fn(),
@@ -96,6 +97,9 @@ describe("operational console surface", () => {
       status: "denied",
       approval_count: 1,
       required_approvals: 2,
+    });
+    apiMock.operationsDashboard.mockResolvedValue({
+      queues: { state: "ok", detail: "Draining", pending: 0, processing: 0, stranded: 0, failed: 0 },
     });
     apiMock.agentJobPosture.mockResolvedValue({ served: true, generated_at: "2026-06-19T17:00:00Z", claimable_kinds: [], queues: [] });
     apiMock.bulkheadStats.mockResolvedValue({ served: true, pools: [] });

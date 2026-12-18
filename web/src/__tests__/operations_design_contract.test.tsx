@@ -17,6 +17,7 @@ const { apiMock } = vi.hoisted(() => ({
     approveApprovalRequest: vi.fn(),
     denyApprovalRequest: vi.fn(),
     agentJobPosture: vi.fn(),
+    operationsDashboard: vi.fn(),
     bulkheadStats: vi.fn(),
   },
 }));
@@ -97,6 +98,9 @@ describe("Jobs and queues design contract", () => {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "operator-1", tenant_id: "t1", email: "operator@example.test" });
     apiMock.rotationRuns.mockResolvedValue({ items: [succeededRotation] });
     apiMock.connectorDeliveries.mockResolvedValue({ items: [failedDelivery] });
+    apiMock.operationsDashboard.mockResolvedValue({
+      queues: { state: "ok", detail: "Draining", pending: 0, processing: 0, stranded: 0, failed: 0 },
+    });
     apiMock.approvalRequests.mockResolvedValue([]);
     apiMock.agentJobPosture.mockResolvedValue({
       served: true,
@@ -238,6 +242,106 @@ describe("Jobs and queues design contract", () => {
     expect(within(worklist).getByText("Deployment failed after 3 attempts.")).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Operations queue" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("data-grid-scroll-viewport")).not.toBeInTheDocument();
+  });
+
+  function idleJobs() {
+    apiMock.connectorDeliveries.mockResolvedValue({ items: [] });
+    apiMock.agentJobPosture.mockResolvedValue({
+      served: true,
+      claimable_kinds: ["endpoint.verify"],
+      queues: [{ kind: "endpoint.verify", enabled: true, pending: 0, claimed: 0 }],
+    });
+  }
+
+  it("shows tenant failures even if recent jobs succeeded and no agent has work", async () => {
+    idleJobs();
+    apiMock.operationsDashboard.mockResolvedValue({
+      queues: { state: "warning", detail: "Retained failures", failed: 16, pending: 0, processing: 0, stranded: 0 },
+    });
+    renderOperations();
+    const top = within(await screen.findByRole("region", { name: "Needs attention" }));
+    expect(await top.findByText("Background commands for this tenant")).toBeVisible();
+    expect(top.getByText("0 waiting, 0 running, 0 stranded, 16 failed")).toBeVisible();
+    expect(top.getByRole("link", { name: "Check notification deliveries" })).toHaveAttribute("href", "/notifications");
+    expect(top.getByRole("link", { name: "Check connectors" })).toHaveAttribute("href", "/connectors");
+    expect(screen.queryByText("No failed or waiting jobs.")).not.toBeInTheDocument();
+    expect(apiMock.operationsDashboard).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { state: "ok", pending: 2, processing: 0, stranded: 0 },
+    { state: "critical", pending: 0, processing: 1, stranded: 1 },
+  ])("keeps waiting or stranded tenant commands visible even with idle agents ($state)", async (values) => {
+    idleJobs();
+    apiMock.operationsDashboard.mockResolvedValue({ queues: { ...values, detail: "Worker status", failed: 0 } });
+    renderOperations();
+    const top = within(await screen.findByRole("region", { name: "Needs attention" }));
+    expect(await top.findByText(`${values.pending} waiting, ${values.processing} running, ${values.stranded} stranded, 0 failed`)).toBeVisible();
+    expect(screen.queryByText("No failed or waiting jobs.")).not.toBeInTheDocument();
+  });
+
+  it.each(["missing", "unknown", "denied", "incomplete"])("does not convert %s tenant queue evidence to zero", async (mode) => {
+    idleJobs();
+    if (mode === "denied") apiMock.operationsDashboard.mockRejectedValue(new ApiError(403, "denied"));
+    else if (mode === "missing") apiMock.operationsDashboard.mockResolvedValue({});
+    else if (mode === "incomplete") apiMock.operationsDashboard.mockResolvedValue({ queues: { state: "ok", pending: 0 } });
+    else apiMock.operationsDashboard.mockResolvedValue({ queues: { state: "unknown", pending: 0, processing: 0, stranded: 0, failed: 0 } });
+    renderOperations();
+    const top = within(await screen.findByRole("region", { name: "Needs attention" }));
+    expect(await top.findByText("Background command counts are unavailable. Check Deployment health below.")).toBeVisible();
+    expect(screen.queryByText("0 waiting, 0 running, 0 stranded, 0 failed")).not.toBeInTheDocument();
+    expect(screen.queryByText("No failed or waiting jobs.")).not.toBeInTheDocument();
+  });
+
+  it("offers only recovery actions this operator may open", async () => {
+    idleJobs();
+    apiMock.me.mockResolvedValue({ permissions: ["lifecycle:read", "notifications:read"], subject: "viewer", tenant_id: "t1" });
+    apiMock.operationsDashboard.mockResolvedValue({
+      queues: { state: "warning", detail: "Retained failure", failed: 1, pending: 0, processing: 0, stranded: 0 },
+    });
+    renderOperations();
+    const top = within(await screen.findByRole("region", { name: "Needs attention" }));
+    expect(await top.findByRole("link", { name: "Check notification deliveries" })).toBeVisible();
+    expect(top.queryByRole("link", { name: "Check connectors" })).not.toBeInTheDocument();
+    expect(top.queryByRole("link", { name: "Check network agents" })).not.toBeInTheDocument();
+  });
+
+  it("reports healthy queues only after the tenant and visible agent checks settle", async () => {
+    idleJobs();
+    renderOperations();
+    expect(await screen.findByText("No failed or waiting jobs.")).toBeVisible();
+    expect(screen.queryByText("Agent queue counts are unavailable for this view.")).not.toBeInTheDocument();
+    expect(apiMock.operationsDashboard).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps hidden agent counts distinct from idle queues", async () => {
+    idleJobs();
+    apiMock.agentJobPosture.mockResolvedValue({ served: true, claimable_kinds: ["endpoint.verify"], queues: [] });
+    renderOperations();
+    expect(await screen.findByText("Agent queue counts are unavailable for this view.")).toBeVisible();
+    expect(screen.queryByText("No failed or waiting jobs.")).not.toBeInTheDocument();
+  });
+
+  it("identifies the oldest agent work without double counting the tenant commands", async () => {
+    idleJobs();
+    apiMock.agentJobPosture.mockResolvedValue({
+      served: true,
+      claimable_kinds: ["connector.deploy", "endpoint.verify"],
+      queues: [
+        { kind: "connector.deploy", enabled: true, pending: 1, claimed: 0, oldest_unclaimed_seconds: 61 },
+        { kind: "endpoint.verify", enabled: true, pending: 8, claimed: 0, oldest_unclaimed_seconds: 28800 },
+      ],
+    });
+    apiMock.operationsDashboard.mockResolvedValue({
+      queues: { state: "critical", detail: "Stalled", failed: 16, pending: 9, processing: 0, stranded: 0 },
+    });
+    renderOperations();
+    const top = within(await screen.findByRole("region", { name: "Needs attention" }));
+    expect(await top.findByText("9 jobs are waiting; the oldest has waited 8h.")).toBeVisible();
+    expect(top.getByText("Oldest agent queue across the deployment (endpoint.verify)")).toBeVisible();
+    expect(top.getByRole("link", { name: "Check network agents" })).toHaveAttribute("href", "/agents");
+    expect(top.getByText("9 waiting, 0 running, 0 stranded, 16 failed")).toBeVisible();
+    expect(top.queryByText(/18 jobs/)).not.toBeInTheDocument();
   });
 
   it("keeps an honest empty state and disables an action that has no failed job", async () => {

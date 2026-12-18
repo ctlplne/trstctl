@@ -12,7 +12,8 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { AgentJobLedgerPanel } from "@/pages/operations/AgentJobLedgerPanel";
 import { UncertainDeliveriesPanel } from "@/pages/operations/UncertainDeliveriesPanel";
 import { OperationsLedgerPanel } from "@/pages/operations/OperationsLedgerPanel";
-import { OperationsDashboardPanel } from "@/pages/operations/OperationsDashboardPanel";
+import { Can } from "@/components/rbac";
+import { OperationsDashboardView, QueueCounts, tenantQueue, useOperationsDashboard } from "@/pages/operations/OperationsDashboardPanel";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
@@ -95,6 +96,7 @@ export function Operations() {
     live: { intervalMs: 10_000 },
   });
   const approvals = useApiQuery(approvalRequestsQueryKey, api.approvalRequests, { live: { intervalMs: 10_000 } });
+  const dashboard = useOperationsDashboard();
   const jobPosture = useApiQuery(["agent-job-posture"], () => api.agentJobPosture(), { live: { intervalMs: 10_000 } });
   const bulkheads = useApiQuery(["bulkhead-stats"], () => api.bulkheadStats(), { live: { intervalMs: 10_000 } });
   const renewalSLO = useApiQuery(["renewal-slo"], () => api.renewalSLO(), { live: { intervalMs: 30_000 } });
@@ -123,16 +125,24 @@ export function Operations() {
     [rows],
   );
   const waitingJobs = useMemo(() => (jobPosture.data?.queues ?? []).reduce((total, queue) => total + queue.pending, 0), [jobPosture.data]);
-  const oldestWaitingSeconds = useMemo(
-    () => Math.max(0, ...(jobPosture.data?.queues ?? []).map((queue) => (queue.pending > 0 ? (queue.oldest_unclaimed_seconds ?? 0) : 0))),
-    [jobPosture.data],
-  );
+  const oldestQueue = useMemo(() => {
+    const queues = jobPosture.data?.queues ?? [];
+    return queues.filter((q) => q.pending > 0).sort((a, b) => (b.oldest_unclaimed_seconds ?? 0) - (a.oldest_unclaimed_seconds ?? 0))[0];
+  }, [jobPosture.data]);
+  const oldestWaitingSeconds = oldestQueue?.oldest_unclaimed_seconds ?? 0;
   const disabledWaitingJobs = useMemo(
     () => (jobPosture.data?.queues ?? []).reduce((total, queue) => total + (queue.enabled ? 0 : queue.pending), 0),
     [jobPosture.data],
   );
-  const checkingAttention = loading || jobPosture.loading;
+  const checkingAttention = loading || jobPosture.loading || dashboard.loading;
   const agentQueueUnavailable = !jobPosture.loading && (jobPosture.error !== null || jobPosture.data?.served !== true);
+  // Non-operator tenants see claimable kinds but no deployment-wide counters.
+  const noAgentCounts = !agentQueueUnavailable && !jobPosture.data?.queues?.length;
+  const missingAgentCounts = noAgentCounts && (!jobPosture.data?.queues || jobPosture.data.claimable_kinds?.length !== 0);
+  const queue = tenantQueue(dashboard);
+  const queueNeedsAttention = queue && (queue.state !== "ok" || queue.failed > 0 || queue.stranded > 0 || queue.pending > 0);
+  const clear =
+    !operationsUnavailable && !attentionRows.length && !waitingJobs && !agentQueueUnavailable && !missingAgentCounts && queue && !queueNeedsAttention;
 
   const filteredRows = useMemo(
     () => rows.filter((row) => (!statusFilter || row.statusKey === statusFilter) && (!typeFilter || row.type === typeFilter)),
@@ -211,7 +221,7 @@ export function Operations() {
         <div className="flex items-start gap-3">
           {checkingAttention ? (
             <RefreshCw className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
-          ) : failedRows.length > 0 || waitingJobs > 0 || agentQueueUnavailable || operationsUnavailable ? (
+          ) : !clear || noAgentCounts ? (
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-status-warning" aria-hidden="true" />
           ) : (
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-status-success" aria-hidden="true" />
@@ -222,26 +232,68 @@ export function Operations() {
             </h2>
             {checkingAttention ? (
               <p className="mt-1 text-sm text-muted-foreground">{t("operations.attention.checking")}</p>
-            ) : failedRows.length === 0 && waitingJobs === 0 && !agentQueueUnavailable && !operationsUnavailable ? (
+            ) : clear ? (
               <>
+                {noAgentCounts ? <p className="mt-1 text-sm">{t("operations.attention.tenantOnly")}</p> : null}
                 <p className="mt-1 font-medium">{t("operations.attention.empty")}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{t("operations.attention.emptyDetail")}</p>
               </>
             ) : (
               <div className="mt-1 grid gap-1 text-sm">
+                {!queue ? (
+                  <p className="font-medium">{t("operations.attention.queueUnavailable")}</p>
+                ) : queueNeedsAttention ? (
+                  <div className="grid gap-1">
+                    <p className="font-medium">{t("operations.attention.tenantCommands")}</p>
+                    <p>
+                      <QueueCounts queue={queue} />
+                    </p>
+                    {queue.failed > 0 || queue.stranded > 0 ? (
+                      <>
+                        <p className="text-muted-foreground">{t("operations.attention.queueScope")}</p>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1">
+                          <Can permission="notifications:read">
+                            <Link className="underline" to="/notifications">
+                              {t("operations.attention.checkNotifications")}
+                            </Link>
+                          </Can>
+                          <Can permission="connectors:read">
+                            <Link className="underline" to="/connectors">
+                              {t("operations.attention.checkConnectors")}
+                            </Link>
+                          </Can>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
                 {failedRows.length > 0 ? (
                   <p className="font-medium">
                     {failedRows.length === 1 ? t("operations.attention.failedOne") : t("operations.attention.failedMany", { count: failedRows.length })}
                   </p>
                 ) : null}
-                {waitingJobs > 0 ? (
-                  <p className="text-muted-foreground">
-                    {waitingJobs === 1
-                      ? t("operations.attention.waitingOne", { age: waitLabel(oldestWaitingSeconds) })
-                      : t("operations.attention.waitingMany", { count: waitingJobs, age: waitLabel(oldestWaitingSeconds) })}
-                  </p>
+                {waitingJobs > 0 && oldestQueue && !agentQueueUnavailable ? (
+                  <div className="grid gap-1">
+                    <p className="font-medium">{t("operations.attention.oldestAgent", { kind: oldestQueue.kind })}</p>
+                    <p className="text-muted-foreground">
+                      {waitingJobs === 1
+                        ? t("operations.attention.waitingOne", { age: waitLabel(oldestWaitingSeconds) })
+                        : t("operations.attention.waitingMany", { count: waitingJobs, age: waitLabel(oldestWaitingSeconds) })}
+                    </p>
+                    {oldestQueue.kind === "endpoint.verify" && oldestQueue.enabled ? (
+                      <div>
+                        {t("operations.attention.networkHint")}{" "}
+                        <Can permission="agents:read">
+                          <Link className="underline" to="/agents">
+                            {t("operations.attention.checkNetwork")}
+                          </Link>
+                        </Can>
+                      </div>
+                    ) : null}
+                  </div>
                 ) : null}
-                {disabledWaitingJobs > 0 ? (
+                {noAgentCounts ? <p>{t("operations.attention.agentHidden")}</p> : null}
+                {disabledWaitingJobs > 0 && !agentQueueUnavailable ? (
                   <p className="font-medium">
                     {disabledWaitingJobs === 1
                       ? t("operations.attention.disabledWaitingOne")
@@ -272,7 +324,7 @@ export function Operations() {
 
       <RenewalReliability data={renewalSLO.data} loading={renewalSLO.loading} error={renewalSLO.error} />
 
-      <OperationsDashboardPanel />
+      <OperationsDashboardView result={dashboard} />
 
       <UncertainDeliveriesPanel />
 

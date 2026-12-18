@@ -122,6 +122,20 @@ standing.
 
 ## Deployment health (A246)
 
+On **Jobs and queues**, **Needs attention** compares recent work (up to
+50 rotations, 50 connector deliveries and current approvals) with all
+background commands for your tenant. A failed command can remain in the
+queue history after a successful retry. Check the matching notification,
+connector receipt and live service before you retry. A stranded command
+is a running command whose worker lease expired.
+
+Agent counts cover the whole deployment when your account can view them.
+Some commands appear in both views. Do not add the two totals. For a
+waiting `endpoint.verify` job, check **Agents** for an online network
+agent allowed to reach the destination. Check **Worker pools and queue
+limits** for the queue, claim count and signed receipts. If counts are
+unavailable, ask a deployment operator to verify the queue.
+
 `GET /api/v1/operations/dashboard` (`trstctl operations dashboard`, **Deployment
 health** at the top of the Operations page) answers six questions, each ok,
 warning, critical or unknown, with the numbers behind the answer:
