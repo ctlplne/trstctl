@@ -175,6 +175,52 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(creates[0]["idempotency"], creates[1]["idempotency"])
         self.assertGreaterEqual(waited, 1.0)
 
+    def test_http_error_body_closes_before_retry_and_on_final_failure(self) -> None:
+        from io import BytesIO
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+
+        client = TrstctlClient(base_url=self.base_url, retry={"max_attempts": 2})
+        busy = BytesIO(b'{"title":"busy"}')
+        limited = BytesIO(b'{"title":"wait"}')
+        errors = [
+            HTTPError(self.base_url, 503, "busy", {"Retry-After": "1"}, busy),
+            HTTPError(self.base_url, 429, "wait", {"Retry-After": "7"}, limited),
+        ]
+        for response in errors:
+            self.addCleanup(response.close)
+
+        def waiting(_: float) -> None:
+            self.assertTrue(busy.closed)
+            self.assertFalse(limited.closed)
+
+        with patch.object(client.opener, "open", side_effect=errors), patch("trstctl_sdk.client.time.sleep", side_effect=waiting) as sleep:
+            with self.assertRaises(ProblemError) as caught:
+                client.request("GET", "/problem")
+        sleep.assert_called_once()
+        self.assertTrue(limited.closed)
+        self.assertEqual(caught.exception.http_status, 429)
+        self.assertEqual(caught.exception.retry_after_seconds, 7)
+        self.assertEqual(caught.exception.title, "wait")
+
+    def test_http_error_body_closes_when_read_fails(self) -> None:
+        from io import BytesIO
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+
+        class BrokenStream(BytesIO):
+            def read(self, size: int = -1) -> bytes:
+                raise OSError("interrupted response")
+
+        client = TrstctlClient(base_url=self.base_url)
+        stream = BrokenStream()
+        response = HTTPError(self.base_url, 503, "unavailable", {}, stream)
+        self.addCleanup(response.close)
+        with patch.object(client.opener, "open", side_effect=response):
+            with self.assertRaisesRegex(OSError, "interrupted response"):
+                client.request("GET", "/problem")
+        self.assertTrue(stream.closed)
+
     def test_problem_error_parses_retry_after(self) -> None:
         client = TrstctlClient(base_url=self.base_url, retry={"max_attempts": 1})
         with self.assertRaises(ProblemError) as raised:

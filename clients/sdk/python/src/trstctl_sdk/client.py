@@ -213,8 +213,11 @@ class TrstctlClient:
                 with self.opener.open(req, timeout=self.timeout) as resp:
                     return self._decode_success(resp.status, resp.read())
             except error.HTTPError as exc:
-                retry_after = _parse_retry_after(exc.headers.get("Retry-After"))
-                problem = self._problem(exc.code, exc.read(), retry_after)
+                # HTTPError is also the response stream. Release it before
+                # backing off, including when the error body is interrupted.
+                with exc:
+                    retry_after = _parse_retry_after(exc.headers.get("Retry-After"))
+                    problem = self._problem(exc.code, exc.read(), retry_after)
                 last_error = problem
                 if exc.code in _RETRYABLE and attempt < self.retry.max_attempts:
                     time.sleep(self._backoff(attempt, retry_after))
