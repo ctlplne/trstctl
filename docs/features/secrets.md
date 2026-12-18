@@ -555,6 +555,48 @@ use a private file, or `-f -` for standard input, and do not log its content.
 
 ### Dynamic secrets (F65) and PKI-as-a-secrets-engine (F67)
 
+**Connect a source in the console.** In **Automatic secret sources**, choose
+**Add source**. Select a source type and give it an ID. This opens the
+requirements for that provider on the running server. The guide reads only
+providers visible to your account. If a source is missing, check your tenant
+and environment access with the administrator before adding a second entry.
+
+For PostgreSQL, start with the example for your tenant. Merge the new entry
+into `secret_integrations.dynamic_providers`, preserving the rest of the
+configuration. On the server, replace the database and schema names and the
+example paths. Keep the administrative connection string in a mode-0600 file
+owned by the service account. Use `sslmode=verify-full` with a matching
+server certificate. For a private CA, put the CA certificate in a separate
+mode-0600 file referenced by `tls_ca_ref` and omit `sslrootcert` from the
+connection string. With system roots, omit `tls_ca_ref`. The example grants
+a reader access to all tables in the chosen schema. Use a dedicated schema
+with only the tables that reader should see.
+
+The PostgreSQL issuer needs permission to create and administer temporary
+accounts and to grant database connection, schema usage and table access.
+Check the ability to terminate those accounts' sessions as well. On
+PostgreSQL 16 a role creator may administer a login without inheriting its
+privileges. In that case trstctl removes the grants it made directly.
+It does not grant itself extra privileges.
+
+Run `trstctl --check-config` as the service account with the intended
+`TRSTCTL_CONFIG_FILE`, environment and mounted files. Fix errors before
+restarting. Restart the control plane with the same storage. If it fails,
+restore the previous configuration and restart. Return to **Add source**,
+enter the same type and ID and choose **Check running sources**. Choose
+**Use this source** to continue with the matched provider.
+
+**Prove access and removal.** A configuration check and **Review without
+creating** do not contact the database. Create a reviewed short lease. Test
+a permitted read and a denied write on disposable data. Confirm the deadline
+on the database after renewal. Keep a session open, revoke the lease and
+verify both the session exit and a refused new connection. The PostgreSQL
+worker disables the generated login before ending sessions and removing
+grants. A failure can leave a disabled account or an open connection. Until
+the provider reports completion, inspect the target, repair permissions or
+unexpected dependencies and retry the same removal. A revoked lease record
+alone cannot prove that database access ended.
+
 A lease for a name-based provider (ClickHouse, Snowflake, ElastiCache and MemoryDB, SAP HANA, Oracle) records the server it was issued on, and revoking it against a provider re-pointed at another server is refused rather than reported as done.
 
 Instead of a long-lived secret to steal, dynamic secrets are minted on demand, scoped,
@@ -875,7 +917,7 @@ page does not prove cancellation. Refresh before deciding what to do next.
   Pass `next_cursor` as `--cursor` to continue. Requests with no recorded requester
   or with a disconnected provider cannot be found here. Ask an administrator to
   check them. Use `trstctl secrets leases get LEASE_ID` to inspect a result.
-- `GET /api/v1/secrets/leases/providers` returns fifty-six safe setup recipes (including the
+- `GET /api/v1/secrets/leases/providers` returns the running version’s setup recipes (including the
   `aws-iam` compatibility name for `aws-sts`, and `auth0`, `unix`, `windows`, `iosxe`,
   `junos`, `eos`, `fortigate`, `bigip`, `redfish`, `esxi`, `vcenter-sso`, `okta-user`,
   `entra-user`, `google-workspace-user`, `okta` and `databricks`, which only rotate). Each states its `authority` (what a

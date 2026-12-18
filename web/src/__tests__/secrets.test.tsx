@@ -7,6 +7,7 @@ import type { CapabilityView, CapabilityViewItem } from "@/lib/api-types.gen";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { AppQueryProvider } from "@/lib/query";
 import { Secrets } from "@/pages/Secrets";
+import { RevealPanel } from "@/pages/secrets/SecretsPageParts";
 import { SecretImport } from "@/components/secrets/SecretImport";
 
 const { apiMock } = vi.hoisted(() => ({
@@ -1339,6 +1340,103 @@ describe("secrets surface", () => {
       expect(screen.getByText(answer)).toBeInTheDocument();
       expect(within(screen.getByRole("group", { name: "Do next" })).getByRole("button", { name: action })).toBeInTheDocument();
       cleanup();
+    }
+  });
+
+  it("takes Add source to a tenant-bound setup without requesting a credential or exposing infrastructure configuration", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const panel = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    expect(panel.getByRole("heading", { name: "Set up a temporary credential source" })).toHaveFocus();
+    const kind = panel.getByRole("combobox", { name: /Source type/ });
+    expect((kind as HTMLSelectElement).options).toHaveLength(base.supported_providers.length + 1);
+    await user.selectOptions(kind, "postgresql");
+    const id = panel.getByRole("textbox", { name: /Source ID/ });
+    await user.type(id, "orders-reports");
+    const json = panel.getByRole("textbox", { name: "PostgreSQL configuration example" });
+    expect(json).toHaveAttribute("readonly");
+    expect(json).toHaveClass("ui-input");
+    const config = JSON.parse((json as HTMLTextAreaElement).value);
+    expect(config.secret_integrations.dynamic_providers).toEqual([
+      expect.objectContaining({
+        type: "postgresql",
+        tenant_id: "t1",
+        id: "orders-reports",
+        allowed_roles: ["reader"],
+        max_ttl: "15m",
+        admin_dsn_ref: "file:/REPLACE/postgres-dsn",
+        tls_ca_ref: "file:/REPLACE/root.crt",
+      }),
+    ]);
+    expect(panel.getByText(/trstctl --check-config/)).toBeInTheDocument();
+    expect(panel.getByText(/Restart the control plane/)).toBeInTheDocument();
+    expect(panel.getByText(/No matching source is visible/)).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Use this source" })).not.toBeInTheDocument();
+    await user.selectOptions(kind, "mysql");
+    expect(panel.queryByLabelText("PostgreSQL configuration example")).not.toBeInTheDocument();
+    expect(panel.getByText("Issue short-lived mysql access.")).toBeInTheDocument();
+    expect(panel.getByText("Credential reference")).toBeInTheDocument();
+    expect(panel.getAllByRole("textbox")).toHaveLength(1);
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("only hands a visible, matching source to the lease form after a refresh", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const earlier = base.configured_providers[0];
+    const next = { ...earlier, id: "orders", type: "mysql", allowed_roles: ["reader"] };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [earlier, next] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const panel = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(panel.getByRole("combobox", { name: /Source type/ }), "postgresql");
+    await user.type(panel.getByRole("textbox", { name: /Source ID/ }), "orders");
+    expect(panel.getByText(/already used by another source type/)).toBeInTheDocument();
+    expect(panel.queryByText(/Restart the control plane/)).not.toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Use this source" })).not.toBeInTheDocument();
+    expect(panel.queryByLabelText("PostgreSQL configuration example")).not.toBeInTheDocument();
+    const refresh = panel.getByRole("button", { name: "Check running sources" });
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [earlier, { ...next, type: "postgresql", ready: false }] });
+    await user.click(refresh);
+    expect(await panel.findByText(/cannot offer a lease/)).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Use this source" })).not.toBeInTheDocument();
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [earlier, { ...next, type: "postgresql" }] });
+    await user.click(refresh);
+    await user.click(await panel.findByRole("button", { name: "Use this source" }));
+    expect(screen.queryByRole("region", { name: "Set up a temporary credential source" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /Connected provider/ })).toHaveValue("orders");
+    expect(screen.getByRole("combobox", { name: /Allowed role/ })).toHaveValue("reader");
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("keeps a one-time credential visible when copying fails and reports success only after a confirmed write", async () => {
+    const user = userEvent.setup();
+    const copy = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"))
+      .mockResolvedValueOnce(undefined);
+    try {
+      render(
+        <RevealPanel value="disposable" title="Temporary access" onDismiss={() => undefined}>
+          Keep this private
+        </RevealPanel>,
+      );
+      const action = screen.getByRole("button", { name: "Copy once" });
+      await user.click(action);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Clipboard access failed");
+      expect(screen.getByText("disposable")).toBeInTheDocument();
+      expect(screen.queryByText("Copied from this reveal panel.")).not.toBeInTheDocument();
+      await user.click(action);
+      expect(await screen.findByText("Copied from this reveal panel.")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(copy).toHaveBeenCalledTimes(2);
+    } finally {
+      copy.mockRestore();
     }
   });
 

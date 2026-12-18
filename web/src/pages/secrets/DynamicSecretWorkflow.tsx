@@ -12,11 +12,12 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StepShell } from "@/components/wizard/StepShell";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { ApiError, api, type DynamicLease, type DynamicLeasePreview, type DynamicLeaseRequest, type DynamicSecretProviderCatalog } from "@/lib/api";
+import { ApiError, api, type DynamicLease, type DynamicLeasePreview, type DynamicLeaseRequest } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useCapabilities, useCapabilityAction } from "@/lib/capabilities";
 import { useApiQuery } from "@/lib/query";
 import { formatCommandArgv, leaseMetadataOnly } from "./SecretsPageParts";
+import { DynamicSourceSetup, RequirementList } from "./DynamicSourceSetup";
 import { LeaseRequestHistory, pendingLeaseID } from "./LeaseRequestHistory";
 import { DynamicLeaseEvidence } from "./DynamicLeaseEvidence";
 import { TOTPSeedReplacePanel } from "./TOTPSeedReplacePanel";
@@ -58,7 +59,7 @@ const revocationMessages = {
   deny_policy: "secrets.dynamic.revocationDenyPolicy",
 } as const;
 
-export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
+export function DynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: { loadBlocked: boolean; setupRequest: number; closeSetup: () => void }) {
   const { t } = useTranslation();
   const capabilities = useCapabilities();
   const previewAction = useCapabilityAction("F65", "previewDynamicSecretLease");
@@ -311,8 +312,23 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
 
   return (
     <section aria-labelledby="dynamic-secrets-heading" className="grid gap-4">
+      {setupRequest > 0 && (
+        <DynamicSourceSetup
+          catalog={catalog}
+          refreshing={catalogQuery.fetching}
+          refresh={catalogQuery.refetch}
+          close={closeSetup}
+          request={setupRequest}
+          canSelect={previewRunnable && issueRunnable && !loadBlocked && step === 0 && !reviewBusy && !issueBusy && !pendingID && !retryable && !receipt}
+          select={(id) => {
+            selectProvider(id);
+            closeSetup();
+            document.getElementById("dynamic-secrets-heading")?.focus();
+          }}
+        />
+      )}
       <div>
-        <h2 id="dynamic-secrets-heading" className="text-title font-semibold">
+        <h2 id="dynamic-secrets-heading" tabIndex={-1} className="scroll-mt-24 text-title font-semibold">
           {t("secrets.dynamic.title")}
         </h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("secrets.dynamic.answer")}</p>
@@ -603,39 +619,6 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
         ) : null}
       </div>
     </section>
-  );
-}
-
-function RequirementList({
-  provider,
-  requiredOnly = false,
-}: {
-  provider: DynamicSecretProviderCatalog["supported_providers"][number] | null | undefined;
-  requiredOnly?: boolean;
-}) {
-  const { t } = useTranslation();
-  const requirements = provider?.requirements.filter((requirement) => !requiredOnly || requirement.required) ?? [];
-  if (requirements.length === 0) return <p className="text-sm text-muted-foreground">{t("secrets.dynamic.chooseProviderHelp")}</p>;
-  return (
-    <ul className="space-y-3">
-      {requirements.map((requirement) => (
-        <li key={requirement.key} className="border-s-2 border-border ps-3 text-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{requirement.label}</span>
-            <span className="rounded-control border border-border bg-muted/50 px-1.5 py-0.5 text-caption text-muted-foreground">
-              {requirement.required ? t("secrets.dynamic.requiredLabel") : t("secrets.dynamic.optionalLabel")}
-            </span>
-            {requirement.kind === "credential_reference" ? (
-              <span className="rounded-control border border-border bg-muted/50 px-1.5 py-0.5 text-caption text-muted-foreground">
-                {t("secrets.dynamic.referenceOnly")}
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1 text-muted-foreground">{requirement.description}</p>
-          <code className="mt-1 block break-all font-mono text-caption text-foreground">{requirement.key}</code>
-        </li>
-      ))}
-    </ul>
   );
 }
 

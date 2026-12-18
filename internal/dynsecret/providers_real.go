@@ -443,21 +443,45 @@ func (b *PostgresBackend) Revoke(ctx context.Context, ref string) error {
 		return err
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	// A decoy login's own database goes first, while the role still proves it.
+	var inherits bool
+	err = conn.QueryRow(ctx, `SELECT pg_has_role(oid, 'USAGE') FROM pg_catalog.pg_roles WHERE rolname=$1`, ref).Scan(&inherits)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("dynsecret postgres: lookup role: %w", err)
+	}
+	// Commit the login block separately. Failure to end a session or remove a
+	// dependent grant must never reopen the login on rollback.
+	account := pgQuoteIdent(ref)
+	if _, err := conn.Exec(ctx, "ALTER ROLE "+account+" NOLOGIN"); err != nil {
+		return fmt.Errorf("dynsecret postgres: disable login: %w", err)
+	}
+	if err := terminatePostgresRoleSessions(ctx, conn, ref); err != nil {
+		return err
+	}
+	// A decoy still needs its own database removed before its grants go away.
 	if err := dropDecoyDatabase(ctx, conn, ref); err != nil {
 		return err
 	}
-
-	var exists bool
-	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=$1)`, ref).Scan(&exists); err != nil {
-		return fmt.Errorf("dynsecret postgres: lookup role: %w", err)
-	}
-	if !exists {
-		return nil
-	}
-	_, _ = conn.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=$1`, ref)
-	if _, err := conn.Exec(ctx, "DROP OWNED BY "+pgQuoteIdent(ref)); err != nil {
-		return fmt.Errorf("dynsecret postgres: drop owned: %w", err)
+	if inherits {
+		if _, err := conn.Exec(ctx, "DROP OWNED BY "+account); err != nil {
+			return fmt.Errorf("dynsecret postgres: drop owned: %w", err)
+		}
+	} else {
+		// PostgreSQL 16 can give the creator ADMIN without INHERIT. Revoke
+		// the grants made by CreateCredential without assuming that role or
+		// asking for more privileges. DROP ROLE still refuses any dependency
+		// the issuer cannot remove, leaving a disabled account for a retry.
+		for _, scope := range []string{
+			"ALL PRIVILEGES ON ALL TABLES IN SCHEMA " + pgQuoteIdent(b.schema),
+			"USAGE ON SCHEMA " + pgQuoteIdent(b.schema),
+			"CONNECT ON DATABASE " + pgQuoteIdent(b.database),
+		} {
+			if _, err := conn.Exec(ctx, "REVOKE "+scope+" FROM "+account); err != nil {
+				return fmt.Errorf("dynsecret postgres: remove lease grants: %w", err)
+			}
+		}
 	}
 	if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+pgQuoteIdent(ref)); err != nil {
 		return fmt.Errorf("dynsecret postgres: drop role: %w", err)

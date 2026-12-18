@@ -598,13 +598,15 @@ export function RotationHealthBadges({ schedule, now }: { schedule: SecretRotati
 }
 
 export function RevealPanel({ title, value, children, onDismiss }: { title: string; value: string; children: ReactNode; onDismiss: () => void }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "writing" | "copied" | "failed">("idle");
   async function copyValue() {
+    setCopyState("writing");
     try {
-      await navigator.clipboard?.writeText(value);
-      setCopied(true);
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(value);
+      setCopyState("copied");
     } catch {
-      setCopied(true);
+      setCopyState("failed");
     }
   }
   return (
@@ -621,11 +623,20 @@ export function RevealPanel({ title, value, children, onDismiss }: { title: stri
       </div>
       <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-muted px-3 py-2 font-mono text-xs">{value}</pre>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={() => void copyValue()}>
+        <Button type="button" size="sm" variant="outline" disabled={copyState === "writing"} onClick={() => void copyValue()}>
           <Copy className="h-4 w-4" aria-hidden="true" />
           {translateNow("source.copy.once.acfaa3d4d6")}
         </Button>
-        {copied && <span className="text-xs text-muted-foreground">{translateNow("source.copied.from.this.reveal.panel.0707425cf6")}</span>}
+        {copyState === "copied" && (
+          <span role="status" className="text-xs text-muted-foreground">
+            {translateNow("source.copied.from.this.reveal.panel.0707425cf6")}
+          </span>
+        )}
+        {copyState === "failed" && (
+          <span role="alert" className="text-xs text-status-warning">
+            {translateNow("secrets.developer.copyFailed")}
+          </span>
+        )}
       </div>
     </div>
   );

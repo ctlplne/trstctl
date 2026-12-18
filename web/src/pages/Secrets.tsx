@@ -2,7 +2,7 @@ import { useSecretChangeDraft } from "./secrets/useSecretChangeDraft";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SecretChangePolicy } from "@/components/SecretChangePolicy";
 import { Eyebrow } from "@/components/typography";
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Clock3, Copy, Eye, KeyRound, Loader2, MoreHorizontal, RefreshCw, RotateCw, Send, Trash2, UserRoundX } from "lucide-react";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
@@ -151,7 +151,7 @@ const secretsRouteUX = {
     answerKey: "secrets.route.enginesAnswer",
     detailKey: "secrets.route.enginesDetails",
     actionKey: "secrets.route.enginesAction",
-    destination: "/integrate",
+    focusID: "source-setup-heading",
   },
   scanning: {
     titleKey: "secrets.tabs.scanning",
@@ -204,7 +204,6 @@ export function Secrets() {
   const machineSessionList = useCapabilityExecution("F58", "listMachineSessions");
   const [overviewNow] = useState(() => Date.now());
   const location = useLocation();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // S-C2: the route decides the workspace; ?tab= is legacy-redirect input only.
   const tab = secretsTabFromPath(location.pathname);
@@ -310,6 +309,7 @@ export function Secrets() {
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   const [sharingTask, setSharingTask] = useState<"share" | "machine" | null>(null);
+  const [sourceSetup, setSourceSetup] = useState(0);
   const [engineTask, setEngineTask] = useState<"dynamic" | "honeytokens" | "transit" | "pki" | null>(null);
 
   const { owners, ownersAvailable, repoScanPosture, thirdPartyPosture, cloudManagers, operatorPosture, workloadInjection, unvaultedPosture, syncCatalog } =
@@ -1342,8 +1342,9 @@ export function Secrets() {
                   setSharingTask("share");
                   return;
                 }
-                if ("destination" in routeUX) {
-                  navigate(routeUX.destination);
+                if (tab === "engines") {
+                  setEngineTask("dynamic");
+                  setSourceSetup((sequence) => sequence + 1);
                   return;
                 }
                 document.getElementById(routeUX.focusID)?.focus();
@@ -2704,7 +2705,10 @@ export function Secrets() {
             description={t("progressiveTasks.description")}
             activeTask={engineTask}
             closeLabel={t("progressiveTasks.close")}
-            onTaskChange={(task) => setEngineTask(task as typeof engineTask)}
+            onTaskChange={(task) => {
+              setSourceSetup(0);
+              setEngineTask(task as typeof engineTask);
+            }}
             tasks={[
               {
                 id: "dynamic",
@@ -2739,7 +2743,7 @@ export function Secrets() {
                   POST /api/v1/secrets/leases and require secrets:read. The
                   workflow below renders the effect-free review, one-time
                   credential reveal, durable metadata, renewal, and revocation. */}
-              <DynamicSecretWorkflow loadBlocked={Boolean(loadError)} />
+              <DynamicSecretWorkflow loadBlocked={Boolean(loadError)} setupRequest={sourceSetup} closeSetup={() => setSourceSetup(0)} />
             </div>
           )}
 

@@ -11184,6 +11184,112 @@ export const messages = {
   },
   "secrets.dynamic.catalogFailed": { defaultMessage: "Could not read temporary-credential setup", description: "Dynamic provider catalog error title." },
   "secrets.dynamic.catalogMissing": { defaultMessage: "The server returned no provider catalog.", description: "Missing dynamic provider catalog fallback." },
+  "secrets.source.title": {
+    defaultMessage: "Set up a temporary credential source",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.close": { defaultMessage: "Close setup", description: "Guide to configuring a tenant credential source and checking the running provider." },
+  "secrets.source.intro": {
+    defaultMessage:
+      "Choose the service that will create short-lived credentials. Keep passwords, connection strings and file locations on the server. This guide makes no changes.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.kind": { defaultMessage: "Source type", description: "Guide to configuring a tenant credential source and checking the running provider." },
+  "secrets.source.choose": {
+    defaultMessage: "Choose a source type",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.id": { defaultMessage: "Source ID", description: "Guide to configuring a tenant credential source and checking the running provider." },
+  "secrets.source.idHelp": {
+    defaultMessage: "Enter the name you plan to use on the server. To check a running source, enter its existing ID.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.prepare": {
+    defaultMessage: "1. Prepare the source",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.scope": {
+    defaultMessage:
+      "Ask the administrator to add one {kind} entry for tenant {tenant} under secret_integrations.dynamic_providers. Keep existing entries and other settings.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.postgres": {
+    defaultMessage:
+      "For read-only access, use a PostgreSQL account allowed to create and remove logins and grant read access to the selected schema. Confirm it can end sessions for the issued logins. Replace the example database, schema and file paths on the server. Keep the administrative connection string in an owner-only file with mode 0600. Use sslmode=verify-full. For a private CA, supply its certificate through tls_ca_ref instead of an sslrootcert path in the connection string. Omit that field when using system roots.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.example": {
+    defaultMessage: "PostgreSQL configuration example",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.exampleHelp": {
+    defaultMessage: "For a configuration example, enter an ID of up to 96 letters, digits, dots, dashes or underscores, starting with a letter or digit.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.fields": {
+    defaultMessage: "Source settings and requirements",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.validate": {
+    defaultMessage: "2. Validate and restart",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.apply": {
+    defaultMessage:
+      "Run trstctl --check-config with the same account, configuration file, mounted files and environment as the service. Fix any errors before applying the change.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.restart": {
+    defaultMessage:
+      "Restart the control plane using the checked settings and existing storage. If startup fails, restore the previous configuration and restart. Reopen Add source with the same type and ID.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.current": { defaultMessage: "Current source", description: "Status for an existing temporary credential source." },
+  "secrets.source.confirm": {
+    defaultMessage: "3. Check the running service",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.updating": {
+    defaultMessage: "Reading the current source list…",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.enter": {
+    defaultMessage: "Enter a source ID to match it against the running service.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.absent": {
+    defaultMessage: "No matching source is visible. Check the ID, tenant, environment permissions and restart status.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.conflict": {
+    defaultMessage: "This ID is already used by another source type. Choose the configured type or a different ID.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.unavailable": {
+    defaultMessage: "This source is present but cannot offer a lease. Check the allowed roles and maximum lifetime.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.loaded": {
+    defaultMessage: "The running service lists {id}. You still need to test a credential.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.refresh": {
+    defaultMessage: "Check running sources",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.use": {
+    defaultMessage: "Use this source",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.finish": {
+    defaultMessage: "Finish the current credential request and check your permissions before starting another one.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
+  "secrets.source.proof": {
+    defaultMessage:
+      "A preview checks policy only. Create a short-lived credential, test it in the intended service, revoke it and check that a new login is refused.",
+    description: "Guide to configuring a tenant credential source and checking the running provider.",
+  },
   "secrets.dynamic.setupNeeded": { defaultMessage: "Connect a backend before issuing a credential", description: "No dynamic provider configured state." },
   "secrets.dynamic.permissionBlocked": {
     defaultMessage: "This action is not available to your session",
