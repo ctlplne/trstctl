@@ -3,109 +3,292 @@
 package api
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/aimodel"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/mcpserver"
 )
 
-// Inventory tools accept a small, explicit query vocabulary. An unknown filter
-// must fail rather than quietly broaden a security operator's question.
-func mcpInventoryQuery(tool string, req mcpCallRequest) (map[string]string, error) {
-	allowed := map[string]bool{"q": true, "filter": true, "limit": true, "cursor": true}
-	if tool == "query_credentials" {
-		allowed["kind"] = true
-	} else {
-		allowed["order"] = true
-		allowed["expiring_before"] = true
-		allowed["expiring_from"] = true
+// Each read has one argument contract and one safe response projection. Keep
+// REST responsible for permissions, record lookup and tenant isolation.
+type mcpInventoryView struct {
+	page    bool
+	byID    bool
+	keys    []string
+	usage   string
+	project func(json.RawMessage) (mcpserver.Finding, error)
+}
+
+var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_certificates": {
+		page: true, keys: []string{"q", "filter", "limit", "cursor", "order", "expiring_before", "expiring_from"},
+		usage:   "Search with query.q, query.limit and query.cursor. Returns certificate metadata.",
+		project: mcpCertificateFinding,
+	},
+	"rest_get_certificate": {
+		byID: true, keys: []string{"include_public_chain"},
+		usage:   "Use path_params.id for certificate metadata. The public chain is excluded.",
+		project: mcpCertificateFinding,
+	},
+	"rest_get_certificate_by_fingerprint": {
+		keys:    []string{"sha256"},
+		usage:   "Set query.sha256 to the 64 hexadecimal digits of the certificate fingerprint.",
+		project: mcpCertificateFinding,
+	},
+	"query_credentials": {
+		page: true, keys: []string{"q", "filter", "kind", "limit", "cursor"},
+		usage:   "Filter by query.q or query.kind. Continue with query.cursor.",
+		project: mcpIdentityFinding,
+	},
+	"rest_list_identities": {
+		page: true, keys: []string{"q", "filter", "kind", "limit", "cursor", "include_summary"},
+		usage:   "Filter by query.q or query.kind. Continue with query.cursor.",
+		project: mcpIdentityFinding,
+	},
+	"rest_get_identity": {
+		byID:    true,
+		usage:   "Use path_params.id for identity metadata. Values and custom attributes are excluded.",
+		project: mcpIdentityFinding,
+	},
+	"rest_list_issuance_requests": {
+		page: true, keys: []string{"status"},
+		usage:   "Set query.status to filter the latest 200 matching requests. Check each signing outcome separately from approval.",
+		project: mcpRequestFinding,
+	},
+	"rest_get_issuance_request": {
+		byID:    true,
+		usage:   "Use path_params.id to see the approval and signing status of one request.",
+		project: mcpRequestFinding,
+	},
+	"rest_get_identity_issuance_result": {
+		byID: true, keys: []string{"request_key"},
+		usage:   "Set path_params.id and query.request_key for signing and delivery evidence. Issuance alone does not verify deployment.",
+		project: mcpIssuanceFinding,
+	},
+}
+
+// An unknown or conflicting filter must never broaden the requested read.
+func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
+	bad := func(message string) (map[string]string, error) { return nil, errStatus(http.StatusBadRequest, message) }
+	if len(req.Body) > 0 || req.IdentityID != "" || req.Reason != "" || req.CSRPem != "" || req.AuthorityID != "" || req.TTLSeconds != 0 || req.PreviousSerial != "" {
+		return bad("inventory reads accept only subject, path_params and query")
+	}
+	for k := range req.PathParams {
+		if !v.byID || k != "id" {
+			return bad("unsupported inventory path parameter")
+		}
 	}
 	query := make(map[string]string, len(req.Query))
-	for k, v := range req.Query {
-		if !allowed[k] {
-			return nil, errStatus(http.StatusBadRequest, "unsupported inventory filter: "+k)
+	for k, val := range req.Query {
+		if !slices.Contains(v.keys, k) {
+			return bad("unsupported inventory filter")
 		}
-		query[k] = strings.TrimSpace(v)
+		query[k] = strings.TrimSpace(val)
 	}
-	search := strings.TrimSpace(req.Subject)
-	for _, key := range []string{"q", "filter"} {
-		if value := query[key]; value != "" {
-			if search != "" && search != value {
-				return nil, errStatus(http.StatusBadRequest, "subject, q and filter must agree when supplied together")
+	if chain, ok := query["include_public_chain"]; ok && chain != "false" {
+		return bad("MCP returns certificate metadata only. Use the certificate API for a public chain.")
+	}
+	subject := strings.TrimSpace(req.Subject)
+	switch {
+	case v.byID:
+		if id := strings.TrimSpace(req.PathParams["id"]); id != "" && subject != "" && id != subject {
+			return bad("subject and path_params.id must agree")
+		}
+	case slices.Contains(v.keys, "q"):
+		for _, k := range []string{"q", "filter"} {
+			if value := query[k]; value != "" {
+				if subject != "" && subject != value {
+					return bad("subject, q and filter must agree when supplied together")
+				}
+				subject = value
 			}
-			search = value
 		}
-	}
-	delete(query, "filter")
-	if search != "" {
-		query["q"] = search
+		delete(query, "filter")
+		if subject != "" {
+			query["q"] = subject
+		}
+	case subject != "":
+		return bad("this inventory read requires a named query filter instead of subject")
 	}
 	return query, nil
 }
 
-// mcpInventoryResult projects only approved public metadata from the guarded
-// inventory route. It never forwards raw REST JSON, identity attributes, PEM,
-// secret values or other fields that could appear in future REST responses.
+// Only these selected attributes reach MCP. Neither the raw body nor unknown
+// fields, private notes, certificate material or arbitrary attributes pass through.
 func mcpInventoryResult(tool string, body []byte) (mcpCallResponse, error) {
-	var page struct {
-		Items      []json.RawMessage `json:"items"`
-		NextCursor string            `json:"next_cursor"`
+	view, ok := mcpInventoryViews[tool]
+	if !ok {
+		return mcpCallResponse{}, fmt.Errorf("unknown inventory read")
 	}
-	if err := json.Unmarshal(body, &page); err != nil {
-		return mcpCallResponse{}, fmt.Errorf("decode inventory page: %w", err)
+	var page struct {
+		Items      []json.RawMessage              `json:"items"`
+		NextCursor string                         `json:"next_cursor"`
+		Summary    *identityStatusSummaryResponse `json:"summary"`
+	}
+	if view.page {
+		if err := json.Unmarshal(body, &page); err != nil || page.Items == nil {
+			return mcpCallResponse{}, fmt.Errorf("invalid inventory page")
+		}
+	} else {
+		page.Items = []json.RawMessage{body}
 	}
 	findings := make([]mcpserver.Finding, 0, len(page.Items))
+	var refs []string
 	for _, raw := range page.Items {
-		if tool == "rest_list_certificates" {
-			var c certificateResponse
-			if err := json.Unmarshal(raw, &c); err != nil || c.ID == "" {
-				return mcpCallResponse{}, fmt.Errorf("invalid certificate inventory row")
-			}
-			ref := "certificate:" + c.ID
-			attrs := map[string]string{
-				"subject": aimodel.DefaultRedactor(c.Subject), "issuer": aimodel.DefaultRedactor(c.Issuer),
-				"serial": aimodel.DefaultRedactor(c.Serial), "fingerprint": c.Fingerprint, "status": c.Status,
-				"key_algorithm": aimodel.DefaultRedactor(c.KeyAlgorithm), "source": aimodel.DefaultRedactor(c.Source),
-			}
-			if c.OwnerID != nil {
-				attrs["owner_id"] = *c.OwnerID
-			}
-			if c.NotAfter != nil {
-				attrs["not_after"] = c.NotAfter.UTC().Format("2006-01-02T15:04:05Z07:00")
-			}
-			findings = append(findings, mcpserver.Finding{FindingID: ref, Kind: "certificate", Summary: "Certificate inventory record " + c.ID,
-				EvidenceIDs: []string{ref}, Source: "certificates", ObservedAt: mcpserver.At(c.CreatedAt),
-				Confidence: mcpserver.ConfidenceRecorded, Attributes: attrs})
-			continue
+		f, err := view.project(raw)
+		if err != nil {
+			return mcpCallResponse{}, err
 		}
-		var id identityResponse
-		if err := json.Unmarshal(raw, &id); err != nil || id.ID == "" {
-			return mcpCallResponse{}, fmt.Errorf("invalid credential identity row")
-		}
-		ref := "identity:" + id.ID
-		attrs := map[string]string{"name": aimodel.DefaultRedactor(id.Name), "kind": id.Kind, "status": id.Status, "owner_id": id.OwnerID}
-		if id.IssuerID != nil {
-			attrs["issuer_id"] = *id.IssuerID
-		}
-		if id.NotAfter != nil {
-			attrs["not_after"] = id.NotAfter.UTC().Format("2006-01-02T15:04:05Z07:00")
-		}
-		findings = append(findings, mcpserver.Finding{FindingID: ref, Kind: "identity", Summary: "Credential identity " + id.ID,
-			EvidenceIDs: []string{ref}, Source: "identities", ObservedAt: mcpserver.At(id.CreatedAt),
-			Confidence: mcpserver.ConfidenceRecorded, Attributes: attrs})
+		findings = append(findings, f)
+		refs = append(refs, f.EvidenceIDs...)
 	}
-	text := fmt.Sprintf("%d %s inventory records in this page", len(findings), map[bool]string{true: "certificate", false: "credential"}[tool == "rest_list_certificates"])
-	result := mcpResult(tool, text, nil, findings)
+	text := fmt.Sprintf("%d records on this page", len(findings))
+	if len(findings) == 1 {
+		text = "1 record on this page"
+	}
+	if !view.page {
+		text = findings[0].Summary
+	}
+	if tool == "rest_list_identities" && page.Summary != nil {
+		text += fmt.Sprintf(". The tenant has %d identities before filtering.", page.Summary.Total)
+	}
+	complete := page.NextCursor == ""
+	if tool == "rest_list_issuance_requests" && len(page.Items) >= issuanceRequestListLimit {
+		complete = false
+		text += ". The request list reached its limit. Filter by status or look up a request by ID."
+	}
+	if tool == "rest_get_identity_issuance_result" && findings[0].Attributes["state"] == "unavailable" {
+		complete = false
+	}
+	result := mcpResult(tool, text, refs, findings)
 	result.NextCursor = page.NextCursor
 	result.Truncated = page.NextCursor != ""
-	complete := page.NextCursor == ""
 	result.Sufficient = &complete
-	result.Citations = make([]string, 0, len(findings))
-	for _, finding := range findings {
-		result.Citations = append(result.Citations, finding.EvidenceIDs[0])
-	}
 	return result, nil
+}
+
+func mcpInventoryRecord(kind, id, source, summary string, at time.Time, attrs map[string]string) mcpserver.Finding {
+	ref := kind + ":" + id
+	for k, val := range attrs {
+		if val == "" {
+			delete(attrs, k)
+			continue
+		}
+		if k == "fingerprint" && len(val) == 64 {
+			if _, err := hex.DecodeString(val); err == nil {
+				continue
+			}
+		}
+		attrs[k] = aimodel.DefaultRedactor(val)
+	}
+	return mcpserver.Finding{
+		FindingID: ref, Kind: kind, Summary: summary, EvidenceIDs: []string{ref},
+		Source: source, ObservedAt: mcpserver.At(at), Confidence: mcpserver.ConfidenceRecorded, Attributes: attrs,
+	}
+}
+
+func mcpCertificateFinding(raw json.RawMessage) (mcpserver.Finding, error) {
+	var c certificateResponse
+	if err := json.Unmarshal(raw, &c); err != nil || c.ID == "" {
+		return mcpserver.Finding{}, fmt.Errorf("invalid certificate inventory row")
+	}
+	attrs := map[string]string{
+		"subject": c.Subject, "issuer": c.Issuer,
+		"serial": c.Serial, "fingerprint": c.Fingerprint,
+		"status": c.Status, "key_algorithm": c.KeyAlgorithm,
+		"source": c.Source, "lifecycle_status": c.LifecycleStatus,
+		"revocation_pending": strconv.FormatBool(c.RevocationPending),
+	}
+	if c.OwnerID != nil {
+		attrs["owner_id"] = *c.OwnerID
+	}
+	if c.NotAfter != nil {
+		attrs["not_after"] = c.NotAfter.UTC().Format(time.RFC3339)
+	}
+	return mcpInventoryRecord("certificate", c.ID, "certificates", "Certificate inventory record "+c.ID, c.CreatedAt, attrs), nil
+}
+
+func mcpIdentityFinding(raw json.RawMessage) (mcpserver.Finding, error) {
+	var id identityResponse
+	if err := json.Unmarshal(raw, &id); err != nil || id.ID == "" {
+		return mcpserver.Finding{}, fmt.Errorf("invalid credential identity row")
+	}
+	attrs := map[string]string{
+		"name": id.Name, "kind": id.Kind,
+		"status": id.Status, "owner_id": id.OwnerID,
+		"inventory_state": id.InventoryState, "issuance_failure_code": id.IssuanceFailureCode,
+	}
+	if id.IssuerID != nil {
+		attrs["issuer_id"] = *id.IssuerID
+	}
+	if id.NotAfter != nil {
+		attrs["not_after"] = id.NotAfter.UTC().Format(time.RFC3339)
+	}
+	return mcpInventoryRecord("identity", id.ID, "identities", "Credential identity "+id.ID, id.CreatedAt, attrs), nil
+}
+
+func mcpRequestFinding(raw json.RawMessage) (mcpserver.Finding, error) {
+	var r issuanceRequestResponse
+	if err := json.Unmarshal(raw, &r); err != nil || r.ID == "" || !validIssuanceState(r.Status) {
+		return mcpserver.Finding{}, fmt.Errorf("invalid issuance request")
+	}
+	attrs := map[string]string{
+		"subject": r.Subject, "owner_id": r.OwnerID,
+		"identity_id": r.IdentityID, "status": r.Status,
+		"issuance_status": r.IssuanceStatus, "issuance_failure_code": r.IssuanceFailureCode,
+		"profile": r.Profile, "created_at": r.CreatedAt,
+		"decided_at": r.DecidedAt, "issued_at": r.IssuedAt,
+		"expires_at": r.ExpiresAt,
+	}
+	if r.Issuer != nil {
+		attrs["issuer_id"] = r.Issuer.ID
+		attrs["issuer_source"] = r.Issuer.Source
+	}
+	at, _ := time.Parse(time.RFC3339, r.CreatedAt)
+	return mcpInventoryRecord("issuance_request", r.ID, "issuance_requests", "Issuance request "+r.ID+" is "+r.Status, at, attrs), nil
+}
+
+func mcpIssuanceFinding(raw json.RawMessage) (mcpserver.Finding, error) {
+	var r identityIssuanceResultResponse
+	if err := json.Unmarshal(raw, &r); err != nil || r.IdentityID == "" || r.RequestKey == "" {
+		return mcpserver.Finding{}, fmt.Errorf("invalid issuance result")
+	}
+	if !slices.Contains([]string{"pending", "failed", "issued", "cancelled", "unavailable"}, r.State) ||
+		(r.State == "issued") != (r.Certificate != nil) {
+		return mcpserver.Finding{}, fmt.Errorf("invalid issuance result")
+	}
+	attrs := map[string]string{"identity_id": r.IdentityID, "state": r.State, "issuance_failure_code": r.IssuanceFailureCode}
+	if d := r.Delivery; d != nil {
+		attrs["delivery_status"] = d.Status
+		attrs["attempts"] = strconv.Itoa(d.Attempts)
+	}
+	if r.Retry != nil {
+		attrs["retry_allowed"] = strconv.FormatBool(r.Retry.Allowed)
+	}
+	var at time.Time
+	if c := r.Certificate; c != nil {
+		if c.ID == "" {
+			return mcpserver.Finding{}, fmt.Errorf("missing issued certificate ID")
+		}
+		attrs["certificate_id"] = c.ID
+		attrs["certificate_status"] = c.Status
+		attrs["fingerprint"] = c.Fingerprint
+		at = c.CreatedAt
+	}
+	f := mcpInventoryRecord("issuance_result", r.IdentityID, "identity_issuance_results", "Issuance result for identity "+r.IdentityID+" is "+r.State, at, attrs)
+	// Distinguish separate requests for the same identity without returning the caller's key.
+	f.FindingID += ":" + crypto.SHA256Hex([]byte(r.RequestKey))
+	f.EvidenceIDs = []string{"identity:" + r.IdentityID}
+	if r.Certificate != nil {
+		f.EvidenceIDs = append(f.EvidenceIDs, "certificate:"+r.Certificate.ID)
+	}
+	return f, nil
 }

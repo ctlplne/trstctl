@@ -510,6 +510,8 @@ func (a *API) createIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const issuanceRequestListLimit = 200
+
 func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
@@ -522,7 +524,7 @@ func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 			"status must be one of: "+strings.Join(issuancerequest.States, ", ")))
 		return
 	}
-	rows, err := a.store.ListIssuanceRequests(r.Context(), tenantID, status, 200)
+	rows, err := a.store.ListIssuanceRequests(r.Context(), tenantID, status, issuanceRequestListLimit)
 	if err != nil {
 		a.writeError(w, err)
 		return

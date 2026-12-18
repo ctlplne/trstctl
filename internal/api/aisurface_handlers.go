@@ -528,6 +528,9 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		}
 		impact[tool] = tier
 		descriptions[tool] = srv.Describe(tool)
+		if view, ok := mcpInventoryViews[tool]; ok {
+			descriptions[tool] += " " + view.usage
+		}
 	}
 	a.writeJSON(w, http.StatusOK, mcpToolsResponse{
 		Identity:     srv.Identity(),
@@ -606,8 +609,9 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 // ABAC, CSRF, idempotency, per-tenant rate limiting, and handler validation in the
 // normal route path; the MCP layer only translates tool arguments to an HTTP request.
 func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, rt mcpserver.RESTTool, req mcpCallRequest) {
-	if tool == "rest_list_certificates" || tool == "query_credentials" {
-		query, err := mcpInventoryQuery(tool, req)
+	view, inventory := mcpInventoryViews[tool]
+	if inventory {
+		query, err := view.query(req)
 		if err != nil {
 			a.writeError(w, err)
 			return
@@ -660,7 +664,7 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		_, _ = w.Write(rec.body.Bytes())
 		return
 	}
-	if tool == "rest_list_certificates" || tool == "query_credentials" {
+	if inventory {
 		result, err := mcpInventoryResult(tool, rec.body.Bytes())
 		if err != nil {
 			a.writeError(w, errStatus(http.StatusServiceUnavailable, "inventory tool result is unavailable; retry"))

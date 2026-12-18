@@ -285,6 +285,32 @@ tools also accept `query.filter` as a search alias, return bounded findings and
 `graph:read` for `get_blast_radius`, `explain_incident` and
 `compliance_status`. Those answers use the cited, redacted RCA pipeline.
 
+For a certificate or identity, use `rest_get_certificate` or
+`rest_get_identity` with `path_params.id`. For an exact fingerprint, use
+`rest_get_certificate_by_fingerprint` with `query.sha256` set to 64 hexadecimal
+digits. `rest_list_identities` takes the same search, kind and paging arguments
+as `query_credentials`. A returned `next_cursor` means there is more to read.
+Supply it as `query.cursor` with the same filters.
+
+To check whether an approved certificate was actually signed, follow the records
+in order.
+
+1. Use `rest_list_issuance_requests` with an optional `query.status` or
+   `rest_get_issuance_request` with `path_params.id`. The list shows the latest
+   200 matching requests. At that limit the tool marks the result insufficient.
+2. Read the approval in `status`. Check `issuance_status` and
+   `issuance_failure_code` separately when present. An approved request may still
+   be waiting for the signer.
+3. Call `rest_get_identity_issuance_result` with the identity in `path_params.id`
+   and the original issuance key in `query.request_key`. Check the signing state,
+   delivery attempts and certificate status. An issued certificate can later be
+   revoked. Verify the live endpoint separately.
+
+These tools require the underlying API permissions. Results cite source records
+and omit PEM, custom identity attributes, free-text approval notes and recovery
+receipts. An unsupported filter returns a bad request. An unreadable result or a
+failed audit append returns a retryable error without data.
+
 The catalog reflects the account's permissions and the enabled routes. A
 project role can make an action visible for a subset of records. Each call
 checks permissions again against the actual target. Listing a tool never
