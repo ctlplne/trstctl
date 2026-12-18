@@ -2568,13 +2568,13 @@ export interface Api {
   certificateAssuranceRecord(id: string): Promise<CertificateAssuranceRecord>;
   ingestCertificate(input: CertificateIngestRequest): Promise<Certificate>;
   owners(init?: RequestInit): Promise<Owner[]>;
-  createOwner(input: OwnerRequest): Promise<Owner>;
+  createOwner(input: OwnerRequest, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
   assignOwnership(
     input: OwnershipAssignmentRequest,
     idempotencyKey?: string,
     expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
   ): Promise<OwnershipAssignmentResult>;
-  attestOwner(id: string): Promise<Owner>;
+  attestOwner(id: string, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
   ownershipExceptions(identityId: string): Promise<OwnershipException[]>;
   grantOwnershipException(identityId: string, input: OwnershipExceptionRequest): Promise<OwnershipException>;
   revokeOwnershipException(identityId: string, exceptionId: string, input: OwnershipExceptionRevokeRequest): Promise<OwnershipException>;
@@ -3111,7 +3111,7 @@ export interface Api {
   rotateMDMSCEPChallenge(id: string): Promise<MDMSCEPChallengeRotated>;
   notification(id: string): Promise<Notification>;
   owner(id: string): Promise<Owner>;
-  updateOwner(id: string, input: OwnerRequest): Promise<Owner>;
+  updateOwner(id: string, input: OwnerRequest, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
   deleteOwner(id: string): Promise<void>;
   platformDistribution(): Promise<PlatformDistributionStatus>;
   privacyArchiveAttestations(options?: { limit?: number; cursor?: string; subjectRef?: string }): Promise<PrivacyArchiveErasureAttestationList>;
@@ -3626,10 +3626,11 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   certificateAssuranceRecord: (id) => req<CertificateAssuranceRecord>(`/api/v1/certificates/${encodeURIComponent(id)}/assurance-record`),
   ingestCertificate: (input) => mutate<Certificate>("POST", "/api/v1/certificates", input),
   owners: allOwners,
-  createOwner: (input) => mutate<Owner>("POST", "/api/v1/owners", input),
+  createOwner: (input, idempotencyKey, expectedPrincipal) => mutate<Owner>("POST", "/api/v1/owners", input, idempotencyKey, expectedPrincipal),
   assignOwnership: (input, idempotencyKey, expectedPrincipal) =>
     mutate<OwnershipAssignmentResult>("POST", "/api/v1/ownership/assignments", input, idempotencyKey, expectedPrincipal),
-  attestOwner: (id) => mutate<Owner>("POST", `/api/v1/owners/${encodeURIComponent(id)}/attest`, {}),
+  attestOwner: (id, idempotencyKey, expectedPrincipal) =>
+    mutate<Owner>("POST", `/api/v1/owners/${encodeURIComponent(id)}/attest`, {}, idempotencyKey, expectedPrincipal),
   ownershipExceptions: (identityId) =>
     req<OwnershipExceptionList>(`/api/v1/identities/${encodeURIComponent(identityId)}/ownership-exceptions`).then((result) => result.items ?? []),
   grantOwnershipException: (identityId, input) =>
@@ -4438,7 +4439,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   rotateMDMSCEPChallenge: (id) => mutate<MDMSCEPChallengeRotated>("POST", `/api/v1/mdm/scep/policies/${encodeURIComponent(id)}/rotate-challenge`),
   notification: (id) => req<Notification>(`/api/v1/notifications/${encodeURIComponent(id)}`),
   owner: (id) => req<Owner>(`/api/v1/owners/${encodeURIComponent(id)}`),
-  updateOwner: (id, input) => mutate<Owner>("PUT", `/api/v1/owners/${encodeURIComponent(id)}`, input),
+  updateOwner: (id, input, idempotencyKey, expectedPrincipal) =>
+    mutate<Owner>("PUT", `/api/v1/owners/${encodeURIComponent(id)}`, input, idempotencyKey, expectedPrincipal),
   deleteOwner: (id) => mutate<void>("DELETE", `/api/v1/owners/${encodeURIComponent(id)}`),
   platformDistribution: () => req<PlatformDistributionStatus>("/api/v1/platform/distribution"),
   privacyArchiveAttestations: (options) =>

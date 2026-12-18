@@ -44,6 +44,10 @@ func toOwnershipExceptionResponse(exception store.OwnershipException) ownershipE
 
 //trstctl:mutation
 func (a *API) attestOwner(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		attestor := principalSubject(ctx)
 		if strings.TrimSpace(attestor) == "" {

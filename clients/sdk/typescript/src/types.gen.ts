@@ -57305,6 +57305,10 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the selection. When supplied, it must match the authenticated tenant. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path?: never;
             cookie?: never;
@@ -57680,6 +57684,10 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the selection. When supplied, it must match the authenticated tenant. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path: {
                 id: string;
@@ -57768,6 +57776,10 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the selection. When supplied, it must match the authenticated tenant. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path: {
                 id: string;

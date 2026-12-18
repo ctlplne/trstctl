@@ -97,6 +97,16 @@ describe("api error handling (SURFACE-007)", () => {
     expect((vi.mocked(fetch).mock.calls[3]?.[1]?.headers as Record<string, string>)["Idempotency-Key"]).toBeTruthy();
   });
 
+  it("binds owner creation and attestation to the reviewed operator with separate retry keys", async () => {
+    mockFetch(200, "{}");
+    const reviewer = { tenant_id: "tenant-a", subject: "a@example.test" };
+    const expected = { "X-Tenant-ID": "tenant-a", "X-Trstctl-Expected-Subject": "a%40example.test" };
+    await api.createOwner({ kind: "user", name: "test" }, "create-a", reviewer);
+    expect(lastSentHeaders()).toMatchObject({ ...expected, "Idempotency-Key": "create-a" });
+    await api.attestOwner("owner-a", "attest-a", reviewer);
+    expect(lastSentHeaders()).toMatchObject({ ...expected, "Idempotency-Key": "attest-a" });
+  });
+
   it("preserves caller-supplied endpoint and direct-deploy request keys", async () => {
     mockFetch(201, "{}");
     await api.createEndpointBinding(

@@ -276,6 +276,10 @@ type identityListResponse struct {
 
 //trstctl:mutation
 func (a *API) createOwner(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req ownerRequest
@@ -341,6 +345,10 @@ func (a *API) listOwners(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) updateOwner(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	id := r.PathValue("id")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {

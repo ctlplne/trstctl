@@ -172,6 +172,9 @@ describe("route 029 decision-first ownership design", () => {
       id: "owner-new",
       name: "Partner Lab Web Team",
       kind: "team",
+      application_id: "lab",
+      environment: "test",
+      tenant_id: "tenant-29",
       ownership_complete: true,
       ownership_attested: false,
       ownership_current: false,
@@ -187,15 +190,96 @@ describe("route 029 decision-first ownership design", () => {
     await user.type(within(dialog).getByLabelText("Name"), "Partner Lab Web Team");
     await user.click(within(dialog).getByRole("button", { name: "Create owner" }));
 
-    await waitFor(() => expect(apiMock.attestOwner).toHaveBeenCalledWith("owner-new"));
+    expect(await within(dialog).findByText("Enter the application ID to attest this owner.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Enter the environment to attest this owner.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Application ID")).toHaveFocus();
+    expect(apiMock.createOwner).not.toHaveBeenCalled();
+    expect(apiMock.attestOwner).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByLabelText("Application ID"), " lab ");
+    await user.type(within(dialog).getByLabelText("Environment"), "   ");
+    await user.click(within(dialog).getByRole("button", { name: "Create owner" }));
+    expect(apiMock.createOwner).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByLabelText("Environment"), "test ");
+    await user.click(within(dialog).getByRole("button", { name: "Create owner" }));
+    const actor = { tenant_id: "tenant-29", subject: "operator-29" };
+    await waitFor(() => expect(apiMock.attestOwner).toHaveBeenCalledWith("owner-new", expect.any(String), actor));
+    expect(apiMock.createOwner).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Partner Lab Web Team", application_id: "lab", environment: "test" }),
+      expect.any(String),
+      actor,
+    );
+    expect(apiMock.createOwner.mock.calls[0][1]).not.toBe(apiMock.attestOwner.mock.calls[0][1]);
     expect(apiMock.createOwner).toHaveBeenCalledTimes(1);
     expect(apiMock.createOwner.mock.invocationCallOrder[0]).toBeLessThan(apiMock.attestOwner.mock.invocationCallOrder[0]);
+  });
+
+  it("recovers the exact saved record if attestation fails without offering to create it again", async () => {
+    const user = userEvent.setup();
+    const created = {
+      id: "owner-stored",
+      tenant_id: "tenant-29",
+      kind: "user",
+      name: "Operator",
+      application_id: "app",
+      environment: "lab",
+      ownership_complete: true,
+      ownership_attested: false,
+      ownership_current: false,
+    };
+    apiMock.createOwner.mockImplementation(async () => {
+      apiMock.owners.mockResolvedValue([created]);
+      return created;
+    });
+    apiMock.attestOwner.mockRejectedValueOnce(new Error("confirmation interrupted"));
+    renderOwners();
+    await user.click(await screen.findByRole("button", { name: "Add owner" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText("Name"), "Operator");
+    await user.selectOptions(dialog.getByLabelText("Owner kind"), "user");
+    await user.type(dialog.getByLabelText("Application ID"), "app");
+    await user.type(dialog.getByLabelText("Environment"), "lab");
+    await user.click(dialog.getByRole("button", { name: "Create owner" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(/owner saved/i);
+    expect(dialog.getByRole("alert")).toHaveTextContent("owner-stored");
+    expect(dialog.queryByRole("button", { name: "Create owner" })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Review saved owner" }));
+    const target = await screen.findByRole("searchbox", { name: "Search owners" });
+    expect(target).toHaveValue("owner-stored");
+    const row = within(screen.getByRole("table", { name: "Credential owners" })).getByRole("row", { name: /Operator/ });
+    expect(row).toHaveTextContent("Needs attestation");
+    apiMock.attestOwner.mockResolvedValueOnce({ ...created, ownership_current: true, ownership_attested: true });
+    await user.click(within(row).getByRole("button", { name: "Attest" }));
+    await waitFor(() => expect(apiMock.attestOwner).toHaveBeenCalledTimes(2));
+    expect(apiMock.attestOwner.mock.calls.map((args) => args[0])).toEqual(["owner-stored", "owner-stored"]);
+    expect(apiMock.createOwner).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the request key when a contact save response is lost and resets the attestation choice for a new person", async () => {
+    const user = userEvent.setup();
+    apiMock.createOwner
+      .mockRejectedValueOnce(new Error("response lost"))
+      .mockResolvedValueOnce({ id: "once", tenant_id: "tenant-29", kind: "team", name: "Once", ownership_current: false });
+    renderOwners();
+    await user.click(await screen.findByRole("button", { name: "Add owner" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText("Name"), "Once");
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("button", { name: "Create owner" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(/response lost/);
+    await user.click(dialog.getByRole("button", { name: "Create owner" }));
+    await screen.findByText("Owner created", { exact: true });
+    expect(apiMock.createOwner.mock.calls[0][1]).toBeTruthy();
+    expect(apiMock.createOwner.mock.calls[0]).toEqual(apiMock.createOwner.mock.calls[1]);
+    expect(apiMock.attestOwner).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Add owner" }));
+    expect(within(await screen.findByRole("dialog")).getByRole("checkbox")).toBeChecked();
   });
 
   it("leaves attestation to a later human only when the person opts out", async () => {
     const user = userEvent.setup();
     apiMock.createOwner.mockResolvedValue({
       id: "owner-later",
+      tenant_id: "tenant-29",
       name: "Later team",
       kind: "team",
       ownership_complete: false,

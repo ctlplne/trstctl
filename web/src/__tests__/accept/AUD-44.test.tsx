@@ -49,6 +49,7 @@ function renderOwners() {
 }
 
 const owner = {
+  tenant_id: "t1",
   id: "owner-payments",
   name: "Payments team",
   kind: "team" as const,
@@ -125,11 +126,14 @@ describe("AUD-44 ownership readiness console", () => {
         environment: "production",
         escalation_chain: ["oncall@example.test", "director@example.test"],
       }),
+      expect.any(String),
+      { tenant_id: "t1", subject: "operator-44" },
     );
 
     const updatedRow = within(table).getByRole("row", { name: /Payments team/ });
     await user.click(within(updatedRow).getByRole("button", { name: "Attest" }));
-    expect(apiMock.attestOwner).toHaveBeenCalledWith("owner-payments");
+    expect(apiMock.attestOwner).toHaveBeenCalledWith("owner-payments", expect.any(String), { tenant_id: "t1", subject: "operator-44" });
+    expect(apiMock.attestOwner.mock.calls[0][1]).not.toBe(apiMock.updateOwner.mock.calls[0][2]);
     expect(await within(updatedRow).findByText("Current until Nov 10, 2026")).toBeInTheDocument();
   });
 

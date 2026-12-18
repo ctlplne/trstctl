@@ -25785,13 +25785,40 @@ export const messages = {
   "owners.readiness.create": { defaultMessage: "Create owner", description: "Submit a new owner record." },
   "owners.readiness.created": { defaultMessage: "Owner created", description: "Successful owner-create toast." },
   "shell.demoBanner.landmark": { defaultMessage: "Seeded demo notice", description: "Accessible name of the seeded-demo banner landmark." },
+  "owners.form.nameRequired": { defaultMessage: "Enter the owner’s name.", description: "Owner editor validation or partial save recovery." },
+  "owners.form.emailInvalid": {
+    defaultMessage: "Enter a valid email address or leave this field empty.",
+    description: "Owner editor validation or partial save recovery.",
+  },
+  "owners.form.applicationRequired": {
+    defaultMessage: "Enter the application ID to attest this owner.",
+    description: "Owner editor validation or partial save recovery.",
+  },
+  "owners.form.environmentRequired": {
+    defaultMessage: "Enter the environment to attest this owner.",
+    description: "Owner editor validation or partial save recovery.",
+  },
+  "owners.form.noReceipt": {
+    defaultMessage: "Could not confirm the saved owner. Check the owner directory before starting a new request.",
+    description: "Owner editor validation or partial save recovery.",
+  },
+  "owners.form.partial": { defaultMessage: "Owner saved. Attestation unconfirmed.", description: "Owner editor validation or partial save recovery." },
+  "owners.form.reviewHint": {
+    defaultMessage: "Review {name} ({id}) in the directory. Check the application ID and environment, then choose Attest if the record still needs it.",
+    description: "Owner editor validation or partial save recovery.",
+  },
+  "owners.form.review": { defaultMessage: "Review saved owner", description: "Owner editor validation or partial save recovery." },
+  "owners.form.deferred": {
+    defaultMessage: "You can save a contact now. Before deployment, add the application ID and environment and attest the record in the owner directory.",
+    description: "Owner editor validation or partial save recovery.",
+  },
   "owners.readiness.attestOnCreate": {
     defaultMessage: "I attest this ownership record is current and I am accountable for it",
     description: "Checkbox on the owner-create form; checked by default so the new owner is attested as part of creation.",
   },
   "owners.readiness.attestOnCreateHelp": {
     defaultMessage:
-      "Deployments to identities this owner holds are refused until a human attests the record. Leave this unchecked only when someone else must attest later.",
+      "Application ID and environment are required to attest now. To save a contact for later review, clear this checkbox. Deployment still requires current ownership or an approved exception.",
     description: "Help text under the attest-on-create checkbox.",
   },
   "owners.readiness.editTitle": { defaultMessage: "Edit {name}", description: "Owner editor title." },

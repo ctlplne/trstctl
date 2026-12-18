@@ -368,6 +368,20 @@ Test the intended receiver and check its receipt. A person appearing in the
 directory does not prove that the account is active, that the contact works
 or that anyone accepted the incident.
 
+In **Ownership → Add owner**, enter the application ID and environment to
+attest the record immediately. Clear the attestation checkbox only when
+someone will finish that review later. Saving and attesting are separate
+requests. If only the save succeeds, select **Review saved owner**. Check
+the saved record and choose **Attest** if it still needs confirmation.
+If the save response was lost, keep the form open and retry the same values
+to reuse the original request key.
+
+For owner creation, editing and attestation the console sends `X-Tenant-ID`
+and the percent-encoded operator in `X-Trstctl-Expected-Subject`. The API checks
+the pair against the authenticated session before a write or a replay.
+A changed operator receives HTTP 409. Reopen the record under the intended
+account to review it again. These optional checks do not grant permissions.
+
 Ownership attribution is also deployment authority. Owner create/update carries
 `application_id`, `service`, `business_unit`, `environment`, and an ordered
 escalation chain in `owner.*` v2 events. `POST /api/v1/owners/{id}/attest` records

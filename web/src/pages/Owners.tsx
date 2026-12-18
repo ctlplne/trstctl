@@ -1,4 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
+import { useAuth } from "@/auth/AuthProvider";
+import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { api, type Owner, type OwnershipAttribution, type OwnershipAttributionItem, type OwnershipException } from "@/lib/api";
@@ -12,14 +14,13 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { OwnerEditor } from "@/components/ownership/OwnerEditor";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ToastProvider";
 import { OrphanGovernance } from "@/components/nhi";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 
-const ownerKinds: Owner["kind"][] = ["user", "team", "workload", "service", "vendor"];
 type OwnerDisclosure = "directory" | "gaps" | "evidence";
 
 function emptyOwnershipAttribution(): OwnershipAttribution {
@@ -334,6 +335,7 @@ function UnownedQueuePanel() {
 }
 
 export function Owners() {
+  const { user } = useAuth();
   const { t, formatDate } = useTranslation();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get("owner") ?? searchParams.get("q") ?? "");
@@ -347,20 +349,8 @@ export function Owners() {
   const readiness = useApiQuery(["unowned-identities"], api.unownedIdentities);
   const { toast } = useToast();
   const rows = data;
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editTarget, setEditTarget] = useState<Owner | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editKind, setEditKind] = useState<Owner["kind"]>("user");
-  const [editEmail, setEditEmail] = useState("");
-  const [editApplicationID, setEditApplicationID] = useState("");
-  const [editService, setEditService] = useState("");
-  const [editBusinessUnit, setEditBusinessUnit] = useState("");
-  const [editEnvironment, setEditEnvironment] = useState("");
-  const [editEscalationChain, setEditEscalationChain] = useState("");
+  const [editor, setEditor] = useState<{ owner?: Owner; kind: Owner["kind"] } | null>(null);
   const [attestingID, setAttestingID] = useState<string | null>(null);
-  const [editBusy, setEditBusy] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [editAttestOnCreate, setEditAttestOnCreate] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<Owner | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -382,31 +372,19 @@ export function Owners() {
   const filteredOwners = useMemo(() => filterOwners(owners, query, kind), [kind, owners, query]);
 
   function openEdit(owner: Owner) {
-    setEditTarget(owner);
-    setEditName(owner.name);
-    setEditKind(owner.kind);
-    setEditEmail(owner.email ?? "");
-    setEditApplicationID(owner.application_id ?? "");
-    setEditService(owner.service ?? "");
-    setEditBusinessUnit(owner.business_unit ?? "");
-    setEditEnvironment(owner.environment ?? "");
-    setEditEscalationChain((owner.escalation_chain ?? []).join("\n"));
-    setEditError(null);
-    setEditorOpen(true);
+    setEditor({ owner, kind: owner.kind });
   }
 
   function openCreate(kind: Owner["kind"] = "team") {
-    setEditTarget(null);
-    setEditName("");
-    setEditKind(kind);
-    setEditEmail("");
-    setEditApplicationID("");
-    setEditService("");
-    setEditBusinessUnit("");
-    setEditEnvironment("");
-    setEditEscalationChain("");
-    setEditError(null);
-    setEditorOpen(true);
+    setEditor({ kind });
+  }
+
+  function reviewSavedOwner(id: string) {
+    setEditor(null);
+    setQuery(id);
+    setKind("all");
+    setOpen((current) => ({ ...current, directory: true }));
+    window.requestAnimationFrame(() => document.getElementById("owner-search")?.focus());
   }
 
   function openDelete(owner: Owner) {
@@ -415,54 +393,13 @@ export function Owners() {
     setDeleteError(null);
   }
 
-  async function submitEdit() {
-    const name = editName.trim();
-    if (!name) {
-      setEditError("Name is required.");
-      return;
-    }
-    setEditBusy(true);
-    setEditError(null);
-    try {
-      const input = {
-        name,
-        kind: editKind,
-        email: editEmail.trim() || undefined,
-        application_id: editApplicationID.trim() || undefined,
-        service: editService.trim() || undefined,
-        business_unit: editBusinessUnit.trim() || undefined,
-        environment: editEnvironment.trim() || undefined,
-        escalation_chain: editEscalationChain
-          .split("\n")
-          .map((entry) => entry.trim())
-          .filter(Boolean),
-      };
-      let updated = editTarget ? await api.updateOwner(editTarget.id, input) : await api.createOwner(input);
-      if (!editTarget && editAttestOnCreate) {
-        // The person filling this form is the human decision the lifecycle
-        // requires: an owner without a current attestation cannot receive a
-        // deployed credential, and the endpoint preview now says so.
-        updated = await api.attestOwner(updated.id);
-      }
-      queryClient.setQueryData<Owner[]>(["owners"], (current) => {
-        if (!current) return current;
-        return editTarget ? current.map((owner) => (owner.id === updated.id ? updated : owner)) : [...current, updated];
-      });
-      void queryClient.invalidateQueries({ queryKey: ["owners"] });
-      setEditTarget(null);
-      setEditorOpen(false);
-      toast({ kind: "success", title: editTarget ? t("parity.ownerUpdated_07b92f") : t("owners.readiness.created"), description: updated.name });
-    } catch (err) {
-      setEditError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setEditBusy(false);
-    }
-  }
-
   async function attestOwner(owner: Owner) {
     setAttestingID(owner.id);
     try {
-      const updated = await api.attestOwner(owner.id);
+      if (!user) return;
+      const updated = await api.attestOwner(owner.id, newIdempotencyKey(), { tenant_id: user.tenant_id, subject: user.subject });
+      if (updated.id !== owner.id || updated.tenant_id !== user.tenant_id || !updated.ownership_attested || !updated.ownership_current)
+        throw new Error(t("owners.readiness.attestFailed"));
       queryClient.setQueryData<Owner[]>(["owners"], (current) => current?.map((item) => (item.id === updated.id ? updated : item)));
       void queryClient.invalidateQueries({ queryKey: ["unowned-identities"] });
       toast({ kind: "success", title: t("owners.readiness.attested"), description: updated.name });
@@ -694,136 +631,7 @@ export function Owners() {
         </div>
       </OwnerDetails>
 
-      <Dialog
-        open={editorOpen}
-        onClose={() => {
-          if (!editBusy) setEditorOpen(false);
-        }}
-        titleId="owner-edit-title"
-        // Preserve the centering transform so the bounded panel can scroll its
-        // full form and footer inside the viewport.
-        panelAnimation="none"
-        panelClassName="fixed left-1/2 top-1/2 grid max-h-[calc(100dvh-2rem)] w-[min(92vw,30rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-panel border border-border bg-card p-5 shadow-elevation3"
-      >
-        {editorOpen && (
-          <form
-            className="grid gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submitEdit();
-            }}
-          >
-            <h2 id="owner-edit-title" className="text-title font-semibold">
-              {editTarget ? t("owners.readiness.editTitle", { name: editTarget.name }) : t("owners.readiness.add")}
-            </h2>
-            {!editTarget && <p className="text-sm text-muted-foreground">{t("owners.design.assignHelp")}</p>}
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-name">
-              {translateNow("source.name.dcd1d5223f")}
-              <input
-                id="owner-edit-name"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editName}
-                onChange={(event) => setEditName(event.target.value)}
-                required
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-kind">
-              {translateNow("source.owner.kind.eb9923cec7")}
-              <Select id="owner-edit-kind" className="font-normal" value={editKind} onChange={(event) => setEditKind(event.target.value as Owner["kind"])}>
-                {ownerKinds.map((ownerKind) => (
-                  <option key={ownerKind} value={ownerKind}>
-                    {ownerKind}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-email">
-              {t("parity.emailOptional_5c10b5")}
-              <input
-                id="owner-edit-email"
-                type="email"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editEmail}
-                onChange={(event) => setEditEmail(event.target.value)}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-application">
-              {t("owners.readiness.applicationID")}
-              <input
-                id="owner-edit-application"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editApplicationID}
-                onChange={(event) => setEditApplicationID(event.target.value)}
-                placeholder={t("owners.readiness.applicationPlaceholder")}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-service">
-              {t("owners.readiness.service")}
-              <input
-                id="owner-edit-service"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editService}
-                onChange={(event) => setEditService(event.target.value)}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-business-unit">
-              {t("owners.readiness.businessUnit")}
-              <input
-                id="owner-edit-business-unit"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editBusinessUnit}
-                onChange={(event) => setEditBusinessUnit(event.target.value)}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-environment">
-              {t("owners.readiness.environment")}
-              <input
-                id="owner-edit-environment"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editEnvironment}
-                onChange={(event) => setEditEnvironment(event.target.value)}
-                placeholder={t("owners.readiness.environmentPlaceholder")}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-escalation">
-              {t("owners.readiness.escalation")}
-              <Textarea
-                id="owner-edit-escalation"
-                className="min-h-24 font-mono font-normal"
-                value={editEscalationChain}
-                onChange={(event) => setEditEscalationChain(event.target.value)}
-              />
-            </label>
-            {!editTarget && (
-              <div className="rounded-control border border-border bg-muted/30 p-3 text-sm">
-                <label className="flex items-start gap-3 font-medium" htmlFor="owner-edit-attest">
-                  <input
-                    id="owner-edit-attest"
-                    className="mt-1 size-4"
-                    type="checkbox"
-                    checked={editAttestOnCreate}
-                    aria-describedby="owner-edit-attest-help"
-                    onChange={(event) => setEditAttestOnCreate(event.target.checked)}
-                  />
-                  <span>{t("owners.readiness.attestOnCreate")}</span>
-                </label>
-                <p id="owner-edit-attest-help" className="mt-1 pl-7 text-muted-foreground">
-                  {t("owners.readiness.attestOnCreateHelp")}
-                </p>
-              </div>
-            )}
-            {editError && <p className="text-sm font-medium text-risk-critical">{editError}</p>}
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)} disabled={editBusy}>
-                {translateNow("source.cancel.19766ed6cc")}
-              </Button>
-              <Button type="submit" disabled={editBusy}>
-                {editTarget ? t("parity.saveOwner_b67638") : t("owners.readiness.create")}
-              </Button>
-            </div>
-          </form>
-        )}
-      </Dialog>
+      {editor && <OwnerEditor {...editor} close={() => setEditor(null)} review={reviewSavedOwner} />}
 
       <Dialog
         open={deleteTarget !== null}

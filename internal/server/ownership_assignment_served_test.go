@@ -14,6 +14,50 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
+func TestServedOwnerReviewBindsOperatorBeforeSaveAndReplay(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	const base = "/api/v1/owners"
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "reviewer@lab.example", "owners:write", "owners:read")
+	review := map[string]string{"X-Trstctl-Expected-Subject": "reviewer%40lab.example"}
+	verify := func(method, path, key string, body map[string]any, status int) []byte {
+		t.Helper()
+		review["Idempotency-Key"] = key
+		check := func(subject string, want int) []byte {
+			t.Helper()
+			review["X-Trstctl-Expected-Subject"] = subject
+			code, b := servedMutationRequestWithHeaders(t, h, method, path, admin, review, body)
+			if code != want {
+				t.Fatalf("%s: got HTTP %d, want %d", key, code, want)
+			}
+			return b
+		}
+		check("someone-else", http.StatusConflict)
+		check("bad%ZZ", http.StatusBadRequest)
+		const reviewer = "reviewer%40lab.example"
+		receipt := check(reviewer, status)
+		check("someone-else", http.StatusConflict)
+		if string(check(reviewer, status)) != string(receipt) {
+			t.Fatalf("%s replay changed the receipt", key)
+		}
+		return receipt
+	}
+	payload := map[string]any{"name": "Device operator", "kind": "user", "application_id": "devices", "environment": "test"}
+	var person struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(verify(http.MethodPost, base, "contact-add", payload, http.StatusCreated), &person); err != nil || person.ID == "" {
+		t.Fatalf("missing contact: %v", err)
+	}
+	path := base + "/" + person.ID
+	payload["environment"] = "production"
+	verify(http.MethodPut, path, "contact-update", payload, http.StatusOK)
+	verify(http.MethodPost, path+"/attest", "contact-attest", map[string]any{}, http.StatusOK)
+	stored, err := h.store.GetOwner(t.Context(), h.tenant, person.ID)
+	if err != nil || stored.Environment != "production" || !stored.OwnershipAttested() || stored.OwnershipVerifiedBy != "reviewer@lab.example" {
+		t.Fatalf("unexpected confirmation: %v", err)
+	}
+}
+
 func TestServedBulkOwnerAssignmentChangesOnlyTheSelectedCertificateRows(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	const base = "/api/v1/switching/imports"
