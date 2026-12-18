@@ -11555,14 +11555,27 @@ export const messages = {
       "The host administrator can enable the secret store for this installation. Merge the setting below into the service configuration and preserve all existing settings. For a new installation, save it in a private JSON file. This page makes no changes.",
     description: "Prepare an installation for dynamic sources without sending a catalog request.",
   },
-  "secrets.source.activationPostgres": {
-    defaultMessage: "Optional PostgreSQL setup in the same restart",
-    description: "Offer a PostgreSQL example while the source catalog is offline.",
+  "secrets.source.activationDatabase": {
+    defaultMessage: "Optional database setup in the same restart",
+    description: "Offer a database example while the source catalog is offline.",
   },
   "secrets.source.activationScope": {
     defaultMessage:
-      "Enter a new source ID to include a PostgreSQL reader for tenant {tenant}. The example includes the store setting above. Check the host configuration for duplicate IDs before merging it. You can choose other source types after restart.",
+      "Choose a database and enter a new source ID to add a reader for tenant {tenant}. The example includes the store setting above. Check the host configuration for duplicate IDs before merging it. Other source types are available after restart.",
     description: "This template is local and cannot confirm a running source.",
+  },
+  "secrets.source.pgName": { defaultMessage: "PostgreSQL", description: "Local database example for initial setup." },
+  "secrets.source.mysqlName": { defaultMessage: "MySQL / MariaDB", description: "Local database example for initial setup." },
+  "secrets.source.mysqlExample": { defaultMessage: "MySQL configuration example", description: "Local example with file references only." },
+  "secrets.source.mysql": {
+    defaultMessage:
+      "Set addr to the database host and port. Set account_host to the exact client IP the database sees. Avoid wildcards. Replace the database and file paths on the server. Keep the admin connection string in a 0600 file with tls=true. For a private CA, set tls_ca_ref to its 0600 certificate file. Omit that field for system roots. Configure the application to verify TLS too.",
+    description: "Distinguish the MySQL destination from the source allowed to sign in.",
+  },
+  "secrets.source.mysqlAccess": {
+    defaultMessage:
+      "Use a dedicated account with CREATE USER and permission to grant SELECT on this database. To revoke open sessions, it needs a direct global PROCESS grant and permission to end connections (CONNECTION_ADMIN on MySQL 8).",
+    description: "Minimum administrative tasks for the read-only MySQL example.",
   },
   "secrets.source.id": { defaultMessage: "Source ID", description: "Guide to configuring a tenant credential source and checking the running provider." },
   "secrets.source.idHelp": {

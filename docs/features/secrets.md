@@ -928,6 +928,34 @@ an x86 CI runner, since the image is x86 only; Azure SQL is exercised through SQ
 Server's contained database users, the same T-SQL Azure SQL Database runs, with no
 Azure proof yet.
 
+For a MySQL reader, open **Automatic secret sources**, choose **Add source**,
+select **MySQL / MariaDB** and enter a new source ID. The local example
+includes the store setting when the store is off. Merge the example on the
+control plane host, preserving existing entries. Leave stored rotation off for
+temporary access. If the running catalog lacks the fields in the example, use
+its requirements and check the server version before changing configuration.
+
+- Replace `database` and `addr` with the database and its reachable host and
+  port. Set `account_host` to the exact client address **as MySQL sees it**.
+  A proxy or network address translation can change that address.
+- Store the administrator connection string in a private file with mode
+  `0600` on the server. Use the form
+  `USER:PASSWORD@tcp(HOST:3306)/DATABASE?tls=true`. Point `admin_dsn_ref`
+  at it using `file:` and an absolute path. For a private CA, supply its PEM
+  certificate in a second `0600` file referenced by `tls_ca_ref`. For system
+  roots, omit that field. Configure the application to verify the database
+  certificate separately. The generated login does not install trust.
+- The dedicated MySQL 8 administrator needs `CREATE USER`, `SELECT` with
+  `GRANT OPTION` on that database, a direct global `PROCESS` grant to see
+  live sessions and `CONNECTION_ADMIN` to end them. These are powerful
+  permissions. Keep them off the issued reader. For MariaDB, check the
+  equivalent connection privileges for the deployed version.
+- Run `trstctl --check-config` with the service configuration, restart the
+  service and check the same ID. Request a short reader lease. Use a client
+  that verifies TLS to read a known row, check that writes fail and leave the
+  connection open. Revoke the lease, wait for provider completion, then check
+  both the open connection and a fresh login. Neither should still work.
+
 The MySQL backend requires an explicit `account_host` for every generated
 account. Wildcard host patterns need the separate
 `allow_wildcard_account_host` operator opt-in; omitting the host never creates a

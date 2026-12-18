@@ -1405,6 +1405,92 @@ describe("secrets surface", () => {
     expect(screen.queryByText(/Enable the secret store before adding/)).toBeNull();
   });
 
+  it("prepares a MySQL reader from a disabled store without reusing PostgreSQL rotation consent", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(false);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], false));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
+    const kind = guide.getByRole("combobox", { name: "Source type" });
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    const rotation = () => guide.getByRole("checkbox", { name: "Include stored credential rotation" });
+    await user.type(id, "payments");
+    await user.click(rotation());
+    await user.selectOptions(kind, "mysql");
+    expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
+    expect(rotation()).not.toBeChecked();
+    const example = () => JSON.parse((guide.getByLabelText("MySQL configuration example") as HTMLTextAreaElement).value);
+    expect(example()).toEqual({
+      secrets: { enable_api: true },
+      secret_integrations: {
+        dynamic_providers: [
+          {
+            tenant_id: "t1",
+            type: "mysql",
+            id: "payments",
+            database: "REPLACE_DATABASE",
+            addr: "REPLACE_HOST:3306",
+            account_host: "REPLACE-CLIENT-IP",
+            allowed_roles: ["reader"],
+            max_ttl: "15m",
+            admin_dsn_ref: "file:/REPLACE/mysql-dsn",
+            tls_ca_ref: "file:/REPLACE/root.crt",
+          },
+        ],
+      },
+    });
+    expect(guide.getByText(/CONNECTION_ADMIN/)).toBeVisible();
+    await user.click(rotation());
+    expect(example().secret_integrations.dynamic_providers[0].allow_static_rotation).toBe(true);
+    await user.type(id, "/bad");
+    expect(guide.queryByLabelText("MySQL configuration example")).toBeNull();
+    await user.clear(id);
+    await user.type(id, "other");
+    expect(rotation()).not.toBeChecked();
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("checks the running MySQL catalog before offering a template and does not replace a live source", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const mysql = {
+      type: "mysql",
+      label: "MySQL / MariaDB",
+      purpose: "Scoped MySQL access.",
+      requirements: ["admin_dsn_ref", "database", "addr", "account_host", "tls_ca_ref", "allow_static_rotation"].map((key) => ({
+        key,
+        label: key,
+        kind: key.endsWith("_ref") ? "credential_reference" : "value",
+        required: !["tls_ca_ref", "allow_static_rotation"].includes(key),
+        description: key,
+      })),
+    };
+    const source = { ...base.configured_providers[0], id: "payments", type: "mysql", allowed_roles: ["reader"], static_rotation_roles: ["reader"] };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source], supported_providers: [mysql] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: /Source type/ }), "mysql");
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    await user.type(id, "payments-east");
+    const example = guide.getByLabelText("MySQL configuration example");
+    expect(example).toHaveAttribute("readonly");
+    const parsed = JSON.parse((example as HTMLTextAreaElement).value);
+    expect(parsed.secrets).toBeUndefined();
+    expect(parsed.secret_integrations.dynamic_providers[0]).toMatchObject({ tenant_id: "t1", type: "mysql", id: "payments-east" });
+    expect(parsed.secret_integrations.dynamic_providers[0].allow_static_rotation).toBeUndefined();
+    await user.clear(id);
+    await user.type(id, "payments");
+    expect(guide.queryByLabelText("MySQL configuration example")).toBeNull();
+    expect(guide.getByText(/running source permits stored credential rotation/)).toBeVisible();
+    expect(guide.getByRole("button", { name: "Use this source" })).toBeEnabled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+
   it("takes Add source to a tenant-bound setup without requesting a credential or exposing infrastructure configuration", async () => {
     const user = userEvent.setup();
     const base = await apiMock.dynamicSecretProviders();

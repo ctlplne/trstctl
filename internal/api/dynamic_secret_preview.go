@@ -185,8 +185,11 @@ func dynamicSecretSupportedProviders() []dynamicSecretSupportedProvider {
 			roleAccess,
 		)},
 		{Type: "mysql", Label: "MySQL / MariaDB", Purpose: "Creates and drops a scoped MySQL account.", Requirements: dynamicSecretProviderRequirements(
-			credential("admin_dsn_ref", "Admin DSN reference", "Credential reference containing the least-privilege administrative DSN.", true),
-			value("addr", "Client address", "Host and port applications use for the generated account.", true),
+			credential("admin_dsn_ref", "Admin DSN reference", "Use tls=true. The reader example needs CREATE USER, SELECT with GRANT OPTION on the chosen database, a direct global PROCESS grant and permission to end sessions (CONNECTION_ADMIN on MySQL 8).", true),
+			credential("tls_ca_ref", "Private database CA", "Optional 0600 file: reference to the CA certificate. Omit for system roots.", false),
+			value("tls_server_name", "Database certificate name", "Optional server name to verify when connecting by a different address.", false),
+			value("allow_static_rotation", "Stored credential rotation", "Optional. Enable only to issue long-lived accounts for allowed roles.", false),
+			value("addr", "Database address", "Database host and port applications connect to. Configure clients to verify TLS.", true),
 			value("database", "Database", "Database granted to the generated account.", true),
 			value("account_host", "Account host", "Required MySQL client host or network matcher; never defaults to %.", true),
 			value("allow_wildcard_account_host", "Wildcard account host opt-in", "Required to use % or _ in account_host; review the matched client range before enabling.", false),

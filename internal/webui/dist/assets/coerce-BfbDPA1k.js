@@ -1,0 +1,1 @@
+import{g as s,n as r}from"./schemas-CclU60Zi.js";function t(t){return s(r,t)}export{t};

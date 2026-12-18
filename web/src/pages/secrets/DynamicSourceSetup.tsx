@@ -21,7 +21,9 @@ type SetupProps = {
 
 // Generate only a local example. No credentials, live file references or
 // connection strings are read from the provider, submitted or persisted.
-function postgresExample(tenantID: string, id: string, allowRotation: boolean, activate: boolean) {
+type DatabaseKind = "postgresql" | "mysql";
+
+function databaseExample(kind: DatabaseKind, tenantID: string, id: string, allowRotation: boolean, activate: boolean) {
   return JSON.stringify(
     {
       ...(activate ? { secrets: { enable_api: true } } : {}),
@@ -30,11 +32,11 @@ function postgresExample(tenantID: string, id: string, allowRotation: boolean, a
           {
             tenant_id: tenantID,
             id,
-            type: "postgresql",
-            admin_dsn_ref: "file:/REPLACE/postgres-dsn",
+            type: kind,
+            admin_dsn_ref: kind === "mysql" ? "file:/REPLACE/mysql-dsn" : "file:/REPLACE/postgres-dsn",
             tls_ca_ref: "file:/REPLACE/root.crt",
             database: "REPLACE_DATABASE",
-            schema: "REPLACE_SCHEMA",
+            ...(kind === "mysql" ? { addr: "REPLACE_HOST:3306", account_host: "REPLACE-CLIENT-IP" } : { schema: "REPLACE_SCHEMA" }),
             allowed_roles: ["reader"],
             max_ttl: "15m",
             ...(allowRotation ? { allow_static_rotation: true } : {}),
@@ -79,11 +81,19 @@ function StoredRotation({ source }: { source: DynamicSecretProviderCatalog["conf
   );
 }
 
-function PostgresExample({ tenantID, id, activate = false }: { tenantID: string; id: string; activate?: boolean }) {
+function DatabaseExample({ kind, tenantID, id, activate = false }: { kind: DatabaseKind; tenantID: string; id: string; activate?: boolean }) {
   const { t } = useTranslation();
   const [allowRotation, setAllowRotation] = useState(false);
   return (
     <>
+      {kind === "mysql" ? (
+        <div className="space-y-2">
+          <p>{t("secrets.source.mysql")}</p>
+          <p>{t("secrets.source.mysqlAccess")}</p>
+        </div>
+      ) : (
+        <p>{t("secrets.source.postgres")}</p>
+      )}
       <label className="flex items-center gap-2 font-medium">
         <Checkbox aria-describedby="source-static-risk" checked={allowRotation} onChange={(e) => setAllowRotation(e.target.checked)} />
         {t("secrets.source.rotation.include")}
@@ -91,15 +101,15 @@ function PostgresExample({ tenantID, id, activate = false }: { tenantID: string;
       <p id="source-static-risk" className="text-muted-foreground">
         {t("secrets.source.rotation.includeHelp")}
       </p>
-      <Field label={t("secrets.source.example")}>
+      <Field label={kind === "mysql" ? t("secrets.source.mysqlExample") : t("secrets.source.example")}>
         {(control) => (
           <Textarea
             {...control}
             readOnly
             spellCheck={false}
-            rows={allowRotation ? 15 : 14}
+            rows={(allowRotation ? 15 : 14) + (kind === "mysql" ? 1 : 0)}
             className="font-mono text-caption"
-            value={postgresExample(tenantID, id, allowRotation, activate)}
+            value={databaseExample(kind, tenantID, id, allowRotation, activate)}
           />
         )}
       </Field>
@@ -127,6 +137,7 @@ export function SourceActivation({ request }: { request: number }) {
   const { user } = useAuth();
   const { t } = useTranslation();
   const [id, setID] = useState("");
+  const [kind, setKind] = useState<DatabaseKind>("postgresql");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -142,22 +153,38 @@ export function SourceActivation({ request }: { request: number }) {
       </pre>
       {user?.tenant_id && (
         <div className="min-w-0 space-y-2">
-          <h3 className="font-semibold">{t("secrets.source.activationPostgres")}</h3>
+          <h3 className="font-semibold">{t("secrets.source.activationDatabase")}</h3>
           <p>{t("secrets.source.activationScope", { tenant: user.tenant_id })}</p>
+          <Field label={t("secrets.source.kind")}>
+            {(field) => (
+              <Select {...field} value={kind} onChange={(event) => setKind(event.target.value === "mysql" ? "mysql" : "postgresql")}>
+                <option value="postgresql">{t("secrets.source.pgName")}</option>
+                <option value="mysql">{t("secrets.source.mysqlName")}</option>
+              </Select>
+            )}
+          </Field>
           <Field label={t("secrets.source.id")} description={t("secrets.source.exampleHelp")}>
             {(field) => <Input {...field} autoComplete="off" spellCheck={false} value={id} onChange={(event) => setID(event.target.value)} />}
           </Field>
           {validSourceID(id) && (
-            <>
-              <p>{t("secrets.source.postgres")}</p>
-              <PostgresExample key={JSON.stringify([user.tenant_id, user.subject, request, id])} tenantID={user.tenant_id} id={id} activate />
-            </>
+            <DatabaseExample key={JSON.stringify([user.tenant_id, user.subject, request, kind, id])} kind={kind} tenantID={user.tenant_id} id={id} activate />
           )}
         </div>
       )}
       <SourceValidation />
     </section>
   );
+}
+
+// Only offer the MySQL example when the running provider advertises its
+// host restriction, trust reference and explicit rotation permission. Older
+// servers still have their own field list. Never guess a new required field.
+function databaseKind(recipe: DynamicSecretProviderCatalog["supported_providers"][number] | undefined): DatabaseKind | undefined {
+  if (recipe?.type === "postgresql") return "postgresql";
+  if (recipe?.type !== "mysql") return;
+  const keys = ["admin_dsn_ref", "addr", "database", "account_host", "tls_ca_ref", "allow_static_rotation"];
+  const known = new Set([...keys, "tenant_id", "id", "allowed_roles", "max_ttl"]);
+  if (keys.every((key) => recipe.requirements.some((r) => r.key === key)) && recipe.requirements.every((r) => !r.required || known.has(r.key))) return "mysql";
 }
 
 export function DynamicSourceSetup({ catalog, refreshing, refresh, close, request, canSelect, select }: SetupProps) {
@@ -173,9 +200,10 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
   const current = catalog.configured_providers.find((p) => p.id === id);
   const usable = current?.ready && current.allowed_roles.length > 0 && current.maximum_ttl_seconds > 0;
   const staticConfig = catalog.configuration_mode === "startup_static" && catalog.configuration_changes_require_restart;
+  const database = databaseKind(recipe);
   const example =
-    recipe?.type === "postgresql" && user?.tenant_id && !current && staticConfig && validSourceID(id) ? (
-      <PostgresExample key={JSON.stringify([user.tenant_id, user.subject, request, id])} tenantID={user.tenant_id} id={id} />
+    database && user?.tenant_id && !current && staticConfig && validSourceID(id) ? (
+      <DatabaseExample key={JSON.stringify([user.tenant_id, user.subject, request, database, id])} kind={database} tenantID={user.tenant_id} id={id} />
     ) : null;
 
   return (
@@ -214,10 +242,9 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
               <h3 className="font-semibold">{t("secrets.source.prepare")}</h3>
               <p className="break-words">{t("secrets.source.scope", { kind: recipe.type, tenant: user?.tenant_id ?? "—" })}</p>
               {recipe.authority && <p>{recipe.authority}</p>}
-              {recipe.type === "postgresql" && !current && <p>{t("secrets.source.postgres")}</p>}
               {example}
-              {recipe.type === "postgresql" && !current && staticConfig && !example && user?.tenant_id && <p>{t("secrets.source.exampleHelp")}</p>}
-              <details open={kind !== "postgresql"}>
+              {database && staticConfig && !example && user?.tenant_id && <p>{t("secrets.source.exampleHelp")}</p>}
+              <details key={kind} open={!database}>
                 <summary className="mb-2 cursor-pointer font-medium text-primary">{t("secrets.source.fields")}</summary>
                 <RequirementList provider={recipe} />
               </details>
@@ -256,7 +283,7 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
                 ))}
             </div>
             <p className="text-muted-foreground">{t("secrets.source.proof")}</p>
-            {current && current.type === kind && kind === "postgresql" && usable && !refreshing && <StoredRotation source={current} />}
+            {current && current.type === kind && database && usable && !refreshing && <StoredRotation source={current} />}
           </div>
         </>
       )}
