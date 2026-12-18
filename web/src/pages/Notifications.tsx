@@ -28,12 +28,11 @@ import {
   type NotificationRoutingPolicyRequest,
 } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
-import { deliveryProblem, heldExpiry, retryingDelivery, withExpiryOwner } from "@/lib/notificationAttention";
+import { deliveryFailureKey, deliveryProblem, heldExpiry, retryingDelivery, withExpiryOwner } from "@/lib/notificationAttention";
 import type { StatusTone } from "@/lib/statusVocab";
 import {
   AlertCenterPanel,
   AlertCenterTabs,
-  deliveryFailureKey,
   meaningfulAttention,
   NeedsAttention,
   ViewIntroduction,
@@ -123,6 +122,7 @@ export function Notifications() {
   const canWrite = useCan("notifications:write");
   const canReadOwners = useCan("owners:read");
   const canReadFindings = useCan("discovery:read");
+  const canAudit = useCan("audit:read");
   const canAssignOwners = useCan("owners:write");
   const { toast } = useToast();
   const { t, formatDateTime } = useTranslation();
@@ -183,9 +183,12 @@ export function Notifications() {
     const page = notificationQuery.data?.items ?? [];
     return page.map((row) => withExpiryOwner(row, page));
   }, [notificationQuery.data]);
-  const detail = selectedDetail ? withExpiryOwner(detailQuery.data ?? selectedDetail, notifications) : null;
-  const findingID =
-    canReadFindings && !detailQuery.error && detailQuery.data && detailQuery.data.id === selectedDetail?.id ? riskFindingID(detailQuery.data) : undefined;
+  const differentNotice = Boolean(
+    detailQuery.data && selectedDetail && (detailQuery.data.id !== selectedDetail.id || detailQuery.data.tenant_id !== selectedDetail.tenant_id),
+  );
+  const verifiedDetail = detailQuery.error || differentNotice ? undefined : detailQuery.data;
+  const detail = selectedDetail ? withExpiryOwner(verifiedDetail ?? selectedDetail, notifications) : null;
+  const findingID = canReadFindings && verifiedDetail ? riskFindingID(verifiedDetail) : undefined;
   const channels = channelQuery.data?.items ?? [];
   const policies = policyQuery.data?.items ?? [];
   const loading = notificationQuery.loading || channelQuery.loading || policyQuery.loading;
@@ -857,7 +860,7 @@ export function Notifications() {
             </p>
           </header>
           <div className="grid gap-4 p-5">
-            {detailQuery.error ? (
+            {detailQuery.error || differentNotice ? (
               <ErrorState title={t("notifications.receipts.loadError")}>
                 <Button variant="ghost" onClick={detailQuery.refetch}>
                   {t("notifications.receipts.retry")}
@@ -874,6 +877,14 @@ export function Notifications() {
                   openDetails(row);
                 }}
               />
+            ) : null}
+            {canAudit && verifiedDetail?.has_retry_history && /^[1-9][0-9]*$/.test(detail.id) ? (
+              <Link
+                className="text-sm font-medium text-primary underline underline-offset-4"
+                to={`/audit?${new URLSearchParams({ type: "notification.retry.requested", q: `"notification_id":"${detail.id}"` })}`}
+              >
+                {t("notifications.context.retryHistory")}
+              </Link>
             ) : null}
             {findingID ? (
               <Link className="text-sm font-medium text-primary underline underline-offset-4" to={`/discovery?finding_id=${encodeURIComponent(findingID)}`}>
@@ -993,8 +1004,8 @@ export function Notifications() {
             </section>
             {detailQuery.loading ? (
               <LoadingState>{t("notifications.receipts.loading")}</LoadingState>
-            ) : detailQuery.data ? (
-              <DeliveryReceipts deliveries={detailQuery.data.deliveries} />
+            ) : verifiedDetail ? (
+              <DeliveryReceipts deliveries={verifiedDetail.deliveries} />
             ) : null}
             <section aria-label={t("parity.ownership_3e90e4")}>
               <h3 className="text-sm font-semibold">{t("parity.ownership_3e90e4")}</h3>

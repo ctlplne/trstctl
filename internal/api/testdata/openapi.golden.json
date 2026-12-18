@@ -43232,6 +43232,10 @@
             },
             "type": "array"
           },
+          "has_retry_history": {
+            "description": "A manual retry was recorded for this notification. Reviewing the event requires audit:read. This does not confirm delivery.",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },

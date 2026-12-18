@@ -6542,6 +6542,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSecretRotationScheduleRan:                {1: true, rotationcommand.LegacyBoundEventSchemaVersion: true, SecretRotationScheduleRanEventSchemaVersion: true, SecretRotationScheduleRanRefSchemaVersion: true},
 	EventSecretStaticRotationQueued:               {1: true, SecretStaticRotationReferenceQueueSchemaVersion: true, SecretStaticRotationBoundQueueSchemaVersion: true},
 	EventSecretStaticRotationAdvanced:             {1: true, 2: true, SecretStaticRotationHostedStageSchemaVersion: true},
+	EventNotificationRetryRequested:               {1: true},
 	EventNotificationRead:                         {1: true, NotificationReadRefSchemaVersion: true},
 	EventNotificationChannelUpserted:              {1: true},
 	EventNotificationChannelDeleted:               {1: true},
@@ -9722,6 +9723,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.DeleteNotificationRoutingPolicyTx(ctx, tx, e.TenantID, pl.ID)
+	case EventNotificationRetryRequested:
+		return p.applyNotificationRetryTx(ctx, tx, e)
 	case EventNotificationRead:
 		var pl NotificationRead
 		if err := decode(e, &pl); err != nil {

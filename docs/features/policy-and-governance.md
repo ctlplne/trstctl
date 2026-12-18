@@ -1190,6 +1190,17 @@ Reading the alert leaves it in that list until delivery succeeds. Correct a bloc
 route and check the channel receipt. Only use **Retry delivery** after automatic
 retries stop and the destination has been verified.
 
+To check who restarted delivery, open the notification details and choose
+**View retry history**. This link appears for `audit:read` users when the
+notification reports `has_retry_history: true`. Each new manual retry
+records the authenticated operator and time, the notification ID, how many
+attempts failed in that cycle and the failure category. The audit event is
+`notification.retry.requested`. Check the separate channel receipt to confirm
+delivery. A request that is already pending creates no extra retry event.
+Older retries cannot be reconstructed from receipts alone. If the event service
+returns HTTP 503, check the alert and its delivery receipts. For an API retry,
+reuse the original command and Idempotency-Key after service returns.
+
 When something matters — a certificate nearing expiry, a CT-log anomaly — trstctl alerts
 the right channel using reliable, journaled delivery: the alert intent is written in the
 same transaction as the triggering change so a crash can't drop it, and a dispatcher

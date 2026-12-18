@@ -2058,6 +2058,13 @@ func validateSharedTailConsumer(
 	return consumer, nil
 }
 
+// IsBrokerUnavailable distinguishes transport outages from malformed or
+// conflicting retained events. A timeout does not prove that a publish failed.
+func IsBrokerUnavailable(err error) bool {
+	return errors.Is(err, nats.ErrConnectionClosed) || errors.Is(err, nats.ErrDisconnected) ||
+		errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoServers) || errors.Is(err, nats.ErrNoResponders)
+}
+
 // Close closes the connection and, in embedded mode, shuts the server down.
 func (l *Log) Close() error {
 	l.stopEventIDIndexer()

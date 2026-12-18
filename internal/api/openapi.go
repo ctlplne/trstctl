@@ -4054,6 +4054,7 @@ func componentSchemas() map[string]*Schema {
 		"routing_policy_id": str(), "threshold_days": {Type: "integer"},
 		"owner_id": uuid(), "owner_name": str(), "owner_email": str(),
 		"escalation_recipients": {Type: "array", Items: ref("AlertRecipient")},
+		"has_retry_history":     {Type: "boolean", Description: "A manual retry was recorded for this notification. Reviewing the event requires audit:read. This does not confirm delivery."},
 		"status":                {Type: "string", Enum: []string{"pending", "sent", "dead", "read"}},
 		"attempts":              {Type: "integer"}, "last_error": str(), "idempotency_key": str(),
 		"created_at": timestamp(), "delivered_at": timestamp(), "read_at": timestamp(),

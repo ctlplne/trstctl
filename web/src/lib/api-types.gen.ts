@@ -8610,6 +8610,7 @@ export interface Notification {
   destination: string;
   detail?: string;
   escalation_recipients?: AlertRecipient[];
+  has_retry_history?: boolean;
   id: string;
   idempotency_key?: string;
   identity_id?: string;

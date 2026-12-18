@@ -2,7 +2,7 @@ import { BellRing, History, RadioTower, RotateCcw, Route, TriangleAlert } from "
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Notification } from "@/lib/api";
-import { heldExpiry, meaningfulAttention, retryingDelivery } from "@/lib/notificationAttention";
+import { deliveryFailureKey, heldExpiry, meaningfulAttention, retryingDelivery } from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
@@ -67,14 +67,6 @@ function DeliveryFailureFact({ notification }: { notification: Notification }) {
   const { t } = useTranslation();
   const key = deliveryFailureKey(notification.last_error);
   return key ? <Fact label={t("notifications.failure.cause")} value={t(key)} /> : null;
-}
-
-export function deliveryFailureKey(reason: Notification["last_error"]) {
-  if (reason === "notification_test_destination_changed") return "notifications.failure.changed";
-  if (reason === "notification_destination_blocked") return "notifications.failure.blocked";
-  if (reason === "notification_expiry_contact_changed") return "notifications.failure.expiryContact";
-  if (reason === "notification_receiver_not_configured") return "notifications.failure.missing";
-  return null;
 }
 
 export function NeedsAttention({

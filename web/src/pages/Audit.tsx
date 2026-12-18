@@ -4,6 +4,7 @@ import { api, ApiError, type AuditBundle, type AuditEvent, type AuditQuery, type
 // This page renders errors in the fallback-prefixed shape ("Could not export
 // evidence: <detail>"), pinned by __tests__/operations_surface.test.tsx.
 import { apiProblemContext as apiProblemMessage } from "@/lib/apiProblem";
+import { deliveryFailureKey } from "@/lib/notificationAttention";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { PageHeader } from "@/components/PageHeader";
@@ -281,7 +282,11 @@ function AuditWorkspace() {
             <SummaryFact label={t("audit.design.when")} value={formatDateTime(lastShown.time)} />
             <SummaryFact
               label={t("audit.design.result")}
-              value={revocationBatchResult(lastShown, t, lastShownFields?.data) ?? t(eventResultKey(lastShown, lastShownFields))}
+              value={
+                retrySummary(lastShown, t, lastShownFields?.data) ??
+                revocationBatchResult(lastShown, t, lastShownFields?.data) ??
+                t(eventResultKey(lastShown, lastShownFields))
+              }
             />
           </dl>
         ) : null}
@@ -616,6 +621,19 @@ function eventResultKey(event: AuditEvent, fields?: AuditPresentation): MessageK
   return "audit.design.result.recorded";
 }
 
+function retrySummary(event: AuditEvent, t: ReturnType<typeof useTranslation>["t"], data: AuditEvent["data"]): string | null {
+  if (
+    event.type !== "notification.retry.requested" ||
+    typeof data?.previous_attempts !== "number" ||
+    !Number.isSafeInteger(data.previous_attempts) ||
+    data.previous_attempts < 0 ||
+    typeof data.failure_class !== "string"
+  )
+    return null;
+  const cause = deliveryFailureKey(data.failure_class);
+  return t("audit.design.retrySummary", { count: data.previous_attempts, reason: t(cause ?? "audit.design.priorFailure") });
+}
+
 function revocationBatchResult(event: AuditEvent, t: ReturnType<typeof useTranslation>["t"], data: AuditEvent["data"]): string | null {
   if (event.type !== "certificate.revocation.batch.applied" || !Array.isArray(data?.items) || data.items.length === 0) {
     return null;
@@ -797,7 +815,7 @@ function presentationActorLabel(fields: AuditPresentation, t: ReturnType<typeof 
 
 function resourceLabel(readable: AuditEvent["data"]): string {
   const data = readable ?? {};
-  for (const key of ["resource", "resource_id", "credential_id", "identity_id", "certificate_id", "owner_id", "name"]) {
+  for (const key of ["resource", "resource_id", "credential_id", "identity_id", "certificate_id", "owner_id", "notification_id", "name"]) {
     const value = data[key];
     if (typeof value === "string" && value) return value;
   }

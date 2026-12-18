@@ -1,5 +1,13 @@
 import type { Notification } from "@/lib/api";
 
+export function deliveryFailureKey(reason: Notification["last_error"]) {
+  if (reason === "notification_test_destination_changed") return "notifications.failure.changed";
+  if (reason === "notification_destination_blocked") return "notifications.failure.blocked";
+  if (reason === "notification_expiry_contact_changed") return "notifications.failure.expiryContact";
+  if (reason === "notification_receiver_not_configured") return "notifications.failure.missing";
+  return null;
+}
+
 export function heldExpiry(notification: Notification): boolean {
   return notification.last_error === "notification_expiry_contact_changed" && notification.status !== "sent";
 }

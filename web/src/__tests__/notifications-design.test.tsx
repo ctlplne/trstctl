@@ -620,6 +620,70 @@ describe("Global Alert Center", () => {
     expect(apiMock.requeueNotification).not.toHaveBeenCalled();
   });
 
+  it("opens the exact retry history only for an audit reader with matching notice details", async () => {
+    const row = {
+      id: "107",
+      tenant_id: "t1",
+      destination: "notification.expiry",
+      kind: "certificate.expiry",
+      attempts: 1,
+      status: "sent",
+      created_at: "2026-12-18T02:19:43Z",
+      severity: "critical",
+      subject: "Receipt",
+    };
+    const user = userEvent.setup();
+    for (const [allowed, id, tenant, recorded] of [
+      [true, "107", "t1", true],
+      [false, "107", "t1", true],
+      [true, "1071", "t1", true],
+      [true, "107", "t2", true],
+      [true, "107", "t1", false],
+    ] as const) {
+      apiMock.notifications.mockResolvedValue({ items: [row] });
+      apiMock.notification.mockResolvedValue({ ...row, id, tenant_id: tenant, has_retry_history: recorded, detail: "Fetched receipt", deliveries: [] });
+      const view = render(
+        <AppQueryProvider>
+          <MemoryRouter>
+            <ToastProvider>
+              <RbacProvider permissions={allowed ? ["notifications:read", "audit:read"] : ["notifications:read"]}>
+                <Notifications />
+              </RbacProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        </AppQueryProvider>,
+      );
+      await user.click(await screen.findByRole("tab", { name: "History" }));
+      await user.click(await screen.findByRole("button", { name: "View details for notification 107" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Notification 107" }));
+      const matches = id === row.id && tenant === row.tenant_id;
+      if (matches) await dialog.findByText("Fetched receipt");
+      else {
+        await dialog.findByText(/Alert details could not be refreshed/);
+        expect(dialog.queryByText("Fetched receipt")).not.toBeInTheDocument();
+      }
+      const name = "View retry history";
+      if (allowed && matches && recorded) {
+        const link = await dialog.findByRole("link", { name });
+        const url = new URL(link.getAttribute("href")!, "https://lab.invalid");
+        expect(url.pathname).toBe("/audit");
+        expect(url.searchParams.get("type")).toBe("notification.retry.requested");
+        expect(url.searchParams.get("q")).toBe('"notification_id":"107"');
+        await user.tab();
+        const close = dialog.getByRole("button", { name: "Close" });
+        // History is in the dialog body. Close is the footer action.
+        expect(link).toHaveFocus();
+        await user.tab();
+        expect(close).toHaveFocus();
+        await user.tab();
+        expect(link).toHaveFocus();
+        await user.tab({ shift: true });
+        expect(close).toHaveFocus();
+      } else expect(dialog.queryByRole("link", { name })).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
   it("shows failed attempts during automatic retries in the failure queue, even after someone reads them", async () => {
     const base = {
       tenant_id: "t1",

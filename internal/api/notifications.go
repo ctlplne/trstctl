@@ -61,6 +61,7 @@ type notificationResponse struct {
 	Status                 string                         `json:"status"`
 	Attempts               int                            `json:"attempts"`
 	LastError              string                         `json:"last_error,omitempty"`
+	HasRetryHistory        bool                           `json:"has_retry_history,omitempty"`
 	IdempotencyKey         string                         `json:"idempotency_key,omitempty"`
 	CreatedAt              time.Time                      `json:"created_at"`
 	DeliveredAt            *time.Time                     `json:"delivered_at,omitempty"`
@@ -1178,17 +1179,23 @@ func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
-		if a.store == nil {
+		if a.store == nil || a.orch == nil || a.log == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "notification inbox is not configured")
 		}
-		row, err := a.store.RequeueNotificationOutbox(ctx, tenantID, id)
-		if err != nil {
+		if err := a.orch.RetryNotification(ctx, tenantID, id, idempotencyKey); err != nil {
+			if events.IsBrokerUnavailable(err) {
+				return 0, nil, &apiError{status: http.StatusServiceUnavailable, detail: "Could not confirm retry history. Refresh the alert and check its delivery receipts before retrying.", cause: err}
+			}
 			if errors.Is(err, store.ErrNotificationTestChanged) {
 				return 0, nil, errStatus(http.StatusConflict, store.ErrNotificationTestChanged.Error())
 			}
 			if errors.Is(err, store.ErrNotificationAlreadyProcessing) || errors.Is(err, store.ErrNotificationNotDead) {
 				return 0, nil, errStatusFrom(http.StatusConflict, err)
 			}
+			return 0, nil, err
+		}
+		row, err := a.store.GetNotificationOutbox(ctx, tenantID, id)
+		if err != nil {
 			return 0, nil, err
 		}
 		return http.StatusOK, responseForCaller(ctx, row), nil
@@ -1677,6 +1684,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		Status:                 row.Status,
 		Attempts:               row.Attempts,
 		LastError:              row.LastError,
+		HasRetryHistory:        row.HasRetryHistory,
 		IdempotencyKey:         row.IdempotencyKey,
 		CreatedAt:              row.CreatedAt,
 		DeliveredAt:            row.DeliveredAt,

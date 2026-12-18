@@ -32,6 +32,7 @@ type NotificationOutboxRecord struct {
 	OutboxStatus      string
 	Attempts          int
 	LastError         string
+	HasRetryHistory   bool
 	CreatedAt         time.Time
 	DeliveredAt       *time.Time
 	ReadAt            *time.Time
@@ -107,59 +108,6 @@ func (s *Store) GetNotificationOutbox(ctx context.Context, tenantID string, id i
 	return out, err
 }
 
-// RequeueNotificationOutbox moves a dead notification outbox row back to the
-// pending queue. A row already pending is returned as-is so repeated operator
-// clicks with a new idempotency key are harmless; delivered rows conflict.
-func (s *Store) RequeueNotificationOutbox(ctx context.Context, tenantID string, id int64) (NotificationOutboxRecord, error) {
-	var out NotificationOutboxRecord
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var current string
-		var obsolete bool
-		if err := tx.QueryRow(ctx,
-			`SELECT status, destination = 'notification.test' AND COALESCE(last_error,'') = 'notification_test_destination_changed'
-			   FROM outbox
-			  WHERE tenant_id = $1
-			    AND id = $2
-			    AND destination LIKE 'notification.%'
-			  FOR UPDATE`,
-			tenantID, id).Scan(&current, &obsolete); err != nil {
-			return err
-		}
-		if obsolete {
-			return ErrNotificationTestChanged
-		}
-		switch current {
-		case "failed":
-			if _, err := tx.Exec(ctx,
-				`UPDATE outbox
-				    SET status = 'pending',
-				        attempts = 0,
-				        next_attempt_at = now(),
-				        worker_id = NULL,
-				        lease_until = NULL
-				  WHERE tenant_id = $1
-				    AND id = $2
-				    AND destination LIKE 'notification.%'
-				    AND status = 'failed'`,
-				tenantID, id); err != nil {
-				return err
-			}
-		case "pending":
-		case "processing":
-			return fmt.Errorf("%w: %d", ErrNotificationAlreadyProcessing, id)
-		default:
-			return fmt.Errorf("%w: %d status %s", ErrNotificationNotDead, id, current)
-		}
-		r, err := getNotificationOutboxTx(ctx, tx, tenantID, id)
-		if err != nil {
-			return err
-		}
-		out = r
-		return nil
-	})
-	return out, err
-}
-
 // ApplyNotificationReadTx projects a notification.read event. Replays are
 // idempotent and keep the latest read timestamp.
 func (s *Store) ApplyNotificationReadTx(ctx context.Context, tx pgx.Tx, rec NotificationReadReceipt) error {
@@ -194,7 +142,7 @@ type notificationOutboxScanner interface {
 func scanNotificationOutbox(row notificationOutboxScanner) (NotificationOutboxRecord, error) {
 	var r NotificationOutboxRecord
 	err := row.Scan(&r.ID, &r.TenantID, &r.Destination, &r.Payload, &r.IdempotencyKey,
-		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.ExpiryTransferred)
+		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.ExpiryTransferred)
 	return r, err
 }
 
@@ -208,6 +156,7 @@ func notificationOutboxSelectSQL(where string) string {
 	              o.status,
 	              o.attempts,
 	              COALESCE(o.last_error, ''),
+	              o.notification_retry_id IS NOT NULL,
 	              o.created_at,
 	              o.delivered_at,
 	              nr.read_at, o.expiry_due_at, coalesce(o.expiry_responder_ref,''),

@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/tenantview"
+)
+
+// NotificationRetry is the immutable part of a manual delivery request.
+// The event envelope records the authenticated operator and clock. The
+// notification ID is the very same tenant-visible number as the inbox.
+type NotificationRetry struct {
+	NotificationID   string `json:"notification_id"`
+	PreviousAttempts int    `json:"previous_attempts"`
+	FailureClass     string `json:"failure_class"`
+	DeliveryDigest   string `json:"delivery_digest"`
+	PreviousRetry    string `json:"previous_retry,omitempty"`
+}
+
+// Older rows can contain provider error text. Only known, non-secret
+// delivery categories can enter the audit log.
+func notificationFailureClass(raw string) string {
+	switch raw {
+	case "notification_receiver_not_configured", "notification_destination_blocked",
+		"notification_expiry_contact_changed", "notification_test_destination_changed",
+		"notification_receipt_binding_conflict", "external_delivery_timeout",
+		"external_delivery_canceled", "delivery_deferred":
+		return raw
+	default:
+		return "external_delivery_failed"
+	}
+}
+
+// LockNotificationRetryTx reads the prior failure under the same row lock
+// as the dispatcher. Pending requests are harmless no-ops.
+func (s *Store) LockNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant string, id int64) (NotificationRetry, bool, error) {
+	var r NotificationRetry
+	var status, destination, key, reason string
+	var payload []byte
+	err := tx.QueryRow(ctx, `SELECT status,destination,idempotency_key,payload,attempts,coalesce(last_error,''),coalesce(notification_retry_id,'')
+ FROM outbox WHERE tenant_id=$1 AND id=$2 AND destination LIKE 'notification.%' FOR UPDATE`, tenant, id).Scan(&status, &destination, &key, &payload, &r.PreviousAttempts, &reason, &r.PreviousRetry)
+	if err != nil {
+		return r, false, err
+	}
+	if destination == "notification.test" && reason == "notification_test_destination_changed" {
+		return r, false, ErrNotificationTestChanged
+	}
+	switch status {
+	case "pending":
+		return r, false, nil
+	case "processing":
+		return r, false, ErrNotificationAlreadyProcessing
+	case "failed":
+	default:
+		return r, false, ErrNotificationNotDead
+	}
+	masked := tenantview.MaskID(tenant, tenantview.OutboxID, id)
+	if masked <= 0 || r.PreviousAttempts < 0 {
+		return r, false, ErrIdempotencyConflict
+	}
+	r.NotificationID = strconv.FormatInt(masked, 10)
+	r.FailureClass = notificationFailureClass(reason)
+	// PostgreSQL text cannot contain a NUL. Keep the delivery key, message
+	// and destination out of the event while binding all three to this row.
+	r.DeliveryDigest = crypto.SHA256Hex([]byte(tenant + "\x00" + destination + "\x00" + key + "\x00" + crypto.SHA256Hex(payload)))
+	return r, true, nil
+}
+
+// ApplyNotificationRetryTx advances exactly one generation of an existing
+// outbox command. Never recreate a pruned delivery or refund a later failure,
+// even when two consecutive cycles stop with identical errors and counts.
+func (s *Store) ApplyNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant, eventID string, r NotificationRetry) error {
+	masked, err := strconv.ParseInt(r.NotificationID, 10, 64)
+	id, ok := tenantview.UnmaskID(tenant, tenantview.OutboxID, masked)
+	if err != nil || !ok || id <= 0 || eventID == "" || eventID == r.PreviousRetry || r.PreviousAttempts < 0 || r.FailureClass != notificationFailureClass(r.FailureClass) || len(r.DeliveryDigest) != 64 {
+		return fmt.Errorf("store: invalid notification retry")
+	}
+	current, eligible, err := s.LockNotificationRetryTx(ctx, tx, tenant, id)
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrNotificationNotDead) || errors.Is(err, ErrNotificationTestChanged) || errors.Is(err, ErrNotificationAlreadyProcessing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !eligible || current.PreviousRetry != r.PreviousRetry {
+		return nil
+	}
+	if current != r {
+		return ErrIdempotencyConflict
+	}
+	tag, err := tx.Exec(ctx, `UPDATE outbox SET status='pending',attempts=0,next_attempt_at=now(),worker_id=NULL,lease_until=NULL,notification_retry_id=$3
+ WHERE tenant_id=$1 AND id=$2 AND status='failed' AND destination LIKE 'notification.%' AND coalesce(notification_retry_id,'')=$4`, tenant, id, eventID, r.PreviousRetry)
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrIdempotencyConflict
+	}
+	return err
+}

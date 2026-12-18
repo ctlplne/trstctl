@@ -55,6 +55,33 @@ describe("Route 035 change-history hierarchy", () => {
     apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "signed", chain_head: "sha256:change-seven" });
   });
 
+  it("distinguishes a manual retry from confirmed delivery and preserves its exact audit scope", async () => {
+    const event = {
+      id: "retry-a",
+      type: "notification.retry.requested",
+      tenant_id: "tenant-1",
+      sequence: 7,
+      time: "2026-12-18T02:20:00Z",
+      actor: { subject: "on-call" },
+      data: { notification_id: "107", previous_attempts: 10, failure_class: "notification_destination_blocked" },
+    };
+    apiMock.auditWindow.mockResolvedValue({ events: [event] });
+    render(
+      <AppQueryProvider>
+        <MemoryRouter initialEntries={["/audit?type=notification.retry.requested&q=%22notification_id%22%3A%22107%22"]}>
+          <main>
+            <Audit />
+          </main>
+        </MemoryRouter>
+      </AppQueryProvider>,
+    );
+    expect(await screen.findByText("Retry requested · 10 prior attempts · Destination blocked")).toBeVisible();
+    expect(apiMock.auditWindow.mock.calls[0][0]).toMatchObject({ type: event.type, q: '"notification_id":"107"' });
+    expect(screen.getAllByText("on-call").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("107").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Succeeded")).not.toBeInTheDocument();
+  });
+
   it("answers who changed what before exposing immutable-event machinery", async () => {
     const user = userEvent.setup();
     renderAudit();

@@ -25497,6 +25497,18 @@ export const messages = {
   "operations.run.hostAttempts": { defaultMessage: "Host attempts started", description: "Exact renewal execution evidence and live run status." },
   "operations.run.hostCompleted": { defaultMessage: "Host job completed at", description: "Exact renewal execution evidence and live run status." },
   "operations.run.noHostJob": { defaultMessage: "No host job is bound to this run.", description: "Exact renewal execution evidence and live run status." },
+  "notifications.context.retryHistory": {
+    defaultMessage: "View retry history",
+    description: "Open the audit log filtered to manual retries for the selected notification.",
+  },
+  "audit.design.retrySummary": {
+    defaultMessage: "Retry requested · {count, plural, one {# prior attempt} other {# prior attempts}} · {reason}",
+    description: "Identify the prior failure separately from proof of a subsequent delivery.",
+  },
+  "audit.design.priorFailure": {
+    defaultMessage: "Delivery failed",
+    description: "Fallback when the safe delivery failure category has no more specific display label.",
+  },
   "notifications.context.reviewFinding": {
     defaultMessage: "Review this discovery finding",
     description: "Open the one discovery finding tied to the urgent risk notification.",
