@@ -170,6 +170,76 @@ func (e *ExpiryOwners) PlanTx(ctx context.Context, tx pgx.Tx, a Alert, now time.
 	return plan, err
 }
 
+// eligibleContactsTx uses the same account, domain and deduplication rules
+// for preview and delivery. The preview never claims a delivery slot.
+func (e *ExpiryOwners) eligibleContactsTx(ctx context.Context, tx pgx.Tx, tenant string, owner store.Owner, chain []string) ([]store.ExpiryContact, error) {
+	if tenant == "" || owner.TenantID != tenant {
+		return nil, errors.New("notify: expiry owner scope mismatch")
+	}
+	primary := ""
+	if owner.Kind == store.OwnerUser {
+		primary = strings.TrimSpace(owner.Email)
+	}
+	contacts, err := e.store.ExpiryContactsTx(ctx, tx, tenant, primary, chain)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(contacts))
+	selected := make([]store.ExpiryContact, 0, len(contacts))
+	for _, c := range contacts {
+		if seen[c.Subject] || !e.accepts(c.Email) {
+			continue
+		}
+		seen[c.Subject] = true
+		selected = append(selected, c)
+	}
+	return selected, nil
+}
+
+// ExpiryReadiness describes who could be addressed right now, without
+// exposing member IDs or addresses. The actual send rechecks the assignment
+// and certificate, which can change after this read.
+type ExpiryReadiness struct {
+	Status          string `json:"status"`
+	PrimaryEligible bool   `json:"primary_eligible"`
+	BackupEligible  bool   `json:"backup_eligible"`
+}
+
+func (e *ExpiryOwners) Readiness(ctx context.Context, tenant string, owner store.Owner, now time.Time) ExpiryReadiness {
+	if e == nil {
+		return ExpiryReadiness{Status: "disabled"}
+	}
+	if tenant == "" || owner.TenantID != tenant {
+		return ExpiryReadiness{Status: "unavailable"}
+	}
+	if !owner.OwnershipCurrent(now, e.cadence) {
+		return ExpiryReadiness{Status: "review_required"}
+	}
+	chain, err := store.OwnerEscalationChain(owner.EscalationChain)
+	if err != nil {
+		return ExpiryReadiness{Status: "unavailable"}
+	}
+	result := ExpiryReadiness{Status: "checked"}
+	err = e.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		contacts, err := e.eligibleContactsTx(ctx, tx, tenant, owner, chain)
+		if err != nil {
+			return err
+		}
+		for _, c := range contacts {
+			if c.Position == 0 {
+				result.PrimaryEligible = true
+			} else {
+				result.BackupEligible = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return ExpiryReadiness{Status: "unavailable"}
+	}
+	return result
+}
+
 func (e *ExpiryOwners) selectTargets(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, cert store.Certificate, owner store.Owner, binding store.ExpiryAssignment) (current, next *ExpiryTarget, valid bool, err error) {
 	if cert.Status != "active" || cert.NotAfter == nil || !cert.NotAfter.After(now) || !cert.NotAfter.Equal(a.NotAfter) || cert.Subject != a.Subject || cert.Serial != a.Serial || owner.ID != a.OwnerID || !owner.OwnershipCurrent(now, e.cadence) {
 		return nil, nil, false, nil
@@ -188,20 +258,11 @@ func (e *ExpiryOwners) selectTargets(ctx context.Context, tx pgx.Tx, a Alert, no
 		}
 		pos = a.Response.Position
 	}
-	primary := ""
-	if owner.Kind == store.OwnerUser {
-		primary = strings.TrimSpace(owner.Email)
-	}
-	contacts, err := e.store.ExpiryContactsTx(ctx, tx, a.TenantID, primary, chain)
+	contacts, err := e.eligibleContactsTx(ctx, tx, a.TenantID, owner, chain)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	seen := map[string]bool{}
 	for _, c := range contacts {
-		if seen[c.Subject] || !e.accepts(c.Email) {
-			continue
-		}
-		seen[c.Subject] = true
 		if c.Position < pos {
 			continue
 		}

@@ -466,6 +466,22 @@ decision.
 
 #### Personal expiry email
 
+When assigning a certificate, select an owner and read **Personal expiry
+alerts** before confirming. Choose **Review alert contacts** to inspect that
+person's record in a new tab while keeping the assignment draft open. After changing the account, contact or escalation chain,
+refresh the record and choose **Check again**. The result distinguishes
+disabled email, an overdue review, an unavailable check, and which of the
+primary and backup recipients are eligible. A saved address alone does not
+establish eligibility. This check sends no message. Look at delivery history
+and the responder's acknowledgement to verify what happened.
+
+The single-owner read `GET /api/v1/owners/{id}` includes `expiry_readiness`
+only for callers with `owners:read`, `owners:write` and `notifications:read`.
+Use `primary_eligible` and `backup_eligible` only when `status` is `checked`.
+Other statuses are `disabled`, `review_required` and `unavailable`. An absent
+result gives no evidence of eligibility. The owner directory does not
+perform these checks. The dispatcher checks recipients again at send time.
+
 The usual expiry route still warns the team. To ask a named person to take
 responsibility, configure the deployment's SMTP relay, team recipients and
 [notification settings](../configuration.md). For example, replace the sample

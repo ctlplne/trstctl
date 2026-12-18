@@ -873,6 +873,7 @@ public final class OpenApiSchemas {
       "OutboxReconciliationConflict",
       "OutboxReconciliationConflictList",
       "Owner",
+      "OwnerExpiryReadiness",
       "OwnerList",
       "OwnerRemediationAcceptRequest",
       "OwnerRemediationAction",

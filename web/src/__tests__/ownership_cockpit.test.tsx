@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { axe } from "vitest-axe";
@@ -12,6 +12,7 @@ const { apiMock } = vi.hoisted(() => ({
     me: vi.fn(),
     authMethods: vi.fn(),
     owners: vi.fn(),
+    owner: vi.fn(),
     ownershipAttribution: vi.fn(),
     unownedIdentities: vi.fn(),
     createOwner: vi.fn(),
@@ -261,6 +262,97 @@ describe("ownership operations cockpit", () => {
     expect(dialog.queryByRole("option", { name: /Platform Trust/ })).not.toBeInTheDocument();
   });
 
+  it("checks the selected person's expiry routes without sending or letting a late result approve somebody else", async () => {
+    const user = userEvent.setup();
+    const [base] = await apiMock.owners();
+    const first = { ...base, id: "test-alex", name: "Alex Example", kind: "user", email: "alex@example.test" };
+    const second = { ...base, id: "test-casey", name: "Casey Example", kind: "user", email: "", escalation_chain: [] };
+    apiMock.owners.mockResolvedValue([first, second]);
+    let finish!: (owner: unknown) => void;
+    apiMock.owner
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ ...second, expiry_readiness: { status: "disabled", primary_eligible: false, backup_eligible: false } });
+    renderOwners();
+    const panel = within(await screen.findByRole("region", { name: "Ownership operations" }));
+    await user.selectOptions(panel.getByLabelText("Assets shown"), "certificate-people");
+    const queue = within(panel.getByRole("table", { name: "Ownership action queue" }));
+    await user.click(queue.getAllByRole("button", { name: "Change owner" })[0]);
+    const dialog = within(await screen.findByRole("dialog", { name: "Assign accountable owner" }));
+    const selection = dialog.getByLabelText("Accountable owner");
+    await user.selectOptions(selection, first.id);
+    expect(dialog.getByText("Checking personal expiry alerts…")).toBeInTheDocument();
+    await user.selectOptions(selection, second.id);
+    expect(await dialog.findByText("Personal expiry email is disabled.")).toBeInTheDocument();
+    expect(dialog.getByText(/No personal email is saved for Casey Example/)).toBeInTheDocument();
+    await act(async () => finish({ ...first, expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true } }));
+    expect(dialog.queryByText("Primary and backup are eligible.")).not.toBeInTheDocument();
+    expect(dialog.getByText("Personal expiry email is disabled.")).toBeInTheDocument();
+    expect(apiMock.owner.mock.calls.map((call) => call[0])).toEqual([first.id, second.id]);
+    const reason = dialog.getByLabelText("Why is this ownership correct?");
+    await user.type(reason, "Verify availability before assigning");
+    const review = dialog.getByRole("link", { name: /Review alert contacts/ });
+    expect(review).toHaveAttribute("href", "/owners?owner=" + second.id);
+    await user.click(review);
+    expect(screen.queryByRole("region", { name: "Alert contacts for Casey Example", hidden: true })).not.toBeInTheDocument();
+    expect(reason).toHaveValue("Verify availability before assigning");
+    expect(review).toHaveAttribute("target", "_blank");
+    expect(review).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(apiMock.assignOwnership).not.toHaveBeenCalled();
+  });
+
+  it("opens the exact owner and distinguishes routing eligibility from a receipt", async () => {
+    const user = userEvent.setup();
+    const [base] = await apiMock.owners();
+    const person = { ...base, kind: "user", name: "Casey Example", email: "casey@example.test" };
+    apiMock.owners.mockResolvedValue([person, { ...person, id: "same-name", email: "other@example.test" }]);
+    apiMock.owner
+      .mockResolvedValueOnce({ ...person, expiry_readiness: { status: "checked", primary_eligible: false, backup_eligible: true } })
+      .mockResolvedValueOnce({ ...person, expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true } });
+    renderOwners("/owners?owner=" + person.id);
+    await screen.findByRole("region", { name: "Ownership operations" });
+    const focus = within(screen.getByRole("region", { name: "Alert contacts for Casey Example" }));
+    expect(await focus.findByText("Only a backup is eligible.")).toBeInTheDocument();
+    expect(focus.getByText("casey@example.test")).toBeInTheDocument();
+    expect(focus.queryByText("other@example.test")).not.toBeInTheDocument();
+    await user.click(focus.getByRole("button", { name: "Check again" }));
+    expect(await focus.findByText("Primary and backup are eligible.")).toBeInTheDocument();
+    expect(focus.getByText(/This check sends no email/)).toBeInTheDocument();
+    expect(apiMock.owner.mock.calls.map((call) => call[0])).toEqual([person.id, person.id]);
+    await user.click(focus.getByRole("button", { name: "Edit alert contacts" }));
+    expect(document.querySelector("#owner-edit-email")).toHaveValue("casey@example.test");
+    expect(apiMock.updateOwner).not.toHaveBeenCalled();
+  });
+
+  it("does not probe notification eligibility for a reader without notification visibility", async () => {
+    const [base] = await apiMock.owners();
+    apiMock.me.mockResolvedValue({ permissions: ["owners:read", "owners:write"], subject: "operator-ownership", tenant_id: "tenant-1" });
+    renderOwners("/owners?owner=" + base.id);
+    const focus = within(await screen.findByRole("region", { name: "Alert contacts for Platform Trust" }));
+    expect(focus.getByText(/Checking recipients requires permission/)).toBeInTheDocument();
+    expect(apiMock.owner).not.toHaveBeenCalled();
+  });
+  it("never shows an eligible result returned for a different tenant, and handles failure on refresh", async () => {
+    const user = userEvent.setup();
+    const [base] = await apiMock.owners();
+    apiMock.owner
+      .mockResolvedValueOnce({ ...base, tenant_id: "other", expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true } })
+      .mockResolvedValueOnce({ ...base, email: "other@example.test", expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true } })
+      .mockRejectedValueOnce(new Error("private provider error"));
+    renderOwners("/owners?owner=" + base.id);
+    const focus = within(await screen.findByRole("region", { name: "Alert contacts for Platform Trust" }));
+    expect(await focus.findByText("Recipient eligibility could not be checked.")).toBeInTheDocument();
+    await user.click(focus.getByRole("button", { name: "Check again" }));
+    expect(await focus.findByText("Recipient eligibility could not be checked.")).toBeInTheDocument();
+    await user.click(focus.getByRole("button", { name: "Check again" }));
+    expect(await focus.findByText("Recipient eligibility could not be checked.")).toBeInTheDocument();
+    expect(focus.queryByText("Primary and backup are eligible.")).not.toBeInTheDocument();
+    expect(focus.queryByText(/private provider error/)).not.toBeInTheDocument();
+    expect(apiMock.owner).toHaveBeenCalledTimes(3);
+  });
   it("opens a person record when a certificate needs one and there are only teams", async () => {
     const user = userEvent.setup();
     renderOwners();

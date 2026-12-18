@@ -16,6 +16,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantview"
@@ -60,6 +61,9 @@ type ownerResponse struct {
 	OwnershipSource           string `json:"ownership_source,omitempty"`
 	OwnershipSourceRef        string `json:"ownership_source_ref,omitempty"`
 	OwnershipSourceObservedAt string `json:"ownership_source_observed_at,omitempty"`
+
+	// Present only on a single authorized read. No recipient identifiers are returned.
+	ExpiryReadiness *notify.ExpiryReadiness `json:"expiry_readiness,omitempty"`
 }
 
 func (a *API) toOwnerResponse(o store.Owner) ownerResponse {
@@ -313,7 +317,21 @@ func (a *API) getOwner(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, a.toOwnerResponse(o))
+	w.Header().Set("Cache-Control", "no-store")
+	out := a.toOwnerResponse(o)
+	// Only an owner editor with notification visibility may check the
+	// configured routes. A directory listing must never probe membership.
+	p, err := a.principal(r)
+	scope := authz.Scope{TenantID: tenantID}
+	if err == nil && p.Can(authz.OwnersWrite, scope) && p.Can(authz.NotificationsRead, scope) {
+		var resolver *notify.ExpiryOwners
+		if a.expiryOwners != nil {
+			resolver = a.expiryOwners()
+		}
+		check := resolver.Readiness(r.Context(), tenantID, o, time.Now().UTC())
+		out.ExpiryReadiness = &check
+	}
+	a.writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) listOwners(w http.ResponseWriter, r *http.Request) {

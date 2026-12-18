@@ -12432,6 +12432,7 @@ Owner = TypedDict(
         'email': str,
         'environment': str,
         'escalation_chain': list[str],
+        'expiry_readiness': dict[str, Any],
         'id': str,
         'kind': str,
         'name': str,
@@ -12446,6 +12447,16 @@ Owner = TypedDict(
         'ownership_verified_by': str,
         'service': str,
         'tenant_id': str,
+    },
+    total=False,
+)
+
+OwnerExpiryReadiness = TypedDict(
+    'OwnerExpiryReadiness',
+    {
+        'backup_eligible': bool,
+        'primary_eligible': bool,
+        'status': str,
     },
     total=False,
 )

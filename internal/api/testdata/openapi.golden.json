@@ -45176,6 +45176,9 @@
             },
             "type": "array"
           },
+          "expiry_readiness": {
+            "$ref": "#/components/schemas/OwnerExpiryReadiness"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -45239,6 +45242,32 @@
           "ownership_complete",
           "ownership_attested",
           "ownership_current"
+        ],
+        "type": "object"
+      },
+      "OwnerExpiryReadiness": {
+        "properties": {
+          "backup_eligible": {
+            "type": "boolean"
+          },
+          "primary_eligible": {
+            "type": "boolean"
+          },
+          "status": {
+            "description": "Only checked reports current recipient eligibility. No message is sent. Returned on individual owner reads to editors with notification visibility.",
+            "enum": [
+              "disabled",
+              "review_required",
+              "checked",
+              "unavailable"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "primary_eligible",
+          "backup_eligible"
         ],
         "type": "object"
       },

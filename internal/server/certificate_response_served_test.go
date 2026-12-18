@@ -186,8 +186,72 @@ func (f responseFixture) checkDelivery(t *testing.T, team, owner, backup, wantSe
 	}
 }
 
+func (f responseFixture) expiryReadiness(t *testing.T, token string) map[string]any {
+	t.Helper()
+	status, body := secretsReq(t, f.h, http.MethodGet, "/api/v1/owners/"+f.ownerID, token, nil)
+	var got struct {
+		Route map[string]any `json:"expiry_readiness"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &got) != nil {
+		t.Fatalf("get owner returned %d", status)
+	}
+	return got.Route
+}
+
+func (f responseFixture) checkExpiryReadiness(t *testing.T, status string, primary, backup bool) {
+	t.Helper()
+	got := f.expiryReadiness(t, f.admin)
+	if len(got) != 3 || got["status"] != status || got["primary_eligible"] != primary || got["backup_eligible"] != backup {
+		t.Fatalf("personal expiry eligibility should report only status and flags, want %s primary=%t backup=%t", status, primary, backup)
+	}
+}
+
+// A contact stored in the directory is not evidence that a live member
+// can be addressed. Compare the read-only check with the real SMTP relay.
+func TestServedExpiryContactReadinessFollowsMembership(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	status, body := secretsReq(t, f.h, http.MethodGet, "/api/v1/owners", f.admin, nil)
+	var directory struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &directory) != nil || len(directory.Items) == 0 {
+		t.Fatal("missing owner directory")
+	}
+	found := false
+	for _, entry := range directory.Items {
+		if _, ok := entry["expiry_readiness"]; ok {
+			t.Fatal("directory exposed recipient eligibility")
+		}
+		var id string
+		if err := json.Unmarshal(entry["id"], &id); err != nil {
+			t.Fatal("owner entry lacks identifier")
+		}
+		found = found || id == f.ownerID
+	}
+	if !found {
+		t.Fatal("expected test owner in directory")
+	}
+	for _, scope := range [][]string{{"owners:read"}, {"owners:read", "notifications:read"}, {"owners:read", "owners:write"}} {
+		if f.expiryReadiness(t, seedScopedToken(t, f.h.store, f.h.tenant, scope...)) != nil {
+			t.Fatal("owner lookup disclosed private routing state to a restricted account")
+		}
+	}
+	f.checkExpiryReadiness(t, "checked", true, true)
+	f.offboard(t, "alex")
+	f.checkExpiryReadiness(t, "checked", false, true)
+	if err := f.h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("a readiness check caused delivery")
+	}
+	f.run(t)
+	f.checkMail(t, 1, 0, 1)
+}
+
 func TestServedExpiryReachesVerifiedPersonOnce(t *testing.T) {
 	f := setupExpiryResponse(t, true)
+	f.checkExpiryReadiness(t, "checked", true, true)
 	f.run(t)
 	f.checkMail(t, 1, 1, 0)
 	f.run(t)
@@ -196,6 +260,7 @@ func TestServedExpiryReachesVerifiedPersonOnce(t *testing.T) {
 
 func TestServedExpiryApproverSettingAloneNeverMailsOwner(t *testing.T) {
 	f := setupExpiryResponse(t, false)
+	f.checkExpiryReadiness(t, "disabled", false, false)
 	f.run(t)
 	f.checkMail(t, 1, 0, 0)
 }
@@ -219,6 +284,7 @@ func TestServedExpiryAmbiguousOwnerUsesBackup(t *testing.T) {
 	if _, err := f.h.srv.orch.UpsertTenantMember(t.Context(), f.h.tenant, store.TenantMember{Subject: "second", DisplayName: "Second", Email: strings.ToUpper(responseOwner), Roles: []string{"viewer"}, Source: "manual"}); err != nil {
 		t.Fatal(err)
 	}
+	f.checkExpiryReadiness(t, "checked", false, true)
 	f.run(t)
 	f.checkMail(t, 1, 0, 1)
 }
@@ -227,6 +293,7 @@ func TestServedExpiryWarnsTeamWithoutEligibleMember(t *testing.T) {
 	f := setupExpiryResponse(t, true)
 	f.offboard(t, "alex")
 	f.offboard(t, "robin")
+	f.checkExpiryReadiness(t, "checked", false, false)
 	f.run(t)
 	f.checkMail(t, 1, 0, 0)
 	rows, err := f.h.store.ListNotificationOutboxPage(t.Context(), f.h.tenant, 0, 100, "")
@@ -297,6 +364,7 @@ func TestServedExpiryRefusesOutOfPolicyBackup(t *testing.T) {
 	if _, err := f.h.srv.orch.UpsertTenantMember(t.Context(), f.h.tenant, store.TenantMember{Subject: "robin", DisplayName: "Robin", Email: "robin@external.drill.example", Roles: []string{"operator"}, Source: "manual"}); err != nil {
 		t.Fatal(err)
 	}
+	f.checkExpiryReadiness(t, "checked", false, false)
 	f.run(t)
 	f.checkMail(t, 1, 0, 0)
 }

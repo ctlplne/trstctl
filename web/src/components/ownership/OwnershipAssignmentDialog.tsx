@@ -11,11 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 
 type Props = {
   inventoryIDs: string[];
   owners: Owner[];
   peopleOnly?: boolean;
+  includesCertificate?: boolean;
   defaultOwnerID?: string;
   onClose: () => void;
   onAssigned: () => void;
@@ -38,6 +40,7 @@ export function OwnershipAssignmentDialog(props: Props) {
   const [assignmentReason, setAssignmentReason] = useState("");
   const [assignmentBusy, setAssignmentBusy] = useState(false);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
+  const selectedOwner = props.owners.find((person) => person.id === assignmentOwnerID);
   if (!canSubmit) return null;
   async function submitAssignment() {
     if (!reviewer || !canSubmit) return;
@@ -128,6 +131,9 @@ export function OwnershipAssignmentDialog(props: Props) {
               ))}
             </Select>
           </label>
+        )}
+        {selectedOwner && (props.includesCertificate || props.inventoryIDs.some((id) => id.startsWith("certificate/"))) && (
+          <OwnerExpiryCheck owner={selectedOwner} showLink />
         )}
         <label className="grid gap-1 text-body font-medium" htmlFor="ownership-assignment-reason">
           {t("owners.cockpit.assignment.reason")}

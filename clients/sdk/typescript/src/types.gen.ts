@@ -25408,6 +25408,7 @@ export interface components {
             email?: string;
             environment?: string;
             escalation_chain: string[];
+            expiry_readiness?: components["schemas"]["OwnerExpiryReadiness"];
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -25427,6 +25428,15 @@ export interface components {
             service?: string;
             /** Format: uuid */
             tenant_id: string;
+        };
+        OwnerExpiryReadiness: {
+            backup_eligible: boolean;
+            primary_eligible: boolean;
+            /**
+             * @description Only checked reports current recipient eligibility. No message is sent. Returned on individual owner reads to editors with notification visibility.
+             * @enum {string}
+             */
+            status: "disabled" | "review_required" | "checked" | "unavailable";
         };
         OwnerList: {
             items: components["schemas"]["Owner"][];

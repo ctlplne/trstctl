@@ -409,6 +409,7 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
       {assignmentOpen && (
         <OwnershipAssignmentDialog
           inventoryIDs={selectedItems.map((item) => item.id)}
+          includesCertificate={selectedItems.some((item) => item.kind === "certificate")}
           owners={peopleOnly ? props.owners.filter((owner) => owner.kind === "user") : props.owners}
           peopleOnly={peopleOnly}
           defaultOwnerID={peopleOnly ? undefined : (props.owners.find((owner) => owner.kind === "team" || owner.kind === "service")?.id ?? props.owners[0]?.id)}

@@ -620,7 +620,17 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                   <td className="px-3 py-3">
                     {row.rotation ? <RotationEvidence rotation={row.rotation} certificate={row.certificate} now={now} /> : row.automationLabel}
                   </td>
-                  <td className="px-3 py-3">{row.ownerLabel}</td>
+                  <td className="px-3 py-3">
+                    {row.ownerLabel}
+                    {row.ownerGap && row.certificate.owner_id && ownerByID.has(row.certificate.owner_id) && (
+                      <Link
+                        className="mt-1 block text-sm font-medium text-primary underline"
+                        to={`/owners?owner=${encodeURIComponent(row.certificate.owner_id)}`}
+                      >
+                        {t("owners.expiry.repair")}
+                      </Link>
+                    )}
+                  </td>
                   <td className="max-w-sm px-3 py-3 text-muted-foreground">{row.reason}</td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     <Link to={row.actionTo} className="font-semibold text-brand-accent hover:underline">

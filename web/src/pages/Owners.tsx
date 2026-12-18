@@ -1,5 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useSearchParams } from "react-router-dom";
 import { z } from "zod";
@@ -371,6 +373,7 @@ export function Owners() {
   const kinds = useMemo(() => Array.from(new Set(owners.map((owner) => owner.kind).filter(Boolean))).sort(), [owners]);
   const filteredOwners = useMemo(() => filterOwners(owners, query, kind), [kind, owners, query]);
 
+  const selectedOwner = owners.find((person) => person.id === searchParams.get("owner") && person.tenant_id === user?.tenant_id);
   function openEdit(owner: Owner) {
     setEditor({ owner, kind: owner.kind });
   }
@@ -516,6 +519,22 @@ export function Owners() {
         }
       />
 
+      {selectedOwner && !loading && !error && (
+        <section aria-label={t("owners.expiry.focus", { name: selectedOwner.name })} className="grid gap-3 rounded-panel border border-border p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold">{t("owners.expiry.focus", { name: selectedOwner.name })}</h2>
+              <p className="break-all text-sm">{selectedOwner.email || t("owners.expiry.missing")}</p>
+            </div>
+            {hasPermission(user, "owners:write") && (
+              <Button type="button" variant="outline" size="sm" onClick={() => openEdit(selectedOwner)}>
+                {t("owners.expiry.edit")}
+              </Button>
+            )}
+          </div>
+          <OwnerExpiryCheck owner={selectedOwner} />
+        </section>
+      )}
       {loading || attribution.loading ? (
         <LoadingState>{t("owners.design.checkingCoverage")}</LoadingState>
       ) : error || attribution.error ? (

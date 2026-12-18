@@ -16040,7 +16040,7 @@ export const messages = {
   "certificateCockpit.detail.incomplete": { defaultMessage: "Ownership is incomplete", description: "Incomplete certificate ownership state." },
   "certificateCockpit.detail.notCurrent": { defaultMessage: "Ownership needs review", description: "Stale certificate ownership state." },
   "certificateCockpit.detail.notAttested": { defaultMessage: "Ownership not attested", description: "Unattested certificate ownership state." },
-  "certificateCockpit.detail.reachable": { defaultMessage: "Alert contact reachable", description: "Certificate owner has an alert contact." },
+  "certificateCockpit.detail.reachable": { defaultMessage: "Alert contact saved", description: "Certificate owner has an alert contact." },
   "certificateCockpit.detail.noAlertContact": { defaultMessage: "No alert contact", description: "Certificate owner has no alert contact." },
   "certificateCockpit.detail.activity": { defaultMessage: "Credential activity", description: "Accessible certificate activity definition label." },
   "certificateCockpit.reason.expired": { defaultMessage: "Certificate is expired", description: "Expired certificate queue reason." },
@@ -25648,13 +25648,84 @@ export const messages = {
   },
   "owners.cockpit.assignment.reassignSelected": { defaultMessage: "Change owner for {count} selected assets", description: "Bulk ownership handoff action." },
   "owners.cockpit.assignment.reassign": { defaultMessage: "Change owner", description: "One-row ownership reassignment action." },
+  "owners.expiry.heading": { defaultMessage: "Personal expiry alerts", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
+  "owners.expiry.noEmail": {
+    defaultMessage: "No personal email is saved for {name}.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.nonPerson": {
+    defaultMessage: "Only a person can be the primary recipient. An assigned group can still have named backups.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.restricted": {
+    defaultMessage: "Checking recipients requires permission to edit owners and read notifications.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.review": {
+    defaultMessage: "Review alert contacts (opens in new tab)",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.pending": {
+    defaultMessage: "Checking personal expiry alerts…",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.disabled": {
+    defaultMessage: "Personal expiry email is disabled.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.stale": { defaultMessage: "Ownership needs review.", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
+  "owners.expiry.unavailable": {
+    defaultMessage: "Recipient eligibility could not be checked.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.both": {
+    defaultMessage: "Primary and backup are eligible.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.primary": {
+    defaultMessage: "Only the primary is eligible.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.backup": {
+    defaultMessage: "Only a backup is eligible.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.none": {
+    defaultMessage: "No eligible personal recipient.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.enableHelp": {
+    defaultMessage: "Ask an administrator to enable named email recipients and certificate owner notices on the server.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.reviewHelp": {
+    defaultMessage: "Confirm the application, environment and contacts, then attest the owner record.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.retryHelp": {
+    defaultMessage: "Refresh the owner record and try again. Check the server connection if the problem continues.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.addressHelp": {
+    defaultMessage: "Use a separate active account for each person. Check their email addresses, allowed domains and backup order.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.limit": {
+    defaultMessage: "This check sends no email and cannot confirm delivery.",
+    description: "Personal expiry notice eligibility when reviewing a certificate owner.",
+  },
+  "owners.expiry.refresh": { defaultMessage: "Check again", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
+  "owners.expiry.focus": { defaultMessage: "Alert contacts for {name}", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
+  "owners.expiry.edit": { defaultMessage: "Edit alert contacts", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
+  "owners.expiry.missing": { defaultMessage: "No saved email", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
+  "owners.expiry.repair": { defaultMessage: "Check alert contacts", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
   "owners.cockpit.assignment.title": { defaultMessage: "Assign accountable owner", description: "Bulk ownership assignment dialog title." },
   "owners.cockpit.assignment.body": {
-    defaultMessage: "This changes the effective owner for {count} assets. Native identity and certificate owner fields change in the same event projection.",
+    defaultMessage: "This changes the effective owner for {count} assets. Check who can receive alerts before you save.",
     description: "Security and persistence explanation in assignment dialog.",
   },
   "owners.cockpit.assignment.body.one": {
-    defaultMessage: "This changes the effective owner for 1 asset. Native identity and certificate owner fields change in the same event projection.",
+    defaultMessage: "This changes the effective owner for 1 asset. Check who can receive alerts before you save.",
     description: "Security and persistence explanation for a single-asset assignment.",
   },
   "owners.cockpit.assignment.owner": { defaultMessage: "Accountable owner", description: "Owner selector label in assignment dialog." },

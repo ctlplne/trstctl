@@ -171,6 +171,9 @@ func TestServedExpiryFirstOwnerRequiresLiveAttestationAndMembership(t *testing.T
 		"service": "orders", "environment": "drill", "business_unit": "commerce",
 	})
 	f.reassign(t, id)
+	newOwner := f
+	newOwner.ownerID = id
+	newOwner.checkExpiryReadiness(t, "review_required", false, false)
 	f.run(t)
 	rows, err := f.h.store.ListNotificationOutboxPage(t.Context(), f.h.tenant, 0, 100, "")
 	if err != nil || len(rows) != 1 || len(f.relay.envelopes) != 0 {
@@ -179,6 +182,7 @@ func TestServedExpiryFirstOwnerRequiresLiveAttestationAndMembership(t *testing.T
 	if code, _ := secretsReqKey(t, f.h, http.MethodPost, "/api/v1/owners/"+id+"/attest", f.admin, "late-attest", map[string]any{}); code != http.StatusOK {
 		t.Fatalf("attest first owner: %d", code)
 	}
+	newOwner.checkExpiryReadiness(t, "checked", true, false)
 	if _, err := f.h.srv.runLifecycleAlertsOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}

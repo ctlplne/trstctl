@@ -152,6 +152,7 @@ var servedEvidenceBindings = []EvidenceBinding{
 	evidence("Notification", "status", observationPredicate, "internal/api/notifications.go:toNotificationResponse"),
 	evidence("NotificationChannelTest", "status", workflowPredicate, "internal/api/notifications.go:notificationChannelTestOperationResponse"),
 	evidence("OutboxReconciliationConflict", "status", predicate(evidenceEventProjection, "quarantined requires a typed exact-command collision, an immutable conflict event, and a projection that binds both safe command digests while the candidate remains unexecuted"), "internal/orchestrator/orchestrator.go:Orchestrator.quarantineOutboxReconciliationConflict"),
+	evidence("OwnerExpiryReadiness", "status", predicate(evidenceObservation, "disabled requires an inactive personal channel, review_required requires a missing or stale attestation, and checked requires a successful tenant member lookup under the configured email policy. Any failure to evaluate is unavailable. Eligibility cannot prove delivery or acknowledgement."), "internal/notify/expiry_owner.go:ExpiryOwners.Readiness"),
 	evidence("OwnerRemediationAction", "status", eventProjectionPredicate, "internal/api/owner_remediation.go:ownerRemediationActionFromFinding"),
 	evidence("OwnerRemediationQueue", "status", eventProjectionPredicate, "internal/api/owner_remediation.go:ownerRemediationSummaryFor"),
 	evidence("OwnerRemediationRun", "status", eventProjectionPredicate, "internal/api/owner_remediation.go:API.acceptedOwnerRemediationRuns"),

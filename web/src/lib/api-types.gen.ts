@@ -8992,6 +8992,7 @@ export interface Owner {
   email?: string;
   environment?: string;
   escalation_chain: string[];
+  expiry_readiness?: OwnerExpiryReadiness;
   id: string;
   kind: "user" | "team" | "workload" | "service" | "vendor";
   name: string;
@@ -9006,6 +9007,12 @@ export interface Owner {
   ownership_verified_by?: string;
   service?: string;
   tenant_id: string;
+}
+
+export interface OwnerExpiryReadiness {
+  backup_eligible: boolean;
+  primary_eligible: boolean;
+  status: "disabled" | "review_required" | "checked" | "unavailable";
 }
 
 export interface OwnerList {

@@ -479,6 +479,11 @@ func componentSchemas() map[string]*Schema {
 		"items":                   {Type: "array", Items: ref("CapabilityViewItem")},
 	}, "schema_version", "contract_schema_version", "license", "enforcement_note", "operations", "items")
 
+	ownerExpiryReadiness := object(map[string]*Schema{
+		"status":           {Type: "string", Enum: []string{"disabled", "review_required", "checked", "unavailable"}, Description: "Only checked reports current recipient eligibility. No message is sent. Returned on individual owner reads to editors with notification visibility."},
+		"primary_eligible": {Type: "boolean"},
+		"backup_eligible":  {Type: "boolean"},
+	}, "status", "primary_eligible", "backup_eligible")
 	owner := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: []string{"user", "team", "workload", "service", "vendor"}},
 		"name": str(), "email": str(), "created_at": timestamp(),
@@ -487,6 +492,7 @@ func componentSchemas() map[string]*Schema {
 		"ownership_verified_at": timestamp(), "ownership_verified_by": str(),
 		"ownership_complete": {Type: "boolean"}, "ownership_attested": {Type: "boolean"},
 		"ownership_current": {Type: "boolean"}, "ownership_attestation_due_at": timestamp(),
+		"expiry_readiness": ref("OwnerExpiryReadiness"),
 		// I2 provenance. Optional, because absent must stay distinguishable from
 		// recorded-and-empty: a row that predates provenance has no origin, and
 		// stamping one would read like a recorded answer.
@@ -10031,6 +10037,7 @@ func componentSchemas() map[string]*Schema {
 		"GraphQueryRequest":                  graphQueryRequest,
 		"GraphQueryResult":                   graphQueryResult,
 		"Owner":                              owner,
+		"OwnerExpiryReadiness":               ownerExpiryReadiness,
 		"OwnerRequest":                       ownerReq,
 		"OwnerList":                          list("Owner"),
 		"OwnershipAssignmentRequest":         ownershipAssignmentReq,

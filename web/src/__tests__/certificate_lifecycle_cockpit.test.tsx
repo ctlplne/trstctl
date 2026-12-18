@@ -729,6 +729,16 @@ describe("Certificate Lifecycle cockpit", () => {
     vi.useRealTimers();
   });
 
+  it("links an owner missing a contact to their record without hiding a failed renewal", async () => {
+    const [owner] = await apiMock.owners();
+    apiMock.owners.mockResolvedValue([{ ...owner, kind: "user", name: "Casey Example", email: "", escalation_chain: [] }]);
+    renderPage();
+    const queue = await screen.findByRole("table", { name: "Certificate action queue" });
+    const row = within(queue).getByRole("row", { name: /api\.prod\.example/i });
+    expect(within(row).getByText(/Casey Example; no alert contact/)).toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: "Check alert contacts" })).toHaveAttribute("href", "/owners?owner=team-platform");
+    expect(within(row).getByRole("link", { name: "Retry renewal" })).toHaveAttribute("href", "/identities?identity=identity-api");
+  });
   it("keeps intentionally expiring JIT credentials in inventory without renewal or owner-gap alarms", async () => {
     const jit = {
       id: "jit-cert",
@@ -905,7 +915,8 @@ describe("Certificate Lifecycle cockpit", () => {
     const detail = await screen.findByRole("dialog", { name: /certificate details/i });
     expect(within(detail).getByText("Effective ownership")).toBeInTheDocument();
     expect(within(detail).getByRole("link", { name: "Platform Trust" })).toHaveAttribute("href", "/owners?owner=team-platform");
-    expect(within(detail).getByText(/Current ownership · Alert contact reachable/)).toBeInTheDocument();
+    expect(within(detail).getByText("Current ownership · Alert contact saved")).toBeInTheDocument();
+    expect(within(detail).queryByText(/Alert contact reachable/i)).not.toBeInTheDocument();
 
     expect(await axe(view.container)).toHaveNoViolations();
   });
