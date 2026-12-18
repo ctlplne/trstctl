@@ -493,6 +493,11 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			}
 		}
 		if strings.HasPrefix(m.Destination, "notification.") {
+			if m.Destination == notify.DestinationExpiry && strings.HasPrefix(m.IdempotencyKey, notify.ExpiryTeamReopeningPrefix) {
+				if err := notify.CheckTeamReopening(ctx, d.store, m.TenantID, m.IdempotencyKey, m.Payload); err != nil {
+					return orchestrator.DefiniteNoEffect(err)
+				}
+			}
 			// Only the team route fans out to general observers.
 			if m.Destination != notify.DestinationExpiryOwner {
 				if err := d.observeAlert(ctx, m); err != nil {
@@ -531,6 +536,7 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 				return orchestrator.DefiniteNoEffect(err)
 			}
 			if !slackPosted && errors.As(err, &classed) && (classed.SafeDeliveryClass() == "notification_expiry_contact_changed" ||
+				classed.SafeDeliveryClass() == store.ExpiryReopeningInactive ||
 				classed.SafeDeliveryClass() == "notification_test_destination_changed") {
 				// No receiver was contacted. Never rebind a queued notice or channel test.
 				return orchestrator.DefiniteNoEffect(err)

@@ -30,6 +30,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboxgc"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -1023,6 +1024,50 @@ func observeExpiryRecovery(t *testing.T, h *servedHarness, path, token, identity
 	}
 }
 
+// Recreate a delayed first delivery against a fresh SMTP relay. The earlier
+// successful delivery ledger must not hide stale routing during this check.
+func checkDelayedReopening(t *testing.T, f responseFixture, earlier, latest string) {
+	t.Helper()
+	mail := startSMTPRelayCapture(t, make(chan smtpCapture, 8))
+	cfg := config.Notifications{Email: config.NotificationEmail{Enabled: true, SMTPAddr: mail.addr, From: "alerts@drill.example", To: []string{responseTeam}, NamedRecipients: true, CertificateOwnerNotices: true, NamedRecipientDomains: []string{"drill.example"}}}
+	channels, err := notificationChannelsFromConfig(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := notify.NewDispatcher(channels...)
+	defer d.Close()
+	d.EnableExpiryOwners(f.h.store, 0, 0)
+	observer := &servedTicketObserver{}
+	observer.orch.Store(f.h.srv.orch)
+	worker := issuanceDispatcher{store: f.h.store, notifications: d, alertObservers: []AlertObserver{observer}}
+	deliver := func(prefix, version string) error {
+		t.Helper()
+		row := f.notice(t, prefix+version)
+		return worker.Deliver(t.Context(), orchestrator.Message{
+			TenantID: f.h.tenant, Destination: row.Destination, IdempotencyKey: row.IdempotencyKey, Payload: row.Payload, ID: row.ID,
+		})
+	}
+	team := "expiry-reopened:" + f.cert.ID + ":"
+	for _, prefix := range []string{team, notify.ExpiryReopeningPrefix} {
+		err := deliver(prefix, earlier)
+		var class interface{ SafeDeliveryClass() string }
+		if !errors.As(err, &class) || class.SafeDeliveryClass() != "notification_expiry_reopening_inactive" || !orchestrator.IsDefiniteNoEffect(err) {
+			t.Errorf("obsolete reopen team=%t not classified as withheld before delivery: %v", prefix == team, err)
+		}
+	}
+	if len(mail.envelopes) != 0 || observer.seen.Load() != 0 {
+		t.Fatalf("obsolete reopening reached %d SMTP envelopes and %d ticket observers", len(mail.envelopes), observer.seen.Load())
+	}
+	for _, prefix := range []string{team, notify.ExpiryReopeningPrefix} {
+		if err := deliver(prefix, latest); err != nil {
+			t.Fatalf("current reopening refused: %v", err)
+		}
+	}
+	if len(mail.envelopes) != 2 || observer.seen.Load() != 1 {
+		t.Fatalf("current reopening reached %d SMTP envelopes and %d ticket observers", len(mail.envelopes), observer.seen.Load())
+	}
+}
+
 func verifyRecoveryHistory(t *testing.T, h *servedHarness, original store.Certificate, mailbox *p15SMTPRelay) {
 	t.Helper()
 	if err := h.srv.Drain(t.Context()); err != nil {
@@ -1092,6 +1137,7 @@ func verifyRecoveryHistory(t *testing.T, h *servedHarness, original store.Certif
 	// Retry the earlier and latest messages after the original member's
 	// address changes. Neither delivery may follow the new address.
 	f := responseFixture{h: h, relay: mailbox, cert: original}
+	checkDelayedReopening(t, f, history[2].Recovery.Version, history[4].Recovery.Version)
 	retry := func(version string) {
 		t.Helper()
 		row := f.notice(t, notify.ExpiryReopeningPrefix+version)

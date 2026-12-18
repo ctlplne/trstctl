@@ -933,6 +933,45 @@ describe("Global Alert Center", () => {
     expect(screen.queryByRole("button", { name: "Requeue notification 202" })).not.toBeInTheDocument();
   });
 
+  it.each(["notification.expiry", "notification.expiry_owner"])(
+    "keeps an inactive %s reminder in History without hiding the current alert or offering redelivery",
+    async (destination) => {
+      const old = {
+        tenant_id: "t1",
+        certificate_id: "cert-a",
+        kind: "certificate.expiry",
+        subject: "edge.example.test",
+        severity: "critical",
+        attempts: 1,
+        owner_id: "owner-a",
+        created_at: "2026-09-15T01:11:31Z",
+        id: "21",
+        destination,
+        detail: "Earlier warning",
+        status: "dead",
+        last_error: "notification_expiry_reopening_inactive",
+      };
+      const current = { ...old, id: "22", status: "sent", last_error: undefined, detail: "The current alert", created_at: "2026-09-15T01:13:31Z" };
+      apiMock.notifications.mockResolvedValue({ items: [old, current] });
+      apiMock.notification.mockResolvedValue(old);
+      const user = userEvent.setup();
+      renderNotifications();
+      await screen.findByRole("button", { name: "Review details" });
+      expect(screen.getByText(/The current alert/)).toBeVisible();
+      expect(screen.queryByText(/Earlier warning/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Delivery failures" })).toBeVisible();
+      await user.click(screen.getByRole("tab", { name: "History" }));
+      expect(await screen.findByText("Expiry reminder no longer current")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Requeue notification 21" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "View details for notification 21" }));
+      const detail = within(await screen.findByRole("dialog", { name: "Notification 21" }));
+      expect(await detail.findByText(/Check the latest decision for this certificate/)).toBeVisible();
+      expect(detail.queryByText(/Confirm the current owner/)).not.toBeInTheDocument();
+      expect(apiMock.requeueNotification).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps a held personal notice visible beside the matching team delivery, even after a read", async () => {
     const base = {
       tenant_id: "t1",

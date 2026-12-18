@@ -1186,6 +1186,9 @@ func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 			if events.IsBrokerUnavailable(err) {
 				return 0, nil, &apiError{status: http.StatusServiceUnavailable, detail: "Could not confirm retry history. Refresh the alert and check its delivery receipts before retrying.", cause: err}
 			}
+			if errors.Is(err, store.ErrExpiryReopeningInactive) {
+				return 0, nil, errStatus(http.StatusConflict, store.ErrExpiryReopeningInactive.Error())
+			}
 			if errors.Is(err, store.ErrNotificationTestChanged) {
 				return 0, nil, errStatus(http.StatusConflict, store.ErrNotificationTestChanged.Error())
 			}

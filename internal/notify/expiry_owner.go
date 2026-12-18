@@ -369,24 +369,63 @@ func (e *ExpiryOwners) resolve(ctx context.Context, a *Alert, now time.Time) err
 // carries no new acceptance request and cannot restart the response timer.
 const ExpiryReopeningPrefix = "expiry-reopened-owner:"
 
+// ExpiryTeamReopeningPrefix identifies the matching team reminder.
+const ExpiryTeamReopeningPrefix = "expiry-reopened:"
+
+type inactiveReopening struct{}
+
+func (inactiveReopening) Error() string             { return store.ErrExpiryReopeningInactive.Error() }
+func (inactiveReopening) SafeDeliveryClass() string { return store.ExpiryReopeningInactive }
+
+// CheckTeamReopening runs before ticket observers or the delivery channels.
+// The team still needs the current warning if the original responder changed.
+func CheckTeamReopening(ctx context.Context, s *store.Store, tenant, key string, payload []byte) error {
+	if s == nil {
+		return errors.New("notify: cannot verify expiry decision without the store")
+	}
+	var a Alert
+	if json.Unmarshal(payload, &a) != nil || tenant == "" || a.TenantID != tenant || a.CertificateID == "" ||
+		a.Kind != KindCertificateExpiry || a.Response != nil || a.Recipient != nil {
+		return errors.New("notify: invalid team reopening")
+	}
+	version, ok := strings.CutPrefix(key, ExpiryTeamReopeningPrefix+a.CertificateID+":")
+	if !ok || version == "" {
+		return errors.New("notify: invalid team reopening key")
+	}
+	return s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		_, err := reopeningNotice(ctx, s, tx, &a, version, false)
+		return err
+	})
+}
+
+// Bind both reminders to the exact reopening. Only a successful lookup
+// showing no current match can stop retries. Store errors remain retryable.
+func reopeningNotice(ctx context.Context, s *store.Store, tx pgx.Tx, a *Alert, version string, personal bool) (Alert, error) {
+	row, err := s.ReopenedExpiryNoticeTx(ctx, tx, a.TenantID, a.CertificateID, version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Alert{}, inactiveReopening{}
+	}
+	if err != nil {
+		return Alert{}, err
+	}
+	var original Alert
+	if (personal && row.ExpiryTransferred) || json.Unmarshal(row.Payload, &original) != nil || original.TenantID != a.TenantID ||
+		original.CertificateID != a.CertificateID || original.Kind != a.Kind || original.OwnerID != a.OwnerID ||
+		original.Serial != a.Serial || original.Subject != a.Subject || !original.NotAfter.Equal(a.NotAfter) ||
+		original.Response == nil || original.Response.ResponderRef != row.ResponderRef {
+		return Alert{}, expiryContactChanged{}
+	}
+	return original, nil
+}
+
 func (e *ExpiryOwners) resolveReopening(ctx context.Context, a *Alert, version string, now time.Time) error {
 	if e == nil || version == "" || a.Kind != KindCertificateExpiry || a.Response != nil || a.Recipient == nil || a.Recipient.Email != "" || a.CertificateID == "" {
 		return expiryContactChanged{}
 	}
 	return e.store.WithTenant(ctx, a.TenantID, func(tx pgx.Tx) error {
-		row, err := e.store.ReopenedExpiryNoticeTx(ctx, tx, a.TenantID, a.CertificateID, version)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return expiryContactChanged{}
-		}
+		original, err := reopeningNotice(ctx, e.store, tx, a, version, true)
 		if err != nil {
 			return err
-		}
-		var original Alert
-		if row.ExpiryTransferred || json.Unmarshal(row.Payload, &original) != nil || original.TenantID != a.TenantID ||
-			original.CertificateID != a.CertificateID || original.Kind != a.Kind || original.OwnerID != a.OwnerID ||
-			original.Serial != a.Serial || original.Subject != a.Subject || !original.NotAfter.Equal(a.NotAfter) ||
-			original.Response == nil || original.Response.ResponderRef != row.ResponderRef {
-			return expiryContactChanged{}
 		}
 		target, err := e.recoveryContactTx(ctx, tx, original, now)
 		if err != nil {

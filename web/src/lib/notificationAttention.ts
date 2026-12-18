@@ -10,7 +10,16 @@ export function expiryResponseLabel(response: NonNullable<Notification["response
   return `notifications.response.${response.state}` as const;
 }
 
+export function inactiveExpiryReminder(notification: Notification): boolean {
+  return notification.last_error === "notification_expiry_reopening_inactive";
+}
+
+export function canRetryDelivery(notification: Notification): boolean {
+  return notification.status === "dead" && !inactiveExpiryReminder(notification) && notification.last_error !== "notification_test_destination_changed";
+}
+
 export function deliveryFailureKey(reason: Notification["last_error"]) {
+  if (reason === "notification_expiry_reopening_inactive") return "notifications.failure.inactiveReminder";
   if (reason === "notification_test_destination_changed") return "notifications.failure.changed";
   if (reason === "notification_destination_blocked") return "notifications.failure.blocked";
   if (reason === "notification_expiry_contact_changed") return "notifications.failure.expiryContact";
@@ -29,11 +38,13 @@ export function retryingDelivery(notification: Notification): boolean {
     (notification.status === "pending" || notification.status === "read") &&
     !notification.delivered_at &&
     !!notification.last_error &&
+    !inactiveExpiryReminder(notification) &&
     !heldExpiry(notification)
   );
 }
 
 export function deliveryProblem(notification: Notification): boolean {
+  if (inactiveExpiryReminder(notification)) return false;
   return notification.status === "dead" || heldExpiry(notification) || retryingDelivery(notification);
 }
 
@@ -55,6 +66,8 @@ export function withExpiryOwner(notice: Notification, page: Notification[]): Not
 }
 
 function needsAttention(notification: Notification): boolean {
+  // Keep canceled mail in History. It must never outrank the current warning.
+  if (inactiveExpiryReminder(notification)) return false;
   if (notification.response || deliveryProblem(notification)) return true;
   // A test borrows a severity to exercise routing. Only delivery problems
   // are actionable. Untried and successful tests remain in History.

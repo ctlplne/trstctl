@@ -147,9 +147,15 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	if err == nil || IsDeliveryDeferred(err) {
 		return false
 	}
-	return c.attempts >= c.attemptLimit(limit) ||
-		(c.msg.Destination == "notification.test" && IsDefiniteNoEffect(err) &&
-			persistedDeliveryError(err) == "notification_test_destination_changed")
+	if c.attempts >= c.attemptLimit(limit) {
+		return true
+	}
+	if !IsDefiniteNoEffect(err) {
+		return false
+	}
+	reason := persistedDeliveryError(err)
+	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
+		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed")
 }
 
 // CircuitState is the worker-side circuit breaker state for one tenant/destination.
@@ -1576,7 +1582,7 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 		case "external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed", "external_ca_protocol_failed",
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",
-			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict",
+			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive,
 			"postgres_session_termination_denied",
 			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed":
 			return class, true

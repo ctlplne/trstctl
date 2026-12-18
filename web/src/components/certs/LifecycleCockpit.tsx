@@ -1,4 +1,5 @@
 import { useAuth } from "@/auth/AuthProvider";
+import { inactiveExpiryReminder } from "@/lib/notificationAttention";
 import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useApiQuery } from "@/lib/query";
@@ -442,7 +443,10 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
   const arrival = workArrivalData(props.certificates, now, (start, end) => t("certificateCockpit.arrival.range", { start: String(start), end: String(end) }));
   const outcomes = outcomeData(scopedRuns, scopedDeliveries, locale, timeZone, t("audit.design.result.succeeded"), t("audit.design.result.failed"), now);
   const deadUrgent = (props.notifications ?? []).filter(
-    (notification) => notification.status === "dead" && allActionRows.some((row) => row.certificate.id === notification.certificate_id),
+    (notification) =>
+      notification.status === "dead" &&
+      !inactiveExpiryReminder(notification) &&
+      allActionRows.some((row) => row.certificate.id === notification.certificate_id),
   ).length;
   const readyChannels = (props.channels ?? []).filter((channel) => channel.configured && channel.enabled).length;
   const policyCount = props.routingPolicies?.length ?? 0;

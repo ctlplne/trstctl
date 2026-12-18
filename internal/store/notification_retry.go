@@ -7,12 +7,23 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/tenantview"
 )
+
+// ExpiryReopeningInactive is a local refusal before any receiver was contacted.
+const ExpiryReopeningInactive = "notification_expiry_reopening_inactive"
+
+var ErrExpiryReopeningInactive = errors.New("this expiry reminder is no longer current. Review the latest certificate decision")
+
+func InactiveExpiryReminder(destination, key, reason string) bool {
+	return reason == ExpiryReopeningInactive && (destination == "notification.expiry_owner" && strings.HasPrefix(key, "expiry-reopened-owner:") ||
+		destination == "notification.expiry" && strings.HasPrefix(key, "expiry-reopened:"))
+}
 
 // NotificationRetry is the immutable part of a manual delivery request.
 // The event envelope records the authenticated operator and clock. The
@@ -50,6 +61,9 @@ func (s *Store) LockNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant s
 	if err != nil {
 		return r, false, err
 	}
+	if InactiveExpiryReminder(destination, key, reason) {
+		return r, false, ErrExpiryReopeningInactive
+	}
 	if destination == "notification.test" && reason == "notification_test_destination_changed" {
 		return r, false, ErrNotificationTestChanged
 	}
@@ -84,7 +98,7 @@ func (s *Store) ApplyNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant,
 		return fmt.Errorf("store: invalid notification retry")
 	}
 	current, eligible, err := s.LockNotificationRetryTx(ctx, tx, tenant, id)
-	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrNotificationNotDead) || errors.Is(err, ErrNotificationTestChanged) || errors.Is(err, ErrNotificationAlreadyProcessing) {
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrNotificationNotDead) || errors.Is(err, ErrExpiryReopeningInactive) || errors.Is(err, ErrNotificationTestChanged) || errors.Is(err, ErrNotificationAlreadyProcessing) {
 		return nil
 	}
 	if err != nil {

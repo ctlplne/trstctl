@@ -28,7 +28,15 @@ import {
   type NotificationRoutingPolicyRequest,
 } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
-import { deliveryFailureKey, deliveryProblem, heldExpiry, retryingDelivery, withExpiryOwner } from "@/lib/notificationAttention";
+import {
+  canRetryDelivery,
+  deliveryFailureKey,
+  deliveryProblem,
+  inactiveExpiryReminder,
+  heldExpiry,
+  retryingDelivery,
+  withExpiryOwner,
+} from "@/lib/notificationAttention";
 import type { StatusTone } from "@/lib/statusVocab";
 import {
   AlertCenterPanel,
@@ -250,7 +258,7 @@ export function Notifications() {
   }
 
   async function requeue(notification: Notification) {
-    if (!canWrite) return;
+    if (!canWrite || !canRetryDelivery(notification)) return;
     setBusyId(notification.id);
     setError(null);
     try {
@@ -926,7 +934,11 @@ export function Notifications() {
               <dl className="mt-2 grid gap-2 text-sm">
                 <NotificationDetailRow term="Destination">{detail.destination}</NotificationDetailRow>
                 <NotificationDetailRow term="Status">
-                  <StatusBadge value={detail.status} label={detail.status} tone={statusTone(detail.status)} />
+                  <StatusBadge
+                    value={detail.status}
+                    label={inactiveExpiryReminder(detail) ? t("notifications.failure.stopped") : detail.status}
+                    tone={inactiveExpiryReminder(detail) ? "neutral" : statusTone(detail.status)}
+                  />
                 </NotificationDetailRow>
                 <NotificationDetailRow term="Attempts">
                   {translateNow("source.value1.value2.9539417d74", { value1: detail.attempts, value2: maxNotificationAttempts })}
@@ -936,7 +948,11 @@ export function Notifications() {
                 <NotificationDetailRow term="Last error">
                   {detail.last_error ? (
                     <div className="grid gap-1">
-                      <span className="wrap-break-word font-medium text-risk-critical">{detail.last_error}</span>
+                      {inactiveExpiryReminder(detail) ? (
+                        <span>{t("notifications.failure.inactiveReminder")}</span>
+                      ) : (
+                        <span className="wrap-break-word font-medium text-risk-critical">{detail.last_error}</span>
+                      )}
                       <NotificationFailureHelp alert={detail} />
                     </div>
                   ) : (
@@ -1818,7 +1834,9 @@ function NotificationsTable({
       id: "status",
       header: "Status",
       cell: (notification) =>
-        retryingDelivery(notification) ? (
+        inactiveExpiryReminder(notification) ? (
+          <StatusBadge value="stopped" label={t("notifications.failure.stopped")} tone="neutral" />
+        ) : retryingDelivery(notification) ? (
           <StatusBadge value="pending" label={t("notifications.failure.retryAutomation")} tone="warning" />
         ) : (
           <StatusBadge value={notification.status} label={notification.status} tone={statusTone(notification.status)} />
@@ -1830,6 +1848,7 @@ function NotificationsTable({
       header: "Last error",
       cell: (notification) => {
         if (!notification.last_error) return <span className="text-muted-foreground">-</span>;
+        if (inactiveExpiryReminder(notification)) return t("notifications.failure.inactiveReminder");
         const key = deliveryFailureKey(notification.last_error);
         return (
           <span className="max-w-[18rem] truncate text-risk-critical" title={notification.last_error}>
@@ -1865,7 +1884,7 @@ function NotificationsTable({
               <span>{t("notifications.action.markRead")}</span>
             </Button>
           )}
-          {canWrite && notification.status === "dead" && notification.last_error !== "notification_test_destination_changed" && (
+          {canWrite && canRetryDelivery(notification) && (
             <Button
               type="button"
               size="sm"
@@ -1895,6 +1914,7 @@ function NotificationsTable({
 function NotificationFailureHelp({ alert }: { alert: Notification }) {
   const { t } = useTranslation();
   const reason = alert.last_error;
+  if (inactiveExpiryReminder(alert)) return <p>{t("notifications.failure.inactiveHelp")}</p>;
   if (reason === "notification_test_destination_changed") return <p>{t("notifications.failure.changedHelp")}</p>;
   if (reason === "notification_expiry_contact_changed") return <p>{t("notifications.failure.expiryContactHelp")}</p>;
   if (reason !== "notification_receiver_not_configured" && reason !== "notification_destination_blocked") return null;

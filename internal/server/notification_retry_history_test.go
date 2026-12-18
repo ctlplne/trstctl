@@ -19,6 +19,64 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
+// A delayed reminder can be in the queue after the current warning has
+// changed. It must stay visible without reopening delivery or losing the
+// decision on the original alert.
+func TestServedInactiveReopeningStopsBeforeDelivery(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.respond(t, first, "alex", "accept", "accept-before-old-notice", http.StatusOK)
+	ctx := t.Context()
+	var a notify.Alert
+	if err := json.Unmarshal(first.Payload, &a); err != nil || a.Recipient == nil {
+		t.Fatal("personal notice missing")
+	}
+	a.Response = nil
+	a.ThresholdDays = nil
+	keys := []string{notify.ExpiryReopeningPrefix + "old-review", notify.ExpiryTeamReopeningPrefix + f.cert.ID + ":old-review"}
+	for n, key := range keys {
+		destination := notify.DestinationExpiryOwner
+		if n == 1 {
+			destination = notify.DestinationExpiry
+			a.Recipient = nil
+		}
+		data, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.store.WithTenant(ctx, f.h.tenant, func(tx pgx.Tx) error {
+			_, err := f.h.srv.outbox.Enqueue(ctx, tx, orchestrator.Entry{TenantID: f.h.tenant, Destination: destination, IdempotencyKey: key, Payload: data})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.h.srv.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for n, key := range keys {
+		row := f.notice(t, key)
+		if row.LastError != "notification_expiry_reopening_inactive" || row.Attempts != 1 || row.Status != "dead" || row.DeliveredAt != nil {
+			t.Fatalf("obsolete reminder %d state=%s attempts=%d error=%q", n, row.Status, row.Attempts, row.LastError)
+		}
+		body := f.respond(t, row, "review", "requeue", "retry-closed-"+strconv.Itoa(n), http.StatusConflict)
+		if !bytes.Contains(body, []byte("no longer current")) {
+			t.Fatal("manual retry refused without latest-decision guidance")
+		}
+		if again := f.notice(t, key); again.Attempts != 1 || again.Status != "dead" || again.HasRetryHistory {
+			t.Fatal("rejected retry changed history")
+		}
+	}
+	if err := f.h.srv.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.relay.envelopes) != 0 || f.notice(t, first.IdempotencyKey).Decision != "accepted" {
+		t.Fatal("stopped reminder sent or changed original decision")
+	}
+}
+
 func TestServedRetryNeedsAuditBeforeQueueReset(t *testing.T) {
 	ctx := t.Context()
 	h := newOperatingServedHarness(t, config.Protocols{})

@@ -601,6 +601,16 @@ responder only if the assignment and recipient still match at dispatch.
 A delayed retry cannot direct the email to a different person. A reopened
 warning requires a fresh check and another explicit resolution.
 
+If a later decision makes a queued reopening obsolete, trstctl stops the
+old team and personal reminders before contacting the next receiver.
+Look in **Notifications → History** for **Expiry reminder no longer current**.
+Open the original warning to check the latest decision. A stopped reminder
+does not prove that every server has recovered. It cannot be resent. The
+API keeps the attempt in history with status `dead` and reason
+`notification_expiry_reopening_inactive`. A manual retry returns HTTP 409.
+A contact change on a current warning is different. Check the person's
+assignment and email access, then contact the responsible person directly.
+
 Automation can call `POST /api/v1/notifications/{id}/resolve` or
 `trstctl-cli notifications resolve <id> -f selection.json`. Use an `Idempotency-Key` for each
 decision and reuse it only to retry that same decision. Supply

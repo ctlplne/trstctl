@@ -2,7 +2,7 @@ import { BellRing, History, RadioTower, RotateCcw, Route, TriangleAlert } from "
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Notification } from "@/lib/api";
-import { deliveryFailureKey, expiryResponseLabel, heldExpiry, meaningfulAttention, retryingDelivery } from "@/lib/notificationAttention";
+import { canRetryDelivery, deliveryFailureKey, expiryResponseLabel, heldExpiry, meaningfulAttention, retryingDelivery } from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
@@ -164,7 +164,7 @@ export function NeedsAttention({
                 <Button type="button" size="sm" variant="outline" onClick={() => onDetails(notification)}>
                   {t("notifications.center.review")}
                 </Button>
-                {canWrite && notification.status === "dead" && notification.last_error !== "notification_test_destination_changed" ? (
+                {canWrite && canRetryDelivery(notification) ? (
                   <Button type="button" size="sm" disabled={busyId === notification.id} onClick={() => onRequeue(notification)}>
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
                     {t("notifications.center.retry")}

@@ -172,7 +172,7 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 			if err != nil {
 				return err
 			}
-			_, err = o.outbox.EnqueueIfAbsent(ctx, tx, Entry{TenantID: tenant, Destination: notify.DestinationExpiry, IdempotencyKey: "expiry-reopened:" + a.CertificateID + ":" + eventID, Payload: payload})
+			_, err = o.outbox.EnqueueIfAbsent(ctx, tx, Entry{TenantID: tenant, Destination: notify.DestinationExpiry, IdempotencyKey: notify.ExpiryTeamReopeningPrefix + a.CertificateID + ":" + eventID, Payload: payload})
 			if err != nil {
 				return err
 			}

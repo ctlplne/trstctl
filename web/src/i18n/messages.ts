@@ -27584,6 +27584,18 @@ export const messages = {
     defaultMessage: "Held or failed deliveries · {count}",
     description: "Count held attempts together with terminal failures without double counting.",
   },
+  "notifications.failure.stopped": {
+    defaultMessage: "Stopped",
+    description: "The system stopped this obsolete attempt before sending it.",
+  },
+  "notifications.failure.inactiveReminder": {
+    defaultMessage: "Expiry reminder no longer current",
+    description: "The original reopening is no longer active.",
+  },
+  "notifications.failure.inactiveHelp": {
+    defaultMessage: "This reminder no longer matches an active reopening. Check the latest decision for this certificate. You cannot resend this reminder.",
+    description: "Explain why an earlier reopening cannot be retried.",
+  },
   "notifications.failure.expiryContact": {
     defaultMessage: "Personal expiry notice held",
     description: "The certificate, assigned contact or email policy changed before delivery.",

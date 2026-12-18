@@ -36,6 +36,26 @@ func TestOnlyVerifiedChangedChannelTestStopsBeforeRetryBudget(t *testing.T) {
 	}
 }
 
+func TestOnlyBoundInactiveReopeningsStopBeforeRetryBudget(t *testing.T) {
+	cause := classifiedOutboxTestError{class: "notification_expiry_reopening_inactive"}
+	stopped := DefiniteNoEffect(cause)
+	for dest, key := range map[string]string{"notification.expiry_owner": "expiry-reopened-owner:v1", "notification.expiry": "expiry-reopened:leaf:v1"} {
+		claim := claimedOutboxEntry{attempts: 1, msg: Message{Destination: dest, IdempotencyKey: key}}
+		if !claim.terminalFailure(10, stopped) {
+			t.Errorf("inactive %s would retry", dest)
+		}
+		for _, err := range []error{cause, DeferDelivery(stopped), DefiniteNoEffect(errors.New(cause.class)), DefiniteNoEffect(classifiedOutboxTestError{class: "notification_expiry_contact_changed"}), DefiniteNoEffect(errors.New("store unavailable"))} {
+			if claim.terminalFailure(10, err) {
+				t.Errorf("ordinary %s failure lost retry budget", dest)
+			}
+		}
+		claim.msg.IdempotencyKey = "expiry:leaf"
+		if claim.terminalFailure(10, stopped) {
+			t.Errorf("ordinary expiry invalidated for %s", dest)
+		}
+	}
+}
+
 func TestPersistedDeliveryErrorAcceptsOnlyClosedSafeClasses(t *testing.T) {
 	const permission = "postgres_session_termination_denied"
 	if persistedDeliveryError(classifiedOutboxTestError{class: permission}) != permission || persistedDeliveryError(errors.New(permission)) != "external_delivery_failed" || persistedDeliveryError(classifiedOutboxTestError{class: permission + " details"}) != "external_delivery_failed" {
