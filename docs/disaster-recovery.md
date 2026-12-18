@@ -14,12 +14,12 @@ This is a physical copy of one installation, including every tenant, signing
 keys, credentials and audit history. Treat the archive and recovery key as
 sensitive. Keep the key separately under the control of the recovery operator.
 
-Use this path only with the installer's local PostgreSQL, embedded NATS and
-signer storage under `evaluation`. Stop the service and its administrative
+Use this path only when bundled PostgreSQL, embedded NATS and local signer
+data live under one evaluation home. Stop the service and its administrative
 tools first. Keep the original version, its verified binaries, installer,
-environment settings and any external configuration. The archive covers the
-evaluation directory, including its cached PostgreSQL download. External
-files, hardware keys and remote services require their own recovery plans.
+environment settings and any external configuration. Backup covers only
+that home. External files, hardware keys and remote services require their
+own recovery plans.
 Never run two copies of the same installation at once.
 
 Use a version whose `trstctl standalone --help` lists these commands.
@@ -49,6 +49,14 @@ position and the end of the snapshot. An interrupted or altered backup fails.
 **Upgrade and rollback.** Run preflight with the intended new binary.
 It starts only the bundled database from a private restore using the pinned
 runtime and checks migrations without applying them to the original.
+The installer normally keeps the PostgreSQL archive inside the backup.
+If you ran the binary directly, the archive may live in a separate cache.
+Run preflight as the same user with the original cache settings. If the
+cache expired or you moved machines, supply the [pinned PostgreSQL archive](configuration.md#offline-bundled-postgresql)
+for the target build. Set `TRSTCTL_BUNDLED_PG_ARCHIVE_DIR` to its directory
+for preflight and the first restored start. Preflight never downloads it.
+A wrong checksum stops the check. Use the matching archive and retry.
+
 Take a fresh backup if it is over 26 hours old. Resolve any blockers before
 starting the new service. Keep the original stopped while testing.
 

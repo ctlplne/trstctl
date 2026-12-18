@@ -149,6 +149,13 @@ On a connected machine, open the release's [PostgreSQL archive manifest](https:/
 
 Copy the verified file to the evaluation machine under the name in the last column. Set `TRSTCTL_BUNDLED_PG_ARCHIVE_DIR` to its containing directory. The service user must be able to traverse that directory and read the file. For a private cache, create a separate directory you own with mode `0700` on an executable filesystem and set `TRSTCTL_BUNDLED_PG_CACHE_ROOT` to it. Start trstctl as that user. The server checks the archive digest before extracting or executing PostgreSQL.
 
+During [standalone upgrade checks](disaster-recovery.md#offline-evaluation-backup),
+trstctl first checks the private restore for the pinned archive. If absent,
+it reads the explicit archive directory when set. Otherwise it checks the
+local cache for this platform, version and digest, then the older
+`trstctl-pg-bin` location. Preflight verifies the selected bytes and copies
+them only into the private restore. It never downloads PostgreSQL.
+
 ### External datastores
 
 To point trstctl at managed PostgreSQL and NATS, switch both to external mode and

@@ -11,23 +11,24 @@ import (
 
 // Config maintains the runtime configuration for the Postgres process to be created.
 type Config struct {
-	version             PostgresVersion
-	port                uint32
-	database            string
-	username            string
-	password            string
-	connectionHost      string
-	cachePath           string
-	archiveSourcePath   string
-	runtimePath         string
-	dataPath            string
-	binariesPath        string
-	locale              string
-	encoding            string
-	startParameters     map[string]string
-	binaryRepositoryURL string
-	startTimeout        time.Duration
-	logger              io.Writer
+	version               PostgresVersion
+	port                  uint32
+	database              string
+	username              string
+	password              string
+	connectionHost        string
+	cachePath             string
+	archiveSourcePath     string
+	offlineArchiveSources []string
+	runtimePath           string
+	dataPath              string
+	binariesPath          string
+	locale                string
+	encoding              string
+	startParameters       map[string]string
+	binaryRepositoryURL   string
+	startTimeout          time.Duration
+	logger                io.Writer
 }
 
 // DefaultConfig provides a default set of configuration to be used "as is" or modified using the provided builders.
@@ -108,6 +109,15 @@ func (c Config) CachePath(path string) Config {
 // Only NewVerifiedDatabase uses this read-only acquisition source.
 func (c Config) ArchiveSourcePath(path string) Config {
 	c.archiveSourcePath = path
+	return c
+}
+
+// OfflineArchiveSources disables downloads for NewVerifiedDatabase, including
+// reacquisition during Start. On a cache miss, use only the first existing
+// file in paths instead of ArchiveSourcePath. No paths means cache only.
+// The committed digest is mandatory for every source.
+func (c Config) OfflineArchiveSources(paths ...string) Config {
+	c.offlineArchiveSources = append([]string{}, paths...)
 	return c
 }
 

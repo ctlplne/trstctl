@@ -36,6 +36,11 @@ Version/digest cache identity and verified publication prevent stale extracted
 binaries from being accepted on a later start. Existing data and legacy caches
 are preserved. Failure cleanup removes only resources created by this path.
 
+Standalone upgrade checks set `OfflineArchiveSources` on the verified
+database. Only a missing cache entry permits consulting those local files.
+Acquisition and startup both verify the digest and refuse network fallback,
+even if the cached archive disappears between those operations.
+
 The macOS Intel and Apple silicon 16.16.0 JARs wrap the same universal archive
 with an 8 MiB XZ dictionary. The server and verified loader share a platform
 check. Apple silicon builds with cgo stream this archive through Apple's

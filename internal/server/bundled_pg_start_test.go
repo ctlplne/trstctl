@@ -21,6 +21,75 @@ import (
 //go:embed testdata/bundled-pg/verified-postgres-fixture.txz
 var bundledPGHarmlessArchive []byte
 
+func TestBundledPostgresOfflinePreflightUsesLocalArchive(t *testing.T) {
+	for _, kind := range []string{"default", "cache-root", "explicit", "missing", "tampered"} {
+		t.Run(kind, func(t *testing.T) {
+			root, _ := bundledPGTestRoot(t)
+			private := t.TempDir()
+			source := t.TempDir()
+			if kind == "default" {
+				source = root
+			}
+			t.Setenv("TMPDIR", root)
+			setBundledPGFixturePin(t, bundledPGHarmlessArchive)
+			identity, err := bundledPGArchiveIdentity()
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := identity.OS + "-" + identity.Arch + "-" + string(identity.Version) + "-" + identity.SHA256
+			local := filepath.Join(source, "trstctl-pg-archives", child)
+			if err := os.MkdirAll(local, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(bundledPGCacheArchive(local), bundledPGHarmlessArchive, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if kind != "default" {
+				t.Setenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT", source)
+			}
+			if kind == "explicit" {
+				t.Setenv("TRSTCTL_BUNDLED_PG_ARCHIVE_DIR", local)
+				t.Setenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT", root)
+			}
+			if kind == "missing" || kind == "tampered" {
+				// An explicit source must never silently fall back to the valid local cache.
+				override := t.TempDir()
+				t.Setenv("TRSTCTL_BUNDLED_PG_ARCHIVE_DIR", override)
+				if kind == "tampered" {
+					if err := os.WriteFile(bundledPGCacheArchive(override), []byte("wrong archive"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			_, _, stop, err := startBundledPostgresForCache(config.Postgres{DataDir: filepath.Join(private, "data"), Port: bundledPGTestPort(t)}, nil, private, true)
+			if stop != nil || err == nil {
+				t.Fatalf("unexpected offline start: %v", err)
+			}
+			dst := bundledPGCacheArchive(filepath.Join(private, "trstctl-pg-archives", child))
+			if kind == "missing" || kind == "tampered" {
+				if !strings.Contains(err.Error(), "TRSTCTL_BUNDLED_PG_ARCHIVE_DIR") || !strings.Contains(err.Error(), filepath.Base(dst)) || !strings.Contains(err.Error(), "offline") {
+					t.Fatalf("missing offline recovery instructions: %v", err)
+				}
+				if kind == "tampered" && !strings.Contains(err.Error(), "provenance check FAILED") {
+					t.Fatalf("wrong refusal: %v", err)
+				}
+				if _, probe := os.Lstat(dst); !os.IsNotExist(probe) {
+					t.Fatalf("invalid source published: %v", probe)
+				}
+				return
+			}
+			if !strings.Contains(err.Error(), "verified harmless fixture") || !strings.Contains(err.Error(), "exit status 86") {
+				t.Fatalf("offline preflight did not reach verified initializer: %v", err)
+			}
+			for _, file := range []string{bundledPGCacheArchive(local), dst} {
+				if ok, err := verifyArchiveFileAgainst(file, identity.SHA256); err != nil || !ok {
+					t.Fatalf("archive %s not intact: %v", file, err)
+				}
+			}
+		})
+	}
+}
+
 func TestBundledPostgresCacheRootOverrideStillChecksAnchor(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT", root)

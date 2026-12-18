@@ -88,7 +88,7 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 	legacyArchive := bundledPGCacheArchive(bundledPGArchiveDir(cacheRoot))
 	cacheChild := identity.OS + "-" + identity.Arch + "-" + string(identity.Version) + "-" + identity.SHA256
 	cache, err := embeddedpostgres.OpenVerifiedCache(cacheRoot, "trstctl-pg-archives", cacheChild)
-	if errors.Is(err, embeddedpostgres.ErrCacheForeignOwner) && os.Getenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT") == "" {
+	if !offline && errors.Is(err, embeddedpostgres.ErrCacheForeignOwner) && os.Getenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT") == "" {
 		// The default root is the shared temporary directory, where another
 		// local user can create the fixed cache name first. The guard refuses
 		// that directory; a private per-user root is used instead of failing
@@ -142,7 +142,7 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 		}
 		params[key] = value
 	}
-	db, err := embeddedpostgres.NewVerifiedDatabase(embeddedpostgres.DefaultConfig().
+	dbConfig := embeddedpostgres.DefaultConfig().
 		Version(embeddedpostgres.PostgresVersion(bundledPGVersion)).
 		Port(uint32(port)). // #nosec G115 -- cfg.Port is checked above and the zero default is 5432 (CWE-190)
 		ConnectionHost(socketDir).
@@ -151,7 +151,11 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 		ArchiveSourcePath(legacyArchive).
 		StartParameters(params).
 		Logger(io.Discard).
-		StartTimeout(90*time.Second), identity)
+		StartTimeout(90 * time.Second)
+	if offline {
+		dbConfig = dbConfig.OfflineArchiveSources(bundledPGOfflineSources(cacheChild)...)
+	}
+	db, err := embeddedpostgres.NewVerifiedDatabase(dbConfig, identity)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -160,11 +164,11 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 	if err != nil {
 		return "", "", nil, err
 	}
-	if !verified && offline {
-		return "", "", nil, errors.New("standalone: archive lacks the pinned PostgreSQL runtime for this binary. Run with a matching platform and database version")
-	}
 	if !verified {
 		if err := db.AcquireArchive(); err != nil {
+			if offline {
+				return "", "", nil, fmt.Errorf("standalone: offline preflight: %w. Set TRSTCTL_BUNDLED_PG_ARCHIVE_DIR to the directory containing the pinned %s. No download was attempted", err, filepath.Base(legacyArchive))
+			}
 			return "", "", nil, fmt.Errorf("acquire bundled PostgreSQL: %w (for an offline install, place the pinned %s in a readable directory and set TRSTCTL_BUNDLED_PG_ARCHIVE_DIR to that directory)", err, filepath.Base(legacyArchive))
 		}
 	}
@@ -299,6 +303,26 @@ func bundledPGArchiveDir(cacheRoot string) string {
 		return dir
 	}
 	return filepath.Join(cacheRoot, "trstctl-pg-bin")
+}
+
+// A direct binary launch can store PostgreSQL outside the backed-up home.
+// These files are read-only inputs on a private restore's cache miss. Never
+// create a cache or run a binary in the original installation during preflight.
+func bundledPGOfflineSources(child string) []string {
+	if dir := os.Getenv("TRSTCTL_BUNDLED_PG_ARCHIVE_DIR"); dir != "" {
+		return []string{bundledPGCacheArchive(dir)}
+	}
+	root := bundledPGCacheRoot()
+	cached := func(base string) string {
+		return bundledPGCacheArchive(filepath.Join(base, "trstctl-pg-archives", child))
+	}
+	files := []string{cached(root)}
+	if os.Getenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT") == "" {
+		if base, err := os.UserCacheDir(); err == nil {
+			files = append(files, cached(filepath.Join(base, "trstctl")))
+		}
+	}
+	return append(files, bundledPGCacheArchive(bundledPGArchiveDir(root)))
 }
 
 func bundledPGSupportedPlatform() bool {

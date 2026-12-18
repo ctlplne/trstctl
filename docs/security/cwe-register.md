@@ -2689,10 +2689,10 @@ not this file.
 | `internal/protocols/spiffe/private_socket_test.go:49` | restore owner-only test directory for cleanup |
 | `internal/protocols/spiffe/private_socket_test.go:65` | deliberately unsafe ancestor is the rejected test input |
 | `internal/server/backup.go:1930` | a directory needs the owner execute bit; group and world bits are removed (CWE-276) |
-| `internal/server/bundled_pg_start_test.go:30` | adversarial test anchor must be writable to prove the verifier rejects it (CWE-732) |
-| `internal/server/bundled_pg_start_test.go:33` | restore the private directory's required execute bit (CWE-732) |
-| `internal/server/bundled_pg_start_test.go:119` | the source is read-only, as a mount another user owns would be (CWE-732) |
-| `internal/server/bundled_pg_start_test.go:122` | let TempDir remove it (CWE-732) |
+| `internal/server/bundled_pg_start_test.go:99` | adversarial test anchor must be writable to prove the verifier rejects it (CWE-732) |
+| `internal/server/bundled_pg_start_test.go:102` | restore the private directory's required execute bit (CWE-732) |
+| `internal/server/bundled_pg_start_test.go:188` | the source is read-only, as a mount another user owns would be (CWE-732) |
+| `internal/server/bundled_pg_start_test.go:191` | let TempDir remove it (CWE-732) |
 | `internal/server/c0466_backup_file_mode_test.go:51` | the test loosens the directory to prove it is tightened (CWE-276) |
 | `internal/server/change_set_kinds_served_test.go:38` | owner execute is required to traverse this private test directory. |
 | `internal/server/compliance_report_dispatch_served_test.go:40` | owner execute is required to traverse this private test directory. |
@@ -3387,7 +3387,7 @@ not this file.
 | `internal/server/breakglass.go:187` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/breakglass_material_test.go:67` | test-owned public kit under t.TempDir (CWE-22) |
 | `internal/server/breakglass_material_test.go:224` | test-owned public kit under t.TempDir (CWE-22) |
-| `internal/server/bundled_pg.go:244` | fixed files in the owned private socket directory (CWE-22) |
+| `internal/server/bundled_pg.go:248` | fixed files in the owned private socket directory (CWE-22) |
 | `internal/server/bundled_pg_dependency_test.go:32` | fixed repository source path (CWE-22) |
 | `internal/server/bundled_pg_dependency_test.go:46` | fixed repository source path (CWE-22) |
 | `internal/server/bundled_pg_stop_test.go:73` | the pid file of the scratch data directory this test created (CWE-22) |
