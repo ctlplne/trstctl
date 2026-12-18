@@ -1,5 +1,6 @@
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
+import { discoveryAlertScope } from "@/lib/discoveryAlert";
 import { ReviewedFindingClaims, canReviewClaim } from "./discovery/ReviewedFindingClaims";
 import { AzureMachineFindingParts } from "./discovery/AzureMachineFindingParts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -661,6 +662,7 @@ function DiscoveryWorkspace() {
   const { formatDateTime, t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedRunID = searchParams.get("run_id")?.trim() ?? "";
+  const requestedFindingID = discoveryAlertScope(searchParams);
   // A172-L2: a deep link (or a finding's detail) narrows the list to one fingerprint.
   const requestedFingerprint = searchParams.get("fingerprint")?.trim() ?? "";
   const [tab, setTab] = useState<DiscoveryTab>(() => discoveryTabFromSearchParam(searchParams.get("tab")));
@@ -671,7 +673,7 @@ function DiscoveryWorkspace() {
   const [runCursor, setRunCursor] = useState("");
   const [runsLoadingMore, setRunsLoadingMore] = useState(false);
   const { user } = useAuth();
-  const inventory = useDiscoveryFindings([user?.tenant_id, user?.subject, user?.permissions], requestedRunID, requestedFingerprint);
+  const inventory = useDiscoveryFindings([user?.tenant_id, user?.subject, user?.permissions], requestedRunID, requestedFingerprint, requestedFindingID);
   const { findings, refresh: refreshFindings } = inventory;
   const directory = useFindingDirectory(findings, tab === "findings" && findings.length > 0);
   const [monitoring, setMonitoring] = useState<DiscoveryMonitoring | null>(null);
@@ -1127,7 +1129,7 @@ function DiscoveryWorkspace() {
         }
       />
 
-      {!inventory.loading && (!inventory.error || findings.length > 0) && <DiscoveryHero findings={findings} />}
+      {requestedFindingID === null && !inventory.loading && (!inventory.error || findings.length > 0) && <DiscoveryHero findings={findings} />}
       {inventory.error && renderNotice(noticeForError(inventory.error, t("discovery.findings.loadError")))}
       {inventory.more && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -1158,6 +1160,30 @@ function DiscoveryWorkspace() {
             <h2 id="findings-heading" className="text-title font-semibold">
               {t("discovery.findings.heading")}
             </h2>
+            {requestedFindingID !== null ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-muted/40 px-3 py-2 text-sm">
+                {requestedFindingID === "" && <span>{t("discovery.findings.alertInvalid")}</span>}
+                {filteredFindings.length > 0 && <span>{t("discovery.findings.alertScope")}</span>}
+                <span className="wrap-anywhere">{requestedFindingID}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    setSearchParams(
+                      (current) => {
+                        const next = new URLSearchParams(current);
+                        next.delete("finding_id");
+                        return next;
+                      },
+                      { replace: true },
+                    )
+                  }
+                >
+                  {t("discovery.findings.clearRunScope")}
+                </Button>
+              </div>
+            ) : null}
             {requestedRunID ? (
               <DiscoveryRunScopeNotice
                 runId={requestedRunID}
@@ -1188,7 +1214,11 @@ function DiscoveryWorkspace() {
                 }}
               />
             ) : null}
-            {inventory.error && findings.length === 0 ? null : !loading && !inventory.loading && findings.length === 0 ? (
+            {requestedFindingID === "" || (inventory.error && findings.length === 0) ? null : requestedFindingID &&
+              !inventory.loading &&
+              findings.length === 0 ? (
+              <ErrorState title={t("discovery.findings.alertMissing")}>{t("discovery.findings.alertMissingHelp")}</ErrorState>
+            ) : !loading && !inventory.loading && findings.length === 0 ? (
               <EmptyState
                 icon={<Search className="h-5 w-5" aria-hidden="true" />}
                 title={translateNow("source.no.discovery.findings.7c8b4f0e23")}
@@ -1221,20 +1251,22 @@ function DiscoveryWorkspace() {
             )}
           </section>
 
-          <details className="group overflow-hidden rounded-panel border border-border bg-card">
-            <summary className="cursor-pointer list-none px-4 py-3 marker:hidden hover:bg-muted/40">
-              <span className="block text-sm font-semibold">{t("discovery.evidence.title")}</span>
-              <span className="mt-0.5 block text-caption text-muted-foreground">{t("discovery.evidence.description")}</span>
-              <span className="mt-2 block text-xs text-muted-foreground group-open:hidden">{t("discovery.evidence.open")}</span>
-              <span className="mt-2 hidden text-xs text-muted-foreground group-open:block">{t("discovery.evidence.close")}</span>
-            </summary>
-            <div className="grid gap-6 border-t border-border p-4">
-              <CTMonitoringPanel refreshToken={ctRefreshToken} onRunTerminal={load} />
-              <DriftPanel findings={findings} sources={sources} />
-              <MonitoringPanel monitoring={monitoring} onCreateSource={focusSourceForm} onLoadMore={loadMoreMonitoring} loadingMore={monitoringLoadingMore} />
-              <ShadowPosturePanel posture={shadowPosture} />
-            </div>
-          </details>
+          {requestedFindingID === null && (
+            <details className="group overflow-hidden rounded-panel border border-border bg-card">
+              <summary className="cursor-pointer list-none px-4 py-3 marker:hidden hover:bg-muted/40">
+                <span className="block text-sm font-semibold">{t("discovery.evidence.title")}</span>
+                <span className="mt-0.5 block text-caption text-muted-foreground">{t("discovery.evidence.description")}</span>
+                <span className="mt-2 block text-xs text-muted-foreground group-open:hidden">{t("discovery.evidence.open")}</span>
+                <span className="mt-2 hidden text-xs text-muted-foreground group-open:block">{t("discovery.evidence.close")}</span>
+              </summary>
+              <div className="grid gap-6 border-t border-border p-4">
+                <CTMonitoringPanel refreshToken={ctRefreshToken} onRunTerminal={load} />
+                <DriftPanel findings={findings} sources={sources} />
+                <MonitoringPanel monitoring={monitoring} onCreateSource={focusSourceForm} onLoadMore={loadMoreMonitoring} loadingMore={monitoringLoadingMore} />
+                <ShadowPosturePanel posture={shadowPosture} />
+              </div>
+            </details>
+          )}
         </>
       )}
 
@@ -2988,6 +3020,7 @@ function FindingTable({
                   setFindingSearchParams((current) => {
                     const next = new URLSearchParams(current);
                     next.set("tab", "findings");
+                    next.delete("finding_id");
                     next.set("fingerprint", selected.fingerprint);
                     return next;
                   })
@@ -3007,6 +3040,7 @@ function FindingTable({
                   setFindingSearchParams((current) => {
                     const next = new URLSearchParams(current);
                     next.set("tab", "findings");
+                    next.delete("finding_id");
                     next.set("fingerprint", leakedCredentialFingerprint(selected));
                     return next;
                   })

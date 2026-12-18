@@ -33,6 +33,14 @@ Compare **First seen**, **Last seen** and **Sightings** to tell repeated
 observations apart. The latest observation records a scan. Verify the
 certificate on the listener before closing an incident.
 
+For an urgent discovery alert, open **Alerts and delivery**, then **Review
+details** and **Review this discovery finding**. With discovery read access,
+the link selects the exact finding, even when another key occupied the same
+path. The console checks the operation ID and idempotency key. If the
+finding is unavailable, check the tenant and the finding ID before acting.
+A malformed or repeated finding ID cannot open the full inventory.
+Use **Show all findings** to leave the filtered view.
+
 For scripts, use `GET /api/v1/discovery/findings?order=risk_desc&limit=50`.
 The accepted orders are `id` (default), `ref_asc`, `ref_desc`, `risk_asc`
 and `risk_desc`. Keep the same filters and order and pass `next_cursor` as

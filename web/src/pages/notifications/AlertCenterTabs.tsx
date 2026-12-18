@@ -5,6 +5,7 @@ import type { Notification } from "@/lib/api";
 import { heldExpiry, meaningfulAttention } from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/components/rbac";
 import { EmptyState } from "@/components/EmptyState";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -88,6 +89,7 @@ export function NeedsAttention({
   onRequeue: (notification: Notification) => void;
 }) {
   const { t, formatDateTime } = useTranslation();
+  const canWrite = useCan("notifications:write");
   const urgent = meaningfulAttention(notifications);
   if (urgent.length === 0) {
     return <EmptyState title={t("notifications.center.clearTitle")}>{t("notifications.center.clearBody")}</EmptyState>;
@@ -166,7 +168,7 @@ export function NeedsAttention({
                 <Button type="button" size="sm" variant="outline" onClick={() => onDetails(notification)}>
                   {t("notifications.center.review")}
                 </Button>
-                {notification.status === "dead" && notification.last_error !== "notification_test_destination_changed" ? (
+                {canWrite && notification.status === "dead" && notification.last_error !== "notification_test_destination_changed" ? (
                   <Button type="button" size="sm" disabled={busyId === notification.id} onClick={() => onRequeue(notification)}>
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
                     {t("notifications.center.retry")}

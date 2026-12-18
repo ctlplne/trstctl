@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/components/rbac";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { Notification } from "@/lib/api";
 import { useQueryClient } from "@/lib/query";
@@ -50,6 +51,7 @@ export function NextExpiryReply({ notification, onReview }: { notification: Noti
 export function ExpiryResponsePanel({ notification, onFollow }: Props) {
   const { t, formatDateTime } = useTranslation();
   const query = useQueryClient();
+  const canWrite = useCan("notifications:write");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -58,9 +60,9 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
   if (!r) return null;
   const key = ["alert-center", "detail", notification.id];
   const waiting = r.state === "waiting";
-  const available = r.assigned_to_you && !!notification.delivered_at && (inTime || r.state === "accepted");
+  const available = canWrite && r.assigned_to_you && !!notification.delivered_at && (inTime || r.state === "accepted");
   async function act(action: "accept" | "handoff" | "follow") {
-    if (busy) return;
+    if (busy || (action !== "follow" && !available)) return;
     setBusy(true);
     setError("");
     try {

@@ -1179,6 +1179,12 @@ scheduler and role qualification remain unverified.
 
 ### Notifications (F29)
 
+In **Alerts and delivery**, readers can inspect alerts, delivery attempts and
+saved routes. A user with `notifications:write` can mark an alert read, retry
+delivery, preview a draft or edit a route. Only the named responder with
+write access can accept or hand off a personal expiry request. Reading
+a message leaves that decision open.
+
 When something matters — a certificate nearing expiry, a CT-log anomaly — trstctl alerts
 the right channel using reliable, journaled delivery: the alert intent is written in the
 same transaction as the triggering change so a crash can't drop it, and a dispatcher

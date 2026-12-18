@@ -10,45 +10,50 @@ function findingOrder(sort?: DataGridSort): DiscoveryFindingListOptions["order"]
 
 // A cursor belongs to one actor, filter scope and order. Late pages stay on
 // their original query, even when a saved view changes order mid-request.
-export function useDiscoveryFindings(scope: readonly unknown[], runId: string, fingerprint: string) {
+export function useDiscoveryFindings(scope: readonly unknown[], runId: string, fingerprint: string, findingId: string | null = null) {
   const client = useQueryClient();
   const [sort, setSort] = useState<DataGridSort>();
   const order = findingOrder(sort);
   const prefix = ["discovery-findings", ...scope];
   const result = useInfiniteQuery({
-    queryKey: [...prefix, { runId, fingerprint, order }],
+    queryKey: [...prefix, { runId, fingerprint, findingId, order }],
+    enabled: findingId !== "",
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       api.discoveryFindings({
         limit: 50,
+        ...(findingId ? { id: findingId } : {}),
         ...(runId ? { runId } : {}),
         ...(fingerprint ? { fingerprint } : {}),
         ...(order ? { order } : {}),
         ...(pageParam ? { cursor: pageParam } : {}),
       }),
-    getNextPageParam: (page) => page.next_cursor || undefined,
+    getNextPageParam: (page) => (findingId === null ? page.next_cursor || undefined : undefined),
     retry: false,
     staleTime: 0,
   });
   const findings = useMemo(() => {
+    // A cached alert record must not remain actionable after the server denies a refresh.
+    if (findingId !== null && result.error) return [];
     const rows = new Map<string, DiscoveryFinding>();
     for (const page of result.data?.pages ?? []) {
       for (const row of page.items ?? []) {
+        if (findingId && row.id !== findingId) continue;
         if (!runId || row.run_id === runId) rows.set(row.id, row);
       }
     }
     return [...rows.values()];
-  }, [result.data, runId]);
+  }, [result.data, result.error, runId, findingId]);
 
   return {
     findings,
     sort,
     setSort,
-    loading: result.isPending,
+    loading: findingId !== "" && result.isPending,
     busy: result.isFetching,
     more: result.hasNextPage,
     error: result.error,
-    refresh: result.refetch,
+    refresh: findingId === "" ? () => Promise.resolve() : result.refetch,
     loadMore: () => {
       if (!result.isFetching && result.hasNextPage) void result.fetchNextPage({ cancelRefetch: false });
     },

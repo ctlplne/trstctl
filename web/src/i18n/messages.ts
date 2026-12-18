@@ -25497,6 +25497,26 @@ export const messages = {
   "operations.run.hostAttempts": { defaultMessage: "Host attempts started", description: "Exact renewal execution evidence and live run status." },
   "operations.run.hostCompleted": { defaultMessage: "Host job completed at", description: "Exact renewal execution evidence and live run status." },
   "operations.run.noHostJob": { defaultMessage: "No host job is bound to this run.", description: "Exact renewal execution evidence and live run status." },
+  "notifications.context.reviewFinding": {
+    defaultMessage: "Review this discovery finding",
+    description: "Open the one discovery finding tied to the urgent risk notification.",
+  },
+  "discovery.findings.alertScope": {
+    defaultMessage: "Showing the finding linked to this alert.",
+    description: "Explain why one finding is shown on the route from Alerts and delivery.",
+  },
+  "discovery.findings.alertInvalid": {
+    defaultMessage: "The alert link is invalid.",
+    description: "A blank, malformed or repeated finding identifier cannot safely select an alert record.",
+  },
+  "discovery.findings.alertMissing": {
+    defaultMessage: "The linked finding is unavailable.",
+    description: "A specific discovery record is missing from the result.",
+  },
+  "discovery.findings.alertMissingHelp": {
+    defaultMessage: "Check that you are in the right tenant. Ask a discovery operator to review the finding ID above.",
+    description: "How to identify a finding the operator cannot currently load.",
+  },
   "notifications.context.reviewOwner": {
     defaultMessage: "Review or assign a certificate owner",
     description: "Open the ownership action queue for the exact certificate from an expiry notice.",
@@ -25667,6 +25687,10 @@ export const messages = {
   "notifications.channels.testReview": {
     defaultMessage: "Select an enabled channel before sending a test.",
     description: "A removed channel never automatically selects a different destination.",
+  },
+  "notifications.center.readOnly": {
+    defaultMessage: "You can review alerts and delivery history. Ask an operator with notification write access to retry delivery or change a route.",
+    description: "Explain which actions require a notification operator while preserving access to evidence.",
   },
   "notifications.channels.readOnly": {
     defaultMessage: "You can inspect these channels. Ask an operator with notification write access to change or test a destination.",

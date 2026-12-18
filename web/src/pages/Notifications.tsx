@@ -10,6 +10,7 @@ import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/components/ToastProvider";
 import { useCan } from "@/components/rbac";
+import { riskFindingID } from "@/lib/discoveryAlert";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -121,6 +122,7 @@ const policyQueryKey = ["alert-center", "routing-policies"] as const;
 export function Notifications() {
   const canWrite = useCan("notifications:write");
   const canReadOwners = useCan("owners:read");
+  const canReadFindings = useCan("discovery:read");
   const canAssignOwners = useCan("owners:write");
   const { toast } = useToast();
   const { t, formatDateTime } = useTranslation();
@@ -182,6 +184,8 @@ export function Notifications() {
     return page.map((row) => withExpiryOwner(row, page));
   }, [notificationQuery.data]);
   const detail = selectedDetail ? withExpiryOwner(detailQuery.data ?? selectedDetail, notifications) : null;
+  const findingID =
+    canReadFindings && !detailQuery.error && detailQuery.data && detailQuery.data.id === selectedDetail?.id ? riskFindingID(detailQuery.data) : undefined;
   const channels = channelQuery.data?.items ?? [];
   const policies = policyQuery.data?.items ?? [];
   const loading = notificationQuery.loading || channelQuery.loading || policyQuery.loading;
@@ -215,6 +219,7 @@ export function Notifications() {
   const unreadCount = filteredNotifications.filter(isUnread).length;
 
   async function markRead(notification: Notification) {
+    if (!canWrite) return;
     const snapshot = notificationQuery.data;
     setBusyId(notification.id);
     setError(null);
@@ -241,6 +246,7 @@ export function Notifications() {
   }
 
   async function requeue(notification: Notification) {
+    if (!canWrite) return;
     setBusyId(notification.id);
     setError(null);
     try {
@@ -259,6 +265,7 @@ export function Notifications() {
 
   async function savePolicy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canWrite) return;
     setPolicyBusy(true);
     setError(null);
     try {
@@ -355,7 +362,7 @@ export function Notifications() {
   }
 
   async function deletePolicy() {
-    if (!deletePolicyTarget || deleteConfirmation !== deletePolicyTarget.name) return;
+    if (!canWrite || !deletePolicyTarget || deleteConfirmation !== deletePolicyTarget.name) return;
     setPolicyBusy(true);
     setError(null);
     try {
@@ -453,6 +460,7 @@ export function Notifications() {
   }
 
   async function previewRoute() {
+    if (!canWrite) return;
     setPreviewBusy(true);
     setError(null);
     try {
@@ -502,7 +510,7 @@ export function Notifications() {
             <p className="text-caption text-muted-foreground">{t("notifications.pagination.scope", { count: notifications.length })}</p>
           ) : null}
           <p id="add-channel-action-help" className="max-w-3xl text-caption text-muted-foreground">
-            {actionHelp}
+            {canWrite ? actionHelp : t("notifications.center.readOnly")}
           </p>
         </div>
 
@@ -851,6 +859,11 @@ export function Notifications() {
                   openDetails(row);
                 }}
               />
+            ) : null}
+            {findingID ? (
+              <Link className="text-sm font-medium text-primary underline underline-offset-4" to={`/discovery?finding_id=${encodeURIComponent(findingID)}`}>
+                {t("notifications.context.reviewFinding")}
+              </Link>
             ) : null}
             {canReadOwners && canAssignOwners && detail.kind === "certificate.expiry" && detail.certificate_id ? (
               <Link
@@ -1401,6 +1414,7 @@ function RoutingPolicyAuthoring({
   onDeletePolicy: (policy: NotificationRoutingPolicy) => void;
 }) {
   const { t, formatDateTime } = useTranslation();
+  const canWrite = useCan("notifications:write");
   const configured = channels.filter(channelReady);
   const readyChannelIDs = new Set(configured.map((channel) => channel.id));
   const requestedChannelIDs = Array.from(
@@ -1432,178 +1446,180 @@ function RoutingPolicyAuthoring({
         </div>
       </div>
 
-      <div className="grid gap-5">
-        <form aria-label={t("notifications.design.routingFormLabel")} className="grid gap-4" onSubmit={onSavePolicy}>
-          {editingPolicy ? (
-            <p className="text-sm font-medium">{t("notifications.routing.editing", { name: editingPolicy.name, id: editingPolicy.id })}</p>
-          ) : null}
-          <div className="grid gap-3 md:grid-cols-2">
-            <TextInput
-              label={t("notifications.routing.name")}
-              value={policyForm.name}
-              onChange={(value) => onPolicyFormChange({ ...policyForm, name: value })}
-              placeholder={t("notifications.routing.namePlaceholder")}
-              required
-            />
-            <Field label={t("notifications.routing.ruleLevel")}>
-              {(control) => (
-                <Select
-                  {...control}
-                  value={policyForm.scopeKind}
-                  onChange={(event) => {
-                    const scopeKind = event.target.value as PolicyFormState["scopeKind"];
-                    onPolicyFormChange({ ...policyForm, scopeKind, scopeRef: scopeKind === "workspace" ? "certificate-lifecycle" : "" });
-                  }}
-                >
-                  <option value="global">{t("notifications.routing.levelGlobal")}</option>
-                  <option value="workspace">{t("notifications.routing.levelWorkspace")}</option>
-                  <option value="owner">{t("notifications.routing.levelOwner")}</option>
-                  <option value="asset">{t("notifications.routing.levelAsset")}</option>
-                  <option value="manual">{t("notifications.routing.levelManual")}</option>
-                </Select>
-              )}
-            </Field>
-            {policyForm.scopeKind === "workspace" ? (
-              <Field label={t("notifications.routing.workspace")}>
+      {canWrite && (
+        <div className="grid gap-5">
+          <form aria-label={t("notifications.design.routingFormLabel")} className="grid gap-4" onSubmit={onSavePolicy}>
+            {editingPolicy ? (
+              <p className="text-sm font-medium">{t("notifications.routing.editing", { name: editingPolicy.name, id: editingPolicy.id })}</p>
+            ) : null}
+            <div className="grid gap-3 md:grid-cols-2">
+              <TextInput
+                label={t("notifications.routing.name")}
+                value={policyForm.name}
+                onChange={(value) => onPolicyFormChange({ ...policyForm, name: value })}
+                placeholder={t("notifications.routing.namePlaceholder")}
+                required
+              />
+              <Field label={t("notifications.routing.ruleLevel")}>
                 {(control) => (
-                  <Select {...control} value={policyForm.scopeRef} onChange={(event) => onPolicyFormChange({ ...policyForm, scopeRef: event.target.value })}>
-                    <option value="certificate-lifecycle">{t("nav.module.certificates")}</option>
-                    <option value="machine-workload-trust">{t("nav.space.workload")}</option>
-                    <option value="secrets-access">{t("nav.module.secrets")}</option>
-                    <option value="software-trust">{t("nav.space.posture")}</option>
-                    <option value="trust-operations">{t("nav.space.platform")}</option>
+                  <Select
+                    {...control}
+                    value={policyForm.scopeKind}
+                    onChange={(event) => {
+                      const scopeKind = event.target.value as PolicyFormState["scopeKind"];
+                      onPolicyFormChange({ ...policyForm, scopeKind, scopeRef: scopeKind === "workspace" ? "certificate-lifecycle" : "" });
+                    }}
+                  >
+                    <option value="global">{t("notifications.routing.levelGlobal")}</option>
+                    <option value="workspace">{t("notifications.routing.levelWorkspace")}</option>
+                    <option value="owner">{t("notifications.routing.levelOwner")}</option>
+                    <option value="asset">{t("notifications.routing.levelAsset")}</option>
+                    <option value="manual">{t("notifications.routing.levelManual")}</option>
                   </Select>
                 )}
               </Field>
-            ) : policyForm.scopeKind === "owner" || policyForm.scopeKind === "asset" ? (
-              <TextInput
-                label={t(policyForm.scopeKind === "owner" ? "notifications.routing.ownerRoute" : "notifications.routing.assetRoute")}
-                value={policyForm.scopeRef}
-                onChange={(value) => onPolicyFormChange({ ...policyForm, scopeRef: value })}
-                required
-              />
-            ) : null}
-            <TextInput
-              label={t("notifications.routing.ownerEmail")}
-              value={policyForm.ownerEmail}
-              onChange={(value) => onPolicyFormChange({ ...policyForm, ownerEmail: value })}
-              type="email"
-            />
-            <TextInput
-              label={t("notifications.routing.ownerRef")}
-              value={policyForm.ownerRef}
-              onChange={(value) => onPolicyFormChange({ ...policyForm, ownerRef: value })}
-              placeholder={t("notifications.routing.ownerRefPlaceholder")}
-            />
-            <Field label={t("notifications.routing.digestInterval")}>
-              {(control) => (
-                <Select
-                  {...control}
-                  value={policyForm.digestInterval}
-                  onChange={(event) => onPolicyFormChange({ ...policyForm, digestInterval: event.target.value })}
-                >
-                  {digestOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {t(option.labelKey)}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <TextInput
-              label={t("notifications.routing.defaultChannels")}
-              value={policyForm.defaultChannels}
-              onChange={(value) => onPolicyFormChange({ ...policyForm, defaultChannels: value })}
-              placeholder={t("notifications.routing.channelIDsPlaceholder")}
-              describedBy="notification-routing-readiness"
-            />
-            <TextInput
-              label={t("notifications.routing.criticalChannels")}
-              value={policyForm.criticalChannels}
-              onChange={(value) => onPolicyFormChange({ ...policyForm, criticalChannels: value })}
-              placeholder={t("notifications.routing.channelIDsPlaceholder")}
-              describedBy="notification-routing-readiness"
-            />
-            <TextInput
-              label={t("notifications.routing.warningChannels")}
-              value={policyForm.warningChannels}
-              onChange={(value) => onPolicyFormChange({ ...policyForm, warningChannels: value })}
-              placeholder={t("notifications.routing.channelIDsPlaceholder")}
-              describedBy="notification-routing-readiness"
-            />
-            <TextInput
-              label={t("notifications.routing.lowChannels")}
-              value={policyForm.lowChannels}
-              onChange={(value) => onPolicyFormChange({ ...policyForm, lowChannels: value })}
-              placeholder={t("notifications.routing.channelIDsPlaceholder")}
-              describedBy="notification-routing-readiness"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {configured.map((channel) => (
-              <StatusBadge key={channel.id} value={channel.id} label={`${channel.label} — ${channel.id}`} tone="success" />
-            ))}
-          </div>
-          <p id="notification-routing-readiness" className="text-sm text-muted-foreground" role="status">
-            {routingReadiness}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="submit"
-              className="w-fit"
-              aria-describedby="notification-routing-readiness"
-              disabled={policyBusy || !policyReady || !routePreview?.ready}
-            >
-              <Save className="h-4 w-4" aria-hidden="true" />
-              {policyBusy ? t("notifications.routing.saving") : t("notifications.routing.save")}
-            </Button>
-            <Button type="button" variant="outline" disabled={previewBusy || !draftReviewable} onClick={onPreviewRoute}>
-              {previewBusy ? t("notifications.routing.previewing") : t("notifications.routing.preview")}
-            </Button>
-            {editingPolicy ? (
-              <Button type="button" variant="outline" onClick={onCancelEdit}>
-                {t("notifications.design.cancel")}
-              </Button>
-            ) : null}
-          </div>
-          {routePreview ? (
-            <div className="grid gap-4 rounded-control border border-border bg-muted/20 p-4" role="status">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium">{t("notifications.routing.reviewNoChanges")}</p>
-                  <p className="mt-1 text-sm text-muted-foreground">{t("notifications.routing.reviewBoundary")}</p>
-                </div>
-                <StatusBadge
-                  value={routePreview.ready ? "ready" : "blocked"}
-                  label={t(routePreview.ready ? "notifications.routing.reviewReady" : "notifications.routing.reviewBlocked")}
-                  tone={routePreview.ready ? "success" : "critical"}
+              {policyForm.scopeKind === "workspace" ? (
+                <Field label={t("notifications.routing.workspace")}>
+                  {(control) => (
+                    <Select {...control} value={policyForm.scopeRef} onChange={(event) => onPolicyFormChange({ ...policyForm, scopeRef: event.target.value })}>
+                      <option value="certificate-lifecycle">{t("nav.module.certificates")}</option>
+                      <option value="machine-workload-trust">{t("nav.space.workload")}</option>
+                      <option value="secrets-access">{t("nav.module.secrets")}</option>
+                      <option value="software-trust">{t("nav.space.posture")}</option>
+                      <option value="trust-operations">{t("nav.space.platform")}</option>
+                    </Select>
+                  )}
+                </Field>
+              ) : policyForm.scopeKind === "owner" || policyForm.scopeKind === "asset" ? (
+                <TextInput
+                  label={t(policyForm.scopeKind === "owner" ? "notifications.routing.ownerRoute" : "notifications.routing.assetRoute")}
+                  value={policyForm.scopeRef}
+                  onChange={(value) => onPolicyFormChange({ ...policyForm, scopeRef: value })}
+                  required
                 />
-              </div>
-              <dl className="grid gap-3 text-sm md:grid-cols-2">
-                <div>
-                  <dt className="text-muted-foreground">{t("notifications.routing.fingerprint")}</dt>
-                  <dd className="break-all font-mono text-xs">{routePreview.request_fingerprint}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t("notifications.routing.channelsLabel")}</dt>
-                  <dd>{requestedChannelIDs.join(", ")}</dd>
-                </div>
-              </dl>
-              {routePreview.blockers.length > 0 ? (
-                <ErrorState title={t("notifications.routing.reviewBlocked")}>{routePreview.blockers.join(" ")}</ErrorState>
               ) : null}
-              <div className="grid gap-4 md:grid-cols-3">
-                <ReviewList title={t("notifications.routing.executeWrites")} items={routePreview.execute_writes} />
-                <ReviewList title={t("notifications.routing.recoverySteps")} items={routePreview.recovery_steps} />
-                <ReviewList title={t("notifications.routing.verificationSteps")} items={routePreview.verification_steps} />
-              </div>
-              <p className="text-xs text-muted-foreground">{routePreview.secret_data_handling}</p>
+              <TextInput
+                label={t("notifications.routing.ownerEmail")}
+                value={policyForm.ownerEmail}
+                onChange={(value) => onPolicyFormChange({ ...policyForm, ownerEmail: value })}
+                type="email"
+              />
+              <TextInput
+                label={t("notifications.routing.ownerRef")}
+                value={policyForm.ownerRef}
+                onChange={(value) => onPolicyFormChange({ ...policyForm, ownerRef: value })}
+                placeholder={t("notifications.routing.ownerRefPlaceholder")}
+              />
+              <Field label={t("notifications.routing.digestInterval")}>
+                {(control) => (
+                  <Select
+                    {...control}
+                    value={policyForm.digestInterval}
+                    onChange={(event) => onPolicyFormChange({ ...policyForm, digestInterval: event.target.value })}
+                  >
+                    {digestOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {t(option.labelKey)}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
             </div>
-          ) : null}
-        </form>
-      </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <TextInput
+                label={t("notifications.routing.defaultChannels")}
+                value={policyForm.defaultChannels}
+                onChange={(value) => onPolicyFormChange({ ...policyForm, defaultChannels: value })}
+                placeholder={t("notifications.routing.channelIDsPlaceholder")}
+                describedBy="notification-routing-readiness"
+              />
+              <TextInput
+                label={t("notifications.routing.criticalChannels")}
+                value={policyForm.criticalChannels}
+                onChange={(value) => onPolicyFormChange({ ...policyForm, criticalChannels: value })}
+                placeholder={t("notifications.routing.channelIDsPlaceholder")}
+                describedBy="notification-routing-readiness"
+              />
+              <TextInput
+                label={t("notifications.routing.warningChannels")}
+                value={policyForm.warningChannels}
+                onChange={(value) => onPolicyFormChange({ ...policyForm, warningChannels: value })}
+                placeholder={t("notifications.routing.channelIDsPlaceholder")}
+                describedBy="notification-routing-readiness"
+              />
+              <TextInput
+                label={t("notifications.routing.lowChannels")}
+                value={policyForm.lowChannels}
+                onChange={(value) => onPolicyFormChange({ ...policyForm, lowChannels: value })}
+                placeholder={t("notifications.routing.channelIDsPlaceholder")}
+                describedBy="notification-routing-readiness"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {configured.map((channel) => (
+                <StatusBadge key={channel.id} value={channel.id} label={`${channel.label} — ${channel.id}`} tone="success" />
+              ))}
+            </div>
+            <p id="notification-routing-readiness" className="text-sm text-muted-foreground" role="status">
+              {routingReadiness}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="submit"
+                className="w-fit"
+                aria-describedby="notification-routing-readiness"
+                disabled={policyBusy || !policyReady || !routePreview?.ready}
+              >
+                <Save className="h-4 w-4" aria-hidden="true" />
+                {policyBusy ? t("notifications.routing.saving") : t("notifications.routing.save")}
+              </Button>
+              <Button type="button" variant="outline" disabled={previewBusy || !draftReviewable} onClick={onPreviewRoute}>
+                {previewBusy ? t("notifications.routing.previewing") : t("notifications.routing.preview")}
+              </Button>
+              {editingPolicy ? (
+                <Button type="button" variant="outline" onClick={onCancelEdit}>
+                  {t("notifications.design.cancel")}
+                </Button>
+              ) : null}
+            </div>
+            {routePreview ? (
+              <div className="grid gap-4 rounded-control border border-border bg-muted/20 p-4" role="status">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium">{t("notifications.routing.reviewNoChanges")}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{t("notifications.routing.reviewBoundary")}</p>
+                  </div>
+                  <StatusBadge
+                    value={routePreview.ready ? "ready" : "blocked"}
+                    label={t(routePreview.ready ? "notifications.routing.reviewReady" : "notifications.routing.reviewBlocked")}
+                    tone={routePreview.ready ? "success" : "critical"}
+                  />
+                </div>
+                <dl className="grid gap-3 text-sm md:grid-cols-2">
+                  <div>
+                    <dt className="text-muted-foreground">{t("notifications.routing.fingerprint")}</dt>
+                    <dd className="break-all font-mono text-xs">{routePreview.request_fingerprint}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">{t("notifications.routing.channelsLabel")}</dt>
+                    <dd>{requestedChannelIDs.join(", ")}</dd>
+                  </div>
+                </dl>
+                {routePreview.blockers.length > 0 ? (
+                  <ErrorState title={t("notifications.routing.reviewBlocked")}>{routePreview.blockers.join(" ")}</ErrorState>
+                ) : null}
+                <div className="grid gap-4 md:grid-cols-3">
+                  <ReviewList title={t("notifications.routing.executeWrites")} items={routePreview.execute_writes} />
+                  <ReviewList title={t("notifications.routing.recoverySteps")} items={routePreview.recovery_steps} />
+                  <ReviewList title={t("notifications.routing.verificationSteps")} items={routePreview.verification_steps} />
+                </div>
+                <p className="text-xs text-muted-foreground">{routePreview.secret_data_handling}</p>
+              </div>
+            ) : null}
+          </form>
+        </div>
+      )}
 
       <div className="grid gap-2">
         {policies.length === 0 ? (
@@ -1632,26 +1648,28 @@ function RoutingPolicyAuthoring({
                   {t("notifications.routing.nextDigest")}: {formatDateTime(policy.digest_preview.next_run_at)}
                 </span>
               </div>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t("notifications.design.editNamed", { name: policy.name })}
-                  onClick={() => onEditPolicy(policy)}
-                >
-                  {t("notifications.design.edit")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t("notifications.design.deleteNamed", { name: policy.name })}
-                  onClick={() => onDeletePolicy(policy)}
-                >
-                  {t("notifications.design.delete")}
-                </Button>
-              </div>
+              {canWrite && (
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={t("notifications.design.editNamed", { name: policy.name })}
+                    onClick={() => onEditPolicy(policy)}
+                  >
+                    {t("notifications.design.edit")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={t("notifications.design.deleteNamed", { name: policy.name })}
+                    onClick={() => onDeletePolicy(policy)}
+                  >
+                    {t("notifications.design.delete")}
+                  </Button>
+                </div>
+              )}
             </div>
           ))
         )}
@@ -1723,6 +1741,7 @@ function NotificationsTable({
   onDetails: (notification: Notification) => void;
 }) {
   const { t, formatDateTime } = useTranslation();
+  const canWrite = useCan("notifications:write");
   const columns: DataGridColumn<Notification>[] = [
     {
       id: "notification",
@@ -1787,7 +1806,7 @@ function NotificationsTable({
           >
             <span>{t("parity.details_dc3dec")}</span>
           </Button>
-          {isUnread(notification) && (
+          {canWrite && isUnread(notification) && (
             <Button
               type="button"
               size="sm"
@@ -1799,7 +1818,7 @@ function NotificationsTable({
               <span>{t("notifications.action.markRead")}</span>
             </Button>
           )}
-          {notification.status === "dead" && notification.last_error !== "notification_test_destination_changed" && (
+          {canWrite && notification.status === "dead" && notification.last_error !== "notification_test_destination_changed" && (
             <Button
               type="button"
               size="sm"

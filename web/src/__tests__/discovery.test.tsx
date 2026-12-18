@@ -1033,6 +1033,64 @@ describe("discovery control-plane surface", () => {
     expect(await form.findByText("2 of 2 findings claimed")).toBeInTheDocument();
   });
 
+  it("opens only the finding named by an alert even if the server returns another record for the same path", async () => {
+    const { managed, foreign } = await seedHostKeys();
+    const id = "ae343794-bbf2-566a-a7bb-053cccf85c98";
+    apiMock.discoveryFindings.mockResolvedValue({ items: [managed, { ...foreign, id, ref: managed.ref, risk_score: 85 }], next_cursor: "irrelevant" });
+    const user = userEvent.setup();
+    renderDiscovery(["/discovery?finding_id=" + id]);
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(apiMock.discoveryFindings).toHaveBeenCalledWith({ limit: 50, id });
+    expect(within(row).getByText("Unmanaged")).toBeVisible();
+    expect(within(row).getByText("85")).toBeVisible();
+    expect(screen.getByText("Showing the finding linked to this alert.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load more findings" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all findings" }));
+    await waitFor(() => expect(screen.getAllByText("/etc/demo/key.pem")).toHaveLength(2));
+    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50 });
+  });
+
+  it("takes an alert finding out of view if refreshing loses access and recovers after a successful read", async () => {
+    const { foreign } = await seedHostKeys();
+    const id = "ae343794-bbf2-566a-a7bb-053cccf85c98";
+    apiMock.discoveryFindings.mockResolvedValue({ items: [{ ...foreign, id }] });
+    const user = userEvent.setup();
+    renderDiscovery(["/discovery?finding_id=" + id]);
+    expect(await screen.findByText("/etc/other/key.pem")).toBeVisible();
+    apiMock.discoveryFindings.mockRejectedValueOnce(new ApiError(403, JSON.stringify({ detail: "missing discovery:read" })));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("/etc/other/key.pem")).not.toBeInTheDocument());
+    expect(screen.queryByText("Showing the finding linked to this alert.")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("/etc/other/key.pem")).toBeVisible();
+    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, id });
+  });
+
+  it("does not widen a missing alert finding to unrelated matches", async () => {
+    await seedHostKeys();
+    renderDiscovery(["/discovery?finding_id=ae343794-bbf2-566a-a7bb-053cccf85c98"]);
+    expect(await screen.findByText("The linked finding is unavailable.")).toBeVisible();
+    expect(screen.queryByText("Showing the finding linked to this alert.")).not.toBeInTheDocument();
+    expect(screen.queryByText("/etc/demo/key.pem")).not.toBeInTheDocument();
+    expect(screen.queryByText("No discovery findings")).not.toBeInTheDocument();
+  });
+
+  it.each(["", "bad", "ae343794-bbf2-566a-a7bb-053cccf85c98&finding_id=ae343794-bbf2-566a-a7bb-053cccf85c97"])(
+    "does not fetch the whole inventory for a malformed or ambiguous link %s",
+    async (value) => {
+      await seedHostKeys();
+      const user = userEvent.setup();
+      renderDiscovery(["/discovery?finding_id=" + value]);
+      expect(await screen.findByText("The alert link is invalid.")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(apiMock.discoveryFindings).not.toHaveBeenCalled();
+      expect(screen.queryByText("/etc/demo/key.pem")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Show all findings" }));
+      expect(await screen.findByText("/etc/demo/key.pem")).toBeVisible();
+    },
+  );
+
   async function seedHostKeys() {
     const sample = (await apiMock.discoveryFindings()).items[0];
     const managed = {

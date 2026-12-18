@@ -67,6 +67,80 @@ function renderNotifications(initialTimeZone?: string) {
 }
 
 describe("Global Alert Center", () => {
+  it.each(["attention", "failures", "history", "routing", "response"])("preserves evidence without offering writes to a reader in %s", async (view) => {
+    const base = { tenant_id: "t1", created_at: "2026-12-18T00:00:00Z", severity: "critical" };
+    const failed = {
+      ...base,
+      id: "377",
+      kind: "risk.urgent",
+      destination: "notification.risk",
+      subject: "Key discovered",
+      status: "dead",
+      attempts: 10,
+      last_error: "notification_receiver_not_configured",
+    };
+    const sent = {
+      ...base,
+      id: "378",
+      kind: "certificate.expiry",
+      destination: "notification.expiry_owner",
+      subject: "Renewal requested",
+      status: "sent",
+      attempts: 1,
+      delivered_at: "2026-12-18T00:01:00Z",
+      response: { due_at: "2099-01-01T00:00:00Z", assigned_to_you: true, state: "waiting", responder: "Alex" },
+    };
+    apiMock.notifications.mockResolvedValue({ items: [failed, sent] });
+    apiMock.notification.mockResolvedValue({ ...sent, deliveries: [] });
+    apiMock.notificationRoutingPolicies.mockResolvedValue({
+      items: [
+        {
+          id: "rule1",
+          name: "First responder",
+          scope_kind: "global",
+          default_channels: ["email"],
+          channels_by_severity: {},
+          digest_preview: { next_run_at: "2026-12-19T00:00:00Z" },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(
+      <AppQueryProvider>
+        <MemoryRouter>
+          <ToastProvider>
+            <RbacProvider permissions={["notifications:read"]}>
+              <Notifications />
+            </RbacProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </AppQueryProvider>,
+    );
+    await screen.findByText("Key discovered");
+    if (view === "attention") {
+      expect(screen.queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
+      expect(screen.getByText(/Ask an operator with notification write access to retry/i)).toBeVisible();
+      return;
+    }
+    if (view === "routing") {
+      await user.click(screen.getByRole("tab", { name: "Routing policies" }));
+      expect(screen.getAllByText("First responder")[0]).toBeVisible();
+      expect(screen.queryByRole("form", { name: "Create routing rule" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^(Edit|Delete) First responder/ })).not.toBeInTheDocument();
+      return;
+    }
+    await user.click(screen.getByRole("tab", { name: view === "failures" ? /Delivery failures/ : "History" }));
+    if (view === "response") {
+      await user.click(screen.getByRole("button", { name: "View details for notification 378" }));
+      const evidence = within(await screen.findByRole("dialog", { name: "Notification 378" }));
+      expect(await evidence.findByText("Waiting for Alex")).toBeVisible();
+      expect(evidence.queryAllByRole("button", { name: /Accept responsibility|Hand off/ })).toHaveLength(0);
+      return;
+    }
+    expect(screen.getByRole("button", { name: "View details for notification 377" })).toBeVisible();
+    expect(screen.queryAllByRole("button", { name: /Requeue notification|Mark notification/ })).toHaveLength(0);
+  });
+
   it("keeps channel settings and test sends unavailable to a reader", async () => {
     apiMock.notificationChannels.mockResolvedValue({ items: [{ ...catalog[1], configured: true, enabled: true, source: "tenant" }] });
     const user = userEvent.setup();
@@ -427,6 +501,57 @@ describe("Global Alert Center", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
+  });
+
+  it("only links a matching urgent discovery receipt for a discovery reader", async () => {
+    const id = "ae343794-bbf2-566a-a7bb-053cccf85c98";
+    const key = "urgent-risk:" + id;
+    const alert = {
+      id: "10619",
+      tenant_id: "t1",
+      destination: "notification.risk",
+      kind: "risk.urgent",
+      operation_id: key,
+      idempotency_key: key,
+      subject: "same/key.pem",
+      detail: "discovery.finding:02222222-1111-4000-8000-000000000aaa",
+      status: "dead",
+      severity: "critical",
+      attempts: 10,
+      created_at: "2026-12-18T01:20:00Z",
+    };
+    const user = userEvent.setup();
+    for (const [allowed, patch, link] of [
+      [true, {}, true],
+      [false, {}, false],
+      [true, { operation_id: "urgent-risk:../admin", idempotency_key: "urgent-risk:../admin" }, false],
+      [true, { operation_id: key + "a" }, false],
+      [true, { idempotency_key: key + "a" }, false],
+      [true, { kind: "certificate.expiry" }, false],
+      [true, { destination: "notification.expiry" }, false],
+    ] as const) {
+      const row = { ...alert, ...patch };
+      apiMock.notifications.mockResolvedValue({ items: [{ ...row, detail: "List preview" }] });
+      apiMock.notification.mockResolvedValue({ ...row, deliveries: [] });
+      const view = render(
+        <AppQueryProvider>
+          <MemoryRouter>
+            <ToastProvider>
+              <RbacProvider permissions={allowed ? ["notifications:read", "discovery:read"] : ["notifications:read"]}>
+                <Notifications />
+              </RbacProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        </AppQueryProvider>,
+      );
+      await user.click(await screen.findByRole("button", { name: "Review details" }));
+      const evidence = within(await screen.findByRole("dialog", { name: "Notification 10619" }));
+      await evidence.findByText(alert.detail);
+      const finder = { name: "Review this discovery finding" };
+      if (link) expect(await evidence.findByRole("link", finder)).toHaveAttribute("href", "/discovery?finding_id=" + id);
+      else expect(evidence.queryByRole("link", finder)).not.toBeInTheDocument();
+      view.unmount();
+    }
   });
 
   it("links the team warning to only that certificate when the operator can assign an owner", async () => {
