@@ -210,10 +210,50 @@ describe("ownership operations cockpit", () => {
 
     const gaps = within(cockpit).getByRole("table", { name: "Ownership action queue" });
     expect(within(gaps).getByRole("row", { name: /unowned deploy token/i })).toHaveTextContent("No effective owner");
+    expect(within(gaps).getByText("No effective owner")).toHaveClass("text-risk-critical");
     expect(within(gaps).getByRole("row", { name: /payments worker/i })).toHaveTextContent("No owner is assigned");
 
     expect(screen.getByText("Sources, disagreements, and review history").closest("details")).not.toHaveAttribute("open");
     expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("distinguishes a current certificate assignment from gaps and checks only that person's response access", async () => {
+    const original = await apiMock.ownershipAttribution();
+    const people = await apiMock.owners();
+    const person = { ...people[0], id: "person", kind: "user", name: "Isha Example", email: "isha@example.test" };
+    apiMock.owners.mockResolvedValue([...people, person]);
+    apiMock.ownershipAttribution.mockResolvedValue({
+      ...original,
+      items: [{ ...original.items[1], owner: person }, ...original.items.filter((item: { id: string }) => item.id !== "certificate/cert-api")],
+    });
+    apiMock.owner.mockResolvedValue({
+      ...person,
+      expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true },
+      expiry_response_access: { primary: "granted", next_backup: "missing" },
+    });
+    renderOwners("/owners?certificate=cert-api");
+    const queue = within(await screen.findByRole("table", { name: "Ownership action queue" }));
+    expect(queue.getByRole("columnheader", { name: "Ownership status" })).toBeVisible();
+    const assigned = queue.getByText("Currently owned by Isha Example");
+    expect(assigned.closest("td")).not.toHaveClass("text-risk-critical");
+    expect(queue.getByText("person", { exact: true })).toBeVisible();
+    expect(await queue.findByText("Primary has alert response permissions.")).toBeVisible();
+    expect(queue.getByText("Next backup lacks alert response permissions.")).toBeVisible();
+    expect(queue.getByRole("link", { name: "Review alert contacts (opens in new tab)" })).toHaveAttribute("href", "/owners?owner=person");
+    expect(apiMock.owner).toHaveBeenCalledTimes(1);
+    expect(apiMock.owner).toHaveBeenCalledWith("person");
+    expect(apiMock.assignOwnership).not.toHaveBeenCalled();
+  });
+  it("lets a reader identify the current contact without inspecting response permissions", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["owners:read", "nhi:read", "notifications:read"], subject: "reader", tenant_id: "tenant-1" });
+    renderOwners("/owners?certificate=cert-api");
+    const queue = within(await screen.findByRole("table", { name: "Ownership action queue" }));
+    expect(queue.getByText("Currently owned by Platform Trust")).toBeVisible();
+    expect(queue.getByText(/Only a person can be the primary recipient/)).toBeVisible();
+    expect(queue.getByText(/Checking recipients requires permission/)).toBeVisible();
+    expect(queue.getByText("owner-platform", { exact: true })).toBeVisible();
+    expect(apiMock.owner).not.toHaveBeenCalled();
+    expect(queue.queryByRole("button", { name: "Change owner" })).not.toBeInTheDocument();
   });
 
   it("focuses on the exact certificate from an expiry warning even when a namesake sorts first", async () => {
@@ -460,6 +500,8 @@ describe("ownership operations cockpit", () => {
     const queue = cockpit.getByRole("table", { name: "Ownership action queue" });
     const identitySelection = within(queue).getByRole("checkbox", { name: "Select api.prod.example" });
     expect(identitySelection.closest("tr")).toHaveTextContent("Currently owned by Platform Trust");
+    expect(within(queue).getAllByText("No individual is assigned to this certificate.")).toHaveLength(2);
+    expect(apiMock.owner).not.toHaveBeenCalled();
     expect(within(queue).queryByText("prod-relay-1")).not.toBeInTheDocument();
     await user.click(identitySelection);
     await user.click(cockpit.getByRole("button", { name: "Change owner for selected asset" }));

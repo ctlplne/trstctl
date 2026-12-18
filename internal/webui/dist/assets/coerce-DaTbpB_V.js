@@ -1,0 +1,1 @@
+import{g as s,n as r}from"./schemas-gYTG-81Y.js";function t(t){return s(r,t)}export{t};

@@ -1,4 +1,5 @@
 import { OwnershipAssignmentDialog } from "./OwnershipAssignmentDialog";
+import { OwnerExpiryCheck } from "./OwnerExpiryCheck";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { type Owner, type OwnershipAttribution, type OwnershipAttributionItem, type UnownedQueue } from "@/lib/api";
@@ -348,7 +349,11 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                   {visibleQueueItems.map((item) => {
                     const identityID = item.id.startsWith("identity/") ? item.id.slice("identity/".length) : "";
                     const readiness = readinessByIdentityID.get(identityID);
-                    const reason = item.owner ? t("owners.cockpit.reason.currentOwner", { owner: item.owner.name }) : t(readinessLabelKey(readiness?.reason));
+                    // Show the assignment separately from any warning. Check a single
+                    // focused certificate rather than reading the directory for every row.
+                    const focusedOwner =
+                      targeted && item.owner ? props.owners.find((owner) => owner.id === item.owner?.id && owner.tenant_id === item.tenant_id) : undefined;
+                    const gap = !item.owner || item.attribution_status === "orphaned" || readiness?.reason;
                     return (
                       <tr key={item.id}>
                         {props.canWrite && (
@@ -378,7 +383,19 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                           )}
                         </th>
                         <td className="px-3 py-3">{item.kind}</td>
-                        <td className="px-3 py-3 text-risk-critical">{reason}</td>
+                        <td className="px-3 py-3">
+                          {item.owner && <span>{t("owners.cockpit.reason.currentOwner", { owner: item.owner.name })}</span>}
+                          {targeted && item.owner && (
+                            <span className="block text-caption text-muted-foreground wrap-break-word">
+                              {t("source.owner.id.1611f5e055")} <code>{item.owner.id}</code>
+                            </span>
+                          )}
+                          {gap && <span className="block text-risk-critical">{t(readinessLabelKey(readiness?.reason))}</span>}
+                          {!gap && !focusedOwner && item.kind === "certificate" && item.owner?.kind !== "user" && (
+                            <span className="block text-risk-critical">{t("owners.cockpit.reason.noPerson")}</span>
+                          )}
+                          {focusedOwner && <OwnerExpiryCheck owner={focusedOwner} showLink />}
+                        </td>
                         {props.canWrite && (
                           <td className="px-4 py-3">
                             <Button type="button" size="sm" variant="outline" onClick={() => openAssignment([item])}>

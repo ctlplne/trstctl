@@ -25843,7 +25843,11 @@ export const messages = {
   "owners.cockpit.queue.ownerFilter.all": { defaultMessage: "Any current owner", description: "Ownership queue filter for every owner state." },
   "owners.cockpit.queue.ownerFilter.unowned": { defaultMessage: "No effective owner", description: "Ownership queue filter for unowned assets." },
   "owners.cockpit.queue.select": { defaultMessage: "Select", description: "Ownership queue selection column." },
-  "owners.cockpit.queue.reason": { defaultMessage: "Why it needs work", description: "Ownership queue reason column." },
+  "owners.cockpit.queue.reason": { defaultMessage: "Ownership status", description: "Shows the recorded assignment and any ownership gaps." },
+  "owners.cockpit.reason.noPerson": {
+    defaultMessage: "No individual is assigned to this certificate.",
+    description: "Distinguish a team assignment from a named certificate owner.",
+  },
   "owners.cockpit.queue.action": { defaultMessage: "Next action", description: "Ownership queue action column." },
   "owners.cockpit.queue.selectAsset": { defaultMessage: "Select {name}", description: "Accessible label for one ownership queue checkbox." },
   "owners.cockpit.reason.noEffectiveOwner": { defaultMessage: "No effective owner", description: "Asset has no resolved accountability." },

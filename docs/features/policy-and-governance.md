@@ -558,6 +558,14 @@ read and write access can receive their own pending request. A missed deadline,
 ownership transfer or recorded decision removes the old request from that
 position. It remains in the delivery history.
 
+In **Ownership**, **Ownership status** shows the current assignment separately
+from any warning. A team can be assigned while a certificate still needs
+a named person. Open a certificate from an expiry warning to see its
+current owner ID. With permission to edit owners and read notifications,
+you can check that person's alert route. The extra permission check for
+the primary and backup also requires `access:read`. Opening the full
+queue does not trigger a contact check for every asset.
+
 In **Alerts and delivery**, an expiry warning shows the ownership recorded
 when the warning was created. After a handoff, check who is responsible
 today before contacting anyone. With `owners:read` and `nhi:read`, a reader
