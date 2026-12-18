@@ -11,6 +11,39 @@ import (
 
 const externalCATestTenantID = "d0d00000-0000-4000-8000-000000000101"
 
+func TestVaultRecoveryTarget(t *testing.T) {
+	good := ExternalCAConfig{ID: "upstream", Type: "vaultpki", Name: "Vault PKI", TenantID: externalCATestTenantID, Endpoint: "https://vault.example:8200", BearerTokenRef: upstreamDVFixtureSecretRef, Mount: "org/pki", Role: "orders-1", VaultRecovery: &VaultRecoveryConfig{Directory: t.TempDir(), Device: "file", AccessorHMAC: "hmac-sha256:" + strings.Repeat("a", 64)}}
+	if err := ValidateExternalCAs([]ExternalCAConfig{good}); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*ExternalCAConfig){
+		"query":         func(c *ExternalCAConfig) { c.Endpoint += "?redirect" },
+		"fragment":      func(c *ExternalCAConfig) { c.Endpoint += "#x" },
+		"prefix":        func(c *ExternalCAConfig) { c.Endpoint += "/other" },
+		"plaintext":     func(c *ExternalCAConfig) { c.Endpoint = "http://vault.example"; c.Network.AllowInsecureHTTP = true },
+		"userinfo":      func(c *ExternalCAConfig) { c.Endpoint = "https://caller@vault.example" },
+		"traversal":     func(c *ExternalCAConfig) { c.Mount = "org/../sys" },
+		"reserved":      func(c *ExternalCAConfig) { c.Mount = "sys/audit-hash" },
+		"empty segment": func(c *ExternalCAConfig) { c.Mount = "org//pki" },
+		"encoded":       func(c *ExternalCAConfig) { c.Role = "web%2Fother" },
+		"role":          func(c *ExternalCAConfig) { c.Role = "../other" },
+		"audit":         func(c *ExternalCAConfig) { c.VaultRecovery.Device = "../file" },
+		"directory":     func(c *ExternalCAConfig) { c.VaultRecovery.Directory = "relative" },
+		"other CA":      func(c *ExternalCAConfig) { c.Type = "smallstep" },
+		"unpinned":      func(c *ExternalCAConfig) { c.VaultRecovery.AccessorHMAC = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := good
+			policy := *good.VaultRecovery
+			c.VaultRecovery = &policy
+			change(&c)
+			if errs := validateExternalCAFieldScope("test", c); len(errs) == 0 {
+				t.Fatal("accepted an unsafe recovery target")
+			}
+		})
+	}
+}
+
 func TestExternalCAConfigRequiresTenantBinding(t *testing.T) {
 	for _, tenantID := range []string{"", "not-a-uuid", "00000000-0000-0000-0000-000000000000"} {
 		err := ValidateExternalCAs([]ExternalCAConfig{{

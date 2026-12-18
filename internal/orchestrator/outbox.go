@@ -30,14 +30,17 @@ import (
 // dispatcher hands it to a Handler; the IdempotencyKey lets the receiver collapse
 // at-least-once redeliveries to a single effect (the AN-5 ↔ AN-6 bridge).
 type Message struct {
-	ID             int64
-	QueuedAt       time.Time
-	TenantID       string
-	Destination    string
-	IdempotencyKey string
-	Payload        []byte
-	Attempts       int
-	EffectLane     string
+	// VaultRecoverySHA256 binds the original child payload to an issuer-admin
+	// evidence snapshot. This delivery can only read back an existing result.
+	VaultRecoverySHA256 string
+	ID                  int64
+	QueuedAt            time.Time
+	TenantID            string
+	Destination         string
+	IdempotencyKey      string
+	Payload             []byte
+	Attempts            int
+	EffectLane          string
 	// RequiredAgentRole is copied from the durable row into the delivery
 	// attempt. Reservation cannot constrain a control-plane handler unless that
 	// handler can see which executor owns the row.
@@ -1237,11 +1240,11 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		 WHERE o.id = candidate.id
 		 RETURNING o.id, o.tenant_id::text, o.destination, o.payload, o.idempotency_key, o.attempts,
 		           COALESCE(NULLIF(o.effect_lane, ''), o.destination),
-		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at`,
+		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,'')`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
 		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.VaultSigningClasses(), o.agentOnlyDestinations).
-		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt)
+		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt, &claim.msg.VaultRecoverySHA256)
 	if errors.Is(err, pgx.ErrNoRows) {
 		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 		return claimedOutboxEntry{}, false, tx.Commit(ctx)

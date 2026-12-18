@@ -42577,6 +42577,22 @@ export const messages = {
     defaultMessage: "Approved certificate request",
     description: "The decision is already recorded. The certificate may still be unsigned.",
   },
+  "request.vault.checkRecovery": {
+    defaultMessage: "Check recovery evidence for {subject}",
+    description: "Check the original Vault request without submitting work.",
+  },
+  "request.vault.recoveryUnavailable": {
+    defaultMessage: "Could not confirm recovery evidence for this request. Refresh the signing status before trying again.",
+    description: "The lookup failed or returned a different operation.",
+  },
+  "request.vault.recoveryRequested": {
+    defaultMessage: "Recovery requested for {subject}. Check signing status to confirm whether the original certificate was recovered.",
+    description: "The worker accepted a single attempt. Issuance is still pending.",
+  },
+  "request.vault.recoveryRefresh": {
+    defaultMessage: "The request has moved on. Check signing status to see the latest result.",
+    description: "The original recovery form no longer applies.",
+  },
   "request.vault.auditLabel": {
     defaultMessage: "Vault audit reference",
     description: "Names the opaque value copied to find a signing operation in Vault.",

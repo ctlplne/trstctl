@@ -44,6 +44,8 @@ import * as certificateBytes from "./certificateBytesApi";
 import { downloadAuditExport as downloadAuditExportImpl, downloadSameOriginFile } from "./auditExport";
 import { auditQueryParams, auditReadSignal } from "./auditQuery";
 import type {
+  FirstIssuanceRetry,
+  FirstIssuanceRetryRequest,
   CapabilityView,
   CryptoReadiness,
   CryptoReadinessExport,
@@ -2478,6 +2480,12 @@ export interface Api {
   issuanceRequests(): Promise<IssuanceRequestList>;
   issuanceRequest(id: string): Promise<IssuanceRequest>;
   identityIssuanceResult(id: string, requestKey: string): Promise<IdentityIssuanceResult>;
+  retryFirstIssuance(
+    id: string,
+    input: FirstIssuanceRetryRequest,
+    key: string,
+    reviewedBy: { tenant_id: string; subject: string },
+  ): Promise<FirstIssuanceRetry>;
   issuanceRequestIssuers(): Promise<IssuanceRequestIssuerList>;
   /** I3/AUD-78: open a request without pretending it is already an identity. */
   createIssuanceRequest(input: IssuanceRequestInput): Promise<IssuanceRequest>;
@@ -3508,6 +3516,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   runCMDBScheduleNow: (idempotencyKey) => mutate<CMDBReconcileRunNow>("POST", "/api/v1/owners/cmdb-schedule/run", undefined, idempotencyKey),
   issuanceRequests: () => req<IssuanceRequestList>("/api/v1/issuance-requests"),
   issuanceRequest: (id) => req<IssuanceRequest>(`/api/v1/issuance-requests/${encodeURIComponent(id)}`),
+  retryFirstIssuance: (id, input, key, reviewedBy) =>
+    mutate<FirstIssuanceRetry>("POST", `/api/v1/identities/${encodeURIComponent(id)}/issuance-retry`, input, key, reviewedBy),
   identityIssuanceResult: (id, requestKey) =>
     req<IdentityIssuanceResult>(`/api/v1/identities/${encodeURIComponent(id)}/issuance-result?request_key=${encodeURIComponent(requestKey)}`),
   issuanceRequestIssuers: () => req<IssuanceRequestIssuerList>("/api/v1/issuance-requests/issuers"),

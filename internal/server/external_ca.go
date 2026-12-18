@@ -45,10 +45,11 @@ type ExternalCA struct {
 	TenantID string
 	// Endpoint is non-secret operator routing metadata used to bind refusal
 	// diagnostics to the exact D2 prove-fixed target.
-	Endpoint string
-	CA       ca.CA
-	Factory  ExternalCAFactory
-	ARIFetch ExternalARIFetch
+	Endpoint      string
+	CA            ca.CA
+	Factory       ExternalCAFactory
+	vaultRecovery *vaultRecovery
+	ARIFetch      ExternalARIFetch
 	// ARIIssuerKeyIDs are the normalized Subject Key Identifiers of this
 	// authority's issuing intermediates (A51): a discovered leaf whose
 	// Authority Key Identifier is one of them is polled for ARI here.
@@ -151,11 +152,12 @@ type externalCARegistry struct {
 }
 
 type externalCAEntry struct {
-	meta         api.ExternalCA
-	tenantID     string
-	svc          *ca.IssuanceService
-	revocationCA ca.CA
-	ariFetch     ExternalARIFetch
+	meta          api.ExternalCA
+	tenantID      string
+	svc           *ca.IssuanceService
+	revocationCA  ca.CA
+	vaultRecovery *vaultRecovery
+	ariFetch      ExternalARIFetch
 	// ariIssuerKeyIDs is the normalized ARIIssuerKeyIDs set (A51).
 	ariIssuerKeyIDs map[string]struct{}
 	// adcsRevocation is set when an adcs issuer revokes through its relay (A162).
@@ -281,7 +283,7 @@ func (s *Server) buildExternalCAService(d Deps, idem *orchestrator.Idempotency) 
 			return nil, fmt.Errorf("server: external CA %q revocation relay needs an adcs issuer, its tenant and its certsrv CA", id)
 		}
 		reg.byID[id] = externalCAEntry{
-			meta: meta, tenantID: strings.TrimSpace(cfg.TenantID), revocationCA: implementation,
+			meta: meta, tenantID: strings.TrimSpace(cfg.TenantID), revocationCA: implementation, vaultRecovery: cfg.vaultRecovery,
 			ariFetch: cfg.ARIFetch, ariIssuerKeyIDs: issuerKeyIDs, adcsRevocation: cfg.ADCSRevocation, atlasV2: cfg.AtlasV2, entrustGatewayV1: cfg.EntrustGatewayV1,
 			svc: ca.NewIssuanceService(implementation, idem, s.outbox, d.Store, ca.WithAuditLog(d.Log), ca.WithLifetimeWarning(d.Logger, d.LifecycleAlertBefore),
 				ca.WithOutboxIssueWorker(id, s.wakeOutbox), ca.WithExternalIssueReplaySafety(replaySafety)),
@@ -401,6 +403,15 @@ func (r *externalCARegistry) DeliverExternalCAIssue(ctx context.Context, m orche
 		return orchestrator.NoRequestSent(fmt.Errorf("server: external CA outbox tenant is not bound to authority %q", payload.AuthorityID))
 	}
 	ctx = context.WithValue(ctx, externalCAOperationRefContextKey{}, m.IdempotencyKey)
+	if m.VaultRecoverySHA256 != "" {
+		if entry.meta.Type != "vaultpki" || entry.vaultRecovery == nil {
+			return errors.New("server: original Vault verification is unavailable")
+		}
+		if err := refuseCompromisedCSRKey(ctx, r.store, m.TenantID, payload.CSR); err != nil {
+			return err
+		}
+		return entry.svc.DeliverVaultReadback(ctx, m, entry.vaultRecovery.read)
+	}
 	return entry.svc.DeliverExternalIssue(ctx, m)
 }
 

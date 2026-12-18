@@ -10,6 +10,8 @@ import { approvalRequestsQueryKey } from "@/lib/approvalQueue";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     issuanceRequests: vi.fn(),
+    identityIssuanceResult: vi.fn(),
+    retryFirstIssuance: vi.fn(),
     approveIssuanceRequest: vi.fn(),
     denyIssuanceRequest: vi.fn(),
     cancelIssuanceRequest: vi.fn(),
@@ -397,6 +399,80 @@ describe("ticket-intake relay visibility", () => {
     }
     expect(screen.queryByText(/untrusted-detail/)).toBeNull();
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
+  it.each(["verified", "mismatched", "missing", "reader"])("keeps Vault recovery tied to the failed approval when evidence is %s", async (mode) => {
+    const user = userEvent.setup();
+    const request = {
+      id: "failed-order",
+      tenant_id: "tenant-1",
+      subject: "orders.test",
+      requester: "app",
+      status: "approved",
+      identity_id: "order-id",
+      issuer: { source: "external", id: "vault-1" },
+      issuance_status: "issuance_failed",
+      issuance_failure_code: "external_ca_vault_result_unconfirmed",
+      vault_audit_reference: "trstctl-v1-" + "c".repeat(64),
+    };
+    const requestKey = "issuance-request-issue:failed-order";
+    apiMock.issuanceRequests.mockResolvedValue({ items: [request], open: 0, guidance: "" });
+    apiMock.identityIssuanceResult.mockReset().mockResolvedValue({
+      identity_id: "order-id",
+      request_key: mode === "mismatched" ? "other" : requestKey,
+      state: "failed",
+      issuance_failure_code: request.issuance_failure_code,
+      delivery: { status: "failed", attempts: 10 },
+      retry: { allowed: mode !== "missing", reason: "Original issuer receipt reviewed" },
+    });
+    apiMock.retryFirstIssuance
+      .mockReset()
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue({ identity_id: "order-id", request_key: requestKey, attempts: 10, state: "pending", attempt_grant: 1, retry_event_id: "grant-1" });
+    const permissions = mode === "reader" ? ["certs:read"] : ["certs:read", "certs:issue", "identities:write"];
+    render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <IssuanceRequestsPanel scope="signing" currentPrincipal={{ subject: "issuer", permissions }} />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("approved")).toBeVisible();
+    const button = { name: /check recovery evidence for orders.test/i };
+    expect(apiMock.identityIssuanceResult).not.toHaveBeenCalled();
+    if (mode === "reader") {
+      expect(screen.queryByRole("button", button)).toBeNull();
+      return;
+    }
+    await user.click(screen.getByRole("button", button));
+    await waitFor(() => expect(apiMock.identityIssuanceResult).toHaveBeenCalledWith("order-id", requestKey));
+    expect(apiMock.retryFirstIssuance).not.toHaveBeenCalled();
+    if (mode === "mismatched") {
+      expect(await screen.findByText(/could not confirm recovery evidence/i)).toBeVisible();
+      expect(screen.queryByText(/Original issuer receipt reviewed/)).toBeNull();
+      return;
+    }
+    expect(await screen.findByText(/Original issuer receipt reviewed/)).toBeVisible();
+    if (mode === "missing") {
+      expect(screen.queryByRole("button", { name: /Request one recovery attempt/i })).toBeNull();
+      return;
+    }
+    await user.type(screen.getByRole("textbox", { name: /Reason for recovery/i }), "Checked original Vault certificate");
+    await user.click(screen.getByRole("button", { name: /Request one recovery attempt/i }));
+    const repeat = await screen.findByRole("button", { name: /Repeat the same recovery request/i });
+    await user.click(repeat);
+    expect(await screen.findByText(/Recovery requested for orders.test/i)).toBeVisible();
+    expect(apiMock.retryFirstIssuance).toHaveBeenCalledTimes(2);
+    const [first, second] = apiMock.retryFirstIssuance.mock.calls;
+    expect(first).toEqual([
+      "order-id",
+      { reason: "Checked original Vault certificate", request_key: requestKey },
+      expect.any(String),
+      { tenant_id: "tenant-1", subject: "issuer" },
+    ]);
+    expect(second).toEqual(first);
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+    expect(apiMock.completeIssuanceRequest).not.toHaveBeenCalled();
   });
 
   it("keeps a failed approved request recoverable and retries with the same issuance identity", async () => {

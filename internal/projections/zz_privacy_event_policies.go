@@ -1050,6 +1050,8 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventIssuanceRequestPrepared, 1}:                 issuanceRequestPrepared,
 		{EventIssuanceRequestIssued, 1}:                   issuanceRequestIssued,
 		{EventFirstIssuanceRetryRequested, 1}: privacyRules(
+			privacyRule("/vault/outbox_id", opaque), privacyRule("/vault/attempts", opaque),
+			privacyRule("/vault/payload_sha256", opaque), privacyRule("/vault/evidence_sha256", opaque),
 			privacyRule("/event_id", opaque), privacyRule("/identity_id", opaque),
 			privacyRule("/request_key", opaque), privacyRule("/outbox_id", opaque),
 			privacyRule("/original_payload_sha256", opaque), privacyRule("/attempts", opaque),

@@ -42,13 +42,81 @@ type FirstIssuanceRetryCommand struct {
 	Attempts        int
 }
 
+// A VaultRecoveryGrant authorizes reconciliation of one exhausted child
+// outbox command. Use a tenant-scoped reference to the row. Never copy
+// the external operation key or the Vault audit entry into the event.
+type VaultRecoveryGrant struct {
+	OutboxRef      int64  `json:"outbox_id"`
+	Attempts       int    `json:"attempts"`
+	PayloadSHA256  string `json:"payload_sha256"`
+	EvidenceSHA256 string `json:"evidence_sha256"`
+}
+
+const VaultSignedReceipt = "vault_signed_receipt"
+
+// VaultRecoveryGrant reads the original child, including its retained
+// at-most-once claim. A new issuer operation must never be constructed here.
+func (s *Store) VaultRecoveryGrant(ctx context.Context, tenant, key, evidence string) (VaultRecoveryGrant, error) {
+	var grant VaultRecoveryGrant
+	var row int64
+	var raw []byte
+	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT o.id,o.attempts,o.payload FROM outbox o
+    WHERE o.tenant_id=$1 AND o.destination='external-ca.issue' AND o.idempotency_key=$2 AND o.status='failed'
+    AND EXISTS (SELECT 1 FROM idempotency_keys i WHERE i.tenant_id=$1 AND i.key='external-ca.issue:'||$2 AND i.status='pending' AND i.request_binding='')`, tenant, key).Scan(&row, &grant.Attempts, &raw)
+	})
+	if err != nil {
+		return grant, err
+	}
+	grant.OutboxRef = tenantview.EncodeRef(tenant, tenantview.OutboxID, row)
+	grant.PayloadSHA256 = crypto.SHA256Hex(raw)
+	grant.EvidenceSHA256 = evidence
+	return grant, nil
+}
+
+// The parent and child grants share a transaction. If an old grant is
+// replayed after either attempt has moved on, neither budget is renewed.
+func applyVaultRecovery(ctx context.Context, tx pgx.Tx, tenant string, receipt FirstIssuanceRetryReceipt) error {
+	g := receipt.Vault
+	if g == nil || g.OutboxRef < tenantview.RefBase || g.Attempts < 1 || g.Attempts >= 2147483647 || len(g.PayloadSHA256) != 64 || len(g.EvidenceSHA256) != 64 {
+		return ErrIdempotencyConflict
+	}
+	row, ok := tenantview.DecodeRef(tenant, tenantview.OutboxID, g.OutboxRef)
+	if !ok {
+		return ErrIdempotencyConflict
+	}
+	var raw []byte
+	err := tx.QueryRow(ctx, `SELECT payload FROM outbox WHERE tenant_id=$1 AND destination='external-ca.issue' AND id=$2
+ AND status='failed' AND attempts=$3
+ AND EXISTS (SELECT 1 FROM idempotency_keys i WHERE i.tenant_id=$1 AND i.key='external-ca.issue:'||outbox.idempotency_key AND i.status='pending' AND i.request_binding='') FOR UPDATE`, tenant, row, g.Attempts).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrIdempotencyConflict
+	}
+	if err != nil {
+		return err
+	}
+	if crypto.SHA256Hex(raw) != g.PayloadSHA256 {
+		return ErrIdempotencyConflict
+	}
+	tag, err := tx.Exec(ctx, `UPDATE outbox SET status='pending',next_attempt_at=$4,worker_id=NULL,lease_until=NULL,
+ retry_attempt_limit=$3+1,vault_recovery_sha256=$5 WHERE tenant_id=$1 AND destination='external-ca.issue' AND id=$2 AND status='failed' AND attempts=$3`, tenant, row, g.Attempts, receipt.RequestedAt, crypto.SHA256Hex([]byte(g.PayloadSHA256+g.EvidenceSHA256)))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrIdempotencyConflict
+	}
+	return nil
+}
+
 // FirstIssuanceRetryReceipt is one immutable, bounded retry grant. An attempt
 // consumes it by incrementing the ORIGINAL row's cumulative counter. Rebuilding
 // this event cannot refund that attempt or change the receiver's command key.
 type FirstIssuanceRetryReceipt struct {
-	EventID    string `json:"event_id"`
-	IdentityID string `json:"identity_id"`
-	RequestKey string `json:"request_key"`
+	Vault      *VaultRecoveryGrant `json:"vault,omitempty"`
+	EventID    string              `json:"event_id"`
+	IdentityID string              `json:"identity_id"`
+	RequestKey string              `json:"request_key"`
 	// OutboxRef is the tenant's keyed reference for the original outbox row
 	// (C0543), or the raw row ID in events written before. Resolve it with
 	// tenantview.DecodeRef; the read model keeps the row ID.
@@ -110,6 +178,13 @@ func (s *Store) ApplyFirstIssuanceRetryRequestedTx(ctx context.Context, tx pgx.T
 	}
 	switch receipt.ProofKind {
 	case "recorded_certificate", "prepared_signing_operation", "external_issuer_result":
+		if receipt.Vault != nil {
+			return ErrIdempotencyConflict
+		}
+	case VaultSignedReceipt:
+		if receipt.Vault == nil {
+			return ErrIdempotencyConflict
+		}
 	default:
 		return fmt.Errorf("store: unknown first-issuance recovery proof")
 	}
@@ -132,7 +207,10 @@ func (s *Store) ApplyFirstIssuanceRetryRequestedTx(ctx context.Context, tx pgx.T
 	if json.Unmarshal(payload, &command) != nil || command.IdentityID != receipt.IdentityID || command.To != "issued" {
 		return ErrIdempotencyConflict
 	}
-	_, err = tx.Exec(ctx, `UPDATE outbox SET status='pending',next_attempt_at=$4,worker_id=NULL,lease_until=NULL,retry_attempt_limit=$3+1
+	tag, err := tx.Exec(ctx, `UPDATE outbox SET status='pending',next_attempt_at=$4,worker_id=NULL,lease_until=NULL,retry_attempt_limit=$3+1
 		WHERE tenant_id=$1 AND id=$2 AND attempts=$3 AND status='failed'`, tenantID, outboxRow, receipt.Attempts, receipt.RequestedAt)
-	return err
+	if err != nil || tag.RowsAffected() == 0 || receipt.Vault == nil {
+		return err
+	}
+	return applyVaultRecovery(ctx, tx, tenantID, receipt)
 }

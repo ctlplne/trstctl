@@ -99,6 +99,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if len(args) > 0 && args[0] == "setup-link" {
 		return runSetupLink(ctx, args[1:], getenv, stdout)
 	}
+	if len(args) > 0 && args[0] == "vault-recovery" {
+		return runVaultRecovery(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "journal-key" {
 		return runJournalKey(args[1:], getenv, stderr)
 	}

@@ -645,6 +645,96 @@ subject name or tenant ID.
    unresolved. Older versions may omit the header. Even a matching header
    is only a search aid. Keep credentials and raw audit logs out of tickets.
 
+### Recover a signed Vault certificate after a lost reply
+
+Use this procedure when an approved first issuance failed locally and
+Vault's original file audit device recorded a successful signature. It
+recovers the signed certificate without another signing call. It cannot
+repair a denied request, an incomplete audit log or an unavailable issuer.
+
+**Prepare the issuer.** Use a separate receipt directory for each issuer.
+Only the Vault administrator can populate it. Mount it read-only for the
+control plane and keep the full log off that host. Vault hashes individual
+fields. Those hashes cannot prove that someone supplied a complete log or
+kept the records together. Never accept a receipt from a certificate requester.
+
+Use the same Vault cluster, root namespace, PKI mount, signing role and audit
+device as the original request. The device must record the correlation
+header and hash the signing fields and token accessor. The PKI role must
+retain issued certificates. See [Vault audit fields](https://developer.hashicorp.com/vault/docs/audit/schema),
+[device-specific hashes](https://developer.hashicorp.com/vault/api-docs/system/audit-hash)
+and [PKI certificate reads](https://developer.hashicorp.com/vault/api-docs/secret/pki).
+
+Pin the original signing token's **accessor** using the original audit
+device. With an authorized administrator session, compare the accessor from
+trusted token administration records with the audit entry. For device
+`file`, pass only the accessor through standard input.
+
+```sh
+printf '%s' "$ORIGINAL_ACCESSOR" | vault write -field=hash sys/audit-hash/file input=-
+```
+
+Add the following object under the original `external_cas` entry. Replace
+the placeholder with the returned `hmac-sha256:` value and 64 lowercase
+hexadecimal digits. Never paste a Vault token into this field. Use a bare
+HTTPS origin for the endpoint and a mount and role without leading or
+trailing slashes.
+
+```json
+{
+  "vault_recovery": {
+    "directory": "/etc/trstctl/receipts/orders",
+    "audit_device": "file",
+    "signing_accessor_hmac": "hmac-sha256:REPLACE_WITH_THE_ORIGINAL_ACCESSOR_DIGEST"
+  }
+}
+```
+
+The configured issuer credential also needs `read` on the specific
+`pki/cert/<serial>` and `pki/cert/ca_chain` paths and `update` on
+`sys/audit-hash/file`. The last permission can check guesses against
+protected log fields. Limit it to this device and recovery window.
+Keep it away from tenant users. If that permission is unacceptable, leave
+recovery disabled. Run `trstctl -check-config` and restart after changing
+the configuration.
+
+**Prepare one receipt.** On the administrator's machine, take a closed,
+complete snapshot of the original audit window, including rotated files
+in order. Use one JSON object per line with a final newline, at most
+1 MiB per line and 1 GiB total. Keep the source private (mode 0600).
+Compare the serial of the matching response with Vault's inventory. If
+necessary, use `vault list pki/certs` as an authorized administrator, then
+compare `vault write -field=hash sys/audit-hash/file input="$SERIAL"`
+with the response's `data.serial_number`. Use lowercase colon-separated
+bytes. Never pick the newest certificate based on its name.
+
+```sh
+umask 077
+mkdir -p "$HOME/receipts/orders"
+trstctl vault-recovery \
+  --audit-log "$HOME/private/vault-window.jsonl" \
+  --directory "$HOME/receipts/orders" \
+  --reference "$CORRELATION_ID" --mount pki --role web-certs \
+  --accessor-hmac "$SIGNING_ACCESSOR_HMAC" --serial "$SERIAL"
+```
+
+The offline command selects exactly one request and response, removes
+unrelated fields and writes `$CORRELATION_ID.jsonl` with mode 0600.
+It refuses to overwrite an existing receipt. Publish just that file through
+your trusted configuration delivery process. Allow the service to read it,
+for example with a dedicated group and mode 0640. Keep the directory and
+file free of group and public write permissions. Do not use symlinks.
+
+**Recover in Approvals.** Open **Certificate signing needs attention**,
+select **Check recovery evidence**, enter the reason and request one
+recovery attempt. A queued request is still pending. The worker checks the
+original signing inputs, serial, certificate and issuer against the original
+audit device. It also checks the public key, names, validity, chain and
+revocation status. A changed receipt or failed verification stops recovery.
+Keep the evidence in place until verification finishes. Confirm **issued**
+on the same request under **Decision lifecycle and history**, then check
+deployment and the certificate served by the listener separately.
+
 Continue with [Keep your existing CA](journeys/preserve-existing-ca.md): use the
 configured registry ID in the lifecycle preview, and verify actual issuance,
 product deployment and the listener separately. A registry row alone proves none

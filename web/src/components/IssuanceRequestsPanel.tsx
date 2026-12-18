@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { CredentialChip } from "@/components/CredentialChip";
+import { VaultRecovery } from "@/components/issuance/VaultRecovery";
 import { CertificateReview } from "@/components/issuance/CertificateReview";
 import { Card } from "@/components/ui/card";
 import { issuanceRequestRecovery, type IssuanceRequestRecovery } from "@/lib/issuanceRequestRecovery";
@@ -246,6 +247,24 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                           <p>{translateNow("request.vault.reference")}</p>
                           <CredentialChip fullValue value={item.vault_audit_reference} label={translateNow("request.vault.auditLabel")} />
                           <p className="text-muted-foreground">{translateNow("request.vault.match")}</p>
+                          {observed === "issuance_failed" &&
+                          item.identity_id &&
+                          currentPrincipal?.subject &&
+                          canDecideRequests &&
+                          hasPermission(currentPrincipal, "certs:read") ? (
+                            <VaultRecovery
+                              key={JSON.stringify([item.id, item.identity_id, item.tenant_id, currentPrincipal.subject, item.vault_audit_reference])}
+                              item={item}
+                              actor={currentPrincipal.subject}
+                              identity={item.identity_id}
+                              onAccepted={() => {
+                                setDecisionError(null);
+                                setDecisionNotice(translateNow("request.vault.recoveryRequested", { subject: item.subject }));
+                                void queryClient.invalidateQueries({ queryKey: issuanceRequestsQueryKey });
+                                void queryClient.invalidateQueries({ queryKey: approvalRequestsQueryKey });
+                              }}
+                            />
+                          ) : null}
                         </div>
                       ) : null}
                       <div className="flex flex-wrap items-center gap-2">

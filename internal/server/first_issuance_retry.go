@@ -27,9 +27,9 @@ func (s *Server) RetryFirstIssuance(ctx context.Context, tenantID, identityID, r
 	if !ok || d == nil {
 		return store.FirstIssuanceRetryReceipt{}, store.ErrIssuanceRetryUnavailable
 	}
-	return s.orch.RequestFirstIssuanceRetry(ctx, tenantID, identityID, requestKey, retryKey, reason,
-		func(ctx context.Context, command store.FirstIssuanceRetryCommand) (string, error) {
-			return d.qualifyFirstIssuanceRetry(ctx, tenantID, command)
+	return s.orch.RequestFirstIssuanceRetryWithProof(ctx, tenantID, identityID, requestKey, retryKey, reason,
+		func(ctx context.Context, command store.FirstIssuanceRetryCommand, vault *store.VaultRecoveryGrant) (string, error) {
+			return d.qualifyFirstIssuanceRetry(ctx, tenantID, command, vault)
 		})
 }
 
@@ -51,7 +51,7 @@ func (s *Server) FirstIssuanceRetryReadiness(ctx context.Context, tenantID, iden
 	if command.Status != "failed" {
 		return result, nil
 	}
-	_, err = d.qualifyFirstIssuanceRetry(ctx, tenantID, command)
+	proof, err := d.qualifyFirstIssuanceRetry(ctx, tenantID, command, &store.VaultRecoveryGrant{})
 	if errors.Is(err, store.ErrIssuanceRetryUnavailable) {
 		result.Reason = strings.TrimPrefix(err.Error(), store.ErrIssuanceRetryUnavailable.Error()+": ")
 		return result, nil
@@ -60,11 +60,15 @@ func (s *Server) FirstIssuanceRetryReadiness(ctx context.Context, tenantID, iden
 		return result, err
 	}
 	result.Allowed = true
+	if proof == store.VaultSignedReceipt {
+		result.Reason = "The Vault administrator supplied a signing receipt. Verify and recover the original certificate. This attempt cannot sign a new certificate."
+		return result, nil
+	}
 	result.Reason = "The original certificate or a recoverable signing operation is retained. After correcting the failure, request one more attempt."
 	return result, nil
 }
 
-func (d *issuanceDispatcher) qualifyFirstIssuanceRetry(ctx context.Context, tenantID string, command store.FirstIssuanceRetryCommand) (string, error) {
+func (d *issuanceDispatcher) qualifyFirstIssuanceRetry(ctx context.Context, tenantID string, command store.FirstIssuanceRetryCommand, vault *store.VaultRecoveryGrant) (string, error) {
 	refuse := func(reason string) (string, error) {
 		return "", fmt.Errorf("%w: %s", store.ErrIssuanceRetryUnavailable, reason)
 	}
@@ -131,6 +135,21 @@ func (d *issuanceDispatcher) qualifyFirstIssuanceRetry(ctx context.Context, tena
 		}
 		if attempt.Attempts > 0 && enrollmentdiag.VaultSigningClass(attempt.LastError) != "" {
 			ref := vaultpki.SigningAuditReference(tenantID, ca.ProviderIdempotencyKey(key))
+			if d.externalCAs != nil && attempt.Status == "failed" && attempt.Attempts < 2147483647 {
+				entry := d.externalCAs.byID[selection.ID]
+				if entry.boundTo(tenantID) && entry.meta.Type == "vaultpki" && entry.vaultRecovery != nil {
+					if evidence, e := entry.vaultRecovery.inspect(ref); e == nil && evidence.Outcome == "signed" {
+						grant, err := d.store.VaultRecoveryGrant(ctx, tenantID, key, evidence.Digest)
+						if err == nil && grant.Attempts == attempt.Attempts {
+							*vault = grant
+							return store.VaultSignedReceipt, nil
+						}
+						if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+							return "", err
+						}
+					}
+				}
+			}
 			return refuse("Check the selected Vault issuer's audit log for X-Correlation-Id " + ref +
 				". Match the signing path and request ID to the response. Earlier versions may omit this header. A missing entry does not rule out signing. Do not resubmit.")
 		}

@@ -509,6 +509,25 @@ func (s *IssuanceService) observeLifetime(tenantID string, cert Certificate) {
 }
 
 func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrator.Message) error {
+	if m.VaultRecoverySHA256 != "" {
+		return errors.New("ca: a Vault readback cannot enter a signing path")
+	}
+	return s.deliverExternalIssue(ctx, m, nil)
+}
+
+// VaultReadback may fetch an already signed leaf, never submit a CSR.
+type VaultReadback func(context.Context, IssueRequest, string, string) (Certificate, error)
+
+// DeliverVaultReadback shares the normal policy checks, certificate recording
+// and dependent notifications. It cannot release or replace the original claim.
+func (s *IssuanceService) DeliverVaultReadback(ctx context.Context, m orchestrator.Message, read VaultReadback) error {
+	if read == nil || len(m.VaultRecoverySHA256) != 64 || s.externalReplay != ExternalIssueAtMostOnce {
+		return errors.New("ca: missing Vault readback grant")
+	}
+	return s.deliverExternalIssue(ctx, m, read)
+}
+
+func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrator.Message, read VaultReadback) error {
 	if m.Destination != DestinationExternalCAIssue {
 		return orchestrator.NoRequestSent(fmt.Errorf("ca: unsupported external issue destination %q", m.Destination))
 	}
@@ -565,7 +584,13 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 				return nil, orchestrator.ConfirmedNoMutation(err)
 			}
 		}
-		cert, err := s.ca.Issue(ctx, req)
+		var cert Certificate
+		var err error
+		if read != nil {
+			cert, err = read(ctx, req, m.VaultRecoverySHA256, crypto.SHA256Hex(m.Payload))
+		} else {
+			cert, err = s.ca.Issue(ctx, req)
+		}
 		if err != nil {
 			// The CA holds the request for a manager's approval: record its
 			// request id, the handle that resumes this issuance once the request
@@ -590,7 +615,12 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 	}
 	var raw []byte
 	var err error
-	if s.externalReplay == ExternalIssueReconciled {
+	if read != nil {
+		if _, e := s.idem.Result(ctx, m.TenantID, externalIssueResultKey(m.IdempotencyKey)); !errors.Is(e, orchestrator.ErrInProgress) {
+			return errors.New("ca: Vault readback requires an unresolved original effect")
+		}
+		raw, err = effect(ctx)
+	} else if s.externalReplay == ExternalIssueReconciled {
 		raw, err = s.idem.DoDurableEffectBound(ctx, m.TenantID, externalIssueResultKey(m.IdempotencyKey), req.RequestBinding, effect)
 	} else {
 		// The durable certificate check above closes crash-after-record. If the
