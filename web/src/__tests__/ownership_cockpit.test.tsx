@@ -304,6 +304,39 @@ describe("ownership operations cockpit", () => {
     expect(apiMock.assignOwnership).not.toHaveBeenCalled();
   });
 
+  it("separates receiving an expiry email from having both permissions to respond", async () => {
+    const user = userEvent.setup();
+    const [base] = await apiMock.owners();
+    const person = { ...base, kind: "user", name: "Casey Example", email: "casey@example.test" };
+    apiMock.owners.mockResolvedValue([person]);
+    const mail = { ...person, expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true } };
+    apiMock.owner
+      .mockResolvedValueOnce({ ...mail, expiry_response_access: { primary: "missing", next_backup: "granted" } })
+      .mockResolvedValueOnce({ ...mail, expiry_response_access: { primary: "granted", next_backup: "missing" } })
+      .mockResolvedValueOnce({ ...mail, expiry_response_access: { primary: "unknown", next_backup: "granted" } })
+      .mockResolvedValueOnce({ ...mail, expiry_response_access: { primary: "granted", next_backup: "private-role-name" } })
+      .mockResolvedValueOnce(mail);
+    renderOwners("/owners?owner=" + person.id);
+    await screen.findByRole("region", { name: "Ownership operations" });
+    const focus = within(screen.getByRole("region", { name: "Alert contacts for Casey Example" }));
+    const refresh = () => user.click(focus.getByRole("button", { name: "Check again" }));
+    expect(await focus.findByText("Primary and backup are eligible.")).toBeVisible();
+    expect(focus.getByText(/Primary lacks alert response permissions/)).toBeVisible();
+    expect(focus.getByText(/Next backup has alert response permissions/)).toBeVisible();
+    await refresh();
+    expect(await focus.findByText(/Next backup lacks alert response permissions/)).toBeVisible();
+    expect(focus.getByText(/Primary has alert response permissions/)).toBeVisible();
+    await refresh();
+    expect(await focus.findByText(/Primary response permissions are unconfirmed/)).toBeVisible();
+    await refresh();
+    expect(await focus.findByText(/Next backup response permissions are unconfirmed/)).toBeVisible();
+    expect(focus.queryByText(/private-role-name/)).toBeNull();
+    await refresh();
+    expect(await focus.findByText(/Primary response permissions are unconfirmed/)).toBeVisible();
+    expect(focus.queryByText(/has alert response permissions/)).toBeNull();
+    expect(apiMock.assignOwnership).not.toHaveBeenCalled();
+  });
+
   it("opens the exact owner and distinguishes routing eligibility from a receipt", async () => {
     const user = userEvent.setup();
     const [base] = await apiMock.owners();

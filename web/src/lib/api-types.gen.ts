@@ -8994,6 +8994,7 @@ export interface Owner {
   environment?: string;
   escalation_chain: string[];
   expiry_readiness?: OwnerExpiryReadiness;
+  expiry_response_access?: OwnerExpiryResponseAccess;
   id: string;
   kind: "user" | "team" | "workload" | "service" | "vendor";
   name: string;
@@ -9014,6 +9015,11 @@ export interface OwnerExpiryReadiness {
   backup_eligible: boolean;
   primary_eligible: boolean;
   status: "disabled" | "review_required" | "checked" | "unavailable";
+}
+
+export interface OwnerExpiryResponseAccess {
+  next_backup: "granted" | "missing" | "unknown" | "unavailable";
+  primary: "granted" | "missing" | "unknown" | "unavailable";
 }
 
 export interface OwnerList {

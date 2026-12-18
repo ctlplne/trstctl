@@ -7,7 +7,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
 
 type Props = { owner: Owner; showLink?: boolean };
-type Readiness = NonNullable<Owner["expiry_readiness"]>;
+type Readiness = NonNullable<Owner["expiry_readiness"]> & { access?: Owner["expiry_response_access"] };
 
 // A directory entry tells us which contact the operator chose. Only the
 // dispatcher's policy can say whether that person is currently eligible.
@@ -22,7 +22,11 @@ export function OwnerExpiryCheck({ owner, showLink = false }: Props) {
       {owner.kind === "user" && !owner.email?.trim() && <p className="text-risk-critical">{t("owners.expiry.noEmail", { name: owner.name })}</p>}
       {owner.kind !== "user" && <p>{t("owners.expiry.nonPerson")}</p>}
       {permitted ? (
-        <ContactStatus key={JSON.stringify([user.tenant_id, user.subject, contactRevision(owner)])} owner={owner} />
+        <ContactStatus
+          key={JSON.stringify([user.tenant_id, user.subject, hasPermission(user, "access:read"), contactRevision(owner)])}
+          owner={owner}
+          inspectRoles={hasPermission(user, "access:read")}
+        />
       ) : (
         <p>{t("owners.expiry.restricted")}</p>
       )}
@@ -47,7 +51,7 @@ function contactRevision(owner: Owner) {
     owner.ownership_current,
   ]);
 }
-function ContactStatus({ owner }: { owner: Owner }) {
+function ContactStatus({ owner, inspectRoles }: { owner: Owner; inspectRoles: boolean }) {
   const { t } = useTranslation();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Readiness | null>(null);
@@ -68,7 +72,7 @@ function ContactStatus({ owner }: { owner: Owner }) {
               state &&
               typeof state.primary_eligible === "boolean" &&
               typeof state.backup_eligible === "boolean"
-              ? state
+              ? { ...state, access: current.expiry_response_access }
               : unknown,
           );
       } catch {
@@ -102,6 +106,38 @@ function ContactStatus({ owner }: { owner: Owner }) {
       <div role="status" aria-live="polite">
         <p className="font-medium">{message()}</p>
         {hint && <p className="mt-1 text-muted-foreground">{hint}</p>}
+        {result?.status === "checked" && (result.primary_eligible || result.backup_eligible) && (
+          <>
+            {inspectRoles && (
+              <>
+                <p className="mt-2 font-medium">{t("owners.expiry.roles")}</p>
+                {result.primary_eligible && (
+                  <p className={result.access?.primary === "missing" ? "text-risk-critical" : undefined}>
+                    {t(
+                      result.access?.primary === "granted"
+                        ? "owners.expiry.primaryGranted"
+                        : result.access?.primary === "missing"
+                          ? "owners.expiry.primaryMissing"
+                          : "owners.expiry.primaryUnknown",
+                    )}
+                  </p>
+                )}
+                {result.backup_eligible && (
+                  <p className={result.access?.next_backup === "missing" ? "text-risk-critical" : undefined}>
+                    {t(
+                      result.access?.next_backup === "granted"
+                        ? "owners.expiry.backupGranted"
+                        : result.access?.next_backup === "missing"
+                          ? "owners.expiry.backupMissing"
+                          : "owners.expiry.backupUnknown",
+                    )}
+                  </p>
+                )}
+              </>
+            )}
+            <p className="mt-1 text-muted-foreground">{t("owners.expiry.accessHelp")}</p>
+          </>
+        )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">{t("owners.expiry.limit")}</span>

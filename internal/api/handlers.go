@@ -63,7 +63,8 @@ type ownerResponse struct {
 	OwnershipSourceObservedAt string `json:"ownership_source_observed_at,omitempty"`
 
 	// Present only on a single authorized read. No recipient identifiers are returned.
-	ExpiryReadiness *notify.ExpiryReadiness `json:"expiry_readiness,omitempty"`
+	ExpiryReadiness      *notify.ExpiryReadiness    `json:"expiry_readiness,omitempty"`
+	ExpiryResponseAccess *ownerExpiryResponseAccess `json:"expiry_response_access,omitempty"`
 }
 
 func (a *API) toOwnerResponse(o store.Owner) ownerResponse {
@@ -328,10 +329,47 @@ func (a *API) getOwner(w http.ResponseWriter, r *http.Request) {
 		if a.expiryOwners != nil {
 			resolver = a.expiryOwners()
 		}
-		check := resolver.Readiness(r.Context(), tenantID, o, time.Now().UTC())
+		check, contacts := resolver.Readiness(r.Context(), tenantID, o, time.Now().UTC())
 		out.ExpiryReadiness = &check
+		if check.Status == "checked" && p.Can(authz.AccessRead, scope) {
+			out.ExpiryResponseAccess = a.ownerExpiryResponseAccess(r.Context(), tenantID, check, contacts)
+		}
 	}
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// These are directory grants only. The actual read and decision still
+// enforce session scope and the recipient and deadline on the current notice.
+type ownerExpiryResponseAccess struct {
+	Primary    string `json:"primary"`
+	NextBackup string `json:"next_backup"`
+}
+
+func (a *API) ownerExpiryResponseAccess(ctx context.Context, tenantID string, check notify.ExpiryReadiness, contacts notify.ExpiryContactRoles) *ownerExpiryResponseAccess {
+	// Resolve built-in and tenant-specific roles in one batch, after the
+	// eligibility transaction releases its connection.
+	names := append(append([]string{}, contacts.Primary...), contacts.NextBackup...)
+	resolved, err := a.resolveRoles(ctx, tenantID, names)
+	access := func(eligible bool, roles []string) string {
+		if !eligible {
+			return "unavailable"
+		}
+		// With no directory roles a federated member may rely on sign-in claims.
+		if err != nil || !namesRole(roles) {
+			return "unknown"
+		}
+		var read, write bool
+		for _, name := range roles {
+			role := resolved[strings.TrimSpace(name)]
+			read = read || role.Allows(authz.NotificationsRead)
+			write = write || role.Allows(authz.NotificationsWrite)
+		}
+		if read && write {
+			return "granted"
+		}
+		return "missing"
+	}
+	return &ownerExpiryResponseAccess{Primary: access(check.PrimaryEligible, contacts.Primary), NextBackup: access(check.BackupEligible, contacts.NextBackup)}
 }
 
 func (a *API) listOwners(w http.ResponseWriter, r *http.Request) {

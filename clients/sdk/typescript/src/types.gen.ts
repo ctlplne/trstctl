@@ -25411,6 +25411,7 @@ export interface components {
             environment?: string;
             escalation_chain: string[];
             expiry_readiness?: components["schemas"]["OwnerExpiryReadiness"];
+            expiry_response_access?: components["schemas"]["OwnerExpiryResponseAccess"];
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -25439,6 +25440,18 @@ export interface components {
              * @enum {string}
              */
             status: "disabled" | "review_required" | "checked" | "unavailable";
+        };
+        OwnerExpiryResponseAccess: {
+            /**
+             * @description Directory roles include both notification read and write, lack one, could not be assessed, or have no eligible recipient. No grant of authority or proof of delivery.
+             * @enum {string}
+             */
+            next_backup: "granted" | "missing" | "unknown" | "unavailable";
+            /**
+             * @description Directory roles include both notification read and write, lack one, could not be assessed, or have no eligible recipient. No grant of authority or proof of delivery.
+             * @enum {string}
+             */
+            primary: "granted" | "missing" | "unknown" | "unavailable";
         };
         OwnerList: {
             items: components["schemas"]["Owner"][];

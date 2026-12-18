@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -247,6 +248,86 @@ func TestServedExpiryContactReadinessFollowsMembership(t *testing.T) {
 	}
 	f.run(t)
 	f.checkMail(t, 1, 0, 1)
+}
+
+// An address that can receive mail need not belong to a member who can
+// accept the request. Assess the first backup in order, not any later admin.
+func TestServedExpirySeparatesMailAndResponderRoles(t *testing.T) {
+	f := setupExpiryResponse(t, true)
+	check := func(token string) map[string]string {
+		t.Helper()
+		code, raw := secretsReq(t, f.h, http.MethodGet, "/api/v1/owners/"+f.ownerID, token, nil)
+		var record struct {
+			Access map[string]string `json:"expiry_response_access"`
+		}
+		if code != 200 || json.Unmarshal(raw, &record) != nil {
+			t.Fatalf("read owner status %d", code)
+		}
+		return record.Access
+	}
+	scope := []string{"owners:read", "owners:write", "notifications:read", "access:read"}
+	inspector := seedScopedTokenSubject(t, f.h.store, f.h.tenant, "review", scope...)
+	for _, scopes := range [][]string{scope[:3], {"access:read", "owners:read", "notifications:read"}, {"owners:read", "owners:write", "access:read"}} {
+		if check(seedScopedTokenSubject(t, f.h.store, f.h.tenant, "review", scopes...)) != nil {
+			t.Fatal("membership check exposed without all scopes")
+		}
+	}
+	status, body := secretsReq(t, f.h, http.MethodGet, "/api/v1/owners", inspector, nil)
+	if status != http.StatusOK || strings.Contains(string(body), "expiry_response_access") {
+		t.Fatal("bulk directory exposed responder access")
+	}
+	expect := func(primary, backup string) {
+		t.Helper()
+		got := check(inspector)
+		if len(got) != 2 || got["primary"] != primary || got["next_backup"] != backup {
+			t.Errorf("want primary %s and backup %s, got %d fields and matching answers %t %t", primary, backup, len(got), got["primary"] == primary, got["next_backup"] == backup)
+		}
+	}
+	f.checkExpiryReadiness(t, "checked", true, true)
+	expect("missing", "granted")
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("permission preview sent mail")
+	}
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	r := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.respond(t, r, "alex", "accept", "viewer-rejected-after-preview", http.StatusForbidden)
+	f.checkResponse(t, r, "waiting", "")
+	ctx := t.Context()
+	tenant := f.h.tenant
+	define := func(perms ...string) {
+		t.Helper()
+		if _, err := f.h.srv.orch.DefineTenantCustomRole(ctx, tenant, projections.TenantCustomRoleUpserted{Name: "response-duty", Permissions: perms}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	define("notifications:write")
+	if _, err := f.h.srv.orch.UpsertTenantMember(ctx, tenant, store.TenantMember{Subject: "robin", DisplayName: "robin", Email: responseBackup, Roles: []string{"response-duty"}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	expect("missing", "missing")
+	define("notifications:write", "notifications:read")
+	expect("missing", "granted")
+	if r.ExpiryDue == nil {
+		t.Fatal("no response deadline")
+	}
+	f.restart(t)
+	f.advance(t, *r.ExpiryDue)
+	next := f.checkFollowup(t, "expiry-backup:"+f.cert.ID+":1", responseBackup)
+	f.checkResponse(t, r, "escalated", "")
+	define("notifications:read")
+	expect("missing", "missing")
+	f.respond(t, next, "robin", "accept", "backup-permission-removed", http.StatusForbidden)
+	f.checkResponse(t, next, "waiting", "")
+	define("notifications:read", "notifications:write")
+	expect("missing", "granted")
+	f.respond(t, next, "robin", "accept", "backup-authorized", http.StatusOK)
+	f.checkResponse(t, next, "accepted", "robin")
+	f.offboard(t, "alex")
+	expect("unavailable", "granted")
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("role refresh sent more mail")
+	}
 }
 
 func TestServedExpiryReachesVerifiedPersonOnce(t *testing.T) {

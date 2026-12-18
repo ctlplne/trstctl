@@ -12434,6 +12434,7 @@ Owner = TypedDict(
         'environment': str,
         'escalation_chain': list[str],
         'expiry_readiness': dict[str, Any],
+        'expiry_response_access': dict[str, Any],
         'id': str,
         'kind': str,
         'name': str,
@@ -12458,6 +12459,15 @@ OwnerExpiryReadiness = TypedDict(
         'backup_eligible': bool,
         'primary_eligible': bool,
         'status': str,
+    },
+    total=False,
+)
+
+OwnerExpiryResponseAccess = TypedDict(
+    'OwnerExpiryResponseAccess',
+    {
+        'next_backup': str,
+        'primary': str,
     },
     total=False,
 )

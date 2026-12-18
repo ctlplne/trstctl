@@ -479,6 +479,8 @@ func componentSchemas() map[string]*Schema {
 		"items":                   {Type: "array", Items: ref("CapabilityViewItem")},
 	}, "schema_version", "contract_schema_version", "license", "enforcement_note", "operations", "items")
 
+	expiryGrant := &Schema{Type: "string", Enum: []string{"granted", "missing", "unknown", "unavailable"}, Description: "Directory roles include both notification read and write, lack one, could not be assessed, or have no eligible recipient. No grant of authority or proof of delivery."}
+	ownerExpiryResponseAccess := object(map[string]*Schema{"primary": expiryGrant, "next_backup": expiryGrant}, "primary", "next_backup")
 	ownerExpiryReadiness := object(map[string]*Schema{
 		"status":           {Type: "string", Enum: []string{"disabled", "review_required", "checked", "unavailable"}, Description: "Only checked reports current recipient eligibility. No message is sent. Returned on individual owner reads to editors with notification visibility."},
 		"primary_eligible": {Type: "boolean"},
@@ -492,7 +494,8 @@ func componentSchemas() map[string]*Schema {
 		"ownership_verified_at": timestamp(), "ownership_verified_by": str(),
 		"ownership_complete": {Type: "boolean"}, "ownership_attested": {Type: "boolean"},
 		"ownership_current": {Type: "boolean"}, "ownership_attestation_due_at": timestamp(),
-		"expiry_readiness": ref("OwnerExpiryReadiness"),
+		"expiry_readiness":       ref("OwnerExpiryReadiness"),
+		"expiry_response_access": ref("OwnerExpiryResponseAccess"),
 		// I2 provenance. Optional, because absent must stay distinguishable from
 		// recorded-and-empty: a row that predates provenance has no origin, and
 		// stamping one would read like a recorded answer.
@@ -10041,6 +10044,7 @@ func componentSchemas() map[string]*Schema {
 		"GraphQueryResult":                   graphQueryResult,
 		"Owner":                              owner,
 		"OwnerExpiryReadiness":               ownerExpiryReadiness,
+		"OwnerExpiryResponseAccess":          ownerExpiryResponseAccess,
 		"OwnerRequest":                       ownerReq,
 		"OwnerList":                          list("Owner"),
 		"OwnershipAssignmentRequest":         ownershipAssignmentReq,

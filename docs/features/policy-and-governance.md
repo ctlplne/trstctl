@@ -1224,6 +1224,19 @@ delivery, preview a draft or edit a route. Only the named responder with
 write access can accept or hand off a personal expiry request. Reading
 a message leaves that decision open.
 
+Under **Ownership**, check the primary and backup on the exact owner
+record. Email eligibility tells you who can receive a request. A viewer
+can receive it and still be unable to respond. An owner editor with
+notification read and access read can also check whether the primary and
+the first eligible backup each have both `notifications:read` and
+`notifications:write` through their current directory roles. The check
+sends no email, grants no permissions and discloses no role names.
+If a grant is missing or unconfirmed, ask an access administrator to
+review the responder's roles or select an authorized responder. Refresh
+after a change. Test signing in and accepting a live request before
+depending on that contact. Session restrictions, reassignment and the
+response deadline still apply.
+
 **Delivery failures** includes unsuccessful attempts that will retry automatically.
 Reading the alert leaves it in that list until delivery succeeds. Correct a blocked
 route and check the channel receipt. Only use **Retry delivery** after automatic

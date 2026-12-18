@@ -45186,6 +45186,9 @@
           "expiry_readiness": {
             "$ref": "#/components/schemas/OwnerExpiryReadiness"
           },
+          "expiry_response_access": {
+            "$ref": "#/components/schemas/OwnerExpiryResponseAccess"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -45275,6 +45278,35 @@
           "status",
           "primary_eligible",
           "backup_eligible"
+        ],
+        "type": "object"
+      },
+      "OwnerExpiryResponseAccess": {
+        "properties": {
+          "next_backup": {
+            "description": "Directory roles include both notification read and write, lack one, could not be assessed, or have no eligible recipient. No grant of authority or proof of delivery.",
+            "enum": [
+              "granted",
+              "missing",
+              "unknown",
+              "unavailable"
+            ],
+            "type": "string"
+          },
+          "primary": {
+            "description": "Directory roles include both notification read and write, lack one, could not be assessed, or have no eligible recipient. No grant of authority or proof of delivery.",
+            "enum": [
+              "granted",
+              "missing",
+              "unknown",
+              "unavailable"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "primary",
+          "next_backup"
         ],
         "type": "object"
       },

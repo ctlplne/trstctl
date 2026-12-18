@@ -205,20 +205,28 @@ type ExpiryReadiness struct {
 	BackupEligible  bool   `json:"backup_eligible"`
 }
 
-func (e *ExpiryOwners) Readiness(ctx context.Context, tenant string, owner store.Owner, now time.Time) ExpiryReadiness {
+// ExpiryContactRoles is read from the same membership snapshot as the
+// email check. Keep it out of the response, including when serialized by mistake.
+type ExpiryContactRoles struct {
+	Primary    []string `json:"-"`
+	NextBackup []string `json:"-"`
+}
+
+func (e *ExpiryOwners) Readiness(ctx context.Context, tenant string, owner store.Owner, now time.Time) (ExpiryReadiness, ExpiryContactRoles) {
 	if e == nil {
-		return ExpiryReadiness{Status: "disabled"}
+		return ExpiryReadiness{Status: "disabled"}, ExpiryContactRoles{}
 	}
 	if tenant == "" || owner.TenantID != tenant {
-		return ExpiryReadiness{Status: "unavailable"}
+		return ExpiryReadiness{Status: "unavailable"}, ExpiryContactRoles{}
 	}
 	if !owner.OwnershipCurrent(now, e.cadence) {
-		return ExpiryReadiness{Status: "review_required"}
+		return ExpiryReadiness{Status: "review_required"}, ExpiryContactRoles{}
 	}
 	chain, err := store.OwnerEscalationChain(owner.EscalationChain)
 	if err != nil {
-		return ExpiryReadiness{Status: "unavailable"}
+		return ExpiryReadiness{Status: "unavailable"}, ExpiryContactRoles{}
 	}
+	var roles ExpiryContactRoles
 	result := ExpiryReadiness{Status: "checked"}
 	err = e.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
 		contacts, err := e.eligibleContactsTx(ctx, tx, tenant, owner, chain)
@@ -228,16 +236,18 @@ func (e *ExpiryOwners) Readiness(ctx context.Context, tenant string, owner store
 		for _, c := range contacts {
 			if c.Position == 0 {
 				result.PrimaryEligible = true
-			} else {
+				roles.Primary = c.Roles
+			} else if !result.BackupEligible {
+				roles.NextBackup = c.Roles
 				result.BackupEligible = true
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return ExpiryReadiness{Status: "unavailable"}
+		return ExpiryReadiness{Status: "unavailable"}, ExpiryContactRoles{}
 	}
-	return result
+	return result, roles
 }
 
 func (e *ExpiryOwners) selectTargets(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, cert store.Certificate, owner store.Owner, binding store.ExpiryAssignment) (current, next *ExpiryTarget, valid bool, err error) {

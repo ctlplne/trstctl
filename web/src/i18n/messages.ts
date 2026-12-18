@@ -25934,6 +25934,36 @@ export const messages = {
     defaultMessage: "Use a separate active account for each person. Check their email addresses, allowed domains and backup order.",
     description: "Personal expiry notice eligibility when reviewing a certificate owner.",
   },
+  "owners.expiry.primaryGranted": {
+    defaultMessage: "Primary has alert response permissions.",
+    description: "Directory permissions for expiry alert acknowledgement on a single owner record.",
+  },
+  "owners.expiry.primaryMissing": {
+    defaultMessage: "Primary lacks alert response permissions.",
+    description: "Directory permissions for expiry alert acknowledgement on a single owner record.",
+  },
+  "owners.expiry.primaryUnknown": {
+    defaultMessage: "Primary response permissions are unconfirmed.",
+    description: "Directory permissions for expiry alert acknowledgement on a single owner record.",
+  },
+  "owners.expiry.backupGranted": {
+    defaultMessage: "Next backup has alert response permissions.",
+    description: "Directory permissions for expiry alert acknowledgement on a single owner record.",
+  },
+  "owners.expiry.backupMissing": {
+    defaultMessage: "Next backup lacks alert response permissions.",
+    description: "Directory permissions for expiry alert acknowledgement on a single owner record.",
+  },
+  "owners.expiry.backupUnknown": {
+    defaultMessage: "Next backup response permissions are unconfirmed.",
+    description: "Directory permissions for expiry alert acknowledgement on a single owner record.",
+  },
+  "owners.expiry.accessHelp": {
+    defaultMessage:
+      "Receiving an email is separate from accepting the alert. Check notification read and write access for each responder. The server checks the signed-in person and the deadline again.",
+    description: "Directory permissions for expiry alert acknowledgement on a single owner record.",
+  },
+  "owners.expiry.roles": { defaultMessage: "Directory roles", description: "Directory permissions for expiry alert acknowledgement on a single owner record." },
   "owners.expiry.limit": {
     defaultMessage: "This check sends no email and cannot confirm delivery.",
     description: "Personal expiry notice eligibility when reviewing a certificate owner.",

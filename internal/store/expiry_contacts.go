@@ -15,6 +15,8 @@ type ExpiryContact struct {
 	Position       int
 	Subject, Email string
 	Sequence       int64
+	// Private directory context for the owner editor. Never copy roles into a notification.
+	Roles []string `json:"-"`
 }
 
 // ExpiryContactsTx matches the owner's mailbox followed by at most 32 explicit
@@ -27,7 +29,7 @@ func (s *Store) ExpiryContactsTx(ctx context.Context, tx pgx.Tx, tenantID, prima
 	}
 	var out []ExpiryContact
 	rows, err := tx.Query(ctx, `WITH active AS (
- SELECT m.subject,m.email,m.last_event_sequence,
+ SELECT m.subject,m.email,m.last_event_sequence,m.roles,
         count(*) OVER (PARTITION BY lower(trim(m.email))) AS mailbox_users,
         NOT EXISTS (SELECT 1 FROM tenant_member_offboard_commands c
                     WHERE c.tenant_id=$1 AND c.subject_ref=m.subject_ref AND c.status='pending') AS eligible
@@ -40,7 +42,7 @@ func (s *Store) ExpiryContactsTx(ctx context.Context, tx pgx.Tx, tenantID, prima
                     (wanted.ord>1 AND a.subject=wanted.ref))
  WHERE wanted.ref<>''
  )
- SELECT ord-1,subject,email,last_event_sequence FROM matches
+ SELECT ord-1,subject,email,last_event_sequence,roles FROM matches
  WHERE choices=1 AND mailbox_users=1 AND eligible AND email<>''
  ORDER BY ord LIMIT 33`, tenantID, append([]string{primary}, backups...))
 	if err != nil {
@@ -49,7 +51,7 @@ func (s *Store) ExpiryContactsTx(ctx context.Context, tx pgx.Tx, tenantID, prima
 	defer rows.Close()
 	for rows.Next() {
 		var item ExpiryContact
-		if err := rows.Scan(&item.Position, &item.Subject, &item.Email, &item.Sequence); err != nil {
+		if err := rows.Scan(&item.Position, &item.Subject, &item.Email, &item.Sequence, &item.Roles); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
