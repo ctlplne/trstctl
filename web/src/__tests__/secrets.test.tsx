@@ -1899,6 +1899,18 @@ describe("secrets surface", () => {
     recovery_steps: [],
     secret_data_handling: "Metadata only.",
   };
+  it("distinguishes a blocked review from a failed rotation and clears the review warning on edit", async () => {
+    const { user, form, review } = await formForStatic();
+    await user.type(form.getByLabelText("Applications to confirm (one per line)"), "api");
+    await review();
+    expect(await screen.findByText(/Choose a deadline/)).toBeVisible();
+    expect(screen.getByText("Rotation plan needs attention")).toBeVisible();
+    expect(screen.queryByText("Secret rotation failed")).toBeNull();
+    await user.type(form.getByLabelText("Retirement deadline in seconds"), "600");
+    expect(screen.queryByText(/Choose a deadline/)).toBeNull();
+    expect(apiMock.previewSecretRotation).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
   it("validates application labels and deadline, binds both to the review and retries the same command after a lost response", async () => {
     const { user, form, review } = await formForStatic();
     const apps = form.getByLabelText("Applications to confirm (one per line)");
@@ -1925,6 +1937,10 @@ describe("secrets surface", () => {
     await review();
     apiMock.runSecretRotation.mockRejectedValueOnce(new Error("lost response"));
     await user.click(submit());
+    expect(await screen.findByText(/The result is uncertain/)).toBeVisible();
+    expect(screen.getByText("Rotation result unknown")).toBeVisible();
+    expect(screen.queryByText("Secret rotation failed")).toBeNull();
+    expect(form.getByRole("button", { name: "Review rotation plan" })).toBeDisabled();
     const retryKey = apiMock.runSecretRotation.mock.calls[0]?.[1];
     expect(retryKey).toEqual(reviewedKey);
     await user.click(submit());
@@ -2073,6 +2089,9 @@ describe("secrets surface", () => {
     expect(apiMock.secretRotation).toHaveBeenCalledWith(commandID);
     expect(detail.getByText("Provider login succeeded.")).toBeVisible();
     expect(detail.getByText("1 of 2 applications confirmed version 2 or later.")).toBeVisible();
+    expect(detail.getByText(/Approved retirement deadline/)).toHaveTextContent(/10:30:00.*UTC/);
+    expect(detail.getByText(/Last state change/)).toHaveTextContent(/10:31:00.*UTC/);
+    expect(screen.getByText(/10:00:00.*UTC.*1a468235/)).toBeVisible();
     expect(detail.getByText("inventory")).toBeVisible();
     expect(detail.getByText("Still waiting")).toBeVisible();
     expect(detail.getByText(/Retirement finished without confirmation from every application/)).toBeVisible();

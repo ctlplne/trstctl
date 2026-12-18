@@ -29,7 +29,7 @@ function adoptionProof(job: Job) {
 }
 
 function ApplicationEvidence({ job }: { job: Job }) {
-  const { t, formatDate } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   const proof = adoptionProof(job);
   if (!proof) return <p className="text-risk-critical">{t("secrets.rotationHistory.conflict")}</p>;
   const completed = job.phase === "completed";
@@ -64,7 +64,7 @@ function ApplicationEvidence({ job }: { job: Job }) {
       )}
       {job.single_phase_acknowledged && <p className="text-risk-critical">{t("secrets.rotationTerms.single")}</p>}
       {job.retire_not_before && Number.isFinite(Date.parse(job.retire_not_before)) && (
-        <p>{t("secrets.rotationHistory.deadline", { when: formatDate(job.retire_not_before) })}</p>
+        <p>{t("secrets.rotationHistory.deadline", { when: formatDateTime(job.retire_not_before, undefined, { timeStyle: "long" }) })}</p>
       )}
     </div>
   );
@@ -72,7 +72,7 @@ function ApplicationEvidence({ job }: { job: Job }) {
 
 type Prepare = { onPrepare?: (job: Job) => void };
 function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
-  const { t, formatDate } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   const [request, setRequest] = useState(0);
   const [result, setResult] = useState<Read<Job>>({ state: "loading" });
   const { id, key, provider } = selection;
@@ -142,7 +142,9 @@ function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
               {job.key} · {job.provider}
             </p>
             <p className="break-all font-mono text-xs text-muted-foreground">{job.id}</p>
-            <p className="text-muted-foreground">{t("secrets.rotationHistory.updated", { when: formatDate(job.updated_at) })}</p>
+            <p className="text-muted-foreground">
+              {t("secrets.rotationHistory.updated", { when: formatDateTime(job.updated_at, undefined, { timeStyle: "long" }) })}
+            </p>
             <p className="font-medium">{Object.prototype.hasOwnProperty.call(phase, job.phase) ? phase[job.phase] : t("secrets.rotationHistory.unknown")}</p>
             {job.restored_version > 0 && <p>{t("secrets.rotationHistory.restoredVersion", { version: job.restored_version })}</p>}
             {job.result_version > 0 && <p>{t("secrets.rotationHistory.version", { version: job.result_version })}</p>}
@@ -180,7 +182,7 @@ function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
 }
 
 export function SecretRotationHistory({ submitted, onPrepare }: { submitted?: Selected } & Prepare) {
-  const { t, formatDate } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   const [selected, setSelected] = useState<Selected | undefined>(submitted);
   const [page, setPage] = useState<Read<SecretStaticRotationList> | null>(null);
   const [query, setQuery] = useState<{ cursor?: string } | null>(null);
@@ -228,7 +230,7 @@ export function SecretRotationHistory({ submitted, onPrepare }: { submitted?: Se
                   {item.key} · {item.provider}
                 </p>
                 <p className="text-muted-foreground">
-                  {formatDate(item.created_at)} · {item.id}
+                  {formatDateTime(item.created_at, undefined, { timeStyle: "long" })} · {item.id}
                 </p>
               </div>
               <Button

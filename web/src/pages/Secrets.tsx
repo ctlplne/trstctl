@@ -331,7 +331,6 @@ export function Secrets() {
   const [applicationLabels, setApplicationLabels] = useState("");
   const [retirementDelay, setRetirementDelay] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState<string | null>(null);
-  const [uncertainRotation, setUncertainRotation] = useState(false);
   const staticProvider = !!rotationRunProvider.trim() && !/^(connector:|dynamic-lease:)/.test(rotationRunProvider.trim());
   // Consent belongs to the displayed terms and the current operator only.
   const termsKey = JSON.stringify([
@@ -348,7 +347,8 @@ export function Secrets() {
   ]);
   const acceptedSinglePhase = staticProvider && termsKey === acceptedTerms;
   const [rotationRunBusy, setRotationRunBusy] = useState(false);
-  const [rotationRunError, setRotationRunError] = useState<string | null>(null);
+  const [rotationRunError, setRotationRunError] = useState<{ stage: "review" | "rejected" | "unknown"; message: string } | null>(null);
+  const uncertainRotation = rotationRunError?.stage === "unknown";
   const [rotationRun, setRotationRun] = useState<SecretRotation | null>(null);
   const [rotationPreview, setRotationPreview] = useState<{
     requestKey: string;
@@ -1151,9 +1151,9 @@ export function Secrets() {
 
   async function submitRollbackRotation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canRotate || rotationRunBusy) return;
+    // Keep the original request key available when a submitted command lost its response.
+    if (!canRotate || rotationRunBusy || (uncertainRotation && reviewedRotation)) return;
     setRotationRunError(null);
-    setUncertainRotation(false);
     setRotationRun(null);
     setRotationPreview(null);
     setRotationRunBusy(true);
@@ -1182,7 +1182,7 @@ export function Secrets() {
       const idempotencyKey = reviewedRotation?.idempotencyKey ?? newIdempotencyKey();
       setRotationPreview({ requestKey: rotationRequestKey, request: rotationRequest, plan, termsKey, idempotencyKey });
     } catch (err) {
-      setRotationRunError(apiProblemMessage(err, "Could not preview secret rotation"));
+      setRotationRunError({ stage: "review", message: apiProblemMessage(err, "Could not preview secret rotation") });
     } finally {
       setRotationRunBusy(false);
     }
@@ -1195,12 +1195,11 @@ export function Secrets() {
     setRotationRunBusy(true);
     try {
       setRotationRun(await api.runSecretRotation(reviewedRotation.request, reviewedRotation.idempotencyKey));
-      setUncertainRotation(false);
       setAcceptedTerms(null);
       setRotationPreview(null);
     } catch (err) {
-      setUncertainRotation(!(err instanceof ApiError) || err.status >= 500);
-      setRotationRunError(apiProblemMessage(err, "Could not run reviewed secret rotation"));
+      const rejected = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
+      setRotationRunError({ stage: rejected ? "rejected" : "unknown", message: apiProblemMessage(err, "Could not run reviewed secret rotation") });
     } finally {
       setRotationRunBusy(false);
     }
@@ -1714,6 +1713,7 @@ export function Secrets() {
                 <form
                   aria-label={t("parity.runRollbackSafeRotation_5a7f2d")}
                   onChange={(e) => {
+                    if (!uncertainRotation) setRotationRunError(null);
                     if (!(e.target instanceof HTMLInputElement && e.target.type === "checkbox")) setAcceptedTerms(null);
                   }}
                   onSubmit={(event) => void submitRollbackRotation(event)}
@@ -1825,7 +1825,7 @@ export function Secrets() {
                     </>
                   )}
                   <div className="md:col-span-2 xl:col-span-3">
-                    <Button type="submit" disabled={rotationRunBusy || !canRotate}>
+                    <Button type="submit" disabled={rotationRunBusy || !canRotate || (uncertainRotation && !!reviewedRotation)}>
                       {rotationRunBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                       {t("secrets.rotation.previewAction")}
                     </Button>
@@ -1931,9 +1931,17 @@ export function Secrets() {
                   </section>
                 )}
                 {rotationRunError && (
-                  <ErrorState title={t("parity.rollbackSafeRotationFailed_5f1a57")}>
-                    {rotationRunError}
-                    {uncertainRotation && reviewedRotation && <p>{t("secrets.rotationTerms.retryHelp")}</p>}
+                  <ErrorState
+                    title={
+                      rotationRunError.stage === "review"
+                        ? t("secrets.rotationTerms.reviewError")
+                        : uncertainRotation
+                          ? t("secrets.rotationTerms.unknown")
+                          : t("parity.rollbackSafeRotationFailed_5f1a57")
+                    }
+                  >
+                    {rotationRunError.message}
+                    {uncertainRotation && <p>{reviewedRotation ? t("secrets.rotationTerms.retryHelp") : t("secrets.rotationTerms.edited")}</p>}
                   </ErrorState>
                 )}
                 {readStore && !loadError && (

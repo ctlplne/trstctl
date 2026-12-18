@@ -7339,6 +7339,12 @@ export const messages = {
     defaultMessage: "This provider immediately invalidates the previous credential. Applications may lose access until they reload.",
     description: "Manual rotation review and retirement terms.",
   },
+  "secrets.rotationTerms.reviewError": { defaultMessage: "Rotation plan needs attention", description: "The operator has not submitted a rotation." },
+  "secrets.rotationTerms.unknown": { defaultMessage: "Rotation result unknown", description: "The submitted request might already be running." },
+  "secrets.rotationTerms.edited": {
+    defaultMessage: "Check rotation history before submitting a different plan. The earlier request may already be running.",
+    description: "The draft changed after the operator lost a reply.",
+  },
   "secrets.rotationTerms.retryHelp": {
     defaultMessage: "The result is uncertain. Check rotation history first. Running this same review again reuses the original request ID.",
     description: "Manual rotation review and retirement terms.",
