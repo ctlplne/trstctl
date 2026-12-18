@@ -22042,6 +22042,31 @@ export interface components {
                 first_certificate_id?: string;
                 first_method?: string;
             };
+            host_pool?: {
+                can_renew: boolean;
+                /** Format: uuid */
+                id: string;
+                members: {
+                    address?: string;
+                    /** Format: uuid */
+                    certificate_id?: string;
+                    /** Format: date-time */
+                    checked_at?: string;
+                    fingerprint?: string;
+                    /** Format: uuid */
+                    identity_id: string;
+                    observed_fingerprint?: string;
+                    /** Format: uuid */
+                    receipt_id?: string;
+                    revision?: string;
+                    /** @enum {string} */
+                    state: "verified" | "unconfirmed" | "blocked" | "pending" | "failed";
+                    target_id: string;
+                    target_name: string;
+                }[];
+                truncated?: boolean;
+                verified: number;
+            };
             identity: components["schemas"]["Identity"];
             /** @enum {string} */
             inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";

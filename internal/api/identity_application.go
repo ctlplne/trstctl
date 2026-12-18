@@ -238,6 +238,7 @@ type applicationDefaults struct {
 }
 
 type identityApplicationView struct {
+	HostPool            *applicationHostPool          `json:"host_pool,omitempty"`
 	CanReviewBackends   bool                          `json:"can_review_backends,omitempty"`
 	CanExportCBOM       bool                          `json:"can_export_cbom,omitempty"`
 	BackendVerification *cbom.ApplicationVerification `json:"backend_verification,omitempty"`
@@ -282,6 +283,11 @@ func (a *API) getIdentityApplicationView(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	view, err := a.identityApplicationView(r.Context(), tenantID, r.PathValue("id"))
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	view.HostPool, err = a.applicationHostPool(r, tenantID, view.Identity)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -957,6 +963,7 @@ func identityApplicationSchemas() map[string]*Schema {
 		"ApplicationBackendReviewRequest": object(map[string]*Schema{"backends": backends, "previous_review_id": str()}, "backends"),
 		"ApplicationBackendReview":        object(map[string]*Schema{"review_id": str(), "reviewed_at": timestamp(), "backends": backends}, "review_id", "reviewed_at", "backends"),
 		"IdentityApplicationView": object(map[string]*Schema{
+			"host_pool":            applicationHostPoolSchema(),
 			"backend_verification": applicationVerificationSchema(),
 			"can_review_backends":  {Type: "boolean"},
 			"can_export_cbom":      {Type: "boolean"},

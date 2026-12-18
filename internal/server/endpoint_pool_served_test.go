@@ -137,6 +137,50 @@ func TestServedEndpointPoolEnrollment(t *testing.T) {
 			t.Fatalf("host %d lost its own reviewed enrollment: %v", i+1, err)
 		}
 	}
+	// A pool must come from the exact reviewed links. A matching DNS name alone
+	// must never grant access or make a host appear verified. Initial enrollment
+	// has no host readback yet, even though every issuer accepted its request.
+	observer := seedScopedTokenSubject(t, h.store, h.tenant, "pool-reader", "identities:read", "connectors:read", "certs:read")
+	const neighbor = "77777777-7777-4777-8777-777777777713"
+	registerServedTenantID(t, h.servedHarness, neighbor, "pool-neighbor")
+	stranger := seedScopedToken(t, h.store, neighbor, "identities:read", "connectors:read", "certs:read")
+	for _, id := range []string{first, second, third} {
+		path := "/api/v1/identities/" + id + "/application"
+		code, raw := secretsReqKey(t, h.servedHarness, http.MethodGet, path, observer, "", nil)
+		var v struct {
+			Pool struct {
+				ID       string `json:"id"`
+				Verified int    `json:"verified"`
+				CanRenew bool   `json:"can_renew"`
+				Members  []struct {
+					Identity string `json:"identity_id"`
+					Target   string `json:"target_id"`
+					State    string `json:"state"`
+				} `json:"members"`
+			} `json:"host_pool"`
+		}
+		if code != 200 || json.Unmarshal(raw, &v) != nil || v.Pool.ID != first || len(v.Pool.Members) != 3 || v.Pool.Verified != 0 || v.Pool.CanRenew {
+			t.Fatalf("unverified pool: HTTP %d, members=%d, verified=%d", code, len(v.Pool.Members), v.Pool.Verified)
+		}
+		expected := map[string]string{first: hosts[0].ID, second: hosts[1].ID, third: hosts[2].ID}
+		for _, m := range v.Pool.Members {
+			if m.Identity == "" || m.Target == "" || expected[m.Identity] != m.Target || m.State == "verified" {
+				t.Fatal("incorrect member or invented readback")
+			}
+			delete(expected, m.Identity)
+		}
+		if len(expected) != 0 || bytes.Contains(raw, []byte("/srv/orders/listener.key")) {
+			t.Fatal("missing host or exposed key path")
+		}
+		code, raw = secretsReqKey(t, h.servedHarness, http.MethodGet, path, reader, "", nil)
+		if code != 200 || bytes.Contains(raw, []byte(`"host_pool"`)) {
+			t.Fatalf("reader without certificate access: HTTP %d", code)
+		}
+		code, raw = secretsReqKey(t, h.servedHarness, http.MethodGet, path, stranger, "", nil)
+		if code != 404 || bytes.Contains(raw, []byte(first)) {
+			t.Fatalf("neighbor saw host pool: HTTP %d", code)
+		}
+	}
 	if count := eventCount(t, h.log, h.tenant, projections.EventIdentityCreated) - before; count != 3 {
 		t.Fatalf("created %d identities", count)
 	}

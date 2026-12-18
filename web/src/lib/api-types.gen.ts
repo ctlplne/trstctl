@@ -6337,6 +6337,7 @@ export interface IdentityApplicationView {
   defaults: { connector?: string; issuer_id?: string; issuer_source?: string; owner_id?: string; profile_name?: string };
   destination?: { connector: string; enabled: boolean; last_delivery_at?: string; last_delivery_fingerprint?: string; last_delivery_status?: string; name: string; revision: string; target_id: string; verify_address?: string };
   enrollment?: { current_method?: string; first_certificate_id?: string; first_method?: string };
+  host_pool?: { can_renew: boolean; id: string; members: ({ address?: string; certificate_id?: string; checked_at?: string; fingerprint?: string; identity_id: string; observed_fingerprint?: string; receipt_id?: string; revision?: string; state: "verified" | "unconfirmed" | "blocked" | "pending" | "failed"; target_id: string; target_name: string })[]; truncated?: boolean; verified: number };
   identity: Identity;
   inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
   issuer: { certificate_issuer?: string; id?: string; name?: string; source: "platform" | "private" | "external" };

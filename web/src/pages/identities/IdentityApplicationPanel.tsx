@@ -14,6 +14,7 @@ import { api, type IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
 import { ApplicationBackends } from "./ApplicationBackends";
+import { ApplicationHostPool } from "./ApplicationHostPool";
 import { ApplicationBill } from "./ApplicationBill";
 
 const stateCopy = {
@@ -172,6 +173,7 @@ export function IdentityApplicationPanel({ identityId }: { identityId: string })
         </div>
       ) : (
         <>
+          {view.host_pool && <ApplicationHostPool view={view} pool={view.host_pool} refresh={result.refetch} />}
           <ApplicationBackends view={view} refresh={result.refetch} />
           {view.can_export_cbom && <ApplicationBill key={view.identity.id} view={view} />}
           {view.owner?.application && (

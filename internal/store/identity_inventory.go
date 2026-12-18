@@ -28,6 +28,7 @@ const deliveryReceiptTargetID = `coalesce(r.bound_target_id::text, CASE
 
 // InventoryEvidence is one identity's delivery evidence.
 type InventoryEvidence struct {
+	ReceiptID   string `json:"-"`
 	Fingerprint string
 	// ReceiptStatus records delivery, verification (including failure) or rollback.
 	// A later probe can contradict a successful receipt without rewriting it.
@@ -47,7 +48,13 @@ type InventoryEvidence struct {
 // VerificationFailed keeps the agent's negative answer visible even between
 // the delivery event and its separate verification receipt.
 func (e InventoryEvidence) VerificationFailed() bool {
-	return e.ProbeFailed || e.ReceiptStatus == "verify_failed" || e.ReceiptReason == "agent_delivered_verification_failed"
+	return e.ProbeFailed || e.DeliveryVerificationFailed()
+}
+
+// DeliveryVerificationFailed excludes independent probes. A later probe
+// failure cannot turn an earlier successful delivery into a retry candidate.
+func (e InventoryEvidence) DeliveryVerificationFailed() bool {
+	return e.ReceiptStatus == "verify_failed" || e.ReceiptReason == "agent_delivered_verification_failed"
 }
 
 // DeliveryStatus is the effective verdict for the bound destination. Keep
@@ -85,7 +92,7 @@ func identityInventoryEvidenceTx(ctx context.Context, tx pgx.Tx, tenantID string
 	out := map[string]InventoryEvidence{}
 	rows, err := tx.Query(ctx, `
 			SELECT DISTINCT ON (r.identity_id)
-			       r.identity_id::text, r.fingerprint, r.status, r.reason, r.updated_at,
+			       r.identity_id::text, r.id::text, r.fingerprint, r.status, r.reason, r.updated_at,
 			       coalesce(c.status = 'active', false),
 			       coalesce(v.vantage, ''), v.last_checked_at, coalesce(v.failed, false)
 			  FROM connector_delivery_receipts r
@@ -126,7 +133,7 @@ func identityInventoryEvidenceTx(ctx context.Context, tx pgx.Tx, tenantID string
 			id string
 			e  InventoryEvidence
 		)
-		if err := rows.Scan(&id, &e.Fingerprint, &e.ReceiptStatus, &e.ReceiptReason, &e.DeliveredAt, &e.Active, &e.ObservedVantage, &e.ObservedAt, &e.ProbeFailed); err != nil {
+		if err := rows.Scan(&id, &e.ReceiptID, &e.Fingerprint, &e.ReceiptStatus, &e.ReceiptReason, &e.DeliveredAt, &e.Active, &e.ObservedVantage, &e.ObservedAt, &e.ProbeFailed); err != nil {
 			return nil, err
 		}
 		if e.VerificationFailed() {

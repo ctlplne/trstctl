@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
@@ -10,7 +10,10 @@ import { ApplicationBackends } from "@/pages/identities/ApplicationBackends";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
 import { api } from "@/lib/api";
 
-const { requestRead, auth } = vi.hoisted(() => ({ requestRead: vi.fn(), auth: { user: { subject: "operator", permissions: ["certs:read"] } } }));
+const { requestRead, auth } = vi.hoisted(() => ({
+  requestRead: vi.fn(),
+  auth: { user: { tenant_id: "t1", subject: "operator", permissions: ["certs:read"] } },
+}));
 vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => auth }));
 const { read, approvalsPage, alertsPage } = vi.hoisted(() => ({ read: vi.fn(), approvalsPage: vi.fn(), alertsPage: vi.fn() }));
 vi.mock("@/lib/api", async (original) => {
@@ -95,6 +98,148 @@ function show() {
     </MemoryRouter>,
   );
 }
+
+describe("host-key pool in the application view", () => {
+  function pool(): NonNullable<IdentityApplicationView["host_pool"]> {
+    return {
+      id: "app-1",
+      verified: 3,
+      can_renew: true,
+      members: [1, 2, 3].map((i) => ({
+        identity_id: "app-" + i,
+        target_id: "target-" + i,
+        target_name: "host-" + i,
+        address: "127.0.0.1:804" + i,
+        revision: "r" + i,
+        state: "verified" as const,
+        certificate_id: "c" + i,
+        fingerprint: "fp" + i,
+        receipt_id: "receipt-" + i,
+      })),
+    };
+  }
+  function plan(i: string) {
+    const n = i.slice(-1);
+    return {
+      identity_id: i,
+      identity_name: "orders.example.test",
+      owner_id: "owner-1",
+      from: "deployed",
+      to: "renewing",
+      ready: true,
+      expected_version: 4,
+      request_fingerprint: "plan" + n,
+      selected_renewal: {
+        certificate_id: "c" + n,
+        fingerprint: "fp" + n,
+        target_id: "target-" + n,
+        target_revision: "r" + n,
+        issuer_source: "external",
+        issuer_id: "corp-digicert",
+        owner_id: "owner-1",
+        approval_required: n === "2",
+        profile: { profile_name: "orders-tls", profile_version: 4 },
+      },
+    } as Awaited<ReturnType<typeof api.previewSelectedRenewal>>;
+  }
+  const display = (p = pool()) => {
+    read.mockResolvedValue({ ...fixture(), host_pool: p });
+    show();
+  };
+  const review = () => screen.findByRole("button", { name: "Review all servers" });
+  beforeEach(() => {
+    cleanup();
+    read.mockReset();
+    auth.user.permissions = ["certs:read", "connectors:read", "identities:write"];
+    vi.spyOn(api, "previewSelectedRenewal").mockImplementation(async (id) => plan(id));
+    vi.spyOn(api, "applySelectedRenewal").mockImplementation(async (p) => ({ ...fixture().identity, id: p.identity_id, status: "renewing" }));
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+  it("requires a fresh review, sends each host its own renewal once and waits for new listener evidence", async () => {
+    const user = userEvent.setup();
+    display();
+    await user.click(await review());
+    const button = await screen.findByRole("button", { name: "Renew all servers" });
+    expect(api.previewSelectedRenewal).toHaveBeenCalledTimes(3);
+    expect(api.applySelectedRenewal).not.toHaveBeenCalled();
+    expect(screen.getByText(/approval required/i)).toBeInTheDocument();
+    expect(screen.getAllByText("No separate approver needed")).toHaveLength(2);
+    await user.click(button);
+    await waitFor(() => expect(api.applySelectedRenewal).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(api.applySelectedRenewal).mock.calls.map((c) => c[0].selected_renewal?.certificate_id)).toEqual(["c1", "c2", "c3"]);
+    expect(screen.queryByRole("button", { name: "Renew all servers" })).not.toBeInTheDocument();
+    expect(await screen.findByText("0 of 3 replacements verified")).toBeInTheDocument();
+  });
+  it("continues only the one unconfirmed request with its original preview after a partial reply", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.applySelectedRenewal)
+      .mockResolvedValueOnce({ ...fixture().identity, id: "app-1", status: "renewing" })
+      .mockRejectedValueOnce(new Error("lost response"));
+    display();
+    await user.click(await review());
+    await user.click(await screen.findByRole("button", { name: "Renew all servers" }));
+    expect(await screen.findByText(/Request unconfirmed/)).toBeInTheDocument();
+    const prior = vi.mocked(api.applySelectedRenewal).mock.calls[1][0];
+    await user.click(await screen.findByRole("button", { name: "Continue outstanding requests" }));
+    await waitFor(() => expect(api.applySelectedRenewal).toHaveBeenCalledTimes(4));
+    const attempts = vi.mocked(api.applySelectedRenewal).mock.calls;
+    expect(attempts[3][0]).toEqual(prior);
+    expect(attempts.map((c) => c[0].identity_id)).toEqual(["app-1", "app-2", "app-3", "app-2"]);
+  });
+  it("does not submit a subset if any target changed during review", async () => {
+    const user = userEvent.setup();
+    const different = plan("app-2");
+    if (different.selected_renewal) different.selected_renewal.target_revision = "reconfigured";
+    vi.mocked(api.previewSelectedRenewal).mockResolvedValueOnce(plan("app-1")).mockResolvedValueOnce(different);
+    display();
+    await user.click(await review());
+    expect(await screen.findByText(/Refresh the server group/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Renew all servers" })).not.toBeInTheDocument();
+    expect(api.applySelectedRenewal).not.toHaveBeenCalled();
+  });
+  it("rechecks the complete roster before any submission", async () => {
+    const user = userEvent.setup();
+    display();
+    await user.click(await review());
+    const button = await screen.findByRole("button", { name: "Renew all servers" });
+    const changed = pool();
+    changed.members.pop();
+    read.mockResolvedValue({ ...fixture(), host_pool: changed });
+    await user.click(button);
+    expect(await screen.findByText(/Refresh the server group/i)).toBeInTheDocument();
+    expect(api.applySelectedRenewal).not.toHaveBeenCalled();
+  });
+  it("keeps the failure visible on the first server and only opens the failed receipt", async () => {
+    const user = userEvent.setup();
+    const p = pool();
+    p.members[2].state = "failed";
+    p.members[2].observed_fingerprint = "previous-leaf";
+    p.verified = 2;
+    p.can_renew = false;
+    const detail = vi.spyOn(api, "connectorDelivery").mockRejectedValue(new Error("refused"));
+    display(p);
+    expect(await screen.findByText("2 of 3 servers verified")).toBeInTheDocument();
+    expect(screen.getByText("previous-leaf")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review all servers" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review delivery for host-3" }));
+    await waitFor(() => expect(detail).toHaveBeenCalledWith("receipt-3"));
+    expect(detail).toHaveBeenCalledTimes(1);
+    expect(api.applySelectedRenewal).not.toHaveBeenCalled();
+  });
+  it("blocks a truncated group instead of claiming partial coverage", async () => {
+    const p = pool();
+    p.truncated = true;
+    p.verified = 0;
+    p.members = [];
+    p.can_renew = false;
+    display(p);
+    expect(await screen.findByText(/too many servers/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review all servers" })).not.toBeInTheDocument();
+  });
+});
 
 describe("certificate application view (A244)", () => {
   beforeEach(() => {

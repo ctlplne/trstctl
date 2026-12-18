@@ -634,6 +634,11 @@ export function EndpointBindingWorkflow({
                   <Link className="font-medium text-primary underline" to={`/identities?identity=${encodeURIComponent(completed.identity.id)}`}>
                     {t("connectors.binding.reviewNewIdentity")}
                   </Link>
+                  {preview.pool_identity_id && (
+                    <Link className="font-medium text-primary underline" to={"/identities?identity=" + encodeURIComponent(preview.pool_identity_id)}>
+                      {t("hostPool.group")}
+                    </Link>
+                  )}
                   {preview.custody.key_origin === "host_agent" && (
                     <Button
                       type="button"

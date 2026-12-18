@@ -33075,6 +33075,89 @@
             },
             "type": "object"
           },
+          "host_pool": {
+            "properties": {
+              "can_renew": {
+                "type": "boolean"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "members": {
+                "items": {
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "certificate_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "checked_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "identity_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "observed_fingerprint": {
+                      "type": "string"
+                    },
+                    "receipt_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "verified",
+                        "unconfirmed",
+                        "blocked",
+                        "pending",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "target_id": {
+                      "type": "string"
+                    },
+                    "target_name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "identity_id",
+                    "target_id",
+                    "target_name",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "verified": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "verified",
+              "can_renew",
+              "members"
+            ],
+            "type": "object"
+          },
           "identity": {
             "$ref": "#/components/schemas/Identity"
           },

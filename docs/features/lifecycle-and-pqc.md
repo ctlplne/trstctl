@@ -656,6 +656,40 @@ TLS certificate's own lifetime, by its issuance date.
 
 ### Application view for certificates (A244)
 
+**Renew one application across servers with separate keys.** In **Connectors**,
+enroll the first host, then use **Add another server** for each additional
+destination. Choose a separate host agent and listener for each server. Each
+agent keeps its own key. Two certificates with the same DNS name belong to
+the same group only if you explicitly linked their enrollments.
+
+1. Select **Open server group** after enrollment, or open any member's
+   **Application view**. Compare the server names, addresses and last checks.
+   The count includes servers that failed or have no signed check yet.
+   **Refresh server group** reads recorded results. It does not probe a listener.
+2. Select **Review all servers**. Check each certificate, destination, issuer,
+   profile and approval requirement. A group review needs permission to see
+   every member and renew each identity. The group must have 2 to 100 members
+   with compatible settings, the same owner and CA, and verified delivery on
+   each current destination. Investigate any paused server before renewing.
+3. Select **Renew all servers** once and keep the view open until every
+   submission has a result. The console checks the server list again and
+   submits independent requests in order. Each request still needs its own
+   authorization and any required approval. Closing the tab can leave some
+   requests unsent. It does not cancel accepted requests.
+4. If a reply was lost, check the identity first. **Continue outstanding
+   requests** reuses the reviewed request identifiers in the open view.
+   After reopening the view, check the persisted results on each server.
+   A failed listener check leaves the group incomplete. Compare the expected
+   and observed fingerprints. Use **Review delivery** on the affected server
+   and retry only after correcting the cause. Confirm the live certificate
+   on each address with a fresh TLS client.
+
+The API returns `host_pool` in `GET /api/v1/identities/{id}/application` for
+authorized readers of linked hosts. A truncated group cannot be renewed from
+this view. For automation, preview and submit the selected renewal for each
+identity separately, preserving the selected certificate ID, expected version,
+preview fingerprint and idempotency key on retry.
+
 **Check a rollout on several backends.** In the identity's **Application view**,
 choose **Review backends**. Select each enabled destination that serves this
 certificate, including the configured delivery target. Each needs a distinct

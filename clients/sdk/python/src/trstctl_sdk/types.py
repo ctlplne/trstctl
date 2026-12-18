@@ -8785,6 +8785,7 @@ IdentityApplicationView = TypedDict(
         'defaults': dict[str, Any],
         'destination': dict[str, Any],
         'enrollment': dict[str, Any],
+        'host_pool': dict[str, Any],
         'identity': dict[str, Any],
         'inventory_state': str,
         'issuer': dict[str, Any],

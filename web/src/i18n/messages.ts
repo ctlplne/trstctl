@@ -42793,6 +42793,168 @@ export const messages = {
     defaultMessage: "Rollback open",
     description: "Independent certificate readings for the reviewed application backends.",
   },
+  "hostPool.title": {
+    defaultMessage: "Servers for {name}",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.help": {
+    defaultMessage:
+      "Each server keeps its own key and certificate. Counts use the latest signed checks and any later verification failures. Refresh to read the latest reports.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.count": {
+    defaultMessage: "{verified} of {count} servers verified",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.progress": {
+    defaultMessage: "{verified} of {count} replacements verified",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.refresh": {
+    defaultMessage: "Refresh server group",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.review": {
+    defaultMessage: "Review all servers",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.apply": {
+    defaultMessage: "Renew all servers",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.cancel": {
+    defaultMessage: "Close review",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.resume": {
+    defaultMessage: "Continue outstanding requests",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.discard": {
+    defaultMessage: "Clear completed review",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.recheck": {
+    defaultMessage: "Review delivery for {name}",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.close": {
+    defaultMessage: "Close delivery",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.missing": {
+    defaultMessage: "This group has too many servers for a complete review. No renewal was sent.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.expected": {
+    defaultMessage: "Expected certificate",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.observed": {
+    defaultMessage: "Observed on the listener",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.at": {
+    defaultMessage: "Checked {at}",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.unknown": {
+    defaultMessage: "No confirmed fingerprint",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.verified": {
+    defaultMessage: "Verified",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.blocked": {
+    defaultMessage: "Check the host, owner, issuer and destination settings",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.pending": {
+    defaultMessage: "Renewal in progress",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.failed": {
+    defaultMessage: "Verification or renewal failed",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.unconfirmed": {
+    defaultMessage: "Awaiting a signed check",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.details": {
+    defaultMessage: "View identity for {name}",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.unavailable": {
+    defaultMessage: "This delivery could not be confirmed. Refresh the server group before trying again.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.approval": {
+    defaultMessage: "Approval required",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.direct": {
+    defaultMessage: "No separate approver needed",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.reviewHelp": {
+    defaultMessage:
+      "Confirm the issuer and destinations below. Each server receives a separate request and generates its own key. Keep this view open until every submission has a result.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.drift": {
+    defaultMessage: "The server list, permissions or a certificate changed. Refresh the server group and review it again. No new requests were sent.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.reviewRoute": {
+    defaultMessage: "Issuer {issuer} · Profile {profile} · Destination {target}",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.defaultProfile": {
+    defaultMessage: "Server default",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.submitted": {
+    defaultMessage: "Request accepted. Waiting for a new signed check.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.waiting": {
+    defaultMessage: "Review approval · {status}",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.uncertain": {
+    defaultMessage: "Request unconfirmed. Check the identity before retrying this request.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.notReady": {
+    defaultMessage: "A new group renewal requires verified servers and permission to renew each identity.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.group": {
+    defaultMessage: "Open server group",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.partial": {
+    defaultMessage: "Some requests need attention. Continuing uses the same reviewed commands for outstanding servers only.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.done": {
+    defaultMessage: "New certificates verified on all reviewed servers.",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.inFlight": {
+    defaultMessage: "Checking the reviewed servers…",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.proof": {
+    defaultMessage: "Replacement verified",
+    description: "Application view for separately enrolled host certificates.",
+  },
+  "hostPool.changes": {
+    defaultMessage: "The reviewed servers changed. Check their individual records before continuing.",
+    description: "Application view for separately enrolled host certificates.",
+  },
   "identities.application.title": { defaultMessage: "Application view", description: "Application view of one certificate in identity detail." },
   "identities.application.scope": {
     defaultMessage:
