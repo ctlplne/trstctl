@@ -3,6 +3,7 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -13,6 +14,60 @@ import (
 	"github.com/smallstep/pkcs7"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
+
+func TestSCEPRenewalCommonNameEncoding(t *testing.T) {
+	// An independent client sends a UTF8String even when the built-in
+	// issuer encodes the same ASCII name as a PrintableString.
+	const name = "router.devices.example.test"
+	cn := func(tag int, value string) pkix.AttributeTypeAndValue {
+		return pkix.AttributeTypeAndValue{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: asn1.RawValue{Tag: tag, Bytes: []byte(value)}}
+	}
+	encode := func(seq pkix.RDNSequence) []byte {
+		t.Helper()
+		b, err := asn1.Marshal(seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	signer := &x509.Certificate{Subject: pkix.Name{CommonName: name}, Raw: []byte("verified signer")}
+	signer.RawSubject = encode(signer.Subject.ToRDNSequence())
+	utf := cn(asn1.TagUTF8String, name)
+	request := &SCEPRequest{MessageType: SCEPMessageRenewalReq, signerCert: signer}
+	for _, tc := range []struct {
+		label    string
+		subject  pkix.RDNSequence
+		extraDNS bool
+		permit   bool
+	}{
+		{"same bytes", signer.Subject.ToRDNSequence(), false, true},
+		{"different encoding", pkix.RDNSequence{{utf}}, false, true},
+		{"other case", pkix.RDNSequence{{cn(asn1.TagUTF8String, "Router.devices.example.test")}}, false, false},
+		{"other tag", pkix.RDNSequence{{cn(asn1.TagIA5String, name)}}, false, false},
+		{"another attribute", pkix.RDNSequence{{utf}, {{Type: asn1.ObjectIdentifier{2, 5, 4, 10}, Value: "Tenant"}}}, false, false},
+		{"duplicate CN", pkix.RDNSequence{{utf, utf}}, false, false},
+		{"extra name", pkix.RDNSequence{{utf}}, true, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			info := CSRInfo{CommonName: name, identity: enrollmentIdentity{subject: encode(tc.subject)}}
+			if tc.extraDNS {
+				var err error
+				info.identity.san, err = asn1.Marshal([]asn1.RawValue{{Class: asn1.ClassContextSpecific, Tag: 2, Bytes: []byte("other.devices.example.test")}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := request.RenewalSignerDER(func([]byte) (CSRInfo, error) { return info, nil })
+			if tc.permit {
+				if err != nil || !bytes.Equal(got, signer.Raw) {
+					t.Fatalf("same name refused: %v", err)
+				}
+			} else if err == nil || got != nil {
+				t.Fatal("unrelated identity admitted")
+			}
+		})
+	}
+}
 
 func TestSCEPBoundsSignerSetBeforeVerification(t *testing.T) {
 	signer, err := GenerateLockedKey(RSA2048)

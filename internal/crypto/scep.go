@@ -14,9 +14,11 @@ package crypto
 // SignedData echoing the transaction id and nonces.
 
 import (
+	"bytes"
 	stdcrypto "crypto"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
 	"fmt"
@@ -67,6 +69,25 @@ func (r *SCEPRequest) RequiresRenewalAdmission() bool {
 		(r.MessageType == SCEPMessagePKCSReq && r.signerCert != nil && VerifyCertificateSelfSignature(r.signerCert.Raw) != nil))
 }
 
+// The local issuer writes a single printable CN as PrintableString. Some
+// clients always encode the same text as UTF8String. Compare both complete
+// DER subjects against those two exact forms. Comparing parsed CNs alone
+// would discard additional attributes, duplicates and RDN grouping.
+func scepEquivalentCN(subject []byte, signer *x509.Certificate) bool {
+	cn := signer.Subject.CommonName
+	if cn == "" {
+		return false
+	}
+	rdns := pkix.Name{CommonName: cn}.ToRDNSequence()
+	issued, err := asn1.Marshal(rdns)
+	if err != nil || !bytes.Equal(signer.RawSubject, issued) {
+		return false
+	}
+	rdns[0][0].Value = asn1.RawValue{Tag: asn1.TagUTF8String, Bytes: []byte(cn)}
+	requested, err := asn1.Marshal(rdns)
+	return err == nil && bytes.Equal(subject, requested)
+}
+
 // RenewalSignerDER returns a copy of the verified CMS signer only for a
 // renewal of an identity it covers. Trust and standing are checked by the
 // issuer. The inspector must read the CSR from this same request.
@@ -77,6 +98,11 @@ func (r *SCEPRequest) RenewalSignerDER(inspect func([]byte) (CSRInfo, error)) ([
 	info, err := inspect(r.CSRDER)
 	if err != nil {
 		return nil, err
+	}
+	if !bytes.Equal(info.identity.subject, r.signerCert.RawSubject) && scepEquivalentCN(info.identity.subject, r.signerCert) {
+		// Only normalize this local copy. The usual typed SAN and issuance
+		// checks still apply to the signed request.
+		info.identity.subject = r.signerCert.RawSubject
 	}
 	if err := CSRInfoBoundToCertificateIdentity(info, r.signerCert); err != nil {
 		return nil, err

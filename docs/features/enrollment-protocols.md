@@ -263,7 +263,9 @@ instead of the [standard renewal request](https://www.rfc-editor.org/rfc/rfc8894
 An issued signing credential triggers the same renewal checks in both cases.
 The server checks
 the original enrollment, issuer, validity, revocation status and names
-before signing. A bootstrap certificate cannot take the old one's place.
+before signing. A device may encode the same single common name as UTF8String
+when the issuer wrote it as PrintableString. The text must match exactly.
+Extra attributes still fail. A bootstrap certificate cannot take the old one's place.
 If the certificate expired, was revoked or belongs to a different issuer,
 use the authorized first enrollment process and review ownership again.
 
