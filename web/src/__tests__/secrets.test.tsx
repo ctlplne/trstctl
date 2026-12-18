@@ -7,6 +7,8 @@ import type { CapabilityView, CapabilityViewItem } from "@/lib/api-types.gen";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { AppQueryProvider } from "@/lib/query";
 import { Secrets } from "@/pages/Secrets";
+import { RbacProvider } from "@/components/rbac";
+import { SecretRotationHistory } from "@/pages/secrets/SecretRotationHistory";
 import { RevealPanel } from "@/pages/secrets/SecretsPageParts";
 import { SecretImport } from "@/components/secrets/SecretImport";
 
@@ -2132,6 +2134,73 @@ describe("secrets surface", () => {
     await review();
     expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith(terms);
     expect(await form.findByRole("checkbox", { name: /I accept that the current credential/ })).not.toBeChecked();
+  });
+  it("opens the rotation audit history with just the command identifier and the relevant event types", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce(lastRotation);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    const panel = within(await screen.findByRole("region", { name: "Rotation details" }));
+    await panel.findByText("Provider login succeeded.");
+    const link = panel.getByRole("link", { name: "View rotation audit history" });
+    const to = new URL(link.getAttribute("href")!, "https://console.example");
+    expect(to.pathname).toBe("/audit");
+    expect(Object.fromEntries(to.searchParams)).toEqual({ type: "secret.static_rotation.queued,secret.static_rotation.advanced,secret.rotated", q: commandID });
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("keeps the audit shortcut unavailable without audit read access", async () => {
+    apiMock.secretRotation.mockResolvedValueOnce(lastRotation);
+    render(
+      <MemoryRouter>
+        <RbacProvider permissions={["secrets:read"]}>
+          <SecretRotationHistory submitted={lastRotation} />
+        </RbacProvider>
+      </MemoryRouter>,
+    );
+    const panel = within(await screen.findByRole("region", { name: "Rotation details" }));
+    await panel.findByText("Provider login succeeded.");
+    expect(panel.queryByRole("link", { name: "View rotation audit history" })).toBeNull();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("keeps the session refusal visible even with all applications confirmed until retirement completes", async () => {
+    const job = {
+      ...lastRotation,
+      consumer_adoption: "adopted",
+      consumer_states: lastRotation.consumer_states.map((row) => ({ ...row, verified_version: 2, adopted: true })),
+      retirement_issue: "postgres_session_termination_denied",
+    };
+    const active = { ...job, terminal: false, phase: "verified" };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [active] });
+    apiMock.secretRotation
+      .mockResolvedValueOnce(active)
+      .mockResolvedValueOnce({ ...job, phase: "retire_pending" })
+      .mockResolvedValueOnce(job);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    const detail = within(await screen.findByRole("region", { name: "Rotation details" }));
+    expect(await detail.findByText(/PostgreSQL refused permission/)).toBeVisible();
+    expect(detail.getByText(/2 of 2 applications confirmed/)).toBeVisible();
+    expect(detail.getByText(/worker will retry/)).toBeVisible();
+    expect(detail.getByText(/database operator/)).toBeVisible();
+    expect(detail.queryByRole("button", { name: "Prepare next rotation" })).toBeNull();
+    const refresh = () => user.click(detail.getByRole("button", { name: "Refresh rotation" }));
+    await refresh();
+    expect(await detail.findByText(/Automatic retries have stopped/)).toBeVisible();
+    expect(detail.queryByText(/worker will retry/)).toBeNull();
+    expect(detail.getByText(/PostgreSQL refused permission/)).toBeVisible();
+    await refresh();
+    expect(await detail.findByText("Rotation completed.")).toBeVisible();
+    expect(detail.queryByText(/PostgreSQL refused permission/)).toBeNull();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("never displays arbitrary worker details as a PostgreSQL permission diagnosis", async () => {
+    const job = { ...lastRotation, terminal: false, phase: "verified", retirement_issue: "private-test-fixture", error: "private-test-fixture" };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [job] });
+    apiMock.secretRotation.mockResolvedValueOnce(job);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText("Provider login succeeded.")).toBeVisible();
+    expect(screen.queryByText(/PostgreSQL refused permission|private-test-fixture/)).toBeNull();
   });
   it("rejects history details with a different provider for the same job identifier", async () => {
     apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });

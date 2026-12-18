@@ -200,6 +200,16 @@ function AuditWorkspace() {
         cell: (event) => event.sequence,
       },
       {
+        id: "time",
+        header: "Time",
+        sortable: true,
+        cell: (event) => (
+          <time dateTime={event.time} title={event.time}>
+            {formatDateTime(event.time, undefined, { timeStyle: "long" })}
+          </time>
+        ),
+      },
+      {
         id: "type",
         header: "Type",
         sortable: true,
@@ -222,19 +232,13 @@ function AuditWorkspace() {
         cell: (event) => resourceLabel(auditPresentation(event, readableEvents).data),
       },
       {
-        id: "time",
-        header: "Time",
-        sortable: true,
-        cell: (event) => event.time,
-      },
-      {
         id: "hash",
         header: "Hash",
         className: "font-mono text-xs",
         cell: (event) => shortHash(event.hash),
       },
     ],
-    [readableEvents, t],
+    [formatDateTime, readableEvents, t],
   );
 
   return (
@@ -279,7 +283,7 @@ function AuditWorkspace() {
           <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <SummaryFact label={t("audit.design.lastChangeShown")} value={readableEventType(lastShown.type)} />
             <SummaryFact label={t("audit.design.changedBy")} value={presentationActorLabel(lastShownFields!, t)} />
-            <SummaryFact label={t("audit.design.when")} value={formatDateTime(lastShown.time)} />
+            <SummaryFact label={t("audit.design.when")} value={formatDateTime(lastShown.time, undefined, { timeStyle: "long" })} />
             <SummaryFact
               label={t("audit.design.result")}
               value={
@@ -689,6 +693,12 @@ function EventDetail({ event, presentation }: { event: AuditEvent | null; presen
         <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.sequence.0740f4bade")}</dt>
           <dd className="font-mono text-xs">{event.sequence}</dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{t("audit.event.recordedTime")}</dt>
+          <dd className="break-all font-mono text-xs">
+            <time dateTime={event.time}>{event.time}</time>
+          </dd>
         </div>
         <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.hash.a91069147f")}</dt>

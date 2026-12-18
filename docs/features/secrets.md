@@ -1209,6 +1209,26 @@ In **Secrets**, open **Rotate, schedule, or delete**. For a static provider:
    credential, then record its verified version and check again. Check an
    in-progress or failed rollback at the provider before starting another change.
    Connector deliveries have separate delivery receipts.
+6. With audit read access, choose **View rotation audit history** on the job.
+   The search includes the job ID and filters for the request, changes of
+   phase and publication of the new version. The table uses one time zone.
+   Open an event to check its original timestamp. To confirm adoption
+   separately, compare each application's reported version and its
+   `secret.delivery.reported` record with the new version and a live login.
+   A job search alone cannot prove which applications switched.
+
+If PostgreSQL refuses permission to end a session, the replacement may
+already work while a previous connection can still read or write. The job
+detail reports `retirement_issue: postgres_session_termination_denied`
+when the worker records that refusal. A rejected new login proves only that
+a new session cannot start. Ask the database operator to check the retiring
+account and active sessions at the target. Confirm the replacement login and
+its grants. Have the operator close the old sessions or correct the issuer's
+permission for that account. Keep the original job open while retries remain.
+If automatic retries have stopped, complete retirement at the provider and
+preserve evidence of the intervention. Check both that the old login is
+refused and that existing sessions have ended. An absent warning alone
+does not establish this.
 
 `POST /api/v1/secrets/rotations` accepts three provider modes. `connector:<target>`
 commits one application-secret event plus its sealed outbox intent before returning

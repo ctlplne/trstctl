@@ -3,6 +3,7 @@
 package dynsecret
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -80,6 +81,14 @@ func TestPostgresLeaseLimitedIssuerRevocation(t *testing.T) {
 				t.Fatal("fixture must have no inherited rights on issued login")
 			}
 			first := b.Revoke(ctx, ref)
+			var reason interface{ SafeDeliveryClass() string }
+			if tc == "live session" {
+				if !errors.As(first, &reason) || reason.SafeDeliveryClass() != "postgres_session_termination_denied" {
+					t.Errorf("session permission failure has no safe reason")
+				}
+			} else if errors.As(first, &reason) && reason.SafeDeliveryClass() == "postgres_session_termination_denied" {
+				t.Error("unrelated cleanup failure blamed on active sessions")
+			}
 			if conn, err := login(); err == nil {
 				_ = conn.Close(ctx)
 				t.Fatal("revoked credential still starts a fresh session")

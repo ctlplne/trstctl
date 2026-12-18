@@ -5552,6 +5552,10 @@ export const messages = {
     description: "Explains retained audit proof after independently verified key destruction.",
   },
   "audit.protection.signedSource": { defaultMessage: "Signed source", description: "Disclosure of the immutable ciphertext audit commitment." },
+  "audit.event.recordedTime": {
+    defaultMessage: "Original timestamp",
+    description: "Exact event timestamp with the recorded offset and fractional seconds.",
+  },
   "audit.event.affectedResources": {
     defaultMessage: "Affected resources",
     description: "Heading for conservative links derived from recognized audit-event resource identifiers.",
@@ -7407,6 +7411,27 @@ export const messages = {
   "secrets.rotationHistory.rollbackFailed": {
     defaultMessage: "Rollback failed. Check both accounts and restore service before retrying.",
     description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.audit": {
+    defaultMessage: "View rotation audit history",
+    description: "Open the authorized change history for this rotation job.",
+  },
+  "secrets.rotationHistory.sessionDenied": {
+    defaultMessage: "PostgreSQL refused permission to end a session. The old connection may still work even if new logins fail.",
+    description: "Reason a verified database password change is waiting on the provider.",
+  },
+  "secrets.rotationHistory.sessionRepair": {
+    defaultMessage:
+      "Ask the database operator to check sessions for the previous login and the issuer’s permission to end them. Verify the replacement and avoid starting another rotation.",
+    description: "Narrow recovery for a blocked PostgreSQL session.",
+  },
+  "secrets.rotationHistory.sessionRetry": {
+    defaultMessage: "The worker will retry. Refresh this job after the permission check and confirm the old sessions have ended.",
+    description: "An existing retirement job can still retry.",
+  },
+  "secrets.rotationHistory.sessionStopped": {
+    defaultMessage: "Automatic retries have stopped. Have the database operator finish retirement and verify the old login and its sessions are closed.",
+    description: "The retirement retry budget is exhausted.",
   },
   "secrets.rotationHistory.retirePending": {
     defaultMessage: "The previous credential may still work. Check retirement at the provider.",

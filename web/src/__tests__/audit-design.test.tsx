@@ -55,6 +55,40 @@ describe("Route 035 change-history hierarchy", () => {
     apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "signed", chain_head: "sha256:change-seven" });
   });
 
+  it("shows rotation steps on one clock and retains the original event offset and precision in details", async () => {
+    const events = ["2026-12-18T12:43:52.540617Z", "2026-12-18T18:13:53.447675+05:30", "2026-12-18T12:43:53.459182Z"].map((time, i) => ({
+      id: "evt-" + i,
+      tenant_id: "tenant-1",
+      sequence: 136 + i,
+      time,
+      type: i === 1 ? "secret.rotated" : "secret.static_rotation.advanced",
+      data: i === 1 ? { name: "reader" } : { phase: i === 0 ? "staged" : "cutover" },
+    }));
+    const saved = JSON.stringify(events);
+    apiMock.auditWindow.mockResolvedValue({ events });
+    const user = userEvent.setup();
+    render(
+      <AppQueryProvider>
+        <MemoryRouter initialEntries={["/audit?q=reader"]}>
+          <main>
+            <Audit />
+          </main>
+        </MemoryRouter>
+      </AppQueryProvider>,
+    );
+    const table = await screen.findByRole("table", { name: "Tenant audit events" });
+    const clocks = Array.from(table.querySelectorAll("time"));
+    expect(clocks.map((el) => el.dateTime)).toEqual(events.map((e) => e.time));
+    for (const [index, value] of ["12:43:52", "12:43:53", "12:43:53"].entries()) {
+      expect(clocks[index]).toHaveTextContent(value);
+      expect(clocks[index]).toHaveTextContent("UTC");
+    }
+    await user.click(within(table).getByRole("button", { name: "View event 137" }));
+    const panel = within(screen.getByRole("region", { name: "Event detail" }));
+    expect(panel.getByText(events[1].time, { exact: true })).toBeVisible();
+    expect(JSON.stringify(events)).toEqual(saved);
+  });
+
   it("distinguishes a manual retry from confirmed delivery and preserves its exact audit scope", async () => {
     const event = {
       id: "retry-a",

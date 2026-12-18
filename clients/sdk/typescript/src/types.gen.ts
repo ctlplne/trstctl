@@ -30490,6 +30490,11 @@ export interface components {
             retire_approved_by?: string;
             /** Format: date-time */
             retire_not_before?: string;
+            /**
+             * @description On an individual job, the latest recorded retirement attempt was denied permission to end a PostgreSQL session. Absence does not prove termination.
+             * @enum {string}
+             */
+            retirement_issue?: "postgres_session_termination_denied";
             /** @enum {string} */
             rotation_phase?: "two_phase" | "single_phase";
             /** Format: uuid */

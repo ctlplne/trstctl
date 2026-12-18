@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"trstctl.com/trstctl/internal/cloudhttp"
@@ -281,6 +282,16 @@ func (b *PostgresBackend) retireTwoUser(ctx context.Context, account string) err
 // signal; a busy server can take a moment to end the process.
 const postgresSessionExitWait = 10 * time.Second
 
+// Report only a typed permission refusal from this specific operation.
+// The server can include private details in its error text.
+type postgresSessionDenied struct{ cause error }
+
+func (postgresSessionDenied) Error() string {
+	return "dynsecret postgres: permission denied ending a retired session"
+}
+func (postgresSessionDenied) SafeDeliveryClass() string { return "postgres_session_termination_denied" }
+func (e postgresSessionDenied) Unwrap() error           { return e.cause }
+
 func terminatePostgresRoleSessions(ctx context.Context, conn *pgx.Conn, account string) error {
 	deadline := time.Now().Add(postgresSessionExitWait)
 	for pause := 20 * time.Millisecond; ; pause = min(2*pause, time.Second) {
@@ -310,6 +321,10 @@ func terminatePostgresRoleSessions(ctx context.Context, conn *pgx.Conn, account 
 			// The next list, rather than this flag, decides completion.
 			var sent bool
 			if err := conn.QueryRow(ctx, `SELECT pg_terminate_backend($1)`, pid).Scan(&sent); err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "42501" {
+					return postgresSessionDenied{cause: err}
+				}
 				return fmt.Errorf("dynsecret postgres: terminate retired session: %w", err)
 			}
 		}

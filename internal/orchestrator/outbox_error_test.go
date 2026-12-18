@@ -37,6 +37,10 @@ func TestOnlyVerifiedChangedChannelTestStopsBeforeRetryBudget(t *testing.T) {
 }
 
 func TestPersistedDeliveryErrorAcceptsOnlyClosedSafeClasses(t *testing.T) {
+	const permission = "postgres_session_termination_denied"
+	if persistedDeliveryError(classifiedOutboxTestError{class: permission}) != permission || persistedDeliveryError(errors.New(permission)) != "external_delivery_failed" || persistedDeliveryError(classifiedOutboxTestError{class: permission + " details"}) != "external_delivery_failed" {
+		t.Error("only the exact typed session refusal may be stored")
+	}
 	const testTarget = "notification_test_destination_changed"
 	if persistedDeliveryError(classifiedOutboxTestError{class: testTarget}) != testTarget || persistedDeliveryError(errors.New(testTarget)) != "external_delivery_failed" {
 		t.Fatal("only the typed changed channel test error is safe to persist")

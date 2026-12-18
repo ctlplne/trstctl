@@ -18037,6 +18037,7 @@ SecretStaticRotation = TypedDict(
         'retire_after_seconds': int,
         'retire_approved_by': str,
         'retire_not_before': str,
+        'retirement_issue': str,
         'rotation_phase': str,
         'schedule_id': str,
         'single_phase_acknowledged': bool,

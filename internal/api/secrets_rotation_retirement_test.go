@@ -6,7 +6,49 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/store"
 )
+
+func TestSessionRetirementIssueRequiresExactRetryEvidence(t *testing.T) {
+	const code = "postgres_session_termination_denied"
+	cmd := store.SecretStaticRotationCommand{Phase: store.SecretStaticRotationVerified, OutboxID: 92}
+	attempt := store.OutboxAttempt{ID: 92, Destination: store.SecretStaticRotationDestination, Attempts: 1, Status: "pending", LastError: code}
+	if got := staticSessionRetirementIssue(cmd, attempt); got != code {
+		t.Fatalf("missing explanation for an exact session failure: %q", got)
+	}
+	for name, change := range map[string]func(*store.SecretStaticRotationCommand, *store.OutboxAttempt){
+		"no attempt":          func(_ *store.SecretStaticRotationCommand, r *store.OutboxAttempt) { r.Attempts = 0 },
+		"unbound":             func(c *store.SecretStaticRotationCommand, r *store.OutboxAttempt) { c.OutboxID = 0; r.ID = 0 },
+		"another command":     func(_ *store.SecretStaticRotationCommand, r *store.OutboxAttempt) { r.ID++ },
+		"another destination": func(_ *store.SecretStaticRotationCommand, r *store.OutboxAttempt) { r.Destination = "other" },
+		"untrusted detail": func(_ *store.SecretStaticRotationCommand, r *store.OutboxAttempt) {
+			r.LastError = code + " test detail"
+		},
+		"waiting for consumers":  func(_ *store.SecretStaticRotationCommand, r *store.OutboxAttempt) { r.LastError = "delivery_deferred" },
+		"worker already stopped": func(_ *store.SecretStaticRotationCommand, r *store.OutboxAttempt) { r.Status = "failed" },
+		"receipt not settled": func(c *store.SecretStaticRotationCommand, _ *store.OutboxAttempt) {
+			c.Phase = store.SecretStaticRotationRetirePending
+		},
+		"settled": func(_ *store.SecretStaticRotationCommand, r *store.OutboxAttempt) { r.Status = "delivered" },
+		"rolled back": func(c *store.SecretStaticRotationCommand, _ *store.OutboxAttempt) {
+			c.Phase = store.SecretStaticRotationRolledBack
+		},
+		"finished": func(c *store.SecretStaticRotationCommand, _ *store.OutboxAttempt) {
+			c.Phase = store.SecretStaticRotationCompleted
+		},
+	} {
+		c, r := cmd, attempt
+		change(&c, &r)
+		if staticSessionRetirementIssue(c, r) != "" {
+			t.Errorf("unrelated warning: %s", name)
+		}
+	}
+	cmd.Phase, attempt.Status = store.SecretStaticRotationRetirePending, "failed"
+	if staticSessionRetirementIssue(cmd, attempt) != code {
+		t.Error("exhausted retry lost permission reason")
+	}
+}
 
 // A240: the retirement gate takes up to 32 distinct consumer labels and an
 // approved deadline of at most 30 days; consumers without a deadline are

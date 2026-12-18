@@ -12981,6 +12981,7 @@ export interface SecretStaticRotation {
   retire_after_seconds?: number;
   retire_approved_by?: string;
   retire_not_before?: string;
+  retirement_issue?: "postgres_session_termination_denied";
   rotation_phase?: "two_phase" | "single_phase";
   schedule_id?: string;
   single_phase_acknowledged?: boolean;

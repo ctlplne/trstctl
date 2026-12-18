@@ -63787,6 +63787,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "retirement_issue": {
+            "description": "On an individual job, the latest recorded retirement attempt was denied permission to end a PostgreSQL session. Absence does not prove termination.",
+            "enum": [
+              "postgres_session_termination_denied"
+            ],
+            "type": "string"
+          },
           "rotation_phase": {
             "enum": [
               "two_phase",

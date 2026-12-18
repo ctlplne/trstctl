@@ -7889,6 +7889,7 @@ func componentSchemas() map[string]*Schema {
 		"ttl_seconds": {Type: "integer"}, "new_expires_at": timestamp(),
 		"consumers": {Type: "array", Items: str()}, "retire_after_seconds": {Type: "integer"},
 		"retire_approved_by": str(), "retire_not_before": timestamp(),
+		"retirement_issue": {Type: "string", Enum: []string{"postgres_session_termination_denied"}, Description: "On an individual job, the latest recorded retirement attempt was denied permission to end a PostgreSQL session. Absence does not prove termination."},
 		"credential_valid": {Type: "boolean", Description: "The successor passed its own verification."},
 		"consumer_adoption": {Type: "string", Enum: []string{"not_requested", "pending", "adopted"},
 			Description: "Whether every named consumer reported the result version verified; kept apart from credential_valid."},

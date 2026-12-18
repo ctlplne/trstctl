@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Can } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type SecretStaticRotation as Job, type SecretStaticRotationList } from "@/lib/api";
@@ -142,6 +144,16 @@ function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
               {job.key} · {job.provider}
             </p>
             <p className="break-all font-mono text-xs text-muted-foreground">{job.id}</p>
+            {/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(job.id) && (
+              <Can permission="audit:read">
+                <Link
+                  className="w-fit font-medium text-link underline"
+                  to={`/audit?${new URLSearchParams({ type: "secret.static_rotation.queued,secret.static_rotation.advanced,secret.rotated", q: job.id })}`}
+                >
+                  {t("secrets.rotationHistory.audit")}
+                </Link>
+              </Can>
+            )}
             <p className="text-muted-foreground">
               {t("secrets.rotationHistory.updated", { when: formatDateTime(job.updated_at, undefined, { timeStyle: "long" }) })}
             </p>
@@ -157,6 +169,14 @@ function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
                   ? t("secrets.rotationHistory.connected")
                   : t("secrets.rotationHistory.unconfirmed")}
             </p>
+            {job.retirement_issue === "postgres_session_termination_denied" &&
+              ((job.phase === "verified" && !job.terminal) || (job.phase === "retire_pending" && job.terminal)) && (
+                <div className="space-y-1 rounded-control border border-status-warning/50 bg-status-warning/10 p-3">
+                  <p className="font-semibold">{t("secrets.rotationHistory.sessionDenied")}</p>
+                  <p>{t("secrets.rotationHistory.sessionRepair")}</p>
+                  <p>{job.terminal ? t("secrets.rotationHistory.sessionStopped") : t("secrets.rotationHistory.sessionRetry")}</p>
+                </div>
+              )}
             <ApplicationEvidence job={job} />
             {onPrepare &&
               job.phase === "completed" &&

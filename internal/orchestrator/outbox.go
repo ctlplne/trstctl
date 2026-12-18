@@ -1577,6 +1577,7 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",
 			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict",
+			"postgres_session_termination_denied",
 			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed":
 			return class, true
 		}

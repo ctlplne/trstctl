@@ -895,6 +895,7 @@ func (a *API) writeStaticRotationSecretVersion(ctx context.Context, cmd store.Se
 // ---- served views ---------------------------------------------------------
 
 type secretStaticRotationView struct {
+	RetirementIssue string     `json:"retirement_issue,omitempty"`
 	ID              string     `json:"id"`
 	Provider        string     `json:"provider"`
 	ProviderType    string     `json:"provider_type,omitempty"`
@@ -1005,7 +1006,34 @@ func (a *API) getStaticSecretRotation(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	// Read the exact worker receipt only for an authorized detail request.
+	// Lists stay bounded and a historical success never inherits a later failure.
+	if cmd.OutboxID > 0 && (cmd.Phase == store.SecretStaticRotationVerified || cmd.Phase == store.SecretStaticRotationRetirePending) {
+		attempt, err := a.store.GetOutboxAttemptByKey(r.Context(), tenantID, store.SecretStaticRotationDestination, store.SecretStaticRotationOutboxIdempotencyKey(cmd.TenantEpoch, cmd.ID))
+		if err != nil && !store.IsNotFound(err) {
+			a.writeError(w, err)
+			return
+		}
+		if err == nil {
+			view.RetirementIssue = staticSessionRetirementIssue(cmd, attempt)
+		}
+	}
 	a.writeJSON(w, http.StatusOK, view)
+}
+
+// Never return raw provider or outbox errors to the client.
+func staticSessionRetirementIssue(cmd store.SecretStaticRotationCommand, attempt store.OutboxAttempt) string {
+	const denied = "postgres_session_termination_denied"
+	// Command and worker receipt are read separately. Suppress an inconsistent
+	// pair rather than promising a retry that has just stopped.
+	retrying := cmd.Phase == store.SecretStaticRotationVerified && attempt.Status == "pending"
+	stopped := cmd.Phase == store.SecretStaticRotationRetirePending && attempt.Status == "failed"
+	if (retrying || stopped) &&
+		cmd.OutboxID > 0 && cmd.OutboxID == attempt.ID && attempt.Destination == store.SecretStaticRotationDestination &&
+		attempt.Attempts > 0 && attempt.LastError == denied {
+		return denied
+	}
+	return ""
 }
 
 // listStaticSecretRotations pages commands newest first, optionally for one
