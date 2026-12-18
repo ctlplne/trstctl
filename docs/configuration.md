@@ -6169,6 +6169,23 @@ or deactivated work releases its pending share while its event history remains.
 | `TRSTCTL_PROTOCOLS_SPIFFE_SERVE_LOCAL_WORKLOADS` | `false` | Keep the control plane's own Workload API socket issuing SVIDs to workloads on the control-plane machine (`protocols.spiffe.serve_local_workloads`). Off, the socket serves trust bundles and JWT validation only and refuses `FetchX509SVID`/`FetchJWTSVID`, naming the host agent's `--workload-api-socket`; every refusal and, when on, every issuance is recorded as `spiffe.workload_api.local_socket_used`. The eval profile turns it on. |
 | `TRSTCTL_PROTOCOLS_SSH_ENABLED` / `…_TENANT_ID` | `false` / — | Serve the SSH CA JSON endpoints and KRL for the named tenant. |
 
+Before restarting a host that serves CMP, run `trstctl --check-config` as the
+service account with the same settings and file mounts. This includes the
+evaluation profile. The check reads each configured client trust and revocation
+file (regular PEM files up to 2 MiB each, with at most 32 revocation lists).
+If it names a setting, correct that path, its read permissions or the file
+contents and check again before restarting.
+
+A summary showing `unset (enrollment refused)` means the CMP listener can run
+but has no trusted client identities. Set
+`TRSTCTL_PROTOCOLS_CMP_CLIENT_TRUST_ANCHOR_FILE` to the intended public
+certificates. For devices signed by an external CA, also set
+`TRSTCTL_PROTOCOLS_CMP_CLIENT_CRL_FILE`. The check parses certificates and
+checks revocation list scope and dates. Complete a permitted enrollment with
+a real client to verify the actual chain, revocation signatures, issuer coverage
+and tenant policy. Replace revocation lists atomically before they expire.
+The service rereads them on external enrollment. Restart to change trust anchors.
+
 Host agents deliver workload identities through `protocols.spiffe.entries` in the
 config file (there is no environment variable for a list). Each entry binds a
 workload's SPIFFE ID, inside `protocols.spiffe.trust_domain`, to the selectors the

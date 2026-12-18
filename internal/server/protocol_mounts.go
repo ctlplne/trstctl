@@ -1436,33 +1436,3 @@ func (a auditTimestamper) Timestamp(ctx context.Context, hashedMessage []byte) (
 	}
 	return a.srv.protocols.tsa.Timestamp(ctx, hashedMessage)
 }
-
-// loadCMPClientTrustAnchors reads the PEM bundle whose certificates a CMP
-// client's PKIMessage protection identity must chain to. An unset path yields no
-// anchors, which leaves the served CMP mount refusing to enroll (fail closed)
-// rather than accepting a self-signed protection identity.
-func loadCMPClientTrustAnchors(path string) ([][]byte, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return nil, nil
-	}
-	pemBytes, err := os.ReadFile(path) // #nosec G304 -- operator-configured trust bundle path (CWE-22)
-	if err != nil {
-		return nil, fmt.Errorf("server: read CMP client trust anchors: %w", err)
-	}
-	var anchors [][]byte
-	for rest := pemBytes; len(rest) > 0; {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		if block.Type == "CERTIFICATE" {
-			anchors = append(anchors, append([]byte(nil), block.Bytes...))
-		}
-	}
-	if len(anchors) == 0 {
-		return nil, fmt.Errorf("server: CMP client trust anchor file %q contains no certificates", path)
-	}
-	return anchors, nil
-}

@@ -278,6 +278,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		cfg.Backup.AllowUnencrypted = true
 	}
 	if flags.checkConfig {
+		if err := server.CheckCMPClientFiles(cfg.Protocols); err != nil {
+			return true, err
+		}
 		if err := server.CheckSPIFFESocket(cfg.Protocols); err != nil {
 			return true, err
 		}
@@ -769,6 +772,11 @@ func configSummary(cfg *config.Config) string {
 	fmt.Fprintf(&b, "protocols.scep.enabled: %t\n", protocols.SCEP.Enabled)
 	fmt.Fprintf(&b, "protocols.cmp.enabled: %t\n", protocols.CMP.Enabled)
 	if protocols.CMP.Enabled {
+		if strings.TrimSpace(protocols.CMPClientTrustAnchorFile) == "" {
+			b.WriteString("protocols.cmp.client_trust_anchors: unset (enrollment refused)\n")
+		} else {
+			b.WriteString("protocols.cmp.client_trust_anchors: configured\n")
+		}
 		fmt.Fprintf(&b, "protocols.cmp.allow_ra_enrollment: %t\n", protocols.CMPAllowRAEnrollment)
 	}
 	fmt.Fprintf(&b, "protocols.tsa.enabled: %t\n", protocols.TSA.Enabled)

@@ -3,15 +3,11 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -180,42 +176,6 @@ func (s *Server) checkCMPProtectionCertificate(ctx context.Context, tenantID str
 		return err
 	}
 	return crypto.VerifyCMPProtectionCRLs(req.ProtectionChainDER, crls, time.Now().UTC())
-}
-
-// loadCMPClientCRLs rereads an operator-owned local bundle on each request so
-// replacing it atomically updates revocation decisions without a process
-// restart. A missing, oversized, malformed, or empty bundle refuses issuance.
-func loadCMPClientCRLs(path string) ([][]byte, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, errors.New("server: external CMP client CAs need a current CRL bundle")
-	}
-	f, err := os.Open(path) // #nosec G304 -- operator-configured local public CRL path, not request input; read bounded below (CWE-22)
-	if err != nil {
-		return nil, fmt.Errorf("server: open CMP client CRL bundle: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	const maxCRLBundleBytes = 2 << 20
-	data, err := io.ReadAll(io.LimitReader(f, maxCRLBundleBytes+1))
-	if err != nil || len(data) > maxCRLBundleBytes {
-		return nil, errors.New("server: CMP client CRL bundle is unreadable or too large")
-	}
-	var crls [][]byte
-	for len(bytes.TrimSpace(data)) > 0 {
-		data = bytes.TrimSpace(data)
-		if !bytes.HasPrefix(data, []byte("-----BEGIN X509 CRL-----")) {
-			return nil, errors.New("server: CMP client CRL bundle has non-PEM content")
-		}
-		block, rest := pem.Decode(data)
-		if block == nil || block.Type != "X509 CRL" || len(block.Headers) != 0 || len(crls) >= 32 {
-			return nil, errors.New("server: CMP client CRL bundle is malformed")
-		}
-		crls = append(crls, block.Bytes)
-		data = rest
-	}
-	if len(crls) == 0 {
-		return nil, errors.New("server: CMP client CRL bundle is empty")
-	}
-	return crls, nil
 }
 
 func (source cmpQualificationSource) read(ctx context.Context, tenantID string) api.CMPRuntimePosture {
