@@ -132,8 +132,8 @@ export function LeaseRequestHistory({
                   </div>
                   <p className="break-all">{row.id}</p>
                   <p className="text-muted-foreground">
-                    {t("secrets.history.requested", { date: formatDateTime(row.requested_at) })} ·{" "}
-                    {t("secrets.history.expires", { date: formatDateTime(row.expires_at) })}
+                    {t("secrets.history.requested", { date: formatDateTime(row.requested_at, undefined, { timeStyle: "long" }) })} ·{" "}
+                    {t("secrets.history.expires", { date: formatDateTime(row.expires_at, undefined, { timeStyle: "long" }) })}
                   </p>
                 </div>
                 <Button

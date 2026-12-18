@@ -115,6 +115,70 @@ describe("dynamic lease provider evidence", () => {
     fireEvent.click(screen.getByRole("button", { name: "Inspect safe cache" }));
   });
 
+  it("separates a revoked lease from the live sessions a database still has to end", async () => {
+    const pending = { ...lease, state: "revoked", revocation_status: "pending" as const };
+    read.mockResolvedValue(pending);
+    renderReceipt(pending);
+    expect(await screen.findByText("Revocation queued; provider removal pending")).toBeVisible();
+    expect(screen.getByText("Lease state in trstctl").nextElementSibling).toHaveTextContent("revoked");
+    expect(screen.getByText(/open sessions may still work/i)).toBeVisible();
+    expect(screen.queryByText(/after the lease deadline/)).toBeNull();
+    expect(screen.queryByText("REVEAL-FIXTURE")).toBeNull();
+  });
+
+  it("shows second-level times and measures confirmation against the deadline", async () => {
+    const late = {
+      ...lease,
+      state: "revoked",
+      revocation_status: "completed" as const,
+      issued_at: "2026-12-18T19:48:01.000Z",
+      expires_at: "2026-12-18T19:48:26.000Z",
+      revocation_completed_at: "2026-12-18T19:48:41.562Z",
+    };
+    read.mockResolvedValue(late);
+    renderReceipt(late);
+    expect(await screen.findByText("Provider confirmed credential removal")).toBeVisible();
+    expect(screen.getByText("Revocation deadline").nextElementSibling).toHaveTextContent(/:26\b/);
+    expect(screen.getByText("Provider removal confirmed at").nextElementSibling).toHaveTextContent(/:41\b/);
+    expect(screen.getByText(/15\.562 seconds after the lease deadline/)).toBeVisible();
+    expect(screen.queryByText(/open sessions may still work/i)).toBeNull();
+  });
+
+  it("does not describe an early confirmation as late or repeat the warning after recovery", async () => {
+    const closed = { ...lease, state: "revoked", revocation_status: "completed" as const, revocation_completed_at: lease.issued_at };
+    read.mockResolvedValue(closed);
+    renderReceipt(closed);
+    expect(await screen.findByText("Provider confirmed credential removal")).toBeVisible();
+    expect(screen.queryByText(/after the lease deadline/)).toBeNull();
+    expect(screen.queryByText(/access may continue/i)).toBeNull();
+    expect(screen.getByText(/test a new login/i)).toBeVisible();
+  });
+
+  it("does not infer a provider response time from obsolete or unavailable metadata", async () => {
+    const stale = {
+      ...lease,
+      state: "revoked",
+      revocation_status: "completed" as const,
+      expires_at: "2026-12-18T19:48:26.000Z",
+      revocation_completed_at: "2026-12-18T19:48:41.562Z",
+    };
+    read.mockRejectedValue(new Error("metadata unavailable"));
+    renderReceipt(stale);
+    await waitFor(() => expect(screen.getByText("metadata unavailable")).toBeVisible());
+    expect(screen.queryByText(/after the lease deadline/)).toBeNull();
+    expect(screen.queryByText(/test a new login/i)).toBeNull();
+  });
+
+  it.each(["", "0001-01-01T00:00:00Z", "invalid"])("does not credit an unusable removal timestamp %s", async (stamp) => {
+    const closed = { ...lease, state: "revoked", revocation_status: "completed" as const, revoked_at: "2026-12-18T19:48:37Z", revocation_completed_at: stamp };
+    read.mockResolvedValue(closed);
+    renderReceipt(closed);
+    expect(screen.queryByText("Provider confirmed credential removal")).toBeNull();
+    expect(await screen.findByText("Lease ended; provider removal unconfirmed")).toBeVisible();
+    expect(screen.getByText("Lease closed at").nextElementSibling).toHaveTextContent(/:37\b/);
+    expect(screen.queryByText(/after the lease deadline/)).toBeNull();
+  });
+
   it("shows no renewal allowance after revocation is queued", async () => {
     read.mockResolvedValue({ ...lease, state: "revoked", revocation_status: "pending" });
     renderReceipt(lease);

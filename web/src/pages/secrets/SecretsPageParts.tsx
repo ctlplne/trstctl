@@ -725,61 +725,91 @@ export function nativeExpiryKind(lease: DynamicLease): DynamicLease["native_expi
   return lease.native_expiry_kind ?? (lease.native_expires_at ? "aws_session" : undefined);
 }
 
+function recordedLeaseTime(value?: string): value is string {
+  return !!value && new Date(value).getUTCFullYear() > 1;
+}
+
+export function hasRemovalReceipt(lease: DynamicLease | null | undefined) {
+  return lease?.state === "revoked" && lease.revocation_status === "completed" && recordedLeaseTime(lease.revocation_completed_at);
+}
+
 export function DynamicLeaseMetadata({ lease }: { lease: DynamicLease }) {
   const awsLease = nativeExpiryKind(lease) === "aws_session";
+  const { formatDateTime } = useTranslation();
+  const leaseTime = (value?: string) => {
+    if (!recordedLeaseTime(value)) return "—";
+    return (
+      <time dateTime={value} title={value}>
+        {formatDateTime(value, undefined, { timeStyle: "long" })}
+      </time>
+    );
+  };
   return (
-    <dl className="grid gap-2 md:grid-cols-2">
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.lease.id.9730377afc")}</dt>
-        <dd className="break-all font-mono text-xs">{lease.id}</dd>
+    <div className="space-y-3">
+      <div className="space-y-2 rounded-control border border-border bg-muted/40 p-3">
+        <h4 className="font-semibold">{translateNow("source.state.a3b50c4767")}</h4>
+        <dl className="grid gap-2 md:grid-cols-3">
+          <div>
+            <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.localState")}</dt>
+            <dd>{lease.state}</dd>
+          </div>
+          {lease.state === "revoked" && lease.revoked_at && (
+            <div>
+              <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.closedAt")}</dt>
+              <dd>{leaseTime(lease.revoked_at)}</dd>
+            </div>
+          )}
+          <div>
+            <dt className="font-medium text-muted-foreground">{translateNow(completedAtLabel(lease, awsLease))}</dt>
+            <dd>{leaseTime(lease.revocation_completed_at)}</dd>
+          </div>
+        </dl>
       </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.state.a3b50c4767")}</dt>
-        <dd>{lease.state}</dd>
-      </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.provider.472590ae97")}</dt>
-        <dd>{lease.provider}</dd>
-      </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.role.14736a2eb9")}</dt>
-        <dd>{lease.role}</dd>
-      </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">
-          {lease.state === "pending" || lease.state === "failed" ? translateNow("secrets.history.requestTime") : translateNow("source.issued.0221e48751")}
-        </dt>
-        <dd>{formatDate(lease.issued_at)}</dd>
-      </div>
-      {lease.requested_by ? (
+      <dl className="grid gap-2 md:grid-cols-2">
         <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.requestedBy")}</dt>
-          <dd className="break-all">{lease.requested_by}</dd>
+          <dt className="font-medium text-muted-foreground">{translateNow("source.lease.id.9730377afc")}</dt>
+          <dd className="break-all font-mono text-xs">{lease.id}</dd>
         </div>
-      ) : null}
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.revocationDeadline")}</dt>
-        <dd>{formatDate(lease.expires_at)}</dd>
-      </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.renewalCeiling")}</dt>
-        <dd>{formatDate(lease.hard_expires_at)}</dd>
-      </div>
-      {lease.native_expires_at && (
+        <div>
+          <dt className="font-medium text-muted-foreground">{translateNow("source.provider.472590ae97")}</dt>
+          <dd>{lease.provider}</dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{translateNow("source.role.14736a2eb9")}</dt>
+          <dd>{lease.role}</dd>
+        </div>
         <div>
           <dt className="font-medium text-muted-foreground">
-            {translateNow(
-              lease.role_chaining ? "secrets.dynamic.chainedSessionsEndBy" : awsLease ? "secrets.dynamic.nativeExpiresAt" : "secrets.dynamic.tokenExpiresAt",
-            )}
+            {lease.state === "pending" || lease.state === "failed" ? translateNow("secrets.history.requestTime") : translateNow("source.issued.0221e48751")}
           </dt>
-          <dd>{formatDate(lease.native_expires_at)}</dd>
+          <dd>{leaseTime(lease.issued_at)}</dd>
         </div>
-      )}
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow(completedAtLabel(lease, awsLease))}</dt>
-        <dd>{formatDate(lease.revocation_completed_at)}</dd>
-      </div>
-    </dl>
+        {lease.requested_by ? (
+          <div>
+            <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.requestedBy")}</dt>
+            <dd className="break-all">{lease.requested_by}</dd>
+          </div>
+        ) : null}
+        <div>
+          <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.revocationDeadline")}</dt>
+          <dd>{leaseTime(lease.expires_at)}</dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.renewalCeiling")}</dt>
+          <dd>{leaseTime(lease.hard_expires_at)}</dd>
+        </div>
+        {lease.native_expires_at && (
+          <div>
+            <dt className="font-medium text-muted-foreground">
+              {translateNow(
+                lease.role_chaining ? "secrets.dynamic.chainedSessionsEndBy" : awsLease ? "secrets.dynamic.nativeExpiresAt" : "secrets.dynamic.tokenExpiresAt",
+              )}
+            </dt>
+            <dd>{leaseTime(lease.native_expires_at)}</dd>
+          </div>
+        )}
+      </dl>
+    </div>
   );
 }
 

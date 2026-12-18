@@ -977,6 +977,16 @@ request can still finish. If you no longer need the access, revoke it once activ
 and check that provider removal finishes. Leaving the form does not cancel the
 request. The history never displays a password.
 
+After a revocation, open the lease to compare **Lease closed at** with the
+provider confirmation time. Closing the lease stops renewal. A database can
+refuse new logins while a previously opened connection still works. Check
+both. If the panel reports that confirmation arrived after the deadline, the
+interval describes when trstctl recorded the result. Only a check at the
+provider can establish when the last session actually stopped working.
+When removal is pending, refresh the status and check the provider's session
+permissions. For a failed removal, repair the cause and choose **Retry
+provider removal** on the same lease.
+
 The original form can retry the exact request with the same `Idempotency-Key`.
 After leaving the form, use the history to inspect the result. Starting a
 different request may create a second grant. If the server accepted your request

@@ -11994,10 +11994,25 @@ export const messages = {
     defaultMessage: "Lease ended; provider removal unconfirmed",
     description: "Dynamic lease revocation evidence.",
   },
+  "secrets.dynamic.localState": { defaultMessage: "Lease state in trstctl", description: "Separate local status from external access." },
+  "secrets.dynamic.closedAt": { defaultMessage: "Lease closed at", description: "The control plane closed a lease. Target cleanup may be pending." },
   "secrets.dynamic.revocationTiming": {
     defaultMessage:
-      "At the lease deadline, a worker queues revocation. Provider access may continue until removal completes. Confirm the same login is rejected by the provider.",
+      "By default, trstctl checks every 30 seconds for expired leases and queues removal. Provider access may continue past the deadline. Revoke early if access must end sooner.",
     description: "Dynamic lease revocation evidence.",
+  },
+  "secrets.dynamic.checkSessions": {
+    defaultMessage:
+      "The lease is closed in trstctl. Existing open sessions may still work. Check the provider, including permission to end sessions. Refresh to confirm removal.",
+    description: "Unconfirmed external access after local closure.",
+  },
+  "secrets.dynamic.checkRemoval": {
+    defaultMessage: "Verify access at the provider. Test a new login and check that an open session can no longer perform the permitted action.",
+    description: "Independent verification after provider confirmation.",
+  },
+  "secrets.dynamic.confirmedLate": {
+    defaultMessage: "trstctl recorded confirmation {interval} after the lease deadline. Access may have ended earlier.",
+    description: "Time between a lease deadline and recorded provider confirmation.",
   },
   "secrets.dynamic.awsRevocationTiming": {
     defaultMessage:

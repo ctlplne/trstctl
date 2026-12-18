@@ -16,7 +16,7 @@ import { ApiError, api, type DynamicLease, type DynamicLeasePreview, type Dynami
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useCapabilities, useCapabilityAction, useCapabilityExecution } from "@/lib/capabilities";
 import { useApiQuery } from "@/lib/query";
-import { formatCommandArgv, leaseMetadataOnly } from "./SecretsPageParts";
+import { formatCommandArgv, hasRemovalReceipt, leaseMetadataOnly } from "./SecretsPageParts";
 import { DynamicSourceSetup, RequirementList, SourceActivation } from "./DynamicSourceSetup";
 import { LeaseRequestHistory, pendingLeaseID } from "./LeaseRequestHistory";
 import { DynamicLeaseEvidence } from "./DynamicLeaseEvidence";
@@ -329,7 +329,7 @@ function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: Dy
       id: "verify",
       label: t("secrets.dynamic.verifyStep"),
       description: t("secrets.dynamic.verifyStepHelp"),
-      progressState: lease?.revocation_status === "completed" && lease.revocation_completed_at && !metadata.error ? ("done" as const) : ("pending" as const),
+      progressState: hasRemovalReceipt(lease) && !metadata.error ? ("done" as const) : ("pending" as const),
     },
   ];
 
