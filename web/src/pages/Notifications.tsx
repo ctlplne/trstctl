@@ -879,6 +879,19 @@ export function Notifications() {
                 }}
               />
             ) : null}
+            {canAudit &&
+            verifiedDetail?.kind === "certificate.expiry" &&
+            verifiedDetail.response &&
+            verifiedDetail.certificate_id &&
+            verifiedDetail.certificate_id === selectedDetail?.certificate_id &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(verifiedDetail.certificate_id) ? (
+              <Link
+                className="text-sm font-medium text-primary underline underline-offset-4"
+                to={"/audit?" + new URLSearchParams({ type: "notification.expiry.response", q: '"certificate_id":"' + verifiedDetail.certificate_id + '"' })}
+              >
+                {t("notifications.context.expiryHistory")}
+              </Link>
+            ) : null}
             {canAudit && verifiedDetail?.has_retry_history && /^[1-9][0-9]*$/.test(detail.id) ? (
               <Link
                 className="text-sm font-medium text-primary underline underline-offset-4"

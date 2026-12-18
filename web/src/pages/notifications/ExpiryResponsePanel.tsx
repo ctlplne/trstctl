@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
+import { ExpiryRecovery } from "./ExpiryRecovery";
 import { expiryResponseLabel } from "@/lib/notificationAttention";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { Notification } from "@/lib/api";
@@ -98,7 +99,12 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
       ) : null}
       {waiting && inTime && notification.delivered_at && !canWrite ? <p className="text-risk-critical">{t("notifications.response.readOnly")}</p> : null}
       {waiting ? <p>{t("notifications.response.silence")}</p> : null}
-      {r.state === "accepted" ? <p>{t("notifications.response.open")}</p> : null}
+      {r.state === "accepted" ? (
+        <>
+          <p>{t("notifications.response.open")}</p>
+          <ExpiryRecovery notification={notification} />
+        </>
+      ) : null}
       {available ? (
         <div className="flex flex-wrap items-center gap-2">
           {waiting && !confirm ? (

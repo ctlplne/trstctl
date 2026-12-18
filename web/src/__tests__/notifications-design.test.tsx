@@ -743,6 +743,59 @@ describe("Global Alert Center", () => {
     expect(apiMock.requeueNotification).not.toHaveBeenCalled();
   });
 
+  it.each(["match", "restricted", "other tenant", "malformed ID", "different certificate"])(
+    "binds expiry history to the exact receipt and audit permission for %s",
+    async (which) => {
+      const user = userEvent.setup();
+      const id = "77190a9e-2579-45f8-a773-ef39710abe85";
+      const row = {
+        id: "883",
+        kind: "certificate.expiry",
+        tenant_id: "t1",
+        certificate_id: which === "malformed ID" ? "unsafe&limit=500" : id,
+        destination: "notification.expiry_owner",
+        subject: "same.test",
+        attempts: 1,
+        status: "sent",
+        created_at: "2026-12-18T12:31:24Z",
+        delivered_at: "2026-12-18T12:31:25Z",
+        response: { state: "accepted", actor: "casey", due_at: "2026-12-18T14:31:24Z" },
+      };
+      apiMock.notifications.mockResolvedValue({ items: [row] });
+      apiMock.notification.mockResolvedValue({
+        ...row,
+        tenant_id: which === "other tenant" ? "t2" : row.tenant_id,
+        certificate_id: which === "different certificate" ? "27190a9e-2579-45f8-a773-ef39710abe85" : row.certificate_id,
+        detail: "Received alert details",
+      });
+      render(
+        <AppQueryProvider>
+          <MemoryRouter>
+            <ToastProvider>
+              <RbacProvider permissions={which === "restricted" ? ["notifications:read"] : ["notifications:read", "audit:read"]}>
+                <Notifications />
+              </RbacProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        </AppQueryProvider>,
+      );
+      await user.click(await screen.findByRole("tab", { name: "History" }));
+      await user.click(await screen.findByRole("button", { name: "View details for notification 883" }));
+      const panel = within(await screen.findByRole("dialog", { name: "Notification 883" }));
+      if (which === "other tenant") await panel.findByText(/Alert details could not be refreshed/);
+      else await panel.findByText("Personal email text · “Received alert details”");
+      const history = panel.queryByRole("link", { name: "View response history" });
+      if (which !== "match") {
+        expect(history).toBeNull();
+        return;
+      }
+      expect(history).toBeVisible();
+      const dest = new URL(history!.getAttribute("href")!, "https://local.test");
+      expect(dest.pathname).toBe("/audit");
+      expect(Object.fromEntries(dest.searchParams)).toEqual({ type: "notification.expiry.response", q: '"certificate_id":"' + id + '"' });
+    },
+  );
+
   it("opens the exact retry history only for an audit reader with matching notice details", async () => {
     const row = {
       id: "107",

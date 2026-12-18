@@ -213,12 +213,23 @@ function AuditWorkspace() {
         id: "type",
         header: "Type",
         sortable: true,
-        cell: (event) => event.type,
+        cell: (event) => {
+          if (event.type !== "notification.expiry.response") return event.type;
+          const label = expiryDecisionLabel(event, auditPresentation(event, readableEvents));
+          return label ? (
+            <>
+              <span>{event.type}</span>
+              <span className="block text-sm font-medium">{t(label)}</span>
+            </>
+          ) : (
+            event.type
+          );
+        },
       },
       {
         id: "actor",
         header: "Actor",
-        cell: (event) => presentationActorLabel(auditPresentation(event, readableEvents), t),
+        cell: (event) => presentationActorLabel(event, auditPresentation(event, readableEvents), t),
       },
       {
         id: "tenant",
@@ -282,7 +293,7 @@ function AuditWorkspace() {
         {!loading && !error && lastShown ? (
           <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <SummaryFact label={t("audit.design.lastChangeShown")} value={readableEventType(lastShown.type)} />
-            <SummaryFact label={t("audit.design.changedBy")} value={presentationActorLabel(lastShownFields!, t)} />
+            <SummaryFact label={t("audit.design.changedBy")} value={presentationActorLabel(lastShown, lastShownFields!, t)} />
             <SummaryFact label={t("audit.design.when")} value={formatDateTime(lastShown.time, undefined, { timeStyle: "long" })} />
             <SummaryFact
               label={t("audit.design.result")}
@@ -602,11 +613,29 @@ function readableEventType(type: string): string {
   return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : "—";
 }
 
+function expiryDecisionLabel(event: AuditEvent, fields: AuditPresentation): MessageKey | undefined {
+  if (event.type !== "notification.expiry.response" || fields.detailsOmitted || fields.state === "erased" || fields.state === "unavailable") return;
+  switch (fields.data?.state) {
+    case "accepted":
+      return "audit.expiry.accepted";
+    case "handed_off":
+      return "audit.expiry.handoff";
+    case "escalated":
+      return "audit.expiry.escalated";
+    case "exhausted":
+      return "audit.expiry.exhausted";
+    case "changed":
+      return "audit.expiry.changed";
+  }
+}
+
 function eventResultKey(event: AuditEvent, fields?: AuditPresentation): MessageKey {
   const presentation = fields ?? auditPresentation(event, []);
   if (presentation.state === "erased") return "audit.protection.detailsErased";
   if (presentation.state === "unavailable") return "audit.protection.detailsUnavailable";
   const data = presentation.data ?? {};
+  const expiry = expiryDecisionLabel(event, presentation);
+  if (expiry) return expiry;
   if (event.type === "endpoint.verification.observed") {
     if (data.superseded_expectation === true) return "audit.design.result.superseded";
     if (data.reached === false) return "audit.design.result.unreachable";
@@ -746,7 +775,7 @@ function EventDetail({ event, presentation }: { event: AuditEvent | null; presen
           {fields.actor && Object.keys(fields.actor).length ? (
             <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted p-3 text-xs">{formatJSON(fields.actor)}</pre>
           ) : (
-            <p className="mt-2 text-muted-foreground">{presentationActorLabel(fields, t)}</p>
+            <p className="mt-2 text-muted-foreground">{presentationActorLabel(event, fields, t)}</p>
           )}
           <h3 className="mt-4 font-semibold">{translateNow("source.data.cec3a9b89b")}</h3>
           <pre className="mt-2 max-h-72 overflow-auto rounded-md bg-muted p-3 text-xs">{formatJSON(fields.data ?? {})}</pre>
@@ -810,12 +839,17 @@ function eventKey(event: AuditEvent): string {
   return event.id ?? `${event.sequence}:${event.type}:${event.time}`;
 }
 
-function presentationActorLabel(fields: AuditPresentation, t: ReturnType<typeof useTranslation>["t"]): string {
+function presentationActorLabel(event: AuditEvent, fields: AuditPresentation, t: ReturnType<typeof useTranslation>["t"]): string {
   if (fields.state === "erased") return t("audit.protection.detailsErased");
   if (fields.state === "unavailable") return t("audit.protection.detailsUnavailable");
   if (fields.detailsOmitted) return t("audit.protection.detailsOmitted");
   const actor = fields.actor;
-  if (!actor || !Object.keys(actor).length) return t("audit.event.noActor");
+  if (!actor || !Object.keys(actor).length) {
+    const decision = expiryDecisionLabel(event, fields);
+    if (decision === "audit.expiry.escalated" || decision === "audit.expiry.exhausted" || decision === "audit.expiry.changed")
+      return t("audit.expiry.automatic");
+    return t("audit.event.noActor");
+  }
   for (const key of ["email", "subject", "sub", "id", "name"]) {
     const value = actor[key];
     if (typeof value === "string" && value.trim()) return value;

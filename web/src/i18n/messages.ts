@@ -27214,6 +27214,80 @@ export const messages = {
     defaultMessage: "Reading does not stop escalation. Without acceptance the next eligible backup is notified, or the team if none remain.",
     description: "Personal certificate expiry response in the alert center.",
   },
+  "audit.expiry.accepted": { defaultMessage: "Responsibility accepted", description: "Certificate expiry decisions in the alert and change history." },
+  "audit.expiry.handoff": { defaultMessage: "Handed to backup", description: "Certificate expiry decisions in the alert and change history." },
+  "audit.expiry.escalated": { defaultMessage: "Automatic escalation", description: "Certificate expiry decisions in the alert and change history." },
+  "audit.expiry.exhausted": { defaultMessage: "No backup remaining", description: "Certificate expiry decisions in the alert and change history." },
+  "audit.expiry.changed": { defaultMessage: "Assignment or certificate changed", description: "Certificate expiry decisions in the alert and change history." },
+  "audit.expiry.automatic": { defaultMessage: "Automatic", description: "Certificate expiry decisions in the alert and change history." },
+  "notifications.context.expiryHistory": {
+    defaultMessage: "View response history",
+    description: "Certificate expiry decisions in the alert and change history.",
+  },
+  "notifications.recovery.pool": {
+    defaultMessage: "Recovery unverified. These servers use separate certificates. Review the certificate and delivery receipt for each server.",
+    description: "Host-managed keys need separate checks for each member of a group.",
+  },
+  "notifications.recovery.check": {
+    defaultMessage: "Check replacement",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.checking": {
+    defaultMessage: "Checking certificate and server evidence…",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.error": {
+    defaultMessage: "Could not check the replacement. Check access to this certificate and its application, then try again.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.unbound": {
+    defaultMessage: "No managed identity is linked to this certificate. Check the inventory and confirm where it runs before closing the incident.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.multiple": {
+    defaultMessage: "This certificate is linked to multiple identities. Check every deployment before closing the incident.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.original": {
+    defaultMessage: "Inspect original certificate",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.review": {
+    defaultMessage: "Review server evidence",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.unknown": {
+    defaultMessage: "Recovery unverified. Review which servers should receive the replacement and collect fresh readings.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.same": {
+    defaultMessage: "Recovery unverified. The application still lists the certificate from this warning. Check renewal and deployment.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.other": {
+    defaultMessage: "Recovery unverified. The service evidence does not show a direct replacement for this certificate. Review the change history.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.invalid": {
+    defaultMessage: "Recovery unverified. Check that the replacement is active, extends the lifetime and has no pending revocation.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.rollback": {
+    defaultMessage: "Recovery unverified. The service was rolled back. Check what it serves and plan a new replacement.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.partial": {
+    defaultMessage: "Recovery unverified. Replacement observed on {verified} of {expected} reviewed servers. Check the remaining servers.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.verified": {
+    defaultMessage: "Replacement observed on all {expected} reviewed servers as of {time}.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
+  "notifications.recovery.before": {
+    defaultMessage: "Check again after accepting the alert.",
+    description: "Live replacement evidence for the accepted certificate expiry alert.",
+  },
   "notifications.response.open": {
     defaultMessage: "Responsibility accepted. Verify the live certificate before treating the issue as resolved.",
     description: "Personal certificate expiry response in the alert center.",

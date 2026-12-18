@@ -550,6 +550,35 @@ certificate request that still needs an answer. It looks across inbox pages.
 Select **Review my request** to inspect it. Opening the request does not accept
 it. Check the actual service before treating an accepted request as resolved.
 
+After accepting, select **Check replacement** to read the original inventory
+record and the server evidence for its application. This requires certificate,
+identity and connector read access. It does not deploy anything or contact
+servers. Use **Review server evidence** to review the destinations, request
+fresh readings if permitted and check the results. Return to the alert and
+check again. A request for a new reading is still pending until results arrive.
+
+Match the original certificate ID, even if several records share a hostname.
+If **Inspect original certificate** shows no managed identity, confirm the
+deployment with the owner. If there are multiple identities, check each
+application. For hosts with separate keys, check each host's own certificate
+and delivery receipt. Never infer the state of a server from its neighbor.
+
+For one identity with a shared certificate, the count covers only the
+reviewed servers. Compare the replacement with the previous fingerprint and
+confirm its validity extends past the original expiry. Each server needs a
+fresh observation of that replacement after acceptance. A missing result,
+a rollback or a different certificate leaves recovery unverified. The time
+shown is when the evidence was evaluated. This check leaves the original
+decision and delivery history unchanged.
+
+With audit read access, choose **View response history** on a personal
+expiry receipt. The link opens **Change history** filtered by the exact
+certificate ID and response event type. Check the dates, people and automated
+steps across all notices for that certificate. Under **Signatures and evidence
+export**, choose **Export evidence** and **Download signed bundle**. Verify
+the download against a separately trusted audit key. The acceptance proves
+who responded. It does not prove the certificate changed on the server.
+
 For automation, request `GET /api/v1/notifications?include_next_reply=true`.
 The optional `next_reply` is separate from `items` and `next_cursor`. Paging,
 sorting and delivery filters only apply to the list. The server uses the

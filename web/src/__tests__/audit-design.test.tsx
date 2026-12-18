@@ -89,6 +89,52 @@ describe("Route 035 change-history hierarchy", () => {
     expect(JSON.stringify(events)).toEqual(saved);
   });
 
+  it.each([
+    ["accepted", "Responsibility accepted"],
+    ["handed_off", "Handed to backup"],
+    ["escalated", "Automatic escalation"],
+    ["exhausted", "No backup remaining"],
+    ["changed", "Assignment or certificate changed"],
+  ])("describes the %s expiry decision without implying deployment succeeded", async (state, label) => {
+    const person = state === "accepted" || state === "handed_off";
+    const one = {
+      id: "notice-1",
+      sequence: 7,
+      tenant_id: "tenant-1",
+      type: "notification.expiry.response",
+      time: "2026-12-18T16:24:01Z",
+      data: { state, certificate_id: "cert-a" },
+      actor: person ? { subject: "casey" } : {},
+    };
+    apiMock.auditWindow.mockResolvedValue({ events: [one] });
+    renderAudit();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Search activity" }));
+    const table = await screen.findByRole("table", { name: "Tenant audit events" });
+    expect(within(table).getByText(label)).toBeInTheDocument();
+    expect(within(table).getByText(person ? "casey" : "Automatic")).toBeInTheDocument();
+    expect(screen.getAllByText(label)).toHaveLength(2);
+    expect(screen.queryByText("Recorded; no success result in this event")).not.toBeInTheDocument();
+    expect(within(table).getByText("notification.expiry.response")).toBeInTheDocument();
+  });
+  it("preserves unknown and non-expiry outcomes", async () => {
+    apiMock.auditWindow.mockResolvedValue({
+      events: ["notification.expiry.response", "test.example"].map((type, i) => ({
+        sequence: i + 1,
+        id: "x" + i,
+        type,
+        time: "2026-12-18T16:34:22Z",
+        tenant_id: "tenant-1",
+        data: { state: i ? "accepted" : "unexpected" },
+      })),
+    });
+    renderAudit();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Search activity" }));
+    const table = await screen.findByRole("table", { name: "Tenant audit events" });
+    expect(within(table).queryByText("Responsibility accepted")).not.toBeInTheDocument();
+    expect(within(table).queryByText("Automatic")).not.toBeInTheDocument();
+    expect(screen.getByText("Recorded; no success result in this event")).toBeInTheDocument();
+  });
+
   it("distinguishes a manual retry from confirmed delivery and preserves its exact audit scope", async () => {
     const event = {
       id: "retry-a",

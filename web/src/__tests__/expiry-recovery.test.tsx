@@ -1,0 +1,217 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
+import { ExpiryResponsePanel } from "@/pages/notifications/ExpiryResponsePanel";
+import { AppQueryProvider } from "@/lib/query";
+import type { Notification } from "@/lib/api";
+
+const { getCertificate, identityApplication } = vi.hoisted(() => ({ getCertificate: vi.fn(), identityApplication: vi.fn() }));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "t", subject: "QA", permissions: ["*"] } }) }));
+vi.mock("@/lib/api", async (original) => {
+  const actual = await original<typeof import("@/lib/api")>();
+  return { ...actual, api: { ...actual.api, getCertificate, identityApplication } };
+});
+
+const now = Date.now();
+const stamp = (delta: number) => new Date(now + delta).toISOString();
+const old = "a".repeat(64),
+  fresh = "b".repeat(64);
+const notice: Notification = {
+  id: "197",
+  tenant_id: "t",
+  certificate_id: "old",
+  kind: "certificate.expiry",
+  subject: "same.test",
+  destination: "notification.expiry_owner",
+  attempts: 1,
+  status: "sent",
+  created_at: stamp(-150000),
+  delivered_at: stamp(-140000),
+  not_after: stamp(500000),
+  response: { state: "accepted", actor: "QA", responder: "QA", decided_at: stamp(-120000), due_at: stamp(-30000) },
+};
+const expiredSoon = {
+  id: "old",
+  fingerprint: old,
+  tenant_id: "t",
+  identity_ids: ["app"],
+  subject: "same.test",
+  status: "superseded",
+  not_after: notice.not_after,
+};
+const successor = {
+  id: "next",
+  fingerprint: fresh,
+  tenant_id: "t",
+  status: "active",
+  not_after: stamp(86400000),
+  not_before: stamp(-93000),
+  identity_ids: ["app"],
+};
+function reading() {
+  const backends = ["first", "second", "third"].map((target_id) => ({
+    target_id,
+    name: target_id,
+    revision: "v1",
+    state: "verified",
+    checked_at: stamp(-5000),
+    observed_fingerprint: fresh,
+    evidence_digest: "d".repeat(64),
+    agent: "relay",
+    address: target_id + ".test:443",
+  }));
+  return {
+    identity: { tenant_id: "t", id: "app", kind: "x509_certificate", status: "active" },
+    certificate: { ...successor },
+    inventory_state: "served",
+    backend_verification: {
+      state: "verified",
+      direction: "replace",
+      as_of: stamp(-4000),
+      started_at: stamp(-90000),
+      previous: old,
+      fingerprint: fresh,
+      expected: 3,
+      verified: 3,
+      review_id: "revision",
+      backends,
+    },
+  };
+}
+const access = ["certs:read", "identities:read", "connectors:read", "notifications:read"];
+function setup(permissions = access, notification = notice) {
+  const user = userEvent.setup();
+  render(
+    <AppQueryProvider>
+      <RbacProvider permissions={permissions}>
+        <MemoryRouter>
+          <ExpiryResponsePanel notification={notification} onFollow={vi.fn()} />
+        </MemoryRouter>
+      </RbacProvider>
+    </AppQueryProvider>,
+  );
+  return async () => user.click(screen.getByRole("button", { name: "Check replacement" }));
+}
+describe("Evidence after accepting an expiry alert", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    getCertificate.mockImplementation(async (id: string) => (id === "old" ? expiredSoon : successor));
+    identityApplication.mockResolvedValue(reading());
+  });
+  it("checks the exact record only on request and rejects a newly stale backend on refresh", async () => {
+    const check = setup();
+    expect(getCertificate).not.toHaveBeenCalled();
+    await check();
+    expect(await screen.findByText(/Replacement observed on all 3 reviewed servers/)).toBeInTheDocument();
+    expect(getCertificate.mock.calls.map((x) => x[0])).toEqual(["old", "next"]);
+    expect(identityApplication).toHaveBeenCalledWith("app");
+    expect(screen.getByRole("link", { name: "Review server evidence" })).toHaveAttribute("href", "/identities?identity=app#backend-verification");
+    const changed = reading();
+    changed.backend_verification.backends[2]!.observed_fingerprint = old;
+    identityApplication.mockResolvedValue(changed);
+    await check();
+    expect(await screen.findByText(/2 of 3 reviewed servers/)).toBeInTheDocument();
+    expect(screen.getByText(/third.test:443/)).toBeInTheDocument();
+    expect(screen.queryByText(/Replacement observed on all/)).not.toBeInTheDocument();
+    getCertificate.mockRejectedValueOnce(new Error("internal record should stay private"));
+    await check();
+    expect(await screen.findByText(/Could not check the replacement/)).toBeInTheDocument();
+    expect(screen.queryByText(/internal record|third.test:443/)).not.toBeInTheDocument();
+  });
+  it.each(access.slice(0, 3))("makes no lookup without %s", (permission) => {
+    setup(access.filter((x) => x !== permission));
+    expect(screen.queryByRole("button", { name: "Check replacement" })).not.toBeInTheDocument();
+    expect(getCertificate).not.toHaveBeenCalled();
+    expect(identityApplication).not.toHaveBeenCalled();
+  });
+  it("refuses a notice for a different signed-in tenant", () => {
+    setup(access, { ...notice, tenant_id: "other" });
+    expect(screen.queryByRole("button", { name: "Check replacement" })).not.toBeInTheDocument();
+    expect(getCertificate).not.toHaveBeenCalled();
+  });
+  it.each(["verify_failed", "revoked", "retired", "issuance_failed", "issuance_unconfirmed"])(
+    "keeps conflicting inventory %s visible even with a matching older review",
+    async (inventory_state) => {
+      identityApplication.mockResolvedValue({ ...reading(), inventory_state });
+      await setup()();
+      expect(await screen.findByText(/Recovery unverified/)).toBeInTheDocument();
+      expect(screen.queryByText(/Replacement observed on all/)).not.toBeInTheDocument();
+    },
+  );
+  it("treats a group with distinct host keys separately from a single fingerprint", async () => {
+    identityApplication.mockResolvedValue({ ...reading(), host_pool: { id: "pool", truncated: true, verified: 0, members: [] } });
+    await setup()();
+    expect(await screen.findByText(/separate certificates/)).toBeInTheDocument();
+    expect(screen.queryByText(/Replacement observed on all/)).not.toBeInTheDocument();
+  });
+  it("removes current observations when their validity ends without another request", async () => {
+    const check = setup();
+    await check();
+    await screen.findByText(/Replacement observed on all/);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 7200001);
+    try {
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(await screen.findByText(/Recovery unverified/)).toBeInTheDocument();
+      expect(identityApplication).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it("offers inventory for an unbound certificate without matching by name", async () => {
+    getCertificate.mockResolvedValue({ ...expiredSoon, identity_ids: [] });
+    await setup()();
+    expect(await screen.findByText(/No managed identity/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Inspect original certificate" })).toHaveAttribute("href", "/certificates?fingerprint=" + old);
+    expect(identityApplication).not.toHaveBeenCalled();
+  });
+  it("does not pick one service from several", async () => {
+    getCertificate.mockResolvedValue({ ...expiredSoon, identity_ids: ["one", "two"] });
+    await setup()();
+    expect(await screen.findByText(/multiple identities/)).toBeInTheDocument();
+    expect(identityApplication).not.toHaveBeenCalled();
+  });
+  it.each(["tenant", "identity", "old id", "identity tenant", "successor id"])("rejects a mismatched %s without exposing data", async (which) => {
+    const view = reading();
+    if (which === "tenant") getCertificate.mockResolvedValueOnce({ ...expiredSoon, tenant_id: "other" });
+    if (which === "old id") getCertificate.mockResolvedValueOnce({ ...expiredSoon, id: "other" });
+    if (which === "identity") view.identity.id = "other";
+    if (which === "identity tenant") view.identity.tenant_id = "other";
+    if (which === "successor id") getCertificate.mockResolvedValueOnce(expiredSoon).mockResolvedValueOnce({ ...successor, id: "other" });
+    identityApplication.mockResolvedValue(view);
+    await setup()();
+    expect(await screen.findByText(/Could not check the replacement/)).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+  it.each(["rollback", "unrelated", "same", "expired", "pending", "stale", "before acceptance", "partial", "not extended", "unconfirmed"])(
+    "leaves the case open for %s evidence",
+    async (which) => {
+      const view = reading(),
+        review = view.backend_verification;
+      if (which === "rollback") {
+        review.direction = "rollback";
+        review.state = "rolled_back";
+      }
+      if (which === "unrelated") review.previous = "e".repeat(64);
+      if (which === "same") view.certificate.id = "old";
+      if (which === "expired") getCertificate.mockResolvedValueOnce(expiredSoon).mockResolvedValueOnce({ ...successor, status: "expired" });
+      if (which === "pending") getCertificate.mockResolvedValueOnce(expiredSoon).mockResolvedValueOnce({ ...successor, revocation_pending: true });
+      if (which === "not extended") getCertificate.mockResolvedValueOnce(expiredSoon).mockResolvedValueOnce({ ...successor, not_after: stamp(100000) });
+      if (which === "stale") review.backends[0]!.checked_at = stamp(-7200000);
+      if (which === "before acceptance") {
+        review.started_at = stamp(-135000);
+        review.backends[0]!.checked_at = stamp(-130000);
+      }
+      if (which === "partial") review.backends.pop();
+      if (which === "unconfirmed") review.state = "open";
+      identityApplication.mockResolvedValue(view);
+      await setup()();
+      expect(await screen.findByRole("link", { name: "Review server evidence" })).toBeInTheDocument();
+      expect(screen.queryByText(/Replacement observed on all/)).not.toBeInTheDocument();
+      expect(screen.getByText(/Recovery unverified/)).toBeInTheDocument();
+    },
+  );
+});
