@@ -25958,6 +25958,23 @@ export const messages = {
     defaultMessage: "Next backup response permissions are unconfirmed.",
     description: "Directory permissions for expiry alert acknowledgement on a single owner record.",
   },
+  "owners.expiry.emailEligibility": {
+    defaultMessage: "Email eligibility",
+    description: "Label for the check that an expiry alert can be addressed to a primary and backup contact.",
+  },
+  "certificates.ingest.unknownContact": {
+    defaultMessage: "This owner ID does not match a loaded contact. Verify the ID and alert contacts before importing.",
+    description: "A typed certificate owner cannot be checked against the current roster.",
+  },
+  "certificates.ingest.noContact": {
+    defaultMessage: "No owner selected. A team alert alone cannot confirm who will respond. Select a contact here or assign one from Ownership after import.",
+    description: "Explain how to assign a certificate without a contact during or after import.",
+  },
+  "notifications.response.readOnly": {
+    defaultMessage:
+      "You have read-only alert access. If you are on call, ask an administrator to check your notification permissions or contact the backup now. You cannot accept or hand off this alert from this session.",
+    description: "A recipient cannot decide on a waiting notification in this session.",
+  },
   "owners.expiry.accessHelp": {
     defaultMessage:
       "Receiving an email is separate from accepting the alert. Check notification read and write access for each responder. The server checks the signed-in person and the deadline again.",

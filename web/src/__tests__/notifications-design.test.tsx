@@ -297,6 +297,35 @@ describe("Global Alert Center", () => {
     }
   });
 
+  it("explains read-only access on a delivered expiry request without promising authority", () => {
+    const item = {
+      id: "321",
+      tenant_id: "tenant",
+      destination: "notification.expiry_owner",
+      status: "sent" as const,
+      attempts: 1,
+      created_at: "2026-12-16T01:00:00Z",
+      delivered_at: "2026-12-16T01:01:00Z",
+      response: { state: "waiting" as const, due_at: "2099-12-16T01:03:00Z", responder: "Alex" },
+    };
+    const panel = (permissions: string[], state: "escalated" | "waiting" = "waiting") => (
+      <AppQueryProvider>
+        <RbacProvider permissions={permissions}>
+          <ExpiryResponsePanel notification={{ ...item, response: { ...item.response, state } }} onFollow={async () => {}} />
+        </RbacProvider>
+      </AppQueryProvider>
+    );
+    const mounted = render(panel(["notifications:read"]));
+    expect(screen.getByText(/read-only alert access/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
+    mounted.rerender(panel(["notifications:read", "notifications:write"]));
+    expect(screen.queryByText(/read-only alert access/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
+    mounted.rerender(panel(["notifications:read"], "escalated"));
+    expect(screen.queryByText(/read-only alert access/i)).not.toBeInTheDocument();
+    expect(apiMock.acceptExpiryNotice).not.toHaveBeenCalled();
+  });
+
   it("withdraws a waiting responder’s actions at the deadline without a refresh", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {

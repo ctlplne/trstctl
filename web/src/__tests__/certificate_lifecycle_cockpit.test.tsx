@@ -22,6 +22,8 @@ const { apiMock } = vi.hoisted(() => ({
     rotationRuns: vi.fn(),
     connectorDeliveries: vi.fn(),
     owners: vi.fn(),
+    owner: vi.fn(),
+    ingestCertificate: vi.fn(),
     identities: vi.fn(),
     notifications: vi.fn(),
     notificationChannels: vi.fn(),
@@ -727,6 +729,49 @@ describe("Certificate Lifecycle cockpit", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("checks expiry response access during certificate import without sending the certificate", async () => {
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "tenant-1", subject: "editor", permissions: ["certs:read", "owners:read", "owners:write", "notifications:read", "access:read"] },
+    });
+    const person = { id: "duty-17", name: "Morgan", tenant_id: "tenant-1", kind: "user", email: "test@example.test", escalation_chain: ["backup"] };
+    apiMock.owners.mockResolvedValue([person, { ...person, id: "other-33" }]);
+    apiMock.owner.mockResolvedValue({
+      ...person,
+      expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true },
+      expiry_response_access: { primary: "missing", next_backup: "granted" },
+    });
+    try {
+      renderPage();
+      await screen.findByRole("table", { name: "Certificate action queue" });
+      fireEvent.click(screen.getByRole("button", { name: "Add certificate" }));
+      const form = within(screen.getByRole("form", { name: "Add certificate" }));
+      fireEvent.change(form.getByLabelText("Certificate PEM"), { target: { value: "fixture" } });
+      fireEvent.click(form.getByRole("button", { name: "Next: assign ownership" }));
+      const input = form.getByRole("combobox", { name: "Owner ID" });
+      expect(form.getByText(/No owner selected\. A team alert alone/)).toBeVisible();
+      fireEvent.change(input, { target: { value: "unknown" } });
+      expect(form.getByText(/does not match a loaded contact/)).toBeVisible();
+      expect(apiMock.owner).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.change(input, { target: { value: "duty-17" } });
+      });
+      expect(form.getByText("Primary lacks alert response permissions.")).toBeVisible();
+      expect(form.getByText("Next backup has alert response permissions.")).toBeVisible();
+      expect(form.getByRole("link", { name: "Review alert contacts (opens in new tab)" })).toHaveAttribute("href", "/owners?owner=duty-17");
+      await act(async () => {
+        fireEvent.click(form.getByRole("button", { name: "Next: review" }));
+      });
+      expect(form.getByText("Primary lacks alert response permissions.")).toBeVisible();
+      expect(form.getByText("duty-17")).toBeVisible();
+      expect(apiMock.owner.mock.calls.every((args) => args[0] === "duty-17")).toBe(true);
+      expect(apiMock.ingestCertificate).not.toHaveBeenCalled();
+    } finally {
+      session.mockRestore();
+    }
   });
 
   it("links an owner missing a contact to their record without hiding a failed renewal", async () => {

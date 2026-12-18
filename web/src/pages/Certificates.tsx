@@ -30,6 +30,7 @@ import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { CertificateRenewalReview } from "./certificates/CertificateRenewalReview";
 import { Button } from "@/components/ui/button";
+import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
 import { PublicCertificateDownload } from "./certificates/PublicCertificateDownload";
@@ -920,6 +921,12 @@ function CertificateWorkspace() {
   }
 
   const ownerByID = useMemo(() => new Map(owners.map((owner) => [owner.id, owner])), [owners]);
+  const importOwner = ownerByID.get(ownerID.trim());
+  const alertCheck = importOwner ? (
+    <OwnerExpiryCheck owner={importOwner} showLink />
+  ) : (
+    <p className="text-sm text-muted-foreground">{t(ownerID.trim() ? "certificates.ingest.unknownContact" : "certificates.ingest.noContact")}</p>
+  );
 
   const issuerOptions = useMemo(
     () =>
@@ -1072,6 +1079,7 @@ function CertificateWorkspace() {
                     placeholder={translateNow("source.cluster.service.path.f9947d11c2")}
                   />
                 </label>
+                <div className="md:col-span-3">{alertCheck}</div>
               </div>
             )}
             {ingestStep === 2 && (
@@ -1083,7 +1091,16 @@ function CertificateWorkspace() {
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <dt className="text-caption text-muted-foreground">{translateNow("source.owner.id.1611f5e055")}</dt>
-                    <dd>{owners.find((owner) => owner.id === ownerID)?.name ?? (ownerID.trim() || t("certificates.ingest.ownerUnassigned"))}</dd>
+                    <dd className="min-w-0 text-end">
+                      {importOwner ? (
+                        <>
+                          <span>{importOwner.name}</span>
+                          <code className="block wrap-anywhere text-xs">{importOwner.id}</code>
+                        </>
+                      ) : (
+                        ownerID.trim() || t("certificates.ingest.ownerUnassigned")
+                      )}
+                    </dd>
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <dt className="text-caption text-muted-foreground">{translateNow("source.source.0e570ca6fa")}</dt>
@@ -1094,6 +1111,7 @@ function CertificateWorkspace() {
                     <dd>{deploymentLocation.trim() || "—"}</dd>
                   </div>
                 </dl>
+                {alertCheck}
                 {ingestError?.kind === "permission" && <PermissionDeniedState>{ingestError.message}</PermissionDeniedState>}
                 {ingestError?.kind === "error" && (
                   <ErrorState title={translateNow("source.could.not.ingest.certificate.f876a7f9c6")}>{ingestError.message}</ErrorState>

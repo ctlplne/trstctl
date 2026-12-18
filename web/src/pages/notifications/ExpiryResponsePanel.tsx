@@ -90,6 +90,7 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
       </p>
       <p className="text-muted-foreground">{t("notifications.response.deadline", { time: formatDateTime(r.due_at) })}</p>
       {r.decided_at ? <p>{t("notifications.response.record", { time: formatDateTime(r.decided_at) })}</p> : null}
+      {waiting && inTime && notification.delivered_at && !canWrite ? <p className="text-risk-critical">{t("notifications.response.readOnly")}</p> : null}
       {waiting ? <p>{t("notifications.response.silence")}</p> : null}
       {r.state === "accepted" ? <p>{t("notifications.response.open")}</p> : null}
       {available ? (

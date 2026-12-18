@@ -104,6 +104,7 @@ function ContactStatus({ owner, inspectRoles }: { owner: Owner; inspectRoles: bo
   return (
     <>
       <div role="status" aria-live="polite">
+        {result?.status === "checked" && <p className="text-muted-foreground">{t("owners.expiry.emailEligibility")}</p>}
         <p className="font-medium">{message()}</p>
         {hint && <p className="mt-1 text-muted-foreground">{hint}</p>}
         {result?.status === "checked" && (result.primary_eligible || result.backup_eligible) && (

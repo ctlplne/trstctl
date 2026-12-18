@@ -1237,6 +1237,19 @@ after a change. Test signing in and accepting a live request before
 depending on that contact. Session restrictions, reassignment and the
 response deadline still apply.
 
+When adding a PEM under **Certificates**, choose a contact in **Assign
+ownership**. The alert check appears there and on the final review.
+Compare the owner ID as well as the name, especially for people with
+similar names. **Review alert contacts** opens that exact record in a
+new tab. A blank or unmatched ID cannot establish who can respond.
+Check the assigned owner again after importing.
+
+If the alert appears in **Alerts and delivery** with read-only access,
+contact the on-call backup now and ask an administrator to review the
+notification permissions. Reading a notice leaves the deadline running.
+Only the assigned, authorized responder can accept it. After acceptance,
+verify the served certificate before closing the incident.
+
 **Delivery failures** includes unsuccessful attempts that will retry automatically.
 Reading the alert leaves it in that list until delivery succeeds. Correct a blocked
 route and check the channel receipt. Only use **Retry delivery** after automatic
