@@ -5814,6 +5814,7 @@ export interface ExpiryResponse {
   due_at: string;
   next_id?: string;
   recovery?: { evidence_sha256: string; reopened_at?: string; resolved_at: string; servers: number; state: "resolved" | "reopened"; version: string };
+  renewal_path?: { current_fingerprint: string; identity_id: string; original_fingerprint: string; previous_fingerprint: string; renewals: number; review_id: string; successor_id: string };
   responder?: string;
   state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
 }

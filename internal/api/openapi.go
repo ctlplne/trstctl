@@ -4052,6 +4052,9 @@ func componentSchemas() map[string]*Schema {
 		"identity_id": str(), "successor_id": str(), "review_id": str(), "expected_fingerprint": str(), "previous_version": {Type: "string", Description: "For a reopened incident, supply its most recent recovery version."},
 	}, "identity_id", "successor_id", "review_id", "expected_fingerprint")
 	expiryResponse := object(map[string]*Schema{
+		"renewal_path": object(map[string]*Schema{
+			"identity_id": str(), "successor_id": str(), "review_id": str(), "original_fingerprint": str(), "previous_fingerprint": str(), "current_fingerprint": str(), "renewals": {Type: "integer", Description: "Number of recorded replacements. Links do not establish deployment."},
+		}, "identity_id", "successor_id", "review_id", "original_fingerprint", "previous_fingerprint", "current_fingerprint", "renewals"),
 		"recovery": object(map[string]*Schema{
 			"state": {Type: "string", Enum: []string{"resolved", "reopened"}}, "version": str(), "servers": {Type: "integer"}, "evidence_sha256": str(), "resolved_at": timestamp(), "reopened_at": timestamp(),
 		}, "state", "version", "servers", "evidence_sha256", "resolved_at"),

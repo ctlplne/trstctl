@@ -9,12 +9,12 @@ import { backendLabels, liveBackendReview, observationLifetime } from "@/lib/bac
 import { useAuth } from "@/auth/AuthProvider";
 import { useApiQuery } from "@/lib/query";
 
-type Snapshot = { original: Certificate; view?: IdentityApplicationView; successor?: Certificate };
+type Snapshot = { original: Certificate; view?: IdentityApplicationView; successor?: Certificate; renewals?: number };
 const digest = (s: string | undefined) => (s && /^[a-f0-9]{64}$/i.test(s) ? s.toLowerCase() : "");
 
 // Only follow retained certificate-to-identity bindings. Hostnames are not unique.
 // Never send a read to an identity selected by an alert's free-text fields.
-async function snapshot(tenant: string, id: string, signal: AbortSignal): Promise<Snapshot> {
+async function snapshot(tenant: string, id: string, signal: AbortSignal, notice: Notification, writable: boolean): Promise<Snapshot> {
   const read = async (key: string) => {
     const row = await api.getCertificate(key, { signal });
     if (row.id !== key || row.tenant_id !== tenant || !digest(row.fingerprint)) throw new Error("certificate");
@@ -32,7 +32,45 @@ async function snapshot(tenant: string, id: string, signal: AbortSignal): Promis
   if (!current?.id || current.id === original.id) return { original, view };
   const successor = await read(current.id);
   if (digest(successor.fingerprint) !== digest(current.fingerprint) || !successor.identity_ids?.includes(identity)) throw new Error("certificate");
-  return { original, view, successor };
+  const review = view.backend_verification;
+  const previous = digest(review?.previous);
+  if (
+    !previous ||
+    previous === digest(original.fingerprint) ||
+    !writable ||
+    !notice.response?.assigned_to_you ||
+    !review?.review_id ||
+    successor.identity_ids.length !== 1
+  )
+    return { original, view, successor };
+  // A later certificate must be linked to this warning by the server. A
+  // matching DNS name, or a saved decision for an older rollout, is insufficient.
+  signal.throwIfAborted();
+  const currentNotice = await api.notification(notice.id, { include_renewal_path: true });
+  const response = currentNotice.response;
+  const path = response?.renewal_path;
+  if (
+    currentNotice.tenant_id !== tenant ||
+    currentNotice.id !== notice.id ||
+    currentNotice.certificate_id !== id ||
+    !response?.assigned_to_you ||
+    response.state !== "accepted" ||
+    response.accepted_at !== notice.response.accepted_at ||
+    response.recovery?.version !== notice.response.recovery?.version ||
+    response.recovery?.state !== notice.response.recovery?.state ||
+    !path ||
+    path.identity_id !== identity ||
+    path.successor_id !== successor.id ||
+    path.review_id !== review.review_id ||
+    digest(path.original_fingerprint) !== digest(original.fingerprint) ||
+    digest(path.current_fingerprint) !== digest(successor.fingerprint) ||
+    digest(path.previous_fingerprint) !== previous ||
+    previous === digest(successor.fingerprint) ||
+    !Number.isSafeInteger(path.renewals) ||
+    path.renewals < 2
+  )
+    return { original, view, successor };
+  return { original, view, successor, renewals: path.renewals };
 }
 
 function Resolution({ notice, view, successor }: { notice: Notification; view: IdentityApplicationView; successor: Certificate }) {
@@ -147,13 +185,13 @@ function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number
     return <p>{t("notifications.recovery.invalid")}</p>;
   if (!check || !check.expected || view.identity.terminal_pending || !["served", "delivered", "issued"].includes(view.inventory_state))
     return <p>{t("notifications.recovery.unknown")}</p>;
-  // A rollback receipt identifies the intended direction. Only fresh listener
-  // evidence can say which servers have actually returned to the original.
+  // The preceding leaf may itself be a renewal. Only fresh listener
+  // evidence can say which servers have returned to that certificate.
   const rollback = check.direction === "rollback";
   if (
     (!rollback && check.direction !== "replace") ||
-    digest(check.previous) !== digest(original.fingerprint) ||
-    digest(check.fingerprint) !== digest(rollback ? original.fingerprint : successor.fingerprint) ||
+    (!data.renewals && digest(check.previous) !== digest(original.fingerprint)) ||
+    digest(check.fingerprint) !== digest(rollback ? check.previous : successor.fingerprint) ||
     digest(original.fingerprint) === digest(successor.fingerprint)
   )
     return <p>{t("notifications.recovery.other")}</p>;
@@ -162,7 +200,14 @@ function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number
   const missing = review.backends.filter((b) => b.state !== "verified" || !(Date.parse(b.checked_at ?? "") >= accepted) || !digest(b.evidence_digest));
   const verified = Math.min(review.verified, review.expected - missing.length);
   if (rollback && review.state === "rolled_back" && verified === review.expected) {
-    return <p>{t("notifications.recovery.rollback", { expected: String(review.expected), time: formatDateTime(review.as_of) })}</p>;
+    return (
+      <p>
+        {t(data.renewals ? "notifications.recovery.laterRollback" : "notifications.recovery.rollback", {
+          expected: String(review.expected),
+          time: formatDateTime(review.as_of),
+        })}
+      </p>
+    );
   }
   if (!rollback && review.state === "verified" && verified === review.expected) {
     return (
@@ -176,10 +221,17 @@ function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number
   return (
     <>
       <p>
-        {t(rollback ? "notifications.recovery.partialRollback" : "notifications.recovery.partial", {
-          verified: String(verified),
-          expected: String(review.expected),
-        })}
+        {t(
+          rollback
+            ? data.renewals
+              ? "notifications.recovery.partialLaterRollback"
+              : "notifications.recovery.partialRollback"
+            : "notifications.recovery.partial",
+          {
+            verified: String(verified),
+            expected: String(review.expected),
+          },
+        )}
       </p>
       <ul className="list-disc ps-4">
         {missing.map((b) => (
@@ -204,9 +256,21 @@ export function ExpiryRecovery({ notification: n }: { notification: Notification
     identities = useCan("identities:read"),
     connectors = useCan("connectors:read");
   const accepted = n.response?.accepted_at ?? n.response?.decided_at;
+  const writable = useCan("notifications:write");
   const lookup = useApiQuery(
-    ["expiry-recovery", n.tenant_id, user?.subject, (user?.permissions ?? []).join("|"), n.id, n.certificate_id, accepted, n.response?.recovery?.version],
-    ({ signal }) => snapshot(n.tenant_id, n.certificate_id!, signal),
+    [
+      "expiry-recovery",
+      n.tenant_id,
+      user?.subject,
+      (user?.permissions ?? []).join("|"),
+      n.id,
+      n.certificate_id,
+      accepted,
+      n.response?.recovery?.version,
+      n.response?.assigned_to_you,
+      writable,
+    ],
+    ({ signal }) => snapshot(n.tenant_id, n.certificate_id!, signal, n, writable),
     { enabled: false, retry: false, gcTime: 0 },
   );
   if (
@@ -232,6 +296,7 @@ export function ExpiryRecovery({ notification: n }: { notification: Notification
         {lookup.errorValue && !lookup.fetching ? <p>{t("notifications.recovery.error")}</p> : null}
         {data ? (
           <>
+            {data.renewals ? <p>{t("notifications.recovery.renewals", { count: String(data.renewals) })}</p> : null}
             <Evidence notice={n} data={data} accepted={Date.parse(accepted ?? "")} />
             <Link className={link} to={"/certificates?fingerprint=" + encodeURIComponent(data.original.fingerprint)}>
               {t("notifications.recovery.original")}

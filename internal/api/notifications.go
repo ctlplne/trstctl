@@ -1118,6 +1118,17 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := responseForCaller(r.Context(), row)
+	include := r.URL.Query()["include_renewal_path"]
+	if len(include) > 1 || (len(include) == 1 && include[0] != "true" && include[0] != "false") {
+		a.writeError(w, errStatus(http.StatusBadRequest, "include_renewal_path must be true or false and supplied once"))
+		return
+	}
+	if len(include) == 1 && include[0] == "true" {
+		if err := a.addExpiryRenewalPath(r, tenantID, id, &response); err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	for _, receipt := range receipts {
 		response.Deliveries = append(response.Deliveries, notificationDeliveryResponse{
 			ID: receipt.ID, Channel: receipt.Channel, Attempts: receipt.Attempts, DeliveredAt: receipt.DeliveredAt,

@@ -61,15 +61,46 @@ type ExpiryRecoveryProof struct {
 	EvidenceSHA256 string `json:"evidence_sha256"`
 }
 
-// ExpiryRecovery accepts only a direct replacement after a named acceptance.
+// ExpiryRenewalPath requires every recorded replacement to lead back to
+// this warning. The store has checked the unique identity at every step.
+// This says nothing about deployment, which requires separate live evidence.
+func ExpiryRenewalPath(tenant, originalID string, f store.ApplicationIdentityFacts) bool {
+	old, next := f.Previous, f.Current
+	zero := strings.Repeat("0", 64)
+	if tenant == "" || originalID == "" || f.ID == "" || old.TenantID != tenant || next.TenantID != tenant ||
+		old.ID == "" || next.ID == "" || next.ID == old.ID || next.ReplacesID == nil || *next.ReplacesID != old.ID ||
+		!validDigest(old.Fingerprint) || !validDigest(next.Fingerprint) || old.Fingerprint == zero || next.Fingerprint == zero || strings.EqualFold(old.Fingerprint, next.Fingerprint) {
+		return false
+	}
+	if len(f.ExpiryAncestors) == 0 {
+		return old.ID == originalID
+	}
+	if old.ReplacesID == nil || old.CreatedAt.IsZero() || old.CreatedAt.After(next.CreatedAt) || next.NotAfter == nil {
+		return false
+	}
+	seen := map[string]bool{old.ID: true, next.ID: true}
+	fps := map[string]bool{strings.ToLower(old.Fingerprint): true, strings.ToLower(next.Fingerprint): true}
+	expected, created := *old.ReplacesID, old.CreatedAt
+	for i, a := range f.ExpiryAncestors {
+		fp := strings.ToLower(a.Fingerprint)
+		if a.TenantID != tenant || a.ID == "" || a.ID != expected || seen[a.ID] || !validDigest(fp) || fp == zero || fps[fp] ||
+			a.CreatedAt.IsZero() || a.CreatedAt.After(created) || (a.ID == originalID) != (i == len(f.ExpiryAncestors)-1) {
+			return false
+		}
+		seen[a.ID], fps[fp] = true, true
+		expected, created = a.ReplacesID, a.CreatedAt
+	}
+	original := f.ExpiryAncestors[len(f.ExpiryAncestors)-1]
+	return original.NotAfter != nil && next.NotAfter.After(*original.NotAfter)
+}
+
+// ExpiryRecovery accepts a verified replacement after a named acceptance.
 // The caller supplies current, single-identity facts from one tenant snapshot.
 // An older deployment, different certificate or rollback leaves the case open.
 func ExpiryRecovery(now, accepted time.Time, tenant, originalID string, f store.ApplicationIdentityFacts) (ExpiryRecoveryProof, bool) {
 	var none ExpiryRecoveryProof
 	old, next := f.Previous, f.Current
-	if tenant == "" || originalID == "" || f.ID == "" || accepted.IsZero() || accepted.After(now) ||
-		old.TenantID != tenant || next.TenantID != tenant || old.ID != originalID || next.ID == "" || next.ID == old.ID ||
-		next.ReplacesID == nil || *next.ReplacesID != old.ID || !validDigest(old.Fingerprint) || old.Fingerprint == strings.Repeat("0", 64) || next.Fingerprint == strings.Repeat("0", 64) || next.Status != "active" ||
+	if !ExpiryRenewalPath(tenant, originalID, f) || accepted.IsZero() || accepted.After(now) || next.Status != "active" ||
 		old.NotAfter == nil || next.NotAfter == nil || next.NotBefore == nil || next.NotBefore.After(now) ||
 		!next.NotAfter.After(now) || !next.NotAfter.After(*old.NotAfter) || next.CreatedAt.IsZero() {
 		return none, false
@@ -109,7 +140,8 @@ func ExpiryRecovery(now, accepted time.Time, tenant, originalID string, f store.
 		Tenant, Identity, Original, Successor string
 		Acceptance                            time.Time
 		Verification                          *ApplicationVerification
-	}{tenant, f.ID, old.ID, next.ID, accepted.UTC(), v})
+		Ancestors                             []store.ExpiryAncestor `json:"ancestors,omitempty"`
+	}{tenant, f.ID, originalID, next.ID, accepted.UTC(), v, f.ExpiryAncestors})
 	if err != nil {
 		return none, false
 	}

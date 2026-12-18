@@ -27420,8 +27420,17 @@ export const messages = {
     defaultMessage: "Recovery unverified. The application still lists the certificate from this warning. Check renewal and deployment.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",
   },
+  "notifications.recovery.renewals": {
+    defaultMessage: "{count} recorded renewals link this warning to the current certificate. Check the latest server readings below.",
+    description: "A verified sequence of certificate replacements separate from delivery evidence.",
+  },
+  "notifications.recovery.laterRollback": {
+    defaultMessage:
+      "Recovery unverified. Previous renewal observed on all {expected} reviewed servers as of {time}. The expiry risk remains. Plan a new replacement.",
+    description: "A later renewal was rolled back to a different certificate from the one in the warning.",
+  },
   "notifications.recovery.other": {
-    defaultMessage: "Recovery unverified. The service evidence does not show a direct replacement for this certificate. Review the change history.",
+    defaultMessage: "Recovery unverified. The replacement could not be linked to this warning. Ask the assigned responder to check the renewal history.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",
   },
   "notifications.recovery.invalid": {
@@ -27432,6 +27441,11 @@ export const messages = {
     defaultMessage:
       "Recovery unverified. Original certificate observed on all {expected} reviewed servers as of {time}. The expiry risk remains. Plan a new replacement.",
     description: "All reviewed listeners returned to the original certificate after rollback.",
+  },
+  "notifications.recovery.partialLaterRollback": {
+    defaultMessage:
+      "Recovery unverified. Previous renewal observed on {verified} of {expected} reviewed servers. Check the remaining servers before relying on rollback.",
+    description: "Only some listeners returned to the previous renewal.",
   },
   "notifications.recovery.partialRollback": {
     defaultMessage:

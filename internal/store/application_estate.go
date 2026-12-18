@@ -25,12 +25,15 @@ type ApplicationIdentityFacts struct {
 	Bound, Revision                          string
 	Enabled                                  bool
 	Current, Previous                        Certificate
-	Delivery                                 InventoryEvidence
-	Review                                   ApplicationBackendReview
-	Members                                  []ApplicationBackend
-	Readings                                 []EndpointVerification
-	Pilot                                    *PQCPilot
-	PilotRollback                            bool
+	// ExpiryAncestors runs from the parent of Previous to the original warning.
+	// Only the expiry workflow loads this bounded, single-identity path.
+	ExpiryAncestors []ExpiryAncestor
+	Delivery        InventoryEvidence
+	Review          ApplicationBackendReview
+	Members         []ApplicationBackend
+	Readings        []EndpointVerification
+	Pilot           *PQCPilot
+	PilotRollback   bool
 }
 
 // ApplicationEstate reads the complete observed application from one

@@ -40,10 +40,23 @@ import (
 // Only the selected object changes in the fixture. The application issues,
 // renews, uploads and rolls the map back through the ordinary outbox paths.
 func TestServedApplicationThreeLiveBackends(t *testing.T) {
-	testServedApplicationThreeLiveBackends(t, false)
+	testServedApplicationThreeLiveBackends(t, ordersApplication)
 }
 
-func testServedApplicationThreeLiveBackends(t *testing.T, personal bool) {
+type ordersScenario int
+
+const (
+	ordersApplication ordersScenario = iota
+	ordersExpiry
+	ordersRenewals
+)
+
+func TestServedExpiryRecoveryLaterRenewals(t *testing.T) {
+	testServedApplicationThreeLiveBackends(t, ordersRenewals)
+}
+
+func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenario) {
+	personal := scenario != ordersApplication
 	const name = "orders.served.test"
 	const entryName = "orders-map/orders-entry"
 	ctx := t.Context()
@@ -498,6 +511,64 @@ func testServedApplicationThreeLiveBackends(t *testing.T, personal bool) {
 	t.Log("one request, one relay job, and all three listeners now verified before any scheduled sweep")
 
 	check(next.Fingerprint, 3, "verified")
+	if scenario == ordersRenewals {
+		// The first replacement has already resolved the original warning.
+		// A second and third renewal must leave that warning actionable.
+		for round := 2; round <= 3; round++ {
+			if err := h.srv.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			f := responseFixture{h: h, relay: mailbox, cert: next, ownerID: owner, admin: tok}
+			named := f.notice(t, "expiry-person:"+next.ID)
+			key := fmt.Sprintf("orders-cycle-%d", round)
+			f.respond(t, named, "robin", "accept", key+"-wrong", 403)
+			f.respond(t, named, "alex", "accept", key+"-accept", 200)
+			f.respond(t, named, "alex", "handoff", key+"-handoff", 200)
+			if err := h.srv.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			backup := f.notice(t, "expiry-backup:"+next.ID+":1")
+			f.respond(t, backup, "robin", "accept", key+"-backup", 200)
+			checkRenewalEnvelopes(t, mailbox, next)
+			t.Logf("cycle %d owner and backup accepted in order", round)
+			if n, err := h.srv.runLifecycleOnceAt(ctx, next.NotAfter.Add(-12*time.Hour)); err != nil || n != 1 {
+				t.Fatalf("scheduled renewal %d: jobs %d error %v", round, n, err)
+			}
+			drain()
+			previous := next
+			next = active()
+			if next.ReplacesID == nil || *next.ReplacesID != previous.ID || !next.NotAfter.After(*previous.NotAfter) {
+				t.Fatalf("missing renewal link in cycle %d", round)
+			}
+			live := bound(next.Fingerprint)
+			backends[1].serve(live)
+			readAfterDelivery(next.Fingerprint, "replace", 2, "open")
+			review := func() {
+				t.Helper()
+				code, raw := secretsReq(t, h, http.MethodGet, base+"/application", tok, nil)
+				var app struct {
+					Verification cbom.ApplicationVerification `json:"backend_verification"`
+				}
+				if code != 200 || json.Unmarshal(raw, &app) != nil || app.Verification.Previous != previous.Fingerprint {
+					t.Fatalf("application did not report renewal %d", round)
+				}
+				observe(next, app.Verification)
+				checkServedRenewalPath(t, f, old, previous, next, id, round, app.Verification.ReviewID)
+			}
+			review()
+			backends[2].serve(live)
+			refreshThree()
+			for i, lb := range backends {
+				result, err := verify.Endpoint(ctx, verify.Request{Address: lb.addr, ServerName: name, Vantage: transport.VantageRelay, Expect: certinfo.Expectation{SHA256Fingerprint: next.Fingerprint}})
+				if err != nil || !result.Transcript.Reached || result.Transcript.ObservedFingerprint != next.Fingerprint {
+					t.Fatalf("cycle %d listener %d does not serve the replacement", round, i)
+				}
+			}
+			review()
+		}
+		verifyLaterRenewalReplay(t, h, mailbox, old, next)
+		return
+	}
 	backends[2].serve(before)
 	check(next.Fingerprint, 2, "open")
 	backends[2].serve(after)
@@ -922,10 +993,103 @@ func testServedApplicationThreeLiveBackends(t *testing.T, personal bool) {
 	}
 }
 
+func checkRenewalEnvelopes(t *testing.T, relay *p15SMTPRelay, leaf store.Certificate) {
+	t.Helper()
+	counts := map[string]int{}
+	for len(relay.envelopes) > 0 {
+		c := <-relay.envelopes
+		msg, err := mail.ReadMessage(strings.NewReader(c.message))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(quotedprintable.NewReader(msg.Body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), leaf.Serial) {
+			continue
+		}
+		to, err := msg.Header.AddressList("To")
+		if err != nil || len(to) != 1 || len(c.recipients) != 1 || c.recipients[0] != "<"+to[0].Address+">" {
+			t.Fatal("renewal recipient mismatch")
+		}
+		counts[to[0].Address]++
+	}
+	if len(counts) != 3 || counts[responseTeam] != 1 || counts[responseOwner] != 1 || counts[responseBackup] != 1 {
+		t.Fatalf("replacement alerts team=%d owner=%d backup=%d", counts[responseTeam], counts[responseOwner], counts[responseBackup])
+	}
+}
+
+func checkServedRenewalPath(t *testing.T, f responseFixture, original, previous, next store.Certificate, identity string, round int, review string) {
+	t.Helper()
+	h := f.h
+	row := f.notice(t, "expiry-person:"+original.ID)
+	path := fmt.Sprintf("/api/v1/notifications/%d", shownOutboxID(h.tenant, row.ID))
+	permissions := []string{"notifications:read", "notifications:write", "certs:read", "identities:read", "connectors:read"}
+	actor := seedScopedTokenSubject(t, h.store, h.tenant, "alex", permissions...)
+	limited := seedScopedTokenSubject(t, h.store, h.tenant, "alex", permissions[:4]...)
+	other := seedScopedTokenSubject(t, h.store, h.tenant, "robin", permissions...)
+	read := func(token, params string, status int) map[string]any {
+		t.Helper()
+		code, raw := secretsReq(t, h, http.MethodGet, path+params, token, nil)
+		if code != status {
+			t.Fatalf("renewal path %s HTTP %d want %d", params, code, status)
+		}
+		var view struct {
+			Response struct {
+				Path map[string]any `json:"renewal_path"`
+			} `json:"response"`
+		}
+		if json.Unmarshal(raw, &view) != nil {
+			t.Fatal("invalid detail")
+		}
+		if status != 200 && view.Response.Path != nil {
+			t.Fatal("unauthorized path exposed")
+		}
+		return view.Response.Path
+	}
+	const q = "?include_renewal_path=true"
+	if read(actor, "", 200) != nil || read(actor, "?include_renewal_path=false", 200) != nil {
+		t.Fatal("ordinary detail exposed extra renewal context")
+	}
+	read(limited, q, 403)
+	read(other, q, 403)
+	read(actor, q+"&include_renewal_path=true", 400)
+	read(actor, "?include_renewal_path=yes", 400)
+	facts := read(actor, q, 200)
+	if facts["renewals"] != float64(round) || facts["identity_id"] != identity || facts["review_id"] != review || facts["successor_id"] != next.ID || facts["original_fingerprint"] != original.Fingerprint || facts["previous_fingerprint"] != previous.Fingerprint || facts["current_fingerprint"] != next.Fingerprint {
+		t.Fatal("incomplete or mismatched renewal path")
+	}
+}
+
+func verifyLaterRenewalReplay(t *testing.T, h *servedHarness, mailbox *p15SMTPRelay, original, latest store.Certificate) {
+	t.Helper()
+	f := responseFixture{h: h, relay: mailbox, cert: original}
+	key := "expiry-person:" + original.ID
+	saved := f.notice(t, key)
+	if saved.ExpiryRecovery == nil || saved.ExpiryRecovery.State != "resolved" || saved.ExpiryRecovery.SuccessorID != latest.ID || saved.ExpiryAcceptedAt == nil {
+		t.Fatal("missing final renewal decision")
+	}
+	if err := h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mail := len(mailbox.envelopes)
+	if err := h.srv.proj.Rebuild(t.Context(), h.log); err != nil {
+		t.Fatal(err)
+	}
+	replay := f.notice(t, key)
+	if replay.ExpiryRecovery == nil || replay.ExpiryRecovery.EvidenceSHA256 != saved.ExpiryRecovery.EvidenceSHA256 || replay.ExpiryRecovery.Version != saved.ExpiryRecovery.Version || replay.ExpiryRecovery.SuccessorID != latest.ID || replay.ExpiryAcceptedAt == nil || !replay.ExpiryAcceptedAt.Equal(*saved.ExpiryAcceptedAt) {
+		t.Fatal("rebuild lost the original acceptance or latest renewal")
+	}
+	if err := h.srv.Drain(t.Context()); err != nil || len(mailbox.envelopes) != mail {
+		t.Fatalf("rebuild repeated notifications: %v", err)
+	}
+}
+
 // Follow one accepted warning through the same live listener observations
 // as the application ticket. Acceptance and recovery are independent facts.
 func TestServedExpiryRecoveryLiveBackends(t *testing.T) {
-	testServedApplicationThreeLiveBackends(t, true)
+	testServedApplicationThreeLiveBackends(t, ordersExpiry)
 }
 
 func observeExpiryRecovery(t *testing.T, h *servedHarness, path, token, identity string) func(store.Certificate, cbom.ApplicationVerification) {

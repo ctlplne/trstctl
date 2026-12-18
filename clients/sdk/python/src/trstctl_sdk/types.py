@@ -8038,6 +8038,7 @@ ExpiryResponse = TypedDict(
         'due_at': str,
         'next_id': str,
         'recovery': dict[str, Any],
+        'renewal_path': dict[str, Any],
         'responder': str,
         'state': str,
     },

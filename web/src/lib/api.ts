@@ -3114,7 +3114,7 @@ export interface Api {
   deleteMDMSCEPPolicy(id: string): Promise<void>;
   previewMDMSCEPChallengeRotation(id: string): Promise<MDMSCEPChallengeRotationPreview>;
   rotateMDMSCEPChallenge(id: string): Promise<MDMSCEPChallengeRotated>;
-  notification(id: string): Promise<Notification>;
+  notification(id: string, options?: { include_renewal_path?: boolean }): Promise<Notification>;
   owner(id: string): Promise<Owner>;
   updateOwner(id: string, input: OwnerRequest, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
   deleteOwner(id: string): Promise<void>;
@@ -4445,7 +4445,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   previewMDMSCEPChallengeRotation: (id) =>
     postRead<MDMSCEPChallengeRotationPreview>(`/api/v1/mdm/scep/policies/${encodeURIComponent(id)}/rotate-challenge/preview`),
   rotateMDMSCEPChallenge: (id) => mutate<MDMSCEPChallengeRotated>("POST", `/api/v1/mdm/scep/policies/${encodeURIComponent(id)}/rotate-challenge`),
-  notification: (id) => req<Notification>(`/api/v1/notifications/${encodeURIComponent(id)}`),
+  notification: (id, options) =>
+    req<Notification>(`/api/v1/notifications/${encodeURIComponent(id)}${options?.include_renewal_path ? "?include_renewal_path=true" : ""}`),
   owner: (id) => req<Owner>(`/api/v1/owners/${encodeURIComponent(id)}`),
   updateOwner: (id, input, idempotencyKey, expectedPrincipal) =>
     mutate<Owner>("PUT", `/api/v1/owners/${encodeURIComponent(id)}`, input, idempotencyKey, expectedPrincipal),

@@ -5,9 +5,43 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// ExpiryAncestor holds only the public facts needed for a later renewal.
+// Never follow a mutable identity attribute or infer a link from a name.
+type ExpiryAncestor struct {
+	TenantID, ID, Fingerprint, ReplacesID string
+	CreatedAt                             time.Time
+	NotAfter                              *time.Time
+}
+
+// The original and the immediate predecessor are included in the binding
+// page alongside the current leaf. Never accept a truncated or cyclic walk.
+const maxExpiryAncestors = 1000 - 2
+
+func expiryAncestorsTx(ctx context.Context, tx pgx.Tx, tenant, original, start string) ([]ExpiryAncestor, error) {
+	rows, err := tx.Query(ctx, `WITH RECURSIVE chain AS (
+		SELECT tenant_id, id, fingerprint, replaces_id, created_at, not_after, 1 AS depth
+		FROM certificates WHERE tenant_id=$1 AND id=$2
+		UNION ALL
+		SELECT c.tenant_id, c.id, c.fingerprint, c.replaces_id, c.created_at, c.not_after, parent.depth+1
+		FROM certificates c JOIN chain parent ON c.tenant_id=parent.tenant_id AND c.id=parent.replaces_id
+		WHERE c.tenant_id=$1 AND parent.id<>$3 AND parent.depth<$4
+	)
+	SELECT tenant_id::text,id::text,fingerprint,coalesce(replaces_id::text,''),created_at,not_after
+	FROM chain WHERE tenant_id=$1 ORDER BY depth`, tenant, start, original, maxExpiryAncestors)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ExpiryAncestor, error) {
+		var a ExpiryAncestor
+		err := r.Scan(&a.TenantID, &a.ID, &a.Fingerprint, &a.ReplacesID, &a.CreatedAt, &a.NotAfter)
+		return a, err
+	})
+}
 
 // ExpiryRecoveryFactsTx follows the original certificate's retained binding.
 // The transaction must cover the complete review. A hostname, matching owner
@@ -36,12 +70,30 @@ func (s *Store) ExpiryRecoveryFactsTx(ctx context.Context, tx pgx.Tx, tenant, or
 	if err = readApplicationIdentityTx(ctx, tx, tenant, &f); err != nil {
 		return empty, false, err
 	}
-	if f.Previous.ID != original || f.Current.ID == "" || len(f.Members) == 0 {
+	if f.Previous.ID == "" || f.Current.ID == "" || len(f.Members) == 0 {
 		return empty, false, nil
 	}
-	current, err := s.CertificateIdentityBindingsTx(ctx, tx, tenant, []string{f.Current.ID})
-	if err != nil || len(current[f.Current.ID]) != 1 || current[f.Current.ID][0] != f.ID {
+	links := []string{f.Current.ID, f.Previous.ID}
+	if f.Previous.ID != original {
+		if f.Previous.ReplacesID == nil {
+			return empty, false, nil
+		}
+		f.ExpiryAncestors, err = expiryAncestorsTx(ctx, tx, tenant, original, *f.Previous.ReplacesID)
+		if err != nil || len(f.ExpiryAncestors) == 0 || f.ExpiryAncestors[len(f.ExpiryAncestors)-1].ID != original {
+			return empty, false, err
+		}
+		for _, a := range f.ExpiryAncestors {
+			links = append(links, a.ID)
+		}
+	}
+	identities, err := s.CertificateIdentityBindingsTx(ctx, tx, tenant, links)
+	if err != nil {
 		return empty, false, err
+	}
+	for _, id := range links {
+		if len(identities[id]) != 1 || identities[id][0] != f.ID {
+			return empty, false, nil
+		}
 	}
 	var pending bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM certificate_revocation_authority_fences

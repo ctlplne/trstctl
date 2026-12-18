@@ -21353,6 +21353,16 @@ export interface components {
                 state: "resolved" | "reopened";
                 version: string;
             };
+            renewal_path?: {
+                current_fingerprint: string;
+                identity_id: string;
+                original_fingerprint: string;
+                previous_fingerprint: string;
+                /** @description Number of recorded replacements. Links do not establish deployment. */
+                renewals: number;
+                review_id: string;
+                successor_id: string;
+            };
             responder?: string;
             /** @enum {string} */
             state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
@@ -56652,7 +56662,10 @@ export interface operations {
     };
     getNotification: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Check the retained sequence of replacements for an accepted expiry warning. Requires the assigned responder and the same permissions as resolution. */
+                include_renewal_path?: boolean;
+            };
             header?: never;
             path: {
                 /** @description notification outbox id */

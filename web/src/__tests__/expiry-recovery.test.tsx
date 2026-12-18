@@ -7,7 +7,8 @@ import { ExpiryResponsePanel } from "@/pages/notifications/ExpiryResponsePanel";
 import { AppQueryProvider } from "@/lib/query";
 import type { Notification } from "@/lib/api";
 
-const { getCertificate, identityApplication, resolveExpiryNotice } = vi.hoisted(() => ({
+const { getCertificate, identityApplication, resolveExpiryNotice, notification } = vi.hoisted(() => ({
+  notification: vi.fn(),
   getCertificate: vi.fn(),
   identityApplication: vi.fn(),
   resolveExpiryNotice: vi.fn(),
@@ -15,7 +16,7 @@ const { getCertificate, identityApplication, resolveExpiryNotice } = vi.hoisted(
 vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "t", subject: "QA", permissions: ["*"] } }) }));
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
-  return { ...actual, api: { ...actual.api, getCertificate, identityApplication, resolveExpiryNotice } };
+  return { ...actual, api: { ...actual.api, getCertificate, identityApplication, resolveExpiryNotice, notification } };
 });
 
 const now = Date.now();
@@ -303,6 +304,111 @@ describe("Evidence after accepting an expiry alert", () => {
   const assigned = { ...notice, response: { ...notice.response!, assigned_to_you: true, accepted_at: stamp(-120000) } };
   const recovery = { state: "resolved" as const, version: "saved", evidence_sha256: "c".repeat(64), servers: 3, resolved_at: stamp(-1000) };
   const writable = [...access, "notifications:write"];
+  function laterRenewal() {
+    const view = reading();
+    const previous = "e".repeat(64);
+    view.backend_verification.previous = previous;
+    identityApplication.mockResolvedValue(view);
+    const path = {
+      identity_id: "app",
+      successor_id: successor.id,
+      review_id: "revision",
+      original_fingerprint: old,
+      previous_fingerprint: previous,
+      current_fingerprint: fresh,
+      renewals: 3,
+    };
+    return { view, path };
+  }
+  it("checks later renewals against the assigned warning before offering a new decision", async () => {
+    const { path } = laterRenewal();
+    const reopened = { ...assigned, response: { ...assigned.response, recovery: { ...recovery, state: "reopened" as const, version: "latest" } } };
+    notification.mockResolvedValue({ ...reopened, response: { ...reopened.response, renewal_path: path } });
+    resolveExpiryNotice.mockResolvedValue({ ...assigned, response: { ...assigned.response, recovery } });
+    await setup(writable, reopened)();
+    await screen.findByRole("link", { name: "Review server evidence" });
+    expect(screen.getByText(/3 recorded renewals/)).toBeInTheDocument();
+    expect(notification).toHaveBeenCalledWith("197", { include_renewal_path: true });
+    await userEvent.click(screen.getByRole("button", { name: "Resolve expiry warning" }));
+    expect(resolveExpiryNotice).toHaveBeenCalledWith("197", {
+      identity_id: "app",
+      successor_id: "next",
+      expected_fingerprint: fresh,
+      review_id: "revision",
+      previous_version: "latest",
+    });
+    expect(await screen.findByText(/Resolution recorded/)).toBeInTheDocument();
+  });
+  it.each([
+    "identity_id",
+    "successor_id",
+    "review_id",
+    "original_fingerprint",
+    "previous_fingerprint",
+    "current_fingerprint",
+    "renewals",
+    "actor",
+    "decision",
+    "tenant",
+    "notice",
+    "leaf",
+    "absent",
+  ])("rejects an unrelated or stale renewal path (%s)", async (field) => {
+    const { path } = laterRenewal();
+    notification.mockResolvedValue({
+      ...assigned,
+      id: field === "notice" ? "198" : assigned.id,
+      certificate_id: field === "leaf" ? "other" : assigned.certificate_id,
+      tenant_id: field === "tenant" ? "other" : "t",
+      response: {
+        ...assigned.response,
+        assigned_to_you: field !== "actor",
+        recovery: field === "decision" ? recovery : undefined,
+        renewal_path: field === "absent" ? undefined : { ...path, [field]: field === "renewals" ? 1 : "different" },
+      },
+    });
+    await setup(writable, assigned)();
+    expect(await screen.findByText(/Recovery unverified/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+  });
+  it("counts the servers restored to the preceding renewal separately from the original certificate", async () => {
+    const { view, path } = laterRenewal();
+    const review = view.backend_verification;
+    review.direction = "rollback";
+    review.fingerprint = path.previous_fingerprint;
+    review.verified = 1;
+    review.state = "open";
+    review.backends[0]!.observed_fingerprint = path.previous_fingerprint;
+    for (const b of review.backends.slice(1)) b.state = "different";
+    notification.mockResolvedValue({ ...assigned, response: { ...assigned.response, renewal_path: path } });
+    const check = setup(writable, assigned);
+    await check();
+    await screen.findByRole("link", { name: "Review server evidence" });
+    expect(screen.getByText(/Previous renewal observed on 1 of 3/)).toBeInTheDocument();
+    expect(screen.getByText("third").closest("li")).toHaveTextContent("third.test:443");
+    expect(screen.queryByText(/Original certificate observed|Resolve expiry warning/)).not.toBeInTheDocument();
+    review.verified = 3;
+    review.state = "rolled_back";
+    for (const b of review.backends) {
+      b.state = "verified";
+      b.observed_fingerprint = path.previous_fingerprint;
+    }
+    await check();
+    expect(await screen.findByText(/Previous renewal observed on all 3/)).toHaveTextContent("expiry risk remains");
+    expect(screen.queryByText(/Original certificate observed|Resolve expiry warning/)).not.toBeInTheDocument();
+  });
+  it("keeps a stale listener visible after multiple renewals", async () => {
+    const { view, path } = laterRenewal();
+    view.backend_verification.state = "open";
+    view.backend_verification.verified = 2;
+    view.backend_verification.backends[2]!.state = "previous";
+    view.backend_verification.backends[2]!.observed_fingerprint = path.previous_fingerprint;
+    notification.mockResolvedValue({ ...assigned, response: { ...assigned.response, renewal_path: path } });
+    await setup(writable, assigned)();
+    await screen.findByRole("link", { name: "Review server evidence" });
+    expect(screen.getByText(/third.test:443/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+  });
   it("allows the assigned responder to bind a decision to the reviewed replacement", async () => {
     resolveExpiryNotice.mockResolvedValue({ ...assigned, response: { ...assigned.response, recovery } });
     await setup(writable, assigned)();

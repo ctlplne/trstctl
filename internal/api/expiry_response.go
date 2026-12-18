@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -35,6 +36,39 @@ func (a *API) ExpiryRoleRegistry() *authz.Registry {
 	return a.roles
 }
 
+func (a *API) expiryReviewActor(r *http.Request, tenant string) (string, error) {
+	ctx := r.Context()
+	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: tenant}
+	for _, perm := range []authz.Permission{authz.NotificationsRead, authz.NotificationsWrite, authz.CertsRead, authz.IdentitiesRead, authz.ConnectorsRead} {
+		if !p.Can(perm, scope) || a.checkABAC(ctx, r, p, perm, scope) != nil {
+			return "", errStatus(http.StatusForbidden, "Resolving a warning requires notification read and write access plus certificate, identity and connector read access.")
+		}
+	}
+	return requestPrincipalSubject(ctx)
+}
+
+func (a *API) addExpiryRenewalPath(r *http.Request, tenant string, id int64, response *notificationResponse) error {
+	actor, err := a.expiryReviewActor(r, tenant)
+	if err != nil {
+		return err
+	}
+	reply := response.Response
+	if reply == nil || !reply.Assigned || reply.State != "accepted" {
+		return errStatus(http.StatusForbidden, "Only the assigned responder can check the renewal path on an accepted expiry warning.")
+	}
+	f, ok, err := a.store.ExpiryRecoverySnapshot(r.Context(), tenant, id, privacyref.SubjectRef(tenant, actor))
+	if err != nil || !ok || f.Review.ReviewID == "" || !cbom.ExpiryRenewalPath(tenant, response.CertificateID, f) {
+		return err
+	}
+	original := f.Previous.Fingerprint
+	if n := len(f.ExpiryAncestors); n > 0 {
+		original = f.ExpiryAncestors[n-1].Fingerprint
+	}
+	reply.RenewalPath = &expiryRenewalPath{IdentityID: f.ID, SuccessorID: f.Current.ID, ReviewID: f.Review.ReviewID, Original: original, Previous: f.Previous.Fingerprint, Current: f.Current.Fingerprint, Renewals: 1 + len(f.ExpiryAncestors)}
+	return nil
+}
+
 type expiryRecoveryReceipt struct {
 	State          string     `json:"state"`
 	Version        string     `json:"version"`
@@ -44,16 +78,29 @@ type expiryRecoveryReceipt struct {
 	ReopenedAt     *time.Time `json:"reopened_at,omitempty"`
 }
 
+// A renewal path proves retained issuance links, never live delivery.
+// It is scoped to an assigned responder's explicit detail request.
+type expiryRenewalPath struct {
+	IdentityID  string `json:"identity_id"`
+	SuccessorID string `json:"successor_id"`
+	ReviewID    string `json:"review_id"`
+	Original    string `json:"original_fingerprint"`
+	Previous    string `json:"previous_fingerprint"`
+	Current     string `json:"current_fingerprint"`
+	Renewals    int    `json:"renewals"`
+}
+
 type expiryResponse struct {
-	Recovery   *expiryRecoveryReceipt `json:"recovery,omitempty"`
-	State      string                 `json:"state"`
-	DueAt      time.Time              `json:"due_at"`
-	Responder  string                 `json:"responder,omitempty"`
-	Actor      string                 `json:"actor,omitempty"`
-	At         *time.Time             `json:"decided_at,omitempty"`
-	AcceptedAt *time.Time             `json:"accepted_at,omitempty"`
-	NextID     string                 `json:"next_id,omitempty"`
-	Assigned   bool                   `json:"assigned_to_you,omitempty"`
+	RenewalPath *expiryRenewalPath     `json:"renewal_path,omitempty"`
+	Recovery    *expiryRecoveryReceipt `json:"recovery,omitempty"`
+	State       string                 `json:"state"`
+	DueAt       time.Time              `json:"due_at"`
+	Responder   string                 `json:"responder,omitempty"`
+	Actor       string                 `json:"actor,omitempty"`
+	At          *time.Time             `json:"decided_at,omitempty"`
+	AcceptedAt  *time.Time             `json:"accepted_at,omitempty"`
+	NextID      string                 `json:"next_id,omitempty"`
+	Assigned    bool                   `json:"assigned_to_you,omitempty"`
 }
 
 func responseForExpiry(row store.NotificationOutboxRecord, alert notify.Alert) *expiryResponse {
@@ -161,17 +208,8 @@ func (a *API) nextExpiryReply(ctx context.Context, tenantID string) (*notificati
 
 //trstctl:mutation
 func (a *API) resolveExpiryNotice(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	tenant, _ := a.tenant(r)
-	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
-	scope := authz.Scope{TenantID: tenant}
-	for _, perm := range []authz.Permission{authz.NotificationsRead, authz.NotificationsWrite, authz.CertsRead, authz.IdentitiesRead, authz.ConnectorsRead} {
-		if !p.Can(perm, scope) || a.checkABAC(ctx, r, p, perm, scope) != nil {
-			a.writeError(w, errStatus(http.StatusForbidden, "Resolving a warning requires notification read and write access plus certificate, identity and connector read access."))
-			return
-		}
-	}
-	actor, err := requestPrincipalSubject(ctx)
+	actor, err := a.expiryReviewActor(r, tenant)
 	if err != nil {
 		a.writeError(w, err)
 		return

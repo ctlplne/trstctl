@@ -586,8 +586,17 @@ what was observed at that time. The original acceptance stays in the history.
 For this action the signed-in responder needs notification read and write
 access plus certificate, identity and connector read access. The server
 rechecks the original assignment, attestation, recipient and application
-evidence. The direct successor must be active, extend validity and belong
-to the same single identity. Each reviewed destination needs an independent
+evidence. When a certificate has renewed more than once, **Check replacement**
+shows how many recorded renewals connect the warning to the current
+certificate. Every link must belong to the same single identity in this
+tenant. A missing link, a repeated certificate or an ambiguous identity
+leaves the warning open. Check the issuance history and reconcile the
+inventory before trying again. A matching hostname alone cannot establish
+the link. This check covers up to 1,000 certificates including the original.
+
+The current certificate must be active and expire later than both the
+original and its immediate predecessor. Read the renewal count separately
+from the server results. Each reviewed destination needs an independent
 relay reading after acceptance and deployment, less than two hours old.
 Rollback, a pending revocation or a conflicting host observation prevents
 resolution. If the review changes while you are working, refresh the
@@ -610,6 +619,17 @@ API keeps the attempt in history with status `dead` and reason
 `notification_expiry_reopening_inactive`. A manual retry returns HTTP 409.
 A contact change on a current warning is different. Check the person's
 assignment and email access, then contact the responsible person directly.
+
+To check the links through the API, the assigned responder can request
+`GET /api/v1/notifications/{id}?include_renewal_path=true` on the accepted
+warning with the same permissions as resolution. Compare
+`response.renewal_path` with the current application review. Check the
+identity, review, successor, renewal count and fingerprints for the
+original, previous and current certificates. An absent path means there is
+no verified link to rely on. The path alone cannot confirm deployment.
+After another renewal, review the new evidence before resolving a reopened
+warning. A rollback can restore an intermediate certificate instead of
+the one that first raised the warning.
 
 Automation can call `POST /api/v1/notifications/{id}/resolve` or
 `trstctl-cli notifications resolve <id> -f selection.json`. Use an `Idempotency-Key` for each

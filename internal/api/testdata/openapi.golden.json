@@ -30471,6 +30471,42 @@
             ],
             "type": "object"
           },
+          "renewal_path": {
+            "properties": {
+              "current_fingerprint": {
+                "type": "string"
+              },
+              "identity_id": {
+                "type": "string"
+              },
+              "original_fingerprint": {
+                "type": "string"
+              },
+              "previous_fingerprint": {
+                "type": "string"
+              },
+              "renewals": {
+                "description": "Number of recorded replacements. Links do not establish deployment.",
+                "type": "integer"
+              },
+              "review_id": {
+                "type": "string"
+              },
+              "successor_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "identity_id",
+              "successor_id",
+              "review_id",
+              "original_fingerprint",
+              "previous_fingerprint",
+              "current_fingerprint",
+              "renewals"
+            ],
+            "type": "object"
+          },
           "responder": {
             "type": "string"
           },
@@ -106824,6 +106860,14 @@
             "required": true,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Check the retained sequence of replacements for an accepted expiry warning. Requires the assigned responder and the same permissions as resolution.",
+            "in": "query",
+            "name": "include_renewal_path",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

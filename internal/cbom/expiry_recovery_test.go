@@ -59,6 +59,64 @@ func TestExpiryRecoveryRequiresExactFreshReadings(t *testing.T) {
 		t.Fatal("observations before acceptance")
 	}
 }
+func TestExpiryRecoveryFollowsOnlyAContinuousRenewalPath(t *testing.T) {
+	fixture := func() (time.Time, time.Time, store.ApplicationIdentityFacts) {
+		now, accepted, f := expiryTrial()
+		f.Previous.CreatedAt = f.Current.CreatedAt.Add(-time.Hour)
+		id := "intermediate"
+		f.Previous.ReplacesID = &id
+		originalExpiry := now.Add(30 * time.Minute)
+		f.ExpiryAncestors = []store.ExpiryAncestor{
+			{TenantID: "shop", ID: id, Fingerprint: strings.Repeat("7", 64), CreatedAt: f.Previous.CreatedAt.Add(-time.Hour), ReplacesID: "first"},
+			{TenantID: "shop", ID: "first", Fingerprint: strings.Repeat("8", 64), CreatedAt: f.Previous.CreatedAt.Add(-2 * time.Hour), NotAfter: &originalExpiry},
+		}
+		return now, accepted, f
+	}
+	now, accepted, f := fixture()
+	proof, ok := ExpiryRecovery(now, accepted, "shop", "first", f)
+	if !ok || proof.SuccessorID != f.Current.ID || proof.Servers != 3 {
+		t.Fatal("complete renewal path missing")
+	}
+	f.ExpiryAncestors[0].Fingerprint = strings.Repeat("9", 64)
+	changed, ok := ExpiryRecovery(now, accepted, "shop", "first", f)
+	if !ok || proof.EvidenceSHA256 == changed.EvidenceSHA256 {
+		t.Fatal("evidence omitted the intermediate certificate")
+	}
+	for name, change := range map[string]func(*store.ApplicationIdentityFacts){
+		"unrelated original":    func(f *store.ApplicationIdentityFacts) { f.ExpiryAncestors[1].ID = "another" },
+		"premature end":         func(f *store.ApplicationIdentityFacts) { f.ExpiryAncestors = f.ExpiryAncestors[:1] },
+		"tenant switch":         func(f *store.ApplicationIdentityFacts) { f.ExpiryAncestors[0].TenantID = "different" },
+		"gap":                   func(f *store.ApplicationIdentityFacts) { f.ExpiryAncestors[0].ReplacesID = "missing" },
+		"current link missing":  func(f *store.ApplicationIdentityFacts) { f.Current.ReplacesID = nil },
+		"previous link missing": func(f *store.ApplicationIdentityFacts) { f.Previous.ReplacesID = nil },
+		"reused certificate identifier": func(f *store.ApplicationIdentityFacts) {
+			f.ExpiryAncestors[0].ID = f.Current.ID
+			f.Previous.ReplacesID = &f.Current.ID
+		},
+		"reused leaf": func(f *store.ApplicationIdentityFacts) {
+			f.ExpiryAncestors[0].Fingerprint = strings.ToUpper(f.Current.Fingerprint)
+		},
+		"reversed time": func(f *store.ApplicationIdentityFacts) { f.ExpiryAncestors[1].CreatedAt = f.Current.CreatedAt },
+		"past original": func(f *store.ApplicationIdentityFacts) {
+			f.ExpiryAncestors = append(f.ExpiryAncestors, f.ExpiryAncestors[0])
+		},
+		"original validity missing": func(f *store.ApplicationIdentityFacts) { f.ExpiryAncestors[1].NotAfter = nil },
+		"original lasts as long":    func(f *store.ApplicationIdentityFacts) { f.ExpiryAncestors[1].NotAfter = f.Current.NotAfter },
+		"stale server": func(f *store.ApplicationIdentityFacts) {
+			f.Readings[1].ObservedFingerprint = f.ExpiryAncestors[0].Fingerprint
+		},
+		"rollback": func(f *store.ApplicationIdentityFacts) { f.Delivery.ReceiptStatus = "rolled_back" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			now, accepted, f := fixture()
+			change(&f)
+			if _, ok := ExpiryRecovery(now, accepted, "shop", "first", f); ok {
+				t.Fatal("unproven path allowed resolution")
+			}
+		})
+	}
+}
+
 func TestExpiryRecoveryRefusesContradictoryEvidence(t *testing.T) {
 	for name, change := range map[string]func(*store.ApplicationIdentityFacts){
 		"zero receipt":             func(f *store.ApplicationIdentityFacts) { f.Readings[1].EvidenceDigest = strings.Repeat("0", 64) },
