@@ -23,6 +23,7 @@ const { apiMock, discoveryUser } = vi.hoisted(() => ({
     previewDiscoveryPlan: vi.fn(),
     preflightDiscoverySource: vi.fn(),
     identities: vi.fn(),
+    getIdentity: vi.fn(),
     owners: vi.fn(),
     createIdentity: vi.fn(),
     claimDiscoveryFinding: vi.fn(),
@@ -1030,6 +1031,113 @@ describe("discovery control-plane surface", () => {
     await waitFor(() => expect(calls).toHaveLength(3));
     expect(calls[2]).toEqual(calls[1]);
     expect(await form.findByText("2 of 2 findings claimed")).toBeInTheDocument();
+  });
+
+  async function seedHostKeys() {
+    const sample = (await apiMock.discoveryFindings()).items[0];
+    const managed = {
+      ...sample,
+      id: "host-1",
+      kind: "private_key",
+      ref: "/etc/demo/key.pem",
+      managed_identity_id: "identity-1",
+      triage_status: "managed",
+      metadata: {},
+    };
+    const foreign = {
+      ...sample,
+      id: "host-2",
+      kind: "private_key",
+      ref: "/etc/other/key.pem",
+      triage_status: "unmanaged",
+      metadata: { managed_identity_id: "identity-1", identity_id: "identity-1" },
+    };
+    apiMock.discoveryFindings.mockReset().mockResolvedValue({ items: [managed, foreign] });
+    return { managed, foreign };
+  }
+
+  it("shows the server-linked private key owner and identity in the row, detail and URL filter", async () => {
+    await seedHostKeys();
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(await within(row).findByText("platform")).toBeVisible();
+    expect(within(row).getByText("Private key")).toBeVisible();
+    const other = screen.getByText("/etc/other/key.pem").closest("tr")!;
+    expect(within(other).queryByText("platform")).not.toBeInTheDocument();
+    expect(within(other).getByText("Private key")).toBeVisible();
+    await user.click(within(row).getByRole("button", { name: "Review finding" }));
+    const detail = within(screen.getByRole("heading", { name: "Finding detail" }).closest("aside")!);
+    expect(detail.getByText("payments-api certificate")).toBeVisible();
+    expect(detail.getByText("platform")).toBeVisible();
+    expect(detail.getByText("Private key")).toBeVisible();
+    await user.click(detail.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const filter = screen.getByRole("option", { name: "platform" }).closest("select")!;
+    await user.selectOptions(filter, "platform");
+    expect(screen.getByLabelText("location search")).toHaveTextContent("owner=platform");
+    expect(screen.queryByText("/etc/other/key.pem")).not.toBeInTheDocument();
+    expect(screen.getByText("/etc/demo/key.pem")).toBeVisible();
+  });
+
+  it("shows the latest observation and does not offer a second claim on a managed private key", async () => {
+    const { managed } = await seedHostKeys();
+    const first = "2026-11-02T08:40:00Z";
+    const last = "2026-12-18T07:23:21Z";
+    apiMock.discoveryFindings.mockResolvedValue({ items: [{ ...managed, first_seen_at: first, discovered_at: first, last_seen_at: last, seen_count: 3 }] });
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(row.querySelector("time")).toHaveAttribute("datetime", last);
+    await user.click(within(row).getByRole("button", { name: "Review finding" }));
+    const detail = within(screen.getByRole("heading", { name: "Finding detail" }).closest("aside")!);
+    expect(detail.getByText("Sightings").nextElementSibling).toHaveTextContent("3");
+    expect(detail.getByText("First seen").nextElementSibling).toHaveTextContent("Nov 2, 2026");
+    expect(detail.getByText("Last seen").nextElementSibling).toHaveTextContent("Dec 18, 2026");
+    expect(detail.getByRole("button", { name: "Claim" })).toBeDisabled();
+    expect(detail.getByText("This finding is already managed.")).toBeVisible();
+  });
+
+  it("does not let source metadata replace a linked owner, including behind the first identity page", async () => {
+    const { managed } = await seedHostKeys();
+    apiMock.discoveryFindings.mockResolvedValue({ items: [{ ...managed, metadata: { owner: "unverified label" } }] });
+    const identity = (await apiMock.identities())[0];
+    apiMock.identities.mockResolvedValue([]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    renderDiscovery(["/discovery?owner=platform"]);
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(within(row).getByText("platform")).toBeVisible();
+    expect(within(row).queryByText("unverified label")).not.toBeInTheDocument();
+    expect(apiMock.getIdentity).toHaveBeenCalledTimes(1);
+    expect(apiMock.getIdentity.mock.calls[0][0]).toBe("identity-1");
+  });
+
+  it.each([["discovery:read"], ["discovery:read", "identities:read"]])("does not read an unauthorized owner directory for %s", async (...permissions) => {
+    discoveryUser.permissions = permissions;
+    await seedHostKeys();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(await within(row).findByText("Owner unavailable")).toBeVisible();
+    await userEvent.click(within(row).getByRole("button", { name: "Review finding" }));
+    const detail = within(screen.getByRole("heading", { name: "Finding detail" }).closest("aside")!);
+    expect(detail.getByRole("button", { name: "Claim" })).toBeDisabled();
+    expect(apiMock.owners).not.toHaveBeenCalled();
+    if (!permissions.includes("identities:read")) expect(apiMock.identities).not.toHaveBeenCalled();
+    expect(apiMock.getIdentity).not.toHaveBeenCalled();
+    expect(within(row).queryByText("platform")).not.toBeInTheDocument();
+  });
+
+  it("drops a previously resolved owner after a failed directory refresh", async () => {
+    await seedHostKeys();
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(await within(row).findByText("platform")).toBeVisible();
+    apiMock.owners.mockRejectedValue(new ApiError(403, "access revoked"));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    const current = () => within(screen.getByText("/etc/demo/key.pem").closest("tr")!);
+    await waitFor(() => expect(current().getByText("Owner unavailable")).toBeVisible());
+    expect(current().queryByText("platform")).not.toBeInTheDocument();
   });
 
   it("claims and dismisses findings while keeping owner and tag filters URL-addressable", async () => {

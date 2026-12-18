@@ -22,6 +22,17 @@ continues that order in groups of 50. While more pages remain, the counts
 and the status, owner, team and tag filters cover only the loaded rows.
 If loading a page fails, retry it without losing earlier rows.
 
+For a managed private key, open **Review finding** to see the linked
+identity. The table, detail and owner filter use the current owner of that
+identity. **Owner unavailable** means the directory lookup did not provide a
+name or you lack permission to read it. Check the identity and owner with a
+permitted account and refresh after reassignment. For an unlinked finding,
+a source owner tag is a hint. It cannot prove who is responsible for a key.
+A different key at the same path must be investigated separately.
+Compare **First seen**, **Last seen** and **Sightings** to tell repeated
+observations apart. The latest observation records a scan. Verify the
+certificate on the listener before closing an incident.
+
 For scripts, use `GET /api/v1/discovery/findings?order=risk_desc&limit=50`.
 The accepted orders are `id` (default), `ref_asc`, `ref_desc`, `risk_asc`
 and `risk_desc`. Keep the same filters and order and pass `next_cursor` as

@@ -10,7 +10,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { PageTabs, tabPanelProps } from "@/components/PageTabs";
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
-import { SourceActivityCell, SourceFindingsCell, sourceActivityByID, type SourceActivity } from "./discovery/DiscoveryPageParts";
+import { SourceActivityCell, SourceFindingsCell, sourceActivityByID, useFindingDirectory, type SourceActivity } from "./discovery/DiscoveryPageParts";
 import { ADCSSourceFields, parseADCSEnrollmentEndpoints, parseADCSPrivateEgressCIDRs } from "./discovery/ADCSSourceFields";
 import { PAMSignInSourceFields } from "./discovery/PAMSignInSourceFields";
 import { KubernetesDeliveryFields, emptyKubernetesDelivery, kubernetesDeliveryConfig, type KubernetesDelivery } from "./discovery/KubernetesDeliveryFields";
@@ -673,6 +673,7 @@ function DiscoveryWorkspace() {
   const { user } = useAuth();
   const inventory = useDiscoveryFindings([user?.tenant_id, user?.subject, user?.permissions], requestedRunID, requestedFingerprint);
   const { findings, refresh: refreshFindings } = inventory;
+  const directory = useFindingDirectory(findings, tab === "findings" && findings.length > 0);
   const [monitoring, setMonitoring] = useState<DiscoveryMonitoring | null>(null);
   const [monitoringLoadingMore, setMonitoringLoadingMore] = useState(false);
   const [coverageReport, setCoverageReport] = useState<DiscoveryCoverage | null>(null);
@@ -774,9 +775,9 @@ function DiscoveryWorkspace() {
   }, [loadWorkspace, refreshFindings]);
 
   const refreshAll = useCallback(async () => {
-    await load();
+    await Promise.all([load(), directory.refresh()]);
     setCTRefreshToken((current) => current + 1);
-  }, [load]);
+  }, [load, directory]);
 
   const loadOlderRuns = useCallback(async () => {
     if (!runCursor || runsLoadingMore) return;
@@ -843,8 +844,11 @@ function DiscoveryWorkspace() {
     }),
     [searchParams],
   );
-  const findingFacetOptions = useMemo(() => findingFacets(findings), [findings]);
-  const filteredFindings = useMemo(() => applyFindingFilters(findings, findingFilters), [findings, findingFilters]);
+  const findingFacetOptions = useMemo(() => findingFacets(findings, directory.linkedOwner), [findings, directory.linkedOwner]);
+  const filteredFindings = useMemo(
+    () => applyFindingFilters(findings, findingFilters, directory.linkedOwner),
+    [findings, findingFilters, directory.linkedOwner],
+  );
 
   function setFindingFilter(key: keyof FindingFilters, value: string) {
     setSearchParams(
@@ -1195,6 +1199,7 @@ function DiscoveryWorkspace() {
               </EmptyState>
             ) : (
               <FindingTable
+                directory={directory}
                 sort={inventory.sort}
                 onSort={inventory.setSort}
                 pending={inventory.loading}
@@ -2245,6 +2250,7 @@ function SourceTable({
 }
 
 function FindingTable({
+  directory,
   sort,
   onSort,
   pending,
@@ -2262,6 +2268,7 @@ function FindingTable({
   onSort: (sort: DataGridSort) => void;
   pending: boolean;
   findings: DiscoveryFinding[];
+  directory: ReturnType<typeof useFindingDirectory>;
   allFindings: DiscoveryFinding[];
   sourceByID: Map<string, DiscoverySource>;
   filters: FindingFilters;
@@ -2289,9 +2296,7 @@ function FindingTable({
   const [reason, setReason] = useState("");
   const [managedIdentityID, setManagedIdentityID] = useState("");
   const [identitySearch, setIdentitySearch] = useState("");
-  const [identityRoster, setIdentityRoster] = useState<Identity[]>([]);
-  const [ownerRoster, setOwnerRoster] = useState<Owner[]>([]);
-  const [identityRosterError, setIdentityRosterError] = useState(false);
+  const { identities: identityRoster, owners: ownerRoster, byOwner: ownerByID, error: identityRosterError } = directory;
   const [showIdentityCreate, setShowIdentityCreate] = useState(false);
   const [createIdentityName, setCreateIdentityName] = useState("");
   const [createIdentityKind, setCreateIdentityKind] = useState<Identity["kind"]>("x509_certificate");
@@ -2323,7 +2328,9 @@ function FindingTable({
       live = false;
     };
   }, [awsKeySelected]);
-  const ownerByID = useMemo(() => new Map(ownerRoster.map((item) => [item.id, item])), [ownerRoster]);
+  const linkedIdentity = selected?.managed_identity_id ? directory.byIdentity.get(selected.managed_identity_id) : undefined;
+  const displayOwner = (item: DiscoveryFinding) =>
+    resolvedFindingOwner(item, directory.linkedOwner) || (item.managed_identity_id ? t("discovery.findings.ownerUnavailable") : "-");
   const selectedIdentity = identityRoster.find((identity) => identity.id === managedIdentityID) ?? null;
   const normalizedIdentitySearch = identitySearch.trim().toLowerCase();
   const filteredIdentities = identityRoster.filter((identity) => {
@@ -2331,30 +2338,6 @@ function FindingTable({
     const identityOwner = ownerByID.get(identity.owner_id)?.name ?? "";
     return [identity.name, identity.kind, identity.status, identityOwner].some((value) => value.toLowerCase().includes(normalizedIdentitySearch));
   });
-
-  useEffect(() => {
-    let active = true;
-    setIdentityRosterError(false);
-    void api
-      .identities()
-      .then((items) => {
-        if (active) setIdentityRoster(items);
-      })
-      .catch(() => {
-        if (active) setIdentityRosterError(true);
-      });
-    void api
-      .owners()
-      .then((items) => {
-        if (active) setOwnerRoster(items);
-      })
-      .catch(() => {
-        if (active) setIdentityRosterError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (action !== "claim" || !selected || createIdentityOwnerID || ownerRoster.length === 0) return;
@@ -2408,7 +2391,7 @@ function FindingTable({
           discovery_source_id: selected.source_id,
         },
       });
-      setIdentityRoster((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+      directory.remember(created);
       setManagedIdentityID(created.id);
       setIdentitySearch("");
       setShowIdentityCreate(false);
@@ -2662,7 +2645,7 @@ function FindingTable({
     {
       id: "owner",
       header: t("discovery.findings.columnOwner"),
-      cell: (finding) => findingOwner(finding) || "-",
+      cell: displayOwner,
     },
     {
       id: "team",
@@ -2682,7 +2665,9 @@ function FindingTable({
       cell: (finding) => (
         <span className="grid gap-0.5">
           <span>{sourceByID.get(finding.source_id)?.name ?? t("discovery.findings.unknownSource")}</span>
-          <span className="text-xs text-muted-foreground">{formatDateTime(finding.discovered_at)}</span>
+          <time className="text-xs text-muted-foreground" dateTime={finding.last_seen_at || finding.discovered_at}>
+            {t("discovery.findings.lastSeenAt", { at: formatDateTime(finding.last_seen_at || finding.discovered_at) })}
+          </time>
         </span>
       ),
     },
@@ -2789,7 +2774,8 @@ function FindingTable({
               label={t(selected.removed_at ? "discovery.findings.previousTriage" : "discovery.findings.columnStatus")}
               value={triageStatusLabel(t, findingTriageStatus(selected))}
             />
-            <FindingDetail label={t("discovery.findings.columnOwner")} value={findingOwner(selected) || "-"} />
+            {linkedIdentity && <FindingDetail label={t("discovery.findings.managedIdentity")} value={linkedIdentity.name} />}
+            <FindingDetail label={t("discovery.findings.columnOwner")} value={displayOwner(selected)} />
             <FindingDetail label={t("discovery.findings.columnTeam")} value={findingTeam(selected) || "-"} />
             <FindingDetail
               label={t("discovery.findings.columnSource")}
@@ -2797,6 +2783,9 @@ function FindingTable({
             />
             <FindingDetail label={t("discovery.findings.triageReason")} value={selected.triage_reason || "-"} />
             <FindingDetail label={t("discovery.findings.columnRisk")} value={String(selected.risk_score ?? 0)} />
+            <FindingDetail label={t("discovery.findings.firstSeen")} value={formatDateTime(selected.first_seen_at || selected.discovered_at)} />
+            <FindingDetail label={t("discovery.findings.lastSeen")} value={formatDateTime(selected.last_seen_at || selected.discovered_at)} />
+            {selected.seen_count != null && <FindingDetail label={t("discovery.findings.sightings")} value={String(selected.seen_count)} />}
           </dl>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -2863,10 +2852,19 @@ function FindingTable({
 
           {!action && (
             <div className="flex flex-wrap items-start gap-2 border-t border-border pt-4">
-              <Button type="button" size="sm" onClick={() => openAction(selected, "claim")} disabled={actionBusy || !!selected.removed_at}>
+              <Button type="button" size="sm" onClick={() => openAction(selected, "claim")} disabled={actionBusy || !canClaim || !canReviewClaim(selected)}>
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 {t("discovery.findings.claim")}
               </Button>
+              {!selected.removed_at && (!canClaim || !canReviewClaim(selected)) && (
+                <p className="text-sm text-muted-foreground">
+                  {selected.triage_status === "managed"
+                    ? t("discovery.findings.alreadyManaged")
+                    : !canClaim
+                      ? t("discovery.findings.claimPermission")
+                      : t("discovery.findings.claimState")}
+                </p>
+              )}
               <details className="group min-w-52">
                 <summary className="inline-flex min-h-9 cursor-pointer list-none items-center rounded-control border border-border bg-background px-3 text-sm font-medium marker:hidden hover:bg-muted/60">
                   {t("discovery.findings.moreActions")}
@@ -2941,7 +2939,13 @@ function FindingTable({
                     <ClipboardList className="h-4 w-4" aria-hidden="true" />
                     {t("discovery.findings.remediate")}
                   </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => openAction(selected, "dismiss")} disabled={actionBusy}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openAction(selected, "dismiss")}
+                    disabled={actionBusy || !hasPermission(user, "discovery:write") || !canReviewClaim(selected)}
+                  >
                     <XCircle className="h-4 w-4" aria-hidden="true" />
                     {t("discovery.findings.dismiss")}
                   </Button>
@@ -3247,6 +3251,8 @@ function discoveryFindingKindLabel(t: (key: MessageKey) => string, kind: string)
       return t("discovery.kind.workloadIdentity");
     case "trust_store":
       return t("discovery.kind.trustStoreRoot");
+    case "private_key":
+      return t("discovery.kind.privateKey");
     case "weak_key":
       return t("discovery.kind.weakKey");
     default:
@@ -3322,23 +3328,29 @@ function triageStatusLabel(t: (key: MessageKey) => string, status: FindingTriage
   return t(triageStatusLabelKeys[status]);
 }
 
-function applyFindingFilters(findings: DiscoveryFinding[], filters: FindingFilters): DiscoveryFinding[] {
+// A linked finding belongs to the identity's owner. The scanner's optional
+// owner tag is only a hint for unlinked findings. Keep that tag separate in edits.
+function resolvedFindingOwner(finding: DiscoveryFinding, linked: ReadonlyMap<string, string>): string {
+  return finding.managed_identity_id ? (linked.get(finding.managed_identity_id) ?? "") : findingOwner(finding);
+}
+
+function applyFindingFilters(findings: DiscoveryFinding[], filters: FindingFilters, linked: ReadonlyMap<string, string>): DiscoveryFinding[] {
   return findings.filter((finding) => {
     const current = finding.removed_at ? "removed" : findingTriageStatus(finding);
     if (filters.triage !== "all" && current !== filters.triage) return false;
-    if (filters.owner !== "all" && findingOwner(finding) !== filters.owner) return false;
+    if (filters.owner !== "all" && resolvedFindingOwner(finding, linked) !== filters.owner) return false;
     if (filters.team !== "all" && findingTeam(finding) !== filters.team) return false;
     if (filters.tag !== "all" && !findingTags(finding).includes(filters.tag)) return false;
     return true;
   });
 }
 
-function findingFacets(findings: DiscoveryFinding[]): { owners: string[]; teams: string[]; tags: string[] } {
+function findingFacets(findings: DiscoveryFinding[], linked: ReadonlyMap<string, string>): { owners: string[]; teams: string[]; tags: string[] } {
   const owners = new Set<string>();
   const teams = new Set<string>();
   const tags = new Set<string>();
   for (const finding of findings) {
-    const owner = findingOwner(finding);
+    const owner = resolvedFindingOwner(finding, linked);
     const team = findingTeam(finding);
     if (owner) owners.add(owner);
     if (team) teams.add(team);

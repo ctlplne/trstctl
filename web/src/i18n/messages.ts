@@ -18518,6 +18518,33 @@ export const messages = {
   "discovery.weakKeyAudit.queued": { defaultMessage: "The weak-key audit is queued as run {run}.", description: "Discovery runs (AUD-O1)." },
   "discovery.weakKeyAudit.running": { defaultMessage: "The weak-key audit is already running as run {run}.", description: "Discovery runs (AUD-O1)." },
   "discovery.weakKeyAudit.failed": { defaultMessage: "Could not run the weak-key audit", description: "Discovery runs (AUD-O1)." },
+  "discovery.findings.lastSeenAt": {
+    defaultMessage: "Last seen {at}",
+    description: "Timestamp of the latest observation of a credential in the findings table.",
+  },
+  "discovery.findings.firstSeen": { defaultMessage: "First seen", description: "First recorded observation of the finding." },
+  "discovery.findings.lastSeen": { defaultMessage: "Last seen", description: "Most recent observation of the finding." },
+  "discovery.findings.sightings": { defaultMessage: "Sightings", description: "Observation count for this finding." },
+  "discovery.findings.alreadyManaged": {
+    defaultMessage: "This finding is already managed.",
+    description: "Reason a managed finding cannot be claimed a second time.",
+  },
+  "discovery.findings.claimPermission": {
+    defaultMessage: "Claiming a finding requires permission to edit discovery and read identities.",
+    description: "Explains the access needed to claim a finding.",
+  },
+  "discovery.findings.claimState": {
+    defaultMessage: "Only unlinked findings marked unmanaged or investigating can be claimed.",
+    description: "Explains why a finding cannot be claimed in its present state.",
+  },
+  "discovery.kind.privateKey": {
+    defaultMessage: "Private key",
+    description: "Credential type for an agent observation of private key material.",
+  },
+  "discovery.findings.ownerUnavailable": {
+    defaultMessage: "Owner unavailable",
+    description: "The finding has a managed identity but the operator cannot resolve its current owner.",
+  },
   "discovery.kind.weakKey": {
     defaultMessage: "Weak key",
     description: "Human label for a key the inventory weak-key audit found factorable, such as one sharing a prime with another key.",
