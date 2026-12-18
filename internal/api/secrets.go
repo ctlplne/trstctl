@@ -444,6 +444,7 @@ type secretRotationRequest struct {
 }
 
 type secretRotationPreviewResponse struct {
+	RotationPhase          string   `json:"rotation_phase,omitempty"`
 	Capability             string   `json:"capability"`
 	Ready                  bool     `json:"ready"`
 	EffectFree             bool     `json:"effect_free"`

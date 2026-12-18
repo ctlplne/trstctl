@@ -17748,6 +17748,7 @@ SecretRotationPreview = TypedDict(
         'remote_key': str,
         'request_fingerprint': str,
         'required_permission': str,
+        'rotation_phase': str,
         'secret_data_handling': str,
         'target': str,
     },

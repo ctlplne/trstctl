@@ -7899,8 +7899,9 @@ func componentSchemas() map[string]*Schema {
 		"created_at":                timestamp(), "updated_at": timestamp(), "terminal_at": timestamp(),
 	}, "id", "provider", "key", "old_ref", "new_ref", "phase", "terminal", "expected_version", "result_version", "restored_version", "credential_valid", "consumer_adoption", "created_at", "updated_at")
 	secretRotationPreview := object(map[string]*Schema{
-		"capability": {Type: "string", Enum: []string{"F37"}},
-		"ready":      {Type: "boolean"}, "effect_free": {Type: "boolean"},
+		"rotation_phase": {Type: "string", Enum: []string{"two_phase", "single_phase"}, Description: "Static provider behavior for this role. A single-phase replacement immediately invalidates the old credential, regardless of any retirement deadline."},
+		"capability":     {Type: "string", Enum: []string{"F37"}},
+		"ready":          {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"provider": str(), "key": str(), "old_ref": str(), "target": str(), "remote_key": str(),
 		"current_version": {Type: "integer"}, "next_version": {Type: "integer"},
 		"required_permission": str(), "request_fingerprint": str(),

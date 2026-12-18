@@ -30196,6 +30196,11 @@ export interface components {
             remote_key?: string;
             request_fingerprint: string;
             required_permission: string;
+            /**
+             * @description Static provider behavior for this role. A single-phase replacement immediately invalidates the old credential, regardless of any retirement deadline.
+             * @enum {string}
+             */
+            rotation_phase?: "two_phase" | "single_phase";
             secret_data_handling: string;
             target?: string;
         };

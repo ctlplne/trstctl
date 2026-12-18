@@ -12764,6 +12764,7 @@ export interface SecretRotationPreview {
   remote_key?: string;
   request_fingerprint: string;
   required_permission: string;
+  rotation_phase?: "two_phase" | "single_phase";
   secret_data_handling: string;
   target?: string;
 }

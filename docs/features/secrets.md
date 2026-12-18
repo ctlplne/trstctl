@@ -1154,6 +1154,36 @@ execution effects, recovery steps, and explicit blockers. The console and
 changing console inputs invalidates the review. Only a ready, still-current review
 reveals the separate execution action.
 
+In **Secrets**, open **Rotate, schedule, or delete**. For a static provider:
+
+1. Enter the secret key, provider ID and previous reference. To continue from a
+   completed rotation, start with an empty form. Choose **View rotation history**,
+   open the job, then **Prepare next rotation**. Check the old reference against
+   the live provider. This copies the application labels and deadline into a
+   draft. It never carries over approval to interrupt service.
+2. To wait for application verification, enter one delivery label per line
+   (up to 32 distinct labels) and a deadline from 1 to 2,592,000 seconds. For
+   two-phase changes the old credential retires when all labels report the new
+   version or later, or when the deadline passes after verification, whichever
+   happens first. A deadline by itself delays retirement. Leaving both fields
+   blank permits retirement immediately after verification.
+3. Choose **Review rotation plan**. A provider reporting
+   `rotation_phase: single_phase` invalidates the current credential immediately.
+   A deadline cannot keep it working. Accept this interruption only if the
+   application can recover, then review again. The request fingerprint includes
+   the application labels, deadline and acceptance. It identifies the submitted
+   terms. Provider state and the available version can still change.
+4. Choose **Run reviewed rotation** once. If the reply is lost, first check
+   **View rotation history**. Retrying the same review in the same open form
+   reuses its request ID. A new page cannot recover that ID.
+5. After a reload, open the matching job and choose **Refresh rotation**.
+   Check the provider login and each application's verified version separately.
+   A completed job can still have applications waiting for the new version.
+   Repair the affected delivery, reload the application, test it with the new
+   credential, then record its verified version and check again. Check an
+   in-progress or failed rollback at the provider before starting another change.
+   Connector deliveries have separate delivery receipts.
+
 `POST /api/v1/secrets/rotations` accepts three provider modes. `connector:<target>`
 commits one application-secret event plus its sealed outbox intent before returning
 queued, non-secret evidence. Any other `provider` names a configured dynamic-secret

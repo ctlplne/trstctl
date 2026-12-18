@@ -7258,7 +7258,7 @@ export const messages = {
   "secrets.sessions.failedTitle": { defaultMessage: "Session revoke failed", description: "Session ledger action error title." },
   "secrets.rotation.scopeDescription": {
     defaultMessage:
-      "Manual native-store rotation replaces one stored value at a time. Provider rotation accepts connector:<target> (worker-queued delivery), a configured static provider id with allow_static_rotation, and dynamic-lease:<provider> with a lease TTL for a PostgreSQL, MySQL or Redis provider: the worker issues the replacement, publishes it, verifies it and retires the predecessor as a durable command you can follow by command id.",
+      "A manual change replaces one stored value. To update an application credential at its source, choose the configured provider ID. Open rotation history to check earlier provider jobs or prepare the next one.",
     description: "Secret rotation panel: truthful served backend scope.",
   },
   "secrets.rotation.scheduleDescription": {
@@ -7301,6 +7301,162 @@ export const messages = {
     defaultMessage: "Retained; no future run",
     description: "A paused or retired schedule retains its due time without automatic execution.",
   },
+  "secrets.rotationTerms.next": { defaultMessage: "Prepare next rotation", description: "Populate an empty rotation request from the selected completed job." },
+  "secrets.rotationTerms.previous": {
+    defaultMessage:
+      "Use the replacement reference, applications and deadline from this job as a draft. Check that the reference is still current and review the terms again.",
+    description: "Historical rotation details may have changed.",
+  },
+  "secrets.rotationTerms.apps": { defaultMessage: "Applications to confirm (one per line)", description: "Manual rotation review and retirement terms." },
+  "secrets.rotationTerms.deadline": { defaultMessage: "Retirement deadline in seconds", description: "Manual rotation review and retirement terms." },
+  "secrets.rotationTerms.appHint": {
+    defaultMessage: "Use the labels from application delivery reports. A provider login alone cannot confirm an application switched.",
+    description: "Manual rotation review and retirement terms.",
+  },
+  "secrets.rotationTerms.deadlineHint": {
+    defaultMessage:
+      "For two-phase changes, the old credential retires when all named applications confirm or when this deadline passes after verification, whichever happens first. With only a deadline, it retires at that time. Leave both fields empty for immediate retirement after verification.",
+    description: "Manual rotation review and retirement terms.",
+  },
+  "secrets.rotationTerms.badApps": {
+    defaultMessage: "Use up to 32 distinct application labels. Start with a letter or digit and use up to 128 letters, digits or . _ : / @ - per label.",
+    description: "Manual rotation review and retirement terms.",
+  },
+  "secrets.rotationTerms.badDeadline": {
+    defaultMessage: "Choose a deadline between 1 and 2,592,000 whole seconds when tracking applications.",
+    description: "Manual rotation review and retirement terms.",
+  },
+  "secrets.rotationTerms.agree": {
+    defaultMessage: "I accept that the current credential stops working immediately. A deadline cannot protect it. Review again before running.",
+    description: "Manual rotation review and retirement terms.",
+  },
+  "secrets.rotationTerms.mismatch": {
+    defaultMessage: "Could not match the preview to this request. Review again before making changes.",
+    description: "Manual rotation review and retirement terms.",
+  },
+  "secrets.rotationTerms.receipt": { defaultMessage: "Submission receipt", description: "Manual rotation review and retirement terms." },
+  "secrets.rotationTerms.single": {
+    defaultMessage: "This provider immediately invalidates the previous credential. Applications may lose access until they reload.",
+    description: "Manual rotation review and retirement terms.",
+  },
+  "secrets.rotationTerms.retryHelp": {
+    defaultMessage: "The result is uncertain. Check rotation history first. Running this same review again reuses the original request ID.",
+    description: "Manual rotation review and retirement terms.",
+  },
+  "secrets.rotationHistory.title": { defaultMessage: "Rotation history", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.scope": {
+    defaultMessage: "Find earlier provider and lease rotations. Application results show the latest delivery reports and can change after the job finishes.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.open": { defaultMessage: "View rotation history", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.latest": { defaultMessage: "Newest rotations", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.noList": {
+    defaultMessage: "Could not load rotation history. Check your access and try again.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.empty": {
+    defaultMessage: "No visible rotations on this page.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.older": { defaultMessage: "Older rotations", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.view": { defaultMessage: "View details", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.review": { defaultMessage: "Review rotation for {key}", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.details": { defaultMessage: "Rotation details", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.refresh": { defaultMessage: "Refresh rotation", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.loading": {
+    defaultMessage: "Checking rotation records…",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.noDetail": {
+    defaultMessage: "Could not check this rotation. Check your access and refresh.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.updated": { defaultMessage: "Last state change {when}", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.unknown": {
+    defaultMessage: "Unknown job state. Check the command before retrying.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.queued": { defaultMessage: "Waiting for a worker.", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.staged": {
+    defaultMessage: "Replacement prepared. The stored version has not changed yet.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.cutover": {
+    defaultMessage: "Replacement published. Verification is pending.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.verified": {
+    defaultMessage: "Verification step finished. The previous credential has not yet been retired.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.finished": { defaultMessage: "Rotation completed.", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.failed": {
+    defaultMessage: "Rotation failed. Check the provider and the stored version before retrying.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.rolledBack": {
+    defaultMessage: "Rotation rolled back. Reload and test the restored credential.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.rollbackFailed": {
+    defaultMessage: "Rollback failed. Check both accounts and restore service before retrying.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.retirePending": {
+    defaultMessage: "The previous credential may still work. Check retirement at the provider.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.version": {
+    defaultMessage: "Replacement published as version {version}.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.restoredVersion": {
+    defaultMessage: "Restored version {version}.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.noCheck": {
+    defaultMessage: "The provider has no independent login check.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.connected": {
+    defaultMessage: "Provider login succeeded.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.unconfirmed": {
+    defaultMessage: "No successful login check is recorded for this replacement.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.conflict": {
+    defaultMessage: "Application confirmation could not be verified.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.none": {
+    defaultMessage: "Application confirmation was not requested.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.count": {
+    defaultMessage: "{count} of {total} applications confirmed version {version} or later.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.unpublished": {
+    defaultMessage: "Awaiting a published replacement version.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.lastVersion": {
+    defaultMessage: "Last verified version {version}",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.noReport": { defaultMessage: "No verified version", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.confirmed": { defaultMessage: "Confirmed", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.wait": { defaultMessage: "Still waiting", description: "Provider rotation job history and application verification." },
+  "secrets.rotationHistory.missed": {
+    defaultMessage: "Retirement finished without confirmation from every application. Check each outstanding application now.",
+    description: "Provider rotation job history and application verification.",
+  },
+  "secrets.rotationHistory.deadline": {
+    defaultMessage: "Approved retirement deadline {when}. With two-phase rotation, all requested applications can confirm earlier and trigger retirement.",
+    description: "Provider rotation job history and application verification.",
+  },
   "secrets.rotation.previewAction": {
     defaultMessage: "Review rotation plan",
     description: "F37 effect-free connector rotation preview action.",
@@ -7331,7 +7487,7 @@ export const messages = {
   "secrets.rotation.versionTransition": { defaultMessage: "v{current} → v{next}", description: "F37 preview current-to-next version value." },
   "secrets.rotation.destination": { defaultMessage: "Connector destination", description: "F37 preview connector and remote-key label." },
   "secrets.rotation.permission": { defaultMessage: "Permission required", description: "F37 preview required permission label." },
-  "secrets.rotation.fingerprint": { defaultMessage: "Plan fingerprint", description: "F37 preview immutable request fingerprint label." },
+  "secrets.rotation.fingerprint": { defaultMessage: "Request fingerprint", description: "F37 preview immutable request fingerprint label." },
   "secrets.rotation.blockersHeading": { defaultMessage: "Why execution is blocked", description: "F37 preview blocker list heading." },
   "secrets.rotation.executionChanges": { defaultMessage: "What execution will change", description: "F37 preview mutation and external-effects heading." },
   "secrets.rotation.recoveryHeading": { defaultMessage: "How recovery works", description: "F37 preview recovery steps heading." },
@@ -7358,7 +7514,7 @@ export const messages = {
     description: "Secret rotation form: the new lease's lifetime for a dynamic-lease:<provider> rotation.",
   },
   "secrets.rotation.commandFollow": {
-    defaultMessage: "Command {id} runs in the background; follow it to its terminal phase with secrets rotations get.",
+    defaultMessage: "Command {id} runs in the background. Refresh rotation details above for the latest result or use secrets rotations get.",
     description: "Secret rotation result: the durable command id a static-provider or dynamic-lease rotation queued.",
   },
   "secrets.rotation.queued": {
@@ -34884,12 +35040,12 @@ export const messages = {
     description: "CLI-parity console flow copy.",
   },
   "parity.rollbackSafeRotation_267d4a": {
-    defaultMessage: "Connector rotation",
+    defaultMessage: "Provider and connector rotation",
     description: "CLI-parity console flow copy.",
   },
   "parity.rotateAProviderBackedCredentialBy_ec7a8f": {
     defaultMessage:
-      "Queue connector delivery for a credential reference, or a durable static-provider or dynamic-lease rotation command. Review the plan first; no secret values pass through this form.",
+      "Enter a provider ID with allow_static_rotation enabled, dynamic-lease:<provider> with a lease lifetime, or connector:<target> for delivery. Use a reference here. Never enter a password or token.",
     description: "CLI-parity console flow copy.",
   },
   "protocols.mdm.rotation.recordAction": {
@@ -34922,7 +35078,7 @@ export const messages = {
     description: "CLI-parity console flow copy.",
   },
   "parity.runRollbackSafeRotation_5a7f2d": {
-    defaultMessage: "Run connector rotation",
+    defaultMessage: "Run provider or connector rotation",
     description: "CLI-parity console flow copy.",
   },
   "parity.saveConfig_64e1de": {

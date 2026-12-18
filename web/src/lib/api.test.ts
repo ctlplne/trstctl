@@ -3272,6 +3272,13 @@ describe("CLI-parity client methods (S3.3)", () => {
       method: "GET",
       path: "/api/v1/secrets/rotation-schedules?limit=20",
     },
+    {
+      name: "secretRotations",
+      call: () => api.secretRotations({ limit: 10, cursor: "next" }),
+      method: "GET",
+      path: "/api/v1/secrets/rotations?limit=10&cursor=next",
+    },
+    { name: "secretRotation", call: () => api.secretRotation("job-1"), method: "GET", path: "/api/v1/secrets/rotations/job-1" },
     { name: "runDueSecretRotations", call: () => api.runDueSecretRotations(), method: "POST", path: "/api/v1/secrets/rotation-schedules/run-due" },
     {
       name: "pamServiceDependentHosts",

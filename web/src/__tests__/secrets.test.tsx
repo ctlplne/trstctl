@@ -24,6 +24,8 @@ const { apiMock } = vi.hoisted(() => ({
     rotateSecret: vi.fn(),
     previewSecretRotation: vi.fn(),
     runSecretRotation: vi.fn(),
+    secretRotations: vi.fn(),
+    secretRotation: vi.fn(),
     createSecretRotationSchedule: vi.fn(),
     secretRotationSchedules: vi.fn(),
     runDueSecretRotations: vi.fn(),
@@ -1679,7 +1681,7 @@ describe("secrets surface", () => {
     expect(within(metadataTable).queryByRole("columnheader", { name: "Created" })).not.toBeInTheDocument();
     expect(within(metadataTable).queryByText("native store")).not.toBeInTheDocument();
     expect(within(metadataTable).queryByText("v3")).not.toBeInTheDocument();
-    expect(screen.getByRole("form", { name: "Run connector rotation" })).toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Run provider or connector rotation" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Scheduled rotations" })).toBeInTheDocument();
     expect(screen.queryByText("Scheduled rotation and downstream sync aren't in the console yet")).not.toBeInTheDocument();
     expect(screen.getByText("Secret-change approvals")).toBeInTheDocument();
@@ -1864,6 +1866,246 @@ describe("secrets surface", () => {
     expect(within(drawer).getByText("v4")).toBeInTheDocument();
   });
 
+  const commandID = "1a468235-1c34-4a6b-8722-c1087dcdc386";
+
+  const reviewedKey = expect.stringMatching(/^(?:[0-9a-f]{8}-[0-9a-f-]{27}|idem-\d+-[0-9a-f]+)$/i);
+  async function formForStatic() {
+    const user = userEvent.setup();
+    renderSecrets();
+    await screen.findByText("app/db/password");
+    await user.click(screen.getByText("Rotate, schedule, or delete"));
+    const form = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
+    await user.type(form.getByLabelText("Key"), "reader");
+    await user.type(form.getByLabelText("Old reference"), "old-login");
+    await user.type(form.getByLabelText("Provider"), "orders");
+    return { user, form, review: () => user.click(form.getByRole("button", { name: /review rotation plan/i })) };
+  }
+  const terms = { key: "reader", old_ref: "old-login", provider: "orders" };
+  const accepted = {
+    ...terms,
+    capability: "F37",
+    ready: true,
+    effect_free: true,
+    rotation_phase: "two_phase",
+    current_version: 2,
+    next_version: 3,
+    required_permission: "secrets:write",
+    request_fingerprint: "sha256:request",
+    blockers: [],
+    preview_writes: [],
+    preview_external_effects: [],
+    execute_writes: [],
+    execute_external_effects: [],
+    recovery_steps: [],
+    secret_data_handling: "Metadata only.",
+  };
+  it("validates application labels and deadline, binds both to the review and retries the same command after a lost response", async () => {
+    const { user, form, review } = await formForStatic();
+    const apps = form.getByLabelText("Applications to confirm (one per line)");
+    const deadline = form.getByLabelText("Retirement deadline in seconds");
+    expect(apps).toHaveAccessibleDescription(/delivery reports/);
+    expect(deadline).toHaveAccessibleDescription(/whichever happens first/);
+    await user.type(apps, "api{Enter}api");
+    await review();
+    expect(await screen.findByText(/Use up to 32 distinct application labels/)).toBeVisible();
+    await user.clear(apps);
+    await user.type(apps, "api{Enter}sync");
+    await review();
+    expect(await screen.findByText(/Choose a deadline/)).toBeVisible();
+    expect(apiMock.previewSecretRotation).not.toHaveBeenCalled();
+    await user.type(deadline, "600");
+    apiMock.previewSecretRotation.mockResolvedValueOnce(accepted).mockResolvedValueOnce(accepted);
+    await review();
+    const submit = () => screen.getByRole("button", { name: /run reviewed rotation/i });
+    expect(submit()).toBeEnabled();
+    expect(apiMock.previewSecretRotation).toHaveBeenCalledWith({ ...terms, consumers: ["api", "sync"], retire_after_seconds: 600 });
+    await user.clear(deadline);
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    await user.type(deadline, "700");
+    await review();
+    apiMock.runSecretRotation.mockRejectedValueOnce(new Error("lost response"));
+    await user.click(submit());
+    const retryKey = apiMock.runSecretRotation.mock.calls[0]?.[1];
+    expect(retryKey).toEqual(reviewedKey);
+    await user.click(submit());
+    const request = { ...terms, consumers: ["api", "sync"], retire_after_seconds: 700 };
+    expect(apiMock.runSecretRotation.mock.calls).toEqual([
+      [request, retryKey],
+      [request, retryKey],
+    ]);
+  });
+  it("uses an explicit second review for immediate invalidation and never transfers consent to a different role", async () => {
+    const { user, form, review } = await formForStatic();
+    const single = { ...accepted, rotation_phase: "single_phase" };
+    apiMock.previewSecretRotation.mockResolvedValueOnce({ ...single, ready: false, blockers: ["Immediate replacement"] }).mockResolvedValueOnce(single);
+    await review();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    const check = await form.findByRole("checkbox", { name: /I accept that the current credential stops working immediately/ });
+    expect(check).not.toBeChecked();
+    await user.click(check);
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, acknowledge_single_phase: true });
+    expect(screen.getByRole("button", { name: /run reviewed rotation/i })).toBeEnabled();
+    await user.type(form.getByLabelText("Key"), "2");
+    expect(form.queryByRole("checkbox", { name: /I accept/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, key: "reader2" });
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("drops static retirement terms when switching to a connector and rejects a preview for another secret", async () => {
+    const { user, form, review } = await formForStatic();
+    await user.type(form.getByLabelText("Applications to confirm (one per line)"), "api");
+    await user.type(form.getByLabelText("Retirement deadline in seconds"), "12");
+    const provider = form.getByLabelText("Provider");
+    await user.clear(provider);
+    await user.type(provider, "connector:ci");
+    expect(form.queryByLabelText("Retirement deadline in seconds")).toBeNull();
+    apiMock.previewSecretRotation.mockResolvedValueOnce({ ...accepted, key: "wrong", provider: "connector:ci" });
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, provider: "connector:ci" });
+    expect(await screen.findByText(/Could not match the preview/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  const lastRotation = {
+    id: commandID,
+    key: "reader",
+    provider: "orders-reports",
+    old_ref: "old-login",
+    new_ref: "current-login",
+    phase: "completed",
+    terminal: true,
+    expected_version: 1,
+    result_version: 2,
+    restored_version: 0,
+    credential_valid: true,
+    verify_mode: "connected",
+    consumers: ["payments", "inventory"],
+    consumer_adoption: "pending",
+    consumer_states: [
+      { consumer: "payments", verified_version: 2, adopted: true },
+      { consumer: "inventory", verified_version: 1, adopted: false },
+    ],
+    retire_after_seconds: 600,
+    retire_not_before: "2026-12-18T10:30:00Z",
+    created_at: "2026-12-18T10:00:00Z",
+    updated_at: "2026-12-18T10:31:00Z",
+  };
+  async function openHistory() {
+    const user = userEvent.setup();
+    renderSecrets();
+    await screen.findByText("app/db/password");
+    await user.click(screen.getByText("Rotate, schedule, or delete"));
+    await user.click(screen.getByRole("button", { name: "View rotation history" }));
+    return user;
+  }
+  it("uses an earlier successful static rotation as a draft with the same applications, never automatic consent", async () => {
+    const completed = { ...lastRotation, rotation_phase: "two_phase" };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [completed] });
+    apiMock.secretRotation.mockResolvedValueOnce(completed);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    await user.click(await screen.findByRole("button", { name: "Prepare next rotation" }));
+    const form = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
+    expect(form.getByLabelText("Key")).toHaveValue("reader");
+    expect(form.getByLabelText("Old reference")).toHaveValue("current-login");
+    expect(form.getByLabelText("Provider")).toHaveValue("orders-reports");
+    expect(form.getByLabelText("Applications to confirm (one per line)")).toHaveValue("payments\ninventory");
+    expect(form.getByLabelText("Retirement deadline in seconds")).toHaveValue(600);
+    expect(apiMock.previewSecretRotation).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+  });
+  it("cannot reuse a failed rotation or replace an existing draft with a history entry", async () => {
+    const failed = { ...lastRotation, phase: "rolled_back", restored_version: 3 };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [failed] });
+    apiMock.secretRotation.mockResolvedValueOnce(failed).mockResolvedValueOnce(lastRotation);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    await screen.findByText(/Rotation rolled back/);
+    expect(screen.queryByRole("button", { name: "Prepare next rotation" })).toBeNull();
+    const form = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
+    await user.type(form.getByLabelText("Key"), "other");
+    await user.click(screen.getByRole("button", { name: "Refresh rotation" }));
+    await screen.findByText("Provider login succeeded.");
+    expect(screen.queryByRole("button", { name: "Prepare next rotation" })).toBeNull();
+    expect(form.getByLabelText("Key")).toHaveValue("other");
+  });
+  it("reports authenticated provider checks and flags incomplete application evidence without offering reuse", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce({ ...lastRotation, verify_mode: "authenticated", consumer_states: [] });
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText("Provider login succeeded.")).toBeVisible();
+    expect(screen.getByText("Application confirmation could not be verified.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Prepare next rotation" })).toBeNull();
+  });
+  it("requires new immediate-invalidation consent even on the same role after a successful submission", async () => {
+    const { user, form, review } = await formForStatic();
+    const single = { ...accepted, rotation_phase: "single_phase" };
+    const blocked = { ...single, ready: false, blockers: ["Immediate replacement"] };
+    apiMock.previewSecretRotation.mockResolvedValueOnce(blocked).mockResolvedValueOnce(single).mockResolvedValueOnce(blocked);
+    await review();
+    await user.click(await form.findByRole("checkbox", { name: /I accept that the current credential/ }));
+    await review();
+    await user.click(await screen.findByRole("button", { name: /Run reviewed rotation/ }));
+    expect(apiMock.runSecretRotation).toHaveBeenCalledWith({ ...terms, acknowledge_single_phase: true }, reviewedKey);
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith(terms);
+    expect(await form.findByRole("checkbox", { name: /I accept that the current credential/ })).not.toBeChecked();
+  });
+  it("rejects history details with a different provider for the same job identifier", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce({ ...lastRotation, provider: "different" });
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText(/Could not check this rotation/)).toBeVisible();
+    expect(screen.queryByText("Provider login succeeded.")).toBeNull();
+  });
+  it("finds a previous job after reload and distinguishes provider proof from application adoption", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce(lastRotation);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    const detail = within(await screen.findByRole("region", { name: "Rotation details" }));
+    expect(apiMock.secretRotation).toHaveBeenCalledWith(commandID);
+    expect(detail.getByText("Provider login succeeded.")).toBeVisible();
+    expect(detail.getByText("1 of 2 applications confirmed version 2 or later.")).toBeVisible();
+    expect(detail.getByText("inventory")).toBeVisible();
+    expect(detail.getByText("Still waiting")).toBeVisible();
+    expect(detail.getByText(/Retirement finished without confirmation from every application/)).toBeVisible();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+    expect(apiMock.getSecret).not.toHaveBeenCalled();
+  });
+  it("keeps navigation through a filtered empty page and clears old evidence on a denied refresh", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [], next_cursor: "more" }).mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce(lastRotation).mockRejectedValueOnce(new Error("private-data"));
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Older rotations" }));
+    expect(apiMock.secretRotations).toHaveBeenLastCalledWith({ limit: 10, cursor: "more" });
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    await screen.findByText("Provider login succeeded.");
+    await user.click(screen.getByRole("button", { name: "Refresh rotation" }));
+    expect(await screen.findByText(/Could not check this rotation/)).toBeVisible();
+    expect(screen.queryByText("Provider login succeeded.")).not.toBeInTheDocument();
+    expect(screen.queryByText("private-data")).not.toBeInTheDocument();
+  });
+  it("refuses evidence for another command and labels missing or contradictory application proof", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation
+      .mockResolvedValueOnce({ ...lastRotation, id: "another-job" })
+      .mockResolvedValueOnce({ ...lastRotation, consumer_adoption: "adopted", verify_mode: "not_available" });
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText(/Could not check this rotation/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Refresh rotation" }));
+    expect(await screen.findByText("Application confirmation could not be verified.")).toBeVisible();
+    expect(screen.getByText("The provider has no independent login check.")).toBeVisible();
+    expect(screen.queryByText("Provider login succeeded.")).not.toBeInTheDocument();
+  });
+
   it("runs a reviewed dynamic-lease rotation with the lease TTL and names its command", async () => {
     const user = userEvent.setup();
     apiMock.runSecretRotation.mockResolvedValueOnce({
@@ -1880,7 +2122,7 @@ describe("secrets surface", () => {
     });
     renderSecrets();
     await screen.findByText("app/db/password");
-    const rotationForm = within(screen.getByRole("form", { name: "Run connector rotation" }));
+    const rotationForm = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
     await user.type(rotationForm.getByLabelText("Key"), "reporting");
     await user.type(rotationForm.getByLabelText("Old reference"), "lease-1");
     await user.type(rotationForm.getByLabelText("Provider"), "dynamic-lease:pg-leases");
@@ -1890,7 +2132,7 @@ describe("secrets surface", () => {
     await waitFor(() => expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith(request));
     expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: /run reviewed rotation/i }));
-    await waitFor(() => expect(apiMock.runSecretRotation).toHaveBeenCalledWith(request));
+    await waitFor(() => expect(apiMock.runSecretRotation).toHaveBeenCalledWith(request, reviewedKey));
     expect(await screen.findByText(/command 4f0c6a3e-8d2b-4c71-9a51-2b7d0e6f1c90 runs in the background/i)).toBeInTheDocument();
   });
 
@@ -1954,7 +2196,7 @@ describe("secrets surface", () => {
     renderSecrets();
     await screen.findByText("app/db/password");
 
-    const rotationForm = within(screen.getByRole("form", { name: "Run connector rotation" }));
+    const rotationForm = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
     expect(rotationForm.getByLabelText("Lease TTL seconds (dynamic-lease only)")).toBeInTheDocument();
     await user.type(rotationForm.getByLabelText("Key"), "app/db/password");
     await user.type(rotationForm.getByLabelText("Old reference"), "version:3");
@@ -1987,13 +2229,16 @@ describe("secrets surface", () => {
     expect(await screen.findByText(/preview made no writes and contacted no external systems/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /run reviewed rotation/i }));
     await waitFor(() =>
-      expect(apiMock.runSecretRotation).toHaveBeenCalledWith({
-        key: "app/db/password",
-        old_ref: "version:3",
-        provider: "connector:ci",
-        target: "ci",
-        remote_key: "DATABASE_PASSWORD",
-      }),
+      expect(apiMock.runSecretRotation).toHaveBeenCalledWith(
+        {
+          key: "app/db/password",
+          old_ref: "version:3",
+          provider: "connector:ci",
+          target: "ci",
+          remote_key: "DATABASE_PASSWORD",
+        },
+        reviewedKey,
+      ),
     );
     expect(await screen.findByText("Rotation queued for delivery")).toBeInTheDocument();
 

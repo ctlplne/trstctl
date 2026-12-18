@@ -62764,6 +62764,14 @@
           "required_permission": {
             "type": "string"
           },
+          "rotation_phase": {
+            "description": "Static provider behavior for this role. A single-phase replacement immediately invalidates the old credential, regardless of any retirement deadline.",
+            "enum": [
+              "two_phase",
+              "single_phase"
+            ],
+            "type": "string"
+          },
           "secret_data_handling": {
             "type": "string"
           },

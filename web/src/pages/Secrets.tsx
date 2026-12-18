@@ -14,9 +14,14 @@ import { ProgressiveTaskList } from "@/components/ProgressiveTaskList";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useCan } from "@/components/rbac";
 import { useAuth } from "@/auth/AuthProvider";
+import { SecretRotationHistory } from "./secrets/SecretRotationHistory";
 import { ErrorState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { SecretTree, ReferenceResolver, EnvDiffPanel, VersionHistory } from "@/components/secrets";
 import { formatDateTime as formatDate } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
@@ -321,6 +326,27 @@ export function Secrets() {
   const [rotationRunTarget, setRotationRunTarget] = useState("");
   const [rotationRunRemoteKey, setRotationRunRemoteKey] = useState("");
   const [rotationRunTTL, setRotationRunTTL] = useState("");
+  const rotationKeyInput = useRef<HTMLInputElement>(null);
+  const draftEmpty = ![rotationRunKey, rotationRunOldRef, rotationRunProvider, rotationRunTarget, rotationRunRemoteKey, rotationRunTTL].some(Boolean);
+  const [applicationLabels, setApplicationLabels] = useState("");
+  const [retirementDelay, setRetirementDelay] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState<string | null>(null);
+  const [uncertainRotation, setUncertainRotation] = useState(false);
+  const staticProvider = !!rotationRunProvider.trim() && !/^(connector:|dynamic-lease:)/.test(rotationRunProvider.trim());
+  // Consent belongs to the displayed terms and the current operator only.
+  const termsKey = JSON.stringify([
+    user?.tenant_id,
+    user?.subject,
+    rotationRunProvider,
+    rotationRunKey,
+    rotationRunOldRef,
+    rotationRunTarget,
+    rotationRunRemoteKey,
+    rotationRunTTL,
+    applicationLabels,
+    retirementDelay,
+  ]);
+  const acceptedSinglePhase = staticProvider && termsKey === acceptedTerms;
   const [rotationRunBusy, setRotationRunBusy] = useState(false);
   const [rotationRunError, setRotationRunError] = useState<string | null>(null);
   const [rotationRun, setRotationRun] = useState<SecretRotation | null>(null);
@@ -328,10 +354,21 @@ export function Secrets() {
     requestKey: string;
     request: SecretRotationRequest;
     plan: SecretRotationPreview;
+    termsKey: string;
+    idempotencyKey: string;
   } | null>(null);
   const rotationRequest = useMemo<SecretRotationRequest>(() => {
     const ttlSeconds = Number(rotationRunTTL.trim());
+    const consumers = staticProvider
+      ? applicationLabels
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : [];
     return {
+      ...(consumers.length ? { consumers } : {}),
+      ...(staticProvider && retirementDelay ? { retire_after_seconds: Number(retirementDelay) } : {}),
+      ...(acceptedSinglePhase ? { acknowledge_single_phase: true } : {}),
       key: rotationRunKey.trim(),
       old_ref: rotationRunOldRef.trim(),
       provider: rotationRunProvider.trim(),
@@ -339,9 +376,22 @@ export function Secrets() {
       ...(rotationRunRemoteKey.trim() ? { remote_key: rotationRunRemoteKey.trim() } : {}),
       ...(rotationRunTTL.trim() && Number.isInteger(ttlSeconds) && ttlSeconds > 0 ? { ttl_seconds: ttlSeconds } : {}),
     };
-  }, [rotationRunKey, rotationRunOldRef, rotationRunProvider, rotationRunRemoteKey, rotationRunTarget, rotationRunTTL]);
-  const rotationRequestKey = JSON.stringify(rotationRequest);
-  const reviewedRotation = rotationPreview?.requestKey === rotationRequestKey ? rotationPreview : null;
+  }, [
+    rotationRunKey,
+    rotationRunOldRef,
+    rotationRunProvider,
+    rotationRunRemoteKey,
+    rotationRunTarget,
+    rotationRunTTL,
+    staticProvider,
+    applicationLabels,
+    retirementDelay,
+    acceptedSinglePhase,
+  ]);
+  const rotationRequestKey = JSON.stringify([termsKey, rotationRequest]);
+  const canRotate = writeStore && !loadError && !capabilityError;
+  const reviewedRotation = canRotate && rotationPreview?.requestKey === rotationRequestKey ? rotationPreview : null;
+  const showConsent = canRotate && staticProvider && rotationPreview?.termsKey === termsKey && rotationPreview.plan.rotation_phase === "single_phase";
 
   const [rotationSchedules, setRotationSchedules] = useState<SecretRotationSchedule[] | null>(null);
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
@@ -1101,7 +1151,9 @@ export function Secrets() {
 
   async function submitRollbackRotation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canRotate || rotationRunBusy) return;
     setRotationRunError(null);
+    setUncertainRotation(false);
     setRotationRun(null);
     setRotationPreview(null);
     setRotationRunBusy(true);
@@ -1109,8 +1161,26 @@ export function Secrets() {
       if (!rotationRequest.key) throw new Error("Key is required");
       if (!rotationRequest.old_ref) throw new Error("Old reference is required");
       if (!rotationRequest.provider) throw new Error("Provider is required");
+      const labels = rotationRequest.consumers ?? [];
+      if (labels.length > 32 || new Set(labels).size !== labels.length || labels.some((label) => !/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/.test(label)))
+        throw new Error(t("secrets.rotationTerms.badApps"));
+      const seconds = rotationRequest.retire_after_seconds ?? 0;
+      if (staticProvider && (retirementDelay || labels.length) && (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 2592000))
+        throw new Error(t("secrets.rotationTerms.badDeadline"));
       const plan = await api.previewSecretRotation(rotationRequest);
-      setRotationPreview({ requestKey: rotationRequestKey, request: rotationRequest, plan });
+      if (
+        plan.capability !== "F37" ||
+        !plan.effect_free ||
+        !plan.request_fingerprint ||
+        plan.provider !== rotationRequest.provider ||
+        plan.key !== rotationRequest.key ||
+        plan.old_ref !== rotationRequest.old_ref ||
+        plan.required_permission !== "secrets:write" ||
+        (plan.ready && plan.rotation_phase === "single_phase" && !acceptedSinglePhase)
+      )
+        throw new Error(t("secrets.rotationTerms.mismatch"));
+      const idempotencyKey = reviewedRotation?.idempotencyKey ?? newIdempotencyKey();
+      setRotationPreview({ requestKey: rotationRequestKey, request: rotationRequest, plan, termsKey, idempotencyKey });
     } catch (err) {
       setRotationRunError(apiProblemMessage(err, "Could not preview secret rotation"));
     } finally {
@@ -1119,14 +1189,17 @@ export function Secrets() {
   }
 
   async function runReviewedRollbackRotation() {
-    if (!reviewedRotation?.plan.ready) return;
+    if (!reviewedRotation?.plan.ready || rotationRunBusy) return;
     setRotationRunError(null);
     setRotationRun(null);
     setRotationRunBusy(true);
     try {
-      setRotationRun(await api.runSecretRotation(reviewedRotation.request));
+      setRotationRun(await api.runSecretRotation(reviewedRotation.request, reviewedRotation.idempotencyKey));
+      setUncertainRotation(false);
+      setAcceptedTerms(null);
       setRotationPreview(null);
     } catch (err) {
+      setUncertainRotation(!(err instanceof ApiError) || err.status >= 500);
       setRotationRunError(apiProblemMessage(err, "Could not run reviewed secret rotation"));
     } finally {
       setRotationRunBusy(false);
@@ -1640,71 +1713,119 @@ export function Secrets() {
                 </div>
                 <form
                   aria-label={t("parity.runRollbackSafeRotation_5a7f2d")}
+                  onChange={(e) => {
+                    if (!(e.target instanceof HTMLInputElement && e.target.type === "checkbox")) setAcceptedTerms(null);
+                  }}
                   onSubmit={(event) => void submitRollbackRotation(event)}
                   className="grid gap-3 md:grid-cols-2 xl:grid-cols-3"
                 >
-                  <label className="grid gap-1 text-body font-medium">
-                    {translateNow("source.key.99a52df3ff")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunKey}
-                      onChange={(event) => setRotationRunKey(event.target.value)}
-                      placeholder={t("parity.paymentsDbPassword_50e8d6")}
-                      required
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {t("parity.oldReference_69d1f6")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunOldRef}
-                      onChange={(event) => setRotationRunOldRef(event.target.value)}
-                      placeholder="ref:v3"
-                      required
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {translateNow("source.provider.472590ae97")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunProvider}
-                      onChange={(event) => setRotationRunProvider(event.target.value)}
-                      placeholder={t("secrets.rotation.scheduleProviderPlaceholder")}
-                      required
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {t("parity.syncTargetOptional_189fc7")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunTarget}
-                      onChange={(event) => setRotationRunTarget(event.target.value)}
-                      placeholder={translateNow("source.kubernetes.prod.16a7f7e17a")}
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {t("parity.remoteKeyOptional_b6dff8")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunRemoteKey}
-                      onChange={(event) => setRotationRunRemoteKey(event.target.value)}
-                      placeholder={translateNow("source.secret.payments.db.password.cf46ca15a9")}
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {t("secrets.rotation.leaseTTLLabel")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      type="number"
-                      min={1}
-                      step={1}
-                      inputMode="numeric"
-                      value={rotationRunTTL}
-                      onChange={(event) => setRotationRunTTL(event.target.value)}
-                    />
-                  </label>
+                  <Field className="content-start" label={translateNow("source.key.99a52df3ff")} required>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        ref={rotationKeyInput}
+                        value={rotationRunKey}
+                        onChange={(event) => setRotationRunKey(event.target.value)}
+                        placeholder={t("parity.paymentsDbPassword_50e8d6")}
+                        required
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={t("parity.oldReference_69d1f6")} required>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={rotationRunOldRef}
+                        onChange={(event) => setRotationRunOldRef(event.target.value)}
+                        placeholder="ref:v3"
+                        required
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={translateNow("source.provider.472590ae97")} required>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={rotationRunProvider}
+                        onChange={(event) => {
+                          setRotationRunProvider(event.target.value);
+                          setApplicationLabels("");
+                          setRetirementDelay("");
+                        }}
+                        placeholder={t("secrets.rotation.scheduleProviderPlaceholder")}
+                        required
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={t("parity.syncTargetOptional_189fc7")}>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={rotationRunTarget}
+                        onChange={(event) => setRotationRunTarget(event.target.value)}
+                        placeholder={translateNow("source.kubernetes.prod.16a7f7e17a")}
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={t("parity.remoteKeyOptional_b6dff8")}>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={rotationRunRemoteKey}
+                        onChange={(event) => setRotationRunRemoteKey(event.target.value)}
+                        placeholder={translateNow("source.secret.payments.db.password.cf46ca15a9")}
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={t("secrets.rotation.leaseTTLLabel")}>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        type="number"
+                        min={1}
+                        step={1}
+                        inputMode="numeric"
+                        value={rotationRunTTL}
+                        onChange={(event) => setRotationRunTTL(event.target.value)}
+                      />
+                    )}
+                  </Field>
+                  {staticProvider && (
+                    <>
+                      <Field className="content-start md:col-span-2" label={t("secrets.rotationTerms.apps")} description={t("secrets.rotationTerms.appHint")}>
+                        {(control) => (
+                          <Textarea
+                            {...control}
+                            className="min-h-20"
+                            rows={3}
+                            value={applicationLabels}
+                            onChange={(e) => setApplicationLabels(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field className="content-start" label={t("secrets.rotationTerms.deadline")} description={t("secrets.rotationTerms.deadlineHint")}>
+                        {(control) => (
+                          <Input
+                            {...control}
+                            type="number"
+                            min={1}
+                            max={2592000}
+                            step={1}
+                            value={retirementDelay}
+                            onChange={(e) => setRetirementDelay(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      {showConsent && (
+                        <label className="flex items-start gap-3 p-3 rounded-control border border-status-warning/50 text-sm font-medium md:col-span-2 xl:col-span-3">
+                          <Checkbox checked={acceptedSinglePhase} onChange={(e) => setAcceptedTerms(e.target.checked ? termsKey : null)} />
+                          {t("secrets.rotationTerms.agree")}
+                        </label>
+                      )}
+                    </>
+                  )}
                   <div className="md:col-span-2 xl:col-span-3">
-                    <Button type="submit" disabled={rotationRunBusy || Boolean(loadError)}>
+                    <Button type="submit" disabled={rotationRunBusy || !canRotate}>
                       {rotationRunBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                       {t("secrets.rotation.previewAction")}
                     </Button>
@@ -1794,6 +1915,7 @@ export function Secrets() {
                         </ol>
                       </div>
                     </div>
+                    {reviewedRotation.plan.rotation_phase === "single_phase" && <p className="text-risk-critical">{t("secrets.rotationTerms.single")}</p>}
                     {reviewedRotation.plan.ready && (
                       <div>
                         <Button type="button" onClick={() => void runReviewedRollbackRotation()} disabled={rotationRunBusy}>
@@ -1808,9 +1930,37 @@ export function Secrets() {
                     )}
                   </section>
                 )}
-                {rotationRunError && <ErrorState title={t("parity.rollbackSafeRotationFailed_5f1a57")}>{rotationRunError}</ErrorState>}
+                {rotationRunError && (
+                  <ErrorState title={t("parity.rollbackSafeRotationFailed_5f1a57")}>
+                    {rotationRunError}
+                    {uncertainRotation && reviewedRotation && <p>{t("secrets.rotationTerms.retryHelp")}</p>}
+                  </ErrorState>
+                )}
+                {readStore && !loadError && (
+                  <SecretRotationHistory
+                    onPrepare={
+                      canRotate && draftEmpty && !rotationRunBusy && !uncertainRotation
+                        ? (job) => {
+                            setRotationRunKey(job.key);
+                            setRotationRunProvider(job.provider);
+                            setRotationRunOldRef(job.new_ref);
+                            setApplicationLabels(job.consumers?.join("\n") ?? "");
+                            setRetirementDelay(job.retire_after_seconds ? String(job.retire_after_seconds) : "");
+                            setAcceptedTerms(null);
+                            setRotationPreview(null);
+                            setRotationRun(null);
+                            setRotationRunError(null);
+                            rotationKeyInput.current?.focus();
+                          }
+                        : undefined
+                    }
+                    key={JSON.stringify([user?.tenant_id, user?.subject, rotationRun?.command_id])}
+                    submitted={rotationRun?.command_id ? { id: rotationRun.command_id, key: rotationRun.key } : undefined}
+                  />
+                )}
                 {rotationRun && (
                   <div role="status" className="grid gap-2 rounded-control border border-border bg-background p-3 text-sm">
+                    <h4 className="font-medium">{t("secrets.rotationTerms.receipt")}</h4>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge
                         vocabulary="lifecycle"

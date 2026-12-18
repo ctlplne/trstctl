@@ -130,6 +130,35 @@ func TestServedConnectorSecretRotationPreviewF37IsExactAndEffectFree(t *testing.
 		!bytes.Contains(body, []byte("static rotation is not configured for this provider")) {
 		t.Fatalf("unsupported provider preview: status %d body %s, want effect-free blocker", status, body)
 	}
+	// The fingerprint identifies the tenant's submitted terms, including
+	// what happens if applications fail to take up the replacement. Even
+	// blocked plans must distinguish a change to these terms.
+	fingerprint := func(app string, after int, ack bool) string {
+		t.Helper()
+		status, body := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/rotations/preview", tok, map[string]any{
+			"provider": "postgresql", "key": "rotation/preview", "old_ref": "version:1", "consumers": []string{app}, "retire_after_seconds": after, "acknowledge_single_phase": ack,
+		})
+		var view struct {
+			Fingerprint string `json:"request_fingerprint"`
+		}
+		if status != http.StatusOK || json.Unmarshal(body, &view) != nil || view.Fingerprint == "" {
+			t.Fatalf("preview evidence unavailable: %d", status)
+		}
+		return view.Fingerprint
+	}
+	original := fingerprint("orders", 600, false)
+	if original != fingerprint("orders", 600, false) {
+		t.Fatal("identical request changed fingerprint")
+	}
+	for term, changed := range map[string]string{
+		"application":          fingerprint("payments", 600, false),
+		"deadline":             fingerprint("orders", 900, false),
+		"single-phase consent": fingerprint("orders", 600, true),
+	} {
+		if original == changed {
+			t.Errorf("preview fingerprint ignored %s", term)
+		}
+	}
 	sequenceAfterBlocked, err := h.log.LastSequence(t.Context())
 	if err != nil {
 		t.Fatal(err)

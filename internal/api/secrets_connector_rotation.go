@@ -82,18 +82,22 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 	}
 
 	canonical := struct {
-		Domain     string `json:"domain"`
-		TenantID   string `json:"tenant_id"`
-		Provider   string `json:"provider"`
-		Key        string `json:"key"`
-		OldRef     string `json:"old_ref"`
-		Target     string `json:"target,omitempty"`
-		RemoteKey  string `json:"remote_key,omitempty"`
-		TTLSeconds *int   `json:"ttl_seconds,omitempty"`
+		Domain                 string   `json:"domain"`
+		TenantID               string   `json:"tenant_id"`
+		Provider               string   `json:"provider"`
+		Key                    string   `json:"key"`
+		OldRef                 string   `json:"old_ref"`
+		Target                 string   `json:"target,omitempty"`
+		RemoteKey              string   `json:"remote_key,omitempty"`
+		TTLSeconds             *int     `json:"ttl_seconds,omitempty"`
+		Consumers              []string `json:"consumers,omitempty"`
+		RetireAfterSeconds     int      `json:"retire_after_seconds,omitempty"`
+		AcknowledgeSinglePhase bool     `json:"acknowledge_single_phase,omitempty"`
 	}{
 		Domain: "trstctl.api.secret-rotation-preview.f37.v1", TenantID: tenantID,
 		Provider: req.Provider, Key: req.Key, OldRef: req.OldRef,
 		Target: req.Target, RemoteKey: req.RemoteKey, TTLSeconds: req.TTLSeconds,
+		Consumers: req.Consumers, RetireAfterSeconds: req.RetireAfterSeconds, AcknowledgeSinglePhase: req.AcknowledgeSinglePhase,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -202,8 +206,10 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 			plan.Blockers = append(plan.Blockers, staticRotationInFlightDetail)
 		}
 		// A240: a single-phase provider warns before it runs.
-		if providerErr == nil &&
-			staticRotationPhase(provider, req.Key) == dynsecret.RotationSinglePhase {
+		if providerErr == nil {
+			plan.RotationPhase = staticRotationPhase(provider, req.Key)
+		}
+		if plan.RotationPhase == dynsecret.RotationSinglePhase {
 			plan.ExecuteExternalEffects = append(plan.ExecuteExternalEffects, "single phase: issuing the new credential at provider "+
 				req.Provider+" invalidates the current one at once, so consumers fail until they read the new version")
 			if !req.AcknowledgeSinglePhase {
