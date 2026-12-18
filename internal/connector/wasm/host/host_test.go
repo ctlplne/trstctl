@@ -3,6 +3,7 @@
 package host_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,8 +41,8 @@ func testModule(t *testing.T) []byte {
 	moduleOnce.Do(func() {
 		_, file, _, _ := runtime.Caller(0)
 		root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", ".."))
-		out := filepath.Join(os.TempDir(), "trstctl-connector-module-test.wasm")
-		cmd := exec.Command("go", "build", "-buildmode=c-shared", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", out, "./internal/connector/wasm/module") // #nosec G204 -- fixed toolchain and package; output confined to the temp dir (CWE-78).
+		out := filepath.Join(t.TempDir(), "connector-module.wasm")
+		cmd := exec.Command("go", "build", "-buildmode=c-shared", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=", "-o", out, "./internal/connector/wasm/module") // #nosec G204 -- fixed toolchain and package; output confined to the temp dir (CWE-78).
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
 		if msg, err := cmd.CombinedOutput(); err != nil {
@@ -49,7 +50,6 @@ func testModule(t *testing.T) []byte {
 			return
 		}
 		moduleBytes, moduleErr = os.ReadFile(out) // #nosec G304 -- the file this test just built (CWE-22).
-		_ = os.Remove(out)
 	})
 	if moduleErr != nil {
 		t.Fatalf("build connector module: %v", moduleErr)
@@ -299,6 +299,14 @@ func TestConnectorFamiliesUseErrorsIsForFilesystemErrors(t *testing.T) {
 				t.Errorf("%s uses %s, which an error crossing the connector sandbox never satisfies; use errors.Is", source, predicate)
 			}
 		}
+	}
+}
+
+// Even unused dependency edits can change the linker's action ID. Published
+// connector digests must track the actual module, independent of build caches.
+func TestConnectorBuildOmitsToolchainActionID(t *testing.T) {
+	if bytes.Contains(testModule(t), []byte("go:buildid")) {
+		t.Fatal("connector carries a Go build ID that can change without a change to executable code")
 	}
 }
 

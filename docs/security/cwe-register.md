@@ -2210,7 +2210,7 @@ not this file.
 | `internal/cli/cbom_scan.go:101` | the operator names the scanner and its arguments; running it is the command's purpose (CWE-78) |
 | `internal/cli/cli_test.go:2675` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/connector/localops.go:581` | operator-configured local-ops action command; running it is the feature (CWE-78) |
-| `internal/connector/wasm/host/host_test.go:44` | fixed toolchain and package; output confined to the temp dir (CWE-78). |
+| `internal/connector/wasm/host/host_test.go:45` | fixed toolchain and package; output confined to the temp dir (CWE-78). |
 | `internal/crypto/kmswrap/external_kms.go:217` | operator-configured external KMS helper command (CWE-78) |
 | `internal/crypto/pfx/alias_test.go:92` | runs the locally installed JDK tool with fixed arguments (CWE-78). |
 | `internal/crypto/pfx/alias_test.go:136` | stock JDK import uses disposable test paths and a password file, never a shell or secret argv (CWE-78). |
@@ -3194,8 +3194,8 @@ not this file.
 | `internal/config/object_store.go:165` | the operator's own config file (CWE-22) |
 | `internal/connector/device_proof_census_test.go:47` | fixed in-tree path derived from the census (CWE-22) |
 | `internal/connector/localops_sync_other.go:10` | path is the parent of an operator-approved local connector target (CWE-22) |
-| `internal/connector/wasm/host/gen/main.go:36` | a developer tool reading the module the make target just built (CWE-22). |
-| `internal/connector/wasm/host/host_test.go:51` | the file this test just built (CWE-22). |
+| `internal/connector/wasm/host/gen/main.go:37` | a developer tool reading the module the make target just built (CWE-22). |
+| `internal/connector/wasm/host/host_test.go:52` | the file this test just built (CWE-22). |
 | `internal/connector/wasm/host/host_test.go:293` | this repository's own connector sources (CWE-22). |
 | `internal/crypto/acmekey/production_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/crypto/eventauth/eventauth_test.go:21` | test-owned protected key path (CWE-22) |
@@ -3755,8 +3755,8 @@ not this file.
 | `internal/cli/cli_test.go:2705` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/cli/secret_scan_local.go:137` | a git hook must be executable; 0755 is the working minimum (CWE-276) |
 | `internal/connector/localops_test.go:242` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/connector/wasm/host/gen/main.go:52` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
-| `internal/connector/wasm/host/gen/main.go:56` | a public digest at a fixed repository path (CWE-276, CWE-22). |
+| `internal/connector/wasm/host/gen/main.go:53` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
+| `internal/connector/wasm/host/gen/main.go:57` | a public digest at a fixed repository path (CWE-276, CWE-22). |
 | `internal/crypto/kmswrap/external_kms_self_test.go:82` | the test's own helper script (CWE-732) |
 | `internal/crypto/kmswrap/external_kms_self_test.go:147` | the test's own helper script (CWE-732) |
 | `internal/crypto/kmswrap/external_kms_self_test.go:160` | the test's own helper script (CWE-732) |
@@ -4132,9 +4132,9 @@ not this file.
 | `internal/cli/pcas_succession_approval_test.go:130` | test writes under t.TempDir |
 | `internal/config/config.go:5852` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/config/config.go:5871` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/connector/wasm/host/gen/main.go:36` | a developer tool reading the module the make target just built (CWE-22). |
-| `internal/connector/wasm/host/gen/main.go:52` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
-| `internal/connector/wasm/host/gen/main.go:56` | a public digest at a fixed repository path (CWE-276, CWE-22). |
+| `internal/connector/wasm/host/gen/main.go:37` | a developer tool reading the module the make target just built (CWE-22). |
+| `internal/connector/wasm/host/gen/main.go:53` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
+| `internal/connector/wasm/host/gen/main.go:57` | a public digest at a fixed repository path (CWE-276, CWE-22). |
 | `internal/crypto/kerberos/client_test.go:87` | lab password file named by the test environment, never by a request (CWE-22) |
 | `internal/crypto/kerberos/lab_kdc_test.go:30` | lab password file named by the test environment, never by a request (CWE-22) |
 | `internal/crypto/rdp/process_linux.go:83` | operator-installed helper; absolute regular protected executable, executed by this open FD (CWE-22) |
