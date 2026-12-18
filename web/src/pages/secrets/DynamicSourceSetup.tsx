@@ -21,9 +21,10 @@ type SetupProps = {
 
 // Generate only a local example. No credentials, live file references or
 // connection strings are read from the provider, submitted or persisted.
-function postgresExample(tenantID: string, id: string, allowRotation: boolean) {
+function postgresExample(tenantID: string, id: string, allowRotation: boolean, activate: boolean) {
   return JSON.stringify(
     {
+      ...(activate ? { secrets: { enable_api: true } } : {}),
       secret_integrations: {
         dynamic_providers: [
           {
@@ -78,7 +79,7 @@ function StoredRotation({ source }: { source: DynamicSecretProviderCatalog["conf
   );
 }
 
-function PostgresExample({ tenantID, id }: { tenantID: string; id: string }) {
+function PostgresExample({ tenantID, id, activate = false }: { tenantID: string; id: string; activate?: boolean }) {
   const { t } = useTranslation();
   const [allowRotation, setAllowRotation] = useState(false);
   return (
@@ -98,11 +99,64 @@ function PostgresExample({ tenantID, id }: { tenantID: string; id: string }) {
             spellCheck={false}
             rows={allowRotation ? 15 : 14}
             className="font-mono text-caption"
-            value={postgresExample(tenantID, id, allowRotation)}
+            value={postgresExample(tenantID, id, allowRotation, activate)}
           />
         )}
       </Field>
     </>
+  );
+}
+
+function SourceValidation() {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-2">
+      <h3 className="font-semibold">{t("secrets.source.validate")}</h3>
+      <p>{t("secrets.source.apply")}</p>
+      <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-2 text-caption">
+        <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config"}</code>
+      </pre>
+      <p>{t("secrets.source.restart")}</p>
+    </div>
+  );
+}
+
+const validSourceID = (id: string) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id);
+
+export function SourceActivation({ request }: { request: number }) {
+  const { user } = useAuth();
+  const { t } = useTranslation();
+  const [id, setID] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [request]);
+  return (
+    <section aria-labelledby="source-activation" className="min-w-0 space-y-4 text-sm">
+      <h2 ref={heading} id="source-activation" className="scroll-mt-24 text-title font-semibold" tabIndex={-1}>
+        {t("secrets.source.activate")}
+      </h2>
+      <p>{t("secrets.source.activationHelp")}</p>
+      <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-2 text-caption">
+        <code>{JSON.stringify({ secrets: { enable_api: true } }, null, 2)}</code>
+      </pre>
+      {user?.tenant_id && (
+        <div className="min-w-0 space-y-2">
+          <h3 className="font-semibold">{t("secrets.source.activationPostgres")}</h3>
+          <p>{t("secrets.source.activationScope", { tenant: user.tenant_id })}</p>
+          <Field label={t("secrets.source.id")} description={t("secrets.source.exampleHelp")}>
+            {(field) => <Input {...field} autoComplete="off" spellCheck={false} value={id} onChange={(event) => setID(event.target.value)} />}
+          </Field>
+          {validSourceID(id) && (
+            <>
+              <p>{t("secrets.source.postgres")}</p>
+              <PostgresExample key={JSON.stringify([user.tenant_id, user.subject, request, id])} tenantID={user.tenant_id} id={id} activate />
+            </>
+          )}
+        </div>
+      )}
+      <SourceValidation />
+    </section>
   );
 }
 
@@ -120,7 +174,7 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
   const usable = current?.ready && current.allowed_roles.length > 0 && current.maximum_ttl_seconds > 0;
   const staticConfig = catalog.configuration_mode === "startup_static" && catalog.configuration_changes_require_restart;
   const example =
-    recipe?.type === "postgresql" && user?.tenant_id && !current && staticConfig && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id) ? (
+    recipe?.type === "postgresql" && user?.tenant_id && !current && staticConfig && validSourceID(id) ? (
       <PostgresExample key={JSON.stringify([user.tenant_id, user.subject, request, id])} tenantID={user.tenant_id} id={id} />
     ) : null;
 
@@ -169,16 +223,7 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
               </details>
             </div>
           )}
-          {staticConfig && !current && (
-            <div className="space-y-2">
-              <h3 className="font-semibold">{t("secrets.source.validate")}</h3>
-              <p>{t("secrets.source.apply")}</p>
-              <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-2 text-caption">
-                <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config"}</code>
-              </pre>
-              <p>{t("secrets.source.restart")}</p>
-            </div>
-          )}
+          {staticConfig && !current && <SourceValidation />}
           <div className="space-y-2">
             <h3 className="font-semibold">{current ? t("secrets.source.current") : t("secrets.source.confirm")}</h3>
             <div role="status">

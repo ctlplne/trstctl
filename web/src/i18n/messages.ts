@@ -11477,6 +11477,32 @@ export const messages = {
     defaultMessage: "Choose a source type",
     description: "Guide to configuring a tenant credential source and checking the running provider.",
   },
+  "secrets.source.unknown": {
+    defaultMessage: "Could not confirm source access",
+    description: "The running application has no current source catalog permission result.",
+  },
+  "secrets.source.denied": {
+    defaultMessage: "Ask your administrator for secrets:read access to the source catalog.",
+    description: "The signed-in operator cannot read this catalog.",
+  },
+  "secrets.source.activate": {
+    defaultMessage: "Enable the secret store before adding a source",
+    description: "Setup path when both the source catalog and the native store are off.",
+  },
+  "secrets.source.activationHelp": {
+    defaultMessage:
+      "The host administrator can enable the secret store for this installation. Merge the setting below into the service configuration and preserve all existing settings. For a new installation, save it in a private JSON file. This page makes no changes.",
+    description: "Prepare an installation for dynamic sources without sending a catalog request.",
+  },
+  "secrets.source.activationPostgres": {
+    defaultMessage: "Optional PostgreSQL setup in the same restart",
+    description: "Offer a PostgreSQL example while the source catalog is offline.",
+  },
+  "secrets.source.activationScope": {
+    defaultMessage:
+      "Enter a new source ID to include a PostgreSQL reader for tenant {tenant}. The example includes the store setting above. Check the host configuration for duplicate IDs before merging it. You can choose other source types after restart.",
+    description: "This template is local and cannot confirm a running source.",
+  },
   "secrets.source.id": { defaultMessage: "Source ID", description: "Guide to configuring a tenant credential source and checking the running provider." },
   "secrets.source.idHelp": {
     defaultMessage: "Enter the name you plan to use on the server. To check a running source, enter its existing ID.",

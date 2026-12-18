@@ -575,6 +575,16 @@ requirements for that provider on the running server. The guide reads only
 providers visible to your account. If a source is missing, check your tenant
 and environment access with the administrator before adding a second entry.
 
+If **Secret store is off** appears, **Add source** shows a configuration
+example without querying the disabled service. Enabling `secrets.enable_api`
+is an installation-wide host change. Merge the setting into the existing
+service configuration. On a new installation you can save the example in a
+private JSON file. For PostgreSQL, enter a new source ID to include the
+tenant's reader in the same restart. Check for duplicate IDs before merging.
+The PostgreSQL example already includes the store setting. For other source
+types, validate and restart as described below, then return to **Add source**.
+A missing route or insufficient permission needs separate investigation.
+
 For PostgreSQL, start with the example for your tenant. Merge the new entry
 into `secret_integrations.dynamic_providers`, preserving the rest of the
 configuration. On the server, replace the database and schema names and the

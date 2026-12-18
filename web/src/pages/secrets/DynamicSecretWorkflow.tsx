@@ -3,7 +3,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { KeyRound, RotateCw, Trash2 } from "lucide-react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
-import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
+import { ErrorState, LoadingState, PermissionDeniedState, UnavailableState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,10 +14,10 @@ import { StepShell } from "@/components/wizard/StepShell";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError, api, type DynamicLease, type DynamicLeasePreview, type DynamicLeaseRequest } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
-import { useCapabilities, useCapabilityAction } from "@/lib/capabilities";
+import { useCapabilities, useCapabilityAction, useCapabilityExecution } from "@/lib/capabilities";
 import { useApiQuery } from "@/lib/query";
 import { formatCommandArgv, leaseMetadataOnly } from "./SecretsPageParts";
-import { DynamicSourceSetup, RequirementList } from "./DynamicSourceSetup";
+import { DynamicSourceSetup, RequirementList, SourceActivation } from "./DynamicSourceSetup";
 import { LeaseRequestHistory, pendingLeaseID } from "./LeaseRequestHistory";
 import { DynamicLeaseEvidence } from "./DynamicLeaseEvidence";
 import { TOTPSeedReplacePanel } from "./TOTPSeedReplacePanel";
@@ -59,7 +59,30 @@ const revocationMessages = {
   deny_policy: "secrets.dynamic.revocationDenyPolicy",
 } as const;
 
-export function DynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: { loadBlocked: boolean; setupRequest: number; closeSetup: () => void }) {
+type DynamicWorkflowProps = { loadBlocked: boolean; setupRequest: number; closeSetup: () => void };
+
+// Keep the catalog and lease hooks unmounted until the exact operation is available.
+// A disabled store has a host setup path. A denial or a missing route does not.
+export function DynamicSecretWorkflow(props: DynamicWorkflowProps) {
+  const { t } = useTranslation();
+  const { error } = useCapabilities();
+  const access = useCapabilityExecution("F65", "listDynamicSecretProviders");
+  const store = useCapabilityExecution("F63", "listSecrets");
+  if (access.checking) return <LoadingState>{t("capabilities.loading")}</LoadingState>;
+  if (error || (access.enforced && access.state === "unknown")) {
+    return <UnavailableState title={t("secrets.source.unknown")}>{t("secrets.store.refresh")}</UnavailableState>;
+  }
+  if (access.state === "denied") return <PermissionDeniedState>{t("secrets.source.denied")}</PermissionDeniedState>;
+  if (!access.runnable) {
+    if (access.unavailable?.code === "dependency_not_configured" && store.unavailable?.code === "dependency_not_configured") {
+      return <SourceActivation request={props.setupRequest} />;
+    }
+    return <UnavailableState title={t("secrets.dynamic.catalogFailed")}>{access.unavailable?.detail ?? t("secrets.store.refresh")}</UnavailableState>;
+  }
+  return <LiveDynamicSecretWorkflow {...props} />;
+}
+
+function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: DynamicWorkflowProps) {
   const { t } = useTranslation();
   const capabilities = useCapabilities();
   const previewAction = useCapabilityAction("F65", "previewDynamicSecretLease");

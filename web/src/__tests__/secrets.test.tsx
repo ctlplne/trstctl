@@ -134,7 +134,7 @@ function renderSecrets(path = "/secrets") {
 const nativeStoreUnavailableDetail =
   "The native secret store is turned off in this deployment. Enable it before storing, revealing, rotating, sharing, or leasing application secrets.";
 
-function secretsCapabilityItem(capabilityId: "F37" | "F58" | "F63", operations: string[], available: boolean): CapabilityViewItem {
+function secretsCapabilityItem(capabilityId: "F37" | "F58" | "F63" | "F65", operations: string[], available: boolean): CapabilityViewItem {
   return {
     capability_id: capabilityId,
     name: `Fixture ${capabilityId}`,
@@ -1345,6 +1345,64 @@ describe("secrets surface", () => {
       expect(within(screen.getByRole("group", { name: "Do next" })).getByRole("button", { name: action })).toBeInTheDocument();
       cleanup();
     }
+  });
+
+  it.each(["Add source", "Open temporary credential"])("guides %s from a disabled store without calling disabled APIs", async (action) => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(false);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], false));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: action }));
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
+    expect(guide.getByRole("heading", { level: 2 })).toHaveFocus();
+    expect(guide.getByText(/trstctl --check-config/)).toBeVisible();
+    expect(guide.getByText(/Restart the control plane/)).toBeVisible();
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
+    await user.type(id, "bad/id");
+    expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
+    await user.clear(id);
+    await user.type(id, "reports");
+    const example = () => JSON.parse((guide.getByLabelText("PostgreSQL configuration example") as HTMLTextAreaElement).value);
+    expect(example().secrets).toEqual({ enable_api: true });
+    expect(example().secret_integrations.dynamic_providers).toEqual([expect.objectContaining({ tenant_id: "t1", type: "postgresql", id: "reports" })]);
+    const config = () => example().secret_integrations.dynamic_providers[0];
+    expect(config().allow_static_rotation).toBeUndefined();
+    await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
+    expect(config().allow_static_rotation).toBe(true);
+    await user.type(id, "-new");
+    expect(config().allow_static_rotation).toBeUndefined();
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Use this source" })).toBeNull();
+  });
+
+  it.each(["denied", "unknown", "absent"] as const)("keeps %s source access separate from host activation", async (state) => {
+    const view = secretsRuntime(true);
+    const item = secretsCapabilityItem("F65", [], true);
+    if (state === "denied") item.actions.denied = ["listDynamicSecretProviders"];
+    if (state === "absent")
+      item.actions.unavailable = [{ operation_id: "listDynamicSecretProviders", code: "not_attached", detail: "Source catalog is absent." }];
+    view.items.push(item);
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Add source" }));
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(state === "denied" ? /secrets:read/ : state === "absent" ? /Source catalog is absent/ : /Could not confirm source access/),
+    ).toBeVisible();
+    expect(screen.queryByText(/Enable the secret store before adding/)).toBeNull();
+  });
+
+  it("opens the live source setup after the provider operation becomes available", async () => {
+    const view = secretsRuntime(true);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], true));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Add source" }));
+    expect(await screen.findByRole("region", { name: "Set up a temporary credential source" })).toBeVisible();
+    expect(apiMock.dynamicSecretProviders).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Enable the secret store before adding/)).toBeNull();
   });
 
   it("takes Add source to a tenant-bound setup without requesting a credential or exposing infrastructure configuration", async () => {
