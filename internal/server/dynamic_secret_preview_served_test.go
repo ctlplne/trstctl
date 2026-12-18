@@ -61,6 +61,7 @@ type servedDynamicProviderCatalog struct {
 		ID                    string   `json:"id"`
 		Type                  string   `json:"type"`
 		AllowedRoles          []string `json:"allowed_roles"`
+		StaticRotationRoles   []string `json:"static_rotation_roles"`
 		MaximumTTLSeconds     int64    `json:"maximum_ttl_seconds"`
 		Ready                 bool     `json:"ready"`
 		ConfigurationRevision string   `json:"configuration_revision"`
@@ -149,6 +150,22 @@ func TestServedDynamicSecretCatalogAndPreviewBindTheExactRuntimeConfiguration(t 
 		t.Fatalf("configured providers = %+v", catalog.ConfiguredProviders)
 	}
 	configured := catalog.ConfiguredProviders[0]
+	if configured.StaticRotationRoles == nil || len(configured.StaticRotationRoles) != 0 {
+		t.Fatalf("lease-only provider must explicitly report an empty set of static rotation roles, got %#v", configured.StaticRotationRoles)
+	}
+	var listed bool
+	for _, p := range catalog.SupportedProviders {
+		if p.Type == "postgresql" {
+			for _, field := range p.Requirements {
+				if field.Key == "allow_static_rotation" && !field.Required {
+					listed = true
+				}
+			}
+		}
+	}
+	if !listed {
+		t.Fatal("PostgreSQL setup must explain the optional host-side permission for stored rotations")
+	}
 	if configured.ID != "payments-db" || configured.Type != "postgresql" ||
 		configured.MaximumTTLSeconds != 3600 || !configured.Ready || configured.ConfigurationRevision == "" ||
 		len(configured.AllowedRoles) != 2 || configured.AllowedRoles[0] != "readonly-reporting" {

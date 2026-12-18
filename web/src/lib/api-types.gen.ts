@@ -5076,6 +5076,7 @@ export interface DynamicSecretConfiguredProvider {
   ready: boolean;
   refresh_token_roles?: string[];
   revocation?: "confirmed" | "ttl_only" | "deny_policy";
+  static_rotation_roles?: string[];
   type: string;
 }
 

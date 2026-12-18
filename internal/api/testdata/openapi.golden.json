@@ -27132,6 +27132,13 @@
             ],
             "type": "string"
           },
+          "static_rotation_roles": {
+            "description": "Visible roles for which this running source permits stored credential rotation. Empty for a lease-only source. Preview still checks access and provider readiness.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "type": {
             "type": "string"
           }

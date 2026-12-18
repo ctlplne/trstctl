@@ -7826,7 +7826,8 @@ func componentSchemas() map[string]*Schema {
 		"requirements": {Type: "array", Items: ref("DynamicSecretProviderRequirement")},
 	}, "type", "label", "purpose", "authority", "revocation", "requirements")
 	dynamicSecretConfiguredProvider := object(map[string]*Schema{
-		"id": str(), "type": str(), "label": str(),
+		"static_rotation_roles": {Type: "array", Items: str(), Description: "Visible roles for which this running source permits stored credential rotation. Empty for a lease-only source. Preview still checks access and provider readiness."},
+		"id":                    str(), "type": str(), "label": str(),
 		"allowed_roles": {Type: "array", Items: str()}, "maximum_ttl_seconds": {Type: "integer"},
 		"ready": {Type: "boolean"}, "configuration_revision": str(),
 		"environment":         {Type: "string", Description: "the secrets environment the provider is placed in, <project>/<environment> (A235-L2); absent when it is the tenant's. In a restricted environment only its members see and use the provider."},

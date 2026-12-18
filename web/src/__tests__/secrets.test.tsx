@@ -1386,6 +1386,67 @@ describe("secrets surface", () => {
     expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
   });
 
+  it("keeps static PostgreSQL permission explicit and clears it when the example changes", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    const kind = guide.getByRole("combobox", { name: /Source type/ });
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    await user.selectOptions(kind, "postgresql");
+    await user.type(id, "reports-primary");
+    const readExample = () =>
+      JSON.parse((guide.getByLabelText("PostgreSQL configuration example") as HTMLTextAreaElement).value).secret_integrations.dynamic_providers[0];
+    const option = () => guide.getByRole("checkbox", { name: "Include stored credential rotation" });
+    expect(readExample().allow_static_rotation).toBeUndefined();
+    expect(option()).not.toBeChecked();
+    await user.click(option());
+    expect(readExample()).toMatchObject({ allow_static_rotation: true, id: "reports-primary", allowed_roles: ["reader"], tenant_id: "t1" });
+    expect(guide.getByText(/TRSTCTL_CONFIG_FILE=/)).toBeVisible();
+    expect(guide.getByText("TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config", { selector: "code" })).toBeVisible();
+    expect(guide.getByText(/Replace the example path with the service configuration file/)).toBeVisible();
+    await user.type(id, "2");
+    expect(option()).not.toBeChecked();
+    expect(readExample().allow_static_rotation).toBeUndefined();
+    await user.click(option());
+    await user.selectOptions(kind, "mysql");
+    expect(guide.queryByRole("checkbox")).toBeNull();
+    await user.selectOptions(kind, "postgresql");
+    expect(readExample().allow_static_rotation).toBeUndefined();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("distinguishes unknown static permission, a lease-only source and an authorized stored role", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const source = { ...base.configured_providers[0], id: "qa-primary", type: "postgresql", allowed_roles: ["reader", "temporary"] };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: /Source type/ }), "postgresql");
+    await user.type(guide.getByRole("textbox", { name: /Source ID/ }), "qa-primary");
+    expect(guide.getByText(/server did not report which roles/)).toBeVisible();
+    const refresh = async (roles: string[]) => {
+      apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [{ ...source, static_rotation_roles: roles }] });
+      await user.click(guide.getByRole("button", { name: "Check running sources" }));
+    };
+    await refresh([]);
+    expect(await guide.findByText(/Stored credential rotation is off/)).toBeVisible();
+    await refresh(["reader"]);
+    const summary = within(await guide.findByRole("region", { name: "Stored credential rotation" }));
+    expect(await summary.findByText("reader")).toBeVisible();
+    expect(summary.queryByText("temporary")).toBeNull();
+    expect(summary.getByText(/Review rotation plan/)).toBeVisible();
+    await refresh(["invisible"]);
+    expect(await summary.findByText(/server did not report which roles/)).toBeVisible();
+    expect(summary.queryByText("reader")).toBeNull();
+    expect(summary.queryByText("invisible")).toBeNull();
+    expect(apiMock.previewSecretRotation).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
   it("only hands a visible, matching source to the lease form after a refresh", async () => {
     const user = userEvent.setup();
     const base = await apiMock.dynamicSecretProviders();

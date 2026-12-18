@@ -329,6 +329,17 @@ func TestServedTwoUserStaticRotationKeepsGrantsA240(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, wire)
 	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
 	ctx := t.Context()
+	// A running temporary credential source does not automatically authorize
+	// replacing stored passwords. Check the role exposed by this exact host.
+	code, catalogBody := secretsReq(t, h, http.MethodGet, "/api/v1/secrets/leases/providers", tok, nil)
+	var catalog servedDynamicProviderCatalog
+	if code != http.StatusOK || json.Unmarshal(catalogBody, &catalog) != nil || len(catalog.ConfiguredProviders) != 1 {
+		t.Fatalf("provider catalog unavailable: %d", code)
+	}
+	source := catalog.ConfiguredProviders[0]
+	if source.ID != twoUserProvider || len(source.StaticRotationRoles) != 1 || source.StaticRotationRoles[0] != twoUserRole {
+		t.Fatalf("reported roles differ from the authorized PostgreSQL role: %v", source.StaticRotationRoles)
+	}
 
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store", tok, "seed-orders",
 		map[string]any{"name": twoUserRole, "value": dsnA}); status != http.StatusCreated && status != http.StatusOK {

@@ -20432,6 +20432,8 @@ export interface components {
              * @enum {string}
              */
             revocation?: "confirmed" | "ttl_only" | "deny_policy";
+            /** @description Visible roles for which this running source permits stored credential rotation. Empty for a lease-only source. Preview still checks access and provider readiness. */
+            static_rotation_roles?: string[];
             type: string;
         };
         DynamicSecretProviderCatalog: {

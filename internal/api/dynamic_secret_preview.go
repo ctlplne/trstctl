@@ -43,6 +43,7 @@ type dynamicSecretConfiguredProvider struct {
 	Type                  string   `json:"type"`
 	Label                 string   `json:"label"`
 	AllowedRoles          []string `json:"allowed_roles"`
+	StaticRotationRoles   []string `json:"static_rotation_roles"`
 	MaximumTTLSeconds     int64    `json:"maximum_ttl_seconds"`
 	Ready                 bool     `json:"ready"`
 	ConfigurationRevision string   `json:"configuration_revision"`
@@ -180,6 +181,7 @@ func dynamicSecretSupportedProviders() []dynamicSecretSupportedProvider {
 			credential("admin_dsn_ref", "Admin DSN reference", "Credential reference containing the least-privilege administrative DSN.", true),
 			value("database", "Database", "Optional database placed in the generated connection result.", false),
 			value("schema", "Schema", "Optional schema granted to the generated role.", false),
+			value("allow_static_rotation", "Stored credential rotation", "Optional. Enables long-lived PostgreSQL credentials for allowed roles. Leave disabled for temporary leases only.", false),
 			roleAccess,
 		)},
 		{Type: "mysql", Label: "MySQL / MariaDB", Purpose: "Creates and drops a scoped MySQL account.", Requirements: dynamicSecretProviderRequirements(
@@ -773,6 +775,16 @@ func dynamicSecretConfiguredProviderFrom(provider dynsecret.Provider) dynamicSec
 		sort.Strings(configured.AllowedRoles)
 		configured.ConfigurationRevision = strings.TrimSpace(identity.DynamicSecretConfigurationRevision())
 		configured.Ready = configured.Type != "" && configured.ConfigurationRevision != "" && len(configured.AllowedRoles) > 0
+	}
+	// Use the same per-role decision as the rotation handler. Only disclose
+	// roles already visible to this caller. No provider call or credential read.
+	configured.StaticRotationRoles = []string{}
+	if rotator, ok := provider.(dynsecret.StaticRotationProvider); ok && configured.Ready {
+		for _, role := range configured.AllowedRoles {
+			if rotator.AllowsStaticRotation(role) {
+				configured.StaticRotationRoles = append(configured.StaticRotationRoles, role)
+			}
+		}
 	}
 	if bounded, ok := provider.(dynamicSecretMaximumTTL); ok {
 		configured.MaximumTTLSeconds = int64(bounded.MaximumTTL() / time.Second)

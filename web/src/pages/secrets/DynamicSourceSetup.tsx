@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -20,7 +21,7 @@ type SetupProps = {
 
 // Generate only a local example. No credentials, live file references or
 // connection strings are read from the provider, submitted or persisted.
-function postgresExample(tenantID: string, id: string) {
+function postgresExample(tenantID: string, id: string, allowRotation: boolean) {
   return JSON.stringify(
     {
       secret_integrations: {
@@ -35,12 +36,73 @@ function postgresExample(tenantID: string, id: string) {
             schema: "REPLACE_SCHEMA",
             allowed_roles: ["reader"],
             max_ttl: "15m",
+            ...(allowRotation ? { allow_static_rotation: true } : {}),
           },
         ],
       },
     },
     null,
     2,
+  );
+}
+
+function StoredRotation({ source }: { source: DynamicSecretProviderCatalog["configured_providers"][number] }) {
+  const { t } = useTranslation();
+  const roles = source.static_rotation_roles;
+  const known =
+    Array.isArray(roles) &&
+    new Set(roles).size === roles.length &&
+    roles.every((role) => typeof role === "string" && role.trim() && source.allowed_roles.includes(role));
+  return (
+    <section aria-labelledby="source-stored-rotation" className="space-y-2 border-s-2 border-border ps-3">
+      <h4 className="font-semibold" id="source-stored-rotation">
+        {t("secrets.source.rotation.heading")}
+      </h4>
+      {!known ? (
+        <p>{t("secrets.source.rotation.unknown")}</p>
+      ) : roles.length === 0 ? (
+        <p>{t("secrets.source.rotation.off")}</p>
+      ) : (
+        <>
+          <p>{t("secrets.source.rotation.allowed")}</p>
+          <ul className="list-disc ps-5 break-all">
+            {roles.map((role) => (
+              <li key={role}>{role}</li>
+            ))}
+          </ul>
+          <p>{t("secrets.source.rotation.review", { id: source.id })}</p>
+          <p>{t("secrets.source.rotation.old")}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function PostgresExample({ tenantID, id }: { tenantID: string; id: string }) {
+  const { t } = useTranslation();
+  const [allowRotation, setAllowRotation] = useState(false);
+  return (
+    <>
+      <label className="flex items-center gap-2 font-medium">
+        <Checkbox aria-describedby="source-static-risk" checked={allowRotation} onChange={(e) => setAllowRotation(e.target.checked)} />
+        {t("secrets.source.rotation.include")}
+      </label>
+      <p id="source-static-risk" className="text-muted-foreground">
+        {t("secrets.source.rotation.includeHelp")}
+      </p>
+      <Field label={t("secrets.source.example")}>
+        {(control) => (
+          <Textarea
+            {...control}
+            readOnly
+            spellCheck={false}
+            rows={allowRotation ? 15 : 14}
+            className="font-mono text-caption"
+            value={postgresExample(tenantID, id, allowRotation)}
+          />
+        )}
+      </Field>
+    </>
   );
 }
 
@@ -58,9 +120,9 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
   const usable = current?.ready && current.allowed_roles.length > 0 && current.maximum_ttl_seconds > 0;
   const staticConfig = catalog.configuration_mode === "startup_static" && catalog.configuration_changes_require_restart;
   const example =
-    recipe?.type === "postgresql" && user?.tenant_id && !current && staticConfig && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id)
-      ? postgresExample(user.tenant_id, id)
-      : null;
+    recipe?.type === "postgresql" && user?.tenant_id && !current && staticConfig && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id) ? (
+      <PostgresExample key={JSON.stringify([user.tenant_id, user.subject, request, id])} tenantID={user.tenant_id} id={id} />
+    ) : null;
 
   return (
     <section aria-labelledby="source-setup-heading" className="my-4 min-w-0 space-y-4 rounded-control border border-border p-4 text-sm">
@@ -99,11 +161,7 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
               <p className="break-words">{t("secrets.source.scope", { kind: recipe.type, tenant: user?.tenant_id ?? "—" })}</p>
               {recipe.authority && <p>{recipe.authority}</p>}
               {recipe.type === "postgresql" && !current && <p>{t("secrets.source.postgres")}</p>}
-              {example && (
-                <Field label={t("secrets.source.example")}>
-                  {(control) => <Textarea {...control} readOnly spellCheck={false} rows={14} className="font-mono text-caption" value={example} />}
-                </Field>
-              )}
+              {example}
               {recipe.type === "postgresql" && !current && staticConfig && !example && user?.tenant_id && <p>{t("secrets.source.exampleHelp")}</p>}
               <details open={kind !== "postgresql"}>
                 <summary className="mb-2 cursor-pointer font-medium text-primary">{t("secrets.source.fields")}</summary>
@@ -115,6 +173,9 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
             <div className="space-y-2">
               <h3 className="font-semibold">{t("secrets.source.validate")}</h3>
               <p>{t("secrets.source.apply")}</p>
+              <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-2 text-caption">
+                <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config"}</code>
+              </pre>
               <p>{t("secrets.source.restart")}</p>
             </div>
           )}
@@ -150,6 +211,7 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
                 ))}
             </div>
             <p className="text-muted-foreground">{t("secrets.source.proof")}</p>
+            {current && current.type === kind && kind === "postgresql" && usable && !refreshing && <StoredRotation source={current} />}
           </div>
         </>
       )}

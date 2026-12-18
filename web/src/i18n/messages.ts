@@ -11410,6 +11410,43 @@ export const messages = {
       "Choose the service that will create short-lived credentials. Keep passwords, connection strings and file locations on the server. This guide makes no changes.",
     description: "Guide to configuring a tenant credential source and checking the running provider.",
   },
+  "secrets.source.rotation.include": {
+    defaultMessage: "Include stored credential rotation",
+    description: "Stored credential rotation guidance for a PostgreSQL source.",
+  },
+  "secrets.source.rotation.includeHelp": {
+    defaultMessage:
+      "Use this only if this source should also issue long-lived logins. It enables rotation for the allowed roles. The lease time limit does not expire those logins. Checking this box changes only the example.",
+    description: "Stored credential rotation guidance for a PostgreSQL source.",
+  },
+  "secrets.source.rotation.heading": {
+    defaultMessage: "Stored credential rotation",
+    description: "Stored credential rotation guidance for a PostgreSQL source.",
+  },
+  "secrets.source.rotation.unknown": {
+    defaultMessage:
+      "The server did not report which roles allow stored credential rotation. Confirm the configuration with the host operator before making a change.",
+    description: "Stored credential rotation guidance for a PostgreSQL source.",
+  },
+  "secrets.source.rotation.off": {
+    defaultMessage:
+      "Stored credential rotation is off. Temporary leases can still work. If long-lived logins are intended, have the host operator review the allowed roles and enable allow_static_rotation in the existing source. Check the configuration, restart and check this source again.",
+    description: "Stored credential rotation guidance for a PostgreSQL source.",
+  },
+  "secrets.source.rotation.allowed": {
+    defaultMessage: "The running source permits stored credential rotation for these roles. This check does not test database access.",
+    description: "Stored credential rotation guidance for a PostgreSQL source.",
+  },
+  "secrets.source.rotation.review": {
+    defaultMessage:
+      "Open Secrets, then Rotate, schedule, or delete. Enter {id} as Provider and an allowed role as Key. Choose Review rotation plan to check permissions and see what will change.",
+    description: "Stored credential rotation guidance for a PostgreSQL source.",
+  },
+  "secrets.source.rotation.old": {
+    defaultMessage:
+      "Use the current login reference from rotation history. For a new managed secret, first store its initial value securely. Use none as Old reference only when there is no live login to retire. A two-account rotation needs the active account.",
+    description: "Stored credential rotation guidance for a PostgreSQL source.",
+  },
   "secrets.source.kind": { defaultMessage: "Source type", description: "Guide to configuring a tenant credential source and checking the running provider." },
   "secrets.source.choose": {
     defaultMessage: "Choose a source type",
@@ -11452,7 +11489,7 @@ export const messages = {
   },
   "secrets.source.apply": {
     defaultMessage:
-      "Run trstctl --check-config with the same account, configuration file, mounted files and environment as the service. Fix any errors before applying the change.",
+      "Replace the example path with the service configuration file. Run the command as the service account with the same mounted files and environment. Fix any errors before applying the change.",
     description: "Guide to configuring a tenant credential source and checking the running provider.",
   },
   "secrets.source.restart": {

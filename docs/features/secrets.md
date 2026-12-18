@@ -600,6 +600,27 @@ restore the previous configuration and restart. Return to **Add source**,
 enter the same type and ID and choose **Check running sources**. Choose
 **Use this source** to continue with the matched provider.
 
+**Decide whether this PostgreSQL source should rotate stored credentials.**
+Issuing a temporary lease and replacing a stored database login grant different
+powers. In **Add source**, choose **PostgreSQL** and type the source ID. For a
+new source the example omits `allow_static_rotation`. Select **Include stored
+credential rotation** only if these roles should also issue long-lived logins.
+The temporary lease limit does not expire those logins. Changing the example
+does not change the service. For an existing source, review the allowed roles
+before setting `allow_static_rotation` on its existing entry. Do not add a
+second entry with the same ID. Use the same validation and restart steps above.
+
+Return to **Check running sources**. **Stored credential rotation** lists the
+roles this source currently permits. An empty `static_rotation_roles` list
+means no visible role permits it. If the server omits the field, the console
+cannot establish permission. The catalog does not prove database connectivity.
+In **Secrets → Rotate, schedule, or delete**, enter the source ID as Provider
+and the exact allowed role as Key. The store needs an initial value for that
+key. Use the current provider reference for Old reference. Use `none` only for
+a first transition with no live predecessor to retire. For an existing
+two-account configuration, supply the active account. Choose **Review rotation
+plan** before making any change.
+
 **Prove access and removal.** A configuration check and **Review without
 creating** do not contact the database. Create a reviewed short lease. Test
 a permitted read and a denied write on disposable data. Confirm the deadline
@@ -1166,7 +1187,12 @@ In **Secrets**, open **Rotate, schedule, or delete**. For a static provider:
    two-phase changes the old credential retires when all labels report the new
    version or later, or when the deadline passes after verification, whichever
    happens first. A deadline by itself delays retirement. Leaving both fields
-   blank permits retirement immediately after verification.
+   blank permits retirement immediately after verification. Check the exact
+   deadline and time zone in the running job. A version delivered to an
+   application is still unconfirmed until the application proves it can use it.
+   Have each application register its own delivery label before relying on that
+   label. Use separate subjects for independent reports. Two read keys created
+   under one account still share that account's identity.
 3. Choose **Review rotation plan**. A provider reporting
    `rotation_phase: single_phase` invalidates the current credential immediately.
    A deadline cannot keep it working. Accept this interruption only if the

@@ -92,6 +92,18 @@ function generateEnglishRuntime() {
     prefixLengths += String.fromCharCode(35 + shared);
     return key.slice(shared);
   });
+  // Separating the generated hexadecimal endings keeps unrelated hashes
+  // from breaking up repeated words in the startup download. Reattach each
+  // ending before the next entry uses this key as its prefix.
+  const markers = ["@", "%", "~", "^", "¤"].filter((marker) => suffixes.every((suffix) => !suffix.endsWith(marker)));
+  if (markers.length < 2) throw new Error("runtime catalog needs two unused hash markers");
+  let endings = "";
+  const stems = suffixes.map((suffix) =>
+    suffix.replace(/(?:[0-9a-f]{10}|[0-9a-f]{6})$/, (ending) => {
+      endings += ending;
+      return ending.length === 10 ? markers[0] : markers[1];
+    }),
+  );
   const values = orderedKeys.map((key) => messages.get(key));
   // A single string avoids thousands of quoted array-entry wrappers in the
   // shipped bundle. Pick a separator absent from this exact catalog; fail
@@ -109,12 +121,19 @@ function generateEnglishRuntime() {
     "// prettier-ignore",
     `const prefixLengths = ${JSON.stringify(prefixLengths)};`,
     "// prettier-ignore",
-    `const messageSuffixes = ${packed(suffixes, ["|", "¤", "§", "¶", "⌁", "◊"])};`,
+    `const messageSuffixes = ${packed(stems, ["|", "¤", "§", "¶", "⌁", "◊"])};`,
+    "// prettier-ignore",
+    `const keyEndings = ${JSON.stringify(endings)};`,
+    "let offset = 0;",
     "export const orderedMessageKeys: string[] = [];",
     "for (let index = 0; index < messageSuffixes.length; index++) {",
     "  const shared = prefixLengths.charCodeAt(index) - 35;",
     '  const previous = orderedMessageKeys[orderedMessageKeys.length - 1] ?? "";',
-    "  orderedMessageKeys.push(previous.slice(0, shared) + messageSuffixes[index]);",
+    "  const stem = messageSuffixes[index];",
+    `  const length = stem.endsWith(${JSON.stringify(markers[0])}) ? 10 : stem.endsWith(${JSON.stringify(markers[1])}) ? 6 : 0;`,
+    "  const suffix = length ? stem.slice(0, -1) + keyEndings.slice(offset, offset + length) : stem;",
+    "  offset += length;",
+    "  orderedMessageKeys.push(previous.slice(0, shared) + suffix);",
     "}",
     "",
     "// One value for each ID above. The generator enforces exact ordering.",
