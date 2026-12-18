@@ -19,7 +19,7 @@ function readOwnershipConflicts(): Promise<OwnershipConflictList> {
   return optionalApiCall<OwnershipConflictList>("ownershipConflicts", { items: [], refused: 0, guidance: "" });
 }
 
-export function OwnershipConflictsPanel() {
+export function OwnershipConflictsPanel({ canWrite }: { canWrite: boolean }) {
   // Optional-method guard: a console can outlive the server build that served
   // it, and a panel that assumes a client method takes the whole Owners page
   // down rather than hiding itself.
@@ -31,7 +31,7 @@ export function OwnershipConflictsPanel() {
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const resolve = async (id: string) => {
     const reason = (reasons[id] ?? "").trim();
-    if (!reason) return;
+    if (!canWrite || !reason) return;
     await api.resolveOwnershipConflict(id, reason);
     await conflicts.refetch?.();
   };
@@ -56,7 +56,7 @@ export function OwnershipConflictsPanel() {
               {item.incoming_source}, {item.incoming_ref})
             </span>
             <span className="mt-1 block text-caption text-muted-foreground">{item.why}</span>
-            {item.id ? (
+            {canWrite && item.id ? (
               <span className="mt-2 flex flex-wrap items-center gap-2">
                 <input
                   type="text"

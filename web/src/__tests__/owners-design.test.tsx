@@ -19,6 +19,8 @@ const { apiMock } = vi.hoisted(() => ({
     deleteOwner: vi.fn(),
     attestOwner: vi.fn(),
     importOwnership: vi.fn(),
+    ownershipConflicts: vi.fn(),
+    ownershipExceptions: vi.fn(),
   },
 }));
 
@@ -50,6 +52,7 @@ describe("route 029 decision-first ownership design", () => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "operator-29", tenant_id: "tenant-29" });
+    apiMock.ownershipConflicts.mockResolvedValue({ items: [], refused: 0, guidance: "" });
     apiMock.owners.mockResolvedValue([
       {
         id: "owner-platform",
@@ -330,6 +333,51 @@ describe("route 029 decision-first ownership design", () => {
     await user.click(screen.getByRole("button", { name: "Apply CSV import" }));
     await waitFor(() => expect(apiMock.importOwnership).toHaveBeenCalledWith(csv, expect.any(String)));
     expect(await screen.findByText(/1 applied, 0 unchanged, 1 disagreement/)).toBeInTheDocument();
+  });
+
+  it("keeps ownership evidence readable without offering administrator actions to a viewer", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["owners:read"], subject: "viewer-29", tenant_id: "tenant-29" });
+    apiMock.ownershipConflicts.mockResolvedValue({
+      items: [{ id: "conflict-1", current_value: "Platform", incoming_value: "Data", current_attested: true, why: "Current assignment preserved for review." }],
+      refused: 1,
+      guidance: "",
+    });
+    apiMock.ownershipExceptions.mockResolvedValue([
+      {
+        id: "evidence-29",
+        identity_id: "unowned",
+        active: true,
+        reason: "Emergency review through the next shift",
+        granted_by: "duty",
+        expires_at: "2099-12-16T01:00:00Z",
+      },
+    ]);
+    const user = userEvent.setup();
+    renderOwners();
+    const queue = await screen.findByRole("table", { name: "Ownership action queue" });
+    expect(queue).toHaveTextContent("unowned deployer token");
+    expect(screen.getByRole("region", { name: "Accountability hierarchy" })).toHaveTextContent("Platform team");
+    await user.click(screen.getByText("Owner records, inheritance, and attestations", { exact: true }));
+    expect(await screen.findByRole("table", { name: "Credential owners" })).toHaveTextContent("Platform team");
+    await user.click(screen.getByText("Coverage gaps and temporary exceptions", { exact: true }));
+    expect(await screen.findByRole("button", { name: "Inspect exception history" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Inspect exception history for unowned deployer token" })).toBeVisible();
+    await user.click(screen.getByText("Sources, disagreements, and review history", { exact: true }));
+    expect(await screen.findByText("Current assignment preserved for review.")).toBeVisible();
+    expect(screen.queryByLabelText("Why was this decided? (required)")).not.toBeInTheDocument();
+    expect(within(queue).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(
+      screen.queryAllByRole("button", { name: /^(Add owner|Assign .+|Reassign .+|Edit|Delete|Re-attest|Attest|Grant temporary exception|Revoke exception)$/i }),
+    ).toHaveLength(0);
+    expect(screen.getByText(/you have read-only access to ownership/i)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Inspect exception history for unowned deployer token" }));
+    const history = within(await screen.findByRole("dialog"));
+    expect(await history.findByText("Emergency review through the next shift")).toBeVisible();
+    expect(apiMock.ownershipExceptions).toHaveBeenCalledWith("unowned");
+    expect(history.queryByRole("button", { name: "Revoke exception" })).not.toBeInTheDocument();
+    expect(apiMock.updateOwner).not.toHaveBeenCalled();
+    expect(apiMock.createOwner).not.toHaveBeenCalled();
+    expect(apiMock.deleteOwner).not.toHaveBeenCalled();
   });
 
   it("does not offer the CSV write to a read-only owner viewer", async () => {

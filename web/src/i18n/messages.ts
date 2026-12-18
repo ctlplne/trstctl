@@ -25872,6 +25872,12 @@ export const messages = {
   },
   "owners.cockpit.assignment.reassignSelected": { defaultMessage: "Change owner for {count} selected assets", description: "Bulk ownership handoff action." },
   "owners.cockpit.assignment.reassign": { defaultMessage: "Change owner", description: "One-row ownership reassignment action." },
+  "owners.viewerHistory": { defaultMessage: "Inspect exception history for {name}", description: "Read past ownership exceptions for this identity." },
+  "owners.viewerHelp": {
+    defaultMessage:
+      "You have read-only access to ownership. Review contacts, gaps and exception history here. Ask someone with permission to edit owners to make changes.",
+    description: "What a viewer can inspect in Ownership.",
+  },
   "owners.expiry.heading": { defaultMessage: "Personal expiry alerts", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
   "owners.expiry.noEmail": {
     defaultMessage: "No personal email is saved for {name}.",

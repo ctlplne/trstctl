@@ -393,6 +393,14 @@ neither exists. The configurable cadence scheduler requests re-attestation once
 per stale verification edge and writes the owner/escalation notification intent
 through the outbox in the same tenant transaction.
 
+In **Ownership**, compare certificate IDs before choosing a row. Two
+different certificates can have the same name. A reader with
+`owners:read` can inspect the directory, the gap list, import conflicts and
+exception history. The asset attribution queue also needs `nhi:read`.
+Creating, editing, re-attesting, deleting, assigning and resolving conflicts
+require `owners:write`. The console hides these controls from viewers and
+the API checks each request independently.
+
 For an urgent identity with incomplete ownership, open **Ownership → Coverage gaps
 and temporary exceptions**, select the exact identity, and review any existing
 exception before granting another. The panel reads the attributed reason,
@@ -400,8 +408,8 @@ grantor, expiry and state from the server. An active exception can be revoked
 there with a required reason; the console then reads the server's revoked
 record. To inspect a past exception after the identity leaves the gap queue,
 enter its inventory or incident **Identity ID** in the same panel and choose
-**Inspect exception history**. That lookup is read-only for grants but still
-allows a reasoned revocation if the server reports an active exception. API and
+**Inspect exception history**. This lookup cannot grant a new exception.
+A user with `owners:write` can revoke an active exception with a reason. API and
 CLI equivalents are `GET` and `POST`
 `/api/v1/identities/{id}/ownership-exceptions` and `POST`
 `/api/v1/identities/{id}/ownership-exceptions/{exception_id}/revoke`, or

@@ -170,6 +170,25 @@ describe("ownership operations cockpit", () => {
     });
   });
 
+  it("distinguishes unowned certificates with the same name in the default queue", async () => {
+    const original = await apiMock.ownershipAttribution();
+    const unassigned = { ...original.items[1], owner: undefined, attribution_status: "orphaned", attribution_source: "none", attribution_evidence: [] };
+    apiMock.ownershipAttribution.mockResolvedValue({ ...original, items: [unassigned, { ...unassigned, id: "certificate/next" }] });
+    renderOwners();
+    const queue = within(await screen.findByRole("table", { name: "Ownership action queue" }));
+    expect(queue.getAllByText("CN=api.prod.example")).toHaveLength(2);
+    for (const id of ["certificate/cert-api", "certificate/next"]) {
+      const row = queue.getByText(id).closest("tr");
+      expect(row).toBeTruthy();
+      expect(within(row!).getByRole("checkbox", { name: "Select CN=api.prod.example " + id })).toBeVisible();
+    }
+    const user = userEvent.setup();
+    await user.click(queue.getByRole("checkbox", { name: "Select CN=api.prod.example certificate/next" }));
+    expect(queue.getByRole("checkbox", { name: "Select CN=api.prod.example certificate/cert-api" })).not.toBeChecked();
+    expect(queue.getByRole("checkbox", { name: "Select CN=api.prod.example certificate/next" })).toBeChecked();
+    expect(apiMock.assignOwnership).not.toHaveBeenCalled();
+  });
+
   it("shows hierarchy, accountable routes, readiness, and gap work without opening expert disclosures", async () => {
     const view = renderOwners();
 

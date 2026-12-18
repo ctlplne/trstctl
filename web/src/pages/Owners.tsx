@@ -41,7 +41,7 @@ function readOwnershipAttribution(): Promise<OwnershipAttribution> {
 // an owner nobody has re-confirmed are three different pieces of work, and the
 // middle one is the one people miss — it looks owned until somebody needs a
 // blast radius.
-function UnownedQueuePanel() {
+function UnownedQueuePanel({ canWrite }: { canWrite: boolean }) {
   const { t, formatDate } = useTranslation();
   const queue = useApiQuery(["unowned-identities"], api.unownedIdentities);
   const queryClient = useQueryClient();
@@ -184,12 +184,13 @@ function UnownedQueuePanel() {
                 size="sm"
                 variant="outline"
                 className="mt-2"
+                aria-label={canWrite ? undefined : t("owners.viewerHistory", { name: item.name })}
                 onClick={() => {
-                  setExceptionTarget({ identity_id: item.identity_id, name: item.name, allowGrant: true });
+                  setExceptionTarget({ identity_id: item.identity_id, name: item.name, allowGrant: canWrite });
                   setExceptionError(null);
                 }}
               >
-                {t("owners.readiness.grantTemporary")}
+                {t(canWrite ? "owners.readiness.grantTemporary" : "owners.readiness.lookupHistory")}
               </Button>
             </li>
           ))}
@@ -239,7 +240,7 @@ function UnownedQueuePanel() {
                   </p>
                 )}
                 <p className="font-mono text-xs">{entry.id}</p>
-                {entry.active && revokeTargetID !== entry.id && (
+                {canWrite && entry.active && revokeTargetID !== entry.id && (
                   <Button
                     type="button"
                     variant="outline"
@@ -253,7 +254,7 @@ function UnownedQueuePanel() {
                     {t("owners.readiness.revokeException")}
                   </Button>
                 )}
-                {entry.active && revokeTargetID === entry.id && (
+                {canWrite && entry.active && revokeTargetID === entry.id && (
                   <form
                     className="grid gap-2"
                     onSubmit={(event) => {
@@ -285,7 +286,7 @@ function UnownedQueuePanel() {
             {exceptionHistory.data?.length === 0 && !exceptionTarget.allowGrant && (
               <p className="text-sm text-muted-foreground">{t("owners.readiness.noHistory")}</p>
             )}
-            {exceptionTarget.allowGrant && exceptionHistory.data && activeExceptions.length === 0 && (
+            {canWrite && exceptionTarget.allowGrant && exceptionHistory.data && activeExceptions.length === 0 && (
               <form
                 className="grid gap-4"
                 onSubmit={(event) => {
@@ -337,6 +338,13 @@ function UnownedQueuePanel() {
 }
 
 export function Owners() {
+  const { user } = useAuth();
+  const canWrite = hasPermission(user, "owners:write");
+  // Drop pending forms and selections when the signed-in operator or access changes.
+  return <OwnerWorkspace key={JSON.stringify([user?.tenant_id, user?.subject, canWrite])} canWrite={canWrite} />;
+}
+
+function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
   const { user } = useAuth();
   const { t, formatDate } = useTranslation();
   const [searchParams] = useSearchParams();
@@ -513,12 +521,15 @@ export function Owners() {
         description={t("owners.design.answer")}
         technicalDetails={t("owners.design.technicalDetails")}
         actions={
-          <Button type="button" onClick={() => openCreate()}>
-            {t("owners.readiness.add")}
-          </Button>
+          canWrite && (
+            <Button type="button" onClick={() => openCreate()}>
+              {t("owners.readiness.add")}
+            </Button>
+          )
         }
       />
 
+      {!canWrite && <p className="text-sm text-muted-foreground">{t("owners.viewerHelp")}</p>}
       {selectedOwner && !loading && !error && (
         <section aria-label={t("owners.expiry.focus", { name: selectedOwner.name })} className="grid gap-3 rounded-panel border border-border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -526,7 +537,7 @@ export function Owners() {
               <h2 className="font-semibold">{t("owners.expiry.focus", { name: selectedOwner.name })}</h2>
               <p className="break-all text-sm">{selectedOwner.email || t("owners.expiry.missing")}</p>
             </div>
-            {hasPermission(user, "owners:write") && (
+            {canWrite && (
               <Button type="button" variant="outline" size="sm" onClick={() => openEdit(selectedOwner)}>
                 {t("owners.expiry.edit")}
               </Button>
@@ -546,6 +557,7 @@ export function Owners() {
           owners={owners}
           attribution={attribution.data ?? emptyOwnershipAttribution()}
           readiness={readiness.data ?? undefined}
+          canWrite={canWrite}
           onCreateOwner={openCreate}
           onEditOwner={openEdit}
           onAttestOwner={(owner) => void attestOwner(owner)}
@@ -600,7 +612,7 @@ export function Owners() {
               <DataGrid
                 ariaLabel="Credential owners"
                 rows={filteredOwners}
-                columns={columns}
+                columns={canWrite ? columns : columns.filter((column) => column.id !== "actions")}
                 getRowId={(owner) => owner.id}
                 state={filteredOwners.length === 0 ? "empty" : "ready"}
                 stateTitle={rows.length === 0 ? t("owners.design.noOwners") : t("owners.design.noOwnerMatches")}
@@ -615,7 +627,7 @@ export function Owners() {
         <div className="grid gap-4">
           <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.design.gapsHelp")}</p>
           <OrphanGovernance owners={owners} />
-          <UnownedQueuePanel />
+          <UnownedQueuePanel canWrite={canWrite} />
         </div>
       </OwnerDetails>
 
@@ -628,7 +640,7 @@ export function Owners() {
           <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.design.evidenceRule")}</p>
           <CMDBSyncPanel />
           <OwnershipCSVImport />
-          <OwnershipConflictsPanel />
+          <OwnershipConflictsPanel canWrite={canWrite} />
           {attribution.loading && <LoadingState>{t("owners.attribution.loading")}</LoadingState>}
           {attribution.error && <ErrorState title={t("owners.attribution.error")}>{attribution.error}</ErrorState>}
           {attribution.data && (
@@ -650,10 +662,10 @@ export function Owners() {
         </div>
       </OwnerDetails>
 
-      {editor && <OwnerEditor {...editor} close={() => setEditor(null)} review={reviewSavedOwner} />}
+      {canWrite && editor && <OwnerEditor {...editor} close={() => setEditor(null)} review={reviewSavedOwner} />}
 
       <Dialog
-        open={deleteTarget !== null}
+        open={canWrite && deleteTarget !== null}
         onClose={() => {
           if (!deleteBusy) setDeleteTarget(null);
         }}

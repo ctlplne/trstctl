@@ -1,0 +1,1 @@
+import{g as s,n as r}from"./schemas-a9M3XlHB.js";function t(t){return s(r,t)}export{t};

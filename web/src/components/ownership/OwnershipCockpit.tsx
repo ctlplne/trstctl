@@ -10,6 +10,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 
 interface OwnershipCockpitProps {
+  canWrite: boolean;
   requestedCertificate?: string;
   owners: Owner[];
   attribution: OwnershipAttribution;
@@ -220,20 +221,22 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                             </dd>
                           </div>
                         </dl>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <Button type="button" size="sm" variant="outline" onClick={() => props.onEditOwner(owner)}>
-                            {t("parity.edit_530164")}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={!owner.ownership_complete || props.attestingID === owner.id}
-                            onClick={() => props.onAttestOwner(owner)}
-                          >
-                            {owner.ownership_attested ? t("owners.readiness.reattest") : t("owners.readiness.attest")}
-                          </Button>
-                        </div>
+                        {props.canWrite && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Button type="button" size="sm" variant="outline" onClick={() => props.onEditOwner(owner)}>
+                              {t("parity.edit_530164")}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!owner.ownership_complete || props.attestingID === owner.id}
+                              onClick={() => props.onAttestOwner(owner)}
+                            >
+                              {owner.ownership_attested ? t("owners.readiness.reattest") : t("owners.readiness.attest")}
+                            </Button>
+                          </div>
+                        )}
                       </article>
                     );
                   })}
@@ -305,15 +308,17 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                 ))}
               </Select>
             </label>
-            <Button className="sm:col-span-2" type="button" disabled={selectedItems.length === 0} onClick={() => openAssignment(selectedItems)}>
-              {selectedIncludesReassignment
-                ? selectedItems.length === 1
-                  ? t("owners.cockpit.assignment.reassignSelected.one")
-                  : t("owners.cockpit.assignment.reassignSelected", { count: String(selectedItems.length) })
-                : selectedItems.length === 1
-                  ? t("owners.cockpit.assignment.selected.one")
-                  : t("owners.cockpit.assignment.selected", { count: String(selectedItems.length) })}
-            </Button>
+            {props.canWrite && (
+              <Button className="sm:col-span-2" type="button" disabled={selectedItems.length === 0} onClick={() => openAssignment(selectedItems)}>
+                {selectedIncludesReassignment
+                  ? selectedItems.length === 1
+                    ? t("owners.cockpit.assignment.reassignSelected.one")
+                    : t("owners.cockpit.assignment.reassignSelected", { count: String(selectedItems.length) })
+                  : selectedItems.length === 1
+                    ? t("owners.cockpit.assignment.selected.one")
+                    : t("owners.cockpit.assignment.selected", { count: String(selectedItems.length) })}
+              </Button>
+            )}
           </div>
         </div>
         {queueItems.length === 0 ? (
@@ -330,11 +335,11 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
               <table className="w-full min-w-200 text-left text-sm" aria-label={t("owners.cockpit.queue.ariaLabel")}>
                 <thead className="border-y border-border bg-muted/50 text-caption text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-2 font-medium">{t("owners.cockpit.queue.select")}</th>
+                    {props.canWrite && <th className="px-4 py-2 font-medium">{t("owners.cockpit.queue.select")}</th>}
                     <th className="px-3 py-2 font-medium">{t("owners.attribution.nhi")}</th>
                     <th className="px-3 py-2 font-medium">{t("owners.attribution.kind")}</th>
                     <th className="px-3 py-2 font-medium">{t("owners.cockpit.queue.reason")}</th>
-                    <th className="px-4 py-2 font-medium">{t("owners.cockpit.queue.action")}</th>
+                    {props.canWrite && <th className="px-4 py-2 font-medium">{t("owners.cockpit.queue.action")}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -344,33 +349,41 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                     const reason = item.owner ? t("owners.cockpit.reason.currentOwner", { owner: item.owner.name }) : t(readinessLabelKey(readiness?.reason));
                     return (
                       <tr key={item.id}>
-                        <td className="px-4 py-3">
-                          <input
-                            type="checkbox"
-                            className="size-4 accent-brand-accent"
-                            aria-label={t("owners.cockpit.queue.selectAsset", { name: item.display_name })}
-                            checked={selected.has(item.id)}
-                            onChange={(event) => {
-                              setSelected((current) => {
-                                const next = new Set(current);
-                                if (event.target.checked) next.add(item.id);
-                                else next.delete(item.id);
-                                return next;
-                              });
-                            }}
-                          />
-                        </td>
+                        {props.canWrite && (
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              className="size-4 accent-brand-accent"
+                              aria-label={t("owners.cockpit.queue.selectAsset", {
+                                name: item.id.startsWith("certificate/") ? item.display_name + " " + item.id : item.display_name,
+                              })}
+                              checked={selected.has(item.id)}
+                              onChange={(event) => {
+                                setSelected((current) => {
+                                  const next = new Set(current);
+                                  if (event.target.checked) next.add(item.id);
+                                  else next.delete(item.id);
+                                  return next;
+                                });
+                              }}
+                            />
+                          </td>
+                        )}
                         <th scope="row" className="px-3 py-3 font-medium">
                           {item.display_name}
-                          {peopleOnly && <span className="block text-caption font-normal text-muted-foreground wrap-break-word">{item.id}</span>}
+                          {(peopleOnly || item.id.startsWith("certificate/")) && (
+                            <span className="block text-caption font-normal text-muted-foreground wrap-break-word">{item.id}</span>
+                          )}
                         </th>
                         <td className="px-3 py-3">{item.kind}</td>
                         <td className="px-3 py-3 text-risk-critical">{reason}</td>
-                        <td className="px-4 py-3">
-                          <Button type="button" size="sm" variant="outline" onClick={() => openAssignment([item])}>
-                            {item.owner ? t("owners.cockpit.assignment.reassign") : t("owners.design.assign")}
-                          </Button>
-                        </td>
+                        {props.canWrite && (
+                          <td className="px-4 py-3">
+                            <Button type="button" size="sm" variant="outline" onClick={() => openAssignment([item])}>
+                              {item.owner ? t("owners.cockpit.assignment.reassign") : t("owners.design.assign")}
+                            </Button>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -406,7 +419,7 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
         )}
       </section>
 
-      {assignmentOpen && (
+      {props.canWrite && assignmentOpen && (
         <OwnershipAssignmentDialog
           inventoryIDs={selectedItems.map((item) => item.id)}
           includesCertificate={selectedItems.some((item) => item.kind === "certificate")}
