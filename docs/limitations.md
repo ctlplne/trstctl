@@ -595,6 +595,14 @@ never live in the API process. What you can do end to end against the running bi
   scheduler that is not started, and `TestNoAgentClaimableKindIsEverDeadLettered`
   walks the claimable allowlist and fails on any kind the dispatcher would refuse.
   Both mutation-verified; the second names all five kinds when the fix is removed.
+  The control plane also used to pick up pending agent-only jobs every second.
+  Each pass wrote a deferral and warned about a delivery failure even though
+  no probe had run. These jobs now wait in the agent queue. An expired
+  controller lease from an older build returns to that queue. Check the pending
+  count, oldest age, enabled job kind and enrolled roles when work waits there.
+  A signed probe can still report a genuine connection failure. Deployment,
+  rollback, connector tests, access right-sizing and discovery retain their
+  target-specific routing because they can also run on the control plane.
   Offline renewal resilience (A5, PARTIAL): a host agent now schedules its next
   rotation from the credential's REMAINING LIFE on its own clock, not from
   `--rotate-every` alone. The old timer was the configured interval and nothing

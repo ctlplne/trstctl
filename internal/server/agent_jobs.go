@@ -157,6 +157,24 @@ var agentJobKindAllowlist = map[string]bool{
 	relay.KindAccessGatewayWebSession: true,
 }
 
+// Agent-only jobs stay in the operator's queue until a qualified agent
+// claims them. The five shared kinds have control-plane executors too.
+// Their handlers check the target, role and any permitted cloud fallback.
+// Enabling an agent changes its claim rights, never who can execute a kind.
+func agentOnlyDestinations() []string {
+	kinds := make([]string, 0, len(agentJobKindAllowlist))
+	for kind := range agentJobKindAllowlist {
+		switch kind {
+		case "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindConnectorRightSize, relay.KindDiscoveryRun:
+			continue
+		default:
+			kinds = append(kinds, kind)
+		}
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
 // agentJobKindUpgrade is the self-upgrade kind (epic A5).
 const agentJobKindUpgrade = "agent.upgrade"
 

@@ -1830,6 +1830,7 @@ func (s *Server) configureMutationSpine(
 	)
 	s.outbox = orchestrator.NewOutbox(d.Store,
 		orchestrator.WithExcludedDestinations(store.EventKeyPreparationDestination, store.EventKeyDestructionDestination),
+		orchestrator.WithAgentOnlyDestinations(agentOnlyDestinations()...),
 		// Each listed destination runs wholly inside the handler call, so a
 		// returned error proves it stopped. See callBoundedOutboxDestinations
 		// for the one-line reason per destination.

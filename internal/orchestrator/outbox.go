@@ -388,6 +388,7 @@ type Outbox struct {
 	activeDeliveries          atomic.Int64
 	finishedDeliveries        atomic.Uint64
 	excludedDestinations      []string
+	agentOnlyDestinations     []string
 	callBoundedDestinations   map[string]bool
 	tenantServiceCheck        tenancy.ServiceCheck
 	store                     *store.Store
@@ -417,6 +418,13 @@ type Option func(*Outbox)
 // It does not prevent another independently admitted box from owning that work.
 func WithExcludedDestinations(destinations ...string) Option {
 	return func(o *Outbox) { o.excludedDestinations = append([]string(nil), destinations...) }
+}
+
+// WithAgentOnlyDestinations leaves these pending jobs for agent claims.
+// Keep lease recovery active so a crash during an upgrade cannot strand a
+// job claimed by an earlier control-plane worker in the processing state.
+func WithAgentOnlyDestinations(destinations ...string) Option {
+	return func(o *Outbox) { o.agentOnlyDestinations = append([]string(nil), destinations...) }
 }
 
 // IsCallBounded reports whether destination was declared call-bounded on this
@@ -1081,6 +1089,10 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		        -- the exact stamped-but-unenforced defect E1 documented for
 		        -- required_agent_role.
 		        AND o.required_agent_id IS NULL
+		        -- Leave agent-only work pending even when a caller names its
+		        -- destination explicitly. Agent authorization and retry timing
+		        -- are enforced separately by ClaimAgentJobs.
+		        AND o.destination <> ALL(COALESCE($15::text[], '{}'))
 		        AND o.tenant_id::text <> ALL($7::text[])
 		        AND (o.tenant_id::text || chr(31) || COALESCE(NULLIF(o.effect_lane, ''), o.destination)) <> ALL($8::text[])
 		        AND (o.tenant_id::text || chr(31) || COALESCE(NULLIF(o.effect_lane, ''), o.destination)) <> ALL($9::text[])
@@ -1228,7 +1240,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.VaultSigningClasses()).
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.VaultSigningClasses(), o.agentOnlyDestinations).
 		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)

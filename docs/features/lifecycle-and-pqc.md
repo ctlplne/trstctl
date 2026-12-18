@@ -104,9 +104,11 @@ three signals, tenant-isolated at the database layer:
   returned a failed receipt, the plan keeps the identity visible with
   `renewal_source: unverified_delivery`, `due: false`, and a repair instruction.
   The scheduler will not use that issued certificate as a served predecessor.
-  Repair the destination, explicitly retry renewal, and independently verify the
-  served leaf before relying on automatic renewal. A historical `deployed`
-  identity state alone is not delivery evidence.
+  Repair the destination or its verifier. In identity details, check the target
+  and fingerprint. If **Retry delivery** is available, use it to deploy the
+  certificate already issued. Otherwise inspect the failed receipt in connector
+  health before deciding how to recover. A queued retry leaves the warning open.
+  Independently verify the certificate served before relying on automatic renewal.
 - **Revoke with propagation.** `Revoke(certID, reason)` is idempotent, updates the
   inventory, enqueues a `revocation.publish` to the [outbox](../glossary.md) in the same
   transaction so a crash can't drop it, and emits `certificate.revoked`.

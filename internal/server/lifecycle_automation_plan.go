@@ -99,8 +99,8 @@ func (s *Server) LifecycleAutomationPlan(ctx context.Context, tenantID string, a
 		if row.DeliveryUnverified {
 			due = false
 			source = "unverified_delivery"
-			explanation = "The latest delivery or endpoint verification failed; this run has not confirmed the served certificate."
-			blockers = append(blockers, "Repair the destination or its verifier, retry the renewal explicitly, and confirm the served certificate before unattended renewal resumes.")
+			explanation = "Delivery or verification failed. The certificate the endpoint serves is still unconfirmed."
+			blockers = append(blockers, "Repair the destination or its verifier. In identity details, check the target and fingerprint. Use Retry delivery when available to reuse the issued certificate. Otherwise review the failed delivery in connector health. Confirm the certificate served before resuming automatic renewal.")
 		}
 		if row.IdentityStatus == "renewing" || row.PendingRenewal {
 			due = false
