@@ -370,6 +370,13 @@ describe("route 029 decision-first ownership design", () => {
       screen.queryAllByRole("button", { name: /^(Add owner|Assign .+|Reassign .+|Edit|Delete|Re-attest|Attest|Grant temporary exception|Revoke exception)$/i }),
     ).toHaveLength(0);
     expect(screen.getByText(/you have read-only access to ownership/i)).toBeVisible();
+    expect(screen.getByText(/compare the record IDs/i)).toBeVisible();
+    expect(screen.getByText(/check who owns each service/i)).toBeVisible();
+    expect(screen.getByText(/review who granted each exception/i)).toBeVisible();
+    expect(screen.queryByText(/Assign gaps or show all assets|Re-attest a record when|Fix the owner record first/i)).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Assets shown" }), "certificate-people");
+    expect(screen.getByText(/compare the record IDs/i)).toBeVisible();
+    expect(screen.queryByText(/Choose a person responsible for these records/i)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Inspect exception history for unowned deployer token" }));
     const history = within(await screen.findByRole("dialog"));
     expect(await history.findByText("Emergency review through the next shift")).toBeVisible();
@@ -378,6 +385,17 @@ describe("route 029 decision-first ownership design", () => {
     expect(apiMock.updateOwner).not.toHaveBeenCalled();
     expect(apiMock.createOwner).not.toHaveBeenCalled();
     expect(apiMock.deleteOwner).not.toHaveBeenCalled();
+  });
+
+  it("shows a reader how to get help when there are no owner records", async () => {
+    const user = userEvent.setup();
+    apiMock.me.mockResolvedValue({ permissions: ["owners:read", "nhi:read"], subject: "viewer-29", tenant_id: "tenant-29" });
+    apiMock.owners.mockResolvedValue([]);
+    renderOwners();
+    await user.click(await screen.findByText("Owner records, inheritance, and attestations", { exact: true }));
+    expect(await screen.findByText("Ask someone with permission to edit owners to add the first contact.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add owner" })).not.toBeInTheDocument();
+    expect(apiMock.createOwner).not.toHaveBeenCalled();
   });
 
   it("does not offer the CSV write to a read-only owner viewer", async () => {

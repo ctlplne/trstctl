@@ -121,6 +121,7 @@ const policyQueryKey = ["alert-center", "routing-policies"] as const;
 export function Notifications() {
   const canWrite = useCan("notifications:write");
   const canReadOwners = useCan("owners:read");
+  const canReadOwnershipInventory = useCan("nhi:read");
   const canReadFindings = useCan("discovery:read");
   const canAudit = useCan("audit:read");
   const canAssignOwners = useCan("owners:write");
@@ -891,12 +892,12 @@ export function Notifications() {
                 {t("notifications.context.reviewFinding")}
               </Link>
             ) : null}
-            {canReadOwners && canAssignOwners && detail.kind === "certificate.expiry" && detail.certificate_id ? (
+            {canReadOwners && (canAssignOwners || canReadOwnershipInventory) && detail.kind === "certificate.expiry" && detail.certificate_id ? (
               <Link
                 className="text-sm font-medium text-primary underline underline-offset-4"
                 to={`/owners?certificate=${encodeURIComponent(detail.certificate_id)}`}
               >
-                {t("notifications.context.reviewOwner")}
+                {t(canAssignOwners ? "notifications.context.reviewOwner" : "notifications.context.readOwner")}
               </Link>
             ) : null}
             {detail.identity_id ? (
@@ -1007,8 +1008,10 @@ export function Notifications() {
             ) : verifiedDetail ? (
               <DeliveryReceipts deliveries={verifiedDetail.deliveries} />
             ) : null}
-            <section aria-label={t("parity.ownership_3e90e4")}>
-              <h3 className="text-sm font-semibold">{t("parity.ownership_3e90e4")}</h3>
+            <section aria-labelledby="notification-ownership-title">
+              <h3 id="notification-ownership-title" className="text-sm font-semibold">
+                {t(detail.kind === "certificate.expiry" ? "notifications.expiry.previousOwner" : "parity.ownership_3e90e4")}
+              </h3>
               <dl className="mt-2 grid gap-2 text-sm">
                 <NotificationDetailRow term="Owner">{detail.owner_name || "-"}</NotificationDetailRow>
                 <NotificationDetailRow term="Owner email">{detail.owner_email || "-"}</NotificationDetailRow>

@@ -571,7 +571,7 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
         onToggle={(value) => setOpen((current) => ({ ...current, directory: value }))}
       >
         <div className="grid gap-4">
-          <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.design.directoryHelp")}</p>
+          <p className="max-w-3xl text-sm text-muted-foreground">{t(canWrite ? "owners.design.directoryHelp" : "owners.viewerDirectory")}</p>
           {loading && <LoadingState>{translateNow("source.loading.owners.8fcc1cacd9")}</LoadingState>}
           {error && <ErrorState title={translateNow("source.could.not.load.owners.f32406fb21")}>{error}</ErrorState>}
           {rows && (
@@ -616,7 +616,7 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
                 getRowId={(owner) => owner.id}
                 state={filteredOwners.length === 0 ? "empty" : "ready"}
                 stateTitle={rows.length === 0 ? t("owners.design.noOwners") : t("owners.design.noOwnerMatches")}
-                stateMessage={rows.length === 0 ? t("owners.design.noOwnersHelp") : t("owners.design.noOwnerMatchesHelp")}
+                stateMessage={rows.length === 0 ? t(canWrite ? "owners.design.noOwnersHelp" : "owners.viewerEmpty") : t("owners.design.noOwnerMatchesHelp")}
               />
             </>
           )}
@@ -625,7 +625,7 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
 
       <OwnerDetails title={t("owners.design.disclosure.gaps")} open={open.gaps} onToggle={(value) => setOpen((current) => ({ ...current, gaps: value }))}>
         <div className="grid gap-4">
-          <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.design.gapsHelp")}</p>
+          <p className="max-w-3xl text-sm text-muted-foreground">{t(canWrite ? "owners.design.gapsHelp" : "owners.viewerGaps")}</p>
           <OrphanGovernance owners={owners} />
           <UnownedQueuePanel canWrite={canWrite} />
         </div>

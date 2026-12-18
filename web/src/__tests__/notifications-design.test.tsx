@@ -583,6 +583,58 @@ describe("Global Alert Center", () => {
     }
   });
 
+  it("keeps the previous expiry owner in history and lets a reader check the live assignment", async () => {
+    const alert = {
+      id: "10920",
+      tenant_id: "t1",
+      destination: "notification.expiry",
+      kind: "certificate.expiry",
+      certificate_id: "missed-first-interval",
+      owner_id: "old-owner-id",
+      owner_name: "Original contact",
+      subject: "original.example.test",
+      detail: "Nobody accepted the expiry warning.",
+      status: "sent",
+      severity: "warning",
+      attempts: 1,
+      created_at: "2026-09-15T01:11:31Z",
+    };
+    apiMock.notifications.mockResolvedValue({ items: [alert] });
+    apiMock.notification.mockResolvedValue({ ...alert, deliveries: [] });
+    const user = userEvent.setup();
+    for (const permissions of [
+      ["notifications:read", "nhi:read"],
+      ["notifications:read", "owners:read"],
+      ["notifications:read", "owners:read", "nhi:read"],
+    ]) {
+      const view = render(
+        <AppQueryProvider>
+          <MemoryRouter>
+            <ToastProvider>
+              <RbacProvider permissions={permissions}>
+                <Notifications />
+              </RbacProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        </AppQueryProvider>,
+      );
+      await user.click(await screen.findByRole("button", { name: "Review details" }));
+      const evidence = within(await screen.findByRole("dialog", { name: "Notification 10920" }));
+      await evidence.findByText("old-owner-id");
+      expect(evidence.getByText(/ownership when this alert was created/i)).toBeVisible();
+      expect(evidence.getByRole("region", { name: "Ownership when this alert was created" })).toHaveTextContent("old-owner-id");
+      expect(evidence.getByText("Original contact")).toBeVisible();
+      expect(evidence.queryByRole("link", { name: "Review or assign a certificate owner" })).not.toBeInTheDocument();
+      const link = evidence.queryByRole("link", { name: "Check current certificate owner" });
+      if (permissions.includes("owners:read") && permissions.includes("nhi:read")) {
+        expect(link).toHaveAttribute("href", "/owners?certificate=missed-first-interval");
+      } else {
+        expect(link).not.toBeInTheDocument();
+      }
+      view.unmount();
+    }
+  });
+
   it("links the team warning to only that certificate when the operator can assign an owner", async () => {
     const alert = {
       id: "10618",

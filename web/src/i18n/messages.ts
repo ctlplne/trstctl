@@ -25873,6 +25873,22 @@ export const messages = {
   "owners.cockpit.assignment.reassignSelected": { defaultMessage: "Change owner for {count} selected assets", description: "Bulk ownership handoff action." },
   "owners.cockpit.assignment.reassign": { defaultMessage: "Change owner", description: "One-row ownership reassignment action." },
   "owners.viewerHistory": { defaultMessage: "Inspect exception history for {name}", description: "Read past ownership exceptions for this identity." },
+  "owners.viewerQueue": {
+    defaultMessage: "Compare the record IDs when names match. If a record needs a change, give its ID to someone who can edit owners.",
+    description: "Find the correct asset when assignments are read-only.",
+  },
+  "owners.viewerDirectory": {
+    defaultMessage: "Check who owns each service and when their ownership needs review.",
+    description: "Directory guidance for ownership readers.",
+  },
+  "owners.viewerGaps": {
+    defaultMessage: "Review who granted each exception, why it was needed and when it expires.",
+    description: "Exception history guidance for ownership readers.",
+  },
+  "owners.viewerEmpty": {
+    defaultMessage: "Ask someone with permission to edit owners to add the first contact.",
+    description: "Empty owner directory guidance when a viewer cannot add a contact.",
+  },
   "owners.viewerHelp": {
     defaultMessage:
       "You have read-only access to ownership. Review contacts, gaps and exception history here. Ask someone with permission to edit owners to make changes.",
@@ -27217,6 +27233,14 @@ export const messages = {
   "notifications.expiry.message": {
     defaultMessage: "Personal email text · “{text}”",
     description: "Quote the recipient's message so a console viewer is not mistaken for its owner.",
+  },
+  "notifications.context.readOwner": {
+    defaultMessage: "Check current certificate owner",
+    description: "Open this certificate in the ownership inventory with read access.",
+  },
+  "notifications.expiry.previousOwner": {
+    defaultMessage: "Ownership when this alert was created",
+    description: "Delivery history preserves the old attribution after a transfer.",
   },
   "notifications.expiry.ownerAtScan": {
     defaultMessage: "Owner at scan time",

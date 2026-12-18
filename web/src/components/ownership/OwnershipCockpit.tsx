@@ -253,7 +253,9 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
             <h3 id="ownership-action-heading" className="text-title font-semibold">
               {t("owners.cockpit.queue.title")}
             </h3>
-            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{peopleOnly ? t("owners.cockpit.queue.peopleHelp") : t("owners.cockpit.queue.body")}</p>
+            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+              {!props.canWrite ? t("owners.viewerQueue") : peopleOnly ? t("owners.cockpit.queue.peopleHelp") : t("owners.cockpit.queue.body")}
+            </p>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="grid gap-1 text-caption font-medium sm:col-span-2" htmlFor="ownership-queue-search">

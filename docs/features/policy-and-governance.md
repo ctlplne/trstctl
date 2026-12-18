@@ -558,6 +558,15 @@ read and write access can receive their own pending request. A missed deadline,
 ownership transfer or recorded decision removes the old request from that
 position. It remains in the delivery history.
 
+In **Alerts and delivery**, an expiry warning shows the ownership recorded
+when the warning was created. After a handoff, check who is responsible
+today before contacting anyone. With `owners:read` and `nhi:read`, a reader
+can open **Check current certificate owner** from the warning. Match the
+certificate ID even if the same hostname appears on several records. If
+the record is missing or unassigned, give its ID to an operator who can
+check inventory and assign the owner. This lookup leaves the original
+delivery receipt and the assignment unchanged.
+
 If the team warning says **No eligible personal contact**, open its details
 and select **Review or assign a certificate owner**. This link requires
 `owners:read` and `owners:write`. It opens **Ownership** with the exact

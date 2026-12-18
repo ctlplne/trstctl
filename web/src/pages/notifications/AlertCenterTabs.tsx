@@ -124,7 +124,11 @@ export function NeedsAttention({
                   value={notification.not_after ? formatDateTime(notification.not_after) : t("notifications.center.noDeadline")}
                 />
                 <Fact
-                  label={notification.destination === "notification.expiry_owner" ? t("notifications.expiry.ownerAtScan") : t("notifications.center.owner")}
+                  label={
+                    notification.kind === "certificate.expiry" || notification.destination === "notification.expiry_owner"
+                      ? t("notifications.expiry.ownerAtScan")
+                      : t("notifications.center.owner")
+                  }
                   value={notification.owner_name || notification.owner_email || notification.owner_id || t("notifications.center.ownerMissing")}
                 />
                 <Fact
