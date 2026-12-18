@@ -7381,6 +7381,67 @@ export const messages = {
     defaultMessage: "Could not check this rotation. Check your access and refresh.",
     description: "Provider rotation job history and application verification.",
   },
+  "secrets.proof.compare": {
+    defaultMessage: "Compare application confirmations",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.refresh": {
+    defaultMessage: "Refresh comparison",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.title": {
+    defaultMessage: "Application confirmation history",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.scope": {
+    defaultMessage:
+      "Compare the first matching reports shown for version {version} with the rotation completion record. Event order reflects when trstctl recorded each report. The application may have switched earlier.",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.incomplete": {
+    defaultMessage: "Some records are unavailable or the search reached its limit. Check the retained audit history for earlier reports.",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.boundary": {
+    defaultMessage: "This secret was deleted or recreated. The comparison stops at that change.",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.missing": {
+    defaultMessage: "No matching confirmation shown",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.before": {
+    defaultMessage: "Confirmation recorded before completion",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.after": {
+    defaultMessage: "Confirmation recorded after completion",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.written": {
+    defaultMessage: "Application reported a write",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.published": {
+    defaultMessage: "Version published",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.completed": {
+    defaultMessage: "Rotation completed",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.event": {
+    defaultMessage: "Event {sequence}",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.loading": {
+    defaultMessage: "Checking rotation and application records…",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
+  "secrets.proof.unavailable": {
+    defaultMessage: "Could not match the audit records for this rotation. Check audit access and retention, then refresh.",
+    description: "Compare secret delivery reports with a completed rotation in the audit timeline.",
+  },
   "secrets.rotationHistory.updated": { defaultMessage: "Last state change {when}", description: "Provider rotation job history and application verification." },
   "secrets.rotationHistory.unknown": {
     defaultMessage: "Unknown job state. Check the command before retrying.",
@@ -22846,6 +22907,47 @@ export const messages = {
   "audit.design.result.allowed": {
     defaultMessage: "Allowed",
     description: "Plain-language allowed audit event outcome.",
+  },
+  "audit.rotation.confirmation": { defaultMessage: "Application reported verification", description: "An application verification report in change history." },
+  "audit.rotation.queued": {
+    defaultMessage: "Rotation requested",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.prepared": {
+    defaultMessage: "Provider change prepared",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.staged": {
+    defaultMessage: "Replacement staged",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.cutover": {
+    defaultMessage: "Replacement published",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.verified": {
+    defaultMessage: "Credential verification step finished",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.completed": {
+    defaultMessage: "Rotation completed. Check application confirmations separately.",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.failed": {
+    defaultMessage: "Rotation failed",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.rolled_back": {
+    defaultMessage: "Rotation rolled back",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.rollback_failed": {
+    defaultMessage: "Rollback failed",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
+  },
+  "audit.rotation.retire_pending": {
+    defaultMessage: "Retirement still pending",
+    description: "Phase recorded by the rotation worker. Application delivery has separate evidence.",
   },
   "audit.design.result.recorded": {
     defaultMessage: "Recorded; no success result in this event",

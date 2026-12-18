@@ -1226,6 +1226,21 @@ In **Secrets**, open **Rotate, schedule, or delete**. For a static provider:
    separately, compare each application's reported version and its
    `secret.delivery.reported` record with the new version and a live login.
    A job search alone cannot prove which applications switched.
+7. For a completed provider rotation with named applications, choose
+   **Compare application confirmations**. This requires audit read access.
+   The job shows the latest status, which may include later versions. The
+   comparison uses the exact version that this job published. Follow an event
+   number to inspect its timestamp and audit record. A write means the agent
+   put the file in place. Only a verification report records application
+   confirmation. A report received after completion can reflect a delayed
+   reply or a late reload. Check the running application to distinguish them.
+
+The comparison reads the earliest 100 matching records in each of two searches
+from the request time. It matches publication and completion to the job and
+delivery to the exact secret name, application and version. Audit sequence
+determines the order, even for identical timestamps. It stops at deletion or
+recreation of that name. A partial window or missing record cannot establish
+that the application failed. Check the retained history and any archive.
 
 If PostgreSQL refuses permission to end a session, the replacement may
 already work while a previous connection can still read or write. The job

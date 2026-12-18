@@ -214,8 +214,8 @@ function AuditWorkspace() {
         header: "Type",
         sortable: true,
         cell: (event) => {
-          if (event.type !== "notification.expiry.response") return event.type;
-          const label = expiryDecisionLabel(event, auditPresentation(event, readableEvents));
+          const fields = auditPresentation(event, readableEvents);
+          const label = expiryDecisionLabel(event, fields) ?? rotationPhaseLabel(event, fields);
           return label ? (
             <>
               <span>{event.type}</span>
@@ -633,11 +633,51 @@ function expiryDecisionLabel(event: AuditEvent, fields: AuditPresentation): Mess
   }
 }
 
+function rotationPhaseLabel(event: AuditEvent, fields: AuditPresentation): MessageKey | undefined {
+  if (fields.detailsOmitted || fields.state === "erased" || fields.state === "unavailable") return;
+  if (event.type === "secret.delivery.reported") {
+    const report = fields.data;
+    if (!report?.consumer || !Array.isArray(report.items) || !report.items.length) return;
+    if (report.state === "injected") return "secrets.proof.written";
+    if (report.state === "verified") return "audit.rotation.confirmation";
+    return;
+  }
+  if (event.type === "secret.rotated" && Number.isSafeInteger(fields.data?.result_version) && Number(fields.data?.result_version) > 0)
+    return "secrets.proof.published";
+  if (event.type === "secret.static_rotation.queued") return "audit.rotation.queued";
+  if (event.type !== "secret.static_rotation.advanced") return;
+  // The signed phase describes this step. Even a completed rotation can have
+  // applications still running with the old credential after their deadline.
+  switch (fields.data?.phase) {
+    case "prepared":
+      return "audit.rotation.prepared";
+    case "staged":
+      return "audit.rotation.staged";
+    case "cutover":
+      return "audit.rotation.cutover";
+    case "verified":
+      return "audit.rotation.verified";
+    case "completed":
+      return "audit.rotation.completed";
+    case "failed":
+      return "audit.rotation.failed";
+    case "rolled_back":
+      return "audit.rotation.rolled_back";
+    case "rollback_failed":
+      return "audit.rotation.rollback_failed";
+    case "retire_pending":
+      return "audit.rotation.retire_pending";
+  }
+}
+
 function eventResultKey(event: AuditEvent, fields?: AuditPresentation): MessageKey {
   const presentation = fields ?? auditPresentation(event, []);
   if (presentation.state === "erased") return "audit.protection.detailsErased";
   if (presentation.state === "unavailable") return "audit.protection.detailsUnavailable";
   const data = presentation.data ?? {};
+  const rotation = rotationPhaseLabel(event, presentation);
+  if (rotation) return rotation;
+  if (event.type === "secret.static_rotation.advanced" || event.type === "secret.delivery.reported") return "audit.design.result.recorded";
   const expiry = expiryDecisionLabel(event, presentation);
   if (expiry) return expiry;
   if (event.type === "endpoint.verification.observed") {
@@ -717,6 +757,7 @@ function EventDetail({ event, presentation }: { event: AuditEvent | null; presen
   const fields = presentation ?? auditPresentation(event, []);
   const protectedSource = fields.state !== "legacy";
   const resources = affectedResourceLinks(event, fields.data);
+  const phase = rotationPhaseLabel(event, fields);
   return (
     <Card role="region" aria-labelledby="audit-event-detail-heading" className="p-comfortable text-sm">
       <h2 id="audit-event-detail-heading" className="text-title font-semibold">
@@ -740,6 +781,7 @@ function EventDetail({ event, presentation }: { event: AuditEvent | null; presen
         <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.type.baaddf70fb")}</dt>
           <dd>{event.type}</dd>
+          {phase && <dd className="font-medium">{t(phase)}</dd>}
         </div>
         <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.tenant.e23969d284")}</dt>

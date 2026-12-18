@@ -116,6 +116,86 @@ describe("Route 035 change-history hierarchy", () => {
     expect(screen.queryByText("Recorded; no success result in this event")).not.toBeInTheDocument();
     expect(within(table).getByText("notification.expiry.response")).toBeInTheDocument();
   });
+  it("shows each recorded secret rotation phase without treating completion as application confirmation", async () => {
+    const labels = [
+      ["queued", "Rotation requested"],
+      ["prepared", "Provider change prepared"],
+      ["staged", "Replacement staged"],
+      ["cutover", "Replacement published"],
+      ["verified", "Credential verification step finished"],
+      ["completed", "Rotation completed. Check application confirmations separately."],
+      ["failed", "Rotation failed"],
+      ["rolled_back", "Rotation rolled back"],
+      ["rollback_failed", "Rollback failed"],
+      ["retire_pending", "Retirement still pending"],
+    ];
+    const events = labels.map(([phase], index) => ({
+      id: "rotation-" + index,
+      sequence: index === 5 ? 42 : index + 1,
+      time: "2026-12-18T19:12:24Z",
+      tenant_id: "tenant-1",
+      type: phase === "queued" ? "secret.static_rotation.queued" : "secret.static_rotation.advanced",
+      data: phase === "queued" ? { id: "request" } : { id: "request", phase },
+    }));
+    const original = JSON.stringify(events);
+    apiMock.auditWindow.mockResolvedValue({ events });
+    renderAudit();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Search activity" }));
+    const table = await screen.findByRole("table", { name: "Tenant audit events" });
+    for (const [, label] of labels) expect(within(table).getByText(label)).toBeVisible();
+    expect(screen.getAllByText(labels[5][1])).toHaveLength(2);
+    await user.click(within(table).getByRole("button", { name: "View event 42" }));
+    expect(within(screen.getByRole("region", { name: "Event detail" })).getByText(labels[5][1])).toBeVisible();
+    expect(JSON.stringify(events)).toEqual(original);
+  });
+
+  it("only labels readable rotation records and leaves unrecognized phases undecided", async () => {
+    const events = Array.from({ length: 6 }, (_, i) => ({
+      id: "evt-" + i,
+      sequence: i + 1,
+      time: "2026-12-18T19:12:24Z",
+      tenant_id: "tenant-1",
+      type: i === 0 ? "test.unrelated" : "secret.static_rotation.advanced",
+      data:
+        i === 0
+          ? { phase: "completed" }
+          : i === 5
+            ? { phase: "something_new", result: "success" }
+            : { format: "trstctl.protected-audit-source/v1", phase: "completed" },
+    }));
+    const readable_events = [
+      { id: "evt-1", sequence: 2, data: { phase: "rolled_back" } },
+      { id: "evt-2", sequence: 4, data: { phase: "completed" } },
+      { id: "evt-3", sequence: 4, data: { phase: "completed" }, sensitive_erased: true },
+      { id: "evt-4", sequence: 5, data: { phase: "completed" } },
+      { id: "evt-4", sequence: 5, data: { phase: "failed" } },
+    ];
+    apiMock.auditWindow.mockResolvedValue({ events, readable_events });
+    renderAudit();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Search activity" }));
+    const table = await screen.findByRole("table", { name: "Tenant audit events" });
+    expect(within(table).getByText("Rotation rolled back")).toBeVisible();
+    expect(screen.queryByText(/Rotation completed|Rotation failed/)).not.toBeInTheDocument();
+    expect(screen.getByText("Recorded; no success result in this event")).toBeVisible();
+  });
+
+  it("distinguishes a published version, a file write and a separate verification report", async () => {
+    const events = [
+      { type: "secret.rotated", data: { result_version: 6 } },
+      ...["injected", "verified"].map((state) => ({
+        type: "secret.delivery.reported",
+        data: { consumer: "worker", items: [{ name: "reader", version: 6 }], state },
+      })),
+    ].map((e, i) => ({ ...e, id: "event-" + i, sequence: i + 1, time: "2026-12-18T19:12:24Z", tenant_id: "tenant-1" }));
+    apiMock.auditWindow.mockResolvedValue({ events });
+    renderAudit();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Search activity" }));
+    const table = within(await screen.findByRole("table", { name: "Tenant audit events" }));
+    expect(table.getByText("Version published")).toBeVisible();
+    expect(table.getByText("Application reported a write")).toBeVisible();
+    expect(screen.getAllByText("Application reported verification")).toHaveLength(2);
+  });
   it("preserves unknown and non-expiry outcomes", async () => {
     apiMock.auditWindow.mockResolvedValue({
       events: ["notification.expiry.response", "test.example"].map((type, i) => ({

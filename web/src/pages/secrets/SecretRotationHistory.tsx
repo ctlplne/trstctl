@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Can } from "@/components/rbac";
+import { RotationProof } from "./RotationProof";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type SecretStaticRotation as Job, type SecretStaticRotationList } from "@/lib/api";
+
+const commandID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 type Selected = Pick<Job, "id" | "key"> & Partial<Pick<Job, "provider">>;
 type Read<T> = { state: "loading" | "error" } | { state: "ready"; data: T };
@@ -144,7 +147,7 @@ function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
               {job.key} · {job.provider}
             </p>
             <p className="break-all font-mono text-xs text-muted-foreground">{job.id}</p>
-            {/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(job.id) && (
+            {commandID.test(job.id) && (
               <Can permission="audit:read">
                 <Link
                   className="w-fit font-medium text-link underline"
@@ -178,6 +181,16 @@ function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
                 </div>
               )}
             <ApplicationEvidence job={job} />
+            {job.phase === "completed" &&
+              job.terminal &&
+              job.credential_valid &&
+              job.result_version > 0 &&
+              adoptionProof(job)?.kind === "checked" &&
+              commandID.test(job.id) && (
+                <Can permission="audit:read">
+                  <RotationProof key={job.id} job={job} />
+                </Can>
+              )}
             {onPrepare &&
               job.phase === "completed" &&
               job.credential_valid === true &&
