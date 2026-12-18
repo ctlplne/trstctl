@@ -19917,6 +19917,99 @@ export const messages = {
   },
   "sshSetup.back": { defaultMessage: "All certificate protocols", description: "SSH certificate authority setup." },
   "sshSetup.again": { defaultMessage: "Check SSH setup again", description: "SSH certificate authority setup." },
+  "enrollSetup.review": { defaultMessage: "Review {method} setup", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.loading": {
+    defaultMessage: "Checking the workspace protocol settings…",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.invalidTenant": {
+    defaultMessage: "Could not verify the workspace ID. Sign in again before preparing settings.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.denied": {
+    defaultMessage: "Ask an administrator with issuers:read to check protocol setup for this workspace.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.admin": {
+    defaultMessage: "Ask an administrator with issuers:write to review enrollment settings with the host administrator.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.active": {
+    defaultMessage: "The evaluation profile is active. Run the {method} check below and confirm enrollment with a real client.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.uncertain": {
+    defaultMessage: "Activation could not be confirmed. Check the profile again before retrying.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.evalBody": {
+    defaultMessage:
+      "This one recorded change enables all seven methods for this workspace and survives restart. To enable only {method}, ask the host administrator to use individual settings.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.again": { defaultMessage: "Check {method} setup again", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.host": { defaultMessage: "Prepare {method} on the host", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.scope": {
+    defaultMessage:
+      "The host administrator controls this service. These settings bind {method} to workspace {tenant}. Check the current binding before editing. Stop if another workspace uses this method. Nothing here changes the server.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.profile": {
+    defaultMessage:
+      "Check that the intended issuing profile allows {method}. If several profiles are active, review ca.default_profile with the administrator. Changing that shared default can affect other clients.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.protection": { defaultMessage: "Protection certificate issuer", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.protectionHelp": {
+    defaultMessage: "Choose who issued the certificate that authenticates the CMP request. The certificate being requested can have a different issuer.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.choose": { defaultMessage: "Choose an issuer", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.local": { defaultMessage: "This workspace’s built-in CA", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.external": { defaultMessage: "An external CA", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.roots": {
+    defaultMessage:
+      "Replace the example paths with files on the server. Use a PEM bundle of approved roots for client authentication. Keep the existing registration authority file on persistent storage. Never paste a private key here.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.crls": {
+    defaultMessage:
+      "Supply a current, complete certificate revocation list signed by each external issuer in the client chain. Keep the PEM bundle up to date.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.ledger": {
+    defaultMessage:
+      "The server checks the local protection certificate against this workspace’s revocation ledger. Preserve any trust and revocation files needed for other clients.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.settings": { defaultMessage: "{method} settings for the host", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.validateTitle": { defaultMessage: "Validate and restart", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.validate": {
+    defaultMessage:
+      "Save the previous settings. Merge these entries into the service environment. Run trstctl --check-config as the service account with the same configuration file, environment and mounted files. Resolve errors before restarting.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.restore": {
+    defaultMessage:
+      "Restart with the existing storage. If startup or an existing service fails, restore the previous settings and restart. Reopen this page and run the check below.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.proveTitle": { defaultMessage: "Verify {method} with a client", description: "Tenant-specific EST and CMP setup and client verification." },
+  "enrollSetup.proveEST": {
+    defaultMessage:
+      "The connection check tests the public endpoints. Follow the device enrollment steps with an access key scoped to certs:issue and a request signed on the device.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.proveCMP": {
+    defaultMessage:
+      "The readiness check inspects the server. Use a CMP client with a trusted protection certificate and verify the authority that signs the response. Check recent refusals below if the request fails.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
+  "enrollSetup.compare": {
+    defaultMessage:
+      "Compare the certificate’s public key and names to the request. Validate its chain and match the fingerprint against inventory before sending other clients to this service.",
+    description: "Tenant-specific EST and CMP setup and client verification.",
+  },
   "sshSetup.loading": { defaultMessage: "Checking SSH access for this workspace…", description: "SSH certificate authority setup." },
   "sshSetup.unknown": {
     defaultMessage: "Could not verify setup permissions. Check your session and try again.",

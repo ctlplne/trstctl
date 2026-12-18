@@ -9,6 +9,8 @@ import { AppQueryProvider } from "@/lib/query";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import type { CapabilityView } from "@/lib/api-types.gen";
 import { Protocols } from "@/pages/Protocols";
+import { ESTOperatorPanel } from "@/pages/protocols/ESTOperatorPanel";
+import { CMPOperatorPanel } from "@/pages/protocols/CMPOperatorPanel";
 
 const { apiMock, tenant } = vi.hoisted(() => ({
   tenant: "11111111-1111-4111-8111-111111111111",
@@ -1858,6 +1860,168 @@ describe("protocol surface", () => {
     await userEvent.click(within(row).getByRole("button", { name: "View setup" }));
     expect(await screen.findByRole("heading", { name: "Set up SSH certificates" })).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Set up ACME" })).not.toBeInTheDocument();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  function mountEnrollment(state: "startup" | "eval" | "denied", permissions = ["issuers:read", "issuers:write"]) {
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Check the live operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations: [
+        {
+          operation_id: "getProtocolProfile",
+          ...(state === "startup"
+            ? { state: "unavailable" as const, code: "dependency_not_configured", detail: "Off" }
+            : { state: state === "denied" ? ("denied" as const) : ("allowed" as const) }),
+        },
+        { operation_id: "activateProtocolProfile", state: permissions.includes("issuers:write") ? "allowed" : "denied" },
+      ],
+    };
+    return render(
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={view}>
+          <RbacProvider permissions={permissions}>
+            <MemoryRouter>
+              <ToastProvider>
+                <ESTOperatorPanel />
+                <CMPOperatorPanel diagnostics={[]} />
+              </ToastProvider>
+            </MemoryRouter>
+          </RbacProvider>
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>,
+    );
+  }
+
+  it("prepares only this tenant's EST settings and requires an enrollment after the connection check", async () => {
+    mountEnrollment("startup");
+    expect(screen.queryByLabelText("EST settings for the host")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Review EST setup" }));
+    const output = await screen.findByRole("textbox", { name: "EST settings for the host" });
+    expect(output).toHaveAttribute("readonly");
+    expect(output).toHaveValue("TRSTCTL_PROTOCOLS_EST_ENABLED=true\nTRSTCTL_PROTOCOLS_EST_TENANT_ID=" + tenant);
+    expect(screen.getByText(/trstctl --check-config/)).toBeVisible();
+    expect(screen.getByText(/restore the previous settings/i)).toBeVisible();
+    expect(screen.getByText(/ca.default_profile/)).toBeVisible();
+    expect(screen.getByText(/Follow the device enrollment steps with an access key scoped to certs:issue/)).toBeVisible();
+    expect(apiMock.estQualification).not.toHaveBeenCalled();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("asks which issuer protects CMP before preparing trust settings and removes stale file hints", async () => {
+    mountEnrollment("startup");
+    await userEvent.click(screen.getByRole("button", { name: "Review CMP setup" }));
+    const trust = await screen.findByRole("combobox", { name: "Protection certificate issuer" });
+    expect(screen.queryByLabelText("CMP settings for the host")).toBeNull();
+    await userEvent.selectOptions(trust, "external");
+    const output = screen.getByRole("textbox", { name: "CMP settings for the host" });
+    const common =
+      "TRSTCTL_PROTOCOLS_CMP_ENABLED=true\nTRSTCTL_PROTOCOLS_CMP_TENANT_ID=" +
+      tenant +
+      "\nTRSTCTL_PROTOCOLS_CMP_CLIENT_TRUST_ANCHOR_FILE=/REPLACE/client-roots.pem";
+    expect(output).toHaveValue(common + "\nTRSTCTL_PROTOCOLS_CMP_CLIENT_CRL_FILE=/REPLACE/issuer-crls.pem");
+    expect(screen.getByText(/each external issuer/i)).toBeVisible();
+    await userEvent.selectOptions(trust, "local");
+    expect(output).toHaveValue(common);
+    expect(screen.getByText(/revocation ledger/i)).toBeVisible();
+    await userEvent.selectOptions(trust, "");
+    expect(screen.queryByLabelText("CMP settings for the host")).toBeNull();
+    expect(apiMock.cmpQualification).not.toHaveBeenCalled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("does not show host changes or probe an evaluation profile for a denied caller", async () => {
+    mountEnrollment("denied");
+    await userEvent.click(screen.getByRole("button", { name: "Review EST setup" }));
+    expect(await screen.findByText(/issuers:read/)).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("requires setup permission before showing host changes", async () => {
+    mountEnrollment("startup", ["issuers:read"]);
+    await userEvent.click(screen.getByRole("button", { name: "Review CMP setup" }));
+    expect(await screen.findByText(/issuers:write/)).toBeVisible();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("opens all seven evaluation methods only after explicit consent and rechecks without claiming device enrollment", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, active: true });
+    apiMock.activateProtocolProfile.mockResolvedValue({ ...profile, active: true });
+    mountEnrollment("eval");
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Review EST setup" }));
+    const activate = await screen.findByRole("button", { name: "Activate evaluation protocols" });
+    expect(activate).toBeDisabled();
+    expect(screen.getByText("ACME, EST, SCEP, CMP, SSH, TSA, SPIFFE")).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(activate);
+    await waitFor(() => expect(apiMock.protocolProfileStatus).toHaveBeenCalledTimes(2));
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/evaluation profile is active/i)).toBeVisible();
+    expect(apiMock.estQualification).not.toHaveBeenCalled();
+    expect(screen.queryByText("EST connection checks passed")).toBeNull();
+  });
+
+  it("withholds host changes and activation on incomplete evaluation evidence", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValue({ ...profile, protocols: ["est", "cmp"] });
+    mountEnrollment("eval");
+    await userEvent.click(screen.getByRole("button", { name: "Review CMP setup" }));
+    expect(await screen.findByText(/Could not verify the evaluation profile/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Activate evaluation protocols" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("clears consent in both panels when the activation reply is lost and never retries by itself", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValue(profile);
+    apiMock.activateProtocolProfile.mockRejectedValue(new Error("private upstream detail"));
+    mountEnrollment("eval");
+    const est = within(screen.getByRole("region", { name: "EST connection check" }));
+    const cmp = within(screen.getByRole("region", { name: "CMP readiness check" }));
+    await userEvent.click(est.getByRole("button", { name: "Review EST setup" }));
+    await userEvent.click(cmp.getByRole("button", { name: "Review CMP setup" }));
+    await userEvent.click(await est.findByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(await cmp.findByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(est.getByRole("button", { name: "Activate evaluation protocols" }));
+    expect(await est.findByText(/Activation could not be confirmed/)).toBeVisible();
+    expect(screen.queryByText(/private upstream detail/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Activate evaluation protocols" })).toBeNull();
+    await userEvent.click(cmp.getByRole("button", { name: "Check CMP setup again" }));
+    expect(await cmp.findByRole("checkbox", { name: /all seven/i })).not.toBeChecked();
+    expect(cmp.getByRole("button", { name: "Activate evaluation protocols" })).toBeDisabled();
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets consent in the other method when a new profile check starts", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValue(profile);
+    mountEnrollment("eval");
+    const est = within(screen.getByRole("region", { name: "EST connection check" }));
+    const cmp = within(screen.getByRole("region", { name: "CMP readiness check" }));
+    await userEvent.click(est.getByRole("button", { name: "Review EST setup" }));
+    await userEvent.click(cmp.getByRole("button", { name: "Review CMP setup" }));
+    const consent = await cmp.findByRole("checkbox", { name: /all seven/i });
+    await userEvent.click(consent);
+    expect(consent).toBeChecked();
+    let finish!: (value: typeof profile) => void;
+    apiMock.protocolProfileStatus.mockReturnValueOnce(
+      new Promise<typeof profile>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await userEvent.click(est.getByRole("button", { name: "Check EST setup again" }));
+    await waitFor(() => expect(cmp.queryByRole("checkbox")).toBeNull());
+    finish(profile);
+    expect(await cmp.findByRole("checkbox", { name: /all seven/i })).not.toBeChecked();
+    expect(cmp.getByRole("button", { name: "Activate evaluation protocols" })).toBeDisabled();
     expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
   });
 

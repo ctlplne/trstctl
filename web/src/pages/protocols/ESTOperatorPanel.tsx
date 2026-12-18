@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ErrorState } from "@/components/StatePrimitives";
+import { EnrollmentSetup } from "./EnrollmentSetup";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -86,6 +87,7 @@ export function ESTOperatorPanel() {
         ) : null}
       </div>
 
+      <EnrollmentSetup method="EST" />
       <div className="grid gap-3 border-y border-border py-4">
         <div>
           <p className="text-sm font-semibold">{t("protocols.estCheck.previewHeading")}</p>

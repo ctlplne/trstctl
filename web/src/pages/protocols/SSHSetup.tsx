@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { ProtocolProfileSetup } from "./ProtocolProfileSetup";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -8,27 +8,13 @@ import { useAuth } from "@/auth/AuthProvider";
 import { PageHeader } from "@/components/PageHeader";
 import { useCan } from "@/components/rbac";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { api, type ProtocolProfileStatus, type SSHStatus } from "@/lib/api";
-import { useCapabilities, useRuntimeOperationExecution } from "@/lib/capabilities";
+import { api, type SSHStatus } from "@/lib/api";
+import { useCapabilities } from "@/lib/capabilities";
 import { useApiQuery } from "@/lib/query";
 import { useProtocolOperation } from "@/lib/useProtocolOperation";
-
-const methods = ["acme", "est", "scep", "cmp", "ssh", "tsa", "spiffe"];
-
-// Never offer the group operation for an unknown API contract or an incomplete list.
-function verifiedProfile(data: ProtocolProfileStatus | null): data is ProtocolProfileStatus {
-  return (
-    data?.profile === "eval" &&
-    typeof data.active === "boolean" &&
-    Array.isArray(data.protocols) &&
-    data.protocols.length === methods.length &&
-    methods.every((name) => data.protocols.includes(name))
-  );
-}
 
 function verifiedAuthority(data: SSHStatus | null, tenant: string): data is SSHStatus {
   return (
@@ -79,57 +65,20 @@ export function SSHSetup() {
 
 function SetupChecks({ tenant, subject }: { tenant: string; subject: string }) {
   const { t } = useTranslation();
-  const client = useQueryClient();
   const catalog = useCapabilities();
   const authority = useProtocolOperation("getSSHStatus");
-  const profile = useRuntimeOperationExecution("getProtocolProfile");
-  const activation = useRuntimeOperationExecution("activateProtocolProfile");
-  const canConfigure = useCan("issuers:write");
-  const canReadProfile = useCan("issuers:read");
   const canReadSSH = useCan("certs:read");
-  const [busy, setBusy] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
   const known = catalog.enabled && !catalog.error && !catalog.loading;
   const unavailable = authority.unavailable?.code === "dependency_not_configured";
   const checkAuthority = known && canReadSSH && authority.runnable;
-  const checkProfile = known && unavailable && canReadProfile && profile.runnable;
-  const profileKey = ["ssh-setup", tenant, subject, "profile"] as const;
-  const query = useApiQuery(profileKey, api.protocolProfileStatus, { enabled: checkProfile, retry: false, gcTime: 0 });
   const ssh = useApiQuery(["ssh-setup", tenant, subject, "authority"], api.sshStatus, { enabled: checkAuthority, retry: false, gcTime: 0 });
-  const available = checkProfile && !query.error && !query.fetching && verifiedProfile(query.data) && !query.data.active;
-  const mayActivate = available && canConfigure && activation.runnable && !busy && !uncertain;
-  const [consent, setConsent] = useState(false);
+  const setup = known && canReadSSH && authority.state !== "denied" && !checkAuthority && unavailable;
   function refresh() {
-    setConsent(false);
-    setUncertain(false);
     catalog.refetch();
-    if (checkProfile) query.refetch();
     if (checkAuthority) ssh.refetch();
   }
-  async function activate() {
-    if (!mayActivate || !consent) return;
-    setBusy(true);
-    setConsent(false);
-    try {
-      const result = await api.activateProtocolProfile();
-      if (!verifiedProfile(result) || !result.active) {
-        setUncertain(true);
-        return;
-      }
-      setConfirmed(true);
-      client.setQueryData(profileKey, result);
-      await client.invalidateQueries({ queryKey: profileKey });
-      catalog.refetch();
-    } catch {
-      setUncertain(true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function outcome() {
-    if (catalog.loading || busy) return <p role="status">{t(busy ? "sshSetup.activating" : "sshSetup.loading")}</p>;
+    if (catalog.loading) return <p role="status">{t("sshSetup.loading")}</p>;
     if (!known) return <p role="alert">{t("sshSetup.unknown")}</p>;
     if (authority.state === "denied" || !canReadSSH) return <p>{t("sshSetup.read")}</p>;
     if (checkAuthority) {
@@ -151,35 +100,11 @@ function SetupChecks({ tenant, subject }: { tenant: string; subject: string }) {
         </>
       );
     }
-    if (!unavailable) return <p role="alert">{t("sshSetup.unknown")}</p>;
-    if (profile.state === "denied" || !canReadProfile) return <p>{t("sshSetup.denied")}</p>;
-    if (profile.unavailable?.code === "dependency_not_configured") {
-      return canConfigure ? <ServerSettings tenant={tenant} /> : <p>{t("sshSetup.admin")}</p>;
-    }
-    if (!checkProfile) return <p role="alert">{t("sshSetup.noProfile")}</p>;
-    if (query.loading || query.fetching) return <p role="status">{t("sshSetup.loading")}</p>;
-    if (query.error || !verifiedProfile(query.data)) return <p role="alert">{t("sshSetup.noProfile")}</p>;
-    if (query.data.active) return <p role="status">{t(confirmed ? "sshSetup.activated" : "sshSetup.active")}</p>;
-    if (uncertain || confirmed) return <p role="alert">{t("sshSetup.uncertain")}</p>;
+    if (!setup) return <p role="alert">{t("sshSetup.unknown")}</p>;
     return (
-      <>
-        <h3 className="text-body font-semibold">{t("sshSetup.evalHeading")}</h3>
-        <p className="max-w-3xl">{t("sshSetup.evalBody")}</p>
-        <p className="font-medium">{methods.map((m) => m.toUpperCase()).join(", ")}</p>
-        {mayActivate ? (
-          <>
-            <label className="flex items-center gap-2">
-              <Checkbox checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-              {t("sshSetup.consent")}
-            </label>
-            <Button className="justify-self-start" type="button" disabled={!consent} onClick={() => void activate()}>
-              {t("sshSetup.activate")}
-            </Button>
-          </>
-        ) : (
-          <p>{t("sshSetup.readOnly")}</p>
-        )}
-      </>
+      <ProtocolProfileSetup tenant={tenant} subject={subject} method="SSH">
+        <ServerSettings tenant={tenant} />
+      </ProtocolProfileSetup>
     );
   }
   return (
@@ -187,15 +112,11 @@ function SetupChecks({ tenant, subject }: { tenant: string; subject: string }) {
       <p className="break-all text-caption text-muted-foreground">{t("sshSetup.workspace", { id: tenant })}</p>
       {outcome()}
       <p className="max-w-3xl text-body text-muted-foreground">{t("sshSetup.loginCaution")}</p>
-      <Button
-        type="button"
-        className="justify-self-start"
-        variant="secondary"
-        disabled={busy || query.fetching || ssh.fetching || catalog.loading}
-        onClick={refresh}
-      >
-        {t("sshSetup.again")}
-      </Button>
+      {!setup && (
+        <Button type="button" className="justify-self-start" variant="secondary" disabled={ssh.fetching || catalog.loading} onClick={refresh}>
+          {t("sshSetup.again")}
+        </Button>
+      )}
     </>
   );
 }

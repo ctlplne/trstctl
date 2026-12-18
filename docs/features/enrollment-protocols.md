@@ -160,6 +160,37 @@ whose certificate does not meet these rules (one issued in another tenant, by
 another enrollment path or another CA, imported, revoked, or older than the
 ledger's issuance records) enrolls again on the main listener.
 
+#### Prepare enrollment on a host or in an evaluation workspace
+
+In **How machines request credentials**, choose **View setup** for EST or
+CMP. Select **Review EST setup** or **Review CMP setup** above the check.
+Opening the guide reads the workspace settings. It never submits a certificate
+request. The actions available at the top of the page indicate which checks
+you can run. A client still needs to prove enrollment.
+
+- **Host settings.** An administrator with `issuers:read` and `issuers:write`
+  can review the workspace binding. For EST, the guide shows the enable flag
+  and the current tenant ID. For CMP, choose the issuer of the certificate
+  used to authenticate the client. Follow the [CMP trust steps](#check-cmp-safely-before-connecting-a-client).
+  Keep private keys on their originating systems.
+- **Evaluation profile.** If the control plane has staged a profile for this
+  workspace, review all seven methods together. Only consent if you want to
+  activate every listed method. Activation is recorded and survives restart.
+  For one method alone, ask the host administrator to review individual
+  settings. If a reply is lost, check the current profile before retrying.
+- **Unverified or restricted access.** An incomplete reply does not establish
+  which setup mode applies. Check the workspace and permissions. Do not
+  overwrite an existing binding to a different tenant.
+
+For host changes, save the existing configuration. Merge only the chosen
+settings. Preserve other methods, trust files and storage. Review the shared
+`ca.default_profile` before changing it. Run `trstctl --check-config` as the
+service account using the intended environment, configuration file and mounted
+files. Resolve errors before restarting. If startup or another service fails,
+restore the prior settings and restart. Refresh the guide, run the check and
+complete a real client enrollment. Verify the chain, names and public key,
+then compare the certificate fingerprint with inventory.
+
 #### Check EST safely from the console
 
 Open **Certificates → Enrollment methods**, expand **Set up and operate
@@ -313,6 +344,14 @@ certificate's SANs. A DNS name may also match its subject common name.
 Mailbox comparisons preserve the local part and the SAN type.
 
 #### Check CMP safely before connecting a client
+
+For host setup choose **Review CMP setup** and identify the protection
+certificate issuer. Replace the example paths on the server. Supply approved
+PEM trust anchors for either choice. A client authenticated by an external CA
+also needs a current, complete CRL signed by each external issuer on its
+protection chain. When the protection certificate comes from this workspace,
+the server checks its revocation ledger. Preserve the registration authority
+file on persistent storage. Never upload client private keys into this guide.
 
 The method list's public-responder count proves only that an exact unauthenticated
 probe reached each named doorway. A mounted `/cmp` can answer that probe while

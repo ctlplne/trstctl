@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ErrorState } from "@/components/StatePrimitives";
+import { EnrollmentSetup } from "./EnrollmentSetup";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -120,6 +121,7 @@ export function CMPOperatorPanel({ diagnostics }: { diagnostics: EnrollmentDiagn
       </CardHeader>
 
       <CardContent className="grid min-w-0 gap-5">
+        <EnrollmentSetup method="CMP" />
         <div className="grid gap-3 border-y border-border py-4">
           <div>
             <p className="text-sm font-semibold">{t("protocols.cmpCheck.previewHeading")}</p>
