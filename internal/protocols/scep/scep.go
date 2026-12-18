@@ -51,6 +51,11 @@ type AttemptEvidence struct {
 	CertificateNotAfter    time.Time `json:"certificate_not_after,omitempty"`
 }
 
+// ErrRenewalSignerRejected identifies a refused device credential. Other
+// admission failures, including missing configuration, have no such proof.
+var ErrRenewalSignerRejected = errors.New("scep: previous device certificate not accepted")
+var errRenewalAdmission = errors.New("scep: renewal authorization unavailable")
+
 // Enroller brokers a SCEP enrollment to the platform issuance path: it validates the CSR
 // against profileName (S8.1) and mints a certificate idempotently (AN-5/AN-6). Same
 // contract as the EST Enroller; a real implementation wraps the issuance service, tests
@@ -96,6 +101,7 @@ type Server struct {
 	inspectCSR       func([]byte) (crypto.CSRInfo, error)
 	identity         func() *Identity
 	enrollmentChain  func(context.Context) ([][]byte, error)
+	admitRenewal     func(context.Context, string, *crypto.SCEPRequest) (context.Context, error)
 	mux              *http.ServeMux
 }
 
@@ -139,13 +145,16 @@ func (id *Identity) signReply(leaf []byte, req *crypto.SCEPRequest) ([]byte, err
 // enters the signer process. The served composition persists this identity sealed at
 // rest so SCEP clients can cache GetCACert material across restarts/replicas.
 type Config struct {
-	Enroller    Enroller
-	CAChainDER  [][]byte
-	RACertDER   []byte
-	RAKeyPKCS8  []byte
-	ProfileName string
-	Pool        *bulkhead.Pool // AN-7; nil runs inline
-	Log         *events.Log    // AN-2; nil disables audit
+	// AdmitRenewal checks the CMS signer and CSR after challenge validation
+	// and before signing. The served mount binds the original local issuer.
+	AdmitRenewal func(context.Context, string, *crypto.SCEPRequest) (context.Context, error)
+	Enroller     Enroller
+	CAChainDER   [][]byte
+	RACertDER    []byte
+	RAKeyPKCS8   []byte
+	ProfileName  string
+	Pool         *bulkhead.Pool // AN-7; nil runs inline
+	Log          *events.Log    // AN-2; nil disables audit
 	// ChallengeValidator, when set, validates the SCEP challengePassword (from the CSR)
 	// before issuance — the Intune/JAMF MDM gate (S8.5). nil means no challenge required.
 	ChallengeValidator ChallengeValidator
@@ -190,6 +199,7 @@ func New(cfg Config) *Server {
 		onRefusal: cfg.RefusalCount,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector, identity: cfg.Identity,
 		enrollmentChain: cfg.EnrollmentChain,
+		admitRenewal:    cfg.AdmitRenewal,
 	}
 	if s.inspectCSR == nil {
 		s.inspectCSR = crypto.InspectCSR
@@ -330,6 +340,10 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	requestEvidence := baseEvidence
 	requestEvidence.Outcome = "ok"
 	requestEvidence.Detail = "The SCEP request was authorized and bound to this transaction and device serial."
+	needsRenewal := req.RequiresRenewalAdmission()
+	if needsRenewal {
+		requestEvidence.Detail = "The renewal request passed the initial request checks. The previous device certificate still needs verification."
+	}
 	s.emitAttempt(r.Context(), EventRequestObserved, requestEvidence)
 	allowed, err := s.allowDeviceEnrollment(r.Context(), req.CSRDER, profile)
 	if err != nil {
@@ -356,6 +370,19 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	issuedEvidence := baseEvidence
 	reply, rerr := s.runBounded(r.Context(), func(ctx context.Context) ([]byte, error) {
+		if needsRenewal {
+			if s.admitRenewal == nil {
+				return nil, errRenewalAdmission
+			}
+			admitted, err := s.admitRenewal(ctx, profile, req)
+			if errors.Is(err, ErrRenewalSignerRejected) {
+				return nil, ErrRenewalSignerRejected
+			}
+			if err != nil || admitted == nil {
+				return nil, errRenewalAdmission
+			}
+			ctx = admitted
+		}
 		// The transaction id makes a retried enrollment idempotent (AN-5).
 		leaf, err := s.enroller.Enroll(ctx, req.CSRDER, profile, "scep", scepIdempotencyKey(req))
 		if err != nil {
@@ -382,6 +409,19 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", rerr),
 			"scep:"+req.TransactionID, identityRef)
 		http.Error(w, "busy", http.StatusServiceUnavailable)
+	case errors.Is(rerr, ErrRenewalSignerRejected), errors.Is(rerr, errRenewalAdmission):
+		_ = s.auditProfile(r.Context(), "deny", rerr.Error(), req.TransactionID, profile)
+		failed := baseEvidence
+		failed.Outcome = "failed"
+		failed.Detail = "Renewal authorization was unavailable. Check the enrollment profile and issuer before retrying."
+		cause := enrollmentdiag.CauseUnknown
+		if errors.Is(rerr, ErrRenewalSignerRejected) {
+			failed.Detail = "The renewal certificate was refused. Check the device names, original issuer, validity and revocation status before retrying."
+			cause = enrollmentdiag.CauseClientCertRejected
+		}
+		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
+		s.emitFailure(r, enrollmentdiag.Diagnose(enrollmentdiag.ProtocolSCEP, enrollmentdiag.StepAuthorize, cause), "scep:"+req.TransactionID, identityRef)
+		http.Error(w, "scep: enrollment refused", http.StatusForbidden)
 	case rerr != nil:
 		_ = s.auditProfile(r.Context(), "deny", rerr.Error(), req.TransactionID, profile)
 		failed := baseEvidence

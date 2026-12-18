@@ -210,10 +210,10 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.SCEPIntuneChallenge{TrustAnchorsDER: [][]byte{anchor}}
-	challenge := func(nonce string) string {
+	challenge := func(nonce string, dns ...string) string {
 		now := time.Now().UTC()
 		return signedServedIntuneChallenge(t, challengeSigner, map[string]any{
-			"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(), "nonce": nonce, "device_name": device,
+			"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(), "nonce": nonce, "device_name": device, "san_dns": dns,
 		})
 	}
 	cmpClient, cmpKey, cmpCSR := newSCEPClient(t, "client.devices.example.test")
@@ -277,6 +277,7 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 			t.Fatal(err)
 		}
 		verify(t, leaf)
+		owner := assignDeviceOwner(t, h, leaf, "ManagedScep")
 		// The device generates a new key and authenticates with its first
 		// certificate plus a new, independently validated MDM challenge.
 		_, newKey, nextCSR := newSCEPClientWithChallenge(t, device, challenge("renew-device-request"))
@@ -298,6 +299,66 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 			t.Fatalf("SCEP renewal did not return a new certificate: %v", err)
 		}
 		verify(t, renewed)
+		checkDeviceOwner(t, h, renewed, owner)
+		// sscep 0.10.0 signs with its prior certificate but sends PKCSReq
+		// even with -K and -O. Exercise another key change and a handoff.
+		handedOff := assignDeviceOwner(t, h, renewed, "ManagedSuccessor")
+		_, thirdKey, thirdCSR := newSCEPClientWithChallenge(t, device, challenge("renew-legacy"))
+		defer clear(thirdKey)
+		legacy, err := crypto.BuildSCEPRequest(thirdCSR, renewed, newKey, scepRARecipient(t, bundle), "managed-scep-3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyRes, err := h.ts.Client().Post(h.ts.URL+"/scep?operation=PKIOperation", "application/x-pki-message", bytes.NewReader(legacy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyBody, _ := readAllClose(legacyRes)
+		if legacyRes.StatusCode != http.StatusOK {
+			t.Fatalf("signed PKCSReq with fresh challenge: %d", legacyRes.StatusCode)
+		}
+		third, err := crypto.ParseSCEPResponse(legacyBody, renewed, newKey)
+		if err != nil || bytes.Equal(renewed, third) {
+			t.Fatalf("signed PKCSReq replacement: %v", err)
+		}
+		verify(t, third)
+		checkDeviceOwner(t, h, third, handedOff)
+		checkDeviceOwner(t, h, leaf, owner)
+		refuse := func(label string, signer, signerKey []byte, dns []string) {
+			t.Helper()
+			_, wrongKey, wrongCSR := newSCEPClientWithChallengeDNS(t, device, challenge(label, dns...), dns)
+			defer clear(wrongKey)
+			build := crypto.BuildSCEPRenewalRequest
+			if label == "revoked-legacy" {
+				build = crypto.BuildSCEPRequest
+			}
+			wrong, err := build(wrongCSR, signer, signerKey, scepRARecipient(t, bundle), label)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refused, err := h.ts.Client().Post(h.ts.URL+"/scep?operation=PKIOperation", "application/x-pki-message", bytes.NewReader(wrong))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reason, _ := readAllClose(refused)
+			if refused.StatusCode != http.StatusForbidden || string(reason) != "scep: enrollment refused\n" {
+				t.Errorf("%s: wanted refusal, got HTTP %d", label, refused.StatusCode)
+			}
+		}
+		// All cases have fresh MDM challenges matching their CSR. None may use that
+		// challenge to renew as an unproven or no longer trusted identity.
+		refuse("bootstrap-signer", cert, key, nil)
+		refuse("extra-name", leaf, key, []string{"other.devices.example.test"})
+		info, err := certinfo.Inspect(leaf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.srv.newProtocolIssuer().RevokeProtocolLeaf(context.Background(), h.tenant, "scep", info.SHA256Fingerprint, info.SerialNumber, 1, leaf); err != nil {
+			t.Fatal(err)
+		}
+		refuse("revoked-device", leaf, key, nil)
+		refuse("revoked-legacy", leaf, key, nil)
+		checkDeviceOwner(t, h, renewed, handedOff)
 	})
 	t.Run("cmp", func(t *testing.T) {
 		req, err := crypto.BuildCMPRequest(cmpCSR, cmpClient, cmpKey, []byte("managed-cmp"), []byte("nonce-1234567890"))

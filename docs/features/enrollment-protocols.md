@@ -256,6 +256,23 @@ exchange. If an MDM challenge selects a more specific rule, provision its
 issuer chain with the MDM profile. The initial trust download precedes the
 challenge. A renewal requires a fresh challenge.
 
+For the built-in CA or a locally managed CA, have the device sign the
+renewal with its current SCEP certificate and private key. Some clients,
+including `sscep` 0.10.0 with `-O` and `-K`, send this as `PKCSReq`
+instead of the [standard renewal request](https://www.rfc-editor.org/rfc/rfc8894.html#section-2.3).
+An issued signing credential triggers the same renewal checks in both cases.
+The server checks
+the original enrollment, issuer, validity, revocation status and names
+before signing. A bootstrap certificate cannot take the old one's place.
+If the certificate expired, was revoked or belongs to a different issuer,
+use the authorized first enrollment process and review ownership again.
+
+A replacement with the same full subject and alternative names keeps the
+previous certificate's assigned owner, even when the key changes. Matching
+a hostname alone never assigns a person. Check the new fingerprint in the
+inventory, verify the alert contact and check which certificate the device
+actually uses. For a remote CA, verify ownership separately.
+
 No key both decrypts and signs, neither certificate can issue, and a client can check
 every reply against the CA it already trusts. Replies are signed with SHA-256. The
 certificates are valid for 90 days and are replaced 30 days before they expire, at
@@ -598,9 +615,10 @@ CSR, or replay validation
 to make enrollment appear green.
 
 The device-correlation surface is evidence-backed end to end. The SCEP handler
-records an immutable request fact before challenge validation and a terminal
-issuance fact for every success or refusal, keyed by tenant, CSR common-name
-device serial, and transaction. A success includes the signer-minted certificate
+records the request after challenge validation. A rejected challenge creates
+no device history. For an accepted challenge the handler records the result
+separately, keyed by tenant, CSR common-name device serial, and transaction.
+A renewal can pass the challenge and still fail the device certificate check. A success includes the signer-minted certificate
 serial, fingerprint, and expiry. The leader commits a durable `mdm.sync` intent;
 a NETWORK relay redeems the `secret://` bearer for that attempt and reads
 Intune's fixed `CertificatesByRAPolicy` report or Jamf's `CERTIFICATES`

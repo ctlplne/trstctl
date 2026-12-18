@@ -485,6 +485,7 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 	// issuing chain, resolved from the active profile for this tenant.
 	ra, caCertDER := s.protoRA, s.caCertDER
 	scepSrv := scep.New(scep.Config{
+		AdmitRenewal: s.scepRenewalAdmission(tenantID, issuer),
 		Enroller:     enrollerAdapter{tenantID: tenantID, issuer: issuer},
 		CSRVerifier:  issuer.verifyCSR,
 		CSRInspector: issuer.inspectCSRInfo,
