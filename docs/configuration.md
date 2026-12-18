@@ -580,6 +580,11 @@ Start with [the complete Vault configuration example](examples/vault-external-ca
 Merge its `external_cas` row into the server JSON selected by `TRSTCTL_CONFIG_FILE`;
 keep your other configured authorities and settings. Replace these example values:
 
+- `tenant_id` must be the UUID of the workspace that will use this issuer.
+  In **Certificate authorities → Add authority → Configure Vault PKI**, use
+  **Copy Vault configuration** to include the current workspace ID automatically.
+  If using the example from disk, replace its sample UUID. Check the ID against
+  the intended workspace before restarting. Keep the Vault token on the host.
 - `id`: the stable registry ID that tenant lifecycle plans will select.
 - `endpoint`: the HTTPS address of the real Vault server, without `/v1` or the PKI path.
 - `mount` and `role`: the existing PKI mount and signing role. For the example,

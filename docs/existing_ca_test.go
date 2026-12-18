@@ -16,6 +16,20 @@ func TestVaultOperatorExampleUsesAcceptedConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	browser, err := os.ReadFile("../web/src/pages/cahierarchy/vaultOperatorConfig.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var documented, console bytes.Buffer
+	if err := json.Compact(&documented, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Compact(&console, browser); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(documented.Bytes(), console.Bytes()) {
+		t.Fatal("the Vault starter configuration in the console must match the example checked by the server validator")
+	}
 	var example struct {
 		ExternalCAs []config.ExternalCAConfig `json:"external_cas"`
 	}

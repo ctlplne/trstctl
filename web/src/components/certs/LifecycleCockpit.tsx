@@ -347,7 +347,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       let actionTo = `/certificates?certificate=${encodeURIComponent(certificate.id)}`;
       if (!hasOwner) {
         actionLabel = t("owners.design.assign");
-        actionTo = "/owners?status=orphaned";
+        actionTo = `/owners?status=orphaned&certificate=${encodeURIComponent(certificate.id)}`;
       } else if (renewalFailure && identity) {
         actionLabel = t(transitionReason ? "certificates.lifecycle.reviewIdentity" : "certificateCockpit.action.retryRenewal");
         actionTo = `/identities?identity=${encodeURIComponent(identity.id)}`;
@@ -610,7 +610,10 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
               {actionRows.map((row) => (
                 <tr key={row.certificate.id}>
                   <th scope="row" className="px-4 py-3 font-medium">
-                    {row.commonName}
+                    <span>{row.commonName}</span>
+                    {!row.certificate.owner_id && (
+                      <code className="mt-1 block max-w-60 break-all text-xs font-normal text-muted-foreground">{"certificate/" + row.certificate.id}</code>
+                    )}
                   </th>
                   <td className="px-3 py-3">{row.environment}</td>
                   <td className="px-3 py-3 whitespace-nowrap">{row.deadline}</td>

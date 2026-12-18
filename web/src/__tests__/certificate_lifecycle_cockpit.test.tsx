@@ -822,6 +822,32 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(detail.querySelector('time[datetime="2026-08-31T00:24:48Z"]')).not.toBeNull();
   });
 
+  it("distinguishes three same-name certificates and opens ownership for exactly one inventory record", async () => {
+    const ids = ["sensor-1", "sensor-10", "sensor+11"];
+    apiMock.certificatePage.mockResolvedValue({
+      items: ids.map((id, index) => ({
+        id,
+        tenant_id: "tenant-1",
+        subject: "CN=sensor.devices.example.test",
+        source: "protocol:cmp",
+        issuer: "CN=Device CA",
+        fingerprint: "fingerprint-" + index,
+        status: "active",
+        not_after: "2026-09-04T12:00:00Z",
+      })),
+    });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    const rows = await queue.findAllByRole("row", { name: /sensor\.devices\.example\.test/ });
+    expect(rows).toHaveLength(3);
+    for (const id of ids) {
+      const label = queue.getByText("certificate/" + id);
+      const row = label.closest("tr")!;
+      const link = within(row).getByRole("link", { name: "Assign owner" });
+      expect(link).toHaveAttribute("href", "/owners?status=orphaned&certificate=" + encodeURIComponent(id));
+    }
+  });
+
   it("puts the whole urgent answer, evidence, and next actions in the default first view", async () => {
     const view = renderPage();
 
@@ -857,7 +883,8 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(expiredRow).getByText("Expired 1 day ago")).toBeInTheDocument();
     expect(within(expiredRow).getByText("Manual renewal")).toBeInTheDocument();
     expect(within(expiredRow).getByText("No accountable owner")).toBeInTheDocument();
-    expect(within(expiredRow).getByRole("link", { name: "Assign owner" })).toHaveAttribute("href", "/owners?status=orphaned");
+    expect(within(expiredRow).getByRole("link", { name: "Assign owner" })).toHaveAttribute("href", "/owners?status=orphaned&certificate=cert-expired");
+    expect(within(cockpit).getByText("1", { selector: "[data-metric='owner-gaps']" }).closest("a")).toHaveAttribute("href", "/owners?status=orphaned");
 
     const failedRow = within(queue).getByRole("row", { name: /api\.prod\.example/i });
     expect(within(failedRow).getByText("production")).toBeInTheDocument();

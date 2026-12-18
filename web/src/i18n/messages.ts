@@ -3692,6 +3692,26 @@ export const messages = {
       "Confirm the exact registry ID in the connected CA list before selecting it for issuance. An inventory record or registry entry alone does not prove a successful CA request.",
     description: "Existing-CA operator setup and public metadata boundary.",
   },
+  "vaultSetup.example": { defaultMessage: "Vault configuration example", description: "Keyboard-accessible configuration sample for the current workspace." },
+  "vaultSetup.workspace": {
+    defaultMessage:
+      "This example belongs to workspace {tenant}. Keep its tenant_id and merge the entry into external_cas without replacing your other authorities. The token stays on the host. This example refers to its file path.",
+    description: "Workspace-specific Vault PKI configuration and host verification.",
+  },
+  "vaultSetup.copy": { defaultMessage: "Copy Vault configuration", description: "Workspace-specific Vault PKI configuration and host verification." },
+  "vaultSetup.copied": {
+    defaultMessage: "Configuration copied. Replace the example settings on the control plane before running the check.",
+    description: "Workspace-specific Vault PKI configuration and host verification.",
+  },
+  "vaultSetup.failed": {
+    defaultMessage: "Could not access the clipboard. Select the JSON above and copy it manually.",
+    description: "Workspace-specific Vault PKI configuration and host verification.",
+  },
+  "vaultSetup.verify": {
+    defaultMessage:
+      "After restarting, select the exact Vault registry ID and request a test certificate. Check the issuer, DNS name and public key against the request. If Vault refuses the key type, review the role before retrying the original request.",
+    description: "Workspace-specific Vault PKI configuration and host verification.",
+  },
   "caSetup.vaultExample": {
     defaultMessage:
       "Vault example: replace the URL, signing mount, role, file paths and single-host CIDR with your inspected values. The token needs permission to sign for that role.",
@@ -25582,7 +25602,7 @@ export const messages = {
   "owners.cockpit.queue.noMatches": { defaultMessage: "No assets match these queue filters.", description: "Ownership queue empty filter result." },
   "owners.cockpit.queue.ariaLabel": { defaultMessage: "Ownership action queue", description: "Accessible label for the ownership action table." },
   "owners.cockpit.queue.notFound": {
-    defaultMessage: "Cannot find the exact certificate from this warning. Check its inventory record before assigning an owner.",
+    defaultMessage: "Cannot find the exact certificate from this link. Check its inventory record before assigning an owner.",
     description: "An expiry warning references a certificate missing from this operator's inventory.",
   },
   "owners.cockpit.queue.search": { defaultMessage: "Find an asset", description: "Search the ownership action queue by asset name, ID, kind, or owner." },

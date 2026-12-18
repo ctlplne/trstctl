@@ -27,7 +27,8 @@ const { apiMock } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "tenant-a", subject: "eval-admin" } }) }));
+const auth = vi.hoisted(() => ({ tenant: "22222222-2222-4222-8222-222222222222" }));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: auth.tenant, subject: "eval-admin" } }) }));
 
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
@@ -109,6 +110,23 @@ describe("C10-1 issuer catalog and connection tests", () => {
     apiMock.managedKeyCustody.mockResolvedValue({ enabled: false, lifecycle_attached: false, configured_provider: "", providers: [], blockers: [] });
   });
 
+  it.each(["", "tenant-a", "00000000-0000-0000-0000-000000000000"])("withholds Vault configuration for an invalid workspace ID %s", async (tenant) => {
+    const previous = auth.tenant;
+    try {
+      auth.tenant = tenant;
+      const user = userEvent.setup();
+      renderCAHierarchy();
+      await user.click(await screen.findByRole("button", { name: "Configure Vault PKI" }));
+      const panel = within(await screen.findByRole("dialog", { name: "Configure Vault PKI issuer" }));
+      expect(panel.getByText(/Could not verify the workspace ID/)).toBeInTheDocument();
+      expect(panel.queryByTestId("vault-operator-config")).not.toBeInTheDocument();
+      expect(panel.queryByRole("button", { name: "Copy Vault configuration" })).not.toBeInTheDocument();
+      expect(apiMock.createIssuer).not.toHaveBeenCalled();
+    } finally {
+      auth.tenant = previous;
+    }
+  });
+
   it("keeps Vault integration setup operator-owned instead of collecting discarded credentials", async () => {
     const user = userEvent.setup();
     apiMock.externalCAs.mockRejectedValue(new ApiError(503, JSON.stringify({ detail: "external CA registry is not enabled" })));
@@ -122,8 +140,28 @@ describe("C10-1 issuer catalog and connection tests", () => {
     expect(within(dialog).getByText(/control-plane operator configures/)).toBeInTheDocument();
     expect(within(dialog).getByText(/server JSON configuration selected at startup/)).toBeInTheDocument();
     expect(within(dialog).getByText(/docs\/configuration.md/)).toBeInTheDocument();
+    const example = within(dialog).getByRole("group", { name: "Vault configuration example" });
+    const copy = within(dialog).getByRole("button", { name: "Copy Vault configuration" });
+    copy.focus();
+    await user.tab({ shift: true });
+    expect(example).toHaveFocus();
+    await user.tab();
+    expect(copy).toHaveFocus();
     const config = JSON.parse(within(dialog).getByTestId("vault-operator-config").textContent ?? "");
     expect(config.external_cas[0]).toMatchObject({ type: "vaultpki", mount: "pki", role: "web-certs", bearer_token_ref: "file:/run/secrets/vault-token" });
+    expect(config.external_cas[0].tenant_id).toBe(auth.tenant);
+    expect(JSON.stringify(config)).not.toContain("11111111-1111-4111-8111-111111111111");
+    await user.click(within(dialog).getByRole("button", { name: "Copy Vault configuration" }));
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual(config);
+    const rejected = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("Clipboard blocked"));
+    try {
+      await user.click(within(dialog).getByRole("button", { name: "Copy Vault configuration" }));
+      expect(await within(dialog).findByText(/Could not access the clipboard/)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/Configuration copied/)).not.toBeInTheDocument();
+      expect(JSON.parse(within(dialog).getByTestId("vault-operator-config").textContent ?? "")).toEqual(config);
+    } finally {
+      rejected.mockRestore();
+    }
     expect(config.external_cas[0].network).toMatchObject({
       root_ca_file: "/etc/trstctl/vault-server-ca.pem",
       allow_private_endpoint: true,

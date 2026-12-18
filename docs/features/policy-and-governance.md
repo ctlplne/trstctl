@@ -353,6 +353,10 @@ To find certificates without a named person, open **Ownership → Review missing
 people**. The count includes the returned certificate inventory, managed identity
 and discovery records. These sources can describe the same certificate. A team
 or service can own the record while a person still needs to accept responsibility.
+In **Certificates → Certificate action queue**, use **Assign owner** on the
+individual row. Ownership opens the matching `certificate/<id>` record. If that
+record has disappeared, refresh the inventory. The **Owner gaps (loaded)**
+count opens the broader list for review.
 Compare the record ID with the certificate inventory before making a change,
 especially when two certificates share a DNS name. Choose **Assign owner** or
 **Change owner**, select the person and give a reason. Changing an assignment
