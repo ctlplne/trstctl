@@ -2,7 +2,7 @@ import { BellRing, History, RadioTower, RotateCcw, Route, TriangleAlert } from "
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Notification } from "@/lib/api";
-import { deliveryFailureKey, heldExpiry, meaningfulAttention, retryingDelivery } from "@/lib/notificationAttention";
+import { deliveryFailureKey, expiryResponseLabel, heldExpiry, meaningfulAttention, retryingDelivery } from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
@@ -144,7 +144,7 @@ export function NeedsAttention({
                 {notification.response ? (
                   <Fact
                     label={t("notifications.response.title")}
-                    value={`${t(`notifications.response.${notification.response.state}`)} ${notification.response.actor || notification.response.responder || t("notifications.response.unavailable")}`}
+                    value={`${t(expiryResponseLabel(notification.response))} ${notification.response.actor || notification.response.responder || t("notifications.response.unavailable")}`}
                   />
                 ) : null}
                 {notification.response?.state === "waiting" ? (

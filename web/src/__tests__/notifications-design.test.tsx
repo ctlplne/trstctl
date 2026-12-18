@@ -400,6 +400,48 @@ describe("Global Alert Center", () => {
     expect(apiMock.markNotificationRead).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["escalated", "Response access lost. Escalated from Alex"],
+    ["exhausted", "Response access lost. Assign a new responder. Last responder Alex"],
+    ["handed_off", "Passed to a backup by Alex"],
+    ["changed", "Assignment or certificate changed. Check the current owner. Previous responder Alex"],
+  ])("keeps the earlier acceptance visible after %s without reporting a missed reply", async (state, label) => {
+    const user = userEvent.setup();
+    const item = {
+      id: "690",
+      tenant_id: "tenant",
+      subject: "billing",
+      certificate_id: "one",
+      destination: "notification.expiry_owner",
+      severity: "critical",
+      status: "sent",
+      attempts: 1,
+      created_at: "2026-12-16T01:00:00Z",
+      delivered_at: "2026-12-16T01:01:00Z",
+      response: {
+        due_at: "2026-12-16T01:25:00Z",
+        accepted_at: "2026-12-16T01:05:00Z",
+        decided_at: "2026-12-16T01:12:00Z",
+        state,
+        responder: "Alex",
+        next_id: "691",
+      },
+    };
+    apiMock.notifications.mockResolvedValue({ items: [item] });
+    apiMock.notification.mockResolvedValue(item);
+    renderNotifications();
+    const open = await screen.findByRole("button", { name: "Review details" });
+    expect(screen.queryByText(/No reply/)).not.toBeInTheDocument();
+    expect(screen.getByText(label)).toBeInTheDocument();
+    await user.click(open);
+    const dialog = within(await screen.findByRole("dialog", { name: "Notification 690" }));
+    expect(await dialog.findByText(label)).toBeInTheDocument();
+    expect(dialog.getByText(/Earlier acceptance by Alex/)).toBeInTheDocument();
+    expect(dialog.queryByText(/No reply/)).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "View follow-up" })).toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
+  });
+
   it("shows the separate backup and primary even to a reader without response authority", async () => {
     const user = userEvent.setup();
     const row = {

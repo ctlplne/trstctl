@@ -23,21 +23,31 @@ func WithExpiryOwners(resolve func() *notify.ExpiryOwners) Option {
 	return func(c *config) { c.expiryOwners = resolve }
 }
 
+// ExpiryRoleRegistry gives the scheduler the same static role definitions
+// as the request path. Tenant-defined grants are checked inside the decision.
+func (a *API) ExpiryRoleRegistry() *authz.Registry {
+	if a == nil {
+		return nil
+	}
+	return a.roles
+}
+
 type expiryResponse struct {
-	State     string     `json:"state"`
-	DueAt     time.Time  `json:"due_at"`
-	Responder string     `json:"responder,omitempty"`
-	Actor     string     `json:"actor,omitempty"`
-	At        *time.Time `json:"decided_at,omitempty"`
-	NextID    string     `json:"next_id,omitempty"`
-	Assigned  bool       `json:"assigned_to_you,omitempty"`
+	State      string     `json:"state"`
+	DueAt      time.Time  `json:"due_at"`
+	Responder  string     `json:"responder,omitempty"`
+	Actor      string     `json:"actor,omitempty"`
+	At         *time.Time `json:"decided_at,omitempty"`
+	AcceptedAt *time.Time `json:"accepted_at,omitempty"`
+	NextID     string     `json:"next_id,omitempty"`
+	Assigned   bool       `json:"assigned_to_you,omitempty"`
 }
 
 func responseForExpiry(row store.NotificationOutboxRecord, alert notify.Alert) *expiryResponse {
 	if row.Destination != notify.DestinationExpiryOwner || alert.Response == nil {
 		return nil
 	}
-	r := &expiryResponse{State: row.Decision, DueAt: alert.Response.DueAt, Responder: row.Responder, Actor: row.DecidedBy, At: row.DecidedAt}
+	r := &expiryResponse{State: row.Decision, DueAt: alert.Response.DueAt, Responder: row.Responder, Actor: row.DecidedBy, At: row.DecidedAt, AcceptedAt: row.ExpiryAcceptedAt}
 	if r.State == "" {
 		r.State = "waiting"
 	}

@@ -50,6 +50,12 @@ func (o *Orchestrator) RespondToExpiryWithRoles(ctx context.Context, tenant stri
 // EscalateExpiryResponses uses the persisted deadline, including when the
 // original email failed. One blocked delivery must not block the next case.
 func (o *Orchestrator) EscalateExpiryResponses(ctx context.Context, tenant string, owners *notify.ExpiryOwners, now time.Time) error {
+	return o.EscalateExpiryResponsesWithRoles(ctx, tenant, owners, now, authz.NewRegistry())
+}
+
+// EscalateExpiryResponsesWithRoles rechecks accepted work with the same
+// registered roles used when a signed-in operator makes a decision.
+func (o *Orchestrator) EscalateExpiryResponsesWithRoles(ctx context.Context, tenant string, owners *notify.ExpiryOwners, now time.Time, roles *authz.Registry) error {
 	if owners == nil {
 		return nil
 	}
@@ -68,7 +74,7 @@ func (o *Orchestrator) EscalateExpiryResponses(ctx context.Context, tenant strin
 		errs = append(errs, err)
 	}
 	for _, id := range transfers {
-		if err := o.decideExpiry(ctx, tenant, id, owners, "", false, nil, now); err != nil {
+		if err := o.decideExpiry(ctx, tenant, id, owners, "", false, roles, now); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -85,6 +91,13 @@ func (o *Orchestrator) requireExpiryBackupTx(ctx context.Context, tx pgx.Tx, ten
 	if err != nil {
 		return err
 	}
+	if !expiryPermissions(roles, grants) {
+		return ErrExpiryBackupAccess
+	}
+	return nil
+}
+
+func expiryPermissions(roles *authz.Registry, grants map[string][]string) bool {
 	var read, write bool
 	for name, permissions := range grants {
 		role, known := roles.Role(name)
@@ -97,15 +110,26 @@ func (o *Orchestrator) requireExpiryBackupTx(ctx context.Context, tx pgx.Tx, ten
 		read = read || role.Allows(authz.NotificationsRead)
 		write = write || role.Allows(authz.NotificationsWrite)
 	}
-	if !read || !write {
-		return ErrExpiryBackupAccess
+	return read && write
+}
+
+// Distinguish an explicit revocation from missing or unsettled
+// membership. A federated account can rely on session claims alone.
+func (o *Orchestrator) expiryResponderLostAccessTx(ctx context.Context, tx pgx.Tx, tenant string, row store.NotificationOutboxRecord, roles *authz.Registry) (bool, error) {
+	seq, offboarded, err := o.store.LockAcceptedResponderTx(ctx, tx, tenant, row.ResponderRef, row.IdempotencyKey)
+	if err != nil || offboarded || seq == 0 || roles == nil {
+		return offboarded, err
 	}
-	return nil
+	grants, err := o.store.LockExpiryBackupRolesTx(ctx, tx, tenant, row.ResponderRef, seq)
+	if err != nil || len(grants) == 0 {
+		return false, err
+	}
+	return !expiryPermissions(roles, grants), nil
 }
 
 // Lock the original delivery before checking the command. The timer and
 // manual commands share one canonical event ID. A second decision is only
-// possible for an accepted notice on a handoff or a verified owner transfer.
+// possible on handoff, verified ownership transfer or loss of responder access.
 func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64, owners *notify.ExpiryOwners, actor string, handoff bool, roles *authz.Registry, now time.Time) error {
 	if owners == nil || o.outbox == nil || o.log == nil {
 		return ErrExpiryState
@@ -134,7 +158,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 		} else if row.OutboxStatus == "processing" {
 			return nil
 		} else if row.ExpiryDue == nil {
-			if row.Decision != "accepted" || !row.ExpiryTransferred || row.NextNoticeID != nil || row.OutboxStatus != "delivered" {
+			if row.Decision != "accepted" || row.NextNoticeID != nil || row.OutboxStatus != "delivered" {
 				return nil
 			}
 		} else if row.ExpiryDue.After(now) && !row.ExpiryTransferred {
@@ -151,12 +175,22 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 		}
 		if !found {
 			d := store.ExpiryDecision{NoticeKey: row.IdempotencyKey, CertificateID: a.CertificateID, OwnerID: a.OwnerID, At: now.UTC(), ActorRef: actor}
+			lostAccess := false
+			if automatic && afterAccept && !row.ExpiryTransferred {
+				lostAccess, err = o.expiryResponderLostAccessTx(ctx, tx, tenant, row, roles)
+				if err != nil {
+					return err
+				}
+				if !lostAccess {
+					return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
+				}
+			}
 			plan, err := owners.PlanTx(ctx, tx, a, now, row.ExpiryTransferred)
 			if err != nil {
 				return err
 			}
 			next := plan.Next
-			if automatic && afterAccept && (plan.ReplacementOwner == "" || !plan.Valid || next == nil || !next.Request.DueAt.After(now)) {
+			if automatic && afterAccept && (!plan.Valid || (plan.ReplacementOwner != "" && (next == nil || !next.Request.DueAt.After(now))) || (plan.ReplacementOwner == "" && !lostAccess)) {
 				// Keep the original record until the new owner has a usable
 				// contact. No event or delivery is warranted on a failed check.
 				return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
@@ -233,7 +267,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 			return err
 		}
 		if d.NextKey != "" {
-			if err := o.queueExpiryFollowup(ctx, tx, a, d); err != nil {
+			if err := o.queueExpiryFollowup(ctx, tx, a, d, afterAccept); err != nil {
 				return err
 			}
 		}
@@ -245,7 +279,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 	return conflict
 }
 
-func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a notify.Alert, d store.ExpiryDecision) error {
+func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a notify.Alert, d store.ExpiryDecision, afterAccept bool) error {
 	dest := notify.DestinationExpiryOwner
 	if d.State == "exhausted" {
 		dest = notify.DestinationExpiry
@@ -253,10 +287,16 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 		a.Recipient = nil
 		a.ThresholdDays = nil
 		a.Detail = "Nobody accepted the latest request before its deadline. The backup list is exhausted. Contact the current owner and assign a responder now."
+		if afterAccept {
+			a.Detail = "The person who accepted can no longer respond. The backup list is exhausted. Check permissions and assign a responder now."
+		}
 	} else {
 		a.Response = &notify.ExpiryRequest{ResponderRef: d.NextRef, Position: d.NextPosition, DueAt: *d.NextDue, Assignment: a.Response.Assignment, Ownership: a.Response.Ownership}
 		a.Recipient = &notify.AlertRecipient{Kind: "certificate_backup", Subject: d.NextBinding}
 		a.Detail = notify.ExpiryInstructions(d.NextPosition, true, *d.NextDue)
+		if afterAccept && d.State == "escalated" {
+			a.Detail = "The person who accepted can no longer respond. " + a.Detail
+		}
 		if transfer := d.Transfer; transfer != nil {
 			a.OwnerID = transfer.OwnerID
 			a.Response.Assignment, a.Response.Ownership = transfer.Assignment, &transfer.Ownership

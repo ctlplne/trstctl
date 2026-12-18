@@ -68,11 +68,14 @@ func (s *Store) ApplyExpiryDecisionTx(ctx context.Context, tx pgx.Tx, tenant str
 		return errors.New("store: inconsistent certificate response destination")
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO notification_responses
-  (tenant_id,notice_key,certificate_id,owner_id,state,decided_at,actor_ref,next_key,last_event_sequence)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+  (tenant_id,notice_key,certificate_id,owner_id,state,decided_at,actor_ref,next_key,last_event_sequence,accepted_at)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $5::text='accepted' THEN $6::timestamptz END)
   ON CONFLICT (tenant_id,notice_key) DO UPDATE SET
   state=EXCLUDED.state, decided_at=EXCLUDED.decided_at, actor_ref=EXCLUDED.actor_ref,
-  next_key=EXCLUDED.next_key, last_event_sequence=EXCLUDED.last_event_sequence
+  next_key=EXCLUDED.next_key, last_event_sequence=EXCLUDED.last_event_sequence,
+  accepted_at=coalesce(notification_responses.accepted_at,
+    CASE WHEN notification_responses.state='accepted' THEN notification_responses.decided_at END,
+    EXCLUDED.accepted_at)
   WHERE notification_responses.tenant_id=$1 AND notification_responses.last_event_sequence<EXCLUDED.last_event_sequence`,
 		tenant, d.NoticeKey, d.CertificateID, d.OwnerID, d.State, d.At, d.ActorRef, d.NextKey, seq)
 	return err
@@ -131,18 +134,43 @@ func (s *Store) LockExpiryNoticeTx(ctx context.Context, tx pgx.Tx, tenant string
 	return getNotificationOutboxTx(ctx, tx, tenant, locked)
 }
 
+const acceptedResponderChanged = `(m.status='offboarded' OR m.last_event_sequence>d.last_event_sequence OR EXISTS (
+ SELECT 1 FROM tenant_custom_roles r
+ WHERE r.tenant_id=m.tenant_id AND r.name=ANY(m.roles) AND r.event_sequence>d.last_event_sequence))`
+
+// LockAcceptedResponderTx repeats the directory change check under the
+// membership lock. An uncommitted or unrelated change is not grounds to
+// notify another person. No directory names or addresses leave this lookup.
+func (s *Store) LockAcceptedResponderTx(ctx context.Context, tx pgx.Tx, tenant, ref, key string) (int64, bool, error) {
+	if err := s.LockTenantMemberSubjectRefTx(ctx, tx, tenant, ref); err != nil {
+		return 0, false, err
+	}
+	var sequence int64
+	var offboarded bool
+	err := tx.QueryRow(ctx, `SELECT m.last_event_sequence,m.status='offboarded'
+ FROM tenant_members m JOIN notification_responses d ON d.tenant_id=m.tenant_id AND d.actor_ref=m.subject_ref
+ WHERE m.tenant_id=$1 AND m.subject_ref=$2 AND d.notice_key=$3 AND d.state='accepted'
+ AND `+acceptedResponderChanged+` FOR SHARE OF m`, tenant, ref, key).Scan(&sequence, &offboarded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return sequence, offboarded, err
+}
+
 // A person's acceptance stops that person's timer. A later transfer of
 // the same active certificate starts a separate decision for the new owner.
+// A changed directory member or role warrants a fresh access check.
 // Join the projected decision to its exact original receipt so already
 // accepted notices work across an upgrade without manufacturing history.
 const acceptedTransferFrom = ` FROM notification_responses d
  JOIN outbox o ON o.tenant_id=d.tenant_id AND o.idempotency_key=d.notice_key
- JOIN certificates c ON c.tenant_id=d.tenant_id AND c.id=d.certificate_id`
+ JOIN certificates c ON c.tenant_id=d.tenant_id AND c.id=d.certificate_id
+ LEFT JOIN tenant_members m ON m.tenant_id=d.tenant_id AND m.subject_ref=d.actor_ref`
 const acceptedTransferFilter = `d.state='accepted' AND d.next_key='' AND o.expiry_due_at IS NULL
  AND o.status='delivered' AND o.expiry_responder_ref=d.actor_ref
  AND (o.expiry_certificate_id=c.id OR (o.expiry_certificate_id IS NULL AND split_part(o.idempotency_key,':',2)=c.id::text))
  AND c.status='active' AND c.not_after>$1 AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
- AND ` + expiryTransferredSQL
+ AND o.destination='notification.expiry_owner' AND (` + expiryAssignmentChangedSQL + ` OR ` + acceptedResponderChanged + `)`
 
 // Keep this batch separate from expiring deadlines. An assignment with
 // no attested contact can wait for a correction without blocking other

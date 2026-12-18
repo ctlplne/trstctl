@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
+import { expiryResponseLabel } from "@/lib/notificationAttention";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { Notification } from "@/lib/api";
 import { useQueryClient } from "@/lib/query";
@@ -86,10 +87,15 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
     <section aria-label={t("notifications.response.title")} className="grid gap-2 rounded-md border bg-muted/30 p-4 text-sm">
       <h3 className="font-semibold">{t("notifications.response.title")}</h3>
       <p aria-live="polite" className="wrap-anywhere">
-        {t(`notifications.response.${r.state}`)} {r.actor || r.responder || t("notifications.response.unavailable")}
+        {t(expiryResponseLabel(r))} {r.actor || r.responder || t("notifications.response.unavailable")}
       </p>
       <p className="text-muted-foreground">{t("notifications.response.deadline", { time: formatDateTime(r.due_at) })}</p>
-      {r.decided_at ? <p>{t("notifications.response.record", { time: formatDateTime(r.decided_at) })}</p> : null}
+      {r.accepted_at && r.state !== "accepted" ? (
+        <p>{t("notifications.response.earlier", { person: r.responder || t("notifications.response.unavailable"), time: formatDateTime(r.accepted_at) })}</p>
+      ) : null}
+      {r.decided_at && (r.state === "accepted" || r.decided_at !== r.accepted_at) ? (
+        <p>{t("notifications.response.record", { time: formatDateTime(r.decided_at) })}</p>
+      ) : null}
       {waiting && inTime && notification.delivered_at && !canWrite ? <p className="text-risk-critical">{t("notifications.response.readOnly")}</p> : null}
       {waiting ? <p>{t("notifications.response.silence")}</p> : null}
       {r.state === "accepted" ? <p>{t("notifications.response.open")}</p> : null}

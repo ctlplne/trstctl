@@ -210,8 +210,122 @@ func (f responseFixture) checkExpiryReadiness(t *testing.T, status string, prima
 	}
 }
 
-// A contact stored in the directory is not evidence that a live member
-// can be addressed. Compare the read-only check with the real SMTP relay.
+// Losing access after accepting a warning cannot leave the case with a
+// responder who can no longer act. A role update that preserves both grants
+// must not page somebody else.
+func TestServedExpiryAcceptedAccessLoss(t *testing.T) {
+	f := setupWritableResponder(t)
+	setRoles := func(subject, email string, roles ...string) {
+		t.Helper()
+		if _, err := f.h.srv.orch.UpsertTenantMember(t.Context(), f.h.tenant, store.TenantMember{Subject: subject, DisplayName: subject, Email: email, Roles: roles, Source: "manual"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.respond(t, first, "alex", "accept", "first-owner", http.StatusOK)
+	recorded := f.notice(t, first.IdempotencyKey)
+	if recorded.DecidedAt == nil {
+		t.Fatal("acceptance needs a timestamp")
+	}
+	setRoles("alex", responseOwner, "admin")
+	f.run(t)
+	f.checkResponse(t, first, "accepted", "alex")
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("a valid role change started a second response")
+	}
+	setRoles("alex", responseOwner, "viewer")
+	f.restart(t)
+	f.run(t)
+	if n := len(f.relay.envelopes); n != 1 {
+		t.Fatalf("after acceptance and loss of write access got %d messages, want one for the backup", n)
+	}
+	backup := f.checkFollowup(t, "expiry-backup:"+f.cert.ID+":1", responseBackup)
+	f.checkResponse(t, first, "escalated", "")
+	assertHistory := func() {
+		t.Helper()
+		status, body := secretsReq(t, f.h, http.MethodGet, fmt.Sprintf("/api/v1/notifications/%d", shownOutboxID(f.h.tenant, first.ID)), f.admin, nil)
+		var detail struct {
+			Response struct {
+				Accepted time.Time `json:"accepted_at"`
+			} `json:"response"`
+		}
+		if status != http.StatusOK || json.Unmarshal(body, &detail) != nil || !detail.Response.Accepted.Equal(*recorded.DecidedAt) {
+			t.Fatal("lost the previous responder's acceptance time")
+		}
+	}
+	assertHistory()
+	f.respond(t, backup, "robin", "accept", "backup-takes-over", http.StatusOK)
+	f.checkResponse(t, backup, "accepted", "robin")
+	setRoles("robin", responseBackup, "viewer")
+	f.run(t)
+	if len(f.relay.envelopes) != 1 {
+		t.Fatal("lost backup permission did not reach the team exactly once")
+	}
+	capture := <-f.relay.envelopes
+	if len(capture.recipients) != 1 || capture.recipients[0] != "<"+responseTeam+">" {
+		t.Fatal("access loss sent to the wrong mailbox")
+	}
+	message, err := mail.ReadMessage(strings.NewReader(capture.message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(quotedprintable.NewReader(message.Body))
+	if err != nil || !strings.Contains(string(body), f.cert.Serial) || !strings.Contains(string(body), "can no longer respond") || strings.Contains(string(body), "Nobody accepted") {
+		t.Fatal("the final alert must explain lost responder access, not a missed deadline")
+	}
+	f.checkResponse(t, backup, "exhausted", "")
+	if err := f.h.srv.proj.Rebuild(t.Context(), f.h.log); err != nil {
+		t.Fatal(err)
+	}
+	assertHistory()
+	f.run(t)
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("duplicate mail after access loss")
+	}
+}
+
+func TestServedExpiryAcceptedOffboard(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.respond(t, first, "alex", "accept", "before-departure", http.StatusOK)
+	f.offboard(t, "alex")
+	f.run(t)
+	if n := len(f.relay.envelopes); n != 1 {
+		t.Fatalf("after offboarding got %d messages, want one for the backup", n)
+	}
+	f.checkFollowup(t, "expiry-backup:"+f.cert.ID+":1", responseBackup)
+	f.checkResponse(t, first, "escalated", "")
+}
+
+func TestServedExpiryAcceptedRoleChange(t *testing.T) {
+	f := setupWritableResponder(t)
+	define := func(perms ...string) {
+		t.Helper()
+		if _, err := f.h.srv.orch.DefineTenantCustomRole(t.Context(), f.h.tenant, projections.TenantCustomRoleUpserted{Name: "responders", Permissions: perms}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	define("notifications:read", "notifications:write")
+	if _, err := f.h.srv.orch.UpsertTenantMember(t.Context(), f.h.tenant, store.TenantMember{Subject: "alex", DisplayName: "alex", Email: responseOwner, Roles: []string{"responders"}, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.respond(t, first, "alex", "accept", "before-role-change", http.StatusOK)
+	define("notifications:read")
+	f.run(t)
+	if n := len(f.relay.envelopes); n != 1 {
+		t.Fatalf("after removing response permission from a custom role got %d messages, want one for the backup", n)
+	}
+	f.checkFollowup(t, "expiry-backup:"+f.cert.ID+":1", responseBackup)
+	f.checkResponse(t, first, "escalated", "")
+}
+
 // An email route is not permission to act. Recheck the next person's
 // current grants at the handoff, including after an acceptance.
 func TestServedExpiryHandoffRequiresResponderRights(t *testing.T) {
@@ -301,6 +415,8 @@ func TestServedExpiryHandoffDuringBackupRoleChange(t *testing.T) {
 	}
 }
 
+// A contact stored in the directory is not evidence that a live member
+// can be addressed. Compare the read-only check with the real SMTP relay.
 func TestServedExpiryContactReadinessFollowsMembership(t *testing.T) {
 	f := setupExpiryResponse(t, true)
 	status, body := secretsReq(t, f.h, http.MethodGet, "/api/v1/owners", f.admin, nil)

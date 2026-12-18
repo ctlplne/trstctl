@@ -4050,7 +4050,7 @@ func componentSchemas() map[string]*Schema {
 	notificationList.Properties["next_reply"] = ref("Notification")
 	expiryResponse := object(map[string]*Schema{
 		"state":  {Type: "string", Enum: []string{"waiting", "accepted", "escalated", "handed_off", "exhausted", "changed"}},
-		"due_at": timestamp(), "decided_at": timestamp(), "actor": str(), "responder": str(), "assigned_to_you": {Type: "boolean"}, "next_id": str(),
+		"due_at": timestamp(), "decided_at": timestamp(), "actor": str(), "responder": str(), "assigned_to_you": {Type: "boolean"}, "next_id": str(), "accepted_at": timestamp(),
 	}, "state", "due_at")
 	notification := object(map[string]*Schema{
 		"response": ref("ExpiryResponse"),

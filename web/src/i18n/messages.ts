@@ -27170,6 +27170,18 @@ export const messages = {
     defaultMessage: "Accepted by",
     description: "Personal certificate expiry response in the alert center.",
   },
+  "notifications.response.earlier": {
+    defaultMessage: "Earlier acceptance by {person} on {time}",
+    description: "Original responder and time before the latest state change.",
+  },
+  "notifications.response.accessEscalated": {
+    defaultMessage: "Response access lost. Escalated from",
+    description: "An earlier responder accepted and then lost access.",
+  },
+  "notifications.response.accessExhausted": {
+    defaultMessage: "Response access lost. Assign a new responder. Last responder",
+    description: "An earlier responder lost access and no further backup is available.",
+  },
   "notifications.response.escalated": {
     defaultMessage: "No reply. Escalated from",
     description: "Personal certificate expiry response in the alert center.",

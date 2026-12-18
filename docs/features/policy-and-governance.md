@@ -622,9 +622,24 @@ If the service cannot confirm both permissions from the member's current
 roles, it refuses the handoff. The existing acceptance or pending deadline
 stays in force. Check the backup's access with an administrator and try
 again. No one gets additional rights by receiving email. Unattended
-escalations still follow the configured chain and its deadlines. A final
-team warning means the latest request went unanswered. An earlier
-responder may have accepted before handing off.
+escalations still follow the configured chain and its deadlines. If the final
+responder misses the deadline, the team warning identifies the missed
+request. A different person may have accepted an earlier request.
+
+When the person who accepted is offboarded or loses a required directory
+permission, the next lifecycle scan checks the remaining contacts. An
+eligible backup gets a separate request. If the backup list is exhausted,
+the team receives a warning about lost access. Check the affected account
+and the current owner before assigning the work. A role change that
+retains both permissions leaves the acceptance in place. The check uses
+committed directory membership and role definitions. It cannot infer
+session-only permissions from an empty directory role list.
+
+In **Alerts and delivery**, check the original reply time as well as
+the latest action. The API returns `response.accepted_at` when the
+earlier acceptance is available. For older completed handoffs without
+that date, use the original event log. A successful transfer does not
+prove that the endpoint has received a replacement certificate.
 
 Reading a pending notice preserves its read time. If delivery later fails,
 find it in **Delivery failures**. The API reports `dead` with the original

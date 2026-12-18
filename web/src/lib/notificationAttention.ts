@@ -1,5 +1,13 @@
 import type { Notification } from "@/lib/api";
 
+// A later escalation may follow an acceptance when the responder
+// loses permission. Do not tell the operator that nobody replied.
+export function expiryResponseLabel(response: NonNullable<Notification["response"]>) {
+  if (response.accepted_at && response.state === "escalated") return "notifications.response.accessEscalated";
+  if (response.accepted_at && response.state === "exhausted") return "notifications.response.accessExhausted";
+  return `notifications.response.${response.state}` as const;
+}
+
 export function deliveryFailureKey(reason: Notification["last_error"]) {
   if (reason === "notification_test_destination_changed") return "notifications.failure.changed";
   if (reason === "notification_destination_blocked") return "notifications.failure.blocked";

@@ -30387,6 +30387,10 @@
       },
       "ExpiryResponse": {
         "properties": {
+          "accepted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "actor": {
             "type": "string"
           },

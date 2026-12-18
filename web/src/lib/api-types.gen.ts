@@ -5799,6 +5799,7 @@ export interface EvidenceReport {
 }
 
 export interface ExpiryResponse {
+  accepted_at?: string;
   actor?: string;
   assigned_to_you?: boolean;
   decided_at?: string;

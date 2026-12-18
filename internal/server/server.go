@@ -5104,7 +5104,7 @@ func (s *Server) runLifecycleAlertsAt(ctx context.Context, now time.Time) (int, 
 					errs = append(errs, tenantErr)
 				}
 			}
-			if err := s.orch.EscalateExpiryResponses(ctx, tenant, owners, now); err != nil {
+			if err := s.orch.EscalateExpiryResponsesWithRoles(ctx, tenant, owners, now, s.api.ExpiryRoleRegistry()); err != nil {
 				if tenantErr := s.lifecycleTenantError("expiry responses", tenant, err); tenantErr != nil {
 					errs = append(errs, tenantErr)
 				}
