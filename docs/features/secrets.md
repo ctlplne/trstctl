@@ -551,7 +551,7 @@ your program with them in the child environment, never writing the value to disk
 via the normal `GET /api/v1/secrets/store/{name}` RBAC path:
 
 ```sh
-trstctl-cli run --secret DB_PASSWORD=db/password -- env
+trstctl-cli run --secret DB_PASSWORD=db/password -- ./payments-api
 trstctl-cli run --resolve --secret DATABASE_URL=app/db/dsn -- ./payments-api
 ```
 

@@ -627,7 +627,7 @@ reviewed tenant, principal, CA, CSR/name, profile, and TTL. The server returns `
 if that reviewed plan is stale.
 
 ```bash
-trstctl-cli run --secret DB_PASSWORD=db/password -- env
+trstctl-cli run --secret DB_PASSWORD=db/password -- ./payments-api
 trstctl-cli run --resolve --secret DATABASE_URL=app/db/dsn -- ./payments-api
 ```
 

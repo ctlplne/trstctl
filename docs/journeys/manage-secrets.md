@@ -39,8 +39,10 @@ services to stop hard-coding secrets.
 
 The control plane keeps the store off until an administrator enables it.
 From the same directory, with the same user and configuration as the running
-service, validate the proposed setting before restarting. If you normally
-supply a `--config` file, include it in the check.
+service, validate the proposed setting before restarting. If the service
+reads JSON, set `TRSTCTL_CONFIG_FILE` to the absolute path of that file in
+both the check environment and the service configuration. Environment
+settings override values from the file.
 
 ```sh
 TRSTCTL_SECRETS_ENABLE_API=true trstctl --check-config
@@ -315,13 +317,13 @@ today (see [Current limitations](../limitations.md) and
    after the child exits.
 
    ```sh
-   trstctl-cli run --secret DB_PASSWORD=db/password -- env
+   trstctl-cli run --secret DB_PASSWORD=db/password -- ./payments-api
    trstctl-cli run --resolve --secret DATABASE_URL=app/db/dsn -- ./payments-api
    ```
 
-   -> `env` is useful only in an isolated lab because it prints the child
-   environment. In production, point `run` at the application process itself and
-   never use a debug command that dumps environment variables into logs. If access
+   Replace `./payments-api` with your trusted application. Verify it can use
+   the new credential, for example by reading a test row. Keep environment
+   variables out of debug output and logs. If access
    fails, correct the named secret, reference, tenant, or permission and retry the
    reviewed plan. If the secret version changed, review again before execution.
 

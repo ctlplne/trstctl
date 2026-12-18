@@ -675,9 +675,11 @@ certificate immediately. To enroll a client, choose **Open protocol setup and
 readiness (new tab)** in the wizard. Select the enrollment method to see its
 tenant binding, prerequisites and live status. Check the proposed settings on
 the control-plane host with `trstctl --check-config`, using the same environment
-and `--config` file as the service. Restart the service with the validated
-settings, then refresh the guide and check the responder before enrolling a
-client. The original tab keeps your place in setup.
+and working directory as the service. If the service uses a JSON file, set
+`TRSTCTL_CONFIG_FILE` to its absolute path before running the check. Set it
+for the service as well. Restart with the validated settings, then refresh
+the guide and check the responder before enrolling a client. The original
+tab keeps your place in setup.
 
 ### Issue your first cert
 

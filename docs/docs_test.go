@@ -71,6 +71,40 @@ func read(t *testing.T, rel string) string {
 	return string(b)
 }
 
+// The server selects JSON through the environment. The CLI run examples
+// pass actual credentials to the child even during a hands-on evaluation.
+func TestOperatorConfigurationAndSecretExamples(t *testing.T) {
+	for _, path := range []string{"getting-started.md", "journeys/manage-secrets.md"} {
+		guide := read(t, path)
+		if strings.Contains(guide, "`--config`") || !strings.Contains(guide, "TRSTCTL_CONFIG_FILE") || !strings.Contains(guide, "trstctl --check-config") {
+			t.Errorf("%s must select the same configuration file as the running server", path)
+		}
+	}
+	for _, path := range []string{"cli.md", "features/secrets.md", "journeys/manage-secrets.md"} {
+		guide := read(t, path)
+		examples := 0
+		for _, line := range strings.Split(guide, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "trstctl-cli run ") || !strings.Contains(line, "--secret ") {
+				continue
+			}
+			examples++
+			_, child, found := strings.Cut(line, " -- ")
+			fields := strings.Fields(child)
+			if !found || len(fields) == 0 {
+				t.Errorf("%s missing child process for secret injection", path)
+				continue
+			}
+			switch filepath.Base(fields[0]) {
+			case "env", "printenv", "set", "export":
+				t.Errorf("%s must not send injected secrets to an environment dump", path)
+			}
+		}
+		if examples == 0 {
+			t.Errorf("%s missing application injection example", path)
+		}
+	}
+}
+
 // requireOrderedTokens binds a reality guard to executable statements in their
 // security-relevant order. Plain presence checks are not enough for sequences
 // such as "inspect, correct once, inspect again" because a refactor could leave
