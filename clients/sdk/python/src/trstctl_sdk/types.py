@@ -8334,6 +8334,7 @@ FirstIssuanceRetryRequest = TypedDict(
     {
         'reason': str,
         'request_key': str,
+        'vault_refusal_sha256': str,
     },
     total=False,
 )
@@ -11910,6 +11911,7 @@ Notification = TypedDict(
         'destination': str,
         'detail': str,
         'escalation_recipients': list[dict[str, Any]],
+        'has_retry_history': bool,
         'id': str,
         'idempotency_key': str,
         'identity_id': str,

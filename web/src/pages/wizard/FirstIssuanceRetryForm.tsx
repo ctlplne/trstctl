@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -13,13 +15,16 @@ export function FirstIssuanceRetryForm({
   savedReason,
   busy,
   onRetry,
+  vaultSigning,
 }: {
   result: WizardPublicResult;
   savedReason?: string;
   busy: boolean;
-  onRetry: (reason: string) => Promise<void>;
+  onRetry: (reason: string, refusalDigest?: string) => Promise<void>;
+  vaultSigning?: "authorized" | "restricted";
 }) {
   const { t } = useTranslation();
+  const [confirmed, confirm] = useState<string>();
   const action = useCapabilityExecution("F4", "retryFirstIssuance");
   const {
     register,
@@ -30,6 +35,10 @@ export function FirstIssuanceRetryForm({
     defaultValues: { reason: savedReason ?? "" },
   });
   if (result.delivery?.status !== "failed" || !result.retry) return null;
+  const refusal = result.retry.vault_refusal_sha256;
+  if (refusal !== undefined && vaultSigning !== "authorized")
+    return <p role="status">{t(vaultSigning === "restricted" ? "request.vault.noSigning" : "request.vault.openApproval")}</p>;
+  const ready = action.runnable && !busy && (refusal === undefined || (refusal === confirmed && /^[a-f0-9]{64}$/.test(refusal)));
   return (
     <div className="grid gap-3">
       {result.state === "issued" && <p role="alert">{t("wizard.firstLeaf.deliveryFailed")}</p>}
@@ -42,7 +51,10 @@ export function FirstIssuanceRetryForm({
             className="grid gap-3"
             onSubmit={(event) =>
               void handleSubmit(async ({ reason }) => {
-                if (action.runnable && !busy) await onRetry(reason);
+                if (ready) {
+                  if (refusal === undefined) await onRetry(reason);
+                  else await onRetry(reason, refusal);
+                }
               })(event)
             }
           >
@@ -58,8 +70,24 @@ export function FirstIssuanceRetryForm({
                 />
               )}
             </Field>
-            <Button type="submit" className="justify-self-start" disabled={busy || !action.runnable}>
-              {t(savedReason !== undefined ? "wizard.firstLeaf.recoveryRepeat" : "wizard.firstLeaf.recoverySubmit")}
+            {refusal !== undefined ? (
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox
+                  checked={confirmed === refusal}
+                  onChange={(e) => confirm(e.target.checked ? refusal : undefined)}
+                  disabled={busy || !action.runnable}
+                />
+                <span>{t("request.vault.signingConsent")}</span>
+              </label>
+            ) : null}
+            <Button type="submit" className="h-auto min-h-8 max-w-full justify-self-start py-1 whitespace-normal wrap-anywhere" disabled={!ready}>
+              {t(
+                savedReason !== undefined
+                  ? "wizard.firstLeaf.recoveryRepeat"
+                  : refusal !== undefined
+                    ? "request.vault.signingSubmit"
+                    : "wizard.firstLeaf.recoverySubmit",
+              )}
             </Button>
           </form>
         </>

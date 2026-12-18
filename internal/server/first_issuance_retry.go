@@ -23,11 +23,22 @@ import (
 )
 
 func (s *Server) RetryFirstIssuance(ctx context.Context, tenantID, identityID, requestKey, retryKey, reason string) (store.FirstIssuanceRetryReceipt, error) {
+	return s.retryWithVaultIntent(ctx, tenantID, identityID, requestKey, retryKey, reason, "")
+}
+
+func (s *Server) RetryAfterVaultRefusal(ctx context.Context, tenantID, identityID, requestKey, retryKey, reason, pin string) (store.FirstIssuanceRetryReceipt, error) {
+	if len(pin) != 64 {
+		return store.FirstIssuanceRetryReceipt{}, store.ErrIssuanceRetryUnavailable
+	}
+	return s.retryWithVaultIntent(ctx, tenantID, identityID, requestKey, retryKey, reason, pin)
+}
+
+func (s *Server) retryWithVaultIntent(ctx context.Context, tenantID, identityID, requestKey, retryKey, reason, pin string) (store.FirstIssuanceRetryReceipt, error) {
 	d, ok := s.obHandler.(*issuanceDispatcher)
 	if !ok || d == nil {
 		return store.FirstIssuanceRetryReceipt{}, store.ErrIssuanceRetryUnavailable
 	}
-	return s.orch.RequestFirstIssuanceRetryWithProof(ctx, tenantID, identityID, requestKey, retryKey, reason,
+	return s.orch.RequestFirstIssuanceRetryWithProof(ctx, tenantID, identityID, requestKey, retryKey, reason, pin,
 		func(ctx context.Context, command store.FirstIssuanceRetryCommand, vault *store.VaultRecoveryGrant) (string, error) {
 			return d.qualifyFirstIssuanceRetry(ctx, tenantID, command, vault)
 		})
@@ -51,7 +62,8 @@ func (s *Server) FirstIssuanceRetryReadiness(ctx context.Context, tenantID, iden
 	if command.Status != "failed" {
 		return result, nil
 	}
-	proof, err := d.qualifyFirstIssuanceRetry(ctx, tenantID, command, &store.VaultRecoveryGrant{})
+	var grant store.VaultRecoveryGrant
+	proof, err := d.qualifyFirstIssuanceRetry(ctx, tenantID, command, &grant)
 	if errors.Is(err, store.ErrIssuanceRetryUnavailable) {
 		result.Reason = strings.TrimPrefix(err.Error(), store.ErrIssuanceRetryUnavailable.Error()+": ")
 		return result, nil
@@ -60,7 +72,12 @@ func (s *Server) FirstIssuanceRetryReadiness(ctx context.Context, tenantID, iden
 		return result, err
 	}
 	result.Allowed = true
-	if proof == store.VaultSignedReceipt {
+	if proof == store.VaultRefusalReceipt {
+		result.VaultRefusalSHA256 = grant.EvidenceSHA256
+		result.Reason = "The Vault administrator supplied a refusal receipt. Confirm the cause was repaired before authorizing one new signing attempt. The worker checks the original request and refusal with Vault first."
+		return result, nil
+	}
+	if proof == store.VaultSignedReceipt || proof == store.VaultSecondReceipt {
 		result.Reason = "The Vault administrator supplied a signing receipt. Verify and recover the original certificate. This attempt cannot sign a new certificate."
 		return result, nil
 	}
@@ -135,14 +152,37 @@ func (d *issuanceDispatcher) qualifyFirstIssuanceRetry(ctx context.Context, tena
 		}
 		if attempt.Attempts > 0 && enrollmentdiag.VaultSigningClass(attempt.LastError) != "" {
 			ref := vaultpki.SigningAuditReference(tenantID, ca.ProviderIdempotencyKey(key))
+			second := ca.VaultResubmissionKey(key)
+			claims, err := d.store.ClaimedVaultAttempts(ctx, tenantID, []string{second})
+			if err != nil {
+				return "", err
+			}
+			used := claims[second]
+			if used {
+				ref = vaultpki.SigningAuditReference(tenantID, ca.ProviderIdempotencyKey(second))
+			}
 			if d.externalCAs != nil && attempt.Status == "failed" && attempt.Attempts < 2147483647 {
 				entry := d.externalCAs.byID[selection.ID]
 				if entry.boundTo(tenantID) && entry.meta.Type == "vaultpki" && entry.vaultRecovery != nil {
-					if evidence, e := entry.vaultRecovery.inspect(ref); e == nil && evidence.Outcome == "signed" {
+					if evidence, e := entry.vaultRecovery.inspect(ref); e == nil {
+						kind := store.VaultSignedReceipt
+						if evidence.Outcome == "refused" {
+							if used {
+								return refuse("Vault refused the additional signing attempt. Reconcile it with the issuer before requesting a replacement. No further signing attempt is authorized.")
+							}
+							if !evidence.MatchesRefusal(attempt.LastError) {
+								return refuse("The refusal does not match the original Vault failure. Do not resubmit.")
+							}
+							kind = store.VaultRefusalReceipt
+						} else if evidence.Outcome != "signed" {
+							return refuse("Unsupported Vault evidence.")
+						} else if used {
+							kind = store.VaultSecondReceipt
+						}
 						grant, err := d.store.VaultRecoveryGrant(ctx, tenantID, key, evidence.Digest)
 						if err == nil && grant.Attempts == attempt.Attempts {
 							*vault = grant
-							return store.VaultSignedReceipt, nil
+							return kind, nil
 						}
 						if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 							return "", err

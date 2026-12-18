@@ -401,6 +401,92 @@ describe("ticket-intake relay visibility", () => {
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
   });
 
+  it.each(["verified", "changed", "malformed", "no-write", "unknown"])(
+    "requires a separate decision for a Vault signing retry when the receipt is %s",
+    async (mode) => {
+      const user = userEvent.setup();
+      const request = {
+        id: "vault-refusal",
+        tenant_id: "tenant-1",
+        subject: "orders.test",
+        requester: "app",
+        status: "approved",
+        identity_id: "order-id",
+        issuer: { source: "external", id: "vault-1" },
+        issuance_status: "issuance_failed",
+        issuance_failure_code: mode === "unknown" ? "external_ca_vault_result_unconfirmed" : "external_ca_vault_request_refused",
+        vault_audit_reference: "trstctl-v1-" + "2".repeat(64),
+      };
+      const key = "issuance-request-issue:vault-refusal";
+      const pin = mode === "malformed" ? "invalid" : "f".repeat(64);
+      const result = (digest: string) => ({
+        identity_id: request.identity_id,
+        request_key: key,
+        state: "failed",
+        issuance_failure_code: request.issuance_failure_code,
+        delivery: { status: "failed", attempts: 10 },
+        retry: { allowed: true, reason: "Vault refusal evidence is available", vault_refusal_sha256: digest },
+      });
+      apiMock.issuanceRequests.mockResolvedValue({ items: [request], open: 0, guidance: "" });
+      apiMock.identityIssuanceResult
+        .mockReset()
+        .mockResolvedValueOnce(result(pin))
+        .mockResolvedValue(result("e".repeat(64)));
+      apiMock.retryFirstIssuance.mockReset().mockRejectedValueOnce(new Error("uncertain")).mockResolvedValue({
+        identity_id: request.identity_id,
+        request_key: key,
+        attempts: 10,
+        state: "pending",
+        attempt_grant: 1,
+        retry_event_id: "new-signature",
+      });
+      const permissions = ["certs:read", "certs:issue", ...(mode === "no-write" ? [] : ["identities:write"])];
+      render(
+        <MemoryRouter>
+          <AppQueryProvider>
+            <IssuanceRequestsPanel scope="signing" currentPrincipal={{ subject: "issuer", permissions }} />
+          </AppQueryProvider>
+        </MemoryRouter>,
+      );
+      const read = await screen.findByRole("button", { name: /check recovery evidence for orders.test/i });
+      await user.click(read);
+      expect(screen.queryByRole("button", { name: /Request one recovery attempt/i })).toBeNull();
+      if (mode === "malformed" || mode === "unknown" || mode === "no-write") {
+        expect(await screen.findByText(mode === "no-write" ? /identity write permission/i : /could not confirm recovery evidence/i)).toBeVisible();
+        expect(screen.queryByRole("textbox", { name: /reason for recovery/i })).toBeNull();
+        expect(apiMock.retryFirstIssuance).not.toHaveBeenCalled();
+        return;
+      }
+      const submit = await screen.findByRole("button", { name: /Authorize one signing attempt/i });
+      await user.type(screen.getByRole("textbox", { name: /Reason for recovery/i }), "Restored the approved EC role");
+      expect(submit).toBeDisabled();
+      expect(apiMock.retryFirstIssuance).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("checkbox", { name: /I confirmed the cause/i }));
+      await user.click(submit);
+      const repeat = await screen.findByRole("button", { name: /Repeat the same recovery request/i });
+      expect(apiMock.retryFirstIssuance).toHaveBeenCalledTimes(1);
+      if (mode === "changed") {
+        await user.click(read);
+        expect(await screen.findByText(/could not confirm recovery evidence/i)).toBeVisible();
+        expect(screen.queryByRole("button", { name: /Authorize one signing attempt|Repeat the same recovery request/i })).toBeNull();
+        expect(apiMock.retryFirstIssuance).toHaveBeenCalledTimes(1);
+        return;
+      }
+      await user.click(repeat);
+      expect(await screen.findByText(/Signing retry requested for orders.test/i)).toBeVisible();
+      expect(apiMock.retryFirstIssuance).toHaveBeenCalledTimes(2);
+      const [first, second] = apiMock.retryFirstIssuance.mock.calls;
+      expect(first).toEqual([
+        "order-id",
+        { request_key: key, reason: "Restored the approved EC role", vault_refusal_sha256: pin },
+        expect.any(String),
+        { tenant_id: "tenant-1", subject: "issuer" },
+      ]);
+      expect(second).toEqual(first);
+      expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["verified", "mismatched", "missing", "reader"])("keeps Vault recovery tied to the failed approval when evidence is %s", async (mode) => {
     const user = userEvent.setup();
     const request = {

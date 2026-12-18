@@ -29,6 +29,31 @@ func (s *Store) HasCompletedIdempotencyResult(ctx context.Context, tenantID, key
 	return found, err
 }
 
+// ClaimedVaultAttempts reads only claim presence for the requested tenant.
+// The approval queue must never need access to stored issuer responses.
+func (s *Store) ClaimedVaultAttempts(ctx context.Context, tenant string, keys []string) (map[string]bool, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	claims := make(map[string]bool)
+	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT key FROM idempotency_keys WHERE tenant_id=$1 AND key=ANY($2::text[]) AND request_binding='' AND status IN ('pending','completed')`, tenant, keys)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				return err
+			}
+			claims[k] = true
+		}
+		return rows.Err()
+	})
+	return claims, err
+}
+
 // FirstIssuanceRetryCommand is internal receiver evidence. Payload never leaves
 // the service through the public retry response.
 type FirstIssuanceRetryCommand struct {
@@ -52,7 +77,25 @@ type VaultRecoveryGrant struct {
 	EvidenceSHA256 string `json:"evidence_sha256"`
 }
 
-const VaultSignedReceipt = "vault_signed_receipt"
+const (
+	VaultSignedReceipt  = "vault_signed_receipt"
+	VaultRefusalReceipt = "vault_refusal_receipt"
+	VaultSecondReceipt  = "vault_retry_signed_receipt"
+)
+
+// VaultRecoveryBinding separates permission to read an existing certificate
+// from permission to sign once after checking a refusal. Preserve the
+// previous digest for already queued readbacks.
+func VaultRecoveryBinding(kind, payload, evidence string) string {
+	switch kind {
+	case VaultSignedReceipt:
+		return crypto.SHA256Hex([]byte(payload + evidence))
+	case VaultRefusalReceipt, VaultSecondReceipt:
+		return crypto.SHA256Hex([]byte(kind + ":" + payload + evidence))
+	default:
+		return ""
+	}
+}
 
 // VaultRecoveryGrant reads the original child, including its retained
 // at-most-once claim. A new issuer operation must never be constructed here.
@@ -99,7 +142,7 @@ func applyVaultRecovery(ctx context.Context, tx pgx.Tx, tenant string, receipt F
 		return ErrIdempotencyConflict
 	}
 	tag, err := tx.Exec(ctx, `UPDATE outbox SET status='pending',next_attempt_at=$4,worker_id=NULL,lease_until=NULL,
- retry_attempt_limit=$3+1,vault_recovery_sha256=$5 WHERE tenant_id=$1 AND destination='external-ca.issue' AND id=$2 AND status='failed' AND attempts=$3`, tenant, row, g.Attempts, receipt.RequestedAt, crypto.SHA256Hex([]byte(g.PayloadSHA256+g.EvidenceSHA256)))
+ retry_attempt_limit=$3+1,vault_recovery_sha256=$5 WHERE tenant_id=$1 AND destination='external-ca.issue' AND id=$2 AND status='failed' AND attempts=$3`, tenant, row, g.Attempts, receipt.RequestedAt, VaultRecoveryBinding(receipt.ProofKind, g.PayloadSHA256, g.EvidenceSHA256))
 	if err != nil {
 		return err
 	}
@@ -181,7 +224,7 @@ func (s *Store) ApplyFirstIssuanceRetryRequestedTx(ctx context.Context, tx pgx.T
 		if receipt.Vault != nil {
 			return ErrIdempotencyConflict
 		}
-	case VaultSignedReceipt:
+	case VaultSignedReceipt, VaultRefusalReceipt, VaultSecondReceipt:
 		if receipt.Vault == nil {
 			return ErrIdempotencyConflict
 		}

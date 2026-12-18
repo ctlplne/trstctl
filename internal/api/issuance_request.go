@@ -564,6 +564,8 @@ func (a *API) observeApprovedIssuance(ctx context.Context, tenantID string, item
 	if err != nil {
 		return err
 	}
+	candidates := make(map[int]string)
+	var slots []string
 	for i, row := range items {
 		if row.Status == issuancerequest.StateApproved && keys[row.IdentityID] == orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID) {
 			items[i].IssuanceStatus = states[row.IdentityID].Status
@@ -573,9 +575,22 @@ func (a *API) observeApprovedIssuance(ctx context.Context, tenantID string, item
 			if enrollmentdiag.VaultSigningClass(items[i].IssuanceFailureCode) != "" &&
 				row.Issuer != nil && row.Issuer.Source == endpointIssuerExternal && row.Issuer.ID != "" {
 				cmd := ca.ExternalIssueKey(ca.EndpointIssueKey(keys[row.IdentityID]), row.Issuer.ID)
-				items[i].VaultAuditReference = vaultpki.SigningAuditReference(tenantID, ca.ProviderIdempotencyKey(cmd))
+				candidates[i] = cmd
+				slots = append(slots, ca.VaultResubmissionKey(cmd))
 			}
 		}
+	}
+	// Read the entire page in one query. As soon as the retry has a
+	// durable claim, its own reference is the only useful lookup hint.
+	used, err := a.store.ClaimedVaultAttempts(ctx, tenantID, slots)
+	if err != nil {
+		return err
+	}
+	for index, original := range candidates {
+		if second := ca.VaultResubmissionKey(original); used[second] {
+			original = second
+		}
+		items[index].VaultAuditReference = vaultpki.SigningAuditReference(tenantID, ca.ProviderIdempotencyKey(original))
 	}
 	return nil
 }

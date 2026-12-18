@@ -512,7 +512,7 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 	if m.VaultRecoverySHA256 != "" {
 		return errors.New("ca: a Vault readback cannot enter a signing path")
 	}
-	return s.deliverExternalIssue(ctx, m, nil)
+	return s.deliverExternalIssue(ctx, m, nil, nil)
 }
 
 // VaultReadback may fetch an already signed leaf, never submit a CSR.
@@ -524,10 +524,43 @@ func (s *IssuanceService) DeliverVaultReadback(ctx context.Context, m orchestrat
 	if read == nil || len(m.VaultRecoverySHA256) != 64 || s.externalReplay != ExternalIssueAtMostOnce {
 		return errors.New("ca: missing Vault readback grant")
 	}
-	return s.deliverExternalIssue(ctx, m, read)
+	return s.deliverExternalIssue(ctx, m, read, nil)
 }
 
-func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrator.Message, read VaultReadback) error {
+// DeliverVaultSecondReadback can only inspect the outcome of a separately
+// claimed attempt. Never treat an absent slot as a reason to submit a request.
+func (s *IssuanceService) DeliverVaultSecondReadback(ctx context.Context, m orchestrator.Message, read VaultReadback) error {
+	if read == nil {
+		return errors.New("ca: no Vault retry readback")
+	}
+	second := VaultResubmissionKey(m.IdempotencyKey)
+	return s.DeliverVaultReadback(ctx, m, func(ctx context.Context, req IssueRequest, binding, payloadHash string) (Certificate, error) {
+		_, err := s.idem.Result(ctx, m.TenantID, second)
+		if err != nil && !errors.Is(err, orchestrator.ErrInProgress) && !errors.Is(err, orchestrator.ErrEffectIndeterminate) {
+			return Certificate{}, err
+		}
+		req.ProviderIdempotencyKey = ProviderIdempotencyKey(second)
+		return read(ctx, req, binding, payloadHash)
+	})
+}
+
+// VaultResubmissionKey reserves a single additional effect for a command.
+// Changing the receipt, reason, event, request token or worker must never
+// create a fresh signing slot.
+func VaultResubmissionKey(original string) string {
+	return "external-ca.issue:vault-resubmit-v1:" + crypto.SHA256Hex([]byte(original))
+}
+
+type VaultRefusalCheck func(context.Context, IssueRequest, string, string) error
+
+func (s *IssuanceService) DeliverAfterVaultRefusal(ctx context.Context, m orchestrator.Message, verify VaultRefusalCheck) error {
+	if verify == nil || len(m.VaultRecoverySHA256) != 64 || s.externalReplay != ExternalIssueAtMostOnce {
+		return errors.New("ca: no Vault refusal grant")
+	}
+	return s.deliverExternalIssue(ctx, m, nil, verify)
+}
+
+func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrator.Message, read VaultReadback, verify VaultRefusalCheck) error {
 	if m.Destination != DestinationExternalCAIssue {
 		return orchestrator.NoRequestSent(fmt.Errorf("ca: unsupported external issue destination %q", m.Destination))
 	}
@@ -588,6 +621,26 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 		var err error
 		if read != nil {
 			cert, err = read(ctx, req, m.VaultRecoverySHA256, crypto.SHA256Hex(m.Payload))
+		} else if verify != nil {
+			// Verify the evidence before taking the second claim. Timeouts and
+			// unsupported errors can only cause another verification attempt.
+			if err := verify(ctx, req, m.VaultRecoverySHA256, crypto.SHA256Hex(m.Payload)); err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			second := VaultResubmissionKey(m.IdempotencyKey)
+			return s.idem.DoAtMostOnceEffect(ctx, m.TenantID, second, func(ctx context.Context) ([]byte, error) {
+				next := req
+				next.ProviderIdempotencyKey = ProviderIdempotencyKey(second)
+				cert, err := s.ca.Issue(ctx, next)
+				if err != nil {
+					return nil, preserveOrClassifyExternalIssueError("external_ca_provider_failed", "Vault signing after verified refusal failed", err)
+				}
+				s.observeLifetime(m.TenantID, cert)
+				return json.Marshal(cert)
+			})
 		} else {
 			cert, err = s.ca.Issue(ctx, req)
 		}
@@ -615,7 +668,7 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 	}
 	var raw []byte
 	var err error
-	if read != nil {
+	if read != nil || verify != nil {
 		if _, e := s.idem.Result(ctx, m.TenantID, externalIssueResultKey(m.IdempotencyKey)); !errors.Is(e, orchestrator.ErrInProgress) {
 			return errors.New("ca: Vault readback requires an unresolved original effect")
 		}

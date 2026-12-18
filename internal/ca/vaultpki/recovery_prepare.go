@@ -20,6 +20,7 @@ import (
 // complete, closed log window. This offline tool has no Vault credentials.
 type AuditSnapshot struct {
 	Directory, Reference, Mount, Role, AccessorHMAC, Serial string
+	Refusal                                                 bool
 }
 
 var errSnapshot = errors.New("vault recovery needs a complete, private JSONL snapshot with one matching request and response")
@@ -31,7 +32,11 @@ func (s AuditSnapshot) Prepare(path string) error {
 	if !vaultAuditRef.MatchString(s.Reference) || !vaultAuditHash.MatchString(s.AccessorHMAC) || !config.ValidVaultSigningPath(s.Mount, s.Role) {
 		return errors.New("check the reference, original accessor HMAC, mount and role")
 	}
-	if serial, err := vaultSerial(s.Serial); err != nil || s.Serial != serial || len(serial) > 60 {
+	if s.Refusal {
+		if s.Serial != "" {
+			return errors.New("choose either a signed serial or a refusal")
+		}
+	} else if serial, err := vaultSerial(s.Serial); err != nil || s.Serial != serial || len(serial) > 60 {
 		return errors.New("use the original lowercase serial in colon-separated bytes")
 	}
 	dir, err := os.Lstat(s.Directory)
@@ -116,6 +121,10 @@ func (s AuditSnapshot) extract(source io.Reader) ([]byte, error) {
 				secret.Wipe(line)
 				return nil, errSnapshot
 			}
+			if s.Refusal && rows[n].Type == "response" && !onlyError(line) {
+				secret.Wipe(line)
+				return nil, errSnapshot
+			}
 			n++
 		}
 		secret.Wipe(line)
@@ -124,7 +133,11 @@ func (s AuditSnapshot) extract(source io.Reader) ([]byte, error) {
 		return nil, errSnapshot
 	}
 	var body bytes.Buffer
-	body.WriteString(s.Serial + "\n")
+	if s.Refusal {
+		body.WriteString(refusalMarker + "\n")
+	} else {
+		body.WriteString(s.Serial + "\n")
+	}
 	encoder := json.NewEncoder(&body)
 	for i := range rows {
 		rows[i].Request.Headers = map[string][]string{"x-correlation-id": {s.Reference}}
@@ -137,7 +150,7 @@ func (s AuditSnapshot) extract(source io.Reader) ([]byte, error) {
 	}
 	if _, err := parseAuditPair(body.Bytes(), s.Mount, s.Role, s.Reference, s.AccessorHMAC); err != nil {
 		secret.Wipe(body.Bytes())
-		return nil, errors.New("the request and signed response must match the selected Vault caller, signing route and reference")
+		return nil, errors.New("the request and response must match the selected Vault caller, signing route and reference")
 	}
 	return body.Bytes(), nil
 }

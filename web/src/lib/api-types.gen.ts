@@ -6022,6 +6022,7 @@ export interface FirstIssuanceRetry {
 export interface FirstIssuanceRetryRequest {
   reason: string;
   request_key: string;
+  vault_refusal_sha256?: string;
 }
 
 export interface FleetReissuanceActionRequest {
@@ -6364,7 +6365,7 @@ export interface IdentityIssuanceResult {
   identity_id: string;
   issuance_failure_code?: string;
   request_key: string;
-  retry?: { allowed: boolean; reason: string };
+  retry?: { allowed: boolean; reason: string; vault_refusal_sha256?: string };
   state: "pending" | "issued" | "failed" | "unavailable" | "cancelled";
 }
 

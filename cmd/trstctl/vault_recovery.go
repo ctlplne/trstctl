@@ -22,6 +22,7 @@ func runVaultRecovery(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&snapshot.Role, "role", "", "original signing role")
 	fs.StringVar(&snapshot.AccessorHMAC, "accessor-hmac", "", "signing_accessor_hmac from the original audit device")
 	fs.StringVar(&snapshot.Serial, "serial", "", "original serial as lowercase colon-separated bytes")
+	fs.BoolVar(&snapshot.Refusal, "refusal", false, "stage a refusal to check before a separately authorized signing attempt, instead of a serial")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil

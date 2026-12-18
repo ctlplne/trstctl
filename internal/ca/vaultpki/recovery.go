@@ -22,11 +22,22 @@ import (
 // here is Vault's audit comparison function. A missing certificate, changed
 // issuer, stale proof or unavailable audit device must never lead to signing.
 func (c RecoveryConfig) Recover(ctx context.Context, cfg Config, client *http.Client, req ca.IssueRequest, pin string) (ca.Certificate, error) {
+	return c.verifyResult(ctx, cfg, client, req, pin, "signed")
+}
+
+// VerifyRefusal checks the original four signing inputs and a narrowly
+// recognized pre-signing failure with the original device. It cannot sign.
+func (c RecoveryConfig) VerifyRefusal(ctx context.Context, cfg Config, client *http.Client, req ca.IssueRequest, pin string) error {
+	_, err := c.verifyResult(ctx, cfg, client, req, pin, "refused")
+	return err
+}
+
+func (c RecoveryConfig) verifyResult(ctx context.Context, cfg Config, client *http.Client, req ca.IssueRequest, pin, expectedOutcome string) (ca.Certificate, error) {
 	var zero ca.Certificate
 	cfg = normalizeConfig(cfg)
 	ref := SigningAuditReference(req.TenantID, req.ProviderIdempotencyKey)
 	evidence, err := c.Inspect(cfg.BaseURL, cfg.Mount, cfg.Role, ref)
-	if err != nil || evidence.Digest != pin || client == nil || len(cfg.Token) == 0 || len(req.CSR) == 0 || len(req.DNSNames) == 0 {
+	if err != nil || evidence.Outcome != expectedOutcome || evidence.Digest != pin || client == nil || len(cfg.Token) == 0 || len(req.CSR) == 0 || len(req.DNSNames) == 0 {
 		return zero, ErrUnverified
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -48,8 +59,20 @@ func (c RecoveryConfig) Recover(ctx context.Context, cfg Config, client *http.Cl
 	defer secret.Wipe(csr)
 	fields := evidence.request.Data
 	if !matches(csr, fields["csr"]) || !matches([]byte(req.DNSNames[0]), fields["common_name"]) ||
-		!matches([]byte(strings.Join(req.DNSNames, ",")), fields["alt_names"]) || !matches([]byte(vaultTTL(req.TTL, cfg.DefaultTTL)), fields["ttl"]) ||
-		!matches([]byte(evidence.serial), evidence.result.Serial) {
+		!matches([]byte(strings.Join(req.DNSNames, ",")), fields["alt_names"]) || !matches([]byte(vaultTTL(req.TTL, cfg.DefaultTTL)), fields["ttl"]) {
+		return zero, ErrUnverified
+	}
+	if evidence.Outcome == "refused" {
+		if evidence.denied {
+			if !matches([]byte(deniedByPolicy), evidence.result.Error) {
+				return zero, ErrUnverified
+			}
+		} else if !matches([]byte("role requires keys of type rsa"), evidence.result.Error) && !matches([]byte("role requires keys of type ec"), evidence.result.Error) {
+			return zero, ErrUnverified
+		}
+		return zero, nil
+	}
+	if !matches([]byte(evidence.serial), evidence.result.Serial) {
 		return zero, ErrUnverified
 	}
 	leaf, err := b.readPKICertificate(ctx, evidence.serial)

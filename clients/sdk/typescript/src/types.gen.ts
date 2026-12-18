@@ -21571,6 +21571,8 @@ export interface components {
         FirstIssuanceRetryRequest: {
             reason: string;
             request_key: string;
+            /** @description Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery. */
+            vault_refusal_sha256?: string;
         };
         FleetReissuanceActionRequest: {
             reason?: string;
@@ -22134,6 +22136,8 @@ export interface components {
             retry?: {
                 allowed: boolean;
                 reason: string;
+                /** @description Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery. */
+                vault_refusal_sha256?: string;
             };
             /** @enum {string} */
             state: "pending" | "issued" | "failed" | "unavailable" | "cancelled";
@@ -24866,6 +24870,8 @@ export interface components {
             destination: string;
             detail?: string;
             escalation_recipients?: components["schemas"]["AlertRecipient"][];
+            /** @description A manual retry was recorded for this notification. Reviewing the event requires audit:read. This does not confirm delivery. */
+            has_retry_history?: boolean;
             id: string;
             idempotency_key?: string;
             /** Format: uuid */

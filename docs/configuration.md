@@ -649,8 +649,9 @@ subject name or tenant ID.
 
 Use this procedure when an approved first issuance failed locally and
 Vault's original file audit device recorded a successful signature. It
-recovers the signed certificate without another signing call. It cannot
-repair a denied request, an incomplete audit log or an unavailable issuer.
+recovers the signed certificate without another signing call. For an explicit
+refusal, follow [the separate retry procedure](#retry-one-vault-signing-request-after-a-verified-refusal).
+An incomplete audit log or unavailable issuer blocks verification.
 
 **Prepare the issuer.** Use a separate receipt directory for each issuer.
 Only the Vault administrator can populate it. Mount it read-only for the
@@ -734,6 +735,55 @@ revocation status. A changed receipt or failed verification stops recovery.
 Keep the evidence in place until verification finishes. Confirm **issued**
 on the same request under **Decision lifecycle and history**, then check
 deployment and the certificate served by the listener separately.
+
+### Retry one Vault signing request after a verified refusal
+
+A failed connection can hide a successful signature. Use this path only
+when the original Vault audit device recorded an explicit refusal before
+signing. It supports a denied signing permission and a role requiring an
+RSA or EC key of a different type. A timeout, a missing record, a status
+code alone and other errors do not qualify.
+
+1. Check the existing request under **Approvals**. Give the displayed
+   audit reference to the Vault administrator. Use the same protected
+   device, original caller, complete log window and receipt directory
+   described above. Verify the request and response against the selected
+   mount and role. If Vault signed, use the serial procedure above.
+2. Correct the configuration problem within your approved policy. For
+   example, restore a mistakenly removed permission on the original
+   signing path. If the policy deliberately excludes this key or service,
+   stop. Follow the approval process for a replacement. Do not broaden
+   the role, substitute another issuer or silently change the request.
+3. On the Vault administrator's machine, stage a private refusal receipt.
+   Choose exactly one of `--refusal` and `--serial`.
+
+```sh
+trstctl vault-recovery \
+  --audit-log "$HOME/private/vault-window.jsonl" \
+  --directory "$HOME/receipts/orders" \
+  --reference "$CORRELATION_ID" --mount pki --role web-certs \
+  --accessor-hmac "$SIGNING_ACCESSOR_HMAC" --refusal
+```
+
+4. Publish only that receipt as described above. In **Approvals**, select
+   **Check recovery evidence**. An operator with `certs:read`, `certs:issue`
+   and `identities:write` can review it, enter a reason, confirm the repair
+   and select **Authorize one signing attempt**. The worker verifies the
+   original CSR, common name, alternate names, lifetime and refusal with
+   the device before it can send the same request to the same issuer.
+5. Wait for **issued** on the original approval. An accepted retry only
+   means that verification was queued. If Vault never receives the retry,
+   check the receipt and audit device. If the new reply is lost, look up
+   the **new** audit reference on the same approval. Recover a signed
+   result using its own serial. If the second attempt was refused, stop
+   and reconcile with your issuer. No third signing call is available.
+
+For automation, read the original issuance result. A qualifying refusal
+returns `retry.vault_refusal_sha256`. To authorize a new signature, include
+that exact digest as `vault_refusal_sha256` alongside `request_key` and
+`reason` in the issuance retry request. Keep the same body and
+`Idempotency-Key` if the acknowledgement is lost. A changed receipt needs
+fresh review. A certificate readback never uses the refusal field.
 
 Continue with [Keep your existing CA](journeys/preserve-existing-ca.md): use the
 configured registry ID in the lifecycle preview, and verify actual issuance,

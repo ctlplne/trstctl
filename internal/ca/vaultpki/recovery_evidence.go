@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 )
 
 // RecoveryConfig is operator policy. The directory must be populated only
@@ -35,9 +36,16 @@ var (
 // provisional until the outbox worker checks the hashes at the original Vault.
 type RecoveryEvidence struct {
 	Digest, Outcome string
+	denied          bool
 	serial          string
 	request         auditRequest
 	result          auditResult
+}
+
+// MatchesRefusal prevents an unconfirmed delivery from becoming eligible
+// for re-signing solely because a refusal file was supplied.
+func (e RecoveryEvidence) MatchesRefusal(diagnosis string) bool {
+	return e.Outcome == "refused" && ((e.denied && diagnosis == enrollmentdiag.VaultSigningDenied) || (!e.denied && diagnosis == enrollmentdiag.VaultSigningRefused))
 }
 
 type auditRequest struct {
@@ -56,10 +64,10 @@ type auditRequest struct {
 }
 
 type auditResult struct {
-	Serial      string `json:"serial_number"`
-	Certificate string `json:"certificate"`
-	Issuer      string `json:"issuing_ca"`
-	Expiration  int64  `json:"expiration"`
+	Serial      string `json:"serial_number,omitempty"`
+	Certificate string `json:"certificate,omitempty"`
+	Issuer      string `json:"issuing_ca,omitempty"`
+	Expiration  int64  `json:"expiration,omitempty"`
 	Error       string `json:"error"`
 }
 
@@ -136,7 +144,7 @@ func parseAuditPair(raw []byte, mount, role, ref, accessor string) (RecoveryEvid
 	}
 	var a, b auditLine
 	if !auditJSON(rows[1], &a) || !auditJSON(rows[2], &b) || a.Type != "request" || b.Type != "response" || a.Response != nil || b.Response == nil ||
-		a.Time.IsZero() || b.Time.Before(a.Time) || a.Error != "" || !reflect.DeepEqual(a.Request, b.Request) {
+		a.Time.IsZero() || b.Time.Before(a.Time) || !reflect.DeepEqual(a.Request, b.Request) {
 		return zero, ErrUnverified
 	}
 	r := a.Request
@@ -160,8 +168,21 @@ func parseAuditPair(raw []byte, mount, role, ref, accessor string) (RecoveryEvid
 	if len(serial) > 60 {
 		return zero, ErrUnverified
 	}
+	if serial == refusalMarker {
+		if !vaultAuditHash.MatchString(res.Error) || res.Serial != "" || res.Certificate != "" || res.Issuer != "" || res.Expiration != 0 || !onlyError(rows[2]) {
+			return zero, ErrUnverified
+		}
+		if *a.Auth.Policy.Allowed {
+			if a.Error != "" || b.Error != "" {
+				return zero, ErrUnverified
+			}
+		} else if a.Error != deniedByPolicy || b.Error != deniedByPolicy {
+			return zero, ErrUnverified
+		}
+		return RecoveryEvidence{Outcome: "refused", request: r, result: res, denied: !*a.Auth.Policy.Allowed}, nil
+	}
 	parsed, err := vaultSerial(serial)
-	if err != nil || serial != parsed || !*a.Auth.Policy.Allowed || b.Error != "" || res.Error != "" ||
+	if err != nil || serial != parsed || a.Error != "" || !*a.Auth.Policy.Allowed || b.Error != "" || res.Error != "" ||
 		!vaultAuditHash.MatchString(res.Serial) || !vaultAuditHash.MatchString(res.Certificate) || !vaultAuditHash.MatchString(res.Issuer) || res.Expiration <= 0 {
 		return zero, ErrUnverified
 	}
@@ -208,4 +229,22 @@ func auditValue(d *json.Decoder, depth int) bool {
 	}
 	_, err = d.Token()
 	return err == nil
+}
+
+const refusalMarker = "vault-refusal-v1"
+const deniedByPolicy = "1 error occurred:\n\t* permission denied\n\n"
+
+// A result with extra fields might include a certificate. Check the raw
+// response data before narrowing it to the fields used by the worker.
+func onlyError(line []byte) bool {
+	var row struct {
+		Response struct {
+			Data map[string]json.RawMessage `json:"data"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(line, &row) != nil || len(row.Response.Data) != 1 {
+		return false
+	}
+	_, ok := row.Response.Data["error"]
+	return ok
 }

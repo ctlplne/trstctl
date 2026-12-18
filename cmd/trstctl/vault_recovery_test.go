@@ -17,6 +17,9 @@ func TestVaultRecoveryCommandRunsOffline(t *testing.T) {
 	if err := run(t.Context(), []string{"vault-recovery", "--help"}, noConfig, &stdout, &stderr); err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(stderr.String(), "-refusal") {
+		t.Fatal("missing refusal option")
+	}
 	for _, field := range []string{"audit-log", "directory", "reference", "mount", "role", "accessor-hmac", "serial"} {
 		if !strings.Contains(stderr.String(), "-"+field+" ") {
 			t.Errorf("missing flag %s", field)

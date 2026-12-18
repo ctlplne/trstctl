@@ -8,7 +8,19 @@ import { FirstIssuanceRetryForm } from "@/pages/wizard/FirstIssuanceRetryForm";
 
 // Read on demand. A queue can contain many failures and opening the page
 // must neither read every certificate nor grant any issuer operation.
-export function VaultRecovery({ item, identity, actor, onAccepted }: { item: IssuanceRequest; identity: string; actor: string; onAccepted: () => void }) {
+export function VaultRecovery({
+  item,
+  identity,
+  actor,
+  canSign,
+  onAccepted,
+}: {
+  item: IssuanceRequest;
+  identity: string;
+  actor: string;
+  canSign: boolean;
+  onAccepted: (signing: boolean) => void;
+}) {
   const client = useQueryClient();
   const requestKey = "issuance-request-issue:" + item.id;
   const key = ["vault-recovery", item.tenant_id, actor, identity, requestKey, item.vault_audit_reference] as const;
@@ -16,12 +28,21 @@ export function VaultRecovery({ item, identity, actor, onAccepted }: { item: Iss
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
-  const [retained, retain] = useState<{ reason: string; attempts: number; key: string } | null>(null);
+  const [retained, retain] = useState<{ reason: string; attempts: number; key: string; refusal?: string } | null>(null);
   const current = result.data;
   const delivery = current?.delivery;
   const matched = current && current.identity_id === identity && current.request_key === requestKey;
+  const refusal = current?.retry?.vault_refusal_sha256;
+  const sameAttempt = retained?.attempts === delivery?.attempts;
+  const validIntent =
+    refusal === undefined ||
+    (typeof refusal === "string" &&
+      /^[a-f0-9]{64}$/.test(refusal) &&
+      (item.issuance_failure_code === "external_ca_vault_request_refused" || item.issuance_failure_code === "external_ca_vault_access_denied"));
   const failed =
     matched &&
+    validIntent &&
+    (!sameAttempt || retained?.refusal === refusal) &&
     current.state === "failed" &&
     current.issuance_failure_code === item.issuance_failure_code &&
     delivery?.status === "failed" &&
@@ -31,17 +52,23 @@ export function VaultRecovery({ item, identity, actor, onAccepted }: { item: Iss
     typeof current.retry.reason === "string" &&
     current.retry.reason.trim().length > 0;
   const pending = matched && (current.state === "pending" || current.state === "issued");
-  async function retry(reason: string) {
+  async function retry(reason: string, consent?: string) {
+    if (consent !== refusal || (refusal !== undefined && !canSign)) return;
     if (!failed || !current?.retry?.allowed || !delivery || busy || result.fetching || result.error) return;
     const last = retained;
     if (last && last.attempts > delivery.attempts) return;
-    const next = last?.attempts === delivery.attempts ? last : { key: newIdempotencyKey(), attempts: delivery.attempts, reason };
+    const next = last?.attempts === delivery.attempts ? last : { key: newIdempotencyKey(), attempts: delivery.attempts, reason, refusal };
     if (next.reason !== reason) return;
     retain(next);
     setBusy(true);
     setUncertain(false);
     try {
-      const receipt = await api.retryFirstIssuance(identity, { request_key: requestKey, reason }, next.key, { tenant_id: item.tenant_id, subject: actor });
+      const receipt = await api.retryFirstIssuance(
+        identity,
+        { request_key: requestKey, reason, ...(next.refusal ? { vault_refusal_sha256: next.refusal } : {}) },
+        next.key,
+        { tenant_id: item.tenant_id, subject: actor },
+      );
       if (
         receipt.identity_id !== identity ||
         receipt.request_key !== requestKey ||
@@ -55,7 +82,7 @@ export function VaultRecovery({ item, identity, actor, onAccepted }: { item: Iss
       }
       client.setQueryData(key, { identity_id: identity, request_key: requestKey, state: "pending" });
       void client.invalidateQueries({ queryKey: key });
-      onAccepted();
+      onAccepted(!!next.refusal);
     } catch {
       setUncertain(true);
     } finally {
@@ -81,7 +108,8 @@ export function VaultRecovery({ item, identity, actor, onAccepted }: { item: Iss
       {opened && !result.error && !result.fetching && pending ? <p role="status">{translateNow("request.vault.recoveryRefresh")}</p> : null}
       {opened && !result.error && !result.fetching && failed && current && delivery ? (
         <FirstIssuanceRetryForm
-          key={delivery.attempts}
+          key={JSON.stringify([delivery.attempts, refusal])}
+          vaultSigning={canSign ? "authorized" : "restricted"}
           result={current}
           savedReason={retained?.attempts === delivery.attempts ? retained.reason : undefined}
           busy={busy}

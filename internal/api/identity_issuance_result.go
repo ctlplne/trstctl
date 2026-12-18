@@ -80,6 +80,9 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			readiness = FirstIssuanceRetryReadiness{Reason: "Recovery evidence could not be checked. Refresh after restoring service health."}
 		}
+		if readiness.VaultRefusalSHA256 != "" && !canRetryVaultSigning(r.Context(), tenantID) {
+			readiness = FirstIssuanceRetryReadiness{Reason: "A new signing attempt needs both identity write and certificate issuance permissions. Ask an authorized operator to verify the Vault refusal."}
+		}
 		out.Retry = &readiness
 	}
 	// Issued means a recorded public result; certificate.status still reports

@@ -2225,7 +2225,7 @@ func componentSchemas() map[string]*Schema {
 		"identity_id":           uuid(), "request_key": str(),
 		"state":       {Type: "string", Enum: []string{"pending", "issued", "failed", "unavailable", "cancelled"}},
 		"certificate": ref("Certificate"), "certificate_pem": str(),
-		"retry": object(map[string]*Schema{"allowed": {Type: "boolean"}, "reason": str()}, "allowed", "reason"),
+		"retry": object(map[string]*Schema{"allowed": {Type: "boolean"}, "reason": str(), "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "allowed", "reason"),
 		"delivery": object(map[string]*Schema{
 			"status":   {Type: "string", Enum: []string{"pending", "processing", "delivered", "failed", "cancelled"}},
 			"attempts": {Type: "integer"},
@@ -2236,7 +2236,7 @@ func componentSchemas() map[string]*Schema {
 		"identity_id": uuid(), "read_at": timestamp(),
 		"receipt": ref("ConnectorDelivery"), "certificate": ref("Certificate"),
 	}, "identity_id", "read_at")
-	firstIssuanceRetryRequest := object(map[string]*Schema{"request_key": str(), "reason": str()}, "request_key", "reason")
+	firstIssuanceRetryRequest := object(map[string]*Schema{"request_key": str(), "reason": str(), "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "request_key", "reason")
 	firstIssuanceRetry := object(map[string]*Schema{
 		"identity_id": uuid(), "request_key": str(), "retry_event_id": str(),
 		"state":    {Type: "string", Enum: []string{"pending"}},

@@ -257,9 +257,12 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                               item={item}
                               actor={currentPrincipal.subject}
                               identity={item.identity_id}
-                              onAccepted={() => {
+                              canSign={canFulfillRequests}
+                              onAccepted={(signing) => {
                                 setDecisionError(null);
-                                setDecisionNotice(translateNow("request.vault.recoveryRequested", { subject: item.subject }));
+                                setDecisionNotice(
+                                  translateNow(signing ? "request.vault.signingRequested" : "request.vault.recoveryRequested", { subject: item.subject }),
+                                );
                                 void queryClient.invalidateQueries({ queryKey: issuanceRequestsQueryKey });
                                 void queryClient.invalidateQueries({ queryKey: approvalRequestsQueryKey });
                               }}

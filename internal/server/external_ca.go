@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/ca"
+	"trstctl.com/trstctl/internal/ca/vaultpki"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
@@ -410,7 +411,29 @@ func (r *externalCARegistry) DeliverExternalCAIssue(ctx context.Context, m orche
 		if err := refuseCompromisedCSRKey(ctx, r.store, m.TenantID, payload.CSR); err != nil {
 			return err
 		}
-		return entry.svc.DeliverVaultReadback(ctx, m, entry.vaultRecovery.read)
+		// Route only by matching the protected grant to an exact proof.
+		// Both worker paths reopen the evidence and check the binding again.
+		v := entry.vaultRecovery
+		original := ca.ProviderIdempotencyKey(m.IdempotencyKey)
+		if payload.ProviderIdempotencyKey != "" && payload.ProviderIdempotencyKey != original {
+			return vaultVerificationError{}
+		}
+		digest := crypto.SHA256Hex(m.Payload)
+		first, e := v.inspect(vaultpki.SigningAuditReference(m.TenantID, original))
+		if e == nil {
+			if first.Outcome == "refused" && m.VaultRecoverySHA256 == store.VaultRecoveryBinding(store.VaultRefusalReceipt, digest, first.Digest) {
+				return entry.svc.DeliverAfterVaultRefusal(ctx, m, v.verify)
+			}
+			if first.Outcome == "signed" && m.VaultRecoverySHA256 == store.VaultRecoveryBinding(store.VaultSignedReceipt, digest, first.Digest) {
+				return entry.svc.DeliverVaultReadback(ctx, m, v.read)
+			}
+		}
+		second := ca.ProviderIdempotencyKey(ca.VaultResubmissionKey(m.IdempotencyKey))
+		retry, e := v.inspect(vaultpki.SigningAuditReference(m.TenantID, second))
+		if e != nil || retry.Outcome != "signed" || m.VaultRecoverySHA256 != store.VaultRecoveryBinding(store.VaultSecondReceipt, digest, retry.Digest) {
+			return vaultVerificationError{}
+		}
+		return entry.svc.DeliverVaultSecondReadback(ctx, m, v.readSecond)
 	}
 	return entry.svc.DeliverExternalIssue(ctx, m)
 }

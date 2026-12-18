@@ -42577,6 +42577,27 @@ export const messages = {
     defaultMessage: "Approved certificate request",
     description: "The decision is already recorded. The certificate may still be unsigned.",
   },
+  "request.vault.noSigning": {
+    defaultMessage: "You need identity write permission to authorize another signing attempt. Ask an authorized issuer to review this request.",
+    description: "A recovery reader lacks permission for a new signature.",
+  },
+  "request.vault.openApproval": {
+    defaultMessage: "Open Approvals to review the Vault refusal and authorize one signing attempt after the repair.",
+    description: "Only the original approval can offer this action.",
+  },
+  "request.vault.signingConsent": {
+    defaultMessage:
+      "I confirmed the cause was repaired. After Vault verifies the refusal, I authorize one new signing attempt for this request with the same issuer and key.",
+    description: "Explicit operator confirmation for a new signature after an issuer refusal.",
+  },
+  "request.vault.signingSubmit": {
+    defaultMessage: "Authorize one signing attempt",
+    description: "Authorize one bounded signing operation after refusal verification.",
+  },
+  "request.vault.signingRequested": {
+    defaultMessage: "Signing retry requested for {subject}. Check signing status to confirm the result.",
+    description: "The worker still has to verify the refusal and complete the attempt.",
+  },
   "request.vault.checkRecovery": {
     defaultMessage: "Check recovery evidence for {subject}",
     description: "Check the original Vault request without submitting work.",

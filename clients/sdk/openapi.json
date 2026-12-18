@@ -31350,6 +31350,11 @@
           },
           "request_key": {
             "type": "string"
+          },
+          "vault_refusal_sha256": {
+            "description": "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery.",
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
           }
         },
         "required": [
@@ -33421,6 +33426,11 @@
                 "type": "boolean"
               },
               "reason": {
+                "type": "string"
+              },
+              "vault_refusal_sha256": {
+                "description": "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery.",
+                "pattern": "^[a-f0-9]{64}$",
                 "type": "string"
               }
             },
@@ -43231,6 +43241,10 @@
               "$ref": "#/components/schemas/AlertRecipient"
             },
             "type": "array"
+          },
+          "has_retry_history": {
+            "description": "A manual retry was recorded for this notification. Reviewing the event requires audit:read. This does not confirm delivery.",
+            "type": "boolean"
           },
           "id": {
             "type": "string"

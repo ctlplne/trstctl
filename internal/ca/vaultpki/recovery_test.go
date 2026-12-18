@@ -174,3 +174,55 @@ func TestVaultRecoveryCannotSubmitOnMissingOrChangedEvidence(t *testing.T) {
 		t.Fatalf("unexpected %v", err)
 	}
 }
+
+func TestVaultRefusalNeedsOnlyOneVerifiableError(t *testing.T) {
+	h := "hmac-sha256:" + strings.Repeat("f", 64)
+	ref := SigningAuditReference("one", "denial")
+	record := func(kind string, allowed bool, cause string, fields map[string]any) string {
+		a := auditLine{Type: kind, Time: time.Unix(1700000000, 0), Error: cause}
+		a.Auth.Accessor = h
+		a.Auth.Policy.Allowed = &allowed
+		a.Request = auditRequest{ID: "ef82770e-69e8-45fd-a1a0-f105332c605e", Path: "pki/sign/orders", Mount: "pki/", Type: "pki", Accessor: "pki_test", Client: h, Operation: "update", Headers: map[string][]string{"x-correlation-id": {ref}}, Data: map[string]string{"csr": h, "common_name": h, "alt_names": h, "ttl": h}}
+		a.Request.Namespace.ID = "root"
+		data, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == "response" {
+			var row map[string]any
+			if err := json.Unmarshal(data, &row); err != nil {
+				t.Fatal(err)
+			}
+			row["response"] = map[string]any{"mount_accessor": "pki_test", "mount_type": "pki", "data": fields}
+			data, err = json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return string(data) + "\n"
+	}
+	check := func(allowed bool, cause string, fields map[string]any, want bool) {
+		t.Helper()
+		a := record("request", allowed, cause, nil)
+		b := record("response", allowed, cause, fields)
+		p := AuditSnapshot{Reference: ref, Mount: "pki", Role: "orders", AccessorHMAC: h, Refusal: true}
+		output, err := p.extract(strings.NewReader(a + b))
+		if (err == nil) != want {
+			t.Fatalf("refusal accepted=%t, expected %t", err == nil, want)
+		}
+		if want {
+			if proof, err := parseAuditPair(output, p.Mount, p.Role, p.Reference, h); err != nil || proof.Outcome != "refused" || proof.denied == allowed {
+				t.Fatal("lost authorization evidence")
+			}
+		}
+	}
+	check(true, "", map[string]any{"error": h}, true)
+	check(false, deniedByPolicy, map[string]any{"error": h}, true)
+	check(true, deniedByPolicy, map[string]any{"error": h}, false)
+	check(false, "", map[string]any{"error": h}, false)
+	check(false, deniedByPolicy, map[string]any{"error": "permission denied"}, false)
+	check(true, "", map[string]any{"error": h, "certificate": h}, false)
+	check(true, "", map[string]any{"error": h, "unrecognized": h}, false)
+	check(true, "", map[string]any{"error": h, "serial_number": nil}, false)
+	check(true, "", map[string]any{"certificate": h}, false)
+}
