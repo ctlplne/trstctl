@@ -33,7 +33,7 @@ if [ "${#COMMIT}" -ne 40 ]; then
 	exit 2
 fi
 
-DATE="${TRSTCTL_CLI_DATE:-$(git show -s --format=%cI "$COMMIT")}"
+DATE="${TRSTCTL_CLI_DATE:-$(git log -1 --format=%cI "$COMMIT")}"
 PLATFORMS="${TRSTCTL_CLI_PLATFORMS:-linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64}"
 LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${VERSION_INPUT} -X trstctl.com/trstctl/internal/buildinfo.commit=${COMMIT} -X trstctl.com/trstctl/internal/buildinfo.date=${DATE}"
 

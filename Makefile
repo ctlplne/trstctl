@@ -24,7 +24,9 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo none)
 # Commit timestamp in strict ISO-8601; sourced from the commit (not wall-clock)
 # so the build is reproducible regardless of when or where it runs.
-DATE    ?= $(shell git show -s --format=%cI HEAD 2>/dev/null || echo unknown)
+# Read only metadata. Even 'show -s' can inspect the parent's files to
+# detect renames, requiring a second network fetch in a partial clone.
+DATE    ?= $(shell git log -1 --format=%cI HEAD 2>/dev/null || echo unknown)
 
 BUILDINFO := $(MODULE)/internal/buildinfo
 LICENSEINFO := $(MODULE)/internal/license
@@ -1050,7 +1052,7 @@ reproducible-check: ## Build shipped binaries and image layers twice; verify byt
 	build_image() { \
 		local tag="$$1"; local oci="$$2"; local meta="$$3"; \
 		echo ">> reproducible image layers $$tag"; \
-		DOCKER_BUILDKIT=1 SOURCE_DATE_EPOCH=$$(git show -s --format=%ct HEAD 2>/dev/null || echo 0) \
+		DOCKER_BUILDKIT=1 SOURCE_DATE_EPOCH=$$(git log -1 --format=%ct HEAD 2>/dev/null || echo 0) \
 		docker buildx build \
 			--target release \
 			--provenance=false \

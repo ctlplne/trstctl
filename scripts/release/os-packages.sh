@@ -48,8 +48,8 @@ case "$version" in
 esac
 
 commit="$(git rev-parse HEAD)"
-date="$(git show -s --format=%cI "$commit")"
-SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$commit")"
+date="$(git log -1 --format=%cI "$commit")"
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$commit")"
 export SOURCE_DATE_EPOCH
 ldflags="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${version_input} -X trstctl.com/trstctl/internal/buildinfo.commit=${commit} -X trstctl.com/trstctl/internal/buildinfo.date=${date}"
 license_ldflags="${ldflags} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:-}"

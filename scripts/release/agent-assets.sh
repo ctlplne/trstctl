@@ -14,7 +14,7 @@ esac
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 commit="$(git rev-parse HEAD)"
-date="$(git show -s --format=%cI "$commit")"
+date="$(git log -1 --format=%cI "$commit")"
 ldflags="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${version_input} -X trstctl.com/trstctl/internal/buildinfo.commit=${commit} -X trstctl.com/trstctl/internal/buildinfo.date=${date}"
 platforms="${TRSTCTL_AGENT_PLATFORMS:-linux_amd64 linux_arm64 darwin_amd64 darwin_arm64}"
 

@@ -58,6 +58,39 @@ func ciJobByName(wf ciWorkflow, name string) (string, ciJob, bool) {
 	return "", ciJob{}, false
 }
 
+// These jobs use tags and ancestry for versioning. Fetching all historical
+// binaries in each matrix entry wastes most of the checkout transfer.
+func TestVersionedCICheckoutsKeepHistoryAndFetchCurrentFiles(t *testing.T) {
+	wf := readCIWorkflow(t)
+	for _, id := range []string{
+		"go-test-packages", "go-test-server", "go-test-extra",
+		"build-lint", "sdk-terraform", "os-package-checks", "perf-gates",
+		"core-integration-succession", "core-integration-wire", "build-test-lint", "fips-build",
+	} {
+		job, ok := wf.Jobs[id]
+		if !ok {
+			t.Errorf("missing job %s", id)
+			continue
+		}
+		count := 0
+		for _, step := range job.Steps {
+			if !strings.HasPrefix(step.Uses, "actions/checkout@") {
+				continue
+			}
+			count++
+			if fmt.Sprint(step.With["fetch-depth"]) != "0" || step.With["filter"] != "blob:none" {
+				t.Errorf("%s checkout must keep all commits and tags and defer file contents until checkout", id)
+			}
+			if _, sparse := step.With["sparse-checkout"]; sparse {
+				t.Errorf("%s needs the complete candidate tree", id)
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s has %d source checkouts, want one", id, count)
+		}
+	}
+}
+
 func TestWebUmbrellaChecksOutBeforeRunningCoverageGate(t *testing.T) {
 	job, ok := readCIWorkflow(t).Jobs["web"]
 	if !ok {

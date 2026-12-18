@@ -39,7 +39,7 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
 COMMIT="$(git rev-parse --short=12 HEAD 2>/dev/null || echo none)"
-DATE="$(git show -s --format=%cI HEAD 2>/dev/null || echo unknown)"
+DATE="$(git log -1 --format=%cI HEAD 2>/dev/null || echo unknown)"
 LDFLAGS="-s -w -buildid= -X trstctl.com/terraform-provider/internal/version.version=v${VERSION}"
 
 for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64; do

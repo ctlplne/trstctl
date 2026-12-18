@@ -33,7 +33,7 @@ fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 commit="$(git rev-parse HEAD)"
-date="$(git show -s --format=%cI "$commit")"
+date="$(git log -1 --format=%cI "$commit")"
 ldflags="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${version_input} -X trstctl.com/trstctl/internal/buildinfo.commit=${commit} -X trstctl.com/trstctl/internal/buildinfo.date=${date}"
 
 # The installer's version is dotted numbers; a pre-release or candidate name
